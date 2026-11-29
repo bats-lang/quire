@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { createGunzip, createGzip, gunzipSync } from 'node:zlib';
+import { createGunzip, createGzip, gunzipSync, gzipSync } from 'node:zlib';
 import { createInterface } from 'node:readline';
 import { test, expect } from './fixtures.js';
 import { arm, capture, CAPTURE_MOST_MS, CRASH_RECORD_MOST_MS, NATIVE_MOST_MS, stallWatch as makeWatch } from './stall-capture.js';
@@ -997,6 +997,43 @@ async function widestSilence(file, since, until) {
   return widest;
 }
 
+/** Every renderer whose main thread is in an untimed futex wait now: [{ pid, address, syscall, readAt }] (FUTEX_WAIT_BITSET, a null timeout). A wait that resumes is not the hang (#1129). */
+async function untimedWaits(browser) {
+  const found = [];
+  for (const renderer of (await processes(browser)).filter((each) => each.type === 'renderer')) {
+    const answer = await readSyscall(renderer.id);
+    const call = /^202 (0x[0-9a-f]+) (0x[0-9a-f]+) (0x[0-9a-f]+) (0x[0-9a-f]+)/.exec(answer.syscall || '');
+    if (call && (parseInt(call[2], 16) & 0x7f) === 9 && /^0x0+$/.test(call[4])) found.push({ pid: renderer.id, address: call[1].slice(2), syscall: answer.syscall, readAt: Number(process.hrtime.bigint()) / 1e9 });
+  }
+  return found;
+}
+
+/** The hang is the wait that is still the same wait (same thread, same address) at a later read: a renderer's main thread also waits untimed for a moment, then runs on (#1129). */
+const stillBlocked = (earlier, now) => now.find((each) => earlier.some((before) => before.pid === each.pid && before.address === each.address)) || null;
+
+/** #1129: the lines of one thread in a kept ring from `from` on (at most `most`), and each CPU's last event, for the artifact of a failure: the lines say what the thread did after its last wait the analysis saw, the CPU ends whether one CPU's buffer stops before the others. */
+async function ringOfThread(file, tid, from, most) {
+  const lines = [];
+  const cpuStarts = {};
+  const cpuEnds = {};
+  const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
+  for await (const line of reader) {
+    const parts = RING_LINE.exec(line);
+    if (!parts) continue;
+    if (!(parts[3] in cpuStarts)) cpuStarts[parts[3]] = Number(parts[4]);
+    cpuEnds[parts[3]] = Number(parts[4]);
+    if (Number(parts[2]) === tid && Number(parts[4]) >= from && lines.length < most) lines.push(line.trim());
+  }
+  return { lines, cpuStarts, cpuEnds };
+}
+
+/** #1129 (keyword: ring-record): what a failure of the ring-capture test keeps, as the attachments the job's `flight-*.gz` glob uploads: `flight-untimed-waiters` (the record with each CPU's first and last event of the second capture's ring and the lines of the thread read) and, when the test failed, `flight-after-capture` (that ring whole). */
+async function keepRingRecord(testInfo, record, failed) {
+  if (record.nextFile && record.taken) record.ringOfThread = await ringOfThread(record.nextFile, record.taken.pid, record.from, 400).catch((error) => ({ error: String(error && error.message || error) }));
+  await testInfo.attach('flight-untimed-waiters', { body: gzipSync(JSON.stringify(record, null, 2)), contentType: 'application/gzip' }).catch(() => {});
+  if (failed && record.nextFile) await testInfo.attach('flight-after-capture', { path: record.nextFile, contentType: 'application/gzip' }).catch(() => {});
+}
+
 // The ticket's event (#910, run 40313494155): a capture of one worker held the ring paused for 13 s, a renderer in the other worker began its untimed
 // wait in that window, and the ring never held the wait. The capture here is real (keepKernel, the root step and all) and cannot end: its file is a pipe
 // that nobody reads, so it holds the ring lock and has taken its snapshot, and stays in the middle of reading the ring until the test reads the pipe.
@@ -1017,6 +1054,9 @@ test('a capture is reading the ring while a renderer in another page begins an u
   let reading = null;
   let draining = null;
   let ticking = null;
+  let finished = false;
+  // #1129: what the test read, kept in its artifact so that a failure says which thread it took (the failing run's evidence did not)
+  const record = { early: [], taken: null, waiter: null, ring: null, ringOfThread: null, readAgain: null, nextFile: null, from: 0 };
   try {
     const page = await (await own.newContext()).newPage();
     const armed = await arm(page);
@@ -1040,15 +1080,10 @@ test('a capture is reading the ring while a renderer in another page begins an u
     void hang.reached.then(() => { arrived = true; });
     await expect.poll(() => arrived, { timeout: 30000, message: 'the page\'s synchronous request reached the server' }).toBe(true);
     const arrivedAt = Number(process.hrtime.bigint()) / 1e9;
-    let waiting = null;
-    await expect.poll(async () => {
-      for (const renderer of (await processes(own)).filter((each) => each.type === 'renderer')) {
-        const answer = await readSyscall(renderer.id);
-        const call = /^202 (0x[0-9a-f]+) (0x[0-9a-f]+) (0x[0-9a-f]+) (0x[0-9a-f]+)/.exec(answer.syscall || '');
-        if (call && (parseInt(call[2], 16) & 0x7f) === 9 && /^0x0+$/.test(call[4])) { waiting = { pid: renderer.id, address: call[1].slice(2), syscall: answer.syscall, readAt: Number(process.hrtime.bigint()) / 1e9 }; return true; }
-      }
-      return false;
-    }, { timeout: 30000, message: 'a renderer is in an untimed futex wait' }).toBe(true);
+    let early = [];
+    await expect.poll(async () => { early = await untimedWaits(own); return early.length > 0; }, { timeout: 30000, message: 'a renderer is in an untimed futex wait' }).toBe(true);
+    record.early = early;
+    const waiting = early[0];
     expect(capturing, 'the capture is still reading when the wait has begun (else this test shows nothing)').toBe(true);
     // the ring recorded all the while: events came in during the capture
     await expect.poll(async () => (await ringStats(process.env)).written, { timeout: 30000, message: 'the ring takes events while a capture reads it' }).toBeGreaterThan(written);
@@ -1059,18 +1094,40 @@ test('a capture is reading the ring while a renderer in another page begins an u
     const first = await reading;
     await draining;
     expect(first.file, JSON.stringify(first)).toBeTruthy();
-    // the next capture, whichever worker or watchdog makes it, has the wait: it began after the first one's snapshot, in the live ring
+    // the next capture, whichever worker or watchdog makes it, has the wait unless the live ring wrapped past it (below): it began after the first one's snapshot, in the live ring
     const next = await keepKernel(testInfo.outputPath('after.txt.gz'), process.env);
     expect(next.file, JSON.stringify(next)).toBeTruthy();
     // no hole: from the first capture's snapshot to the end of the next one the ring has no silence of seconds (a ring paused for the capture has the length of the capture)
     const silence = await widestSilence(next.file, snapshotAt, Number(process.hrtime.bigint()) / 1e9);
     expect.soft(silence.seconds, `the widest silence of the ring after the first capture's snapshot began at ${silence.from}`).toBeLessThan(1.5);
-    const history = await futexAnalysis(next.file, { address: waiting.address, tid: waiting.pid });
-    expect(history.waiter.lastWait, `the ring holds the renderer's wait (${waiting.syscall}): ${JSON.stringify(history.waiter)}`).not.toBeNull();
-    expect(history.waiter.lastWait.untimed).toBe(true);
-    expect(history.onAddress.events, `and the address it waits on (${history.address}; /proc said ${waiting.syscall}; the waiter's last waits in the ring: ${JSON.stringify(history.waiter.waits)}; ${history.ringLines} ring lines from ${history.ringStart} to ${history.ringEnd}, each CPU's first event ${JSON.stringify(history.cpuStarts)}; snapshot ${snapshotAt}, hang asked ${hangAt}, request arrived ${arrivedAt}, wait read ${waiting.readAt})`).toBeGreaterThan(0);
-    expect(history.waiter.lastWait.at, 'the wait began after the capture took its snapshot').toBeGreaterThan(snapshotAt);
+    // #1129: the first read can be a wait that ended (a renderer's main thread waits untimed for a moment while it starts); the hang is the wait still held after both captures
+    let held = null;
+    await expect.poll(async () => { held = stillBlocked(early, await untimedWaits(own)); return held !== null; }, { timeout: 30000, message: `a renderer is still in the untimed wait it was in before the captures: ${JSON.stringify(early)}` }).toBe(true);
+    record.taken = held;
+    const history = await futexAnalysis(next.file, { address: held.address, tid: held.pid });
+    record.waiter = history.waiter;
+    // #1129: run 45170031683 had the thread's waits in the ring all timed and none at the address /proc showed: where the ring begins and ends, and what the thread did from its first kept wait on, say whether the wait is missing from the ring or never began
+    record.ring = { address: history.address, lines: history.ringLines, start: history.ringStart, end: history.ringEnd, completeFrom: history.ringCompleteFrom, segments: history.segments, cpuStarts: history.cpuStarts, onAddress: history.onAddress.events, snapshotAt, hangAt, arrivedAt, readAt: held.readAt };
+    record.nextFile = next.file;
+    record.from = history.waiter.waits.length ? history.waiter.waits[0].at : snapshotAt;
+    record.readAgain = { at: Number(process.hrtime.bigint()) / 1e9, waits: await untimedWaits(own) };
+    // #1137 (CI's run 45630690254): the snapshot is the live ring since the first capture's swap, and a CPU's buffer wraps by itself, so a wait whose CPU wrapped past it is
+    // not in the file (the other worker's tests recorded 1.2 million events a second into the shared ring, 6.07 s between the swaps, the buffers held 4.3 to 5.7 s). The file
+    // says whether it holds the hang (ring reach, #993): when it does the wait is asserted, and when the last segment overwrote the file says that instead of the wait.
+    const reach = ringReach({ ringStart: history.ringStart, ringCompleteFrom: history.ringCompleteFrom, waitBegan: { notBefore: hangAt, notAfter: held.readAt } });
+    const where = `/proc said ${held.syscall}; ${history.ringLines} ring lines from ${history.ringStart} to ${history.ringEnd}, complete from ${history.ringCompleteFrom}, the segments ${JSON.stringify(history.segments)}; each CPU's first event ${JSON.stringify(history.cpuStarts)}; first read ${JSON.stringify(early)}; snapshot ${snapshotAt}, hang asked ${hangAt}, request arrived ${arrivedAt}, wait read ${held.readAt}`;
+    if (reach === 'reaches') {
+      expect(history.waiter.lastWait, `the ring holds the renderer's wait (${where}): ${JSON.stringify(history.waiter)}`).not.toBeNull();
+      expect(history.waiter.lastWait.untimed, `the waiter's last waits in the ring: ${JSON.stringify(history.waiter.waits)}`).toBe(true);
+      expect(history.onAddress.events, `and the address it waits on (${history.address}; the waiter's last waits in the ring: ${JSON.stringify(history.waiter.waits)}; ${where})`).toBeGreaterThan(0);
+      expect(history.waiter.lastWait.at, 'the wait began after the capture took its snapshot').toBeGreaterThan(snapshotAt);
+    } else {
+      expect(reach, `a ring that is not complete from the hang is one whose buffers wrapped (${where})`).toBe('unknown');
+      expect(history.segments[history.segments.length - 1].overwritten, `the last segment, the live ring since the first capture's swap, overwrote events (${where})`).toBeGreaterThan(0);
+    }
+    finished = true;
   } finally {
+    await keepRingRecord(testInfo, record, !finished);
     if (ticking) clearInterval(ticking);
     if (hang) hang.release();
     if (!draining) { draining = (async () => { for await (const chunk of createReadStream(pipe)) { void chunk; } })(); }
@@ -1078,6 +1135,35 @@ test('a capture is reading the ring while a renderer in another page begins an u
     await draining.catch(() => {});
     await own.close().catch(() => {});
   }
+});
+
+test('a renderer that waits untimed for a moment and runs on is not taken for the hang: the wait still held is, and the ring holds it untimed (#1129)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // the losing order of CI's run 45121069443 forced: thread 4242 waits untimed at 10.0 and runs on (a timed wait at 11.0), thread 4343 waits untimed at 10.5 and never wakes
+  const line = (task, pid, at, address, op, utime) => `  ${task}-${pid}    [001] .....   ${at}: sys_futex(uaddr: 0x${address}, op: 0x${op}, val: 0x0, utime: 0x${utime}, uaddr2: 0x0, val3: 0x0)`;
+  const ring = testInfo.outputPath('ring.txt.gz');
+  writeFileSync(ring, gzipSync(`${[line('chrome-headless', 4242, '10.000000', 'aaaa', '89', '0'), line('chrome-headless', 4343, '10.500000', 'bbbb', '89', '0'), line('chrome-headless', 4242, '11.000000', 'cccc', '89', '7ffe0100')].join('\n')}\n`));
+  const first = [{ pid: 4242, address: 'aaaa' }, { pid: 4343, address: 'bbbb' }];
+  const later = [{ pid: 4343, address: 'bbbb' }];
+  const old = await futexAnalysis(ring, { address: first[0].address, tid: first[0].pid });
+  expect(old.waiter.lastWait.untimed, 'the old choice (the first thread read) is the wait that ran on: its last wait is timed').toBe(false);
+  const held = stillBlocked(first, later);
+  expect(held.pid, 'the wait still held is the hang').toBe(4343);
+  expect((await futexAnalysis(ring, { address: held.address, tid: held.pid })).waiter.lastWait.untimed, 'and the ring holds it untimed').toBe(true);
+  expect(stillBlocked(first, []), 'no wait still held: none is chosen').toBeNull();
+  // the record of a failure, made as the ring-capture test makes it: both attachments are read back here (the names are the ones the job's flight-*.gz glob uploads)
+  const record = { early: first, taken: { pid: held.pid, address: held.address }, nextFile: ring, from: 10.5 };
+  await keepRingRecord(testInfo, record, true);
+  const attached = (name) => testInfo.attachments.find((each) => each.name === name);
+  expect(readFileSync(attached('flight-after-capture').path).equals(readFileSync(ring)), 'the second capture\'s whole ring is attached, byte for byte').toBe(true);
+  expect(attached('flight-after-capture').path, 'under a name of the flight-*.gz glob').toMatch(/\/flight-[^/]*\.gz$/);
+  const waiters = JSON.parse(gunzipSync(attached('flight-untimed-waiters').body).toString());
+  expect(waiters.ringOfThread.cpuStarts, 'each CPU\'s first event').toEqual({ '001': 10 });
+  expect(waiters.ringOfThread.cpuEnds, 'each CPU\'s last event').toEqual({ '001': 11 });
+  expect(waiters.ringOfThread.lines.map((each) => each.split(/\s+/).slice(2, 4).join(' ')), 'the lines of the thread read: its own, from the time asked').toEqual(['..... 10.500000:']);
+  expect(waiters.taken.pid, 'and the wait still held').toBe(4343);
+  await keepRingRecord(testInfo, { ...record, nextFile: null }, false);
+  expect(testInfo.attachments.filter((each) => each.name === 'flight-after-capture').length, 'a test that passed attaches no ring').toBe(1);
 });
 
 test('a line of the ring is read at its own task, pid and stamp, though a write it records carries the text of another ring line; the reader of the ring leaves the ring (#910)', async ({}, testInfo) => {
@@ -1551,6 +1637,47 @@ test('a ring that begins between the wait and the scan that saw it, or on one CP
   // 4. no scan before: nothing bounds the wait from below, so a ring never reaches; a ring that begins after the scan that saw it misses
   expect(ringReach({ ringStart: 90.0, ringCompleteFrom: 91.0, waitBegan: { notBefore: null, notAfter: 96.0 } })).toBe('unknown');
   expect(ringReach({ ringStart: 96.5, ringCompleteFrom: 96.5, waitBegan: began })).toBe('misses');
+});
+
+test('a ring file of two captures whose later snapshot wrapped past a wait is not complete from it; one that overwrote nothing is, and a wait missing from it is a hole (quire#1137, ring reach)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const { gzipSync } = await import('node:zlib');
+  const call = 'sys_futex(uaddr: 0x7ffd1209ede8, op: 0x189, val: 0, utime: 0, uaddr2: 0, val3: 0xffffffff)';
+  const quiet = (cpu, at) => `  libuv-worker-4372    [00${cpu}] .....   ${at.toFixed(6)}: sys_futex -> 0x0`;
+  // the file of run 45630690254, in miniature: the first capture's segment holds every CPU from 10.0; the next capture's snapshot is the live ring since the swap at 20.0, and the
+  // buffers of CPUs 0, 1 and 3 wrapped (written 12, in the buffer 6: 6 overwritten), so they begin at 21.0, 22.0 and 21.5; the waiter entered its wait at 20.5 on CPU 1
+  const member = (counts, rows) => gzipSync([`# entries-in-buffer/entries-written: ${counts}   #P:4`, '# the snapshot of the ring taken for this capture; clock: mono', ...rows].join('\n') + '\n');
+  const first = member('4/4', [0, 1, 2, 3].map((cpu) => quiet(cpu, 10 + cpu / 10)));
+  const read = async (name, counts, rows) => {
+    const file = testInfo.outputPath(`${name}.txt.gz`);
+    writeFileSync(file, Buffer.concat([first, member(counts, rows)]));
+    return futexAnalysis(file, { address: '7ffd1209ede8', tid: 3289 });
+  };
+  const began = { notBefore: 20.2, notAfter: 20.9 }; // the hang asked at 20.2, the wait read at 20.9
+  const wrappedRows = [quiet(2, 20.1), quiet(2, 20.3), quiet(0, 21.0), quiet(3, 21.5), quiet(1, 22.0), quiet(2, 23.0)];
+  const wrapped = await read('wrapped', '6/12', wrappedRows);
+  expect(wrapped.waiter.lastWait, 'the wait of CPU 1 is not in the file').toBeNull();
+  // the reading of the test before #1137 (the first event of each CPU over the whole file, which the first segment gives all four of at 10.0 to 10.3)
+  expect(ringReach({ ringStart: wrapped.ringStart, ringCompleteFrom: Math.max(...Object.values(wrapped.cpuStarts)), waitBegan: began }), 'the whole-file reading says the ring reaches the hang, and the spec then asserted the wait').toBe('reaches');
+  expect(wrapped.segments.map((each) => each.overwritten), 'the first segment lost nothing and the last overwrote 6').toEqual([0, 6]);
+  expect(wrapped.segments[1].cpuStarts, 'the first event of each CPU in the segment that wrapped').toEqual({ '002': 20.1, '000': 21.0, '003': 21.5, '001': 22.0 });
+  expect(wrapped.ringCompleteFrom, 'the file is complete from the latest first event of the segment that wrapped').toBe(22.0);
+  expect(ringReach({ ringStart: wrapped.ringStart, ringCompleteFrom: wrapped.ringCompleteFrom, waitBegan: began }), 'and says it does not know whether it holds the wait').toBe('unknown');
+  // the same file with the buffers whole (6 written, 6 in the buffer) and the wait missing: nothing wrapped, so the missing wait is a hole (a ring paused for the capture): reaches, and the spec asserts the wait
+  const paused = await read('paused', '6/6', wrappedRows);
+  expect(paused.segments.map((each) => each.overwritten)).toEqual([0, 0]);
+  expect(paused.waiter.lastWait).toBeNull();
+  expect(ringReach({ ringStart: paused.ringStart, ringCompleteFrom: paused.ringCompleteFrom, waitBegan: began }), 'a ring that wrapped nowhere is complete: a wait missing from it is a hole').toBe('reaches');
+  // the wait in a ring that wrapped on the other CPUs only (the waiter's CPU 2 begins at 20.1): the ring is complete from the latest first event, and holds the wait
+  const found = await read('found', '6/12', [quiet(2, 20.1), `  chrome-headless-3289    [002] .....   20.500000: ${call}`, quiet(0, 21.0), quiet(3, 21.5), quiet(1, 22.0), quiet(2, 23.0)]);
+  expect(found.waiter.lastWait).toMatchObject({ untimed: true, kind: 'wait' });
+  expect(found.onAddress.events).toBe(1);
+  // a file with no segment line and no count (the stand-in rings above) is one segment whose count is not a number: the first event of each CPU decides, as it did
+  const plain = testInfo.outputPath('plain.txt.gz');
+  writeFileSync(plain, gzipSync(['# entries-in-buffer/entries-written: x/x   #P:4', quiet(1, 90.0), quiet(3, 98.0), quiet(3, 100.0)].join('\n')));
+  const unnumbered = await futexAnalysis(plain, { address: '7ffd1209ede8', tid: 3289 });
+  expect(unnumbered.segments).toEqual([{ entries: null, written: null, overwritten: null, cpuStarts: { '001': 90.0, '003': 98.0 }, completeFrom: 98.0 }]);
+  expect(unnumbered.ringCompleteFrom).toBe(98.0);
 });
 
 test('the press record reads a press that was released, one that was not, and one that a capture listener on window stopped (quire#1079)', async ({}, testInfo) => {
