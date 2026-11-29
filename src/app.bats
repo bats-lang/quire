@@ -1273,6 +1273,8 @@ implement app_build () = let
   val () = ui_add("bats-root", "style-book", TStyle)
   val @(book_css, book_css_len) = book_style()
   val () = ui_text_buf("style-book", book_css, book_css_len)
+  (* the book's ::first-letter colour, written by reader.bats only for a book whose sheet names it (keyword: book first-letter) *)
+  val () = ui_add("bats-root", "style-book-first-letter", TStyle)
   (* the reader's justify and hyphenation for a book, set by settings.bats (keyword: book css) *)
   val () = ui_add("bats-root", "style-book-vars", TStyle)
   val () = ui_add("bats-root", "style-type", TStyle)

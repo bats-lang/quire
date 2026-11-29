@@ -3591,6 +3591,7 @@ fn _sheets_reset (): void = let
   val () = _sheet_paths_put(SheetPathsCell(SheetPathsNil()))
   val () = _font_jobs_put(FontJobsCell(FontJobsNil()))
   val () = !_font_total := 0
+  val () = ui_clear("style-book-first-letter")
 in !_sheet_total := 0 end
 
 fn _sheet_push {l:agz}{n:pos}{o:nat}{k:pos | o + k <= n; k <= 1024}
@@ -5196,6 +5197,30 @@ fun _font_jobs_chain {count:nat} .<count>.
         $P.and_then<int><int>(_font_jobs_chain(serial, generation, rest), llam(more) =>
           $P.ret<int>(_font_added(generation, face, weight, style, either) + more)))
 
+(* The byte at offset + i, lower-cased as CSS reads an identifier, is the letter i of text (keyword: book first-letter) *)
+fn _ascii_lower (value: int): int = if value >= 65 then (if value <= 90 then value + 32 else value) else value
+
+fun _span_ci_at {l:agz}{n:pos}{cs:$A.cells}{o,k:nat | o + k <= n}{i:nat | i <= k} .<k - i>.
+  (bytes: !$A.cborrow(l, n, cs), offset: int o, text: string k, length: int k, i: int i): bool =
+  if i >= length then true
+  else let
+    val (_ | value) = $A.cborrow_get(bytes, offset + i)
+    val letter = char2int1(string_get_at(text, i))
+  in
+    if _ascii_lower(value) = letter then _span_ci_at(bytes, offset, text, length, i + 1) else false
+  end
+
+(* Whether the sheet's bytes from i name first-letter (keyword: book first-letter, #1131): an escaped spelling is not found *)
+fun _names_first_letter {l:agz}{n:pos}{cs:$A.cells}{i:nat | i <= n} .<n - i>.
+  (bytes: !$A.cborrow(l, n, cs), size: int n, i: int i): bool =
+  if i + 12 > size then false
+  else if _span_ci_at(bytes, i, "first-letter", 12, 0) then true
+  else _names_first_letter(bytes, size, i + 1)
+
+(* The overrides of a book's ::first-letter colour, written only when a sheet names it (keyword: book first-letter, #1131) *)
+fn _first_letter_rule (): void =
+  ui_text("style-book-first-letter", ":is(.th-dark,.th-night,.th-grey) [data-book-layout=\"1\"] [data-book-element]::first-letter{color:inherit!important}")
+
 (* The sheet text either added to the container of the chapter, when the chapter is still the one in hand: 1 when it was; its fonts are kept to be read *)
 fn _sheet_added {file_size:pos}{name_offset:nat}{name_len:pos | name_offset + name_len <= file_size; name_len < 65536}
   (serial: int, file_size: int file_size, name_offset: int name_offset, name_len: int name_len, generation: int, either: text_either): int =
@@ -5206,6 +5231,7 @@ fn _sheet_added {file_size:pos}{name_offset:nat}{name_len:pos | name_offset + na
           prval OUTSIDE_OPT_yes(readable) = own
           val read = $CB.book_sheet_read(cells, size, 1, @(250, 248, 245), @(240, 230, 210))
           val added = outside_sheet_add(readable | cells, read)
+          val () = (if _names_first_letter(cells, size, 0) then _first_letter_rule() else ())
           val bytes = $A.cborrow_view(frozen, cells)
           val refs = $CB.book_refs_of(cells, read)
           val all = $CB.book_refs_of(cells, read)

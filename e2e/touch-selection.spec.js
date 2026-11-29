@@ -296,7 +296,8 @@ async function settled(page) {
 async function open(page, name, opts = {}) {
   // the page's clock is the fake one before the page opens, so the bars'
   // timer is run on it below and not waited for (#657)
-  await page.clock.install();
+  // (opts.time pins the hour the Auto theme reads: Night is 22:00 to 07:00 by the page's clock)
+  await page.clock.install(opts.time ? { time: opts.time } : undefined);
   await start(page);
   await readBook(page, selectionBooks[name].opts);
   // hyphenation depends on the browser's dictionaries, which a machine may
@@ -388,6 +389,46 @@ test('a long press on a word selects it, shows the toolbar, and neither turns th
   expect(await barsUp(page), 'the bars stay away after the press').toBe(false);
   expect(await place(page)).toEqual(before);
   await finger.off();
+});
+
+// The Auto theme is Night from 22:00 to 07:00 by the page's clock, so a suite
+// run at night draws every test in a dark theme and one run by day in Light:
+// the dark case is played here at a pinned hour, whenever the suite runs
+// (#1131: a rule on every block's ::first-letter made the first letter of
+// each block a fragment of its own in the dark themes, and a long press on
+// it selected nothing, which only the runs after 22:00 UTC showed)
+test.describe('in the Night theme', () => {
+  test.use({ timezoneId: 'UTC' });
+  test('a long press on the first word of a block selects it', async ({ page }, testInfo) => {
+    test.skip(!touch(testInfo), 'a long press is touch; the mouse\'s double click is the desktop\'s');
+    await open(page, 'prose', { time: new Date('2026-11-29T23:00:00Z') });
+    await expect(page.locator('#bats-root')).toHaveClass(/th-night/);
+    const box = await bookPage(page).boundingBox();
+    // a word with nothing but white space before it in its block (p, heading, li, blockquote or div)
+    const starts = await bookPage(page).evaluate(doc => {
+      const nodes = [];
+      const walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT);
+      for (let t; (t = walker.nextNode());) nodes.push(t);
+      return nodes.map(t => {
+        const block = t.parentElement.closest('p, h1, h2, h3, h4, h5, h6, li, blockquote, div');
+        if (!block) return -1;
+        const before = document.createRange();
+        before.setStart(block, 0);
+        before.setEnd(t, 0);
+        return before.toString().trim() === '' ? t.data.search(/\S/) : -1;
+      });
+    });
+    const firsts = (await pageWords(page)).filter(w => starts[w.node] === w.start && w.text.length >= 4 && w.x > box.x + box.width * 0.02 && w.x < box.x + box.width * 0.98);
+    expect(firsts.length, 'the first words of blocks to press on').toBeGreaterThan(0);
+    for (const word of firsts.slice(0, 1)) {
+      const finger = await fingerOn(page);
+      await finger.down(word.x, word.y);
+      await expect.poll(() => selected(page), `a long press on "${word.text}", the first word of a block`).toBe(word.text);
+      await finger.up(word.x, word.y);
+      await finger.off();
+      await page.evaluate(() => getSelection().removeAllRanges());
+    }
+  });
 });
 
 test('a double click on a word selects it, shows the toolbar, and does not turn the page', async ({ page }, testInfo) => {
