@@ -353,7 +353,7 @@ in release_bytes(id_frozen, id_bytes) end
    so nothing can set a colour or anything else the stylesheet proves *)
 #pub datatype attr = AClass | ASelected | APressed | AValue | AControls
   | ATabindex | AValueNow | ACurrent | AGestureRegion | AHidden | ADescribedBy
-  | AChecked | ADir | ASheetSide | AExpanded
+  | AChecked | ADir | ASheetSide | AExpanded | ALabel
 
 fn _attr_name (attribute: attr): $D.attribute =
   case+ attribute of
@@ -363,7 +363,7 @@ fn _attr_name (attribute: attr): $D.attribute =
   | ACurrent() => $D.Aria("current") | AGestureRegion() => $D.Data("gesture-region")
   | AHidden() => $D.Aria("hidden") | ADescribedBy() => $D.Aria("describedby")
   | AChecked() => $D.Aria("checked") | ADir() => $D.Dir | ASheetSide() => $D.Data("side")
-  | AExpanded() => $D.Aria("expanded")
+  | AExpanded() => $D.Aria("expanded") | ALabel() => $D.Aria("label")
 
 (* The attribute of element id: the literal value (non-empty) *)
 #pub fn ui_attr {id_len:pos | id_len < 256}{value_len:pos | value_len < 256}
@@ -1302,6 +1302,27 @@ implement ui_audio_src (id, url, url_len) =
   if url_len < 6 then $A.free<byte>(url)
   else if _starts_with(url, "blob:", 5, 0) then _set_url_buf(id, $D.Src, url, url_len)
   else $A.free<byte>(url)
+
+(* What a media element of a chapter is given a blob: URL for (quire#450) *)
+#pub datatype media_url = MediaSrc | MediaPoster
+
+(* The source or the poster of the media element whose id is id[0, id_len):
+   url[0, url_len), only when it is a blob: URL (one the app made of a
+   book's bytes); otherwise it is left as it was *)
+#pub fn ui_media_url_n {id_loc:agz}{id_len:pos | id_len < 256}{l:agz}{n:pos}{url_len:pos | url_len <= n; url_len < 65536}
+  (id: $A.arr(byte, id_loc, id_len), id_len: int id_len, kind: media_url, url: $A.arr(byte, l, n), url_len: int url_len): void
+
+implement ui_media_url_n (id, id_len, kind, url, url_len) =
+  if url_len < 6 then let
+    val () = $A.free<byte>(id)
+  in $A.free<byte>(url) end
+  else if _starts_with(url, "blob:", 5, 0) then
+    (case+ kind of
+     | MediaSrc() => _set_url_n_buf(id, id_len, $D.Src, url, url_len)
+     | MediaPoster() => _set_url_n_buf(id, id_len, $D.Poster, url, url_len))
+  else let
+    val () = $A.free<byte>(id)
+  in $A.free<byte>(url) end
 
 (* A text field named name, which is also what it shows while empty.
    Search (type=search) or a multi-line text area. *)

@@ -5,6 +5,7 @@
 // which Playwright's Chromium plays), cut into clips of 0.6 s.
 
 import { test, expect } from './fixtures.js';
+import { readFileSync } from 'node:fs';
 import { silentWav } from './create-epub.js';
 import {
   start, readBook, place, bookPage, chapterTitle, control, dialog, openSettings, reload, startsOnPage,
@@ -291,5 +292,37 @@ test('a narration whose audio is deflated in the book plays', async ({ page }) =
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
   await expect.poll(() => seen(page)).toContain('Paragraph two is read next.');
   expect((await seen(page)).slice(0, 2)).toEqual(['Paragraph one is read first.', 'Paragraph two is read next.']);
+  expect(errors).toEqual([]);
+});
+
+/** An audio element of the chapter, between the narrated paragraphs (#450) */
+function embeddedBook(title) {
+  const book = turningBook(title);
+  book.rawChapters[0].body = book.rawChapters[0].body.replace('<p id="p2">',
+    '<audio controls="controls" src="audio/clip.mp3">An embedded clip.</audio><p id="p2">');
+  book.extraFiles.push({ name: 'audio/clip.mp3', data: readFileSync(new URL('./media-clip.mp3', import.meta.url)), mediaType: 'audio/mpeg', store: true });
+  return book;
+}
+
+const embedded = page => bookPage(page).locator('audio');
+
+test('an audio element of the chapter and the narration play one at a time (#450)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, embeddedBook('One at a time'));
+  await expect(embedded(page)).toHaveAttribute('src', /^blob:/);
+  await press(page, 'Read aloud');
+  await expect(readAloud(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
+  // a tap on the element's controls takes over from the narration, which pauses where it is
+  await embedded(page).click();
+  await expect(readAloud(page)).toHaveAttribute('aria-pressed', 'false');
+  expect((await audio(page)).paused).toBe(true);
+  // the clip plays (muted: a test has no sound to make), and Read aloud takes over from it
+  await embedded(page).evaluate(async a => { a.muted = true; a.loop = true; await a.play(); });
+  expect(await embedded(page).evaluate(a => a.paused)).toBe(false);
+  await press(page, 'Read aloud');
+  await expect(readAloud(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => embedded(page).evaluate(a => a.paused)).toBe(true);
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
   expect(errors).toEqual([]);
 });
