@@ -53,9 +53,6 @@ staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 
-(* A write's answer no consumer took: nothing to free *)
-implement $P.dispose<$IDB.stored>(_) = ()
-
 (* How a removal ended, for the caller that waits on it *)
 implement $P.dispose<settled>(_) = ()
 

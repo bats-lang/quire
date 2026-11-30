@@ -36,9 +36,6 @@ staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
   | {count:nat}{data_offset:nat}{data_size:pos | data_offset + data_size <= file_size; data_size <= 268435456}{name_offset:nat}{name_len:pos | name_offset + name_len <= directory_size; name_len < 65536}
     BookEntry(file_size, directory_size, count + 1) of (int data_offset, int data_size, $Z.compression, int name_offset, int name_len, book_entries(file_size, directory_size, count))
 
-(* A write's answer no consumer took: nothing to free *)
-implement $P.dispose<$IDB.stored>(_) = ()
-
 (* The file's central directory, at directory_offset, kept while the
    book is open (for its entries' names), and its entries: the archive
    checked once, when the book is opened (book_begin) *)

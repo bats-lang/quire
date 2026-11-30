@@ -29,8 +29,6 @@ staload "unreadable.sats"
 staload "mem.sats"
 staload "notice.sats"
 
-implement $P.dispose<$IDB.stored>(_) = ()
-
 (* A record longer than this is not one of the library's *)
 #define RECORD_MAX 65536
 
