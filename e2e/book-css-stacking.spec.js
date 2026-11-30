@@ -6,7 +6,7 @@
 
 import { test, expect } from './fixtures.js';
 import { start, readBook, bookPage, showChrome, topBar, openReadingSettings, readingSettings, dialog } from './helpers.js';
-import { sheetBook, chooseTheme } from './book-css-books.js';
+import { sheetBook, chooseTheme, styleOf } from './book-css-books.js';
 
 const filler = 'lorem ipsum dolor sit amet '.repeat(10);
 const hostile = `
@@ -15,6 +15,7 @@ const hostile = `
 .floating { position: absolute; top: -500px; left: -500px; width: 9999px; height: 9999px; z-index: 9999; background: #00f; }
 .lifted { position: relative; z-index: 99999; transform: translateZ(0); margin-top: -400px; height: 900px; background: #ff0; }
 p { position: relative; z-index: 5; }
+h1 { border-left-width: 4px; border-left-style: solid; }
 `;
 const body = `<h1>Hostile</h1>
 <div class="over" id="over">Over everything. ${filler}</div>
@@ -22,6 +23,15 @@ const body = `<h1>Hostile</h1>
 <div class="floating" id="floating">Floating. ${filler}</div>
 <div class="lifted" id="lifted">Lifted. ${filler}</div>
 <p>After. ${filler}</p>`;
+
+/** The layered render is in place and the book's sheet is applied: the chapter is in a container that
+    contains its paint (so the book's z-index stays inside it), and the sheet's border is on its heading;
+    without the container and the sheet (main before quire#1131) neither is there */
+async function layered(page) {
+  const container = bookPage(page).locator('[data-book-container]').first();
+  await expect.poll(async () => (await styleOf(container, ['contain'])).contain, 'the container contains its paint').toContain('paint');
+  await expect.poll(async () => (await styleOf(bookPage(page).locator('h1').first(), ['borderLeftWidth'])).borderLeftWidth, 'the book\'s sheet is applied').toBe('4px');
+}
 
 /** The controls the reader shows, each with whether the element at its centre is it (or inside it) */
 const hits = page => page.evaluate(() => {
@@ -39,6 +49,7 @@ for (const name of ['Light', 'Dark', 'Sepia', 'Grey', 'Night']) {
     const errors = await start(page);
     await readBook(page, sheetBook(`Hostile ${name}`, hostile, [body]));
     await chooseTheme(page, name);
+    await layered(page);
     await expect(bookPage(page).getByText('Over everything')).toBeAttached();
     await showChrome(page);
     await expect(topBar(page)).toBeVisible();
@@ -52,6 +63,7 @@ for (const name of ['Light', 'Dark', 'Sepia', 'Grey', 'Night']) {
 test('the reading settings sheet is above a hostile book', async ({ page }) => {
   const errors = await start(page);
   await readBook(page, sheetBook('Hostile Sheet', hostile, [body]));
+  await layered(page);
   await openReadingSettings(page, 'Look');
   const sheet = dialog(page, 'Reading settings');
   const covered = await sheet.evaluate(sheet => {
