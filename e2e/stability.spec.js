@@ -9,6 +9,7 @@ import {
   epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
 } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
+import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 
 const paged = { title: 'Stable', author: 'Stability', rawChapters: chapters(1, 90) };
@@ -113,6 +114,19 @@ async function scrollRested(page) {
   await page.evaluate(() => window.scrolled);
   await rested(page);
 }
+
+// the same with a book whose own sheet styles every paragraph (quire#1131, keyword: book css):
+// its container, rules and sizes change nothing about where the reader is
+test('a styled book keeps its paragraph on the page shown through every setting change', async ({ page }) => {
+  await page.goto('/');
+  await readFar(page, { ...styledLong('Stable Styled', 1, 90), title: 'Stable Styled' });
+  for (const [name, apply] of Object.entries(changes)) {
+    const top = await middleParagraph(page);
+    expect(top, `before the ${name}`).toBeTruthy();
+    await change(page, tabOf[name], apply);
+    await expect.poll(() => onScreen(page, top), `after the ${name}`).toBe(true);
+  }
+});
 
 test('several changes in a row, a rotation among them, end on the same paragraph', async ({ page }) => {
   await page.goto('/');
