@@ -238,14 +238,22 @@ staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 (* The open book's size and regions, or none when no book is open *)
 #pub fn book_meta_get(): $R.option(book_meta)
 
-(* A write's answer already known, as a promise of it: the code 0 is Stored, any other NotStored. Made by bridge's own decode of a
-   code, so no promise of bridge's stored is created here (keyword: stored-answer, quire#1151) *)
-#pub fn stored_answer (code: Int): $P.promise($IDB.stored, $P.Chained)
-
-implement stored_answer (code) = let
+(* A write's answer already known, as a promise of it. Made by bridge's own decode of JS's code (idb.bats's _stored: 0 is Stored,
+   anything else NotStored), so no promise of bridge's stored is created here (keyword: stored-answer, quire#1151) *)
+fn _stored_answer (code: Int): $P.promise($IDB.stored, $P.Chained) = let
   val @(pending, resolver) = $P.create<Int>()
   val () = $P.resolve<Int>(resolver, code)
 in $IDB.stored_decode(pending) end
+
+(* The promise of a write that was kept *)
+#pub fn stored_kept (): $P.promise($IDB.stored, $P.Chained)
+
+implement stored_kept () = _stored_answer(0)
+
+(* The promise of a write that was not kept *)
+#pub fn stored_refused (): $P.promise($IDB.stored, $P.Chained)
+
+implement stored_refused () = _stored_answer(1)
 
 (* Stores the open book's file in IndexedDB under key, from the JS side:
    the promise resolves with whether it was stored (NotStored when no
@@ -673,7 +681,7 @@ in
     in stored end
   | _ => let
       val () = book_put(book)
-    in stored_answer(1) end
+    in stored_refused() end
 end
 
 implement book_read {file_size}{offset,read_len}{out_loc}{out_owner}{out_size} (serial, file_size, offset, out, read_len) = let
