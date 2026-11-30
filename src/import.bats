@@ -16,6 +16,7 @@ staload "ui.sats"
 staload "notice.sats"
 staload "modal.sats"
 staload "book.sats"
+staload "text_proved.sats"
 staload "outside_chain.sats"
 staload "zipcheck.sats"
 staload "paths.sats"
@@ -692,23 +693,27 @@ in
     case+ encryption of
     | ~ZipMissing() => $P.ret<protection>(Unprotected())
     | ~ZipGot(encryption_owner, encryption_data, encryption_size, encryption_method, _, _, _) => let
-        val @(data_frozen, data_bytes) = $A.freeze<byte>(encryption_data)
-        val decompressing = decompress(data_bytes, encryption_size, zip_compression(encryption_method))
-        val () = $A.drop<byte>(data_frozen, data_bytes)
-        val () = piece_free(encryption_owner, $A.thaw<byte>(data_frozen))
+        (* the entry's bytes are lent as a barr and taken with its proofs (#1166, a piece of #850); an entry of
+           over 1048576 bytes is taken whole too (arena-text) *)
+        val taken_text = (let
+            val (data_length, data_lent | data_barr) = $A.barr_of_arrx(encryption_data)
+            val @(data_back, text) = take_text_proved(data_length | entry_method_of(encryption_method), data_barr, encryption_size)
+            val () = piece_free(encryption_owner, $A.barr_to_arrx(data_lent | data_back))
+          in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
       in
-        $P.and_then<decompressed><protection>(decompressing, llam(inflated) =>
-          case+ take_text(inflated) of
-          (* an encryption.xml that cannot be read declares nothing *)
-          | ~NoContentBytes() => $P.ret<protection>(Unprotected())
-          | ~ContentBytes(xml_owner, xml_buffer, xml_size) => let
-              val @(xml_frozen, xml_bytes) = $A.freeze<byte>(xml_buffer)
-              val nodes = $X.parse_document(xml_bytes, xml_size)
-              val found = encryption_of(xml_bytes, xml_size, nodes)
-              val () = $X.free_nodes(nodes)
-              val () = $A.drop<byte>(xml_frozen, xml_bytes)
-              val () = piece_free(xml_owner, $A.thaw<byte>(xml_frozen))
-            in $P.ret<protection>(_protection_of(found)) end)
+        case+ taken_text of
+        | ~TextTaken(_, _, _, _ | xml_owner, xml_buffer, xml_size) => let
+            val @(xml_frozen, xml_cells) = $A.barr_freeze(xml_buffer)
+            val xml_bytes = $A.cborrow_view(xml_frozen, xml_cells)
+            val nodes = $X.parse_document(xml_bytes, xml_size)
+            val found = encryption_of(xml_bytes, xml_size, nodes)
+            val () = $X.free_nodes(nodes)
+            val () = $A.cborrow_view_drop(xml_frozen, xml_bytes)
+            val () = $A.cborrow_drop(xml_frozen, xml_cells)
+            val () = text_give_back(xml_owner, $A.barr_thaw(xml_frozen))
+          in $P.ret<protection>(_protection_of(found)) end
+        (* an encryption.xml that cannot be read declares nothing *)
+        | other => let val () = text_taken_free(other) in $P.ret<protection>(Unprotected()) end
       end
   end
 end
