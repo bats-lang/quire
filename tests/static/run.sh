@@ -339,13 +339,28 @@ fi
 # $TMP/app, which the check above left its build in, and keeps its memo in
 # $TMP/memo. With none named, every fixture
 if [ -n "$fixtures" ]; then
-  only=""
-  if [ $all = no ]; then
-    for member in $fixtures; do only="$only --only $member"; done
+  # bats reads its command line into 4096 bytes and prints its usage for a longer one (quire#1044,
+  # keyword: only-batches), so the named fixtures go in batches of at most 3000 bytes of `--only`
+  # words; the memo is shared, so the batches are one run
+  if [ $all = yes ]; then
+    batches=":"
+  else
+    batches=""; only=""
+    for member in $fixtures; do
+      if [ $(( ${#only} + ${#member} + 8 )) -gt 3000 ]; then batches="$batches$only:"; only=""; fi
+      only="$only --only $member"
+    done
+    batches="$batches$only"
   fi
-  if (cd "$ROOT" && bats fixtures tests/static $only $cold --work "$TMP" --memo "$TMP/memo" \
-        --repository "$repository"); then :
-  else fail=1; fi
+  rest="$batches"
+  while [ -n "$rest" ]; do
+    only="${rest%%:*}"
+    case $rest in *:*) rest="${rest#*:}" ;; *) rest="" ;; esac
+    if [ -z "$only" ] && [ $all = no ]; then continue; fi
+    if (cd "$ROOT" && bats fixtures tests/static $only $cold --work "$TMP" --memo "$TMP/memo" \
+          --repository "$repository"); then :
+    else fail=1; fi
+  done
 fi
 # Every lemma of the proof modules has its false variant rejected
 # (mutation_check.py, quire#594): a mutant the compiler accepts is a lemma
