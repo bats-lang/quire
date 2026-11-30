@@ -58,6 +58,12 @@ const players = page => bookPage(page).evaluate(doc => [...doc.querySelectorAll(
   source: e.getAttribute('src') || '', poster: e.getAttribute('poster') || '', label: e.getAttribute('aria-label') || '',
 })));
 
+/** The bars up, by the keyboard (a tap on the page could land on a media element); 't' toggles them, so only when they are down */
+async function barsUp(page) {
+  if (!(await control(page, 'Previous page').isVisible())) await page.keyboard.press('t');
+  await expect(control(page, 'Previous page')).toBeVisible();
+}
+
 /** Whether a URL can still be read (a revoked blob: URL cannot) */
 const readable = (page, url) => page.evaluate(async url => {
   try { await fetch(url); return true; } catch { return false; }
@@ -177,14 +183,14 @@ test('leaving the chapter stops what plays and revokes the URLs, and so does clo
   // an element that plays, kept to be looked at after it has gone
   await audio.evaluate(async a => { window.leftAudio = a; a.muted = true; a.loop = true; await a.play(); });
   expect(await page.evaluate(() => window.leftAudio.paused)).toBe(false);
-  await page.keyboard.press('t');
+  await barsUp(page);
   await control(page, 'Next chapter').click();
   await expect.poll(() => bookPage(page).evaluate(doc => doc.innerText)).toContain('The second chapter has no media.');
   expect(await page.evaluate(() => window.leftAudio.isConnected)).toBe(false);
   expect(await page.evaluate(() => window.leftAudio.paused)).toBe(true);
   for (const url of urls) await expect.poll(() => readable(page, url)).toBe(false);
   // back in the first chapter its elements are made again, with URLs of their own; closing the book revokes them
-  await page.keyboard.press('t');
+  await barsUp(page);
   await control(page, 'Previous chapter').click();
   await expect(bookPage(page).locator('audio').first()).toHaveAttribute('src', /^blob:/);
   const again = await bookPage(page).locator('audio').first().getAttribute('src');
