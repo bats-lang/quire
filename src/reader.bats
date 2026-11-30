@@ -4518,7 +4518,7 @@ fn _load_svg_with {l:agz}{n:pos}{body_start,body_end:nat | body_start <= body_en
       val () = _svg_unstyled(node, data, data_len, body_start, body_end, opening, prefix_len)
     in _svg_style_put(SvgStyleHeld(style, style_len)) end
     else let
-      val open_end = (if body_start < data_len then _svg_tag_end(data, data_len, body_start, 0) else body_end): [e:int | body_start <= e; e <= data_len] int e
+      val open_end = (if body_start < data_len then _svg_tag_end(data, data_len, body_start, 0) else body_end): [e:int | body_start <= e; e <= n] int e
     in
       if open_end < body_end then let
         val style = _svg_styled(node, data, data_len, body_start, open_end, body_end, opening, prefix_len, style, style_len)
