@@ -82,14 +82,14 @@ end
 
 (* Where a content node is in a chapter of n bytes: an element's name offset, the bytes [start, stop) of a piece of a
    text, or nowhere (the chapter has no such node) *)
-#pub datatype content_place(n:int) =
+#pub datavtype content_place(n:int) =
   | {name_offset:nat | name_offset <= n} ContentAtElement(n) of (int name_offset)
   | {start,stop:nat | start <= stop; stop <= n} ContentAtPiece(n) of (int start, int stop)
   | ContentNowhere(n)
 
 (* The node and the offset a byte position is, or none: the position is in no node (a tag, a comment, a skipped
    element, html or body) *)
-#pub datatype content_anchor =
+#pub datavtype content_anchor =
   | ContentAnchorAt of (Nat, Nat)
   | ContentAnchorNone
 
@@ -107,7 +107,7 @@ fun _piece_range {l:agz}{n:pos}{cs:$A.cells}{offset,text_len:nat | offset + text
   end
 
 (* How far a walk looking for a node got: the next number to give, or the place found *)
-datatype find_walk(n:int) =
+datavtype find_walk(n:int) =
   | FindNext(n) of (int)
   | FindFound(n) of (content_place(n))
 
@@ -116,8 +116,8 @@ fun _find_nodes {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat} .<tree_size, 1>.
   case+ nodes of
   | $X.xml_nodes_cons(node, rest) =>
     (case+ _find_node(data, bytes, node, target, next) of
-     | FindFound(place) => FindFound(place)
-     | FindNext(after) => _find_nodes(data, bytes, rest, target, after))
+     | ~FindFound(place) => FindFound(place)
+     | ~FindNext(after) => _find_nodes(data, bytes, rest, target, after))
   | $X.xml_nodes_nil() => FindNext(next)
 
 and _find_node {l:agz}{n:pos}{cs:$A.cells}{tree_size:pos} .<tree_size, 0>.
@@ -151,8 +151,8 @@ and _find_node {l:agz}{n:pos}{cs:$A.cells}{tree_size:pos} .<tree_size, 0>.
 
 implement content_place_of (data, bytes, nodes, node) =
   case+ _find_nodes(data, bytes, nodes, node, 0) of
-  | FindFound(place) => place
-  | FindNext(_) => ContentNowhere()
+  | ~FindFound(place) => place
+  | ~FindNext(_) => ContentNowhere()
 
 (* The piece of the text of text_len bytes at offset that holds position (position <= offset + text_len): its number
    from index and its bytes; the first piece that does, so a position at a border is the earlier piece's end *)
@@ -168,7 +168,7 @@ fun _piece_of {l:agz}{n:pos}{cs:$A.cells}{offset,text_len:nat | offset + text_le
   end
 
 (* How far a walk looking for a position got: the next number to give, or the node and the offset *)
-datatype anchor_walk =
+datavtype anchor_walk =
   | AnchorNext of (Nat)
   | AnchorFound of (Nat, Nat)
 
@@ -177,8 +177,8 @@ fun _anchor_nodes {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{position:nat} .<tre
   case+ nodes of
   | $X.xml_nodes_cons(node, rest) =>
     (case+ _anchor_node(data, bytes, node, position, next) of
-     | AnchorFound(found_node, found_offset) => AnchorFound(found_node, found_offset)
-     | AnchorNext(after) => _anchor_nodes(data, bytes, rest, position, after))
+     | ~AnchorFound(found_node, found_offset) => AnchorFound(found_node, found_offset)
+     | ~AnchorNext(after) => _anchor_nodes(data, bytes, rest, position, after))
   | $X.xml_nodes_nil() => AnchorNext(next)
 
 and _anchor_node {l:agz}{n:pos}{cs:$A.cells}{tree_size:pos}{position:nat} .<tree_size, 0>.
@@ -216,7 +216,7 @@ implement content_anchor_of {l}{n}{cs}{tree_size}{position} (data, bytes, nodes,
   if position < 0 then ContentAnchorNone()
   else
     (case+ _anchor_nodes(data, bytes, nodes, position, 0) of
-     | AnchorFound(node, offset) => ContentAnchorAt(node, offset)
-     | AnchorNext(_) => ContentAnchorNone())
+     | ~AnchorFound(node, offset) => ContentAnchorAt(node, offset)
+     | ~AnchorNext(_) => ContentAnchorNone())
 
 end

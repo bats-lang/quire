@@ -85,9 +85,9 @@ fn is_written (kind: written_kind): bool =
    [start, stop), 0 nowhere *)
 fn place_parts {n:int} (place: content_place(n)): @(int, int, int) =
   case+ place of
-  | ContentAtElement(name_offset) => @(1, name_offset, name_offset)
-  | ContentAtPiece(start, stop) => @(2, start, stop)
-  | ContentNowhere() => @(0, 0, 0)
+  | ~ContentAtElement(name_offset) => @(1, name_offset, name_offset)
+  | ~ContentAtPiece(start, stop) => @(2, start, stop)
+  | ~ContentNowhere() => @(0, 0, 0)
 
 (* node and offset made a CFI (whether they have one) and the CFI is read back to a place that has the same CFI;
    the place is the node and offset itself unless offset is at a border of two texts, where it is the end of the
@@ -108,8 +108,8 @@ in
       val @(first_frozen, first_bytes) = $A.freeze<byte>(first)
       val found = (if length > 0 then cfi_anchor(data, bytes, nodes, first_bytes, length) else ContentAnchorNone())
       val () = (case+ found of
-        | ContentAnchorNone() => fail(what)
-        | ContentAnchorAt(found_node, found_offset) => let
+        | ~ContentAnchorNone() => fail(what)
+        | ~ContentAnchorAt(found_node, found_offset) => let
             val second = $A.alloc<byte>(512)
             val @(again_kind, again_length) = written_parts(anchor_cfi(data, bytes, nodes, found_node, found_offset, 1, idref, 0, 9, second, 512))
             val () = expect(is_written(again_kind) && again_length = length, what)

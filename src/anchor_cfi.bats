@@ -27,11 +27,11 @@ staload "content_numbers.sats"
 implement anchor_cfi {l}{n}{cs}{tree_size}{bl}{bn}{il}{idref_size}{idref_offset,idref_len}
   (data, bytes, nodes, node, offset, index, idref, idref_offset, idref_len, buf, cap) =
   case+ content_place_of(data, bytes, nodes, node) of
-  | ContentNowhere() => CfiNowhere()
-  | ContentAtElement(name_offset) =>
+  | ~ContentNowhere() => CfiNowhere()
+  | ~ContentAtElement(name_offset) =>
     if offset = 0 then cfi_make(data, nodes, name_offset, index, idref, idref_offset, idref_len, buf, cap)
     else CfiNowhere()
-  | ContentAtPiece(start, stop) =>
+  | ~ContentAtPiece(start, stop) =>
     (case+ cfi_position_of_units(data, start, stop, offset) of
      | ~UnitsEnded() => CfiNowhere()
      | ~UnitsAt(position) => cfi_make(data, nodes, position, index, idref, idref_offset, idref_len, buf, cap))
