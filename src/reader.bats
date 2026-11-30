@@ -4923,16 +4923,18 @@ fn _spine_build (serial: int): $P.promise(spine_built, $P.Chained) =
      | ~NoPiece() => $P.ret<spine_built>(SpineNotBuilt())
      | ~Piece(compressed_owner, opf_compressed) => let
          val _ = book_read(serial, file_size, opf_data_start, opf_compressed, opf_compressed_size)
-         val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(opf_compressed)
-         val decompressing = decompress(compressed_bytes, opf_compressed_size, zip_compression(opf_method))
-         val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-         val () = piece_free(compressed_owner, $A.thaw<byte>(compressed_frozen))
+         (* the entry's bytes are lent as a barr and taken with its proofs (#1170, a piece of #850); an entry of
+            over 1048576 bytes is taken whole too (arena-text) *)
+         val taken_text = (let
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(opf_compressed)
+             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(opf_method), compressed_barr, opf_compressed_size)
+             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
+           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
        in
-         $P.and_then<decompressed><spine_built>(decompressing, llam(inflated) =>
-           case+ take_text(inflated) of
-           | ~NoContentBytes() => $P.ret<spine_built>(SpineNotBuilt())
-           | ~ContentBytes(opf_owner, opf_buf, opf_size) => let
-               val @(opf_frozen, opf_bytes) = $A.freeze<byte>(opf_buf)
+           case+ taken_text of
+           | ~TextTaken(_, _, _, _ | opf_owner, opf_buf, opf_size) => let
+               val @(opf_frozen, opf_cells) = $A.barr_freeze(opf_buf)
+               val opf_bytes = $A.cborrow_view(opf_frozen, opf_cells)
                val opf_nodes = $X.parse_document(opf_bytes, opf_size)
                val total = count_spine_items(opf_bytes, opf_nodes)
                (* The OPF's directory, e.g. "OEBPS/" of "OEBPS/content.opf",
@@ -4960,12 +4962,15 @@ fn _spine_build (serial: int): $P.promise(spine_built, $P.Chained) =
                val () = _lang_locate(opf_bytes, opf_nodes)
                val () = _font_locate(serial, file_size, opf_name_offset, prefix_len, opf_bytes, opf_size, opf_nodes)
                val () = $X.free_nodes(opf_nodes)
-               val () = $A.drop<byte>(opf_frozen, opf_bytes)
-               val () = piece_free(opf_owner, $A.thaw<byte>(opf_frozen))
+               val () = $A.cborrow_view_drop(opf_frozen, opf_bytes)
+               val () = $A.cborrow_drop(opf_frozen, opf_cells)
+               val () = text_give_back(opf_owner, $A.barr_thaw(opf_frozen))
              in
                (* the size most of the book's text is set in, measured before the first chapter is shown (quire#431) *)
                $P.and_then<measured><spine_built>(publisher_size_measure(serial, chapter_total), llam(_) => $P.ret<spine_built>(SpineBuilt()))
-             end)
+             end
+           (* an OPF that cannot be read builds no chapters *)
+           | other => let val () = text_taken_free(other) in $P.ret<spine_built>(SpineNotBuilt()) end
        end)
 
 (* Box which, a child of the page (styled as .caf.fixed>* is): a
