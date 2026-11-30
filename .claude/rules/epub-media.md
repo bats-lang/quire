@@ -147,9 +147,7 @@ that wins is named:
   it cannot: the rows `lay-pp-xhtml-icb`, `_multi`, `_multi_declarations`, `_repeated-in-meta`
   and `_units` pass since #1066 (a fixed page keeps the book's sheet, in the fixed grammar of
   the css package, clipped at the page's box, and the dark themes take its colours as in
-  reflow). `cnt-svg-css-inclusion` still fails: the page's `<style>` that paints an svg needs
-  the css package's walk for plain selectors (no `[data-book-element]` scope, no container
-  prefix), which it has not (the change is bats-lang/css's, named on quire#1149, blocked on bats-lang/css#104).
+  reflow). `cnt-svg-css-inclusion` passes since #1149 (the svg's picture holds the page's style, below).
   `css-epub-*`, `mol-css` and `ocf-font_obfuscation` stay failing by the decisions below.
   The colours are the app's, each text and ground pair proven 4.5:1 in each theme (`SURF`),
   and the size, margins, spacing, Justify, Hyphenation and Font settings are the reader's, so
@@ -183,10 +181,20 @@ one DOM shared with its own interface, so a `<style>` in an svg would be a globa
 that could restyle the interface (what the proofs of `style.bats` and #411 are about), an
 id could collide with the app's, and a book may never put a script-capable element there.
 A sandboxed image has the same drawing, its own style scope and no script or outside load.
-Cost: the page CSS does not reach it (`cnt-svg-css-inclusion`: the page's `<style>` needs a
-plain-selector walk in the css package, quire#1149 and bats-lang/css#104), its links and scripts do
+Cost: the page CSS reaches it only through the copy below (`cnt-svg-css-inclusion`), its links and scripts do
 nothing, it uses system fonts, and a dark theme does not recolour its black text (the image
 dimming setting applies).
+
+**The page's style that paints an svg (keyword: svg style, #1149, css#104)**: the page's own
+`<style>` texts (the head's and a body's, when the book's styles are on) are read by the css
+package in its SVG paint grammar (`book_sheet_read_at`, grammar 3) and written by
+`book_sheet_pieces_plain`: selectors as the sheet wrote them, no container scope, only the
+paint declarations the grammar keeps. The text (at most 16384 bytes: a rule that does not fit
+is not kept, nor is anything after it) is held for the chapter (`_svg_style`, reset with the
+chapter's sheets and before a facing page) and written by `_load_svg_with` as a `<style>` right
+after the svg's opening tag in the picture's own copy, so it paints the picture and reaches
+nothing of the page. An svg with no children, and a chapter with no such rule, are the picture
+as before. `e2e/w3c-epub-tests.spec.js` (`cnt-svg-css-inclusion`, book `svg-page-style`).
 
 ## MathML is the browser's (#419, #408)
 

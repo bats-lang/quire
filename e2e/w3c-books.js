@@ -124,6 +124,9 @@ const SVG_INLINE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"
       <defs><style type="text/css"><![CDATA[ .fil0 { fill: red } ]]></style></defs>
       <g id="layer"><rect class="fil0" x="0" y="0" width="100" height="60"/></g>
     </svg>`;
+const SVG_PAINTED_BY_PAGE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60" style="width: 70%">
+      <g id="layer"><rect class="fil0" x="0" y="0" width="100" height="60"/></g>
+    </svg>`;
 const SVG_DOCUMENT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60">
   <defs><style type="text/css"><![CDATA[ .fil0 { fill: red } ]]></style></defs>
   <g id="layer"><rect class="fil0" x="0" y="0" width="100" height="60"/></g>
@@ -394,6 +397,13 @@ export const w3cBooks = {
     title: 'Inline SVG',
     items: [page('one', `<p>Test passes if you can see an image.</p>
     ${SVG_INLINE}`, {}, { properties: 'svg' })],
+    spine: [{ idref: 'one' }],
+  })),
+  // the page's own <style> paints the svg (cnt-svg-css-inclusion, quire#1149): the svg itself says no fill
+  'svg-page-style': book(() => packageEpub({
+    title: 'Inline SVG painted by the page',
+    items: [page('one', `<p>Test passes if you can see a red image.</p>
+    ${SVG_PAINTED_BY_PAGE}`, { head: '<style type="text/css">.fil0 { fill: red; }</style>' }, { properties: 'svg' })],
     spine: [{ idref: 'one' }],
   })),
   'svg-document': book(() => packageEpub({

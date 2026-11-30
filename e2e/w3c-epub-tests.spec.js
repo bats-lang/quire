@@ -518,6 +518,13 @@ test('cnt-svg-css (must): the svg is a picture of its own, its style neither rea
   expect(source).toMatch(/^blob:/);
 });
 
+test('cnt-svg-css-inclusion (must): the page\'s own style that paints an svg applies to it (quire#1149)', async ({ page }) => {
+  await start(page);
+  await readW3cBookScrolled(page, 'svg-page-style', 'Inline SVG painted by the page');
+  const [red, green, blue] = await pictureColour(page);
+  expect([red, green, blue]).toEqual([255, 0, 0]);
+});
+
 // ---- MathML ----
 
 test('cnt-mathml-support (must): a math element is drawn as an equation: MathML elements, a fraction set one number over the other', async ({ page }) => {
