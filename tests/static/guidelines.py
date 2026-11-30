@@ -583,8 +583,9 @@ def marks_after(api, repository, number, root=ROOT):
     return marks
 
 
-def github(event_name, event, repository, api, phrases, run_url=''):
-    """Lint what the event is about and report it; the exit code is 1 when something is wrong."""
+def github(event_name, event, repository, api, phrases, run_url='', root=ROOT):
+    """Lint what the event is about and report it; the exit code is 1 when something is wrong. root is the checkout whose
+    test.fixme marks count (quire#1136: a test gives its own, so a mark in the real tree changes no result)."""
     if event_name == 'issues':
         issue = event['issue']
         # a ticket's table rows are read like its other lines (row 13 asks for the ticket text); a phrase quoted in a
@@ -613,7 +614,7 @@ def github(event_name, event, repository, api, phrases, run_url=''):
         findings = []
         description = 'exempt: a bot or a relock branch'
     else:
-        findings = lint_pr_body(pull.get('body') or '', head, phrases, marks_after(api, repository, number))
+        findings = lint_pr_body(pull.get('body') or '', head, phrases, marks_after(api, repository, number, root))
         review = newest_review(all_pages(api, f'repos/{repository}/issues/{number}/comments'))
         if review:
             findings += [f'{finding} (the review comment {review["html_url"]})' for finding in lint_review(review['body'], phrases)]
