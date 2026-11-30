@@ -15,6 +15,7 @@
 staload "epub_xml.sats"
 staload "entity.sats"
 staload "book.sats"
+staload "text_proved.sats"
 staload "locator.sats"
 staload "paths.sats"
 staload "ui.sats"
@@ -548,16 +549,18 @@ in
      | ~NoPiece() => $P.ret<int>(0)
      | ~Piece(compressed_owner, compressed) => let
          val _ = book_read(serial, file_size, data_offset, compressed, data_size)
-         val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
-         val decompressed = decompress(compressed_bytes, data_size, zip_compression(method))
-         val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-         val () = piece_free(compressed_owner, $A.thaw<byte>(compressed_frozen))
+         (* the entry's bytes are lent as a barr and taken with its proofs (#1163, a piece of #850); an entry of
+            over 1048576 bytes is taken whole too (arena-text) *)
+         val taken_text = (let
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, data_size)
+             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
+           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
        in
-         $P.and_then<decompressed><int>(decompressed, llam(inflated) =>
-           case+ take_text(inflated) of
-           | ~NoContentBytes() => $P.ret<int>(0)
-           | ~ContentBytes(content_owner, content, content_size) => let
-               val @(content_frozen, content_bytes) = $A.freeze<byte>(content)
+           case+ taken_text of
+           | ~TextTaken(_, _, _, _ | content_owner, content, content_size) => let
+               val @(content_frozen, content_cells) = $A.barr_freeze(content)
+               val content_bytes = $A.cborrow_view(content_frozen, content_cells)
                val nodes = $X.parse_document(content_bytes, content_size)
                val contents_raw = _walk_nodes(content_bytes, nodes, ncx, PartContents(), false, 0, raw_nil())
                val pages_raw = _walk_nodes(content_bytes, nodes, ncx, PartPages(), false, 0, raw_nil())
@@ -575,10 +578,12 @@ in
                val back_matter = _first_chapter(text_end)
                val () = toc_free(text_end)
                val () = (if back_matter >= 1 then book_text_end_set(serial, back_matter) else ())
-               val () = $A.drop<byte>(content_frozen, content_bytes)
-               val () = piece_free(content_owner, $A.thaw<byte>(content_frozen))
+               val () = $A.cborrow_view_drop(content_frozen, content_bytes)
+               val () = $A.cborrow_drop(content_frozen, content_cells)
+               val () = text_give_back(content_owner, $A.barr_thaw(content_frozen))
                val () = _contents_put(TocCell(contents, contents_count))
-             in $P.ret<int>(contents_count) end)
+             in $P.ret<int>(contents_count) end
+           | other => let val () = text_taken_free(other) in $P.ret<int>(0) end
        end)
 end
 
