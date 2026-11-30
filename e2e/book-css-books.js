@@ -3,7 +3,8 @@
 // inside the book's container, in a layer under the reader's own rules, and
 // overrides a small subset with `!important`: the size, the font, the
 // spacings, the alignment, the margins and, in the dark themes, the colours.
-// The sheet below says each of those the way a publisher would, so a spec
+// The sheet below says each of those the way a publisher would, borders in longhands
+// (the css package keeps no `border`, `border-left` shorthand, and no border colour in reflow), so a spec
 // can see the book's rule lose where the reader's setting wins and win where
 // nothing overrides it.
 
@@ -17,10 +18,10 @@ const filler = 'lorem ipsum dolor sit amet '.repeat(10);
 export const styledSheet = `
 body { color: #000; background: #fff; font-family: Georgia, serif; font-size: 12px; line-height: 1.1;
   text-align: right; hyphens: none; margin: 0 80px; padding: 0 40px; }
-h1 { color: #990000; text-align: center; font-size: 2em; border-bottom: 3px solid #990000; }
+h1 { color: #990000; text-align: center; font-size: 2em; border-bottom-width: 3px; border-bottom-style: solid; }
 p { text-indent: 1.5em; margin: 0 0 .6em; line-height: 3; text-align: center;
   letter-spacing: 4px; word-spacing: 10px; }
-p.rule { border-left: 4px solid #990000; padding-left: .5em; }
+p.rule { border-left-width: 4px; border-left-style: solid; padding-left: .5em; }
 p.faint { color: #777777; }
 p.dark { color: #333333; }
 p.imp { font-size: 99px !important; color: #000 !important; }
