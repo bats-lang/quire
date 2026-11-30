@@ -19,7 +19,7 @@ import { createGunzip, createGzip, gunzipSync, gzipSync } from 'node:zlib';
 import { createInterface } from 'node:readline';
 import { test, expect } from './fixtures.js';
 import { arm, capture, CAPTURE_MOST_MS, CRASH_RECORD_MOST_MS, NATIVE_MOST_MS, stallWatch as makeWatch } from './stall-capture.js';
-import { capabilities, diskEvidence, missingEvidence, pageState, parseBlocked, symbolEvidence } from './evidence.js';
+import { capabilities, diskEvidence, incompleteCapture, missingEvidence, pageState, parseBlocked, symbolEvidence } from './evidence.js';
 import { pixelDiff } from './relaunch.js';
 import { captureSummary, missingFields } from './evidence-check.js';
 import { futexAnalysis, inputPathOf, ringContent, ringReach, traceEvents } from './flight-recorder.js';
@@ -1680,6 +1680,26 @@ test('a ring file of two captures whose later snapshot wrapped past a wait is no
   const unnumbered = await futexAnalysis(plain, { address: '7ffd1209ede8', tid: 3289 });
   expect(unnumbered.segments).toEqual([{ entries: null, written: null, overwritten: null, cpuStarts: { '001': 90.0, '003': 98.0 }, completeFrom: 98.0 }]);
   expect(unnumbered.ringCompleteFrom).toBe(98.0);
+});
+
+test('a ring wrapped between the wait and the snapshot is no hole in the capture; one that lost nothing, with the wait missing, is (quire#1140, ring wrapped)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const { gzipSync } = await import('node:zlib');
+  const quiet = (cpu, at) => `  libuv-worker-4372    [00${cpu}] .....   ${at.toFixed(6)}: sys_futex -> 0x0`;
+  const rows = [quiet(2, 20.1), quiet(0, 21.0), quiet(3, 21.5), quiet(1, 22.0), quiet(2, 23.0)];
+  const read = async (name, counts) => {
+    const file = testInfo.outputPath(`${name}.txt.gz`);
+    writeFileSync(file, gzipSync([`# entries-in-buffer/entries-written: ${counts}   #P:4`, '# the snapshot of the ring taken for this capture; clock: mono', ...rows].join('\n') + '\n'));
+    return futexAnalysis(file, { address: '7ffd1209ede8', tid: 3289 });
+  };
+  const captureOf = (ring) => ({ futex: [{ pid: 3289, memory: { bytes: '00' }, ring }] });
+  // the wait began before the ring's oldest event and the buffers overwrote events since (the run of the issue: 9758478 written, 1117184 in the buffer)
+  const wrapped = await read('wrapped', '5/50');
+  expect(wrapped.waiter.lastWait, 'the wait is not in the file').toBeNull();
+  expect(incompleteCapture(captureOf(wrapped)), 'a wrapped ring proves nothing of the wait: no hole').toEqual([]);
+  // the same events with nothing overwritten: the wait is missing from a complete ring, a hole
+  const whole = await read('whole', '5/5');
+  expect(incompleteCapture(captureOf(whole))).toEqual([expect.stringMatching(/^futex wait of renderer 3289 \(not in the kernel ring/)]);
 });
 
 test('the press record reads a press that was released, one that was not, and one that a capture listener on window stopped (quire#1079)', async ({}, testInfo) => {

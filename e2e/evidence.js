@@ -229,6 +229,12 @@ export function fdPeers(pid, fd, proc = '/proc') {
   return found;
 }
 
+/** Whether the ring file lost events to its buffers wrapping (a segment overwrote, or the latest first event of the CPUs is after the oldest), so a wait missing from it may only be older than what is left. Keyword: ring wrapped. */
+export function ringWrapped(ring) {
+  if ((ring.segments || []).some((each) => each.overwritten > 0)) return true;
+  return typeof ring.ringStart === 'number' && typeof ring.ringCompleteFrom === 'number' && ring.ringCompleteFrom > ring.ringStart;
+}
+
 /**
  * The fields of a frozen capture that should hold something and do not, each named: the capture's own error, the futex word's
  * memory, the ring's analysis, a wait that is not in the ring (older than the ring, or lost). A frozen capture whose futex
@@ -244,7 +250,8 @@ export function incompleteCapture(capture) {
     if (each.memory && each.memory.error) missing.push(`futex word memory of renderer ${each.pid} (${each.memory.error})`);
     if (typeof each.ring === 'string') missing.push(`futex ring analysis of renderer ${each.pid} (${each.ring})`);
     else if (each.ring && each.ring.error) missing.push(`futex ring analysis of renderer ${each.pid} (${each.ring.error})`);
-    else if (each.ring && each.ring.waiter && each.ring.waiter.lastWait === null) missing.push(`futex wait of renderer ${each.pid} (not in the kernel ring: it began before the ring or was lost)`);
+    // a ring that overwrote events (ring wrapped, quire#1140) proves nothing of a wait missing from it, as the ringReach rule of the watchdog spec has it (#993, #1137): only a ring that lost nothing makes the absence a hole
+    else if (each.ring && each.ring.waiter && each.ring.waiter.lastWait === null && !ringWrapped(each.ring)) missing.push(`futex wait of renderer ${each.pid} (not in the kernel ring: it began before the ring or was lost)`);
   }
   return missing;
 }
