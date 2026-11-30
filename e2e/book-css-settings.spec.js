@@ -55,7 +55,10 @@ test('the font setting wins over the book\'s font, except for code', async ({ pa
   for (const selector of ['dark', 'h1', 'em', 'li', 'blockquote p']) {
     expect((await styleOf(el(page, selector), ['fontFamily'])).fontFamily, selector).toMatch(/^"?Inter/);
   }
-  expect((await styleOf(el(page, 'code'), ['fontFamily'])).fontFamily, 'code keeps the book\'s font').toContain('Courier');
+  // the css package keeps a generic family and a family the book declares a face for, so the book's
+  // `'Courier New', monospace` is kept as `monospace`: code keeps the book's, not the reader's Inter
+  const code = (await styleOf(el(page, 'code'), ['fontFamily'])).fontFamily;
+  expect(code, 'code keeps the book\'s font').toBe('monospace');
   expect(errors).toEqual([]);
 });
 
@@ -97,9 +100,9 @@ test('the alignment and hyphenation are the reader\'s, except headings, which ke
 test('the margins setting is the only horizontal margin: the book body\'s do not add to it', async ({ page }) => {
   const errors = await open(page, 'Styled Margins');
   // html and body are not made as elements (book-text.md): the book's `body { margin: 0 80px; padding: 0 40px }`
-  // has no element to land on, so a paragraph starts exactly at the container's padding, which the setting writes
+  // has no element to land on, so the first block (the heading, at the start of the first column) starts exactly at the container's padding, which the setting writes
   const left = async () => {
-    const [b, c, pad] = await Promise.all([el(page, 'dark').boundingBox(), container(page).boundingBox(), styleOf(container(page), ['paddingLeft'])]);
+    const [b, c, pad] = await Promise.all([el(page, 'h1').boundingBox(), container(page).boundingBox(), styleOf(container(page), ['paddingLeft'])]);
     return { gap: b.x - c.x, padding: px(pad.paddingLeft) };
   };
   const before = await left();
