@@ -276,8 +276,9 @@ text is optional) is in #592.
   (`book_rules.bats`, the gate for `[data-book-layout="2"]`, pseudo-elements
   too). A `style` attribute is read through `outside_sink_style`. The book's
   body is an element of its own (`book-body`, in the container) whose `dir` is
-  the content document's own, else `auto`; the container keeps the page
-  progression's `dir`. `e2e/book-css-fixed.spec.js`, `e2e/book-css-body.spec.js`,
+  the content document's own, else `auto` where the book's language alone makes the
+  page right to left, else none (the container's progression is inherited, `reader.spec.js`
+  "a book read right to left"); the container keeps the page progression's `dir`. `e2e/book-css-fixed.spec.js`, `e2e/book-css-body.spec.js`,
   the `lay-pp-xhtml-icb*` rows of `e2e/w3c-epub-tests.spec.js`.
 * **Spreads.** Fixed pages are shown two at a time as the Columns setting says
   (Two always, One never) and at Auto as `rendition:spread` says

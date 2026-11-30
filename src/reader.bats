@@ -3559,8 +3559,8 @@ fn _body_attr_literal {doc_location:agz}{value_len:pos | value_len < 256}
 in release_bytes(value_frozen, value_bytes) end
 
 (* The body of the document as an element of the book's container, which the chapter's top-level nodes are children of, with
-   the direction its own text names (its html's or its own dir), else auto, which the browser resolves from the text; the
-   container keeps the page's progression (keyword: book body, #416) *)
+   the direction its own text names (its html's or its own dir), else auto where the book's language alone makes the
+   page right to left (as a block's, keyword: content direction), else none, so the container's progression is inherited (keyword: book body, #416) *)
 fn _body_make {doc_location:agz}{l:agz}{n:pos}{cs:$A.cells}{b:bool}{name_offset,name_len:nat | name_offset + name_len <= n}
   (own: OUTSIDE_OPT(cs, b) | doc: !$D.document(doc_location), bytes: !$A.cborrow(l, n, cs), as_book: bool b,
    name_offset: int name_offset, name_len: int name_len): void =
@@ -3581,7 +3581,7 @@ fn _body_make {doc_location:agz}{l:agz}{n:pos}{cs:$A.cells}{b:bool}{name_offset,
         (case+ !_root_dir of
          | RootDirLtr() => _body_attr_literal(doc, $D.Dir, "ltr")
          | RootDirRtl() => _body_attr_literal(doc, $D.Dir, "rtl")
-         | RootDirNone() => _body_attr_literal(doc, $D.Dir, "auto"))
+         | RootDirNone() => if !_auto_direction then _body_attr_literal(doc, $D.Dir, "auto") else ())
       else ()
     end
     else ()
