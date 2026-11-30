@@ -800,7 +800,8 @@ fn _control {document_loc,parent_loc,id_loc:agz}{parent_len,id_len:pos | parent_
   | ~CNamedByContent(class_name) => _document_button(document, parent_bytes, parent_len, id_bytes, id_len, class_name)
   | ~CSwatch(class_name, name) => let
       val () = _document_button(document, parent_bytes, parent_len, id_bytes, id_len, class_name)
-    in _document_attr(document, id_bytes, id_len, $D.Aria("label"), name) end
+      val () = _document_attr(document, id_bytes, id_len, $D.Aria("label"), name)
+    in _document_text(document, id_bytes, id_len, name) end
   | ~CLinkOut(class_name, label) => let
       val () = $D.add_element(document, parent_bytes, parent_len, id_bytes, id_len, $D.A)
       val () = _document_attr(document, id_bytes, id_len, $D.Class, class_name)
