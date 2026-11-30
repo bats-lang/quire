@@ -149,7 +149,7 @@ that wins is named:
   the css package, clipped at the page's box, and the dark themes take its colours as in
   reflow). `cnt-svg-css-inclusion` still fails: the page's `<style>` that paints an svg needs
   the css package's walk for plain selectors (no `[data-book-element]` scope, no container
-  prefix), which it has not (the change is bats-lang/css's, named on quire#1066).
+  prefix), which it has not (the change is bats-lang/css's, named on quire#1149, blocked on bats-lang/css#104).
   `css-epub-*`, `mol-css` and `ocf-font_obfuscation` stay failing by the decisions below.
   The colours are the app's, each text and ground pair proven 4.5:1 in each theme (`SURF`),
   and the size, margins, spacing, Justify, Hyphenation and Font settings are the reader's, so
@@ -184,7 +184,7 @@ that could restyle the interface (what the proofs of `style.bats` and #411 are a
 id could collide with the app's, and a book may never put a script-capable element there.
 A sandboxed image has the same drawing, its own style scope and no script or outside load.
 Cost: the page CSS does not reach it (`cnt-svg-css-inclusion`: the page's `<style>` needs a
-plain-selector walk in the css package, #1066), its links and scripts do
+plain-selector walk in the css package, quire#1149 and bats-lang/css#104), its links and scripts do
 nothing, it uses system fonts, and a dark theme does not recolour its black text (the image
 dimming setting applies).
 
