@@ -9,7 +9,7 @@
 import { test, expect } from './fixtures.js';
 import { w3cBooks, W3C_TEXT } from './w3c-books.js';
 import {
-  start, rawFile, importFiles, importInput, openBook, bookPage, cards, visibleText, expectBannerSaysWhatToDo, clickControl, dialog, openReadingSettings, readingSettings, card, quiet, place,
+  start, rawFile, importFiles, importInput, openBook, bookPage, cards, visibleText, expectBannerSaysWhatToDo, clickControl, dialog, openReadingSettings, readingSettings, card, quiet, place, indicator,
 } from './helpers.js';
 
 /** Imports the book of that name from w3c-books.js (what makes it the
@@ -18,6 +18,15 @@ async function readW3cBook(page, name, title) {
   const before = await cards(page).count();
   await importFiles(page, [rawFile(`${name}.epub`, w3cBooks[name].bytes())], before + 1);
   await openBook(page, title);
+}
+
+/** As readW3cBook, for a pre-paginated book: its indicator counts spine items, "in book", not "in chapter" (quire#1066) */
+async function readW3cFixed(page, name, title) {
+  const before = await cards(page).count();
+  await importFiles(page, [rawFile(`${name}.epub`, w3cBooks[name].bytes())], before + 1);
+  await card(page, title).click();
+  await expect(bookPage(page)).toBeVisible();
+  await expect(indicator(page)).toContainText('in book');
 }
 
 /** Imports the book, and goes as far into it as the reader lets: the
@@ -253,13 +262,13 @@ async function expectGrid(page, width, height, label) {
 
 test('lay-pp-xhtml-icb (must): a pre-paginated page is its viewport\'s size and its sheet draws the grid on it (quire#1066)', async ({ page }) => {
   await start(page);
-  await readW3cBook(page, 'grid-icb', 'Grid page');
+  await readW3cFixed(page, 'grid-icb', 'Grid page');
   await expectGrid(page, 900, 600, 'the page');
 });
 
 test('lay-pp-xhtml-icb_multi (must): each pre-paginated page has the size of its own viewport and its own sheet (quire#1066)', async ({ page }) => {
   await start(page);
-  await readW3cBook(page, 'grid-icb-multi', 'Grid pages of two sizes');
+  await readW3cFixed(page, 'grid-icb-multi', 'Grid pages of two sizes');
   await expectGrid(page, 900, 600, 'the first page');
   await page.keyboard.press('ArrowRight');
   await expect.poll(async () => { const s = await gridShown(page); return s.box.h > s.box.w; }).toBe(true);
@@ -268,19 +277,19 @@ test('lay-pp-xhtml-icb_multi (must): each pre-paginated page has the size of its
 
 test('lay-pp-xhtml-icb_multi_declarations (must): of two viewport metas the first is the page\'s size (quire#1066)', async ({ page }) => {
   await start(page);
-  await readW3cBook(page, 'grid-icb-declarations', 'Grid page with two viewport metas');
+  await readW3cFixed(page, 'grid-icb-declarations', 'Grid page with two viewport metas');
   await expectGrid(page, 900, 600, 'the page');
 });
 
 test('lay-pp-xhtml-icb_repeated-in-meta (must): of a width and a height repeated in one meta the first are the page\'s size (quire#1066)', async ({ page }) => {
   await start(page);
-  await readW3cBook(page, 'grid-icb-repeated', 'Grid page with a repeated width');
+  await readW3cFixed(page, 'grid-icb-repeated', 'Grid page with a repeated width');
   await expectGrid(page, 900, 600, 'the page');
 });
 
 test('lay-pp-xhtml-icb_units (must): a viewport in pixels with their unit is the page\'s size (quire#1066)', async ({ page }) => {
   await start(page);
-  await readW3cBook(page, 'grid-icb-units', 'Grid page in units');
+  await readW3cFixed(page, 'grid-icb-units', 'Grid page in units');
   await expectGrid(page, 900, 600, 'the page');
 });
 
