@@ -238,6 +238,15 @@ staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 (* The open book's size and regions, or none when no book is open *)
 #pub fn book_meta_get(): $R.option(book_meta)
 
+(* A write's answer already known, as a promise of it: the code 0 is Stored, any other NotStored. Made by bridge's own decode of a
+   code, so no promise of bridge's stored is created here (keyword: stored-answer, quire#1151) *)
+#pub fn stored_answer (code: Int): $P.promise($IDB.stored, $P.Chained)
+
+implement stored_answer (code) = let
+  val @(pending, resolver) = $P.create<Int>()
+  val () = $P.resolve<Int>(resolver, code)
+in $IDB.stored_decode(pending) end
+
 (* Stores the open book's file in IndexedDB under key, from the JS side:
    the promise resolves with whether it was stored (NotStored when no
    book is open) *)
@@ -664,7 +673,7 @@ in
     in stored end
   | _ => let
       val () = book_put(book)
-    in $P.ret<$IDB.stored>($IDB.NotStored()) end
+    in stored_answer(1) end
 end
 
 implement book_read {file_size}{offset,read_len}{out_loc}{out_owner}{out_size} (serial, file_size, offset, out, read_len) = let

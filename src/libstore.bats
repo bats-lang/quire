@@ -1525,10 +1525,10 @@ in free_each(batch) end
 implement batch_commit {count} (batch) = let
   val size = _batch_size(batch)
 in
-  if size <= 0 then let val () = batch_free(batch) in $P.ret<$IDB.stored>($IDB.Stored()) end
-  else if size > 268435456 then let val () = batch_free(batch) in $P.ret<$IDB.stored>($IDB.NotStored()) end
+  if size <= 0 then let val () = batch_free(batch) in stored_answer(0) end
+  else if size > 268435456 then let val () = batch_free(batch) in stored_answer(1) end
   else (case+ piece_new(size) of
-    | ~NoPiece() => let val () = batch_free(batch) in $P.ret<$IDB.stored>($IDB.NotStored()) end
+    | ~NoPiece() => let val () = batch_free(batch) in stored_answer(1) end
     | ~Piece(owner, out) => let
         val () = _batch_fill(out, size, 0, batch)
         val () = batch_free(batch)
