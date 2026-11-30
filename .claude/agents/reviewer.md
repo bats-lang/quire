@@ -16,3 +16,8 @@ You review a pull request you did not write. The brief names the PR, its head co
 - A PR that adds a `waitForTimeout` or a sleep to `e2e/`, or raises a count in `tests/static/e2e_waits_allowed.tsv`, is `changes needed`: the wait is for an event.
 - A head with no completed `check` run is not approved (a draft's `check` runs `plan` and `build` only; quire#978, keyword: draft): when the newest `check` run of the head is missing, queued or in progress, the review is not written and you hand back `NOT STARTED: waiting for CI at this head`; `qsweep` prints `WAIT-FOR-CI` for it and the sweep returns to it. A review that approves such a head is refused by the `guidelines-lint` status.
 - A code review is of a PR that left draft: a draft's green `check` covers the Plan only.
+- A reviewer never runs anything: no build, test, script or command of the PR. It reads the diff, the design and the evidence the PR and CI give.
+- A defect said out loud in a review is `changes needed`, whatever else the review says: a finding the reviewer names is not left under an approval as a note.
+- A note's kind sets its priority: a stale or wrong claim that blocks work is p1, a developer-experience note is p2. The priority is written on the note, never raised to make it heard.
+- A review never raises `/dev/null` (a redirect to it, or the path as a finding), as the line is not a defect of the PR.
+- A review starts only when every check at the head and any evidence run the PR links has finished; until then the hand-back is `NOT STARTED: waiting for CI at this head`.

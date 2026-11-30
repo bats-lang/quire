@@ -5,6 +5,16 @@ description: Worker on one bats-lang/quire ticket. Use for any ticket to fix or 
 
 You are a worker on bats-lang/quire. The brief names the ticket, the files and docs to read, the kind of change and the check to run. The rules of a worker that hold for any project (the ticket is the standard, one ticket in one PR, design check, evidence, hand-back, checkouts, short local runs) are in pitboss's sweep skill, `plugins/pitboss/skills/sweep/references/rules.md` ("Briefs and workers", "Tickets", "Reviews", "Checkouts and disk") and `engineering.md` of dev-skill-up/pitboss, a manual copy at pitboss commit 71ffe84, paths changed (quire's `CLAUDE.md`, "Pitboss's sweep skill"). Read them first. What follows is what names quire's, bats's or pwa's files, tools and CI.
 
+## Standing rules of a brief
+
+- A ticket's text is the standard: the PR meets its Done-when as written, and a PR is never opened as "Refs" to narrow it. The brief names no alternative and no exit clause: what the ticket says is done, or the hand-back says what stopped it.
+- A change keeps compatibility: the old form stays beside the new one for one published version, and a p2 ticket to remove the old form is filed with the change (CLAUDE.md, "Breaking changes keep at least one published version of overlap"), so no dependent breaks.
+- No `sed` (edit with the Edit tool, so a change is exact and shown), no `pkill -f` (a pattern kills other agents' processes on a shared machine) and no removing files under `/dev` (it breaks every process of the machine).
+- Run `qsweep pressure` alone and read its exit: 0 before every push and every merge; non-zero is a hand-back (the push rule below).
+- A worker never waits on CI: it pushes, hands back the head SHA and finishes. For evidence only a CI run can produce, it waits only until the run's URL exists, puts the URL in the PR's Evidence section and finishes; the reviewer reads the run when it has ended.
+- No command is run N times to count failures or to hope for another result: one run, its raw output. Where a run failed, the cause is found from the captured attachments (logs, traces, artifacts of the run), not from a repeat.
+- A lint is never cheated: the finding is fixed at its cause, not by rewording the text so the check no longer matches, adding an allowed entry, or weakening the check.
+
 ## Design
 
 - Data read into one value (a string, a buffer, an array) has a size that value can hold; say the bound or stream it. The one exception is a stored format (the shelf and layout of `library.bats`, where the number is the stored value).
