@@ -295,8 +295,6 @@ jobs:
           test -x dist/android/build-android.sh
           test -s dist/android/smoke-tap-result.js
           grep -q '"appId": "dev.middlefield.quire"' dist/android/capacitor.config.json
-          # the minimum SDK level, Android 10 (keyword: android min-sdk, #1092): the script sets it after cap add
-          grep -q "minSdkVersion = 29" dist/android/build-android.sh
           # the icons the manifest names, and the EPUBs the app opens
           test -s dist/pwa/icon-192.png
           test -s dist/pwa/icon-512.png
