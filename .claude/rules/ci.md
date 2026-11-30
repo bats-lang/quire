@@ -630,3 +630,21 @@ reports `the kernel ring did not start (no tracefs, or sudo refused: see the run
   (what `check.yml` uses) restores that mode. A `bsdtar` extraction on the machine gave 0664
   instead (quire#765, comment 6325973318), and that run needed `chmod 0755` on the two before it
   could spawn them (comment 6325769875). The extracted browser is about 4.4 GB.
+
+## Queue flood: what each workflow does with a superseded event (quire#1221, keyword: queue flood)
+
+On 2026-11-30, 98 runs sat queued, none running: hosted capacity drains slower than events arrive, so a run that is superseded
+still waits its turn unless it is cancelled or never asks for a runner.
+
+* `guidelines-lint.yml`: a comment on a ticket (not a pull request) is no text it lints (`github()` of `tests/static/guidelines.py`
+  returns at once), so the job's `if` skips it and a skipped job asks for no runner; 25 of the 45 queued runs were these. Its
+  `concurrency` is the job's, not the workflow's: a skipped job never joins the group, so a comment on a ticket no longer cancels the
+  ticket's own lint (the old workflow-level group `guidelines-lint-<number>` did). The group is by kind and number (`ticket-N`,
+  `pull-N`), so a newer event of the same ticket or pull request cancels the older one. It is not one group for the workflow: the
+  lint of a ticket reads that ticket only, so a ticket filed after another would cancel its lint and leave it unlinted.
+* `check.yml`: one group for each pull request (`check-pull_request-<number>`, the draft in its own), `cancel-in-progress` for
+  `pull_request` only; `merge_group` and `push` never cancel except a destroyed queue entry. Seen at work: of the last 60 runs on
+  pull requests 7 were cancelled, and no pull request had two queued heads.
+* `text-lint.yml` and `canonical-files.yml` are the callers of repository-prototype's shared workflows, which hold the group
+  (`text-lint-<repository>-<number>`, and since repository-prototype#735 `canonical-files-<repository>-<number>`), each with
+  `cancel-in-progress`; the caller's text is a template of every repository, so it carries none of its own.
