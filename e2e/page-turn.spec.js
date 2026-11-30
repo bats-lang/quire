@@ -12,6 +12,7 @@
 // `gen-pwa test` runs alone on one worker before the rest (#499).
 
 import { test, expect } from './fixtures.js';
+import { styledLong } from './book-css-books.js';
 import { start, readBook, place, bookPage, chapters, clickControl, rawMouse, clockNow, expectMoment, placeChanged, touchPath, straight } from './helpers.js';
 
 const book = (title, rtl = false) => ({ title, author: 'Turn Tests', rawChapters: chapters(2, 20), rtl });
@@ -216,6 +217,38 @@ test.describe('a page turn on a long chapter', { tag: '@serial' }, () => {
     const ms = (times) => times.map(Math.round).join(', ');
     // printed, so each CI run shows the margin
     console.log(`first frames: animated ${ms(animated)} ms, instant ${ms(instant)} ms`);
+    expect(animated[2], `first frames: animated ${ms(animated)} ms, instant ${ms(instant)} ms`)
+      .toBeLessThanOrEqual(instant[2] + 30);
+  });
+});
+
+// The same timing with a book whose sheet styles every paragraph (quire#1131, keyword: book css):
+// the rules of the book are in the restyle each time the kept copy is shown (a pseudo-element
+// selector in an always-on rule cost 24 to 31 ms there, #1128)
+test.describe('a page turn on a long chapter of a styled book', { tag: '@serial' }, () => {
+  test('a styled book starts within 30 ms of an instant turn\'s first frame', async ({ page }) => {
+    await start(page);
+    const opts = styledLong('A Long Styled Chapter', 2, 900);
+    await readBook(page, { ...opts, author: 'Turn Tests' });
+    await expect.poll(() => page.locator('[aria-hidden="true"] p').count()).toBeGreaterThan(0);
+    const turns = async () => {
+      const times = [];
+      for (let i = 0; i < 6; i++) {
+        await watchFirstFrame(page);
+        await page.keyboard.press(i % 2 ? 'ArrowLeft' : 'ArrowRight');
+        times.push(await firstFrame(page));
+        await expect.poll(async () => (await place(page)).p).toBe(i % 2 ? 1 : 2);
+        await expect.poll(() => copies(page)).toBe(1);
+      }
+      times.sort((x, y) => x - y);
+      return times;
+    };
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const instant = await turns();
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const animated = await turns();
+    const ms = (times) => times.map(Math.round).join(', ');
+    console.log(`styled first frames: animated ${ms(animated)} ms, instant ${ms(instant)} ms`);
     expect(animated[2], `first frames: animated ${ms(animated)} ms, instant ${ms(instant)} ms`)
       .toBeLessThanOrEqual(instant[2] + 30);
   });

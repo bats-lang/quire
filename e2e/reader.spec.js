@@ -11,6 +11,7 @@ import {
   importFiles, indicator, chapterBody, oneColumn, selectText, selectionButton, selectionPick,
   readingSettings, openReadingSettings, expectBarFollows, libraryShown,
   rawMouse, clockNow, expectMoment, touchPath, straight, scrollRested, quiet,
+  indicatorTitled,
 } from './helpers.js';
 
 const book = (title, n = 3, paras = 20) => ({ title, author: 'Reader Tests', rawChapters: chapters(n, paras) });
@@ -923,7 +924,7 @@ test('the place is kept when the app is hidden and then closed', async ({ page }
   await reload(page);
   // back in the book, on its page, without the library in between
   await expect(bookPage(page)).toBeVisible();
-  await expect(indicator(page)).toContainText('in chapter');
+  await indicatorTitled(page);
   await expect.poll(() => place(page)).toEqual(at);
 });
 
@@ -939,14 +940,14 @@ test('a reload in the middle of a book comes back to that page, and one in the l
   const top = (await startsOnPage(page))[0];
   await reload(page);
   await expect(bookPage(page)).toBeVisible();
-  await expect(indicator(page)).toContainText('in chapter');
+  await indicatorTitled(page);
   await expect.poll(() => place(page)).toEqual(at);
   expect(await onPage(page, top)).toBe(true);
   // the library is never shown on the way
   await expect(librarySearch(page)).toBeHidden();
   // again, straight after
   await reload(page);
-  await expect(indicator(page)).toContainText('in chapter');
+  await indicatorTitled(page);
   await expect.poll(() => place(page)).toEqual(at);
   // left for the library: a reload stays there
   await toLibrary(page);
@@ -968,7 +969,7 @@ test('a reload in a real book comes back to its page', async ({ page }) => {
   const at = await place(page);
   const top = (await startsOnPage(page))[0];
   await reload(page);
-  await expect(indicator(page)).toContainText('in chapter');
+  await indicatorTitled(page);
   // the same page, with the same text at its top (the chapter's page
   // count may settle once its illustration has loaded)
   await expect.poll(async () => { const { ch, p } = await place(page); return { ch, p }; }).toEqual({ ch: at.ch, p: at.p });
