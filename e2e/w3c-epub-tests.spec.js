@@ -230,6 +230,60 @@ test('nav-non-text_img, nav-non-text_img_title (should): a navigation link that 
   expect(rows.map(row => row.trim())).toEqual(['Start page', 'Description of the Abbey']);
 });
 
+/** The grid page shown: the page's box, the book's grid in it and its red cell, each as the pixels on screen, and the cell's colours */
+const gridShown = page => bookPage(page).evaluate(doc => {
+  const rect = e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+  const cells = [...doc.querySelectorAll('[data-book-container] [data-book-element]')];
+  const blue = cells.find(e => getComputedStyle(e).backgroundColor === 'rgb(0, 0, 255)');
+  const red = cells.find(e => getComputedStyle(e).backgroundColor === 'rgb(255, 0, 0)');
+  const box = doc.querySelector('[data-book-container]').getBoundingClientRect();
+  return { box: { x: box.x, y: box.y, w: box.width, h: box.height }, blue: blue ? rect(blue) : null, red: red ? rect(red) : null };
+});
+
+/** The grid fills the page's box, the red cell is its first quarter, and the page has the shape of the viewport */
+async function expectGrid(page, width, height, label) {
+  await expect.poll(async () => (await gridShown(page)).blue !== null, `${label}: the book's sheet is drawn`).toBe(true);
+  const shown = await gridShown(page);
+  expect(shown.box.w / shown.box.h, `${label}: the page has its viewport's shape`).toBeCloseTo(width / height, 2);
+  expect(shown.blue.w / shown.box.w, `${label}: the grid fills the page's width`).toBeCloseTo(1, 2);
+  expect(shown.blue.h / shown.box.h, `${label}: the grid fills the page's height`).toBeCloseTo(1, 2);
+  expect(shown.red.w / shown.box.w, `${label}: the cell is half the width`).toBeCloseTo(0.5, 2);
+  expect(shown.red.h / shown.box.h, `${label}: the cell is half the height`).toBeCloseTo(0.5, 2);
+}
+
+test('lay-pp-xhtml-icb (must): a pre-paginated page is its viewport\'s size and its sheet draws the grid on it (quire#1066)', async ({ page }) => {
+  await start(page);
+  await readW3cBook(page, 'grid-icb', 'Grid page');
+  await expectGrid(page, 900, 600, 'the page');
+});
+
+test('lay-pp-xhtml-icb_multi (must): each pre-paginated page has the size of its own viewport and its own sheet (quire#1066)', async ({ page }) => {
+  await start(page);
+  await readW3cBook(page, 'grid-icb-multi', 'Grid pages of two sizes');
+  await expectGrid(page, 900, 600, 'the first page');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => { const s = await gridShown(page); return s.box.h > s.box.w; }).toBe(true);
+  await expectGrid(page, 600, 900, 'the second page');
+});
+
+test('lay-pp-xhtml-icb_multi_declarations (must): of two viewport metas the first is the page\'s size (quire#1066)', async ({ page }) => {
+  await start(page);
+  await readW3cBook(page, 'grid-icb-declarations', 'Grid page with two viewport metas');
+  await expectGrid(page, 900, 600, 'the page');
+});
+
+test('lay-pp-xhtml-icb_repeated-in-meta (must): of a width and a height repeated in one meta the first are the page\'s size (quire#1066)', async ({ page }) => {
+  await start(page);
+  await readW3cBook(page, 'grid-icb-repeated', 'Grid page with a repeated width');
+  await expectGrid(page, 900, 600, 'the page');
+});
+
+test('lay-pp-xhtml-icb_units (must): a viewport in pixels with their unit is the page\'s size (quire#1066)', async ({ page }) => {
+  await start(page);
+  await readW3cBook(page, 'grid-icb-units', 'Grid page in units');
+  await expectGrid(page, 900, 600, 'the page');
+});
+
 test('nav-spine_in-spine-hidden-toc-html (must): a navigation document in the spine is shown without the entries its hidden attribute hides, and the table of contents lists all', async ({ page }) => {
   await start(page);
   await readW3cBook(page, 'nav-in-spine-hidden', 'Navigation document in the spine, an entry hidden');

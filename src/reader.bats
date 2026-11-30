@@ -2206,12 +2206,22 @@ fn _add_node {doc_location:agz}{parent:int | parent >= ~1}{node:nat}
   val () = release_bytes(node_frozen, node_bytes)
 in release_bytes(parent_frozen, parent_bytes) end
 
-(* The id of the element a content node is a child of: the book's container for a top-level node of a chapter that has one *)
+(* Whether the chapter's body was made as an element of its container, which its top-level nodes are then children of (keyword: book body) *)
+val _body_made = ref<bool>(false)
+
+(* The id of the body element of a chapter's container (keyword: book body) *)
+fn _body_id (): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id_len), int id_len) = let
+  val body_id = $A.alloc<byte>(9)
+  val () = $A.write_text(body_id, 0, $A.text_lit("book-body"), 9)
+in @(body_id, 9) end
+
+(* The id of the element a content node is a child of: the book's body for a top-level node of a chapter that made one, else its
+   container (keyword: book body) *)
 fn _container_parent_id {parent:int | parent >= ~1} (parent: int parent): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id_len), int id_len) =
-  if parent < 0 then let
+  if parent < 0 then (if !_body_made then _body_id() else let
     val container_id = $A.alloc<byte>(14)
     val () = $A.write_text(container_id, 0, $A.text_lit("book-container"), 14)
-  in @(container_id, 14) end
+  in @(container_id, 14) end)
   else _node_id(parent)
 
 (* The id of the element a content node is a child of: the container's when one is open *)
@@ -3512,6 +3522,72 @@ fn _book_names {l:agz}{n:pos}{cs:$A.cells}{b:bool}{attr_count:nat}{node:nat}
   in release_bytes(node_frozen, node_bytes) end
   else ()
 
+(* The inline style of an element of a fixed page's container, read by css in the fixed grammar (keyword: book style, #1066): a
+   reflowed page's inline styles are not read *)
+fn _book_style {l:agz}{n:pos}{cs:$A.cells}{b:bool}{attr_count:nat}{node:nat}
+  (own: OUTSIDE_OPT(cs, b) | data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), as_book: bool b,
+   attrs: !$X.xml_attr_list(n, attr_count), node: int node): void =
+  if as_book then (case+ !_layout of
+    | Reflowable() => ()
+    | PrePaginated() => let
+        prval OUTSIDE_OPT_yes(readable) = own
+        var _attr_style = @[char][5]('s', 't', 'y', 'l', 'e')
+      in
+        case+ find_attr(data, attrs, _attr_style, 5) of
+        | ~xspan_at(o, k) =>
+          if k <= 65535 then let
+            val @(node_id, node_id_len) = _node_id(node)
+            val @(node_frozen, node_bytes) = $A.freeze<byte>(node_id)
+            val _ = outside_sink_style(readable | bytes, node_bytes, node_id_len, o, k)
+          in release_bytes(node_frozen, node_bytes) end
+          else ()
+        | ~xspan_none() => ()
+      end)
+  else ()
+
+(* The body's attribute name, the literal value (keyword: book body) *)
+fn _body_attr_literal {doc_location:agz}{value_len:pos | value_len < 256}
+  (doc: !$D.document(doc_location), name: $D.attribute, value: string value_len): void = let
+  val value_len = g1u2i(string1_length(value))
+  val value_buf = $A.alloc<byte>(value_len)
+  val () = $A.write_text(value_buf, 0, $A.text_lit(value), value_len)
+  val @(value_frozen, value_bytes) = $A.freeze<byte>(value_buf)
+  val @(body_id, body_id_len) = _body_id()
+  val @(id_frozen, id_bytes) = $A.freeze<byte>(body_id)
+  val () = $D.set_attr(doc, id_bytes, body_id_len, name, value_bytes, 0, value_len)
+  val () = release_bytes(id_frozen, id_bytes)
+in release_bytes(value_frozen, value_bytes) end
+
+(* The body of the document as an element of the book's container, which the chapter's top-level nodes are children of, with
+   the direction its own text names (its html's or its own dir), else auto, which the browser resolves from the text; the
+   container keeps the page's progression (keyword: book body, #416) *)
+fn _body_make {doc_location:agz}{l:agz}{n:pos}{cs:$A.cells}{b:bool}{name_offset,name_len:nat | name_offset + name_len <= n}
+  (own: OUTSIDE_OPT(cs, b) | doc: !$D.document(doc_location), bytes: !$A.cborrow(l, n, cs), as_book: bool b,
+   name_offset: int name_offset, name_len: int name_len): void =
+  if as_book then let
+    prval OUTSIDE_OPT_yes(readable) = own
+  in
+    if name_len <= 255 then let
+      val @(body_id, body_id_len) = _body_id()
+      val @(parent_id, parent_id_len) = _container_parent_id(~1)
+      val @(body_frozen, body_bytes) = $A.freeze<byte>(body_id)
+      val @(parent_frozen, parent_bytes) = $A.freeze<byte>(parent_id)
+      val made = outside_sink_body(readable | bytes, body_bytes, body_id_len, parent_bytes, parent_id_len, name_offset, name_len)
+      val () = release_bytes(parent_frozen, parent_bytes)
+      val () = release_bytes(body_frozen, body_bytes)
+      val () = !_body_made := made
+    in
+      if made then
+        (case+ !_root_dir of
+         | RootDirLtr() => _body_attr_literal(doc, $D.Dir, "ltr")
+         | RootDirRtl() => _body_attr_literal(doc, $D.Dir, "rtl")
+         | RootDirNone() => _body_attr_literal(doc, $D.Dir, "auto"))
+      else ()
+    end
+    else ()
+  end
+  else ()
+
 (* Walk xml_node_list, rendering each node into parent (through doc's
    borrow operations: nothing is allocated for the page); the <img>
    elements met are added to found *)
@@ -3696,6 +3772,7 @@ and _render_node
     else if xml_name_eq(data, name_offset, name_len, _tag_body, 4) then let
       val () = _root_lang(doc, data, attrs)
       val () = _root_direction(data, attrs)
+      val () = _body_make(own | doc, bytes, as_book, name_offset, name_len)
     in _render_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment) end
     (* Void: br, hr, img *)
     else if xml_name_eq(data, name_offset, name_len, _tag_br, 2) then let
@@ -3773,6 +3850,7 @@ and _render_node
       val () = _fragment_check(data, attrs, fragment, content_node)
       val () = _pass_attrs(doc, data, attrs, content_node)
       val () = _book_names(own | data, bytes, as_book, attrs, content_node)
+      val () = _book_style(own | data, bytes, as_book, attrs, content_node)
       val () = _block_direction(doc, data, attrs, parent, content_node)
       (* an audio or video element is played, with the browser's own
          controls and never by itself; its source (or its <source>
@@ -5234,17 +5312,18 @@ fn _first_letter_rule (): void =
   ui_text("style-book-first-letter", ":is(.th-dark,.th-night,.th-grey) [data-book-layout=\"1\"] [data-book-element]::first-letter{color:inherit!important}")
 
 (* The sheet text either added to the container of the chapter, when the chapter is still the one in hand: 1 when it was; its fonts are kept to be read *)
-fn _sheet_added {file_size:pos}{name_offset:nat}{name_len:pos | name_offset + name_len <= file_size; name_len < 65536}
-  (serial: int, file_size: int file_size, name_offset: int name_offset, name_len: int name_len, generation: int, either: text_either): int =
+fn _sheet_added {g:int | g == 1 || g == 2}{file_size:pos}{name_offset:nat}{name_len:pos | name_offset + name_len <= file_size; name_len < 65536}
+  (layout: int g, serial: int, file_size: int file_size, name_offset: int name_offset, name_len: int name_len, generation: int, either: text_either): int =
   case+ either of
   | ~TextEither(taken, length, own | owner, array, size, as_outside) => let
       val @(frozen, cells) = $A.barr_freeze(array)
       val added = (if as_outside then (if generation = !_load_generation then let
           prval OUTSIDE_OPT_yes(readable) = own
-          val read = $CB.book_sheet_read(cells, size, 1, @(250, 248, 245), @(240, 230, 210))
-          val added = outside_sheet_add(readable | cells, read)
-          val () = (if _names_first_letter(cells, size, 0) then _first_letter_rule() else ())
-          val () = (if _names_first_line(cells, size, 0) then _first_line_rule() else ())
+          val read = $CB.book_sheet_read(cells, size, layout, @(250, 248, 245), @(240, 230, 210))
+          val added = outside_sheet_add(readable | layout, cells, read)
+          (* a fixed page's gate names every pseudo-element, in the reader's own sheet (keyword: book fixed) *)
+          val () = (if layout = 1 then (if _names_first_letter(cells, size, 0) then _first_letter_rule() else ()) else ())
+          val () = (if layout = 1 then (if _names_first_line(cells, size, 0) then _first_line_rule() else ()) else ())
           val bytes = $A.cborrow_view(frozen, cells)
           val refs = $CB.book_refs_of(cells, read)
           val all = $CB.book_refs_of(cells, read)
@@ -5263,8 +5342,8 @@ fn _sheet_added {file_size:pos}{name_offset:nat}{name_len:pos | name_offset + na
   | ~TextEitherNoRoom() => 0
 
 (* The sheet of the book that is the entry name[name_offset, name_offset + name_len): its imports first (four deep at most), then it *)
-fun _sheet_named {file_size,name_offset,name_len:int}{depth:nat | depth <= 5} .<5-depth, 0>.
-  (serial: int, file_size: int file_size, name_offset: int name_offset, name_len: int name_len, depth: int depth, generation: int): $P.promise(int, $P.Chained) =
+fun _sheet_named {g:int | g == 1 || g == 2}{file_size,name_offset,name_len:int}{depth:nat | depth <= 5} .<5-depth, 0>.
+  (layout: int g, serial: int, file_size: int file_size, name_offset: int name_offset, name_len: int name_len, depth: int depth, generation: int): $P.promise(int, $P.Chained) =
   if generation <> !_load_generation then $P.ret<int>(0)
   else if depth >= 5 then $P.ret<int>(0)
   else if !_sheet_total >= 32 then $P.ret<int>(0)
@@ -5287,19 +5366,19 @@ fun _sheet_named {file_size,name_offset,name_len:int}{depth:nat | depth <= 5} .<
       $P.and_then<text_either><int>(_chapter_text(serial, file_size, data_offset, data_size, method, found_offset), llam(first) => let
         val ~SheetNamesCell(names) = _sheet_imports_of(serial, file_size, found_offset, found_len, first)
       in
-        $P.and_then<int><int>(_sheets_chain(serial, file_size, names, depth + 1, generation), llam(_) =>
+        $P.and_then<int><int>(_sheets_chain(layout, serial, file_size, names, depth + 1, generation), llam(_) =>
           $P.and_then<text_either><int>(_chapter_text(serial, file_size, data_offset, data_size, method, found_offset), llam(second) =>
-            $P.ret<int>(_sheet_added(serial, file_size, found_offset, found_len, generation, second))))
+            $P.ret<int>(_sheet_added(layout, serial, file_size, found_offset, found_len, generation, second))))
       end)
   end
 
-and _sheets_chain {file_size:int}{depth:nat | depth <= 5}{count:nat} .<5-depth, count>.
-  (serial: int, file_size: int file_size, names: sheet_names(count), depth: int depth, generation: int): $P.promise(int, $P.Chained) =
+and _sheets_chain {g:int | g == 1 || g == 2}{file_size:int}{depth:nat | depth <= 5}{count:nat} .<5-depth, count>.
+  (layout: int g, serial: int, file_size: int file_size, names: sheet_names(count), depth: int depth, generation: int): $P.promise(int, $P.Chained) =
   case+ names of
   | ~SheetNamesNil() => $P.ret<int>(0)
   | ~SheetNamesCons(name_offset, name_len, rest) =>
-    $P.and_then<int><int>(_sheet_named(serial, file_size, name_offset, name_len, depth, generation), llam(first) =>
-      $P.and_then<int><int>(_sheets_chain(serial, file_size, rest, depth, generation), llam(more) => $P.ret<int>(first + more)))
+    $P.and_then<int><int>(_sheet_named(layout, serial, file_size, name_offset, name_len, depth, generation), llam(first) =>
+      $P.and_then<int><int>(_sheets_chain(layout, serial, file_size, rest, depth, generation), llam(more) => $P.ret<int>(first + more)))
 
 (* The entries the paths of a chapter's links name, relative to the chapter's directory, in the order they were linked *)
 fun _sheet_paths_names {file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <= file_size; dir_len < 65536}{count,a:nat} .<count>.
@@ -5314,16 +5393,22 @@ fun _sheet_paths_names {file_size:pos}{name_offset,dir_len:nat | name_offset + d
       val () = release_bytes(frozen, bytes)
     in _sheet_paths_names(serial, file_size, name_offset, dir_len, rest, acc) end
 
+(* The sheets the chapter's head links, read from the book in the grammar of its layout and added to its container (keyword: book sheets) *)
+fn _sheets_run {g:int | g == 1 || g == 2}{file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <= file_size; dir_len < 65536}{count:nat}
+  (layout: int g, serial: int, file_size: int file_size, name_offset: int name_offset, dir_len: int dir_len, generation: int, paths: sheet_paths(count)): $P.promise(int, $P.Chained) =
+  $P.and_then<int><int>(_sheets_chain(layout, serial, file_size, _sheet_paths_names(serial, file_size, name_offset, dir_len, paths, SheetNamesNil()), 0, generation), llam(sheets) =>
+    (case+ _font_jobs_take() of
+     | ~FontJobsCell(jobs) =>
+       $P.and_then<int><int>(_font_jobs_chain(serial, generation, jobs), llam(fonts) => $P.ret<int>(sheets + fonts))))
+
 (* The sheets the chapter's head links, read from the book and added to its container (keyword: book sheets): how many were *)
 fn _sheets_load {file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <= file_size; dir_len < 65536}
   (serial: int, file_size: int file_size, name_offset: int name_offset, dir_len: int dir_len, generation: int): $P.promise(int, $P.Chained) = let
   val ~SheetPathsCell(paths) = _sheet_paths_take()
+  val layout = outside_sheet_layout()
 in
-  if outside_sheet_ready() then
-    $P.and_then<int><int>(_sheets_chain(serial, file_size, _sheet_paths_names(serial, file_size, name_offset, dir_len, paths, SheetNamesNil()), 0, generation), llam(sheets) =>
-      (case+ _font_jobs_take() of
-       | ~FontJobsCell(jobs) =>
-         $P.and_then<int><int>(_font_jobs_chain(serial, generation, jobs), llam(fonts) => $P.ret<int>(sheets + fonts))))
+  if layout = 1 then _sheets_run(1, serial, file_size, name_offset, dir_len, generation, paths)
+  else if layout = 2 then _sheets_run(2, serial, file_size, name_offset, dir_len, generation, paths)
   else let val () = _sheet_paths_free(paths) in $P.ret<int>(0) end
 end
 
@@ -5368,6 +5453,11 @@ fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index,
              in $P.ret<load_outcome>(ChapterShown()) end
       | ~TextEitherNoRoom() => $P.ret<load_outcome>(NoRoomForChapter())
       | ~TextEitherNone() => $P.ret<load_outcome>(ChapterNotRead()))
+
+(* The document's queued operations are applied, and a new document is opened: what was written is there for what follows *)
+fn _document_again {doc_location:agz} (doc: $D.document(doc_location)): [fresh:agz] $D.document(fresh) = let
+  val () = $D.destroy(doc)
+in $D.open_document($A.text_lit("bats-root"), 9) end
 
 (* Shows chapter chapter_index of book serial, from its chapters, its
    overlay's clips matched to its content nodes as they are made *)
@@ -5422,8 +5512,9 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                     | Reflowable() =>
                       if as_outside then (if (case+ set_book_styles_get() of BookStylesOn() => true | BookStylesOff() => false) then let
                         prval OUTSIDE_OPT_yes(readable) = outside_own
-                      in outside_sink_open(readable | xhtml_cells, xhtml_size) end
+                      in outside_sink_open(readable | xhtml_cells, xhtml_size, false) end
                       else false) else false)
+                  val () = !_body_made := false
                   val () = !_content_count := 0
                   val () = !_part_count := 0
                   val () = _sheets_reset()
@@ -5449,6 +5540,18 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                       in _page_size_keep(size) end
                     | Reflowable() => viewport_free(size))
                   val () = _boxes_add(doc, layout, shape)
+                  (* a fixed page's container is made in its box (keyword: book fixed): the box is flushed first, for the
+                     container's parent to be there *)
+                  val doc = (case+ layout of
+                    | PrePaginated() => _document_again(doc)
+                    | Reflowable() => doc): [fresh:agz] $D.document(fresh)
+                  val _ = (case+ layout of
+                    | Reflowable() => false
+                    | PrePaginated() =>
+                      if as_outside then (if (case+ set_book_styles_get() of BookStylesOn() => true | BookStylesOff() => false) then let
+                        prval OUTSIDE_OPT_yes(readable) = outside_own
+                      in outside_sink_open(readable | xhtml_cells, xhtml_size, true) end
+                      else false) else false)
                   val () = (case+ _writing() of
                     | VerticalRightToLeft() => ui_attr("page", AClass, "caf vertical")
                     | VerticalLeftToRight() => ui_attr("page", AClass, "caf vertical-lr")

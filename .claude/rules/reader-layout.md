@@ -229,8 +229,8 @@ text is optional) is in #592.
 
 ## Writing modes, fixed layout and spreads
 
-* **A book is set vertically as Readium sets it, from its OPF** (the book's CSS is
-  dropped): `vertical-rl` when its spine reads right to left and its language is
+* **A book is set vertically as Readium sets it, from its OPF** (the book's CSS does not
+  set it): `vertical-rl` when its spine reads right to left and its language is
   Chinese, Japanese or Korean, `vertical-lr` for Mongolian in its script.
   `spine_vertical` (`src/epub_xml.bats`) answers a `writing_mode`;
   `src/reader.bats` keeps it in `_vertical`. CSS columns follow the inline axis,
@@ -266,9 +266,19 @@ text is optional) is in #592.
   fixed page's, in `_page_size`; else the view's) and scaled with CSS `zoom` to
   fit whole (`_fixed_fit`, at every layout). The page (`caf fixed`) is the whole
   reader view, one page, never scrolled or in columns, and horizontal whatever
-  `_vertical` is (`_writing`). The indicator counts spine items. It is not
-  restyled: only the theme and what the reader does are offered, with Columns,
-  which say its spreads (`_rows_set`).
+  `_vertical` is (`_writing`). The indicator counts spine items. The reader's
+  settings do not restyle it (only the theme and what the reader does are
+  offered, with Columns, which say its spreads, `_rows_set`), but the book's own
+  sheet does (#1066): the container is made in `page-box` with layout 2 (the
+  fixed grammar of the css package: boxes, positions, colours, borders, the
+  pseudo-elements), clipped at the page's box (`contain: paint`, the box is the
+  viewport's size), and the dark themes take its colour properties as in reflow
+  (`book_rules.bats`, the gate for `[data-book-layout="2"]`, pseudo-elements
+  too). A `style` attribute is read through `outside_sink_style`. The book's
+  body is an element of its own (`book-body`, in the container) whose `dir` is
+  the content document's own, else `auto`; the container keeps the page
+  progression's `dir`. `e2e/book-css-fixed.spec.js`, `e2e/book-css-body.spec.js`,
+  the `lay-pp-xhtml-icb*` rows of `e2e/w3c-epub-tests.spec.js`.
 * **Spreads.** Fixed pages are shown two at a time as the Columns setting says
   (Two always, One never) and at Auto as `rendition:spread` says
   (`rendition_spread`; `SpreadLandscape` and `SpreadAuto` when the view is wider

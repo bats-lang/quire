@@ -69,6 +69,16 @@ export const sheetBook = (title, sheet, bodies) => ({
   rawChapters: bodies.map(body => ({ head: LINK, body })),
 });
 
+/** A fixed-layout book (rendition:layout pre-paginated, one page at a time) whose sheet is `sheet`, over pages
+    given as bodies; each page's viewport meta is `viewport` (600 by 800 when left out) (quire#1066, keyword: book fixed) */
+export const fixedSheetBook = (title, sheet, bodies, viewport = '<meta name="viewport" content="width=600, height=800"/>') => ({
+  title, author: 'Book CSS', rtl: false,
+  metadata: '<meta property="rendition:layout">pre-paginated</meta>\n<meta property="rendition:spread">none</meta>\n',
+  toc: bodies.map((_, k) => ({ label: `Page ${k + 1}`, href: `chapter${k + 1}.xhtml` })),
+  extraFiles: [{ ...FILE, data: sheet }],
+  rawChapters: bodies.map(body => ({ head: viewport + LINK, body })),
+});
+
 /** Chooses a theme in the reading settings and closes the sheet */
 export async function chooseTheme(page, name) {
   await openReadingSettings(page, 'Look');

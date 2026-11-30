@@ -114,7 +114,9 @@
       "book-css-themes.spec.js",
       "book-css-first-letter.spec.js",
       "book-css-settings.spec.js",
-      "book-css-stacking.spec.js"
+      "book-css-stacking.spec.js",
+      "book-css-fixed.spec.js",
+      "book-css-body.spec.js"
     ],
     "perf": [
       "pathological.spec.js",
