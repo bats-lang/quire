@@ -281,6 +281,19 @@ for d in "$ROOT"/tests/static/glyphs/reject/*/; do
   else echo "FAIL glyphs/reject/$n: rejected, but not with: $(cat "$d/expect")"; cat "$TMP/glyphs-$n.log"; fail=1; fi
 done
 
+# The reader's stylesheet names a bundled math font for math (math_font.py,
+# quire#867, keyword: math font): the app's own root, and the checker's
+# fixtures, each a root that must fail it with its `expect`
+if python3 -B -I "$ROOT/tests/static/math_font.py" "$ROOT" > "$TMP/math_font.log" 2>&1; then echo "ok   math_font: $(tail -1 "$TMP/math_font.log")"
+else echo "FAIL math_font:"; cat "$TMP/math_font.log"; fail=1; fi
+for d in "$ROOT"/tests/static/math_font/reject/*/; do
+  [ -d "$d" ] || continue
+  n=$(basename "$d")
+  if python3 -B -I "$ROOT/tests/static/math_font.py" "$d" > "$TMP/math_font-$n.log" 2>&1; then echo "FAIL math_font/reject/$n: should be rejected"; fail=1
+  elif grep -qF -- "$(cat "$d/expect")" "$TMP/math_font-$n.log"; then echo "ok   math_font/reject/$n"
+  else echo "FAIL math_font/reject/$n: rejected, but not with: $(cat "$d/expect")"; cat "$TMP/math_font-$n.log"; fail=1; fi
+done
+
 # No :has() on an ancestor of the chapter (has_root.py, quire#538): the
 # app's own, and the checker's fixtures
 if python3 "$ROOT/tests/static/has_root.py" "$ROOT/src" > "$TMP/has_root.log" 2>&1; then echo "ok   has_root: $(tail -1 "$TMP/has_root.log")"
