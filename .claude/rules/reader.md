@@ -177,7 +177,7 @@ errors its entry lists.
   is not in `assets/fonts` with a `MATH` table, or `gen-pwa` does not copy it. `e2e/math-font.spec.js` plays the real
   book. **Not met: a book's own math font** (the fifth point of #867, quire#1178): the css package keeps a book's rule only for
   the book's elements, and a math element is made by dom's `add_math_element`, so a book's `math{font-family}` never
-  reaches it; that test is a `test.fixme` naming the reason.
+  reaches it; its e2e test is written once quire#1178 lands.
 * **The print page list** (#415): the Pages tab lists the entries as the book
   gives them (not sorted, duplicates kept); an entry whose chapter the book lacks
   is listed and leads nowhere (the panel stays), one whose fragment is missing

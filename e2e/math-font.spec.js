@@ -6,9 +6,8 @@
 // (made by Typst's exporter, which embeds no font).
 
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
 import { test, expect } from './fixtures.js';
-import { start, importFiles, openBook, cards, bookPage, readBook } from './helpers.js';
+import { start, importFiles, openBook, cards, bookPage } from './helpers.js';
 
 const calculus = fileURLToPath(new URL('./calculus101-mathml-test.epub', import.meta.url));
 const FAMILY = 'Quire Math Default';
@@ -84,33 +83,5 @@ test('the accent of the hat is over its letter, not to its left', async ({ page 
   const middle = (found.accent.left + found.accent.right) / 2;
   expect(middle, JSON.stringify(found)).toBeGreaterThanOrEqual(found.letter.left);
   expect(middle, JSON.stringify(found)).toBeLessThanOrEqual(found.letter.right);
-  expect(errors).toEqual([]);
-});
-
-// Latin Modern Math as a book's own font (the file of the reader's, as a stand-in for a book's copy)
-const embeddedSheet = `@font-face { font-family: "Latin Modern Math"; src: url(fonts/latinmodern-math.otf); }
-math { font-family: "Latin Modern Math"; }`;
-const embeddedBook = {
-  title: 'Embedded Math Font', author: 'Math Font',
-  toc: [{ label: 'Embedded', href: 'chapter1.xhtml' }],
-  extraFiles: [
-    { name: 'book.css', mediaType: 'text/css', data: embeddedSheet },
-    { name: 'fonts/latinmodern-math.otf', mediaType: 'font/otf', store: true, data: readFileSync(new URL('../assets/fonts/latinmodern-math.otf', import.meta.url)) },
-  ],
-  rawChapters: [{
-    head: '<link rel="stylesheet" type="text/css" href="book.css"/>',
-    body: '<h1>Embedded</h1><p>The sum <math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi><mo>+</mo><mn>1</mn></math> of a book with its own math font.</p>',
-  }],
-};
-
-// quire#867's fifth point cannot hold yet (quire#1178): the book's rule `math { font-family }` is not applied to math. The css package
-// keeps a book rule only for the book's elements (`book_sheet_walk`: every compound is limited to them, and a font-family
-// names only the generated names of the book's own faces), and a math element is made by dom's add_math_element, which is not
-// one. The default is in the layer under the book's (book_rules.bats), so a rule that reaches math wins when math is a book element.
-test.fixme('#1178 a book that embeds its own math font keeps it over the default', async ({ page }) => {
-  const errors = await start(page);
-  await readBook(page, embeddedBook);
-  const used = await bookPage(page).evaluate(root => getComputedStyle(root.querySelector('math')).fontFamily);
-  expect(used).not.toContain(FAMILY);
   expect(errors).toEqual([]);
 });
