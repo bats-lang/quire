@@ -7646,20 +7646,24 @@ in
      | ~NoPiece() => _note_follow()
      | ~Piece(compressed_owner, compressed) => let
          val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
-         val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
-         val decompressing = decompress(compressed_bytes, compressed_size, zip_compression(method))
-         val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-         val () = piece_free(compressed_owner, $A.thaw<byte>(compressed_frozen))
+         (* the entry's bytes are lent as a barr and taken with its proofs (#1172, a piece of #850); an entry of
+            over 1048576 bytes is taken whole too (arena-text) *)
+         val taken_text = (let
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
+             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
+           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
        in
-         $P.finish<decompressed>(decompressing, llam(inflated) => let
-           val () = (case+ take_text(inflated) of
-             | ~NoContentBytes() => _note_follow()
-             | ~ContentBytes(xhtml_owner, xhtml, xhtml_size) => let
-                 val @(xhtml_frozen, xhtml_bytes) = $A.freeze<byte>(xhtml)
-                 val () = _note_found(xhtml_bytes, xhtml_size)
-                 val () = $A.drop<byte>(xhtml_frozen, xhtml_bytes)
-               in piece_free(xhtml_owner, $A.thaw<byte>(xhtml_frozen)) end)
-         in () end)
+         case+ taken_text of
+         | ~TextTaken(_, _, _, _ | xhtml_owner, xhtml, xhtml_size) => let
+             val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
+             val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
+             val () = _note_found(xhtml_bytes, xhtml_size)
+             val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
+             val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
+           in text_give_back(xhtml_owner, $A.barr_thaw(xhtml_frozen)) end
+         (* a note that cannot be read is followed as a link *)
+         | other => let val () = text_taken_free(other) in _note_follow() end
        end)
 end
 
