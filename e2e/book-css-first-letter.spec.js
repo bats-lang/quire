@@ -31,6 +31,9 @@ const letter = page => bookPage(page).locator('p').first().evaluate(p => {
 test('p::first-letter{color:#333} in Night shows the Night text colour', async ({ page }) => {
   const errors = await start(page);
   await readBook(page, book('Night Initial'));
+  // the book's rule is applied at all (in Light the first letter is the book's #333); without the book's sheet this fails
+  await chooseTheme(page, 'Light');
+  await expect.poll(async () => (await letter(page)).first, 'the book\'s first-letter rule is applied').toBe('rgb(51, 51, 51)');
   await chooseTheme(page, 'Night');
   await expect(page.locator('#bats-root')).toHaveClass(/th-night/);
   await expect.poll(async () => { const l = await letter(page); return l.first === l.text; }).toBe(true);
