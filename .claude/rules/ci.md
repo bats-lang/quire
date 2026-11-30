@@ -428,6 +428,184 @@ each kind selects) and prints each path's reason in its summary. Rules:
   queue's 60 minutes, which the groups' balance keeps (#618); the PR's run is
   where the selection saves.
 
+### Workflow files: comments, and the reasons they used to carry (#728, keyword: workflow comments)
+
+The files of `.github/workflows/` and `.github/actions/` keep their comments few. `tests/static/guidelines.py` (the `checkers`
+group, `lint_workflow_comments`) fails a step with more than one comment line (above it or inside its `run`), a file with a
+fifth or more of its steps commented, a comment block of more than one line, and a header of more than five lines. A
+comment says what its step's name does not, in one line, with no history: the issue holds the history. The reasons that
+were comments are here, by file; each is still true, and a step that needs one names its keyword.
+
+**check.yml, triggers and run.** `ready_for_review` is added to the default types, so the move from draft to ready starts
+the whole check (a draft runs `plan`, `checked` and `build`, and `check` asks for those three; #939, #978, keyword: draft).
+`merge_group` listens for `destroyed` (undocumented by GitHub, delivered) only to cancel its group's run (#586).
+`workflow_dispatch` is how the relock starts it on `relock/<date>` (a pull request opened with `GITHUB_TOKEN` starts no
+workflow). The nightly run is a check from nothing: pull requests and the queue restore the compiler's cache and a push
+to main builds cold, so only this run does not depend on a cache, with the day's toolchain. A push to a pull request
+cancels the run of its earlier head; a merge group's run is cancelled only by its own `destroyed` event, because GitHub
+rebuilds the groups behind a removed entry and leaves the old ones queued (six stale runs held the pool on 2026-10-15);
+a group's runs are keyed on its ref, so a `destroyed` run joins the group of the run it ends, cancels it and does nothing
+itself (every job is skipped for it); push and dispatch runs are keyed on their own sha and are never cancelled.
+
+**The upload retry (keyword: upload retry, #1109).** A GitHub service error fails an upload after its own 5 attempts. The
+first upload of an artifact the later jobs need goes on as a failure and a second follows after the wait; the attempts
+and the wait are written once, in the top-level `env`, and `guidelines.py` refuses a step with its own. Uploads of
+`build/` and the Android project set `include-hidden-files` (`build/.bats_stamp`, which bats judges the build by, and the
+project's `.nvmrc` and `.java-version`).
+
+**Jobs.**
+* `queue` (area: queue-passed, pwa#215, #882): a push to main of an entry the queue's group tested skips the static and e2e
+  groups and says why. pwa's action decides by the commit alone (a `merge_group` run of this workflow, the same `head_sha`,
+  success) and gives `skip=false` for every other event, so a schedule run and a dispatch run everything. `build`, `android`
+  and `play-internal` never read it: the AAB that goes to Play is built and signed in this run. The queue run's number is the
+  last path segment of its URL (memo transfer, below). Its `uses:` is pinned like the other pwa calls and moved by the relock.
+* Job clock (keyword: job clock, #1113): the first step of each job stores the start and the last prints `job took N s`.
+* `plan` checks out two commits (a pull request's checkout is the merge, its first parent the base the change is compared
+  with). Every e2e spec and static test is in exactly one group of `tests/groups.json`, or it fails. What each group runs is
+  decided once, from the pull request's own diff (#619). A pull request runs the groups its change can affect
+  (`scripts/affected.py`: a path it does not know selects everything); a push to main and the nightly run are whole, and
+  so is the merge queue's group, which has a base too: it is the whole check of the combination about to reach main, not a
+  second selection by one pull request's diff (keyword: merge queue, #656); the mutation groups keep their own rule, which
+  takes the group's base.
+* `checked` (keyword: checked app, #974): the app is checked once, beside `build`, never skipped by the plan; its history
+  is whole because the version code counts the commits (#989); the cache is saved only after the check passed, since a
+  cache holds no failed build. `build` also takes the whole history (the version names the head, #219).
+* `build` (keyword: quire-android artifact, #656): the app and the PWA, built once. It reads the committed Play app signing
+  SHA-1 from `scripts/sync-clients.env` for the `android` job to compare with the upload key's. A pull request and a merge
+  group restore the newest compiler cache and main builds cold (#460). The OAuth client IDs `sync-clients.sh` writes are
+  public and committed in `scripts/sync-clients.env`. The Android project's lock goes beside it (keyword: android lock,
+  #735, pwa#131). pwa's `android.yml` (pwa#136, #254) reads Node's and Java's versions from the project's own `.nvmrc` and
+  `.java-version`; the locked pwa package does not write them yet, so they are committed beside the lock (keyword:
+  version-file). The app's probes go beside the project's `smoke-test.sh` (keyword: android-smoke, pwa#267, #1030). The same
+  commit always gives the same version, whatever the clock or time zone (#219). The icons the manifest names and the EPUB
+  intent filter are checked in "Verify PWA output". "Make the book to share" is the book the smoke test opens the app with.
+  The PWA and the Android project are uploaded for the Android jobs and the e2e groups, which add the home page
+  themselves (the Android project never holds it). The generator is uploaded because its `test` runs the e2e groups'
+  suites (#499). `e2e-setup` (pwa's action, quire#637) gives Node's packages, retried and cached, and the Playwright
+  browsers, which the WASM smoke tests do not need and which are restored from the cache. The native test steps are the
+  record codec (#354: the checksum's check value, the edge of 32 bits, damage to every byte, fuzz), the CSS font-size reader
+  (#431), the EPUB CFI module (#901: the specification's examples, epub.js's and KOReader's CFIs, every position of
+  generated chapters), the review churn command (`tools/review-churn`, #884) and the capped layout waits of the e2e helpers
+  (`tests/layout-cap/check.mjs`, #600, in node with a fake page). The compiler cache is saved after everything passed.
+* `static` (`tests/static/run.sh`): the app's check, the checkers and the fixtures in groups side by side, each on the app
+  `build` checked (`quire-app-checked`, #974); bats judges that `build/` itself, so a group's `check` member is a check of
+  what it was given. `actions: read` is for the queue's memo, downloaded from its run on a push to main. The mutation group of a
+  change to `crc.bats` is the longest (keyword: mutation, #594), hence `timeout-minutes: 120`. The plan's selection (#619):
+  no member ends the job after its first step, and only `checkers` (python) needs no compiler, so there is no
+  `BATS_REPOSITORY` for it; a commit the queue passed runs no member (#882). A group the plan does not name fails the
+  job, and is never read as nothing selected (#656). The mutation groups run only the lemmas the pull request's change can
+  have made vacuous, and nothing when it touches no proof; the scheduled `mutation.yml` has all of them. What bats keeps of
+  the static run lives in `QUIRE_STATIC_WORK`: the app's `build/` (every group takes it, on every event) and the fixtures'
+  memo, the group's own (#622); bats judges both itself. A run that restores nothing (a push to main, the nightly run, a
+  dispatch) passes `--cold`, which audits the memo instead of serving it. Memo transfer (keyword: memo transfer, #1113): the
+  queue's group uploads its memo (`static-memo-<group>`), and the push to main of the same commit takes it from the queue's
+  run and saves it, so main's memo is the one the queue tested.
+* `e2e`: the groups by area, each on the PWA built once. The plan selected a spec of the group or not (#619); only the plan
+  saying exactly `false` skips the job's steps, and the test is on the JSON text because a group the plan does not name is
+  `null`, and `null == false` is true in an expression (loose comparison, both are the number 0): a group with no entry
+  runs (#656). The generator is downloaded because an artifact keeps no file mode. The home page is added as `deploy.yml`
+  publishes it, for the test that the service worker leaves it to the network. `e2e-setup` puts the Playwright browsers
+  in one directory (`PLAYWRIGHT_BROWSERS_PATH`); 1.58 is the least Playwright the suite may run on, since its fake clock
+  needs it (keyword: the fake clock); a font with Japanese characters comes from pwa's cache because the vertical book's
+  shots are empty boxes without one (quire#359, #932; `vertical.spec.js` checks it). The filters of "Run e2e tests" must
+  name exactly as many files as the group lists. The run is through `gen-pwa test` (pwa#82, #499): `dist/pwa` served at a
+  port the kernel picks, the tests that measure time (tagged `@serial`) alone on one worker first, then the others, each
+  run's JSON report in the timings directory (`serial.json`, `parallel.json`).
+  The evidence check (keyword: failure capture, #575, #1008) names a red whose evidence is missing as its own failure, the
+  one to fix first: a test that failed with EVIDENCE MISSING, a timeout that left no kernel ring, a failed test without its
+  trace, screenshot, DOM and console; it is a STOPGAP with the rest of the evidence tooling and moves to `gen-pwa test`
+  with pwa#260. The AddressSanitizer step downloads Chromium's public build (pinned by file and SHA-256: position 1625077,
+  Chromium 149.0.7827.0, the branch of the headless shell the suite runs; the server's md5 was checked against the
+  download) and runs the app's first screen: a memory error in the browser is named where a release build hangs or dies
+  later (#575). It is a STOPGAP that belongs in pwa's `e2e-setup` (pwa#132), where #1049 (the step's disk and time limits)
+  moves with it: the runner's disk was full after the whole e2e run ("No space left on device", a stalled download), the
+  extracted browser is about 4.4 GB, so the step shows `df -h /`, frees the image's toolchains the suite never reads (.NET,
+  Android SDK, GHC, CodeQL), and fails, naming the numbers, unless more than 2 GB is left once the browser is unpacked;
+  curl has time limits for each attempt and the step has a timeout. Every run keeps each test's time per project and spec
+  (#461), so the groups are balanced by measurement: sum `duration` of the report's tests by spec file (`tests/groups.json`).
+  The stall captures (#244, #254) are also in the screenshots and are uploaded apart so they are found at once, with a
+  failed test's `runner-load.json` and `page-timing.json` (#600, #715); the watchdog's heartbeat is always there, so an
+  upload with nothing to send means there was no watchdog: an error, not an ignore (#575). The cores of a renderer that froze
+  (`e2e/stall-capture.js`) are written, gzipped and capped only when a page froze, so a run without one uploads nothing;
+  their retention is short because a core holds the renderer's memory, which here is the fixtures' own pages and books and
+  the app, never a user's data.
+* `check` is the one check main's branch protection requires: every group passed (a group skipped or cancelled is not a
+  pass). A group the plan showed unaffected (#619) ran and ended after its first step, so it passes as itself, and the
+  plan's selection is printed beside the results, with the reason of each path in the plan job's summary (as the aggregator
+  printed it before repository-prototype's `check-aggregate`, #328, called by commit; it fails for a job missing from
+  `needs`). "The app passed its check" fails here because `build` goes on to the end as a success, so this is the one failed
+  job of the run (#974). Why the groups did not run again is printed from the queue run that passed the commit; this job
+  has no compiler, so the shell that already prints is the avenue. A draft head has a completed `check` run a reviewer can
+  read: it asks for `plan`, `checked` and `build` and says so in the summary (#978).
+* `android` reads nothing of the plan and its one `if` is the app's check: a skipped job that calls a reusable workflow starts
+  none of its jobs, so the required contexts `android / build-android` and `android / smoke-test` would never be reported
+  and the pull request would wait for ever (GitHub: "avoid requiring workflows that can be skipped"; #656). When the
+  app's check failed that wait holds nothing back, since `check` fails in the same run. Every run whose app passed its
+  check builds and signs the AAB and APK and checks both against the release key; only a push to main uploads them (ANDROID.md).
+  The pin is moved by the relock (#203). `pwa-ref` is the pin above it: a reusable workflow cannot read the commit it was
+  called at, so the relock moves it with the pin (#821). The upload key's fingerprints are in the log and summary and a
+  Play app signing SHA-1 that is the upload key's is refused (pwa#96, quire#623, which replaced `sync-identity.yml`'s own
+  steps); the SHA-1 is the committed one (`scripts/sync-clients.env`). `version-code-offset: 1` is above the version code (1)
+  of the build uploaded before this workflow. The smoke test runs on an emulator until the library's button
+  (`Import EPUB`), which the wasm renders (the static page shows only a spinner), is on the screen; then it starts
+  anew with a book (VIEW), as a file manager opens it, until the book is open in the reader (a file handed to the app opens
+  its book, #959, so the text is the first chapter's heading, `Chapter 1`, which only the open book shows); it is turned and
+  recreated, and the book is opened and shared while it is open (VIEW, SEND): each intent's book is handed to the page once (#247).
+* `play-internal` (pwa#90, quire#623): every push to main that passed the whole check goes to Play's internal testing track
+  (#308): the AAB this run built and signed, its versionName the commit's version and its versionCode the commit count plus
+  an offset (`src/version.bats`, #989), the commit's subject as its release notes. Production stays a promotion made in the
+  Play Console (ANDROID.md). Its `pwa-ref` is this call's own pin (area: pwa-ref): the relock moves the `play-release.yml` pin
+  and this `pwa-ref` to the same commit (#851), as it does `android.yml`'s. It signs in by Workload Identity Federation, so
+  no key is stored; the names are public, and Google admits only a push to main of this repository.
+
+**The other files.**
+* `deploy.yml`: the history is whole because gen-pwa counts the commits for the Android version code and refuses a shallow
+  clone (#989). The version is the date and short SHA of the commit deployed (#219): HEAD's, which bats writes as the
+  commit's facts (`src/version.bats` words them). The home page, privacy policy and terms (#216) are published beside the
+  app at `homepage/`; they are not the app's: gen-pwa does not read them, the Android project does not hold them, and the
+  service worker leaves them to the network.
+* `build-cache` (action): restores or saves what bats keeps between runs (a `build/`, a fixtures memo) as a GitHub cache
+  (#460, #622). Restore on a pull request and on the merge queue's group (#586); main's pushes and the nightly run build
+  cold, and the pushes save, so every state of main is checked from nothing and is the base the pull requests and the
+  queue start from. Save runs only after the job's work passed. The key is a locator, not a judge: what a restore is
+  trusted for is bats's (keyword: build cache). A cache's name must not end the way another name continues: the prefix is
+  the name and `@`, so `static` never finds `static-memo-rest@...`.
+* `mutation.yml`: what the pull requests' selection cannot see (a locked package whose lemmas a proof calls, a compiler or
+  solver move that is not in the diff, a bug of the selection itself) is found within a day, on main, built from nothing.
+* `relock.yml`: the work is `relock-pins.yml`, called by commit; what is quire's is only what it is given. pwa's `e2e-setup`
+  has no `pwa-ref` copy of its pin, so the relock moves it whole (#777); `play-release.yml` is listed beside `android.yml` and
+  has its own `pwa-ref` copy (area: pwa-ref, #851); `check.yml` repeats each pin's commit as `pwa-ref`, which pwa's
+  `android.yml` and `play-release.yml` read, and the relock writes the new commit into every `pwa-ref` line of the files that
+  call the pin (#821, #851); both pins are pwa's main, so every `pwa-ref` equals both.
+* `guidelines-lint.yml`: what agents write beyond the body of a pull request is held to the phrases and the form of
+  `tests/static/guidelines.py` (#751): the newest review comment (its verdict, its head, the gate's one Reviewed line) and a
+  ticket's text. The result is the commit status `guidelines-lint` on the head, so a review with an exit clause shows red
+  beside the checks; a ticket gets a comment. The form of the pull request body is the shared `text-lint` (`text-lint.yml`),
+  which alone writes the status `text-lint` (#1047). A STOPGAP: a second app would copy this workflow, so its move is
+  bats#431 and this file is deleted when that lands; waiting would cost more than the move, since the same mistakes came back
+  every session. The avenue exhausted for non-bats code (#646): bats has no command that reads the text of a comment or of a
+  markdown file, and bats#431 (with bats#435 for the sweep tools) adds one. The file is allowlisted by its hash in
+  repository-prototype's `tools/pin-audit/allowlist.txt` (repository-prototype#575). It is safe on `issue_comment` and
+  `issues`: both run the script as the default branch has it, check out nothing of the pull request and pass the text in the
+  event payload only, never through a shell, so no code of the pull request runs (the reasoning of bridge's review gate).
+  It is not a required check: it reports. A comment of the workflow's own bot is the lint's answer, not a text to lint.
+* `supersede.yml` (#586, #620, #650): `check.yml` cancels a group's run on the group's `destroyed` event; this cancels the
+  older runs of the same pull request when a new group is requested, for the case in which `destroyed` does not come. A run is
+  cancelled only when all hold: it is a `check.yml` run of the merge queue (event `merge_group`), still queued or in
+  progress; its queue ref names this pull request (`gh-readonly-queue/main/pr-N-<sha>`); its head is another commit than
+  the requested group's (the same commit is the same tree, kept); and it was created before the requested group's own
+  `check.yml` run (a later one is newer and is kept). If the requested group's run cannot be found, nothing is cancelled.
+  The job holds only the default token with `actions: write`. Its one shell step exists because GitHub's expression language
+  cannot take the pull request's number out of the queue ref, so `jq` and `gh` do it; it lists the live runs only (queued, then in progress), so no finished run can fill the list.
+* `sync-identity.yml` (#184, #200, #239): a check of the Google clients, Play's signing SHA-1 and Dropbox's app key committed in
+  `scripts/sync-clients.env`; client IDs are public (they are in every page). That the SHA-1 is not the upload key's is
+  checked by pwa's `android.yml` in `check.yml`'s `android` job (`pwa-ref`, `play-signing-sha1`).
+* `sync-providers.yml` (#184, step 9): each OAuth client in `scripts/sync-clients.env` is asked for its sign-in page with no
+  one signing in (a deleted client, a redirect address no longer registered or a scope refused fails the run); Fastmail's
+  CORS (whether a browser page may now reach its files); and round trips with test accounts, each only when its secrets
+  exist (write, read back, a stale write refused, delete). The secrets are read only here, on the schedule and on dispatch,
+  never on pull requests.
+
 ## The pre-push hook (quire#973, keyword: pre-push)
 
 `.githooks/pre-push` (tracked) runs `scripts/pre-push.py` on every `git push`, `qsweep push` included, for the
