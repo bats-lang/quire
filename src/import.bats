@@ -16,6 +16,7 @@ staload "ui.sats"
 staload "notice.sats"
 staload "modal.sats"
 staload "book.sats"
+staload "text_proved.sats"
 staload "outside_chain.sats"
 staload "zipcheck.sats"
 staload "paths.sats"
@@ -554,44 +555,50 @@ in
       val () = book_abandon(serial)
     in $P.ret<archive_outcome>(ArchiveFailed(cause)) end
   | ~ZipGot(container_owner, container_data, container_size, container_method, _, _, _) => let
-      val @(data_frozen, data_bytes) = $A.freeze<byte>(container_data)
-      val decompressing = decompress(data_bytes, container_size, zip_compression(container_method))
-      val () = $A.drop<byte>(data_frozen, data_bytes)
-      val () = piece_free(container_owner, $A.thaw<byte>(data_frozen))
+      (* the entry's bytes are lent as a barr and taken with its proofs (#1164, a piece of #850); an entry of
+         over 1048576 bytes is taken whole too (arena-text) *)
+      val taken_text = (let
+          val (container_length, container_lent | container_barr) = $A.barr_of_arrx(container_data)
+          val @(container_back, text) = take_text_proved(container_length | entry_method_of(container_method), container_barr, container_size)
+          val () = piece_free(container_owner, $A.barr_to_arrx(container_lent | container_back))
+        in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
     in
-      $P.and_then<decompressed><archive_outcome>(decompressing, llam(container_inflated) =>
-        case+ take_text(container_inflated) of
-        | ~NoContentBytes() => let val () = book_abandon(serial) in $P.ret<archive_outcome>(ArchiveFailed(ContainerNotRead())) end
-        | ~ContentBytes(xml_owner, xml_buffer, xml_size) => let
-            val @(xml_frozen, xml_bytes) = $A.freeze<byte>(xml_buffer)
-            val nodes = $X.parse_document(xml_bytes, xml_size)
-            val opf_path = walk_rootfile_nodes(xml_bytes, nodes)
-            val () = $X.free_nodes(nodes)
-          in
+      case+ taken_text of
+      | ~TextTaken(_, _, _, _ | xml_owner, xml_buffer, xml_size) => let
+          val @(xml_frozen, xml_cells) = $A.barr_freeze(xml_buffer)
+          val xml_bytes = $A.cborrow_view(xml_frozen, xml_cells)
+          val nodes = $X.parse_document(xml_bytes, xml_size)
+          val opf_path = walk_rootfile_nodes(xml_bytes, nodes)
+          val () = $X.free_nodes(nodes)
+        in
             case+ opf_path of
             | ~xspan_none() => let
-                val () = $A.drop<byte>(xml_frozen, xml_bytes)
-                val () = piece_free(xml_owner, $A.thaw<byte>(xml_frozen))
+                val () = $A.cborrow_view_drop(xml_frozen, xml_bytes)
+                val () = $A.cborrow_drop(xml_frozen, xml_cells)
+                val () = text_give_back(xml_owner, $A.barr_thaw(xml_frozen))
                 val () = book_abandon(serial)
               in $P.ret<archive_outcome>(ArchiveFailed(NoPackagePath())) end
             | ~xspan_at(opf_path_offset, opf_path_len) =>
               (* The OPF's path names a zip entry, so it is shorter than
                  65536 bytes (a zip name's limit): checked here *)
               if opf_path_len <= 0 then let
-                val () = $A.drop<byte>(xml_frozen, xml_bytes)
-                val () = piece_free(xml_owner, $A.thaw<byte>(xml_frozen))
+                val () = $A.cborrow_view_drop(xml_frozen, xml_bytes)
+                val () = $A.cborrow_drop(xml_frozen, xml_cells)
+                val () = text_give_back(xml_owner, $A.barr_thaw(xml_frozen))
                 val () = book_abandon(serial)
               in $P.ret<archive_outcome>(ArchiveFailed(NoPackagePath())) end
               else if opf_path_len >= 65536 then let
-                val () = $A.drop<byte>(xml_frozen, xml_bytes)
-                val () = piece_free(xml_owner, $A.thaw<byte>(xml_frozen))
+                val () = $A.cborrow_view_drop(xml_frozen, xml_bytes)
+                val () = $A.cborrow_drop(xml_frozen, xml_cells)
+                val () = text_give_back(xml_owner, $A.barr_thaw(xml_frozen))
                 val () = book_abandon(serial)
               in $P.ret<archive_outcome>(ArchiveFailed(NoPackagePath())) end
               else let
                 val path_buffer = $A.alloc<byte>(opf_path_len)
                 val () = $S.copy_from_borrow(xml_bytes, opf_path_offset, xml_size, path_buffer, 0, opf_path_len, opf_path_len)
-                val () = $A.drop<byte>(xml_frozen, xml_bytes)
-                val () = piece_free(xml_owner, $A.thaw<byte>(xml_frozen))
+                val () = $A.cborrow_view_drop(xml_frozen, xml_bytes)
+                val () = $A.cborrow_drop(xml_frozen, xml_cells)
+                val () = text_give_back(xml_owner, $A.barr_thaw(xml_frozen))
                 val opf_entry = _read_package(serial, file_size, path_buffer, opf_path_len)
                 val () = (if ~_is_reopen(mode) then _stage("Reading metadata", 60) else ())
               in
@@ -614,7 +621,11 @@ in
                         in $P.ret<archive_outcome>(outcome) end)
                   end
               end
-          end)
+          end
+      | other => let
+          val () = text_taken_free(other)
+          val () = book_abandon(serial)
+        in $P.ret<archive_outcome>(ArchiveFailed(ContainerNotRead())) end
     end
 end
 
