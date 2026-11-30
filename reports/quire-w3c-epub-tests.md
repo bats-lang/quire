@@ -20,11 +20,11 @@ Deflate archive that cannot show the case.
 
 | level | pass | fail | n/a | total |
 | --- | ---: | ---: | ---: | ---: |
-| must | 117 | 7 | 16 | 140 |
+| must | 122 | 2 | 16 | 140 |
 | should | 19 | 14 | 5 | 38 |
 | may | 1 | 0 | 0 | 1 |
 | deprecated | 17 | 9 | 1 | 27 |
-| all | 154 | 30 | 22 | 206 |
+| all | 159 | 25 | 22 | 206 |
 
 The suite lists `deprecated` tests (the `fxl-*` and `lay-fxl-*` ones, which the `lay-pp-*` ones replace); they are in
 the table too, and in `reports/quire.json`, as the suite's own template has them.
@@ -37,12 +37,7 @@ decision of Quire's (the book's CSS is dropped; no scripts), not a bug: whether 
 
 | test | level | why | others | e2e |
 | --- | --- | --- | ---: | --- |
-| `cnt-svg-css-inclusion` | must | the svg is drawn, but the page's own <style> does not reach it (by decision: the book's CSS is dropped, quire#411; the svg is a picture of its own, so a style outside it cannot change it, as for an img (cnt-svg-css-reference)) | 12/18 | policy |
-| `lay-pp-xhtml-icb` | must | the viewport is read (900x600, measured) but the pass criterion is a grid the book's CSS draws, and the CSS is dropped by design | 0/0 | policy |
-| `lay-pp-xhtml-icb_multi` | must | each page's own viewport is read (measured) but the pass criterion is drawn by the book's CSS, dropped by design | 0/0 | policy |
-| `lay-pp-xhtml-icb_multi_declarations` | must | the first of two viewport metas is the one used (measured) but the pass criterion is drawn by the book's CSS, dropped by design | 0/0 | policy |
-| `lay-pp-xhtml-icb_repeated-in-meta` | must | the first width and height are used (measured) but the pass criterion is drawn by the book's CSS, dropped by design | 0/0 | policy |
-| `lay-pp-xhtml-icb_units` | must | units are ignored, values in pixels (measured) but the pass criterion is drawn by the book's CSS, dropped by design | 0/0 | policy |
+| `cnt-svg-css-inclusion` | must | the svg is drawn, but the page's own <style> does not reach it: the css package's walk (bats-lang/css) scopes every selector to the book's elements, so it has no grammar for the plain selectors of a style that paints an svg (quire#1149 names the change, blocked on bats-lang/css#104) | 12/18 | next |
 | `pkg-lang_but_not_content` | must | the OPF's dc:language is the page's language where the chapter names none, so a q gets French quotation marks in a French book (by decision: browsers hyphenate and pick quotation marks only for text whose language is known, and the package's language is the only one a book declares; the earlier test in reader.spec.js holds it, and a book that names none is 'und', not English). 11 of the 15 reading systems that answered show a content document with no language in their own, the suite's criterion | 11/15 | policy |
 | `css-epub-hyphens` | should | the book's own CSS is dropped by design (the reader's Hyphenation setting is the reader's). Decided not to be followed (quire#829): the reader's Hyphenation setting is the only hyphenation, and it applies to every book (#411); of the reading systems 7 pass (Apple Books iOS and macOS, Kobo iOS, Tolino, ACCESS, VitalSource iOS and Mac) and 11 do not (Thorium, Colibrio, Google Play, VOYAGER, Kobo eReader and web) | 7/18 | decision |
 | `css-epub-line-break` | should | the book's own CSS is dropped by design. Decided not to be followed (quire#829): the book's CSS is not applied (#411); 3 pass (Apple Books iOS, Kobo iOS, Thorium), 12 do not (ACCESS, Colibrio, Kobo eReader and web, Tolino, VitalSource, VOYAGER) | 3/15 | decision |
@@ -137,6 +132,11 @@ Caveats of a pass, where there is one:
 * `lay-pp-spine-overrides_image-spine-reflow`: the PNG spine item is replaced by its fallback
 * `lay-pp-spread-none`: one page a screen, measured
 * `lay-pp-svg-icb_multi`: an SVG spine document is drawn as a picture whose viewBox sets its size, clipped to it
+* `lay-pp-xhtml-icb`: the viewport sets the page's size and the book's own sheet draws the grid on it, clipped at the page (measured; quire#1066)
+* `lay-pp-xhtml-icb_multi`: the viewport sets the page's size and the book's own sheet draws the grid on it, clipped at the page (measured; quire#1066)
+* `lay-pp-xhtml-icb_multi_declarations`: the viewport sets the page's size and the book's own sheet draws the grid on it, clipped at the page (measured; quire#1066)
+* `lay-pp-xhtml-icb_repeated-in-meta`: the viewport sets the page's size and the book's own sheet draws the grid on it, clipped at the page (measured; quire#1066)
+* `lay-pp-xhtml-icb_units`: the viewport sets the page's size and the book's own sheet draws the grid on it, clipped at the page (measured; quire#1066)
 * `lay-rendition-flow-pre-pag`: rendition:flow is ignored everywhere
 * `lay-roll-embedded-images`: a roll layout (EPUB 3.4 draft) is read scrolled down: each document scrolls, and the next follows at its end; not one strip across documents
 * `lay-roll-embedded-images-svg`: a roll layout is read scrolled down (as lay-roll-embedded-images)
