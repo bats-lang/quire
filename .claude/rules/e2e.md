@@ -44,6 +44,7 @@ it does not hang on the machine's fonts.
   pages a spec makes itself are not guarded. `releaseClick` is a trial hover
   that moves the pointer to the viewport's centre, so never call it between a
   move and the press, wheel or release that depend on the pointer's place.
+  The static check `lint_raw_mouse` (`tests/static/guidelines.py`, the `checkers` group, quire#1084) refuses a line of `e2e/` that calls `page.mouse.` (any method) outside `helpers.js` and `raw-mouse.spec.js` (the guard's own test), before the e2e job does.
 * **The fake clock** (#657: the back button's 10 s, a toast's 2 s, the Nextcloud
   poll; the rule that a test never waits in real time for a moment of the app's own
   is pitboss's `engineering.md`). A test

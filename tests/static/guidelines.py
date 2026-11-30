@@ -191,6 +191,33 @@ def lint_version_code(root):
     return findings
 
 
+# a call of the page's mouse, any method (quire#1084)
+RAW_MOUSE = re.compile(r'\bpage\.mouse\.')
+# the one spec that calls it on purpose: it tests that the guard refuses the call
+RAW_MOUSE_EXEMPT = ('raw-mouse.spec.js', 'helpers.js')
+
+
+def lint_raw_mouse(root):
+    """quire#1084 (keyword: raw mouse): a line of e2e/ that calls `page.mouse.<method>` is a finding, as the run-time
+    guard (e2e/fixtures.js refuseRawMouse, quire#649) would throw it only in CI's e2e job. Comments are not calls."""
+    findings = []
+    directory = os.path.join(root, 'e2e')
+    for current, _, names in sorted(os.walk(directory)):
+        for name in sorted(names):
+            if not name.endswith(('.js', '.mjs', '.ts')) or name in RAW_MOUSE_EXEMPT:
+                continue
+            path = os.path.join(current, name)
+            with open(path, encoding='utf-8') as handle:
+                lines = handle.read().split('\n')
+            for number, line in enumerate(lines, 1):
+                code = line.strip()
+                if code.startswith(('//', '*', '/*')):
+                    continue
+                if RAW_MOUSE.search(re.sub(r'\s//.*$', '', line)):
+                    findings.append(f'{os.path.relpath(path, root)}:{number}: use rawMouse (e2e/helpers.js): a page\'s mouse is not called directly (quire#1084)')
+    return findings
+
+
 UPLOAD_NEEDED = ('quire-android', 'quire-gen-pwa', 'quire-app-checked')
 UPLOAD_USES = re.compile(r'^\s+uses: actions/upload-artifact@')
 UPLOAD_WAIT_RUN = 'run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"'
@@ -264,7 +291,7 @@ def lint_upload_retry(text, name):
 
 
 def lint_guidelines(root, phrases):
-    findings = lint_version_code(root)
+    findings = lint_version_code(root) + lint_raw_mouse(root)
     workflow = os.path.join(root, '.github', 'workflows', 'check.yml')
     if os.path.exists(workflow):
         with open(workflow, encoding='utf-8') as handle:

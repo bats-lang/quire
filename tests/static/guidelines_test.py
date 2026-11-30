@@ -166,6 +166,41 @@ class VersionCode(unittest.TestCase):
         self.assertTrue(any('minutes scheme' in finding for finding in gl.lint_guidelines(root, PHRASES)))
 
 
+class RawMouse(unittest.TestCase):
+    """quire#1084: a spec that calls page.mouse is a finding; rawMouse and a comment are not."""
+
+    def root_with(self, text, name='sample.spec.js'):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        os.makedirs(os.path.join(directory.name, 'e2e'))
+        with open(os.path.join(directory.name, 'e2e', name), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        return directory.name
+
+    def test_the_repository_has_none(self):
+        self.assertEqual(gl.lint_raw_mouse(gl.ROOT), [])
+
+    def test_a_raw_click_is_found_with_file_and_line(self):
+        found = gl.lint_raw_mouse(self.root_with("test('x', async ({ page }) => {\n  await page.mouse.click(1, 2);\n});\n"))
+        self.assertEqual(len(found), 1)
+        self.assertIn('e2e/sample.spec.js:2:', found[0])
+        self.assertIn('use rawMouse (e2e/helpers.js)', found[0])
+
+    def test_any_method_is_found(self):
+        self.assertEqual(len(gl.lint_raw_mouse(self.root_with('await page.mouse.wheel(0, 5);\n'))), 1)
+
+    def test_rawMouse_and_comments_are_not_found(self):
+        text = "await rawMouse(page, 'click', 1, 2);\n// a page.mouse.click is refused\n/* page.mouse.down\n * page.mouse.up */\nawait x(); // not page.mouse.move\n"
+        self.assertEqual(gl.lint_raw_mouse(self.root_with(text)), [])
+
+    def test_helpers_is_exempt(self):
+        self.assertEqual(gl.lint_raw_mouse(self.root_with('page.mouse.click(1, 2)\n', 'helpers.js')), [])
+
+    def test_the_guideline_run_holds_it(self):
+        root = self.root_with('page.mouse.click(1, 2)\n')
+        self.assertTrue(any('use rawMouse' in finding for finding in gl.lint_guidelines(root, PHRASES)))
+
+
 class Contradictions(unittest.TestCase):
     def test_each_pair_is_found_on_its_examples_and_not_on_one_alone(self):
         pairs = gl.load_contradictions()
