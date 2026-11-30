@@ -34,6 +34,7 @@
 staload "xhtml_parse.sats"
 staload "paths.sats"
 staload "book.sats"
+staload "text_proved.sats"
 staload "css_size.sats"
 staload "css_cascade.sats"
 
@@ -312,20 +313,23 @@ fun _entries_read {file_size:pos}{count:nat} .<count>. (serial: int, file_size: 
      | ~NoPiece() => _entries_read(serial, file_size, rest, acc)
      | ~Piece(compressed_owner, compressed) => let
          val _ = book_read(serial, file_size, data_offset, compressed, data_size)
-         val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
-         val decompressing = decompress(compressed_bytes, data_size, zip_compression(method))
-         val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-         val () = piece_free(compressed_owner, $A.thaw<byte>(compressed_frozen))
+         (* the entry's bytes are lent as a barr and taken with its proofs (#1167, a piece of #850) *)
+         val taken_text = (let
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, data_size)
+             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
+           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
        in
-         $P.and_then<decompressed><sheet_acc>(decompressing, llam(inflated) =>
-           case+ take_text(inflated) of
-           | ~NoContentBytes() => _entries_read(serial, file_size, rest, acc)
-           | ~ContentBytes(owner, held, size) => let
-               val @(frozen, view) = $A.freeze<byte>(held)
-               val joined = _acc_append(acc, view, 0, size)
-               val () = $A.drop<byte>(frozen, view)
-               val () = piece_free(owner, $A.thaw<byte>(frozen))
-             in _entries_read(serial, file_size, rest, joined) end)
+         case+ taken_text of
+         | ~TextTaken(_, _, _, _ | owner, held, size) => let
+             val @(frozen, cells) = $A.barr_freeze(held)
+             val view = $A.cborrow_view(frozen, cells)
+             val joined = _acc_append(acc, view, 0, size)
+             val () = $A.cborrow_view_drop(frozen, view)
+             val () = $A.cborrow_drop(frozen, cells)
+             val () = text_give_back(owner, $A.barr_thaw(frozen))
+           in _entries_read(serial, file_size, rest, joined) end
+         | other => let val () = text_taken_free(other) in _entries_read(serial, file_size, rest, acc) end
        end)
 
 (* ============================================================
