@@ -215,13 +215,13 @@ false claim.
     in a probe that states the constructor under the weaker guard (`--list` prints them), a probe that the
     guards hold of some values (also css's HUE, SATNEAR and CONTRAST), and an accept control for each
     dataprop. FALSEP's constructor, whose two atoms exclude each other, is `falsep-made-at-*`.
-  * `gen_vacuity.py`: the contexts `proofs_audit.py` flags (below).
+  * `gen_vacuity.py`: the contexts the proofs audit flags (below).
 * **The audit's verdicts** (`tests/static/proofs_audit_verdicts.txt`). Each HIGH row of
-  `proofs_audit.py` over `src/` and over the locked packages (`--lock bats.lock --repository`) is
+  `tests/static/proofs-audit` (a bats program, quire#1208, keyword: proofs audit) over `src/` and over the locked packages (`--lock bats.lock --repository`, with `--verdicts` and `--fixtures` given: a binary has no script directory to find them in) is
   keyed by scope, file, the declaration it is in and its kind, and names the reject fixtures that put a
   false claim in its context. `--fail-on high` fails for a HIGH row with no verdict, a fixture that is
-  not there, or a malformed line, and `run.sh` runs it (`checkers`); `proofs_audit_test.py` injects
-  the row. A relock that adds a HIGH row to a package fails there until its verdict is written: the
+  not there, or a malformed line, and `run.sh` runs it (`checkers`); `tests/static/proofs-audit/cases` (accept and reject trees with an `expect`, run by `run.sh`) inject
+  the rows. A bats program sets no exit status: a pass ends with the line `N verdicts used, M rows without one, B bad verdicts` and a failure with `FAILED: N failing`, which `run.sh` reads. Its tables are bounded (512 sources, 256 verdicts, 128 missing keys and bad verdicts, 64 scopes, a source, the verdicts file, the lock and an archive of at most 1 MiB; else the run says `# cannot audit` and fails). The python's `--summary`, `--keys` and `--work` are gone (nobody called them; archive members are inflated in memory), and an unknown option is an error. A relock that adds a HIGH row to a package fails there until its verdict is written: the
   verdict is the decision that the new context was looked at. A proof construct is a line that begins a proof
   and the lines it holds (a `prval` in a function body no longer makes the rest of the function
   proof). The reasons a fixture shows a context is not contradictory: a probe `[t == t + 1] void` in the
@@ -232,7 +232,7 @@ false claim.
   variables, only where they are literals, so its fixtures call the guard at the literal word of the first constant
   (accept) and at the word one off (reject); the array `iarr_*` rows are the int range, with a `[1 == 2]` probe and the
   largest int plus one (#876).
-* Python, as every `tests/static` checker: they extend and import `proofs_audit.py`, `mutation_check.py`
+* Python, as every other `tests/static` checker: they extend and import `proof_sources.py` (which holds `strip`), `mutation_check.py`
   and `solver.py`, which read text and run patsopt, before any bats program is built.
 
 ### The merge queue (#586)
@@ -338,7 +338,7 @@ mutants, too long for the required `check` and for a merge queue window. So:
 * **A change to the solver, its pin (bats's setup action) or its fixtures
   selects everything**, sharded. **A change to the checker alone**
   (`mutation_check.py`, `mutation_test.py`, `mutation_modules.txt`,
-  `mutation_known.txt`, `proofs_audit.py`) selects the modules marked `smoke`,
+  `mutation_known.txt`, `proof_sources.py`) selects the modules marked `smoke`,
   whole. Groups, workflows and notes select nothing.
 * **Nightly, in full** (`.github/workflows/mutation.yml`, on main, from
   nothing, an issue opened when a group fails): it has what a diff cannot see

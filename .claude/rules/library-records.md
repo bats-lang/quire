@@ -206,7 +206,7 @@ proof's arithmetic:
   divide (or take `mod`) by a constant of at most 16 at a time and numbers built a digit at
   a time (`b + 256 * m`), never a closed form with nested `/` or `mod`, a product of two
   variables, or two equations over the same variables with scales. A proof that only the
-  infinite-precision solver can answer in time is split. `tests/static/proofs_audit.py`
+  infinite-precision solver can answer in time is split. `tests/static/proofs-audit`
   lists the places that may not.
 * **A false variant of every lemma is rejected.** `tests/static/mutation_check.py` makes
   them (a numeric index plus one, a guard's `==` shifted by one, a bound tightened by one,

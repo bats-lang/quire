@@ -232,15 +232,36 @@ else echo "FAIL literals:"; cat "$TMP/literals.log"; fail=1; fi
 if python3 "$ROOT/tests/static/keys.py" "$ROOT/src" > "$TMP/keys.log" 2>&1; then echo "ok   keys: $(tail -1 "$TMP/keys.log")"
 else echo "FAIL keys:"; cat "$TMP/keys.log"; fail=1; fi
 
-# The HIGH rows of the proofs audit each have a verdict, and the verdict's fixtures are there (proofs_audit.py,
-# quire#840 over src/ and #841 over the locked packages); the audit's own cases, a row injected without a
-# verdict among them
-if python3 "$ROOT/tests/static/proofs_audit_test.py" > "$TMP/proofs_audit_test.log" 2>&1; then echo "ok   proofs_audit_test: $(tail -1 "$TMP/proofs_audit_test.log")"
-else echo "FAIL proofs_audit_test:"; cat "$TMP/proofs_audit_test.log"; fail=1; fi
-if python3 "$ROOT/tests/static/proofs_audit.py" --fail-on high "$ROOT/src" > "$TMP/proofs_audit.log" 2>&1; then echo "ok   proofs_audit src: $(tail -1 "$TMP/proofs_audit.log")"
+# The HIGH rows of the proofs audit each have a verdict, and the verdict's fixtures are there (tests/static/proofs-audit,
+# quire#1208; verdicts quire#840 over src/ and #841 over the locked packages); the audit's own cases
+# (proofs-audit/cases: a row injected without a verdict, a missing fixture and a malformed line among them).
+# A bats program sets no exit status: a pass ends with the line `N verdicts used, ...` and a failure with `FAILED:`
+audit="$TMP/proofs-audit"
+mkdir -p "$audit"
+cp -R "$ROOT/tests/static/proofs-audit/src" "$ROOT/tests/static/proofs-audit/bats.toml" "$ROOT/tests/static/proofs-audit/bats.lock" "$audit/"
+audit_verdicts="$ROOT/tests/static/proofs_audit_verdicts.txt"
+audit_fixtures="$ROOT/tests/static/solver/reject"
+audit_passes() { tail -n 1 "$1" | grep -q ' bad verdicts$'; }
+if (cd "$audit" && bats build --only debug --repository "$repository") > "$TMP/proofs-audit-build.log" 2>&1; then echo "ok   proofs_audit build"
+else echo "FAIL proofs_audit build:"; cat "$TMP/proofs-audit-build.log"; fail=1; fi
+if "$audit/dist/debug/proofs_audit" --fail-on high --verdicts "$audit_verdicts" --fixtures "$audit_fixtures" "$ROOT/src" > "$TMP/proofs_audit.log" 2>&1 && audit_passes "$TMP/proofs_audit.log"; then echo "ok   proofs_audit src: $(tail -n 1 "$TMP/proofs_audit.log")"
 else echo "FAIL proofs_audit src:"; grep -E '^(NO|BAD) VERDICT' "$TMP/proofs_audit.log"; fail=1; fi
-if python3 "$ROOT/tests/static/proofs_audit.py" --fail-on high --lock "$ROOT/bats.lock" --repository "$repository" > "$TMP/proofs_audit_lock.log" 2>&1; then echo "ok   proofs_audit lock: $(tail -1 "$TMP/proofs_audit_lock.log")"
+if "$audit/dist/debug/proofs_audit" --fail-on high --lock "$ROOT/bats.lock" --repository "$repository" --verdicts "$audit_verdicts" --fixtures "$audit_fixtures" > "$TMP/proofs_audit_lock.log" 2>&1 && audit_passes "$TMP/proofs_audit_lock.log"; then echo "ok   proofs_audit lock: $(tail -n 1 "$TMP/proofs_audit_lock.log")"
 else echo "FAIL proofs_audit lock:"; grep -E '^(NO|BAD) VERDICT' "$TMP/proofs_audit_lock.log"; fail=1; fi
+for d in "$ROOT"/tests/static/proofs-audit/cases/accept/*/; do
+  [ -d "$d" ] || continue
+  n=$(basename "$d")
+  if "$audit/dist/debug/proofs_audit" --fail-on high --verdicts "$d/verdicts.txt" --fixtures "$audit_fixtures" "$d/src" > "$TMP/proofs_audit-$n.log" 2>&1 && audit_passes "$TMP/proofs_audit-$n.log" && grep -qF -- "$(cat "$d/expect")" "$TMP/proofs_audit-$n.log"; then echo "ok   proofs_audit/accept/$n"
+  else echo "FAIL proofs_audit/accept/$n: should pass with: $(cat "$d/expect")"; cat "$TMP/proofs_audit-$n.log"; fail=1; fi
+done
+for d in "$ROOT"/tests/static/proofs-audit/cases/reject/*/; do
+  [ -d "$d" ] || continue
+  n=$(basename "$d")
+  "$audit/dist/debug/proofs_audit" --fail-on high --verdicts "$d/verdicts.txt" --fixtures "$audit_fixtures" "$d/src" > "$TMP/proofs_audit-$n.log" 2>&1 || true
+  if audit_passes "$TMP/proofs_audit-$n.log"; then echo "FAIL proofs_audit/reject/$n: should fail"; fail=1
+  elif grep -qF -- "$(cat "$d/expect")" "$TMP/proofs_audit-$n.log"; then echo "ok   proofs_audit/reject/$n"
+  else echo "FAIL proofs_audit/reject/$n: failed, but not with: $(cat "$d/expect")"; cat "$TMP/proofs_audit-$n.log"; fail=1; fi
+done
 
 # A group added to the records is "added", with the library of the table
 # before it (groups.py, quire#515): the app's own, and the checker's fixtures,

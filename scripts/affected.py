@@ -251,9 +251,9 @@ RULES = [
     # The static tests
     Rule('a static fixture', ['tests/static/accept/*/**', 'tests/static/reject/*/**'], NONE, static_fixture),
     Rule('the solver fixtures', ['tests/static/solver.py', 'tests/static/solver/**'], NONE, only_solver),
-    # The proofs audit and its verdicts (the audit and its test are `checkers`; the verdicts name the
+    # The proofs audit and its verdicts (the audit, a bats program, and its cases are `checkers`; the verdicts name the
     # solver fixtures, and the fixtures are written from the same sources: proof_sources.py)
-    Rule('the proofs audit', ['tests/static/proofs_audit.py', 'tests/static/proofs_audit_test.py',
+    Rule('the proofs audit', ['tests/static/proofs-audit/**',
                               'tests/static/proofs_audit_verdicts.txt', 'tests/static/proof_sources.py'],
          NONE, checkers_and_solver),
     Rule('the static checkers', ['tests/static/**'], NONE, only_checkers),
