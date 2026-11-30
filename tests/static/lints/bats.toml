@@ -1,0 +1,11 @@
+[package]
+name = "fixture-lints"
+kind = "bin"
+unsafe = false
+
+[dependencies]
+"array" = ""
+"arith" = ""
+"env" = ""
+"file" = ""
+"result" = ""

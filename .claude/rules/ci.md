@@ -175,20 +175,30 @@ changed `#pub` declaration re-checks what depends on it).
 A fixture finds its edit by a marker (keyword: fixture anchors, #983): `before` is a line `(* fixture: <name> *)`
 that exists in the module for that purpose, or a code line such as a function's name, never a comment's prose
 (a reworded comment, or a keyword added to it, would break every fixture that anchors on it). The marker sits
-directly above the place the snippet goes. `tests/static/anchors.py` (in `checkers`, with its own accept and reject
-trees in `tests/static/anchors/`) refuses a `before` that is a comment with no marker, one that is a line inside a block comment (a continuation
-line, found by reading the module's `(* *)` nesting; its tree has a `comment-continuation` reject), and one that no
-line of its `file` equals. It is Python as a stopgap (bats's `fixtures` cannot judge a `before`): bats#577 moves it.
+directly above the place the snippet goes. `anchors` (a bats program, `tests/static/lints/src/bin/anchors.bats`, in `checkers`, with its own
+accept and reject trees in `tests/static/anchors/`) refuses a `before` that is a comment with no marker, one that is a line inside a block
+comment (a continuation line, found by reading the module's `(* *)` nesting; its tree has a `comment-continuation` reject), and one that no
+line of its `file` equals. It is the port of `anchors.py` (quire#1212), run on the same inputs with the same output; bats#577 (`bats fixtures`
+judging a `before`) would move it to bats.
 
 A reject fixture about a nonexhaustive match names the one constructor it is about (keyword: fixture among, #984): its
 `expect` is `function <name>`, `line <n>`, `pattern match is nonexhaustive:` and `among <Constructor>` (bats#573, in the
 compiler since the pin of 2026-10-29), written as patsopt prints the constructor, and its snippet is a match with one arm of
 another constructor (nothing spells out the datatype's other constructors, so adding one breaks no fixture). The expect is
 written by hand in that form: `bats fixtures --bless` writes the full error, which is the form this removes. A nested
-constructor keeps the arms that make patsopt print it (`Fixed(Grey())` needs the other `Fixed` arms). `tests/static/among.py`
-(in `checkers`, with its trees in `tests/static/among/`) refuses an `expect` that says `pattern match is nonexhaustive` in any
-other form: constructors listed line for line (one or several) or more than one `among` line. Python as a stopgap, as anchors.py
-is (bats's `fixtures` accepts both forms and cannot refuse one); it is deleted with anchors.py.
+constructor keeps the arms that make patsopt print it (`Fixed(Grey())` needs the other `Fixed` arms). `among`
+(`tests/static/lints/src/bin/among.bats`, in `checkers`, with its trees in `tests/static/among/`) refuses an `expect` that says
+`pattern match is nonexhaustive` in any other form: constructors listed line for line (one or several) or more than one `among` line.
+
+**The two lints are bats (keyword: fixture lints, quire#1212).** `tests/static/lints` is a bin package (`bats.toml`, `bats.lock`, the shared
+module `src/lint_text.bats`); `tests/static/run.sh` builds it in a copy kept in its work directory and runs `anchors <dir> [<checkout>]` and
+`among <dir>`. A bats program has no exit status to set (the process package has no exit), so the verdict is the last line,
+`<n> fixtures, <m> refused` or `<n> expects, <m> refused`, and a run passes when m is 0; a missing last line fails. Sizes are in the types:
+a path is at most 8191 bytes, a `before`, `file` or `expect` at most 65536 bytes (a larger one is refused as its own case, never read cut), the
+module `anchors` checks is read in chunks of 4096 bytes whatever its size, and the arguments at most 4095 bytes. Differences from the Python,
+each a refusal where the Python raised or read differently: a `file` that cannot be read is a finding, not a traceback; a line is split at
+`\n` only (the Python's text mode also took `\r\n` and `\r` as line ends); a space is an ASCII one. Because `checkers` now needs the
+compiler, `scripts/affected.py` gives a group that runs only `checkers` `bats: true`.
 
 ### The solver fixtures written from the sources (keyword: solver fixtures, #837 to #841, pieces of #594)
 

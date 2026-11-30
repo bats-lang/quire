@@ -475,9 +475,9 @@ class Cases(unittest.TestCase):
                                          if all(m.startswith('mutation/') for m in members)))
         self.assertEqual(running(result)[1], {'mutation/chunk'})
 
-    def test_checkers_alone_need_no_compiler(self):
+    def test_checkers_alone_need_the_compiler_for_the_lints(self):
         result = run_plan([('M', 'tests/static/ids.py')])
-        self.assertEqual(result['static']['app'], {'members': 'checkers', 'bats': False})
+        self.assertEqual(result['static']['app'], {'members': 'checkers', 'bats': True})
         self.assertEqual(result['static']['accepts'], {'members': '', 'bats': False})
 
     def test_a_fixture_needs_the_compiler_in_its_own_group_only(self):

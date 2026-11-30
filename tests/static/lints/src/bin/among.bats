@@ -1,0 +1,239 @@
+#target native
+
+#include "share/atspre_staload.hats"
+
+#use array as A
+#use arith as AR
+#use env as E
+#use file as F
+#use result as R
+
+staload "lint_text.sats"
+
+(* A reject fixture's expect names the one constructor it is about (quire#984, quire#1212; keyword:
+   fixture among, the lint that tests/static/among.py was). patsopt names each unmatched constructor of a
+   nonexhaustive match in an error of its own, so an `expect` that lists them line for line breaks when
+   a constructor is added to the datatype. `bats fixtures` takes the form
+
+     function <name>
+     line <n>
+     pattern match is nonexhaustive:
+     among <Constructor>
+
+   (bats#573), which passes while the constructor is among the unmatched ones. This refuses an `expect`
+   that says `pattern match is nonexhaustive` in any other way.
+
+   usage: among <dir with reject/>   (each reject/<name>/expect is read)
+   The last line is `<n> expects, <m> refused`; the verdict is m = 0 (a bats program has no exit status
+   to set: process has no exit, so run.sh reads the line, as the tests of css-size do). An expect larger
+   than 65536 bytes or unreadable is refused as its own case, never read cut. *)
+
+(* What the lines after `line <n>` of one expect hold, counted in one pass *)
+val g_rest_lines = ref<int>(0)
+val g_amongs = ref<int>(0)
+val g_listed = ref<int>(0)
+val g_first_among_named = ref<bool>(false)
+val g_rest0_header = ref<bool>(false)
+val g_rest1_among = ref<bool>(false)
+
+fn reset_counts (): void = let
+  val () = !g_rest_lines := 0
+  val () = !g_amongs := 0
+  val () = !g_listed := 0
+  val () = !g_first_among_named := false
+  val () = !g_rest0_header := false
+  val () = !g_rest1_among := false
+in () end
+
+(* Whether a[from, upto) holds a byte that is not a space *)
+fun has_non_space {l:agz}{m:pos}{n:nat | n <= m}{i:nat | i <= n} .<n - i>.
+  (a: !$A.arr(byte, l, m), n: int n, i: int i, upto: int): bool =
+  if i >= n then false
+  else if i >= upto then false
+  else if is_space(byte_in(a, n, i)) then has_non_space(a, n, i + 1, upto)
+  else true
+
+(* The line a[p, e) is `s` exactly *)
+fn line_is {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{sl:nat}
+  (a: !$A.arr(byte, l, m), n: int n, p: int p, e: int, s: string sl): bool = let
+  val slen = g1u2i(string1_length(s))
+in
+  if e - p = slen then has_text_at(a, n, p, s, slen, 0) else false
+end
+
+(* The line a[p, e) starts with `s` *)
+fn line_starts {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{sl:nat}
+  (a: !$A.arr(byte, l, m), n: int n, p: int p, e: int, s: string sl): bool = let
+  val slen = g1u2i(string1_length(s))
+in
+  if e - p >= slen then has_text_at(a, n, p, s, slen, 0) else false
+end
+
+(* Line number idx of the expect, a[p, e): the first two lines are the function and the line, the rest are counted *)
+fn count_line {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}
+  (a: !$A.arr(byte, l, m), n: int n, p: int p, e: int, idx: int): void =
+  if idx < 2 then ()
+  else let
+    val rest_at = idx - 2
+    val is_among = line_starts(a, n, p, e, "among ")
+    val is_header_line = line_starts(a, n, p, e, "pattern match is nonexhaustive")
+    val () = (if rest_at = 0 then !g_rest0_header := line_is(a, n, p, e, "pattern match is nonexhaustive:") else ())
+    val () = (if rest_at = 1 then !g_rest1_among := is_among else ())
+    val () = !g_rest_lines := !g_rest_lines + 1
+  in
+    if is_among then let
+      val () = (if !g_amongs = 0 then !g_first_among_named := (if p + 6 <= n then has_non_space(a, n, p + 6, e) else false) else ())
+    in !g_amongs := !g_amongs + 1 end
+    else if is_header_line then ()
+    else if e = p then ()
+    else !g_listed := !g_listed + 1
+  end
+
+fun count_lines {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
+  (a: !$A.arr(byte, l, m), n: int n, p: int p, idx: int): void = let
+  val e = line_end(a, n, p)
+  val () = count_line(a, n, p, e, idx)
+in
+  if e >= n then () else count_lines(a, n, e + 1, idx + 1)
+end
+
+(* Prints the listed lines joined by ", " (seen counts those printed before) *)
+fun print_listed {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
+  (a: !$A.arr(byte, l, m), n: int n, p: int p, idx: int, seen: int): void = let
+  val e = line_end(a, n, p)
+  val listed = (if idx < 2 then false
+    else if line_starts(a, n, p, e, "among ") then false
+    else if line_starts(a, n, p, e, "pattern match is nonexhaustive") then false
+    else if e = p then false
+    else true): bool
+  val () = (if listed then (if seen > 0 then print! (", ") else ()) else ())
+  val () = (if listed then print_span(a, n, p, e) else ())
+  val seen2 = (if listed then seen + 1 else seen): int
+in
+  if e >= n then () else print_listed(a, n, e + 1, idx + 1, seen2)
+end
+
+(* Why the expect a[0, n) is not the `among` form: 0 when it is (or says nothing about a nonexhaustive match),
+   1 more than one `among` line, 2 constructors listed, 3 no `among` line, 4 the lines are not exactly the
+   header and one `among`, 5 an `among` that names none *)
+fn problem_kind {l:agz}{m:pos}{n:nat | n <= m} (a: !$A.arr(byte, l, m), n: int n): int =
+  if ~has_text_from(a, n, 0, "pattern match is nonexhaustive") then 0
+  else let
+    val k = trim_newlines(a, n)
+    val () = reset_counts()
+    val () = count_lines(a, k, 0, 0)
+  in
+    if !g_amongs > 1 then 1
+    else if !g_listed > 0 then 2
+    else if !g_amongs = 0 then 3
+    else if ~(!g_rest_lines = 2 && !g_rest0_header && !g_rest1_among) then 4
+    else if ~(!g_first_among_named) then 5
+    else 0
+  end
+
+fn say_problem {l:agz}{m:pos}{n:nat | n <= m} (a: !$A.arr(byte, l, m), n: int n, kind: int): void =
+  if kind = 1 then println! (!g_amongs, " `among` lines: a fixture is about one constructor")
+  else if kind = 2 then let
+    val () = print! ("lists ", !g_listed, " constructor(s) of a nonexhaustive match line for line (")
+    val () = print_listed(a, trim_newlines(a, n), 0, 0, 0)
+  in println! ("): adding a constructor to the datatype breaks it; write `among <Constructor>` for the one it is about") end
+  else if kind = 3 then println! ("a nonexhaustive match without an `among <Constructor>` line")
+  else if kind = 4 then println! ("the lines after `line <n>` are not exactly `pattern match is nonexhaustive:` and `among <Constructor>`")
+  else println! ("`among` names no constructor")
+
+val g_count = ref<int>(0)
+val g_refused = ref<int>(0)
+
+fn refusal {l:agz}{k:nat | k < 1024} (name: !$A.arr(byte, l, 1024), k: int k): void = let
+  val () = print! ("reject/")
+  val () = print_span(name, 1024, 0, k)
+  val () = print! (": ")
+  val () = !g_refused := !g_refused + 1
+in () end
+
+(* reject/<name>/expect of the fixtures directory dir[0, dn) *)
+fn judge_one {ld:agz}{dn:nat | dn <= 4096}{ln:agz}{k:nat | k < 1024}
+  (dir: !$A.arr(byte, ld, 4096), dn: int dn, name: !$A.arr(byte, ln, 1024), k: int k): void = let
+  val path = new_path()
+  val p1 = path_join_bytes(path, 0, dir, dn, "reject")
+  val p2 = path_add_text(path, p1, "/")
+  val p3 = path_add_bytes(path, p2, name, k)
+  val p4 = path_add_text(path, p3, "/expect")
+in
+  if p4 >= 8192 then let
+    val () = $A.free<byte>(path)
+    val () = !g_count := !g_count + 1
+    val () = refusal(name, k)
+  in println! ("the path of its expect does not fit in 8191 bytes") end
+  else
+    case+ read_small(path) of
+    | ~small_absent() => ()
+    | ~small_too_large() => let
+        val () = !g_count := !g_count + 1
+        val () = refusal(name, k)
+      in println! ("the expect is larger than 65536 bytes: it is not read") end
+    | ~small_unreadable(e) => let
+        val () = !g_count := !g_count + 1
+        val () = refusal(name, k)
+      in println! ("the expect cannot be read: ", $F.io_error_text(e)) end
+    | ~small_ok(a, n) => let
+        val () = !g_count := !g_count + 1
+        val kind = problem_kind(a, n)
+        val () = (if kind > 0 then let
+            val () = refusal(name, k)
+          in say_problem(a, n, kind) end else ())
+      in $A.free<byte>(a) end
+end
+
+fun judge_all {ld:agz}{dn:nat | dn <= 4096}{n:nat}{i:nat | i <= n} .<n - i>.
+  (dir: !$A.arr(byte, ld, 4096), dn: int dn, es: !$F.entries(n), n: int n, i: int i): void =
+  if i >= n then ()
+  else let
+    val @(name, k) = entry_name(es, i)
+    val () = (if is_dot_name(name, k) then () else judge_one(dir, dn, name, k))
+    val () = $A.free<byte>(name)
+  in judge_all(dir, dn, es, n, i + 1) end
+
+fn run_dir {ld:agz}{dn:nat | dn <= 4096} (dir: !$A.arr(byte, ld, 4096), dn: int dn): void = let
+  val path = new_path()
+  val p = path_join_bytes(path, 0, dir, dn, "reject")
+in
+  if p >= 8192 then let
+    val () = $A.free<byte>(path)
+    val () = println! ("reject: the path does not fit in 8191 bytes")
+  in !g_refused := !g_refused + 1 end
+  else
+    case+ read_directory(path) of
+    | ~$R.err(e) => (case+ e of
+        | $F.NotFound() => ()
+        | $F.NotADirectory() => ()
+        | _ => let
+            val () = println! ("reject: cannot list the directory: ", $F.io_error_text(e))
+          in !g_refused := !g_refused + 1 end)
+    | ~$R.ok(es) => let
+        val n = $F.entries_count(es)
+        val () = judge_all(dir, dn, es, n, 0)
+      in $F.entries_free(es) end
+end
+
+fn run_args {l:agz}{n:nat | n <= 4096} (args: !$A.arr(byte, l, 4096), n: int n): void =
+  if n >= 4096 then println! ("the arguments are longer than 4095 bytes")
+  else let
+    val s = arg_start(args, n, 0, 1)
+  in
+    if s >= n then println! ("usage: among <dir with reject/>")
+    else let
+      val e = arg_end(args, n, s)
+      val @(dir, dn) = arg_copy(args, n, s, e)
+      val () = run_dir(dir, dn)
+      val () = $A.free<byte>(dir)
+    in println! (!g_count, " expects, ", !g_refused, " refused") end
+  end
+
+fn run_main {l:agz} (args: $A.arr(byte, l, 4096)): void = let
+  val () = (case+ $E.args_read(args, 4096) of
+    | ~$R.none() => println! ("usage: among <dir with reject/>")
+    | ~$R.some(n) => run_args(args, n))
+in $A.free<byte>(args) end
+
+implement main0 () = run_main($A.alloc<byte>(4096))
