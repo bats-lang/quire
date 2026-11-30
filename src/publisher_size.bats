@@ -459,7 +459,7 @@ fun _chapter_measure {chapter_index:nat}{pass:nat | pass <= 1} .<pass>.
         | ~Piece(compressed_owner, compressed) => let
             val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
             (* the entry's bytes are lent as a barr and taken with its proofs and the sum the archive states (#1168, a piece of #850);
-               an entry with no known sum is not read, as take_text_sum answered none *)
+               an entry with no known sum is not read, as the proved read answered none *)
           in
             case+ book_entry_sum(serial, name_offset) of
             | ~SumUnknown() => let
