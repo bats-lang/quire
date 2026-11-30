@@ -203,7 +203,7 @@ else echo "FAIL e2e_waits_test:"; cat "$TMP/e2e_waits_test.log"; fail=1; fi
 
 # The page-state script of the locked pwa package names a DevTools answer with no value
 # (page_state_no_value.py, quire#1141, pwa#335; keyword: android-smoke)
-if python3 -B -I "$ROOT/tests/static/page_state_no_value.py" "$ROOT" > "$TMP/page_state_no_value.log" 2>&1; then echo "ok   page_state_no_value: $(tail -1 "$TMP/page_state_no_value.log")"
+if python3 -B -I "$ROOT/tests/static/page_state_no_value.py" "$ROOT" "$repository" > "$TMP/page_state_no_value.log" 2>&1; then echo "ok   page_state_no_value: $(tail -1 "$TMP/page_state_no_value.log")"
 else echo "FAIL page_state_no_value:"; cat "$TMP/page_state_no_value.log"; fail=1; fi
 
 # A reject fixture's expect names the one constructor it is about (among.py,

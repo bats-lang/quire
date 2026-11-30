@@ -5,15 +5,16 @@ with no value (quire#1141, pwa#335; keyword: android-smoke).
 The share smoke's evidence step died with KeyError: 'value' on a reply that
 held no value, so the log never said what the page held. The package writes
 that script into smoke-test.sh as a heredoc of python3 (devtools_eval). This
-test takes its text from the locked package's source (bats_modules/pwa, the
-strings of the head the named form writes), runs it for real against a
+test takes its text from the locked package's source (the archive bats.lock names,
+read from the package repository, BATS_REPOSITORY in CI and locally; the strings of the head the named form writes), runs it for real against a
 stand-in DevTools (an HTTP listing and a WebSocket that answers one frame),
 and fails unless each answer is named in the file the script writes:
 a result with no value (type and description), an exception, a protocol
 error, and a value. The old form's answer line is the control: run against
 the same reply with no value, it must die with KeyError.
 
-usage: page_state_no_value.py [<repository root>]
+usage: page_state_no_value.py [<quire root> [<package repository>]]
+(the repository defaults to $BATS_REPOSITORY; with neither, the test fails)
 """
 import hashlib
 import json
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import zipfile
 
 STRING = re.compile(r'\$B\.bput\(b, "((?:[^"\\]|\\.)*)"\)')
 ESCAPES = {'n': '\n', 't': '\t', '"': '"', '\\': '\\'}
@@ -115,10 +117,25 @@ def run(script, reply):
     return done.returncode, text, done.stderr
 
 
-def main(root):
-    source = open(os.path.join(root, 'bats_modules', 'pwa', 'src', 'lib.bats'), encoding='utf-8').read()
+def locked_source(root, repository):
+    """src/lib.bats of the pwa archive bats.lock names, from the package repository.
+
+    The archive is <repository>/pwa/pwa_<version>.bats (a zip) and must hash to
+    the lock's sha256, so the text tested is the locked package's."""
     lock = next(l for l in open(os.path.join(root, 'bats.lock'), encoding='utf-8') if l.startswith('pwa '))
-    version = lock.split()[1]
+    version, digest = lock.split()[1:3]
+    if not repository:
+        raise SystemExit('no package repository: pass it or set BATS_REPOSITORY')
+    archive = os.path.join(repository, 'pwa', 'pwa_%s.bats' % version)
+    data = open(archive, 'rb').read()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise SystemExit('%s does not hash to the sha256 bats.lock names' % archive)
+    with zipfile.ZipFile(archive) as zipped:
+        return version, zipped.read('src/lib.bats').decode('utf-8')
+
+
+def main(root, repository):
+    version, source = locked_source(root, repository)
     named = script_text(source, '_smoke_head_a2_named_answer')
     old = script_text(source, '_smoke_head_a2_old_answer')
     no_value = {'id': 1, 'result': {'result': {'type': 'undefined'}}}
@@ -153,4 +170,6 @@ def main(root):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')))
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else here,
+                  sys.argv[2] if len(sys.argv) > 2 else os.environ.get('BATS_REPOSITORY')))
