@@ -1084,8 +1084,8 @@ test('a capture is reading the ring while a renderer in another page begins an u
     const arrivedAt = Number(process.hrtime.bigint()) / 1e9;
     let early = [];
     await expect.poll(async () => { early = await untimedWaits(own); return early.length > 0; }, { timeout: 30000, message: 'a renderer is in an untimed futex wait' }).toBe(true);
+    // #1129: no wait of this first read is taken as the hang (CI's run 45121069443 took the first thread read, whose wait ended and whose last wait in the ring is timed); only the wait still held below is
     record.early = early;
-    const waiting = early[0];
     expect(capturing, 'the capture is still reading when the wait has begun (else this test shows nothing)').toBe(true);
     // the ring recorded all the while: events came in during the capture
     await expect.poll(async () => (await ringStats(process.env)).written, { timeout: 30000, message: 'the ring takes events while a capture reads it' }).toBeGreaterThan(written);
