@@ -169,6 +169,11 @@ test('a video with a poster shows it, fits the page and plays (#450)', async ({ 
 
 test('leaving the chapter stops what plays and revokes the URLs, and so does closing the book (#450)', async ({ page }) => {
   const errors = await start(page);
+  // the probe of a revoked URL is a fetch that fails, and the browser logs each failed fetch as a console error
+  // of its own (net::ERR_FILE_NOT_FOUND): the test's probe is where they come from, so each probe that finds a
+  // URL revoked is counted and the page's errors must be exactly those and nothing else
+  let revokedProbes = 0;
+  const revoked = async url => { const open = await readable(page, url); if (!open) revokedProbes++; return open; };
   await readBook(page, mediaBooks.play.opts);
   const audio = bookPage(page).locator('audio').first();
   const video = bookPage(page).locator('video');
@@ -188,7 +193,7 @@ test('leaving the chapter stops what plays and revokes the URLs, and so does clo
   await expect.poll(() => bookPage(page).evaluate(doc => doc.innerText)).toContain('The second chapter has no media.');
   expect(await page.evaluate(() => window.leftAudio.isConnected)).toBe(false);
   expect(await page.evaluate(() => window.leftAudio.paused)).toBe(true);
-  for (const url of urls) await expect.poll(() => readable(page, url)).toBe(false);
+  for (const url of urls) await expect.poll(() => revoked(url)).toBe(false);
   // back in the first chapter its elements are made again, with URLs of their own; closing the book revokes them
   await barsUp(page);
   await control(page, 'Previous chapter').click();
@@ -198,7 +203,8 @@ test('leaving the chapter stops what plays and revokes the URLs, and so does clo
   expect(await readable(page, again)).toBe(true);
   await bookPage(page).locator('audio').first().evaluate(async a => { window.closedAudio = a; a.muted = true; a.loop = true; await a.play(); });
   await toLibrary(page);
-  await expect.poll(() => readable(page, again)).toBe(false);
+  await expect.poll(() => revoked(again)).toBe(false);
   expect(await page.evaluate(() => window.closedAudio.paused)).toBe(true);
-  expect(errors).toEqual([]);
+  expect(revokedProbes).toBe(4);
+  expect(errors).toEqual(Array(revokedProbes).fill('console: Failed to load resource: net::ERR_FILE_NOT_FOUND'));
 });
