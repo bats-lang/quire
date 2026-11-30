@@ -191,30 +191,63 @@ def lint_version_code(root):
     return findings
 
 
-# a call of the page's mouse, any method (quire#1084)
-RAW_MOUSE = re.compile(r'\bpage\.mouse\.')
-# the one spec that calls it on purpose: it tests that the guard refuses the call
-RAW_MOUSE_EXEMPT = ('raw-mouse.spec.js', 'helpers.js')
+# a use of a page's mouse (quire#1084, keyword: raw mouse): `.mouse` or `?.mouse` after any receiver, spaces and line
+# breaks allowed, `['mouse']`, and `{ mouse } =` destructuring
+RAW_MOUSE = re.compile(r"""(?:\.\s*mouse\b)|(?:\[\s*(?:'mouse'|"mouse"|`mouse`)\s*\])|(?:\{[^{}]*\bmouse\b[^{}]*\}\s*=[^=])""")
+RAW_MOUSE_EXTENSIONS = ('.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx')
+# exact paths that use the mouse on purpose: the one function that calls it, the fixture that replaces it with a
+# refusing one, and the spec that tests that refusal
+RAW_MOUSE_EXEMPT = ('e2e/helpers.js', 'e2e/fixtures.js', 'e2e/raw-mouse.spec.js')
+
+
+def blank_comments_and_strings(text):
+    """The text with each comment and each string's content replaced by spaces (newlines kept, so a line number
+    stays), except a string that is exactly mouse (for `page['mouse']`). Limits: a regular expression literal that
+    holds a quote, and code inside a template literal's ${}, are read as the string they look like."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith('//', i):
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            out.append(' ' * (j - i))
+            i = j
+        elif text.startswith('/*', i):
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            out.append(re.sub(r'[^\n]', ' ', text[i:j]))
+            i = j
+        elif c in '\'"`':
+            j = i + 1
+            while j < n and text[j] != c and (c == '`' or text[j] != '\n'):
+                j += 2 if text[j] == '\\' else 1
+            inner = text[i + 1:j]
+            out.append(c + (inner if inner == 'mouse' else re.sub(r'[^\n]', ' ', inner)) + (c if j < n and text[j] == c else ''))
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
 
 
 def lint_raw_mouse(root):
-    """quire#1084 (keyword: raw mouse): a line of e2e/ that calls `page.mouse.<method>` is a finding, as the run-time
-    guard (e2e/fixtures.js refuseRawMouse, quire#649) would throw it only in CI's e2e job. Comments are not calls."""
+    """quire#1084 (keyword: raw mouse): a use of a page's mouse in e2e/ is a finding, as the run-time guard
+    (e2e/fixtures.js refuseRawMouse, quire#649) throws it only in CI's e2e job. A clean run is not proof that none is left:
+    a mouse reached through a name the text does not show (`const m = page['mou' + 'se']`) is the run-time guard's."""
     findings = []
     directory = os.path.join(root, 'e2e')
     for current, _, names in sorted(os.walk(directory)):
         for name in sorted(names):
-            if not name.endswith(('.js', '.mjs', '.ts')) or name in RAW_MOUSE_EXEMPT:
-                continue
             path = os.path.join(current, name)
+            relative = os.path.relpath(path, root).replace(os.sep, '/')
+            if not name.endswith(RAW_MOUSE_EXTENSIONS) or relative in RAW_MOUSE_EXEMPT:
+                continue
             with open(path, encoding='utf-8') as handle:
-                lines = handle.read().split('\n')
-            for number, line in enumerate(lines, 1):
-                code = line.strip()
-                if code.startswith(('//', '*', '/*')):
-                    continue
-                if RAW_MOUSE.search(re.sub(r'\s//.*$', '', line)):
-                    findings.append(f'{os.path.relpath(path, root)}:{number}: use rawMouse (e2e/helpers.js): a page\'s mouse is not called directly (quire#1084)')
+                text = blank_comments_and_strings(handle.read())
+            for found in RAW_MOUSE.finditer(text):
+                number = text.count('\n', 0, found.start()) + 1
+                findings.append(f"{relative}:{number}: use rawMouse (e2e/helpers.js): a page's mouse is not used directly (quire#1084)")
     return findings
 
 
