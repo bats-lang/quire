@@ -143,6 +143,33 @@ export function refuseRawMouse(page) {
 const noStallWatch = () => !['', '0'].includes(process.env.QUIRE_NO_STALL_WATCH || '');
 const idleWatch = { watchContext() {}, markFailed() {}, async settle() {}, async ready() {}, async stop() {} };
 
+/** The host's clock moved so that its UTC time of day is `hour`:00 when the test starts, and then running as it does (quire#1219:
+    the Auto theme is Night from 22:00 to 07:00 by the host's clock, so a run at that hour changed every colour a spec read).
+    Date alone is moved: a page's `Date.now()` and `new Date()`, which the app's local time reads; a spec's own fake clock
+    (`page.clock.install`) is installed over it and sets its own time. The shift is the least one, within 12 hours either way */
+export function hostClockAt(hour) {
+  const day = 86400000;
+  const now = Date.now();
+  const shift = ((hour * 3600000 - (now % day) + 1.5 * day) % day) - day / 2;
+  return shift;
+}
+
+/** The init script of hostClockAt: the page's Date, moved by `shift` milliseconds */
+export function movedDate(shift) {
+  const Native = Date;
+  const moved = () => Native.now() + shift;
+  const Moved = new Proxy(Native, {
+    construct: (target, args, newTarget) => Reflect.construct(target, args.length ? args : [moved()], newTarget),
+    apply: () => new Native(moved()).toString(),
+    get: (target, key, receiver) => (key === 'now' ? moved : Reflect.get(target, key, receiver)),
+  });
+  window.Date = Moved;
+}
+
+// QUIRE_E2E_UTC_HOUR=<0 to 23>: the suite runs with the host's clock at that UTC hour (quire#1219), so a run at 23 shows
+// every spec that reads a colour the Auto theme changes; unset, the clock is the machine's own
+const hostHour = () => { const v = process.env.QUIRE_E2E_UTC_HOUR ?? '23'; return v === '' ? null : Number(v); };
+
 export const test = base.extend({
   stallWatch: [async ({ browser }, use, testInfo) => {
     if (noStallWatch()) { await use(idleWatch); return; }
@@ -165,6 +192,7 @@ export const test = base.extend({
     await trackTimers(context);
     trackRequests(context);
     if (onAndroid(testInfo)) await context.addInitScript(androidApp);
+    if (hostHour() !== null) await context.addInitScript(movedDate, hostClockAt(hostHour()));
     await use(context);
     // the stall watch's captures finish while the renderers are still there: a context that closes first takes them (quire#575, capture before close)
     await stallWatch.settle();
