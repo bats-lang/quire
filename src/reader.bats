@@ -3592,6 +3592,7 @@ fn _sheets_reset (): void = let
   val () = _font_jobs_put(FontJobsCell(FontJobsNil()))
   val () = !_font_total := 0
   val () = ui_clear("style-book-first-letter")
+  val () = ui_clear("style-book-first-line")
 in !_sheet_total := 0 end
 
 fn _sheet_push {l:agz}{n:pos}{o:nat}{k:pos | o + k <= n; k <= 1024}
@@ -5217,6 +5218,17 @@ fun _names_first_letter {l:agz}{n:pos}{cs:$A.cells}{i:nat | i <= n} .<n - i>.
   else if _span_ci_at(bytes, i, "first-letter", 12, 0) then true
   else _names_first_letter(bytes, size, i + 1)
 
+(* Whether the sheet's bytes from i name first-line (keyword: book first-letter, quire#1128): an escaped spelling is not found *)
+fun _names_first_line {l:agz}{n:pos}{cs:$A.cells}{i:nat | i <= n} .<n - i>.
+  (bytes: !$A.cborrow(l, n, cs), size: int n, i: int i): bool =
+  if i + 10 > size then false
+  else if _span_ci_at(bytes, i, "first-line", 10, 0) then true
+  else _names_first_line(bytes, size, i + 1)
+
+(* The overrides of a book's ::first-line colour, written only when a sheet names it: for every element it costs the page turn's copy 3.5 ms in 1800 paragraphs (keyword: book first-letter, quire#1128) *)
+fn _first_line_rule (): void =
+  ui_text("style-book-first-line", ":is(.th-dark,.th-night,.th-grey) [data-book-layout=\"1\"] [data-book-element]::first-line{color:inherit!important}")
+
 (* The overrides of a book's ::first-letter colour, written only when a sheet names it (keyword: book first-letter, #1131) *)
 fn _first_letter_rule (): void =
   ui_text("style-book-first-letter", ":is(.th-dark,.th-night,.th-grey) [data-book-layout=\"1\"] [data-book-element]::first-letter{color:inherit!important}")
@@ -5232,6 +5244,7 @@ fn _sheet_added {file_size:pos}{name_offset:nat}{name_len:pos | name_offset + na
           val read = $CB.book_sheet_read(cells, size, 1, @(250, 248, 245), @(240, 230, 210))
           val added = outside_sheet_add(readable | cells, read)
           val () = (if _names_first_letter(cells, size, 0) then _first_letter_rule() else ())
+          val () = (if _names_first_line(cells, size, 0) then _first_line_rule() else ())
           val bytes = $A.cborrow_view(frozen, cells)
           val refs = $CB.book_refs_of(cells, read)
           val all = $CB.book_refs_of(cells, read)
