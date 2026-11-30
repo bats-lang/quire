@@ -191,6 +191,66 @@ def lint_version_code(root):
     return findings
 
 
+# a use of a page's mouse (quire#1084, keyword: raw mouse): `.mouse` or `?.mouse` after any receiver, spaces and line
+# breaks allowed, `['mouse']`, and `{ mouse } =` destructuring
+RAW_MOUSE = re.compile(r"""(?:\.\s*mouse\b)|(?:\[\s*(?:'mouse'|"mouse"|`mouse`)\s*\])|(?:\{[^{}]*\bmouse\b[^{}]*\}\s*=[^=])""")
+RAW_MOUSE_EXTENSIONS = ('.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx')
+# exact paths that use the mouse on purpose: the one function that calls it, the fixture that replaces it with a
+# refusing one, and the spec that tests that refusal
+RAW_MOUSE_EXEMPT = ('e2e/helpers.js', 'e2e/fixtures.js', 'e2e/raw-mouse.spec.js')
+
+
+def blank_comments_and_strings(text):
+    """The text with each comment and each string's content replaced by spaces (newlines kept, so a line number
+    stays), except a string that is exactly mouse (for `page['mouse']`). Limits: a regular expression literal that
+    holds a quote, and code inside a template literal's ${}, are read as the string they look like."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith('//', i):
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            out.append(' ' * (j - i))
+            i = j
+        elif text.startswith('/*', i):
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            out.append(re.sub(r'[^\n]', ' ', text[i:j]))
+            i = j
+        elif c in '\'"`':
+            j = i + 1
+            while j < n and text[j] != c and (c == '`' or text[j] != '\n'):
+                j += 2 if text[j] == '\\' else 1
+            inner = text[i + 1:j]
+            out.append(c + (inner if inner == 'mouse' else re.sub(r'[^\n]', ' ', inner)) + (c if j < n and text[j] == c else ''))
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def lint_raw_mouse(root):
+    """quire#1084 (keyword: raw mouse): a use of a page's mouse in e2e/ is a finding, as the run-time guard
+    (e2e/fixtures.js refuseRawMouse, quire#649) throws it only in CI's e2e job. A clean run is not proof that none is left:
+    a mouse reached through a name the text does not show (`const m = page['mou' + 'se']`) is the run-time guard's."""
+    findings = []
+    directory = os.path.join(root, 'e2e')
+    for current, _, names in sorted(os.walk(directory)):
+        for name in sorted(names):
+            path = os.path.join(current, name)
+            relative = os.path.relpath(path, root).replace(os.sep, '/')
+            if not name.endswith(RAW_MOUSE_EXTENSIONS) or relative in RAW_MOUSE_EXEMPT:
+                continue
+            with open(path, encoding='utf-8') as handle:
+                text = blank_comments_and_strings(handle.read())
+            for found in RAW_MOUSE.finditer(text):
+                number = text.count('\n', 0, found.start()) + 1
+                findings.append(f"{relative}:{number}: use rawMouse (e2e/helpers.js): a page's mouse is not used directly (quire#1084)")
+    return findings
+
+
 UPLOAD_NEEDED = ('quire-android', 'quire-gen-pwa', 'quire-app-checked')
 UPLOAD_USES = re.compile(r'^\s+uses: actions/upload-artifact@')
 UPLOAD_WAIT_RUN = 'run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"'
@@ -264,7 +324,7 @@ def lint_upload_retry(text, name):
 
 
 def lint_guidelines(root, phrases):
-    findings = lint_version_code(root)
+    findings = lint_version_code(root) + lint_raw_mouse(root)
     workflow = os.path.join(root, '.github', 'workflows', 'check.yml')
     if os.path.exists(workflow):
         with open(workflow, encoding='utf-8') as handle:
@@ -583,8 +643,9 @@ def marks_after(api, repository, number, root=ROOT):
     return marks
 
 
-def github(event_name, event, repository, api, phrases, run_url=''):
-    """Lint what the event is about and report it; the exit code is 1 when something is wrong."""
+def github(event_name, event, repository, api, phrases, run_url='', root=ROOT):
+    """Lint what the event is about and report it; the exit code is 1 when something is wrong. root is the checkout whose
+    test.fixme marks count (quire#1136: a test gives its own, so a mark in the real tree changes no result)."""
     if event_name == 'issues':
         issue = event['issue']
         # a ticket's table rows are read like its other lines (row 13 asks for the ticket text); a phrase quoted in a
@@ -613,7 +674,7 @@ def github(event_name, event, repository, api, phrases, run_url=''):
         findings = []
         description = 'exempt: a bot or a relock branch'
     else:
-        findings = lint_pr_body(pull.get('body') or '', head, phrases, marks_after(api, repository, number))
+        findings = lint_pr_body(pull.get('body') or '', head, phrases, marks_after(api, repository, number, root))
         review = newest_review(all_pages(api, f'repos/{repository}/issues/{number}/comments'))
         if review:
             findings += [f'{finding} (the review comment {review["html_url"]})' for finding in lint_review(review['body'], phrases)]
