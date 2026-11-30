@@ -99,6 +99,24 @@ function split(bytes) {
   return bytes;
 }
 
+/** A pre-paginated book of grid pages, one a spine item (lay-pp-xhtml-icb*, quire#1066): each page's
+    viewport meta is the content in its element of `viewports`, the page's own sheet draws a
+    blue grid page of `size` (width, height) and a red cell in its first quarter */
+const gridBook = (title, viewports, sizes) => () => packageEpub({
+  title,
+  extraMetadata: '    <meta property="rendition:layout">pre-paginated</meta>\n    <meta property="rendition:spread">none</meta>\n',
+  items: [
+    ...viewports.map((viewport, k) => page(`grid${k + 1}`, `<div class="grid"><div class="cell"></div></div>`, {
+      head: `${viewport}<link rel="stylesheet" type="text/css" href="grid${k + 1}.css"/>`,
+    })),
+    ...sizes.map(([width, height], k) => ({ id: `css${k + 1}`, href: `grid${k + 1}.css`, type: 'text/css', data:
+      `body { margin: 0; }\n.grid { position: absolute; left: 0; top: 0; width: ${width}px; height: ${height}px; background-color: #0000ff; }\n` +
+      `.cell { position: absolute; left: 0; top: 0; width: ${width / 2}px; height: ${height / 2}px; background-color: #ff0000; }\n` })),
+  ],
+  spine: viewports.map((_, k) => ({ idref: `grid${k + 1}` })),
+});
+const meta = content => `<meta name="viewport" content="${content}"/>`;
+
 /** A book is { valid, errors, bytes() }: the epub's bytes made on demand */
 const book = (make, { valid = true, errors = [] } = {}) => ({ valid, errors, bytes: make });
 
@@ -310,6 +328,12 @@ export const w3cBooks = {
       Array.from({ length: 40 }, (_, k) => `<p>English filler ${k}. ${'Words to fill the line. '.repeat(10)}</p>`).join(''))],
     spine: [{ idref: 'one' }],
   })),
+  // Layout: pre-paginated pages whose viewport meta sets the page's size and whose sheet draws a grid of that size (quire#1066)
+  'grid-icb': book(gridBook('Grid page', [meta('width=900, height=600')], [[900, 600]])),
+  'grid-icb-multi': book(gridBook('Grid pages of two sizes', [meta('width=900, height=600'), meta('width=600, height=900')], [[900, 600], [600, 900]])),
+  'grid-icb-declarations': book(gridBook('Grid page with two viewport metas', [meta('width=900, height=600') + meta('width=300, height=300')], [[900, 600]])),
+  'grid-icb-repeated': book(gridBook('Grid page with a repeated width', [meta('width=900, height=600, width=300, height=300')], [[900, 600]])),
+  'grid-icb-units': book(gridBook('Grid page in units', [meta('width=900px, height=600px')], [[900, 600]])),
   // Publication Resources: links out of the book are asked about
   'external-links': book(() => packageEpub({
     title: 'Links out of the book',
