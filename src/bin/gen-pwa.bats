@@ -182,8 +182,10 @@ fn _generate (): void = let
      in the system's browser comes back (quire://oauth/dropbox): its
      intent filters are written again, with that scheme's. The locked
      form: its build-android.sh installs from scripts/android/pnpm-lock.yaml
-     (copied beside it by check.yml), keyword: android lock *)
-  val () = $P.create_android_locked("Quire", "dev.middlefield.quire", "../pwa", "dist/android", "application/epub+zip")
+     (copied beside it by check.yml), keyword: android lock. The minimum
+     SDK level is 29, Android 10: below it the WebView may not decode JPEG XL
+     (keyword: android min-sdk, #1092, #1061; pwa#308 is the form) *)
+  val () = $P.create_android_locked_min_sdk("Quire", "dev.middlefield.quire", "../pwa", "dist/android", "application/epub+zip", 29)
   val versioned = _android_version()
 in
   if ~versioned then exit(1)
