@@ -25,11 +25,12 @@ const body = `<h1>Hostile</h1>
 <p>After. ${filler}</p>`;
 
 /** The layered render is in place and the book's sheet is applied: the chapter is in a container that
-    contains its paint (so the book's z-index stays inside it), and the sheet's border is on its heading;
+    contains its paint (so the book's z-index stays inside it; `contain: layout paint style` is serialised as the
+    shorthand `content`, so the computed value is `content` or a list with `paint`), and the sheet's border is on its heading;
     without the container and the sheet (main before quire#1131) neither is there */
 async function layered(page) {
   const container = bookPage(page).locator('[data-book-container]').first();
-  await expect.poll(async () => (await styleOf(container, ['contain'])).contain, 'the container contains its paint').toContain('paint');
+  await expect.poll(async () => (await styleOf(container, ['contain'])).contain, 'the container contains its paint').toMatch(/^content$|\bpaint\b/);
   await expect.poll(async () => (await styleOf(bookPage(page).locator('h1').first(), ['borderLeftWidth'])).borderLeftWidth, 'the book\'s sheet is applied').toBe('4px');
 }
 
