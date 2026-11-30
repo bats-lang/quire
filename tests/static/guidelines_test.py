@@ -620,9 +620,17 @@ class Rulings(unittest.TestCase):
             self.assertEqual(gl.lint_text(text, 'text', PHRASES), [], text)
 
 
+def marked_tree(mark):
+    root = tempfile.mkdtemp()
+    os.makedirs(os.path.join(root, 'e2e'))
+    with open(os.path.join(root, 'e2e', 'a.spec.js'), 'w') as handle:
+        handle.write(mark)
+    return root
+
+
 class FakeApi:
-    def __init__(self, comments=(), runs=({'id': 1, 'name': 'check', 'status': 'completed', 'conclusion': 'success'},)):
-        self.comments, self.calls, self.runs = list(comments), [], list(runs)
+    def __init__(self, comments=(), runs=({'id': 1, 'name': 'check', 'status': 'completed', 'conclusion': 'success'},), files=()):
+        self.comments, self.calls, self.runs, self.files = list(comments), [], list(runs), list(files)
 
     def __call__(self, path, method='GET', fields=None):
         self.calls.append((method, path, fields))
@@ -632,7 +640,7 @@ class FakeApi:
         if method == 'GET' and '/check-runs' in path:
             return {'check_runs': self.runs if path.endswith('page=1') else []}
         if method == 'GET' and path.split('?')[0].endswith('/files'):
-            return []
+            return self.files if path.endswith('page=1') else []
         if method == 'GET' and '/pulls/' in path:
             return PULL
         return None
@@ -645,8 +653,29 @@ class GitHub(unittest.TestCase):
     def status(self, api):
         return [call for call in api.calls if call[1].startswith('repos/o/r/statuses/')][-1][2]
 
-    def run_event(self, name, event, api):
-        return gl.github(name, event, 'o/r', api, PHRASES, 'https://run')
+    def run_event(self, name, event, api, root=None):
+        # the tree the marks are read from is the test's own, and it holds a mark (quire#1136: a quarantine mark is a normal state)
+        root = root or marked_tree("test.fixme('#999 a quarantined test', async () => {});\n")
+        return gl.github(name, event, 'o/r', api, PHRASES, 'https://run', root)
+
+    def test_a_tree_that_holds_a_mark_reads_the_pull_requests_files_and_passes(self):
+        # quire#1136: with a mark in the tree, marks_after lists the PR's files; the stub answers that listing
+        api = FakeApi()
+        self.assertEqual(self.run_event('pull_request_target', {'pull_request': PULL}, api), [])
+        self.assertTrue(any(call[1].startswith('repos/o/r/pulls/5/files') for call in api.calls), api.calls)
+
+    def test_a_pull_request_that_removes_the_mark_of_its_ticket_passes_with_the_mark_in_the_tree(self):
+        root = marked_tree("test.fixme('#807 the gdb teardown', async () => {});\n")
+        removed = {'patch': "@@\n-test.fixme('#807 the gdb teardown', async () => {});\n+test('the gdb teardown', async () => {});"}
+        api = FakeApi(files=[removed])
+        pull = dict(PULL, body=GOOD_BODY.replace('Fixes #751', 'Fixes #807'))
+        self.assertEqual(self.run_event('pull_request_target', {'pull_request': pull}, api, root), [])
+
+    def test_a_pull_request_that_leaves_the_mark_of_its_ticket_is_refused_with_the_mark_in_the_tree(self):
+        root = marked_tree("test.fixme('#807 the gdb teardown', async () => {});\n")
+        pull = dict(PULL, body=GOOD_BODY.replace('Fixes #751', 'Fixes #807'))
+        found = self.run_event('pull_request_target', {'pull_request': pull}, FakeApi(), root)
+        self.assertTrue(any('still holds 1 test.fixme' in line for line in found), found)
 
     def test_a_good_pull_request_gets_success_on_its_head(self):
         api = FakeApi()
