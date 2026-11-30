@@ -47,12 +47,13 @@ test('the size setting is the book\'s text size, the book\'s own sizes and !impo
 
 test('the font setting wins over the book\'s font, except for code', async ({ page }) => {
   const errors = await open(page, 'Styled Font');
-  await expect.poll(async () => (await styleOf(el(page, 'dark'), ['fontFamily'])).fontFamily).not.toContain('Georgia');
+  // the reader's own stack (Literata first; Georgia is its fallback) and not the book's `Georgia, serif`
+  await expect.poll(async () => (await styleOf(el(page, 'dark'), ['fontFamily'])).fontFamily).toMatch(/^"?Literata/);
   await openReadingSettings(page, 'Look');
   await readingSettings(page).locator('.srow', { hasText: 'Font' }).getByRole('button', { name: 'Inter', exact: true }).click();
-  await expect.poll(async () => (await styleOf(el(page, 'dark'), ['fontFamily'])).fontFamily).toContain('Inter');
+  await expect.poll(async () => (await styleOf(el(page, 'dark'), ['fontFamily'])).fontFamily).toMatch(/^"?Inter/);
   for (const selector of ['dark', 'h1', 'em', 'li', 'blockquote p']) {
-    expect((await styleOf(el(page, selector), ['fontFamily'])).fontFamily, selector).not.toContain('Georgia');
+    expect((await styleOf(el(page, selector), ['fontFamily'])).fontFamily, selector).toMatch(/^"?Inter/);
   }
   expect((await styleOf(el(page, 'code'), ['fontFamily'])).fontFamily, 'code keeps the book\'s font').toContain('Courier');
   expect(errors).toEqual([]);
@@ -93,15 +94,14 @@ test('the alignment and hyphenation are the reader\'s, except headings, which ke
   expect(errors).toEqual([]);
 });
 
-test('the margins setting is the only horizontal margin: the book body\'s are zero', async ({ page }) => {
+test('the margins setting is the only horizontal margin: the book body\'s do not add to it', async ({ page }) => {
   const errors = await open(page, 'Styled Margins');
-  const body = page.locator('[data-book-element="body"]').first();
+  // html and body are not made as elements (book-text.md): the book's `body { margin: 0 80px; padding: 0 40px }`
+  // has no element to land on, so a paragraph starts exactly at the container's padding, which the setting writes
   const left = async () => {
-    const [b, c, pad] = await Promise.all([body.boundingBox(), container(page).boundingBox(), styleOf(container(page), ['paddingLeft'])]);
+    const [b, c, pad] = await Promise.all([el(page, 'dark').boundingBox(), container(page).boundingBox(), styleOf(container(page), ['paddingLeft'])]);
     return { gap: b.x - c.x, padding: px(pad.paddingLeft) };
   };
-  const zero = await styleOf(body, ['marginLeft', 'marginRight', 'paddingLeft', 'paddingRight']);
-  expect(zero).toEqual({ marginLeft: '0px', marginRight: '0px', paddingLeft: '0px', paddingRight: '0px' });
   const before = await left();
   expect(before.gap).toBeCloseTo(before.padding, 0);
   await openReadingSettings(page, 'Page');
@@ -109,6 +109,5 @@ test('the margins setting is the only horizontal margin: the book body\'s are ze
   await expect.poll(async () => (await left()).padding).not.toBe(before.padding);
   const after = await left();
   expect(after.gap).toBeCloseTo(after.padding, 0);
-  expect(await styleOf(body, ['marginLeft', 'paddingLeft'])).toEqual({ marginLeft: '0px', paddingLeft: '0px' });
   expect(errors).toEqual([]);
 });
