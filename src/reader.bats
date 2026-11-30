@@ -3223,16 +3223,17 @@ end
    chapter is rendered, which finds the elements its clips' fragments
    name) and its clip table, matched up to cursor *)
 datavtype overlay_pending =
-  | {arena_loc,smil_loc:agz}{smil_size:pos}{count:pos | count <= CLIP_MAX}{cursor:nat | cursor <= count}
-    OverlayPending of (piece_owner(smil_size, arena_loc), $A.frozenx(byte, smil_loc, smil_size, 1, arena_loc),
-      $A.borrow(byte, smil_loc, smil_size), int smil_size, clip_table(count), int count, int cursor, int, int)
+  | {smil_loc:agz}{smil_size:pos}{smil_cells:$A.cells}{count:pos | count <= CLIP_MAX}{cursor:nat | cursor <= count}
+    OverlayPending of (text_owner(smil_loc, smil_size), $A.cfrozen(smil_loc, smil_size, 2, smil_cells),
+      $A.cborrow(smil_loc, smil_size, smil_cells), $A.borrow(byte, smil_loc, smil_size), int smil_size, clip_table(count), int count, int cursor, int, int)
   | NoOverlayPending of ()
 
 fn _overlay_pending_free (pending: overlay_pending): void =
   case+ pending of
-  | ~OverlayPending(owner, smil_frozen, smil_bytes, _, table, _, _, _, _) => let
-      val () = $A.drop<byte>(smil_frozen, smil_bytes)
-      val () = piece_free(owner, $A.thaw<byte>(smil_frozen))
+  | ~OverlayPending(owner, smil_frozen, smil_cells, smil_bytes, _, table, _, _, _, _) => let
+      val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
+      val () = $A.cborrow_drop(smil_frozen, smil_cells)
+      val () = text_give_back(owner, $A.barr_thaw(smil_frozen))
     in clip_table_free(table) end
   | ~NoOverlayPending() => ()
 
@@ -3351,7 +3352,7 @@ in
       val pending = _overlay_pending_take()
     in
       case+ pending of
-      | @OverlayPending(_, _, smil, smil_size, table, count, cursor, _, _) => let
+      | @OverlayPending(_, _, _, smil, smil_size, table, count, cursor, _, _) => let
           val () = _match_window(data, id_start, id_len, smil, smil_size, table, count, cursor, 8, first_node, end_node)
           val () = cursor := _cursor_after(table, count, cursor)
           prval () = fold@(pending)
@@ -3373,9 +3374,10 @@ fun _clips_unmatched {count:pos}{clip:nat | clip <= count} .<count - clip>.
    its clip table kept for the narration (or that it has none) *)
 fn _overlay_finish (chapter: int, generation: int): void =
   case+ _overlay_pending_take() of
-  | ~OverlayPending(owner, smil_frozen, smil_bytes, _, table, count, _, pending_chapter, pending_generation) => let
-      val () = $A.drop<byte>(smil_frozen, smil_bytes)
-      val () = piece_free(owner, $A.thaw<byte>(smil_frozen))
+  | ~OverlayPending(owner, smil_frozen, smil_cells, smil_bytes, _, table, count, _, pending_chapter, pending_generation) => let
+      val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
+      val () = $A.cborrow_drop(smil_frozen, smil_cells)
+      val () = text_give_back(owner, $A.barr_thaw(smil_frozen))
     in
       if (if pending_chapter = chapter then pending_generation = generation else false) then let
         val () = _clips_unmatched(table, count, 0)
@@ -5696,46 +5698,51 @@ in
      | ~NoPiece() => $P.ret<int>(0)
      | ~Piece(compressed_owner, compressed) => let
          val _ = book_read(serial, file_size, data_start, compressed, compressed_size)
-         val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
-         val decompressing = decompress(compressed_bytes, compressed_size, zip_compression(method))
-         val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-         val () = piece_free(compressed_owner, $A.thaw<byte>(compressed_frozen))
+         (* the entry's bytes are lent as a barr and taken with its proofs (#1171, a piece of #850); an entry of
+            over 1048576 bytes is taken whole too (arena-text) *)
+         val taken_text = (let
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
+             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
+           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
        in
-         $P.and_then<decompressed><int>(decompressing, llam(inflated) =>
-           case+ take_text(inflated) of
-           | ~NoContentBytes() => $P.ret<int>(0)
-           | ~ContentBytes(smil_owner, smil, smil_size) => let
-               val @(smil_frozen, smil_bytes) = $A.freeze<byte>(smil)
-               val nodes = $X.parse_document(smil_bytes, smil_size)
-               val found = overlay_count(smil_bytes, nodes)
-               val count = (if found > 32768 then 32768 else found): [count:nat | count <= CLIP_MAX] int count
-             in
-               if count <= 0 then let
-                 val () = $X.free_nodes(nodes)
-                 val () = $A.drop<byte>(smil_frozen, smil_bytes)
-                 val () = piece_free(smil_owner, $A.thaw<byte>(smil_frozen))
-                 (* a SMIL with no audio has nothing to play: the text is read
-                    by speech, where the platform speaks (the suite's mol-tts_single
-                    and mol-tts_multi), as for a book with no narration *)
-                 val () = _narration_offered(false)
-               in $P.ret<int>(0) end
-               else (case+ clip_table_new(count) of
-                 | ~ClipTableNone() => let
-                     val () = $X.free_nodes(nodes)
-                     val () = $A.drop<byte>(smil_frozen, smil_bytes)
-                     val () = piece_free(smil_owner, $A.thaw<byte>(smil_frozen))
+         case+ taken_text of
+         | ~TextTaken(_, _, _, _ | smil_owner, smil, smil_size) => let
+             val @(smil_frozen, smil_cells) = $A.barr_freeze(smil)
+             val smil_bytes = $A.cborrow_view(smil_frozen, smil_cells)
+             val nodes = $X.parse_document(smil_bytes, smil_size)
+             val found = overlay_count(smil_bytes, nodes)
+             val count = (if found > 32768 then 32768 else found): [count:nat | count <= CLIP_MAX] int count
+           in
+             if count <= 0 then let
+               val () = $X.free_nodes(nodes)
+               val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
+               val () = $A.cborrow_drop(smil_frozen, smil_cells)
+               val () = text_give_back(smil_owner, $A.barr_thaw(smil_frozen))
+               (* a SMIL with no audio has nothing to play: the text is read
+                  by speech, where the platform speaks (the suite's mol-tts_single
+                  and mol-tts_multi), as for a book with no narration *)
+               val () = _narration_offered(false)
+             in $P.ret<int>(0) end
+             else (case+ clip_table_new(count) of
+               | ~ClipTableNone() => let
+                   val () = $X.free_nodes(nodes)
+                   val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
+                   val () = $A.cborrow_drop(smil_frozen, smil_cells)
+                   val () = text_give_back(smil_owner, $A.barr_thaw(smil_frozen))
+                 in $P.ret<int>(0) end
+               | ~ClipTableMade(table) => let
+                   val () = _narration_offered(true)
+                   val _ = overlay_fill(smil_bytes, nodes, table, count)
+                   val () = $X.free_nodes(nodes)
+                   val () = _audio_resolve(serial, file_size, name_offset, dir_len, smil_bytes, smil_size, table, count, 0, ~1, 0, 0, 0, $Z.Stored(), AudioOther())
+                 in
+                   let
+                     val () = _overlay_pending_put(OverlayPending(smil_owner, smil_frozen, smil_cells, smil_bytes, smil_size, table, count, 0, chapter_index, generation))
                    in $P.ret<int>(0) end
-                 | ~ClipTableMade(table) => let
-                     val () = _narration_offered(true)
-                     val _ = overlay_fill(smil_bytes, nodes, table, count)
-                     val () = $X.free_nodes(nodes)
-                     val () = _audio_resolve(serial, file_size, name_offset, dir_len, smil_bytes, smil_size, table, count, 0, ~1, 0, 0, 0, $Z.Stored(), AudioOther())
-                   in
-                     let
-                       val () = _overlay_pending_put(OverlayPending(smil_owner, smil_frozen, smil_bytes, smil_size, table, count, 0, chapter_index, generation))
-                     in $P.ret<int>(0) end
-                   end)
-             end)
+                 end)
+           end
+         | other => let val () = text_taken_free(other) in $P.ret<int>(0) end
        end)
 end
 
