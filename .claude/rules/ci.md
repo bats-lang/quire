@@ -51,7 +51,8 @@ JPEG XL (quire#1061). Capacitor documents the level as the `minSdkVersion` varia
 values to the following new minimums: minSdkVersion = 22"); `cap add android` writes the file. pwa owns the setting because only the
 generator's `build-android.sh` runs between `cap add android` and the build (pwa#308, the owner's ruling on
 quire#1092: pwa takes it as the only place that can). The script rewrites the `minSdkVersion` line and stops the
-build when it is not there. The `build` job's "Verify PWA output" checks the 29 in the script.
+build when it is not there. The built app's level is not printed in CI (pwa's `android.yml` prints none); what a green `build-android` shows is that
+the script found and set the line.
 
 ### The Android project's lock (keyword: android lock, #735)
 
