@@ -344,9 +344,15 @@ def lint_guidelines(root, phrases):
     return findings + lint_contradictions(texts, load_contradictions())
 
 
+PR_BODY_LIMIT = 65536  # GitHub's limit on a pull request body, in characters (quire#881, keyword: body-limit)
+
+
 def lint_pr_body(text, head, phrases, marks=None):
     """marks: {ticket: count} of the test.fixme marks the PR leaves in e2e/ (None: not known, not checked)."""
-    findings = lint_text(text, 'PR body', phrases) + lint_quarantine_race(text, 'PR body', QUARANTINE_BRIEF, 'Quarantine: ...', RACE_BRIEF, 'Race: ...')
+    findings = []
+    if len(text) > PR_BODY_LIMIT:
+        findings.append(f'PR body: it holds {len(text)} characters and GitHub accepts {PR_BODY_LIMIT} at most (quire#881): shorten the body, never cut it')
+    findings += lint_text(text, 'PR body', phrases) + lint_quarantine_race(text, 'PR body', QUARANTINE_BRIEF, 'Quarantine: ...', RACE_BRIEF, 'Race: ...')
     if RACE.search(strip_code(text)):
         findings += lint_race_evidence(text)
     for number in sorted({found.split('#')[-1] for found in FIXES.findall(text)}):
