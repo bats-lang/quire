@@ -46,7 +46,9 @@ The rule that every input is pinned, and the relock, are pitboss's `ci.md`. Spec
 ### The Android project's minimum SDK (keyword: android min-sdk, #1092)
 
 `gen-pwa` calls pwa's `create_android_locked_min_sdk` with 29 (Android 10): below it the WebView may not decode
-JPEG XL (quire#1061). Capacitor keeps the level in `android/variables.gradle`; pwa owns the setting because only the
+JPEG XL (quire#1061). Capacitor documents the level as the `minSdkVersion` variable of `android/variables.gradle`
+(its update guide to Capacitor 6, "Update Android Project Variables": "In your variables.gradle file, update your
+values to the following new minimums: minSdkVersion = 22"); `cap add android` writes the file. pwa owns the setting because only the
 generator's `build-android.sh` runs between `cap add android` and the build (pwa#308, the owner's ruling on
 quire#1092: pwa takes it as the only place that can). The script rewrites the `minSdkVersion` line and stops the
 build when it is not there. The `build` job's "Verify PWA output" checks the 29 in the script.
