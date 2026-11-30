@@ -240,6 +240,9 @@ staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 
 (* A write's answer already known, as a promise of it. Made by bridge's own decode of JS's code (idb.bats's _stored: 0 is Stored,
    anything else NotStored), so no promise of bridge's stored is created here (keyword: stored-answer, quire#1151) *)
+#define STORED_CODE_KEPT 0
+#define STORED_CODE_REFUSED 1
+
 fn _stored_answer (code: Int): $P.promise($IDB.stored, $P.Chained) = let
   val @(pending, resolver) = $P.create<Int>()
   val () = $P.resolve<Int>(resolver, code)
@@ -248,12 +251,12 @@ in $IDB.stored_decode(pending) end
 (* The promise of a write that was kept *)
 #pub fn stored_kept (): $P.promise($IDB.stored, $P.Chained)
 
-implement stored_kept () = _stored_answer(0)
+implement stored_kept () = _stored_answer(STORED_CODE_KEPT)
 
 (* The promise of a write that was not kept *)
 #pub fn stored_refused (): $P.promise($IDB.stored, $P.Chained)
 
-implement stored_refused () = _stored_answer(1)
+implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
 
 (* Stores the open book's file in IndexedDB under key, from the JS side:
    the promise resolves with whether it was stored (NotStored when no

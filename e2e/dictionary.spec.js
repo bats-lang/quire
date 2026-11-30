@@ -306,7 +306,7 @@ test('a dictionary is kept across a reload', async ({ page }) => {
   await expect(entry(page)).toContainText('Une demeure');
 });
 
-test('a dictionary whose files cannot be stored says so, and one stored says it was added (quire#1151)', async ({ page }) => {
+test('a dictionary whose files cannot be stored says so (quire#1151)', async ({ page }) => {
   await start(page);
   await openDictionaries(page);
   // every IndexedDB put aborts, as when storage is full
