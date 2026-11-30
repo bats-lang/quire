@@ -976,6 +976,31 @@ test('a reload in a real book comes back to its page', async ({ page }) => {
   expect(await onPage(page, top)).toBe(true);
 });
 
+test('after a reload the indicator never shows "in chapter" with no chapter title (#1139)', async ({ page }) => {
+  // A MutationObserver from the page's start (an init script, so it also
+  // runs in the reloaded page) records every state of the indicator in
+  // which its pages text is set while the title is empty
+  await page.addInitScript(() => {
+    window.__bareIndicator = [];
+    const check = () => {
+      const pages = document.getElementById('page-indicator');
+      const title = document.getElementById('indicator-title');
+      if (!pages || !title) return;
+      const text = pages.textContent || '';
+      if (text.includes('in chapter') && (title.textContent || '').trim() === '') window.__bareIndicator.push(text);
+    };
+    new MutationObserver(check).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  await start(page);
+  await importFiles(page, ['test/fixtures/conan-stories.epub'], 1);
+  await openBook(page, 'Gods of the North');
+  await reload(page);
+  await indicatorTitled(page);
+  // let the fonts and the settle that follow a reload come in
+  await page.waitForFunction(() => document.fonts.status === 'loaded');
+  expect(await page.evaluate(() => window.__bareIndicator)).toEqual([]);
+});
+
 test('the screen is kept awake while a book is open, and again when the app comes back', async ({ page }) => {
   // The Screen Wake Lock API, counting the locks the app holds; like the
   // browser's, a lock is released when the page is hidden

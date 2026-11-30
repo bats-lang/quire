@@ -6185,7 +6185,12 @@ end
 fn _relayout (): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
+  (* chapter 0 is no chapter shown yet (a reload, before its chapter renders):
+     there is nothing to lay out and the indicator would read " · page 1 of 1
+     in chapter" with no title (#1139); _show_chapter lays it out when it comes *)
+  val chapter_shown = (case+ reading_get() of @(_, _, chapter, _) => (chapter: Int)): Int
 in
+  if chapter_shown <= 0 then () else
   (* a fixed page whose spreads are now wanted, or no longer: shown
      again, alone or in its spread *)
   if (if _is_fixed() then (if _spreads_wanted() then ~(!_spreads_shown) else !_spreads_shown) else false) then
