@@ -103,11 +103,11 @@ const embeddedBook = {
   }],
 };
 
-// quire#867's fifth point cannot hold yet: the book's rule `math { font-family }` is not applied to math. The css package
+// quire#867's fifth point cannot hold yet (quire#1178): the book's rule `math { font-family }` is not applied to math. The css package
 // keeps a book rule only for the book's elements (`book_sheet_walk`: every compound is limited to them, and a font-family
 // names only the generated names of the book's own faces), and a math element is made by dom's add_math_element, which is not
 // one. The default is in the layer under the book's (book_rules.bats), so a rule that reaches math wins when math is a book element.
-test.fixme('#867 a book that embeds its own math font keeps it over the default', async ({ page }) => {
+test.fixme('#1178 a book that embeds its own math font keeps it over the default', async ({ page }) => {
   const errors = await start(page);
   await readBook(page, embeddedBook);
   const used = await bookPage(page).evaluate(root => getComputedStyle(root.querySelector('math')).fontFamily);

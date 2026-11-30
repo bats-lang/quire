@@ -175,7 +175,7 @@ errors its entry lists.
   to WOFF2: that makes a derived work, which clause 1 of the GFL asks to be renamed (`assets/fonts/GUST-LatinModernMath.txt`).
   `tests/static/math_font.py` fails when the stylesheet has no such rule, the family has no `@font-face`, the file
   is not in `assets/fonts` with a `MATH` table, or `gen-pwa` does not copy it. `e2e/math-font.spec.js` plays the real
-  book. **Not met: a book's own math font** (the fifth point of #867): the css package keeps a book's rule only for
+  book. **Not met: a book's own math font** (the fifth point of #867, quire#1178): the css package keeps a book's rule only for
   the book's elements, and a math element is made by dom's `add_math_element`, so a book's `math{font-family}` never
   reaches it; that test is a `test.fixme` naming the reason.
 * **The print page list** (#415): the Pages tab lists the entries as the book
