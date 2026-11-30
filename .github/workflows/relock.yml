@@ -1,7 +1,5 @@
-# Daily: relock quire's packages and move its CI pins to their newest, as
-# a pull request that runs check.yml (#203). The work is the generic
-# relock-pins.yml in bats-lang/repository-prototype (#269 there), called
-# by commit; what is quire's is only what it is given here.
+# Daily: relocks quire's packages and moves its CI pins as a pull request that runs check.yml (#203);
+# the work is repository-prototype's relock-pins.yml, called by commit.
 name: relock
 
 on:
@@ -17,12 +15,9 @@ permissions:
 
 jobs:
   relock:
-    # main of repository-prototype at 8365e83: has 11f7260, which stages only the tracked npm and Gradle files (a repository with none failed the staging step, #872)
     uses: bats-lang/repository-prototype/.github/workflows/relock-pins.yml@a243928b8eb987e33958225ee52d94a4079ebcb3 # repository-prototype main a243928
     secrets: inherit
     with:
-      # pwa's e2e-setup has no pwa-ref copy of its pin, so the relock moves it whole (#777).
-      # play-release.yml is listed beside android.yml and has its own pwa-ref copy (area: pwa-ref, #851).
       workflow-pins: |
         bats-lang/pwa/.github/workflows/android.yml
         bats-lang/pwa/.github/workflows/play-release.yml
@@ -33,10 +28,6 @@ jobs:
         bats-lang/repository-prototype/.github/workflows/canonical-files-check.yml
         bats-lang/bats/.github/actions/setup
         bats-lang/repository-prototype/.github/actions/check-aggregate
-      # check.yml repeats each pin's commit as pwa-ref, which pwa's android.yml and
-      # play-release.yml read (a reusable workflow cannot read its own ref): the relock
-      # writes the new commit into every pwa-ref line of the files that call the pin (#821, #851);
-      # both pins are pwa's main, so they move to one commit and every pwa-ref equals both
       pin-copies: |
         bats-lang/pwa/.github/workflows/android.yml pwa-ref
         bats-lang/pwa/.github/workflows/play-release.yml pwa-ref

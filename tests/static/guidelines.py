@@ -323,8 +323,96 @@ def lint_upload_retry(text, name):
     return findings
 
 
+COMMENT_HEADER_MAX = 5
+COMMENT_STEP_MAX = 1
+
+
+def workflow_files(root):
+    """The workflow and action files, relative to root (quire#728)."""
+    found = []
+    for directory, names in (('.github/workflows', None), ('.github/actions', 'action.yml')):
+        base = os.path.join(root, *directory.split('/'))
+        for current, _, files in sorted(os.walk(base)):
+            for file in sorted(files):
+                ok = file.endswith('.yml') if names is None else file == names
+                if ok:
+                    found.append(os.path.relpath(os.path.join(current, file), root).replace(os.sep, '/'))
+    return found
+
+
+def lint_workflow_comments(text, name):
+    """Comments of a workflow or action file stay few and short (quire#728, keyword: workflow comments).
+
+    A step has at most one comment line (above it or inside it), fewer than 20% of a file's steps have one,
+    a comment block outside a file's first lines is one line, and the file's own header is at most five lines.
+    """
+    lines = text.split('\n')
+    findings = []
+
+    def is_comment(line):
+        return line.lstrip().startswith('#')
+
+    def indent(line):
+        return len(line) - len(line.lstrip())
+
+    header = 0
+    while header < len(lines) and is_comment(lines[header]):
+        header += 1
+    if header > COMMENT_HEADER_MAX:
+        findings.append(f'{name}: the header comment is {header} lines, at most {COMMENT_HEADER_MAX} (quire#728)')
+    block = 0
+    for number in range(header, len(lines)):
+        if is_comment(lines[number]):
+            block += 1
+            if block == 2:
+                findings.append(f'{name}:{number}: a comment block of more than one line (quire#728)')
+        else:
+            block = 0
+    # the steps: items of a `steps:` list, each from its dash to the line before the next item or the dedent
+    starts = []
+    item_indent = None
+    steps_indent = None
+    for number, line in enumerate(lines):
+        if is_comment(line) or not line.strip():
+            continue
+        if steps_indent is not None and indent(line) <= steps_indent:
+            steps_indent = item_indent = None
+        if re.match(r'^\s*steps:\s*$', line):
+            steps_indent, item_indent = indent(line), None
+            continue
+        if steps_indent is not None:
+            if item_indent is None and line.lstrip().startswith('- '):
+                item_indent = indent(line)
+            if item_indent is not None and indent(line) == item_indent and line.lstrip().startswith('- '):
+                starts.append((number, item_indent))
+    owners = {}
+    for position, (start, item) in enumerate(starts):
+        end = starts[position + 1][0] if position + 1 < len(starts) else len(lines)
+        label = next((lines[n].split(':', 1)[1].strip() for n in range(start, end) if re.match(r'^\s*(- )?name:', lines[n])), lines[start].strip())
+        owners[start] = [label, 0]
+        for number in range(start, end):
+            if is_comment(lines[number]) and indent(lines[number]) > item:
+                owners[start][1] += 1
+        # comments at the item's indent right above it, up to the previous code line
+        number = start - 1
+        while number >= 0 and (is_comment(lines[number]) or not lines[number].strip()):
+            if is_comment(lines[number]) and indent(lines[number]) == item:
+                owners[start][1] += 1
+            number -= 1
+    for start, (label, count) in owners.items():
+        if count > COMMENT_STEP_MAX:
+            findings.append(f'{name}:{start + 1}: the step `{label}` has {count} comment lines, at most {COMMENT_STEP_MAX} (quire#728)')
+    commented = sum(1 for _, count in owners.values() if count)
+    if owners and commented * 5 >= len(owners):
+        findings.append(f'{name}: {commented} of {len(owners)} steps have a comment, fewer than 20% may (quire#728)')
+    return findings
+
+
 def lint_guidelines(root, phrases):
     findings = lint_version_code(root) + lint_raw_mouse(root)
+    for relative in workflow_files(root):
+        with open(os.path.join(root, relative), encoding='utf-8') as handle:
+            findings += lint_workflow_comments(handle.read(), relative)
     workflow = os.path.join(root, '.github', 'workflows', 'check.yml')
     if os.path.exists(workflow):
         with open(workflow, encoding='utf-8') as handle:

@@ -1,9 +1,4 @@
-# What the sync services need registered for Quire (bats-lang/quire#184):
-# a check of the Google clients, Play's signing SHA-1 and Dropbox's app
-# key committed in scripts/sync-clients.env (#200, #239). The upload key's
-# fingerprints are printed, and Play's SHA-1 refused if it is the upload
-# key's, by pwa's android.yml in check.yml's android job (pwa#96, quire#623).
-# Client IDs are public (they are in every page).
+# Checks the Google clients, Play's signing SHA-1 and Dropbox's app key committed in scripts/sync-clients.env (#184, #200, #239).
 name: sync identity
 
 on:
@@ -35,8 +30,6 @@ jobs:
           test "$web" != "$android" || { echo "::error::scripts/sync-clients.env: the Web and Android client IDs are the same"; exit 1; }
           printf '%s' "$play" | grep -Eqx '([0-9A-F]{2}:){19}[0-9A-F]{2}' \
             || { echo "::error::scripts/sync-clients.env: PLAY_SIGNING_SHA1 is not a SHA-1 fingerprint (AA:BB:… in capitals)"; exit 1; }
-          # that it is not the upload key's is checked by pwa's android.yml
-          # (check.yml's android job: pwa-ref, play-signing-sha1)
           printf '%s' "$dropbox" | grep -Eqx '[a-z0-9]{8,64}' \
             || { echo "::error::scripts/sync-clients.env: DROPBOX_CLIENT_ID is not a Dropbox app key"; exit 1; }
           echo "Play app signing SHA-1: $play"
