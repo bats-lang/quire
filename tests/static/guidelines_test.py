@@ -166,6 +166,70 @@ class VersionCode(unittest.TestCase):
         self.assertTrue(any('minutes scheme' in finding for finding in gl.lint_guidelines(root, PHRASES)))
 
 
+class RawMouse(unittest.TestCase):
+    """quire#1084: a spec that uses the page's mouse is a finding; rawMouse and a comment are not."""
+
+    def root_with(self, text, name='sample.spec.js'):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = os.path.join(directory.name, 'e2e', name)
+        os.makedirs(os.path.dirname(path))
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        return directory.name
+
+    def found(self, text, name='sample.spec.js'):
+        return gl.lint_raw_mouse(self.root_with(text, name))
+
+    def test_the_repository_has_none(self):
+        self.assertEqual(gl.lint_raw_mouse(gl.ROOT), [])
+
+    def test_a_raw_click_is_found_with_file_and_line(self):
+        found = self.found("test('x', async ({ page }) => {\n  await page.mouse.click(1, 2);\n});\n")
+        self.assertEqual(len(found), 1)
+        self.assertIn('e2e/sample.spec.js:2:', found[0])
+        self.assertIn('use rawMouse (e2e/helpers.js)', found[0])
+
+    def test_each_form_is_found(self):
+        for text in ('await page.mouse.wheel(0, 5);', 'const m = page.mouse;', 'const { mouse } = page;',
+                     'const { x, mouse: m } = page;', 'page?.mouse.click(1, 2);', 'page .mouse.click(1, 2);',
+                     'page\n  .mouse.click(1, 2);', "page['mouse'].click(1, 2);", 'popup.mouse.click(1, 2);',
+                     'context.pages()[0].mouse.click(1, 2);', 'mypage.mouse.down();'):
+            with self.subTest(text=text):
+                self.assertEqual(len(self.found(text + '\n')), 1)
+
+    def test_each_extension_is_read(self):
+        for extension in ('.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx'):
+            with self.subTest(extension=extension):
+                self.assertEqual(len(self.found('page.mouse.click(1, 2)\n', 'a' + extension)), 1)
+
+    def test_rawMouse_and_comments_are_not_found(self):
+        text = ("await rawMouse(page, 'click', 1, 2);\n// a page.mouse.click is refused\n/* page.mouse.down\n * page.mouse.up */\n"
+                "await x(); // not page.mouse.move\nawait y(); /* page.mouse.up */\nconst a = 2\n * 3;\n"
+                "const s = ' // '; const t = 'page.mouse.click'; await rawMouse(page, 'up');\n")
+        self.assertEqual(self.found(text), [])
+
+    def test_a_call_after_a_string_with_slashes_is_found(self):
+        self.assertEqual(len(self.found("const s = ' // '; page.mouse.click(1, 2);\n")), 1)
+
+    def test_a_call_after_a_block_comment_is_found(self):
+        self.assertEqual(len(self.found('/* c */ page.mouse.click(1, 2);\n')), 1)
+
+    def test_the_exempt_paths_are_not_found(self):
+        for relative in gl.RAW_MOUSE_EXEMPT:
+            with self.subTest(relative=relative):
+                self.assertEqual(self.found('page.mouse.click(1, 2)\n', os.path.basename(relative)), [])
+
+    def test_the_same_name_in_a_subdirectory_is_found(self):
+        for name in ('helpers.js', 'fixtures.js', 'raw-mouse.spec.js'):
+            with self.subTest(name=name):
+                self.assertEqual(len(self.found('page.mouse.click(1, 2)\n', 'nested/' + name)), 1)
+
+    def test_the_guideline_run_holds_it(self):
+        root = self.root_with('page.mouse.click(1, 2)\n')
+        self.assertTrue(any('use rawMouse' in finding for finding in gl.lint_guidelines(root, PHRASES)))
+
+
 class Contradictions(unittest.TestCase):
     def test_each_pair_is_found_on_its_examples_and_not_on_one_alone(self):
         pairs = gl.load_contradictions()

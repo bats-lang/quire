@@ -44,6 +44,7 @@ it does not hang on the machine's fonts.
   pages a spec makes itself are not guarded. `releaseClick` is a trial hover
   that moves the pointer to the viewport's centre, so never call it between a
   move and the press, wheel or release that depend on the pointer's place.
+  The static check `lint_raw_mouse` (`tests/static/guidelines.py`, the `checkers` group, quire#1084) refuses, before the e2e job does, a use of `.mouse` in `e2e/` (any receiver, `?.`, spaces or a line break before the dot, `['mouse']`, `{ mouse } =`) in a `.js .mjs .cjs .jsx .ts .mts .cts .tsx` file outside the exact paths `e2e/helpers.js`, `e2e/fixtures.js` and `e2e/raw-mouse.spec.js`. A clean run is not proof that no raw call is left: a mouse reached through a name the text does not show (`page['mou' + 'se']`) is caught only by the run-time guard in CI's e2e job. Limits of the reader: a regular expression literal holding a quote and code inside a template literal's `${}` are read as strings.
 * **The fake clock** (#657: the back button's 10 s, a toast's 2 s, the Nextcloud
   poll; the rule that a test never waits in real time for a moment of the app's own
   is pitboss's `engineering.md`). A test
