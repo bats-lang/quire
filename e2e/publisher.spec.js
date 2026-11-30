@@ -1,8 +1,9 @@
-// Publisher styling against the reader's settings (#411): the book's own
-// CSS is dropped (a `<style>`, a style attribute, `!important`, a media
-// rule), and so are obsolete presentational attributes, so nothing of it
-// fights the text size, the theme, the margins or the page's width. The
-// books are in publisher-books.js.
+// Publisher styling against the reader's settings (#411, quire#1131): the
+// book's own `!important` is dropped, and so are obsolete presentational
+// attributes, so nothing of it fights the text size, the theme, the margins
+// or the page's width; a linked sheet is kept in the book's container under
+// the reader's overrides (book-css-*.spec.js). The books are in
+// publisher-books.js.
 //
 // Decided (issue 411), against Readium CSS (Thorium): it keeps the
 // publisher's styles unless the reader turns on "advanced" settings, and
@@ -133,7 +134,7 @@ test('fixed margins, paddings and widths do not push text off the page or fight 
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // the margins setting still sets the page's own
-  const first = bookPage(page).locator('p').first();
+  const first = bookPage(page).locator('[data-book-container]').first();
   const before = (await styleOf(first, ['paddingLeft'])).paddingLeft;
   await openReadingSettings(page, 'Page');
   await readingSettings(page).getByRole('slider', { name: 'Margins' }).fill('4');
