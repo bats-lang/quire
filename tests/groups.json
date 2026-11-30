@@ -77,6 +77,7 @@
       "library-grouping.spec.js",
       "library-records.spec.js",
       "library.spec.js",
+      "look.spec.js",
       "math-layout.spec.js",
       "old-library.spec.js",
       "publisher-sizes.spec.js",
@@ -201,6 +202,7 @@
       "reject/content-rule-unlayered",
       "accept/text-proved-two-takes-one-text",
       "reject/aloud-placement-unmatched",
+      "reject/look-of-unmatched",
       "reject/back-forged-proof",
       "reject/bytes-from-other-cells",
       "reject/cfi-written-unmatched",
@@ -246,6 +248,7 @@
     ],
     "accepts-reader": [
       "accept/aloud-placement-matched",
+      "accept/look-of-matched",
       "accept/book-edge-ended",
       "accept/codec-any-order",
       "accept/crc-loop-step-of-the-byte",
