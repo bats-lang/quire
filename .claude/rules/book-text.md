@@ -205,8 +205,9 @@ is not restyled; a load that cannot make its map shows the chapter without sizes
 * **In proportion (the default)**: the steps are against the book's dominant size,
   the cascade starting from 16px, so body text is the Size setting and headings,
   small print and captions keep their proportion (a book that sets no size has no
-  `data-fs`). `html` and `body` are not made as elements, so a size they give goes
-  to their children (the rem trick's 62.5%).
+  `data-fs`). `html` is not made as an element, so a size it gives goes to the body
+  (the rem trick's 62.5%); `body` is (`book-body`, #1066), the one element of the
+  container's top level.
 * **Respect the publisher's sizes** (`publisher_sizes`: `SizesInProportion |
   SizesAsPublished`; the Look tab's `publisher-sizes-switch`; the device's own,
   after "F" in the "S2" record as "P" and a byte, in the backup as

@@ -225,7 +225,7 @@ function loremParagraph(seed) {
  * @param {number[]} opts.damagedChapters - Chapters (from 1) whose data cannot be inflated
  * @param {Buffer} opts.coverBytes - The cover image's bytes (a PNG), in place of the tiny default one
  * @param {object[]} opts.rawChapters - Chapters given whole: each {body, file?, images?, lang?,
- *   head? (more of its head, such as a viewport meta), itemref? (its itemref's properties)}
+ *   dir? (the direction on its html element), head? (more of its head, such as a viewport meta), itemref? (its itemref's properties)}
  *   absent? (the manifest names it, the archive has no entry for it), entry? (the archive's
  *   entry name, when it is not the file's href resolved against the package)
  * @param {object[]} opts.metaInf - More files of META-INF, each {name, data}: an
@@ -485,7 +485,7 @@ export function createEpub(opts = {}) {
       const rawBody = rawChapters[i - 1].body;
       // a chapter's own language, on its html element as EPUBs put it
       const lang = rawChapters[i - 1].lang;
-      const langAttrs = lang ? ` xml:lang="${lang}" lang="${lang}"` : '';
+      const langAttrs = (lang ? ` xml:lang="${lang}" lang="${lang}"` : '') + (rawChapters[i - 1].dir ? ` dir="${rawChapters[i - 1].dir}"` : '');
       xhtml = `<?xml version="1.0" encoding="UTF-8"?>
 ${doctype}
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"${langAttrs}>

@@ -99,8 +99,8 @@ test('the alignment and hyphenation are the reader\'s, except headings, which ke
 
 test('the margins setting is the only horizontal margin: the book body\'s do not add to it', async ({ page }) => {
   const errors = await open(page, 'Styled Margins');
-  // html and body are not made as elements (book-text.md): the book's `body { margin: 0 80px; padding: 0 40px }`
-  // has no element to land on, so the first block (the heading, at the start of the first column) starts exactly at the container's padding, which the setting writes
+  // the body is an element (book-body, quire#1066) but the reader's rule takes its inline margins and padding
+  // (`margin-inline:0!important`), so the book's `body { margin: 0 80px; padding: 0 40px }` adds nothing: the first block (the heading, at the start of the first column) starts exactly at the container's padding, which the setting writes
   const left = async () => {
     const [b, c, pad] = await Promise.all([el(page, 'h1').boundingBox(), container(page).boundingBox(), styleOf(container(page), ['paddingLeft'])]);
     return { gap: b.x - c.x, padding: px(pad.paddingLeft) };

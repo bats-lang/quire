@@ -282,10 +282,25 @@ fun _find_root {l:agz}{n:pos}{cs:$A.cells}{i:nat | i <= n} .<n - i>.
     else _find_root(src, n, i + 1)
   end
 
-(* The chapter's container and its document, held while the walk of the chapter makes its elements (keyword: book container) *)
+(* The chapter's container and its document, held while the walk of the chapter makes its elements, with its layout:
+   1 reflowed, 2 a fixed page (keyword: book container, book fixed) *)
 datavtype book_sink =
   | BookSinkNone of ()
-  | BookSinkOpen of ($DB.book_document(1), $DB.book_container(1))
+  | {g:int | g == 1 || g == 2} BookSinkOpen of ($DB.book_document(g), $DB.book_container(g), int g)
+
+(* The layout of a chapter whose page is fixed or reflowed *)
+fn _layout_of (fixed: bool): [g:int | g == 1 || g == 2] int g = if fixed then 2 else 1
+
+(* The id of the element the container is made in: the page, or a fixed page's box *)
+fn _parent_id (fixed: bool): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id_len), int id_len) =
+  if fixed then let
+    val box_id = $A.alloc<byte>(8)
+    val () = $A.write_text(box_id, 0, $A.text_lit("page-box"), 8)
+  in @(box_id, 8) end
+  else let
+    val page_id = $A.alloc<byte>(4)
+    val () = $A.write_text(page_id, 0, $A.text_lit("page"), 4)
+  in @(page_id, 4) end
 
 val _sink = ref<book_sink>(BookSinkNone())
 
@@ -300,29 +315,29 @@ fn _sink_put (held: book_sink): void = let
   val () = ref_exch_elt<book_sink>(_sink, previous)
 in
   case+ previous of
-  | ~BookSinkOpen(doc, container) => let
+  | ~BookSinkOpen(doc, container, _) => let
       val () = $DB.close_book_container(container)
     in $DB.close_book_document(doc) end
   | ~BookSinkNone() => ()
 end
 
-(* The container of the chapter, as a child of the page, made from the outside cells; false when the document has no root tag
-   or the bridge refuses the id (the chapter is then rendered as an app's, with no container) *)
+(* The container of the chapter, as a child of the page (a fixed page's box when fixed), made from the outside cells; false when the
+   document has no root tag or the bridge refuses the id (the chapter is then rendered as an app's, with no container) *)
 #pub fn outside_sink_open {l:agz}{n:pos}{cs:$A.cells}
-  (from: $BO.OUTSIDE_READ(cs) | src: !$A.cborrow(l, n, cs), n: int n): bool
+  (from: $BO.OUTSIDE_READ(cs) | src: !$A.cborrow(l, n, cs), n: int n, fixed: bool): bool
 
-implement outside_sink_open {l}{n}{cs} (from | src, n) =
+implement outside_sink_open {l}{n}{cs} (from | src, n, fixed) =
   case+ _find_root(src, n, 0) of
   | ~RootNone() => false
   | ~RootFound(tag | at) => let
-      val doc = $DB.open_book_document(1)
-      val parent = $A.alloc<byte>(4)
-      val () = $A.write_text(parent, 0, $A.text_lit("page"), 4)
+      val layout = _layout_of(fixed)
+      val doc = $DB.open_book_document(layout)
+      val @(parent, parent_len) = _parent_id(fixed)
       val @(parent_frozen, parent_bytes) = $A.freeze<byte>(parent)
       val name = $A.alloc<byte>(14)
       val () = $A.write_text(name, 0, $A.text_lit("book-container"), 14)
       val @(name_frozen, name_bytes) = $A.freeze<byte>(name)
-      val made = $DB.add_book_container(from, tag | doc, src, at, parent_bytes, 4, name_bytes, 14)
+      val made = $DB.add_book_container(from, tag | doc, src, at, parent_bytes, parent_len, name_bytes, 14)
       val () = $A.drop<byte>(parent_frozen, parent_bytes)
       val () = $A.free<byte>($A.thaw<byte>(parent_frozen))
       val () = $A.drop<byte>(name_frozen, name_bytes)
@@ -331,13 +346,29 @@ implement outside_sink_open {l}{n}{cs} (from | src, n) =
       case+ made of
       | ~$DB.BookContainerMade(container) => let
           val () = $DB.close_book_document(doc)
-          val doc = $DB.open_book_document(1)
-          val () = _sink_put(BookSinkOpen(doc, container))
+          val doc = $DB.open_book_document(layout)
+          val () = _sink_put(BookSinkOpen(doc, container, layout))
         in true end
       | ~$DB.BookContainerRefused() => let
           val () = $DB.close_book_document(doc)
         in false end
     end
+
+(* A book element of the tag, made at once in the open container (keyword: book stream order); false when there is no container *)
+fn _sink_add {l:agz}{n:pos}{cs:$A.cells}{li:agz}{ni:pos | ni <= 1024}{lp:agz}{np:pos | np <= 1024}{o,k:nat | o + k <= n; k <= 255}
+  (from: $BO.OUTSIDE_READ(cs) | src: !$A.cborrow(l, n, cs),
+   id: !$A.borrow(byte, li, ni), id_len: int ni, parent: !$A.borrow(byte, lp, np), parent_len: int np,
+   tag: $DB.book_tag, name_offset: int o, name_len: int k): bool =
+  case+ _sink_take() of
+  | ~BookSinkNone() => false
+  | ~BookSinkOpen(doc, container, layout) => let
+      val () = $DB.add_book_element(from | doc, container, id, id_len, parent, parent_len, tag, src, name_offset, name_len)
+      (* the stream is applied now, so the ordinary operations that follow (text, attributes, urls, spans) find the element:
+         the two streams are flushed on their own and the ordinary one would otherwise run first (keyword: book stream order) *)
+      val () = $DB.close_book_document(doc)
+      val doc = $DB.open_book_document(layout)
+      val () = _sink_put(BookSinkOpen(doc, container, layout))
+    in true end
 
 (* A book element of the open container, named by the book's own name (data-book-element); an image whatever its name when as_image
    (an inline svg is drawn as one); false when there is no container *)
@@ -346,21 +377,22 @@ implement outside_sink_open {l}{n}{cs} (from | src, n) =
    id: !$A.borrow(byte, li, ni), id_len: int ni, parent: !$A.borrow(byte, lp, np), parent_len: int np,
    as_image: bool, name_offset: int o, name_len: int k): bool
 
-implement outside_sink_element {l}{n}{cs}{li}{ni}{lp}{np}{o,k} (from | src, id, id_len, parent, parent_len, as_image, name_offset, name_len) =
-  case+ _sink_take() of
-  | ~BookSinkNone() => false
-  | ~BookSinkOpen(doc, container) => let
-      val tag = (if as_image then $DB.BookTagImg()
-        else (case+ book_tag_of(src, name_offset, name_len) of
-          | ~TagFound(found) => found
-          | ~TagNone() => $DB.BookTagSpan())): $DB.book_tag
-      val () = $DB.add_book_element(from | doc, container, id, id_len, parent, parent_len, tag, src, name_offset, name_len)
-      (* the stream is applied now, so the ordinary operations that follow (text, attributes, urls, spans) find the element:
-         the two streams are flushed on their own and the ordinary one would otherwise run first (keyword: book stream order) *)
-      val () = $DB.close_book_document(doc)
-      val doc = $DB.open_book_document(1)
-      val () = _sink_put(BookSinkOpen(doc, container))
-    in true end
+implement outside_sink_element {l}{n}{cs}{li}{ni}{lp}{np}{o,k} (from | src, id, id_len, parent, parent_len, as_image, name_offset, name_len) = let
+  val tag = (if as_image then $DB.BookTagImg()
+    else (case+ book_tag_of(src, name_offset, name_len) of
+      | ~TagFound(found) => found
+      | ~TagNone() => $DB.BookTagSpan())): $DB.book_tag
+in _sink_add(from | src, id, id_len, parent, parent_len, tag, name_offset, name_len) end
+
+(* The body of the document, a block (div) element of the open container named by the document's own name (keyword: book body);
+   false when there is no container *)
+#pub fn outside_sink_body {l:agz}{n:pos}{cs:$A.cells}{li:agz}{ni:pos | ni <= 1024}{lp:agz}{np:pos | np <= 1024}{o,k:nat | o + k <= n; k <= 255}
+  (from: $BO.OUTSIDE_READ(cs) | src: !$A.cborrow(l, n, cs),
+   id: !$A.borrow(byte, li, ni), id_len: int ni, parent: !$A.borrow(byte, lp, np), parent_len: int np,
+   name_offset: int o, name_len: int k): bool
+
+implement outside_sink_body {l}{n}{cs}{li}{ni}{lp}{np}{o,k} (from | src, id, id_len, parent, parent_len, name_offset, name_len) =
+  _sink_add(from | src, id, id_len, parent, parent_len, $DB.BookTagDiv(), name_offset, name_len)
 
 (* The class names (kind 1), id (2) or epub:type (3) of a book element of the open container, from the text of the chapter (keyword: book names);
    false when there is no container *)
@@ -371,11 +403,31 @@ implement outside_sink_element {l}{n}{cs}{li}{ni}{lp}{np}{o,k} (from | src, id, 
 implement outside_sink_names {l}{n}{cs}{li}{ni}{kind}{o,k} (from | src, id, id_len, kind, off, len) =
   case+ _sink_take() of
   | ~BookSinkNone() => false
-  | ~BookSinkOpen(doc, container) => let
+  | ~BookSinkOpen(doc, container, layout) => let
       val () = $DB.set_book_names(from | doc, container, id, id_len, kind, src, off, len)
       val () = $DB.close_book_document(doc)
-      val doc = $DB.open_book_document(1)
-      val () = _sink_put(BookSinkOpen(doc, container))
+      val doc = $DB.open_book_document(layout)
+      val () = _sink_put(BookSinkOpen(doc, container, layout))
+    in true end
+
+(* The inline style of a book element of the open container, the declarations of src[off, off + len) read by css in the grammar of
+   the container's layout (opcode 15, keyword: book style); false when there is no container. The element's fonts are the
+   generic families: the sheets' faces are read after the chapter's walk *)
+#pub fn outside_sink_style {l:agz}{n:pos}{cs:$A.cells}{li:agz}{ni:pos | ni <= 1024}{o,k:nat | o + k <= n}
+  (from: $BO.OUTSIDE_READ(cs) | src: !$A.cborrow(l, n, cs), id: !$A.borrow(byte, li, ni), id_len: int ni, off: int o, len: int k): bool
+
+implement outside_sink_style {l}{n}{cs}{li}{ni}{o,k} (from | src, id, id_len, off, len) =
+  case+ _sink_take() of
+  | ~BookSinkNone() => false
+  | ~BookSinkOpen(doc, container, layout) => let
+      val read = $CB.book_sheet_read_at(src, 0, 0, layout, @(250, 248, 245), @(240, 230, 210))
+      val decls = $CB.book_style_read_at(src, off, len, layout, @(250, 248, 245), @(240, 230, 210))
+      val () = $DB.set_book_style(from | doc, container, id, id_len, src, read, decls)
+      val () = $CB.book_decls_free(decls)
+      val () = $CB.book_read_free(read)
+      val () = $DB.close_book_document(doc)
+      val doc = $DB.open_book_document(layout)
+      val () = _sink_put(BookSinkOpen(doc, container, layout))
     in true end
 
 (* An app's element (a span, br, hr or img by kind 0, 1, 2, 3) of the open container, the last child of parent, applied at once as a book
@@ -386,15 +438,15 @@ implement outside_sink_names {l}{n}{cs}{li}{ni}{kind}{o,k} (from | src, id, id_l
 implement outside_sink_app_element {li}{ni}{lp}{np} (id, id_len, parent, parent_len, kind) =
   case+ _sink_take() of
   | ~BookSinkNone() => false
-  | ~BookSinkOpen(doc, container) => let
+  | ~BookSinkOpen(doc, container, layout) => let
       val tag = (if kind = 1 then $DB.BookTagBr()
         else if kind = 2 then $DB.BookTagHr()
         else if kind >= 3 then $DB.BookTagImg()
         else $DB.BookTagSpan()): $DB.book_tag
       val () = $DB.add_book_app_element(doc, id, id_len, parent, parent_len, tag)
       val () = $DB.close_book_document(doc)
-      val doc = $DB.open_book_document(1)
-      val () = _sink_put(BookSinkOpen(doc, container))
+      val doc = $DB.open_book_document(layout)
+      val () = _sink_put(BookSinkOpen(doc, container, layout))
     in true end
 
 (* Whether a container is open *)
@@ -403,12 +455,12 @@ implement outside_sink_app_element {li}{ni}{lp}{np} (id, id_len, parent, parent_
 implement outside_sink_is_open () =
   case+ _sink_take() of
   | ~BookSinkNone() => false
-  | ~BookSinkOpen(doc, container) => let val () = _sink_put(BookSinkOpen(doc, container)) in true end
+  | ~BookSinkOpen(doc, container, layout) => let val () = _sink_put(BookSinkOpen(doc, container, layout)) in true end
 
 (* The container of the chapter last shown, kept after its walk for the sheets and faces that are read later (keyword: book sheets) *)
 datavtype held_container =
   | HeldNone of ()
-  | HeldOpen of $DB.book_container(1)
+  | {g:int | g == 1 || g == 2} HeldOpen of ($DB.book_container(g), int g)
 
 val _held = ref<held_container>(HeldNone())
 
@@ -423,7 +475,7 @@ fn _held_put (held: held_container): void = let
   val () = ref_exch_elt<held_container>(_held, previous)
 in
   case+ previous of
-  | ~HeldOpen(container) => $DB.close_book_container(container)
+  | ~HeldOpen(container, _) => $DB.close_book_container(container)
   | ~HeldNone() => ()
 end
 
@@ -433,9 +485,9 @@ end
 implement outside_sink_close () =
   case+ _sink_take() of
   | ~BookSinkNone() => _held_put(HeldNone())
-  | ~BookSinkOpen(doc, container) => let
+  | ~BookSinkOpen(doc, container, layout) => let
       val () = $DB.close_book_document(doc)
-    in _held_put(HeldOpen(container)) end
+    in _held_put(HeldOpen(container, layout)) end
 
 (* The chapter last shown has its container still *)
 #pub fn outside_sheet_ready (): bool
@@ -443,21 +495,32 @@ implement outside_sink_close () =
 implement outside_sheet_ready () =
   case+ _held_take() of
   | ~HeldNone() => false
-  | ~HeldOpen(container) => let val () = _held_put(HeldOpen(container)) in true end
+  | ~HeldOpen(container, layout) => let val () = _held_put(HeldOpen(container, layout)) in true end
 
-(* A sheet of the book, read by css from outside cells, added to the container of the chapter last shown; false when it has none *)
-#pub fn outside_sheet_add {l:agz}{n:pos}{cs:$A.cells}
-  (from: $BO.OUTSIDE_READ(cs) | src: !$A.cborrow(l, n, cs), read: !$CB.book_read(cs, n, 1)): bool
+(* The layout of the container of the chapter last shown: 1 reflowed, 2 a fixed page, 0 when it has none (keyword: book fixed) *)
+#pub fn outside_sheet_layout (): [g:int | 0 <= g; g <= 2] int g
 
-implement outside_sheet_add {l}{n}{cs} (from | src, read) =
+implement outside_sheet_layout () =
+  case+ _held_take() of
+  | ~HeldNone() => 0
+  | ~HeldOpen(container, layout) => let val () = _held_put(HeldOpen(container, layout)) in layout end
+
+(* A sheet of the book, read by css from outside cells in the grammar of the layout g, added to the container of the chapter last
+   shown; false when it has none or its layout is not g *)
+#pub fn outside_sheet_add {g:int | g == 1 || g == 2}{l:agz}{n:pos}{cs:$A.cells}
+  (from: $BO.OUTSIDE_READ(cs) | layout: int g, src: !$A.cborrow(l, n, cs), read: !$CB.book_read(cs, n, g)): bool
+
+implement outside_sheet_add {g}{l}{n}{cs} (from | layout, src, read) =
   case+ _held_take() of
   | ~HeldNone() => false
-  | ~HeldOpen(container) => let
-      val doc = $DB.open_book_document(1)
+  | ~HeldOpen(container, held) =>
+    if layout = held then let
+      val doc = $DB.open_book_document(held)
       val () = $DB.add_book_sheet(from | doc, container, src, read)
       val () = $DB.close_book_document(doc)
-      val () = _held_put(HeldOpen(container))
+      val () = _held_put(HeldOpen(container, held))
     in true end
+    else let val () = _held_put(HeldOpen(container, held)) in false end
 
 (* A face of the book, its bytes outside cells, added to the container of the chapter last shown *)
 #pub fn outside_face_add {l:agz}{n:nat}{cs:$A.cells}{o:nat}{k:pos | o + k <= n}{face:nat | face < 32}{weight:int | 1 <= weight; weight <= 1000}{style:int | 0 <= style; style <= 2}
@@ -466,11 +529,11 @@ implement outside_sheet_add {l}{n}{cs} (from | src, read) =
 implement outside_face_add {l}{n}{cs}{o}{k}{face}{weight}{style} (from | src, off, len, face, weight, style) =
   case+ _held_take() of
   | ~HeldNone() => false
-  | ~HeldOpen(container) => let
-      val doc = $DB.open_book_document(1)
+  | ~HeldOpen(container, layout) => let
+      val doc = $DB.open_book_document(layout)
       val () = $DB.add_book_font(from | doc, container, src, off, len, face, weight, style)
       val () = $DB.close_book_document(doc)
-      val () = _held_put(HeldOpen(container))
+      val () = _held_put(HeldOpen(container, layout))
     in true end
 
 end (* #target wasm *)
