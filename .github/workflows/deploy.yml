@@ -23,7 +23,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@7c8d3aff388e11ae6cfb8209413fae4549f32736 # bats main 7c8d3af
+        uses: bats-lang/bats/.github/actions/setup@beea2e7268f70d3fe490fd2a10b4f61c53a5e949 # bats main beea2e7
 
       - name: Build the app and the PWA generator
         run: bats build
