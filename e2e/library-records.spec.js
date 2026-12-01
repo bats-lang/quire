@@ -354,7 +354,7 @@ test('a series position of 2.5 is kept in a group of its own, and the whole numb
 
 // A record written by a Quire before a group existed lacks it (#497): that is no loss and no damage. The
 // groups that were added to the format after records were first written (record_tables.py, "added").
-const addedGroups = ['prog', 'snum', 'tdir'];
+const addedGroups = ['cfip', 'prog', 'snum', 'tdir'];
 const without = (record, tags) => {
   const cut = chunks(record).filter(g => tags.includes(g.tag));
   expect(cut.map(g => g.tag).sort(), 'the record holds the groups to cut').toEqual([...tags].sort());
@@ -362,7 +362,7 @@ const without = (record, tags) => {
 };
 const tagsOf = record => chunks(record).map(g => g.tag);
 
-for (const missing of [['prog'], ['snum'], ['tdir'], ['prog', 'snum'], ['prog', 'snum', 'tdir']]) {
+for (const missing of [['cfip'], ['prog'], ['snum'], ['tdir'], ['prog', 'snum'], ['cfip', 'prog', 'snum', 'tdir']]) {
   test(`a record written before ${missing.join(', ')} existed opens whole with nothing said, and its save writes ${missing.length > 1 ? 'them' : 'it'} (#497)`, async ({ page }) => {
     await startWithLegacy(page, 6);
     await expect(cards(page)).toHaveCount(2);

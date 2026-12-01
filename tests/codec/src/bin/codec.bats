@@ -70,7 +70,7 @@ datavtype tested =
   | NoTested of ()
 
 fn image_of {title_n,author_n,series_n:nat | title_n < 256; author_n < 256; series_n < 256} (value: Int, title_len: int title_n, author_len: int author_n, series_len: int series_n): tested =
-  case+ book_image_make(numbers_of(value), text_of(author_len, 1), author_len, text_of(series_len, 2), series_len, text_of(title_len, 3), title_len) of
+  case+ book_image_make(numbers_of(value), text_of(author_len, 1), author_len, text_of(series_len, 2), series_len, text_of(title_len, 3), title_len, text_of(0, 4), 0) of
   | ~BookImaged(image) => Tested(image)
   | ~BookNotImaged() => let val () = fail("an image of a number of 32 bits") in NoTested() end
 
@@ -208,7 +208,7 @@ in @(copy, kept) end
 fn image_defaulted (drop_prog: bool, drop_snum: bool, drop_tdir: bool): tested = let
   val numbers = numbers_with(31337, (if drop_prog then 0 else 31337), (if drop_tdir then 0 else 31337), (if drop_snum then 0 else 31337))
 in
-  case+ book_image_make(numbers, text_of(7, 1), 7, text_of(5, 2), 5, text_of(9, 3), 9) of
+  case+ book_image_make(numbers, text_of(7, 1), 7, text_of(5, 2), 5, text_of(9, 3), 9, text_of(0, 4), 0) of
   | ~BookImaged(image) => Tested(image)
   | ~BookNotImaged() => let val () = fail("an image of a number of 32 bits") in NoTested() end
 end
@@ -431,14 +431,14 @@ fn image_lacking (drop_auth: bool, drop_book: bool, drop_titl: bool): tested = l
   val () = $A.set<byte>(nothing, 0, $A.int2byte(0))
 in
   if drop_auth then
-    (if drop_titl then tested_of(book_image_make(numbers, nothing, 0, text_of(5, 2), 5, untitled, 8))
-     else let val () = $A.free<byte>(untitled) in tested_of(book_image_make(numbers, nothing, 0, text_of(5, 2), 5, text_of(9, 3), 9)) end)
+    (if drop_titl then tested_of(book_image_make(numbers, nothing, 0, text_of(5, 2), 5, untitled, 8, text_of(0, 4), 0))
+     else let val () = $A.free<byte>(untitled) in tested_of(book_image_make(numbers, nothing, 0, text_of(5, 2), 5, text_of(9, 3), 9, text_of(0, 4), 0)) end)
   else
-    (if drop_titl then let val () = $A.free<byte>(nothing) in tested_of(book_image_make(numbers, text_of(7, 1), 7, text_of(5, 2), 5, untitled, 8)) end
+    (if drop_titl then let val () = $A.free<byte>(nothing) in tested_of(book_image_make(numbers, text_of(7, 1), 7, text_of(5, 2), 5, untitled, 8, text_of(0, 4), 0)) end
      else let
        val () = $A.free<byte>(nothing)
        val () = $A.free<byte>(untitled)
-     in tested_of(book_image_make(numbers, text_of(7, 1), 7, text_of(5, 2), 5, text_of(9, 3), 9)) end)
+     in tested_of(book_image_make(numbers, text_of(7, 1), 7, text_of(5, 2), 5, text_of(9, 3), 9, text_of(0, 4), 0)) end)
 end
 
 (* read with a loss, as the image whose substitutes stand in, and written as the record of that image *)

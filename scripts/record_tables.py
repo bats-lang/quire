@@ -33,6 +33,9 @@ BOOK_GROUPS = [
   ("TIME", "opt", [("minutes_read", "i"), ("pages_read", "i")]),
   ("TITL", "req", [("title", "s")]),
   # lower case first letter: ancillary, so a Quire that does not know it keeps it and still reads the record
+  # the CFI of the place the book was left at (quire#903; tags ascend, so it is before prog, which was added before it): epubcfi(...) of the anchor, the empty string when none;
+  # a record without the chunk has no CFI
+  ("cfip", "added", [("place_cfi", "s")]),
   ("prog", "added", [("progress_weighted", "i")]),
   # a series position kept in hundredths (quire#434): 0 none, else the hundredths plus 10000001; with no such
   # chunk the position is the whole number of SERI, which an older Quire reads and writes
