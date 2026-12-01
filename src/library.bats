@@ -2038,7 +2038,7 @@ in _place_cfi_put(PlaceCfiCell(_place_cfis_drop(list, id_high, id_low))) end
 
 implement lib_place_cfi (index) =
   case+ lib_nums(index) of
-  | ~$R.none() => @($A.alloc<byte>(1), 0)
+  | ~$R.none() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
   | ~$R.some(nums) => _place_cfi_of(nums.id_high, nums.id_low)
 
 (* The CFI of the place the book at index was left at set (the caller saves; keyword: place-cfi) *)
