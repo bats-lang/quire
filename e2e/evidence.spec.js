@@ -1012,6 +1012,13 @@ async function untimedWaits(browser) {
 /** The hang is the wait that is still the same wait (same thread, same address) at a later read: a renderer's main thread also waits untimed for a moment, then runs on (#1129). */
 const stillBlocked = (earlier, now) => now.find((each) => earlier.some((before) => before.pid === each.pid && before.address === each.address)) || null;
 
+/** The hang is a wait held at every later read and not already held before the hang was asked: an idle renderer of the browser waits untimed on its own word before and after, and was taken for the hang (#1129). */
+const hangWait = (baseline, ...reads) => {
+  const same = (one, other) => one.pid === other.pid && one.address === other.address;
+  const last = reads[reads.length - 1];
+  return last.find((each) => !baseline.some((before) => same(before, each)) && reads.every((read) => read.some((other) => same(other, each)))) || null;
+};
+
 /** #1129: the lines of one thread in a kept ring from `from` on (at most `most`), and each CPU's last event, for the artifact of a failure: the lines say what the thread did after its last wait the analysis saw, the CPU ends whether one CPU's buffer stops before the others. */
 async function ringOfThread(file, tid, from, most) {
   const lines = [];
@@ -1072,6 +1079,9 @@ test('a capture is reading the ring while a renderer in another page begins an u
     // node's hrtime is CLOCK_MONOTONIC, the clock of the ring: the window of the checks below begins here, after the swap and before the wait
     const snapshotAt = Number(process.hrtime.bigint()) / 1e9;
     const written = (await ringStats(process.env)).written;
+    // #1129: the untimed waits held before the hang is asked are not the hang (an idle renderer of this browser waits on its own word before and after)
+    const baseline = await untimedWaits(own);
+    record.baseline = baseline;
     // the renderer begins its wait now, while the capture is in the middle of reading
     const hangAt = Number(process.hrtime.bigint()) / 1e9;
     const hangSession = await page.context().newCDPSession(page); // the watch makes none (pwa#289)
@@ -1083,9 +1093,8 @@ test('a capture is reading the ring while a renderer in another page begins an u
     await expect.poll(() => arrived, { timeout: 30000, message: 'the page\'s synchronous request reached the server' }).toBe(true);
     const arrivedAt = Number(process.hrtime.bigint()) / 1e9;
     let early = [];
-    await expect.poll(async () => { early = await untimedWaits(own); return early.length > 0; }, { timeout: 30000, message: 'a renderer is in an untimed futex wait' }).toBe(true);
+    await expect.poll(async () => { early = await untimedWaits(own); return hangWait(baseline, early) !== null; }, { timeout: 30000, message: `a renderer is in an untimed futex wait it was not in before the hang (before: ${JSON.stringify(baseline)})` }).toBe(true);
     record.early = early;
-    const waiting = early[0];
     expect(capturing, 'the capture is still reading when the wait has begun (else this test shows nothing)').toBe(true);
     // the ring recorded all the while: events came in during the capture
     await expect.poll(async () => (await ringStats(process.env)).written, { timeout: 30000, message: 'the ring takes events while a capture reads it' }).toBeGreaterThan(written);
@@ -1096,6 +1105,11 @@ test('a capture is reading the ring while a renderer in another page begins an u
     const first = await reading;
     await draining;
     expect(first.file, JSON.stringify(first)).toBeTruthy();
+    // #1129: the wait is read once more before the next capture's swap, so the file that capture writes ends after this read and holds the wait it saw (run 46144239002: read after
+    // that capture, the renderer's wait had been interrupted by another process's ptrace and begun again after the file's last event)
+    let ahead = [];
+    await expect.poll(async () => { ahead = await untimedWaits(own); return hangWait(baseline, early, ahead) !== null; }, { timeout: 30000, message: `a renderer is still in the untimed wait it was in at the first read: ${JSON.stringify({ baseline, early })}` }).toBe(true);
+    record.beforeCapture = ahead;
     // the next capture, whichever worker or watchdog makes it, has the wait unless the live ring wrapped past it (below): it began after the first one's snapshot, in the live ring
     const next = await keepKernel(testInfo.outputPath('after.txt.gz'), process.env);
     expect(next.file, JSON.stringify(next)).toBeTruthy();
@@ -1104,20 +1118,25 @@ test('a capture is reading the ring while a renderer in another page begins an u
     expect.soft(silence.seconds, `the widest silence of the ring after the first capture's snapshot began at ${silence.from}`).toBeLessThan(1.5);
     // #1129: the first read can be a wait that ended (a renderer's main thread waits untimed for a moment while it starts); the hang is the wait still held after both captures
     let held = null;
-    await expect.poll(async () => { held = stillBlocked(early, await untimedWaits(own)); return held !== null; }, { timeout: 30000, message: `a renderer is still in the untimed wait it was in before the captures: ${JSON.stringify(early)}` }).toBe(true);
+    let after = [];
+    await expect.poll(async () => { after = await untimedWaits(own); held = hangWait(baseline, early, ahead, after); return held !== null; }, { timeout: 30000, message: `a renderer is still in the untimed wait it was in before the captures: ${JSON.stringify({ baseline, early, ahead })}` }).toBe(true);
     record.taken = held;
+    // the read the file has to reach: the one before the next capture's swap
+    const seen = hangWait(baseline, early, ahead);
+    record.seen = seen;
     const history = await futexAnalysis(next.file, { address: held.address, tid: held.pid });
     record.waiter = history.waiter;
     // #1129: run 45170031683 had the thread's waits in the ring all timed and none at the address /proc showed: where the ring begins and ends, and what the thread did from its first kept wait on, say whether the wait is missing from the ring or never began
-    record.ring = { address: history.address, lines: history.ringLines, start: history.ringStart, end: history.ringEnd, completeFrom: history.ringCompleteFrom, segments: history.segments, cpuStarts: history.cpuStarts, onAddress: history.onAddress.events, snapshotAt, hangAt, arrivedAt, readAt: held.readAt };
+    record.ring = { address: history.address, lines: history.ringLines, start: history.ringStart, end: history.ringEnd, completeFrom: history.ringCompleteFrom, segments: history.segments, cpuStarts: history.cpuStarts, onAddress: history.onAddress.events, snapshotAt, hangAt, arrivedAt, readAt: seen.readAt, heldAt: held.readAt, reach: next.reach };
     record.nextFile = next.file;
     record.from = history.waiter.waits.length ? history.waiter.waits[0].at : snapshotAt;
     record.readAgain = { at: Number(process.hrtime.bigint()) / 1e9, waits: await untimedWaits(own) };
     // #1137 (CI's run 45630690254): the snapshot is the live ring since the first capture's swap, and a CPU's buffer wraps by itself, so a wait whose CPU wrapped past it is
     // not in the file (the other worker's tests recorded 1.2 million events a second into the shared ring, 6.07 s between the swaps, the buffers held 4.3 to 5.7 s). The file
     // says whether it holds the hang (ring reach, #993): when it does the wait is asserted, and when the last segment overwrote the file says that instead of the wait.
-    const reach = ringReach({ ringStart: history.ringStart, ringCompleteFrom: history.ringCompleteFrom, waitBegan: { notBefore: hangAt, notAfter: held.readAt } });
-    const where = `/proc said ${held.syscall}; ${history.ringLines} ring lines from ${history.ringStart} to ${history.ringEnd}, complete from ${history.ringCompleteFrom}, the segments ${JSON.stringify(history.segments)}; each CPU's first event ${JSON.stringify(history.cpuStarts)}; first read ${JSON.stringify(early)}; snapshot ${snapshotAt}, hang asked ${hangAt}, request arrived ${arrivedAt}, wait read ${held.readAt}`;
+    const reach = ringReach({ ringStart: history.ringStart, ringCompleteFrom: history.ringCompleteFrom, waitBegan: { notBefore: hangAt, notAfter: seen.readAt } });
+    const where = `/proc said ${held.syscall}; ${history.ringLines} ring lines from ${history.ringStart} to ${history.ringEnd}, complete from ${history.ringCompleteFrom}, the segments ${JSON.stringify(history.segments)}; each CPU's first event ${JSON.stringify(history.cpuStarts)}; the capture's reach ${JSON.stringify(next.reach)}; reads before the hang ${JSON.stringify(baseline)}, first ${JSON.stringify(early)}, before the capture ${JSON.stringify(ahead)}, after it ${JSON.stringify(after)}; snapshot ${snapshotAt}, hang asked ${hangAt}, request arrived ${arrivedAt}, wait read ${seen.readAt} and ${held.readAt}`;
+    expect(history.ringEnd, `the file ends after the wait was read before its capture (${where})`).toBeGreaterThanOrEqual(seen.readAt);
     if (reach === 'reaches') {
       expect(history.waiter.lastWait, `the ring holds the renderer's wait (${where}): ${JSON.stringify(history.waiter)}`).not.toBeNull();
       expect(history.waiter.lastWait.untimed, `the waiter's last waits in the ring: ${JSON.stringify(history.waiter.waits)}`).toBe(true);
@@ -1166,6 +1185,27 @@ test('a renderer that waits untimed for a moment and runs on is not taken for th
   expect(waiters.taken.pid, 'and the wait still held').toBe(4343);
   await keepRingRecord(testInfo, { ...record, nextFile: null }, false);
   expect(testInfo.attachments.filter((each) => each.name === 'flight-after-capture').length, 'a test that passed attaches no ring').toBe(1);
+});
+
+test('a renderer already in an untimed wait before the hang is not taken for it, though /proc shows it in that wait at every read (#1129)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // the losing order forced: idle thread 4141 waits untimed on its word at 9.0, before the hang is asked, runs on (a timed wait at 10.8) and waits on that word again after the file's
+  // last event, so /proc shows it in the same wait at every read; thread 4343, the hang, waits untimed at 10.5 and never wakes
+  const line = (task, pid, at, address, op, utime) => `  ${task}-${pid}    [001] .....   ${at}: sys_futex(uaddr: 0x${address}, op: 0x${op}, val: 0x0, utime: 0x${utime}, uaddr2: 0x0, val3: 0x0)`;
+  const ring = testInfo.outputPath('ring.txt.gz');
+  writeFileSync(ring, gzipSync(`${[line('chrome-headless', 4141, '9.000000', 'dddd', '189', '0'), line('chrome-headless', 4343, '10.500000', 'bbbb', '189', '0'), line('chrome-headless', 4141, '10.800000', 'eeee', '89', '7ffe0100')].join('\n')}\n`));
+  const idle = { pid: 4141, address: 'dddd' };
+  const hung = { pid: 4343, address: 'bbbb' };
+  const baseline = [idle];
+  const reads = [[idle, hung], [idle, hung], [idle, hung]];
+  const old = stillBlocked(reads[0], reads[2]);
+  expect(old.pid, 'the old choice is the idle thread, listed first').toBe(4141);
+  expect((await futexAnalysis(ring, { address: old.address, tid: old.pid })).waiter.lastWait.untimed, 'and its last wait in the ring is timed: the failure of #1129').toBe(false);
+  const held = hangWait(baseline, ...reads);
+  expect(held.pid, 'the wait not held before the hang and held at every read is the hang').toBe(4343);
+  expect((await futexAnalysis(ring, { address: held.address, tid: held.pid })).waiter.lastWait.untimed, 'and the ring holds it untimed').toBe(true);
+  expect(hangWait(baseline, [idle, hung], [idle]), 'a wait that ended between the reads is not the hang').toBeNull();
+  expect(hangWait(baseline, [idle]), 'nor is a wait held before the hang').toBeNull();
 });
 
 test('a line of the ring is read at its own task, pid and stamp, though a write it records carries the text of another ring line; the reader of the ring leaves the ring (#910)', async ({}, testInfo) => {
