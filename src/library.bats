@@ -1962,6 +1962,93 @@ fn _copy_plus {l:agz}{size,n:nat | n < 256; n <= size} (source: !$A.arr(byte, l,
   val () = _copy_from(source, 0, len, copy, 0)
 in copy end
 
+(* The CFI of the place each book was left at (quire#903, keyword: place-cfi): the record's
+   string group `cfip`, kept beside the books by their ids, as a string cannot sit in the
+   numbers of a book. A book with no entry has none (the empty string). *)
+datavtype place_cfis(int) =
+  | place_cfis_nil(0) of ()
+  | {count:nat}{l:agz}{n:nat | n < 256} place_cfis_cons(count + 1) of (Int, Int, $A.arr(byte, l, n + 1), int n, place_cfis(count))
+
+datavtype place_cfi_cell =
+  | {count:nat} PlaceCfiCell of (place_cfis(count))
+
+val _place_cfis = ref<place_cfi_cell>(PlaceCfiCell(place_cfis_nil()))
+
+fun place_cfis_free {count:nat} .<count>. (list: place_cfis(count)): void =
+  case+ list of
+  | ~place_cfis_nil() => ()
+  | ~place_cfis_cons(_, _, text, _, rest) => let val () = $A.free<byte>(text) in place_cfis_free(rest) end
+
+fn _place_cfi_take (): place_cfi_cell = let
+  var cell: place_cfi_cell = PlaceCfiCell(place_cfis_nil())
+  val () = ref_exch_elt<place_cfi_cell>(_place_cfis, cell)
+in cell end
+
+fn _place_cfi_put (cell: place_cfi_cell): void = let
+  var current: place_cfi_cell = cell
+  val () = ref_exch_elt<place_cfi_cell>(_place_cfis, current)
+  val+ ~PlaceCfiCell(list) = current
+in place_cfis_free(list) end
+
+(* The entry of this book dropped *)
+fun _place_cfis_drop {count:nat} .<count>. (list: place_cfis(count), id_high: Int, id_low: Int): [more:nat] place_cfis(more) =
+  case+ list of
+  | ~place_cfis_nil() => place_cfis_nil()
+  | ~place_cfis_cons(other_high, other_low, text, len, rest) =>
+    if other_high = id_high then (if other_low = id_low then let
+        val () = $A.free<byte>(text)
+      in _place_cfis_drop(rest, id_high, id_low) end
+      else place_cfis_cons(other_high, other_low, text, len, _place_cfis_drop(rest, id_high, id_low)))
+    else place_cfis_cons(other_high, other_low, text, len, _place_cfis_drop(rest, id_high, id_low))
+
+(* The CFI of this book as a copy of len bytes (0 when it has none) *)
+fun _place_cfis_copy {count:nat} .<count>. (list: !place_cfis(count), id_high: Int, id_low: Int)
+  : [m:agz][k:nat | k < 256] @($A.arr(byte, m, k + 1), int k) =
+  case+ list of
+  | place_cfis_nil() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
+  | place_cfis_cons(other_high, other_low, text, len, rest) =>
+    if other_high = id_high then (if other_low = id_low then let val copy = _copy_plus(text, len) in @(copy, len) end
+      else _place_cfis_copy(rest, id_high, id_low))
+    else _place_cfis_copy(rest, id_high, id_low)
+
+(* The CFI kept for the book, or the empty string, as a copy *)
+fn _place_cfi_of (id_high: Int, id_low: Int): [m:agz][k:nat | k < 256] @($A.arr(byte, m, k + 1), int k) = let
+  val cell = _place_cfi_take()
+  val+ PlaceCfiCell(list) = cell
+  val copy = _place_cfis_copy(list, id_high, id_low)
+  val () = _place_cfi_put(cell)
+in copy end
+
+(* The CFI of the book's place set (an empty one removes it) *)
+fn _place_cfi_set {l:agz}{size,n:nat | n < 256; n <= size} (id_high: Int, id_low: Int, text: !$A.arr(byte, l, size), len: int n): void = let
+  val+ ~PlaceCfiCell(list) = _place_cfi_take()
+  val dropped = _place_cfis_drop(list, id_high, id_low)
+in
+  if len <= 0 then _place_cfi_put(PlaceCfiCell(dropped))
+  else _place_cfi_put(PlaceCfiCell(place_cfis_cons(id_high, id_low, _copy_plus(text, len), len, dropped)))
+end
+
+(* The book's CFI removed with the book *)
+fn _place_cfi_forget (id_high: Int, id_low: Int): void = let
+  val+ ~PlaceCfiCell(list) = _place_cfi_take()
+in _place_cfi_put(PlaceCfiCell(_place_cfis_drop(list, id_high, id_low))) end
+
+(* The CFI of the place the book at index was left at, as a copy (0 bytes when it has none; keyword: place-cfi) *)
+#pub fn lib_place_cfi {index:int} (index: int index): [m:agz][k:nat | k < 256] @($A.arr(byte, m, k + 1), int k)
+
+implement lib_place_cfi (index) =
+  case+ lib_nums(index) of
+  | ~$R.none() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
+  | ~$R.some(nums) => _place_cfi_of(nums.id_high, nums.id_low)
+
+(* The CFI of the place the book at index was left at set (the caller saves; keyword: place-cfi) *)
+#pub fn lib_place_cfi_set {index:int}{l:agz}{size,n:nat | n < 256; n <= size} (index: int index, text: !$A.arr(byte, l, size), len: int n): void
+
+implement lib_place_cfi_set (index, text, len) =
+  case+ lib_nums(index) of
+  | ~$R.none() => ()
+  | ~$R.some(nums) => _place_cfi_set(nums.id_high, nums.id_low, text, len)
+
 (* The whole number of a series position that an older Quire reads in the
    SERI group (series_position_of's number: 0 when none, below one or
    over 99999) *)
@@ -1996,8 +2083,9 @@ fn _image_of_book (book: !book, position: Int): [x:bookx] book_imaged(x) = let
     file_size = nums.file_size, cover = image_code(nums.cover), done = nums.done, minutes_read = nums.minutes_read,
     pages_read = nums.pages_read
   }: book_numbers
+  val @(place_cfi, place_cfi_len) = _place_cfi_of(nums.id_high, nums.id_low)
 in book_image_make(numbers, _copy_plus(author, author_len), author_len, _copy_plus(series, series_len), series_len,
-     _copy_plus(title, title_len), title_len) end
+     _copy_plus(title, title_len), title_len, place_cfi, place_cfi_len) end
 
 (* The title of a stored book, 1 to 255 bytes: a book stored with none (its
    group lost) is shown as "Untitled" *)
@@ -2037,6 +2125,9 @@ fn _book_of_image {x:bookx} (image: !book_image(x)): book = let
   val @(title, title_len) = _title_of(image)
   val @(author, author_len) = _author_of(image)
   val @(series, series_len) = book_image_series(image)
+  val @(cfi, cfi_len) = book_image_place_cfi(image)
+  val () = _place_cfi_set(stored.id_high, stored.id_low, cfi, cfi_len)
+  val () = $A.free<byte>(cfi)
   val key = !_next_key
   val () = !_next_key := key + 1
   val nums = @{
@@ -2345,7 +2436,7 @@ fun _delete_all {count:nat} .<count>. (gone: ids(count)): void =
       val deleting = libstore_delete_book(id_high, id_low)
       val () = $P.finish<book_deleted>(deleting, llam(deleted) =>
         case+ deleted of
-        | BookDeleted() => _shadow_forget(id_high, id_low)
+        | BookDeleted() => let val () = _place_cfi_forget(id_high, id_low) in _shadow_forget(id_high, id_low) end
         | BookNotDeleted() => _save_failed())
     in _delete_all(rest) end
 

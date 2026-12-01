@@ -33,6 +33,9 @@ BOOK_GROUPS = [
   ("TIME", "opt", [("minutes_read", "i"), ("pages_read", "i")]),
   ("TITL", "req", [("title", "s")]),
   # lower case first letter: ancillary, so a Quire that does not know it keeps it and still reads the record
+  # the CFI of the place the book was left at (quire#903; tags ascend, so it is before prog, which was added before it): epubcfi(...) of the anchor, the empty string when none;
+  # a record without the chunk has no CFI
+  ("cfip", "added", [("place_cfi", "s")]),
   ("prog", "added", [("progress_weighted", "i")]),
   # a series position kept in hundredths (quire#434): 0 none, else the hundredths plus 10000001; with no such
   # chunk the position is the whole number of SERI, which an older Quire reads and writes
@@ -45,7 +48,7 @@ BOOK_KIND = 1
 # table that ever shipped is a prefix of this list on top of the first table's groups (the req and opt ones),
 # and e2e/old-library.spec.js opens a library of each: tests/static/groups.py fails a group that is not
 # here, one added as "req" or "opt", and a table with no such library.
-RELEASES = [("prog", "bb473e5"), ("tdir", "04dcf63"), ("snum", "6002bcf")]
+RELEASES = [("prog", "bb473e5"), ("tdir", "04dcf63"), ("snum", "6002bcf"), ("cfip", "d506f83")]
 INDEX_GROUPS = [
   ("LEGA", "opt", [("legacy_size", "i"), ("legacy_sum", "i")]),
   ("NAMS", "req", [("name_count", "i")] + [(f"name{k}", "s") for k in range(8)]),

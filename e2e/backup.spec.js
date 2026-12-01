@@ -191,6 +191,69 @@ test('a highlight\'s print page is in the backup, and a restore keeps it', async
   expect(errors).toEqual([]);
 });
 
+// A highlight's CFIs (#903): made as its chapter is shown, carried by the backup (cfi, endCfi), restored from it, and in the
+// Markdown export; a backup without them restores the highlight with none, and the chapter shown makes them again
+test('a highlight\'s CFIs are in the backup and the export, a restore keeps them, and a backup without them restores none (#903)', async ({ page }) => {
+  const errors = await start(page);
+  const paged = pagedBook('Cfi Backup', 'Cfi Tests');
+  const file = epubFile(paged);
+  await importFiles(page, [file], 1);
+  await openBook(page, 'Cfi Backup');
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await place(page)).ch).toBe(2);
+  await selectText(page, 0, 8);
+  await selectionButton(page, 'Highlight').click();
+  await toLibrary(page);
+  // the chapter shown again makes the CFIs of its highlights that have none
+  await openBook(page, 'Cfi Backup');
+  await expect.poll(async () => (await place(page)).ch).toBeGreaterThan(0);
+  await toLibrary(page);
+  const json = await exportBackup(page);
+  const [book] = JSON.parse(json).books;
+  expect(book.annotations).toHaveLength(1);
+  expect(book.annotations[0]).toMatchObject({ kind: 'highlight', text: 'Para 2.0' });
+  expect(book.annotations[0].cfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+:\d+\)$/);
+  expect(book.annotations[0].endCfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+:\d+\)$/);
+  const path = rawFile('quire-backup.json', json);
+
+  // the restore keeps them: they are in the export and in the next backup
+  await factoryReset(page);
+  await importFiles(page, [file], 1);
+  await restoreBackup(page, path);
+  await expect(restored(page)).toContainText('Restored 1 book, 1 highlight or bookmark, your settings');
+  await restored(page).getByRole('button', { name: 'Done' }).click();
+  await toLibrary(page).catch(() => {});
+  const [again] = JSON.parse(await exportBackup(page)).books;
+  expect(again.annotations[0].cfi).toBe(book.annotations[0].cfi);
+  expect(again.annotations[0].endCfi).toBe(book.annotations[0].endCfi);
+  await openBook(page, 'Cfi Backup');
+  await showChrome(page);
+  await control(page, 'Annotations').click();
+  const panel = dialog(page, 'Annotations');
+  const download = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Export', exact: true }).click();
+  const md = readFileSync(await (await download).path(), 'utf8');
+  expect(md).toContain('**CFI:** `' + book.annotations[0].cfi + '` to `' + book.annotations[0].endCfi + '`');
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await toLibrary(page);
+
+  // a backup of a build without the members restores the highlight with none
+  const bare = JSON.parse(json);
+  for (const annotation of bare.books[0].annotations) { delete annotation.cfi; delete annotation.endCfi; }
+  await factoryReset(page);
+  await importFiles(page, [file], 1);
+  await restoreBackup(page, rawFile('quire-backup-bare.json', JSON.stringify(bare)));
+  await expect(restored(page)).toContainText('Restored 1 book, 1 highlight or bookmark, your settings');
+  await restored(page).getByRole('button', { name: 'Done' }).click();
+  const [none] = JSON.parse(await exportBackup(page)).books;
+  expect(none.annotations).toHaveLength(1);
+  expect(none.annotations[0]).toMatchObject({ kind: 'highlight', text: 'Para 2.0' });
+  expect(none.annotations[0]).not.toHaveProperty('cfi');
+  expect(none.annotations[0]).not.toHaveProperty('endCfi');
+  expect(errors).toEqual([]);
+});
+
 test('a file that is not a backup is refused with a message', async ({ page }) => {
   await start(page);
   await restoreBackup(page, rawFile('notes.json', Buffer.from('{"hello": [1, 2, 3]}')));

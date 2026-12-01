@@ -513,6 +513,36 @@ test('the minutes read on each device are summed', async ({ browser }) => {
   await b.context.close();
 });
 
+// A highlight's CFIs (#903) are in the sync file once its chapter has been shown (cfi, endCfi); before, the members are absent
+test('the sync file has a highlight\'s CFIs once its chapter is shown, and none before (#903)', async ({ browser }) => {
+  const server = webdav();
+  const file = epubFile(book);
+  const time = new Date('2026-06-01T10:00:00Z');
+  const a = await device(browser, server, time);
+  await importFiles(a.page, [file], 1);
+  await joinSync(a.page);
+  await openBook(a.page, 'Shared Book');
+  await selectText(a.page, 0, 8);
+  await selectionButton(a.page, 'Highlight').click();
+  await toLibrary(a.page);
+  await syncNow(a.page);
+  // made as the chapter was open: no CFIs yet
+  const before = server.json().books[0].annotations;
+  expect(before).toHaveLength(1);
+  expect(before[0]).not.toHaveProperty('cfi');
+  expect(before[0]).not.toHaveProperty('endCfi');
+  // the chapter shown again makes them
+  await openBook(a.page, 'Shared Book');
+  await toLibrary(a.page);
+  await syncNow(a.page);
+  const after = server.json().books[0].annotations;
+  expect(after).toHaveLength(1);
+  expect(after[0].cfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+:\d+\)$/);
+  expect(after[0].endCfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+:\d+\)$/);
+  expect(unexpected(a)).toEqual([]);
+  await a.context.close();
+});
+
 test('annotations from before ids, restored on two devices from one backup, sync without duplicates', async ({ browser }, testInfo) => {
   const server = webdav();
   const file = epubFile(book);

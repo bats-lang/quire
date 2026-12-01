@@ -15,6 +15,7 @@
 #use result as R
 #use str as S
 #use sha256 as SHA
+#use xml-tree as X
 
 staload "book.sats"
 staload "ui.sats"
@@ -30,6 +31,8 @@ staload "jsonio.sats"
 staload "mem.sats"
 staload "clock.sats"
 staload "chapter_hrefs.sats"
+staload "cfi.sats"
+staload "anchor_cfi.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 staload "storage.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
@@ -473,6 +476,165 @@ fun _serialize_tombs {l:agz}{arena:addr}{n:int}{count:nat}{left:nat}{position:na
       val () = $A.write_i32(out, position + 8, stamp)
     in _serialize_tombs(out, position + 12, rest, left - 1) end
 
+(* ============================================================
+   CFIs beside the annotations (quire#903, keyword: annotation-cfi)
+   ============================================================ *)
+
+(* An annotation keeps, beside its content-node anchor (which stays its place), the EPUB CFI of its start and of its end
+   (quire#902's anchor_cfi), each of at most CFI_MAX bytes, none when it has none. They are kept apart from the "a" record,
+   whose version an older Quire refuses when it is not one it knows: under the book's "f" key as "QF1\n" and, for each
+   annotation, its id's halves (i32 x 2), the start CFI (u8 length, bytes) and the end CFI (u8 length, bytes), at most
+   CFI_STORED_MAX bytes each. A book without the key, or an annotation without an entry, has no CFIs. *)
+#define CFI_MAX 255
+#define CFI_STORED_MAX 520
+
+datavtype cfi_entries(int) =
+  | cfi_nil(0) of ()
+  | {count:nat}{start_loc,finish_loc:agz}{start_len,finish_len:nat | start_len < 256; finish_len < 256}
+    cfi_cons(count + 1) of (int, int, Int, Int, $A.arr(byte, start_loc, start_len + 1), int start_len, $A.arr(byte, finish_loc, finish_len + 1), int finish_len, cfi_entries(count))
+
+datavtype cfi_cell =
+  | {count:nat} CfiCell of (cfi_entries(count))
+
+val _cfis = ref<cfi_cell>(CfiCell(cfi_nil()))
+(* The book the JSON being written or read is of (set by annot_cfi_book) *)
+val _cfi_book_high = ref<int>(0)
+val _cfi_book_low = ref<int>(0)
+
+fun _cfi_free {count:nat} .<count>. (list: cfi_entries(count)): void =
+  case+ list of
+  | ~cfi_nil() => ()
+  | ~cfi_cons(_, _, _, _, start, _, finish, _, rest) => let
+      val () = $A.free<byte>(start)
+      val () = $A.free<byte>(finish)
+    in _cfi_free(rest) end
+
+fn _cfi_take (): cfi_cell = let
+  var cell: cfi_cell = CfiCell(cfi_nil())
+  val () = ref_exch_elt<cfi_cell>(_cfis, cell)
+in cell end
+
+fn _cfi_put (cell: cfi_cell): void = let
+  var current: cfi_cell = cell
+  val () = ref_exch_elt<cfi_cell>(_cfis, current)
+  val+ ~CfiCell(list) = current
+in _cfi_free(list) end
+
+fun _cfi_len {count:nat} .<count>. (list: !cfi_entries(count)): int count =
+  case+ list of
+  | cfi_nil() => 0
+  | cfi_cons(_, _, _, _, _, _, _, _, rest) => 1 + _cfi_len(rest)
+
+(* The entry of the annotation (id_high, id_low) of book (book_high, book_low) dropped *)
+fun _cfi_drop_one {count:nat} .<count>. (list: cfi_entries(count), book_high: int, book_low: int, id_high: Int, id_low: Int): [more:nat] cfi_entries(more) =
+  case+ list of
+  | ~cfi_nil() => cfi_nil()
+  | ~cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, rest) =>
+    if other_book_high = book_high && other_book_low = book_low && other_high = id_high && other_low = id_low then let
+        val () = $A.free<byte>(start)
+        val () = $A.free<byte>(finish)
+      in _cfi_drop_one(rest, book_high, book_low, id_high, id_low) end
+    else cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, _cfi_drop_one(rest, book_high, book_low, id_high, id_low))
+
+(* Every entry of the book dropped *)
+fun _cfi_drop_book {count:nat} .<count>. (list: cfi_entries(count), book_high: int, book_low: int): [more:nat] cfi_entries(more) =
+  case+ list of
+  | ~cfi_nil() => cfi_nil()
+  | ~cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, rest) =>
+    if other_book_high = book_high && other_book_low = book_low then let
+        val () = $A.free<byte>(start)
+        val () = $A.free<byte>(finish)
+      in _cfi_drop_book(rest, book_high, book_low) end
+    else cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, _cfi_drop_book(rest, book_high, book_low))
+
+(* The CFIs of an annotation set, replacing its entry (none when both are empty) *)
+fn _cfi_set {start_loc,finish_loc:agz}{start_size,finish_size:pos}{start_len,finish_len:nat | start_len < start_size; finish_len < finish_size; start_len < 256; finish_len < 256}
+  (book_high: int, book_low: int, id_high: Int, id_low: Int,
+   start: !$A.arr(byte, start_loc, start_size), start_len: int start_len, finish: !$A.arr(byte, finish_loc, finish_size), finish_len: int finish_len): void = let
+  val+ ~CfiCell(list) = _cfi_take()
+  val dropped = _cfi_drop_one(list, book_high, book_low, id_high, id_low)
+in
+  if start_len <= 0 then (if finish_len <= 0 then _cfi_put(CfiCell(dropped))
+    else _cfi_put(CfiCell(cfi_cons(book_high, book_low, id_high, id_low, _copy_prefix(start, start_len), start_len, _copy_prefix(finish, finish_len), finish_len, dropped))))
+  else _cfi_put(CfiCell(cfi_cons(book_high, book_low, id_high, id_low, _copy_prefix(start, start_len), start_len, _copy_prefix(finish, finish_len), finish_len, dropped)))
+end
+
+(* The start CFI (or the end one) of the annotation, as a copy of start_len bytes, none (0) when it has none *)
+fun _cfi_find {count:nat} .<count>. (list: !cfi_entries(count), book_high: int, book_low: int, id_high: Int, id_low: Int, want_end: bool)
+  : [copy_loc:agz][copy_len:nat | copy_len < 256] @($A.arr(byte, copy_loc, copy_len + 1), int copy_len) =
+  case+ list of
+  | cfi_nil() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
+  | cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, rest) =>
+    if other_book_high = book_high && other_book_low = book_low && other_high = id_high && other_low = id_low then
+      (if want_end then let val copy = _copy_prefix(finish, finish_len) in @(copy, finish_len) end
+       else let val copy = _copy_prefix(start, start_len) in @(copy, start_len) end)
+    else _cfi_find(rest, book_high, book_low, id_high, id_low, want_end)
+
+fn _cfi_of (book_high: int, book_low: int, id_high: Int, id_low: Int, want_end: bool)
+  : [copy_loc:agz][copy_len:nat | copy_len < 256] @($A.arr(byte, copy_loc, copy_len + 1), int copy_len) = let
+  val cell = _cfi_take()
+  val+ CfiCell(list) = cell
+  val found = _cfi_find(list, book_high, book_low, id_high, id_low, want_end)
+  val () = _cfi_put(cell)
+in found end
+
+(* The entries of the book at out[position], each after the one before *)
+fun _cfi_serialize {l:agz}{arena:addr}{n:int}{count:nat}{room:nat}{position:nat | position + CFI_STORED_MAX * room <= n} .<count>.
+  (out: !$A.arrx(byte, l, n, arena), position: int position, list: !cfi_entries(count), room: int room, book_high: int, book_low: int): [next:nat | next <= n] int next =
+  case+ list of
+  | cfi_nil() => position
+  | @cfi_cons(other_book_high, other_book_low, id_high, id_low, start, start_len, finish, finish_len, rest) =>
+    (* room entries fit the piece: the others are not written (a book holds at most ANNOTATIONS_MAX) *)
+    if room <= 0 then let
+        prval () = fold@(list)
+      in position end
+    else if other_book_high = book_high && other_book_low = book_low then let
+        val () = $A.write_i32(out, position, id_high)
+        val () = $A.write_i32(out, position + 4, id_low)
+        val () = $A.write_byte(out, position + 8, start_len)
+        val () = _put_bytes(start, start_len, out, position + 9, 0)
+        val () = $A.write_byte(out, position + 9 + start_len, finish_len)
+        val () = _put_bytes(finish, finish_len, out, position + 10 + start_len, 0)
+        val next = _cfi_serialize(out, position + 10 + start_len + finish_len, rest, room - 1, book_high, book_low)
+        prval () = fold@(list)
+      in next end
+    else let
+        val next = _cfi_serialize(out, position, rest, room, book_high, book_low)
+        prval () = fold@(list)
+      in next end
+
+fn _cfi_key (letter_book_high: int, letter_book_low: int): [l:agz] $A.arr(byte, l, 15) = lib_key(102, letter_book_high, letter_book_low)
+
+(* The CFIs of the book written under its "f" key (none are written while none are held) *)
+fn _cfi_store (id_high: int, id_low: int): void = let
+  val cell = _cfi_take()
+  val+ @CfiCell(list) = cell
+  val held = _cfi_len(list)
+  val total = (if held < ANNOTATIONS_MAX then held else ANNOTATIONS_MAX): [room:nat | room <= ANNOTATIONS_MAX] int room
+in
+  if total <= 0 then let
+      prval () = fold@(cell)
+    in _cfi_put(cell) end
+  else (case+ piece_new(4 + CFI_STORED_MAX * total) of
+    | ~NoPiece() => let
+        prval () = fold@(cell)
+      in _cfi_put(cell) end
+    | ~Piece(owner, out) => let
+        val () = $A.write_text(out, 0, $A.text_lit("QF1"), 3)
+        val () = $A.write_byte(out, 3, 10)
+        val used_len = _cfi_serialize(out, 4, list, total, id_high, id_low)
+        prval () = fold@(cell)
+        val () = _cfi_put(cell)
+        val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
+        val @(used, rest) = $A.borrow_split<byte>(out_frozen, out_bytes, used_len)
+        val @(key_frozen, key_bytes) = $A.freeze<byte>(_cfi_key(id_high, id_low))
+        val () = save_checked($IDB.idb_put(key_bytes, 15, used, used_len))
+        val () = release_bytes(key_frozen, key_bytes)
+        val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
+        val () = $A.drop<byte>(out_frozen, out_bytes)
+      in piece_free(owner, $A.thaw<byte>(out_frozen)) end)
+end
+
 fn _key (): [l:agz] $A.arr(byte, l, 15) = lib_key(97, !_book_id_high, !_book_id_low)
 
 (* Stores annotations and deletions under the key of book id_high,
@@ -501,7 +663,8 @@ in
       val () = release_bytes(key_frozen, key_bytes)
       val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
       val () = $A.drop<byte>(out_frozen, out_bytes)
-    in piece_free(owner, $A.thaw<byte>(out_frozen)) end
+      val () = piece_free(owner, $A.thaw<byte>(out_frozen))
+    in _cfi_store(id_high, id_low) end
   end
 
 (* Whether the open book's annotations may be changed: they were read
@@ -665,6 +828,70 @@ in
   | QA1() => _parse_undated(stored, n, version)
 end
 
+(* The book's entries dropped from the table (before they are read again, or when the book is done with) *)
+fn _cfi_forget_book (book_high: int, book_low: int): void = let
+  val+ ~CfiCell(list) = _cfi_take()
+in _cfi_put(CfiCell(_cfi_drop_book(list, book_high, book_low))) end
+
+(* The CFIs stored at stored[position, n), each set for the book *)
+fun _cfi_parse {l:agz}{arena:addr}{n:nat}{position:nat | position <= n} .<n - position>.
+  (stored: !$A.arrx(byte, l, n, arena), n: int n, position: int position, book_high: int, book_low: int): void =
+  if position + 10 > n then ()
+  else let
+    val start_len = $AR.low_byte(byte2int0($A.get<byte>(stored, position + 8)))
+  in
+    if position + 10 + start_len > n then ()
+    else let
+      val finish_len = $AR.low_byte(byte2int0($A.get<byte>(stored, position + 9 + start_len)))
+    in
+      if position + 10 + start_len + finish_len > n then ()
+      else let
+        val start = $A.alloc<byte>(start_len + 1)
+        val () = _bytes_of(stored, position + 9, start_len, start, 0)
+        val finish = $A.alloc<byte>(finish_len + 1)
+        val () = _bytes_of(stored, position + 10 + start_len, finish_len, finish, 0)
+        val () = _cfi_set(book_high, book_low, _read_i32(stored, position), _read_i32(stored, position + 4), start, start_len, finish, finish_len)
+        val () = $A.free<byte>(start)
+        val () = $A.free<byte>(finish)
+      in _cfi_parse(stored, n, position + 10 + start_len + finish_len, book_high, book_low) end
+    end
+  end
+
+(* The CFIs of book id_high, id_low read from storage into the table (the book's earlier entries are dropped); what is
+   there is "QF1\n" and the entries, anything else is no CFIs *)
+#pub fn annot_cfi_load (id_high: int, id_low: int): $P.promise(int, $P.Chained)
+
+implement annot_cfi_load (id_high, id_low) = let
+  val () = _cfi_forget_book(id_high, id_low)
+  val @(key_frozen, key_bytes) = $A.freeze<byte>(_cfi_key(id_high, id_low))
+  val loaded = $IDB.idb_get(key_bytes, 15)
+  val () = release_bytes(key_frozen, key_bytes)
+in
+  $P.and_then<$IDB.lookup><int>(loaded, llam(found) =>
+    case+ lookup_content(found) of
+    | ~NoStoredContent() => $P.ret<int>(0)
+    | ~ContentUnreadable() => $P.ret<int>(0)
+    | ~StoredContent(owner, stored, stored_size) => let
+        val () = (if stored_size >= 4 then
+          (if byte2int0($A.get<byte>(stored, 0)) = 81 && byte2int0($A.get<byte>(stored, 1)) = 70 && byte2int0($A.get<byte>(stored, 2)) = 49
+           then _cfi_parse(stored, stored_size, 4, id_high, id_low) else ()) else ())
+        val () = piece_free(owner, stored)
+      in $P.ret<int>(0) end)
+end
+
+(* The JSON being written or read next (annot_json, annot_sync_json, annot_json_store, annot_sync_store) is of book
+   id_high, id_low: the CFIs it holds are that book's *)
+#pub fn annot_cfi_book (id_high: int, id_low: int): void
+
+implement annot_cfi_book (id_high, id_low) = let
+  val () = !_cfi_book_high := id_high
+in !_cfi_book_low := id_low end
+
+(* The book's CFIs dropped from memory (they are kept stored) *)
+#pub fn annot_cfi_forget (id_high: int, id_low: int): void
+
+implement annot_cfi_forget (id_high, id_low) = _cfi_forget_book(id_high, id_low)
+
 (* fixture: reads-the-annotations-of-the-book *)
 (* Reads the annotations of the book whose id is id_high, id_low *)
 #pub fn annot_load (id_high: int, id_low: int): $P.promise(int, $P.Chained)
@@ -678,8 +905,7 @@ implement annot_load (id_high, id_low) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_key())
   val loaded = $IDB.idb_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
-in
-  $P.and_then<$IDB.lookup><int>(loaded, llam(found) =>
+  val first = $P.and_then<$IDB.lookup><int>(loaded, llam(found) =>
     case+ lookup_content(found) of
     | ~NoStoredContent() => let
         val () = (if !_book_id_high = id_high then (if !_book_id_low = id_low then !_book_open := true else ()) else ())
@@ -702,6 +928,9 @@ in
           else let val () = annotations_free(annotations) val () = _tombs_free(tombs) in $P.ret<int>(0) end)
         else let val () = annotations_free(annotations) val () = _tombs_free(tombs) in $P.ret<int>(0) end
       end)
+in
+  $P.and_then<int><int>(first, llam(count) =>
+    $P.and_then<int><int>(annot_cfi_load(id_high, id_low), llam(_) => $P.ret<int>(count)))
 end
 
 (* The book is closed: what sync brings for it now goes to its stored
@@ -2149,6 +2378,23 @@ fn _markdown_note {out_loc:agz}{arena:addr}{out_size:int}{position:nat | positio
     val () = _flat_at(note, note_len, out, note_at, 0)
   in _literal(out, note_at + note_len, "\n\n") end
 
+(* An annotation's CFI line, "**CFI:** `start`" or "**CFI:** `start` to `end`", when it has a start CFI (keyword: annotation-cfi) *)
+fn _markdown_cfi {out_loc:agz}{arena:addr}{out_size:int}{position:nat | position + 600 <= out_size}{start_loc,finish_loc:agz}{start_size,finish_size:pos}{start_len,finish_len:nat | start_len < start_size; finish_len < finish_size; start_len <= CFI_MAX; finish_len <= CFI_MAX}
+  (out: !$A.arrx(byte, out_loc, out_size, arena), position: int position, start: !$A.arr(byte, start_loc, start_size), start_len: int start_len, finish: !$A.arr(byte, finish_loc, finish_size), finish_len: int finish_len)
+  : [next:nat | position <= next; next <= position + 600] int next =
+  if start_len <= 0 then position
+  else let
+    val start_at = _literal(out, position, "**CFI:** `")
+    val () = _flat_at(start, start_len, out, start_at, 0)
+    val after_start = start_at + start_len
+  in
+    if finish_len <= 0 then _literal(out, after_start, "`\n\n")
+    else let
+      val finish_at = _literal(out, after_start, "` to `")
+      val () = _flat_at(finish, finish_len, out, finish_at, 0)
+    in _literal(out, finish_at + finish_len, "`\n\n") end
+  end
+
 fn _markdown_heading_if_new {l:agz}{arena:addr}{n:int}{position:nat | position + 206 <= n}
   (out: !$A.arrx(byte, l, n, arena), position: int position, chapter: Int, last_chapter: Int): [next:nat | position <= next; next <= position + 206] int next =
   if _group_of(chapter) <> _group_of(last_chapter) then _markdown_heading(out, position, chapter) else position
@@ -2203,12 +2449,12 @@ fn _markdown_cite {out_loc,title_loc,author_loc,label_loc:agz}{arena:addr}{out_s
   val after_page = _cite_page(out, after_chapter, label, label_len)
 in _literal(out, after_page, "\n\n") end
 
-fun _markdown {out_loc,title_loc,author_loc:agz}{arena:addr}{out_size:int}{count:nat}{position:nat | position + 3600 * count + 64 <= out_size}{title_size,author_size:pos}{title_len:nat | title_len < title_size; title_len < 256}{author_len:nat | author_len < author_size; author_len < 256} .<count>.
+fun _markdown {out_loc,title_loc,author_loc:agz}{arena:addr}{out_size:int}{count:nat}{position:nat | position + 4300 * count + 64 <= out_size}{title_size,author_size:pos}{title_len:nat | title_len < title_size; title_len < 256}{author_len:nat | author_len < author_size; author_len < 256} .<count>.
   (out: !$A.arrx(byte, out_loc, out_size, arena), position: int position, annotations: !annotations(count), last_chapter: Int,
    title: !$A.arr(byte, title_loc, title_size), title_len: int title_len, author: !$A.arr(byte, author_loc, author_size), author_len: int author_len): [next:nat | next + 64 <= out_size] int next =
   case+ annotations of
   | annotations_nil() => position
-  | @annotations_cons(kind, chapter, _, _, _, _, _, _, _, text, text_len, note, note_len, label, label_len, rest) =>
+  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, text, text_len, note, note_len, label, label_len, rest) =>
     (* a bookmark is exported when it has a note *)
     if _is_bookmark(kind) then (if note_len > 0 then let
       val after_heading = _markdown_heading_if_new(out, position, chapter, last_chapter)
@@ -2216,7 +2462,13 @@ fun _markdown {out_loc,title_loc,author_loc:agz}{arena:addr}{out_size:int}{count
       val () = _flat_at(text, text_len, out, text_at, 0)
       val after_text = _literal(out, text_at + text_len, "\n\n")
       val after_note = _markdown_note(out, after_text, note, note_len)
-      val next = _markdown(out, after_note, rest, chapter, title, title_len, author, author_len)
+      val @(cfi_id_high, cfi_id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
+      val @(cfi_start, cfi_start_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, false)
+      val @(cfi_finish, cfi_finish_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, true)
+      val after_cfi = _markdown_cfi(out, after_note, cfi_start, cfi_start_len, cfi_finish, cfi_finish_len)
+      val () = $A.free<byte>(cfi_start)
+      val () = $A.free<byte>(cfi_finish)
+      val next = _markdown(out, after_cfi, rest, chapter, title, title_len, author, author_len)
       prval () = fold@(annotations)
     in next end
     else let
@@ -2237,7 +2489,13 @@ fun _markdown {out_loc,title_loc,author_loc:agz}{arena:addr}{out_size:int}{count
       val after_style = _markdown_style(out, after_quote, style)
       val after_cite = _markdown_cite(out, after_style, chapter, title, title_len, author, author_len, label, label_len)
       val after_note = _markdown_note(out, after_cite, note, note_len)
-      val next = _markdown(out, after_note, rest, chapter, title, title_len, author, author_len)
+      val @(cfi_id_high, cfi_id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
+      val @(cfi_start, cfi_start_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, false)
+      val @(cfi_finish, cfi_finish_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, true)
+      val after_cfi = _markdown_cfi(out, after_note, cfi_start, cfi_start_len, cfi_finish, cfi_finish_len)
+      val () = $A.free<byte>(cfi_start)
+      val () = $A.free<byte>(cfi_finish)
+      val next = _markdown(out, after_cfi, rest, chapter, title, title_len, author, author_len)
       prval () = fold@(annotations)
     in next end
 
@@ -2269,9 +2527,11 @@ implement $P.dispose<share_end>(_) = ()
   (title: $A.arr(byte, title_loc, title_size), title_len: int title_len, author: $A.arr(byte, author_loc, author_size), author_len: int author_len, destination: export_to): $P.promise(share_end, $P.Chained)
 
 implement annot_export (title, title_len, author, author_len, destination) = let
+  (* the CFIs are the open book's (keyword: annotation-cfi) *)
+  val () = annot_cfi_book(!_book_id_high, !_book_id_low)
   val cell = _take()
   val+ @AnnotationsCell(annotations, count) = cell
-  val piece_size = 1024 + 3600 * count
+  val piece_size = 1024 + 4300 * count
 in
   case+ piece_new(piece_size) of
   | ~NoPiece() => let
@@ -2307,11 +2567,89 @@ in
 end
 
 (* ============================================================
+   The CFIs of the open book's annotations, made as a chapter is shown (quire#903, keyword: annotation-cfi)
+   ============================================================ *)
+
+(* The CFI of the place (node, offset) of the chapter, written into buffer: how many bytes (0 when it has none, or does not fit) *)
+fn _cfi_text {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{buffer_loc:agz}
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), index: Nat, node: Int, offset: Int,
+   buffer: !$A.arr(byte, buffer_loc, 256)): [k:nat | k < 256] int k =
+  (* no idref: the CFI's step is the spine position alone, which a reader resolves as well *)
+  let
+    (* the idref is a borrow of its own (the chapter's borrow cannot be passed twice), empty: length 0 *)
+    val idref = $A.alloc<byte>(1)
+    val @(idref_frozen, idref_borrow) = $A.freeze<byte>(idref)
+    val written = anchor_cfi(data, bytes, nodes, node, offset, index, idref_borrow, 0, 0, buffer, 256)
+    val () = $A.drop<byte>(idref_frozen, idref_borrow)
+    val () = $A.free<byte>($A.thaw<byte>(idref_frozen))
+  in
+    case+ written of
+    | ~CfiWritten(length) => if length < 256 then length else 0
+    | ~CfiNowhere() => 0
+    | ~CfiNoRoom() => 0
+  end
+
+(* The CFIs of one annotation of the chapter, when it has none: whether they were made *)
+fn _cfi_fill_one {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{start_loc,finish_loc:agz}
+  (kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, made_at: Int,
+   data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), index: Nat,
+   start_buffer: !$A.arr(byte, start_loc, 256), finish_buffer: !$A.arr(byte, finish_loc, 256)): bool = let
+  val @(id_high, id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
+  val @(have, have_len) = _cfi_of(!_book_id_high, !_book_id_low, id_high, id_low, false)
+  val () = $A.free<byte>(have)
+in
+  if have_len > 0 then false
+  else let
+    val start_len = _cfi_text(data, bytes, nodes, index, start_node, start_offset, start_buffer)
+    (* a bookmark is one place *)
+    val finish_len = (if _is_highlight(kind) then _cfi_text(data, bytes, nodes, index, end_node, end_offset, finish_buffer) else 0): [k:nat | k < 256] int k
+  in
+    if start_len > 0 then let
+      val () = _cfi_set(!_book_id_high, !_book_id_low, id_high, id_low, start_buffer, start_len, finish_buffer, finish_len)
+    in true end
+    else false
+  end
+end
+
+fun _cfi_fill_walk {count:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{start_loc,finish_loc:agz} .<count>.
+  (annotations: !annotations(count), shown_chapter: Int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs),
+   nodes: !$X.xml_node_list(n, tree_size), index: Nat, start_buffer: !$A.arr(byte, start_loc, 256), finish_buffer: !$A.arr(byte, finish_loc, 256)): bool =
+  case+ annotations of
+  | annotations_nil() => false
+  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, _, _, _, _, _, _, rest) => let
+      val here = (if chapter = shown_chapter then _cfi_fill_one(kind, chapter, start_node, start_offset, end_node, end_offset, made_at, data, bytes, nodes, index, start_buffer, finish_buffer) else false)
+      val later = _cfi_fill_walk(rest, shown_chapter, data, bytes, nodes, index, start_buffer, finish_buffer)
+      prval () = fold@(annotations)
+    in here || later end
+
+(* The CFIs of the open book's annotations in the chapter shown (its text data, its cells bytes, its nodes, its place index in
+   the spine) that have none, made and stored: so that an annotation made, or read from a backup without CFIs, has them once its
+   chapter is shown *)
+#pub fn annot_cfi_fill {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
+  (shown_chapter: Int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), index: Nat): void
+
+implement annot_cfi_fill (shown_chapter, data, bytes, nodes, index) =
+  if ~_changeable() then ()
+  else let
+    val start_buffer = $A.alloc<byte>(256)
+    val finish_buffer = $A.alloc<byte>(256)
+    val cell = _take()
+    val+ @AnnotationsCell(annotations, count) = cell
+    val made = _cfi_fill_walk(annotations, shown_chapter, data, bytes, nodes, index, start_buffer, finish_buffer)
+    prval () = fold@(cell)
+    val () = _put(cell)
+    val () = $A.free<byte>(start_buffer)
+    val () = $A.free<byte>(finish_buffer)
+  in
+    if made then _cfi_store(!_book_id_high, !_book_id_low) else ()
+  end
+
+(* ============================================================
    Backup and sync: a book's annotations as JSON
    ============================================================ *)
 
 (* The bytes one annotation takes in JSON, at most *)
-#define JSON_MAX 15100
+#define JSON_MAX 18200
 (* The bytes one deletion takes in JSON, at most *)
 #define TOMB_JSON_MAX 56
 
@@ -2331,6 +2669,20 @@ fn _print_page_json {l,label_loc:agz}{arena:addr}{n:int}{label_size:pos}{label_l
   else let
     val print_page_at = jw_lit(out, position, ",\"printPage\":")
   in jw_str(out, print_page_at, label, label_len) end
+
+(* An annotation's CFIs, ',"cfi":"epubcfi(...)"' and ',"endCfi":"epubcfi(...)"', each when it has one (keyword: annotation-cfi) *)
+fn _cfi_json {l,start_loc,finish_loc:agz}{arena:addr}{n:int}{start_size,finish_size:pos}{start_len,finish_len:nat | start_len < start_size; finish_len < finish_size; start_len <= CFI_MAX; finish_len <= CFI_MAX}{position:nat | position + 3100 <= n}
+  (out: !$A.arrx(byte, l, n, arena), position: int position, start: !$A.arr(byte, start_loc, start_size), start_len: int start_len, finish: !$A.arr(byte, finish_loc, finish_size), finish_len: int finish_len)
+  : [next:nat | next <= position + 3100] int next = let
+  val after_start = (if start_len <= 0 then position else let
+      val start_at = jw_lit(out, position, ",\"cfi\":")
+    in jw_str(out, start_at, start, start_len) end): [after:nat | after <= position + 1540] int after
+in
+  if finish_len <= 0 then after_start
+  else let
+    val finish_at = jw_lit(out, after_start, ",\"endCfi\":")
+  in jw_str(out, finish_at, finish, finish_len) end
+end
 
 fun _json_annotations {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | position + JSON_MAX * count + 1 <= n} .<count>.
   (out: !$A.arrx(byte, l, n, arena), position: int position, annotations: !annotations(count), first: bool): [next:nat | next <= position + JSON_MAX * count] int next =
@@ -2366,7 +2718,13 @@ fun _json_annotations {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | posit
       val after_note = jw_str(out, note_at, note, note_len)
       (* the print page, when it was made on one *)
       val after_print_page = _print_page_json(out, after_note, label, label_len)
-      val after_brace = jw_lit(out, after_print_page, "}")
+      (* its CFIs, when it has them (keyword: annotation-cfi) *)
+      val @(cfi_start, cfi_start_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, id_high, id_low, false)
+      val @(cfi_finish, cfi_finish_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, id_high, id_low, true)
+      val after_cfi = _cfi_json(out, after_print_page, cfi_start, cfi_start_len, cfi_finish, cfi_finish_len)
+      val () = $A.free<byte>(cfi_start)
+      val () = $A.free<byte>(cfi_finish)
+      val after_brace = jw_lit(out, after_cfi, "}")
       val next = _json_annotations(out, after_brace, rest, false)
       prval () = fold@(annotations)
     in next end
@@ -2435,8 +2793,9 @@ fn _number_member {key_loc:agz}{key_len:nat | key_len <= 16} (key: !$A.arr(byte,
 (* An annotation's numbers as they are read: values[0] its kind,
    values[1, 8) the numbers _number_member names, values[8] a
    highlight's style, values[9] when it last changed (0 when the file
-   does not say: it changed when it was made) *)
-#define VALUES 10
+   does not say: it changed when it was made), values[10] and values[11]
+   the byte counts of its start and end CFI (0: none; keyword: annotation-cfi) *)
+#define VALUES 12
 
 (* A number member's value at value_at, kept in values[member] *)
 fn _number_member_at {json_loc,values_loc:agz}{arena:addr}{json_size:nat}{value_at:nat | value_at <= json_size}{member:nat | member < 8}
@@ -2486,15 +2845,15 @@ fn _style_member_at {json_loc,key_loc,values_loc:agz}{arena:addr}{json_size:nat}
    and its print page into label_buffer[0, label_len) (a label longer
    than LABEL_MAX is not one the reader makes, and is left out). Its id
    is not read: it is made from what never changes in it *)
-fun _members {json_loc,key_loc,text_loc,note_loc,label_loc,values_loc:agz}{arena:addr}{json_size:nat}{position:nat | position <= json_size}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}{label_len:nat | label_len <= LABEL_MAX} .<json_size - position>.
+fun _members {json_loc,key_loc,text_loc,note_loc,label_loc,cfi_loc,finish_loc,values_loc:agz}{arena:addr}{json_size:nat}{position:nat | position <= json_size}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}{label_len:nat | label_len <= LABEL_MAX} .<json_size - position>.
   (json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, position: int position, key: !$A.arr(byte, key_loc, 16),
-   text_buffer: !$A.arr(byte, text_loc, TEXT_MAX), note_buffer: !$A.arr(byte, note_loc, NOTE_MAX), label_buffer: !$A.arr(byte, label_loc, LABEL_MAX + 1), values: !$A.arr(Int, values_loc, VALUES), text_len: int text_len, note_len: int note_len, label_len: int label_len)
+   text_buffer: !$A.arr(byte, text_loc, TEXT_MAX), note_buffer: !$A.arr(byte, note_loc, NOTE_MAX), label_buffer: !$A.arr(byte, label_loc, LABEL_MAX + 1), cfi_buffer: !$A.arr(byte, cfi_loc, 256), finish_buffer: !$A.arr(byte, finish_loc, 256), values: !$A.arr(Int, values_loc, VALUES), text_len: int text_len, note_len: int note_len, label_len: int label_len)
   : [next:int | position <= next; next <= json_size][new_text_len:nat | new_text_len <= TEXT_MAX][new_note_len:nat | new_note_len <= NOTE_MAX][new_label_len:nat | new_label_len <= LABEL_MAX] @(bool, int new_text_len, int new_note_len, int new_label_len, int next) = let
   val member_at = jr_ws(json, json_size, position)
 in
   if member_at >= json_size then @(false, text_len, note_len, label_len, json_size)
   else if jr_is(json, json_size, member_at, 125) then @(true, text_len, note_len, label_len, member_at + 1)
-  else if jr_is(json, json_size, member_at, 44) then _members(json, json_size, member_at + 1, key, text_buffer, note_buffer, label_buffer, values, text_len, note_len, label_len)
+  else if jr_is(json, json_size, member_at, 44) then _members(json, json_size, member_at + 1, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, label_len)
   else let
     val @(ok, key_len, value_at) = jr_key(json, json_size, member_at, key, 16)
   in
@@ -2502,23 +2861,31 @@ in
     else if value_at >= json_size then @(false, text_len, note_len, label_len, value_at)
     else if jr_key_is(key, key_len, "text") then let
       val @(read_ok, read_text_len, after) = jr_str(json, json_size, value_at, text_buffer, TEXT_MAX)
-    in if read_ok then _members(json, json_size, after, key, text_buffer, note_buffer, label_buffer, values, read_text_len, note_len, label_len) else @(false, text_len, note_len, label_len, after) end
+    in if read_ok then _members(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, read_text_len, note_len, label_len) else @(false, text_len, note_len, label_len, after) end
     else if jr_key_is(key, key_len, "note") then let
       val @(read_ok, read_note_len, after) = jr_str(json, json_size, value_at, note_buffer, NOTE_MAX)
-    in if read_ok then _members(json, json_size, after, key, text_buffer, note_buffer, label_buffer, values, text_len, read_note_len, label_len) else @(false, text_len, note_len, label_len, after) end
+    in if read_ok then _members(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, read_note_len, label_len) else @(false, text_len, note_len, label_len, after) end
     else if jr_key_is(key, key_len, "printPage") then let
       val @(read_ok, read_label_len, after) = jr_str(json, json_size, value_at, label_buffer, LABEL_MAX + 1)
     in
       if ~read_ok then @(false, text_len, note_len, label_len, after)
-      else if read_label_len > LABEL_MAX then _members(json, json_size, after, key, text_buffer, note_buffer, label_buffer, values, text_len, note_len, 0)
-      else _members(json, json_size, after, key, text_buffer, note_buffer, label_buffer, values, text_len, note_len, read_label_len)
+      else if read_label_len > LABEL_MAX then _members(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, 0)
+      else _members(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, read_label_len)
     end
-    else if jr_key_is(key, key_len, "kind") then _members(json, json_size, _kind_member_at(json, json_size, value_at, key, values), key, text_buffer, note_buffer, label_buffer, values, text_len, note_len, label_len)
-    else if jr_key_is(key, key_len, "style") then _members(json, json_size, _style_member_at(json, json_size, value_at, key, values), key, text_buffer, note_buffer, label_buffer, values, text_len, note_len, label_len)
-    else if jr_key_is(key, key_len, "modified") then _members(json, json_size, _modified_member_at(json, json_size, value_at, values), key, text_buffer, note_buffer, label_buffer, values, text_len, note_len, label_len)
+    else if jr_key_is(key, key_len, "cfi") then let
+      val @(read_ok, read_cfi_len, after) = jr_str(json, json_size, value_at, cfi_buffer, 256)
+      val () = $A.set<Int>(values, 10, (if read_ok then (if read_cfi_len < 256 then read_cfi_len else 0) else 0))
+    in if read_ok then _members(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, label_len) else @(false, text_len, note_len, label_len, after) end
+    else if jr_key_is(key, key_len, "endCfi") then let
+      val @(read_ok, read_finish_len, after) = jr_str(json, json_size, value_at, finish_buffer, 256)
+      val () = $A.set<Int>(values, 11, (if read_ok then (if read_finish_len < 256 then read_finish_len else 0) else 0))
+    in if read_ok then _members(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, label_len) else @(false, text_len, note_len, label_len, after) end
+    else if jr_key_is(key, key_len, "kind") then _members(json, json_size, _kind_member_at(json, json_size, value_at, key, values), key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, label_len)
+    else if jr_key_is(key, key_len, "style") then _members(json, json_size, _style_member_at(json, json_size, value_at, key, values), key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, label_len)
+    else if jr_key_is(key, key_len, "modified") then _members(json, json_size, _modified_member_at(json, json_size, value_at, values), key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, label_len)
     else (case+ _number_member(key, key_len) of
-      | ~$R.some(member) => _members(json, json_size, _number_member_at(json, json_size, value_at, values, _member_slot(member)), key, text_buffer, note_buffer, label_buffer, values, text_len, note_len, label_len)
-      | ~$R.none() => _members(json, json_size, jr_skip(json, json_size, value_at), key, text_buffer, note_buffer, label_buffer, values, text_len, note_len, label_len)
+      | ~$R.some(member) => _members(json, json_size, _number_member_at(json, json_size, value_at, values, _member_slot(member)), key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, label_len)
+      | ~$R.none() => _members(json, json_size, jr_skip(json, json_size, value_at), key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, label_len)
       )
   end
 end
@@ -2528,21 +2895,21 @@ fun _zero_values {values_loc:agz}{i:nat | i <= VALUES} .<VALUES - i>. (values: !
 
 (* The annotations of a JSON array's items from position, to its closing
    bracket, onto annotations (at most ANNOTATIONS_MAX) *)
-fun _items {json_loc,key_loc,text_loc,note_loc,label_loc,values_loc:agz}{arena:addr}{json_size:nat}{position:nat | position <= json_size}{count:nat | count <= ANNOTATIONS_MAX} .<json_size - position>.
+fun _items {json_loc,key_loc,text_loc,note_loc,label_loc,cfi_loc,finish_loc,values_loc:agz}{arena:addr}{json_size:nat}{position:nat | position <= json_size}{count:nat | count <= ANNOTATIONS_MAX} .<json_size - position>.
   (json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, position: int position, key: !$A.arr(byte, key_loc, 16),
-   text_buffer: !$A.arr(byte, text_loc, TEXT_MAX), note_buffer: !$A.arr(byte, note_loc, NOTE_MAX), label_buffer: !$A.arr(byte, label_loc, LABEL_MAX + 1), values: !$A.arr(Int, values_loc, VALUES), annotations: annotations(count), count: int count)
+   text_buffer: !$A.arr(byte, text_loc, TEXT_MAX), note_buffer: !$A.arr(byte, note_loc, NOTE_MAX), label_buffer: !$A.arr(byte, label_loc, LABEL_MAX + 1), cfi_buffer: !$A.arr(byte, cfi_loc, 256), finish_buffer: !$A.arr(byte, finish_loc, 256), values: !$A.arr(Int, values_loc, VALUES), annotations: annotations(count), count: int count)
   : [total:nat | total <= ANNOTATIONS_MAX] @(bool, annotations(total), int total) = let
   val item_at = jr_ws(json, json_size, position)
 in
   if item_at >= json_size then @(false, annotations, count)
   else if jr_is(json, json_size, item_at, 93) then @(true, annotations, count)
-  else if jr_is(json, json_size, item_at, 44) then _items(json, json_size, item_at + 1, key, text_buffer, note_buffer, label_buffer, values, annotations, count)
+  else if jr_is(json, json_size, item_at, 44) then _items(json, json_size, item_at + 1, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations, count)
   else if jr_is(json, json_size, item_at, 123) then let
     val () = _zero_values(values, 0)
-    val @(ok, text_len, note_len, label_len, after) = _members(json, json_size, item_at + 1, key, text_buffer, note_buffer, label_buffer, values, 0, 0, 0)
+    val @(ok, text_len, note_len, label_len, after) = _members(json, json_size, item_at + 1, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, 0, 0, 0)
   in
     if ~ok then @(false, annotations, count)
-    else if count >= ANNOTATIONS_MAX then _items(json, json_size, after, key, text_buffer, note_buffer, label_buffer, values, annotations, count)
+    else if count >= ANNOTATIONS_MAX then _items(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations, count)
     else let
       val text = _copy_prefix_or_whole(text_buffer, text_len)
       val note = _copy_prefix_or_whole(note_buffer, note_len)
@@ -2555,7 +2922,14 @@ in
       val added = _insert(kind, $A.get<Int>(values, 1), $A.get<Int>(values, 2), $A.get<Int>(values, 3),
                     $A.get<Int>(values, 4), $A.get<Int>(values, 5), $A.get<Int>(values, 6), made_at, modified,
                     text, text_len, note, note_len, label, label_len, annotations)
-    in _items(json, json_size, after, key, text_buffer, note_buffer, label_buffer, values, added, count + 1) end
+      (* the CFIs it came with (keyword: annotation-cfi) *)
+      val cfi_len = $AR.low_byte($A.get<Int>(values, 10))
+      val finish_len = $AR.low_byte($A.get<Int>(values, 11))
+      val () = (if cfi_len > 0 || finish_len > 0 then let
+          val @(cfi_id_high, cfi_id_low) = _id_of(kind, $A.get<Int>(values, 1), $A.get<Int>(values, 2), $A.get<Int>(values, 3), $A.get<Int>(values, 4), $A.get<Int>(values, 5), made_at)
+        in _cfi_set(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, cfi_buffer, cfi_len, finish_buffer, finish_len) end
+        else ())
+    in _items(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, added, count + 1) end
   end
   else @(false, annotations, count)
 end
@@ -2572,12 +2946,16 @@ fn _array {json_loc:agz}{arena:addr}{json_size:nat}{position:nat | position < js
     val text_buffer = $A.alloc<byte>(TEXT_MAX)
     val note_buffer = $A.alloc<byte>(NOTE_MAX)
     val label_buffer = $A.alloc<byte>(LABEL_MAX + 1)
+    val cfi_buffer = $A.alloc<byte>(256)
+    val finish_buffer = $A.alloc<byte>(256)
     val values = $A.alloc<Int>(VALUES)
-    val @(ok, annotations, count) = _items(json, json_size, position + 1, key, text_buffer, note_buffer, label_buffer, values, annotations_nil(), 0)
+    val @(ok, annotations, count) = _items(json, json_size, position + 1, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations_nil(), 0)
     val () = $A.free<byte>(key)
     val () = $A.free<byte>(text_buffer)
     val () = $A.free<byte>(note_buffer)
     val () = $A.free<byte>(label_buffer)
+    val () = $A.free<byte>(cfi_buffer)
+    val () = $A.free<byte>(finish_buffer)
     val () = $A.free<Int>(values)
   in @(ok, annotations, count) end
 
@@ -2590,6 +2968,8 @@ fn _array {json_loc:agz}{arena:addr}{json_size:nat}{position:nat | position < js
 implement annot_json_store (json, json_size, position, id_high, id_low) =
   if position >= json_size then ~1
   else let
+    val () = annot_cfi_book(id_high, id_low)
+    val () = _cfi_forget_book(id_high, id_low)
     val @(ok, annotations, count) = _array(json, json_size, position)
   in
     if ok then let
@@ -2597,6 +2977,7 @@ implement annot_json_store (json, json_size, position, id_high, id_low) =
       val () = _store(id_high, id_low, annotations, count, none)
       val () = _tombs_free(none)
       val () = annotations_free(annotations)
+      val () = _cfi_forget_book(id_high, id_low)
     in count end
     else let val () = annotations_free(annotations) in ~1 end
   end
@@ -2849,7 +3230,10 @@ fun _tomb_stamps_seen {count:nat} .<count>. (tombs: !tombs(count)): void =
   (own: content_bytes, json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size,
    annotations_at: int annotations_at, deleted_at: int deleted_at, id_high: int, id_low: int): void
 
-implement annot_sync_store (own, json, json_size, annotations_at, deleted_at, id_high, id_low) =
+implement annot_sync_store (own, json, json_size, annotations_at, deleted_at, id_high, id_low) = let
+  (* the CFIs the file holds are this book's *)
+  val () = annot_cfi_book(id_high, id_low)
+in
   if (if !_book_open then (if !_book_id_high = id_high then !_book_id_low = id_low else false) else false) then let
     val () = (case+ own of
       | ~NoContentBytes() => ()
@@ -2871,6 +3255,8 @@ implement annot_sync_store (own, json, json_size, annotations_at, deleted_at, id
     val () = _tomb_stamps_seen(kept)
     val () = _store(id_high, id_low, merged, merged_count, kept)
     val () = _tombs_free(kept)
+    val () = _cfi_forget_book(id_high, id_low)
   in annotations_free(merged) end
+end
 
 end (* #target wasm *)

@@ -694,28 +694,38 @@ fun _export_books {book_index,count:nat | book_index <= count} .<count - book_in
     | ~$R.none() => _export_books(book_index + 1, count, first, sink)
     | ~$R.some(numbers) => let
         val () = _push(_book_chunk(book_index, numbers, first))
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, numbers.id_high, numbers.id_low))
-        val pending = $IDB.idb_get(key_bytes, 15)
-        val () = release_bytes(key_frozen, key_bytes)
+        val book_high = numbers.id_high
+        val book_low = numbers.id_low
       in
+        (* the book's CFIs are read first: its annotations carry them (keyword: annotation-cfi) *)
+        $P.finish<int>(annot_cfi_load(book_high, book_low), llam(_) => let
+          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, book_high, book_low))
+          val pending = $IDB.idb_get(key_bytes, 15)
+          val () = release_bytes(key_frozen, key_bytes)
+        in
         $P.finish<$IDB.lookup>(pending, llam(found) =>
           case+ lookup_content(found) of
           | ~NoStoredContent() => let
               val () = _push(_text_chunk("[]"))
+              val () = annot_cfi_forget(book_high, book_low)
             in _export_books(book_index + 1, count, false, sink) end
           (* a backup that looks whole but lost a book's notes is worse
              than none: it is not made (#174) *)
           | ~ContentUnreadable() => let
+              val () = annot_cfi_forget(book_high, book_low)
               val () = _file_put(jfile_new{BACKUP_MAX_BYTES}())
             in _export_ended(sink, ExportNotesUnread()) end
           | ~StoredContent(content_owner, content, content_len) => let
+              val () = annot_cfi_book(book_high, book_low)
               val annotations = annot_json(content, content_len)
               val () = piece_free(content_owner, content)
               val () = (case+ annotations of
                 | ~JNone() => _push(_text_chunk("[]"))
                 | ~JChunk(annotations_owner, annotations_bytes, annotations_len) =>
                   _push(JChunk(annotations_owner, annotations_bytes, annotations_len)))
+              val () = annot_cfi_forget(book_high, book_low)
             in _export_books(book_index + 1, count, false, sink) end)
+        end)
       end)
 
 (* Starts making the backup, into sink *)
