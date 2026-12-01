@@ -30,6 +30,14 @@ async function readW3cFixed(page, name, title) {
   await expect(indicator(page)).toContainText('in book');
   // Auto is Night from 22:00 to 07:00 by the host's clock, and a night page's sheet hides the grid's cells (quire#1219): the theme is chosen
   await chooseTheme(page, 'Light');
+  await expect.poll(() => page.evaluate(() => document.getElementById('bats-root').className)).toContain('th-light');
+}
+
+/** Starts the app at 23:00 by the host's clock, when Auto is Night (quire#1219), and checks it is: the grid's tests hold at night */
+async function startAtNight(page) {
+  await page.clock.install({ time: new Date('2026-06-01T23:00:00') });
+  await start(page);
+  expect(await page.evaluate(() => document.getElementById('bats-root').className), 'Auto is Night at 23:00').toContain('th-night');
 }
 
 /** Imports the book, and goes as far into it as the reader lets: the
@@ -264,13 +272,13 @@ async function expectGrid(page, width, height, label) {
 }
 
 test('lay-pp-xhtml-icb (must): a pre-paginated page is its viewport\'s size and its sheet draws the grid on it (quire#1066)', async ({ page }) => {
-  await start(page);
+  await startAtNight(page);
   await readW3cFixed(page, 'grid-icb', 'Grid page');
   await expectGrid(page, 900, 600, 'the page');
 });
 
 test('lay-pp-xhtml-icb_multi (must): each pre-paginated page has the size of its own viewport and its own sheet (quire#1066)', async ({ page }) => {
-  await start(page);
+  await startAtNight(page);
   await readW3cFixed(page, 'grid-icb-multi', 'Grid pages of two sizes');
   await expectGrid(page, 900, 600, 'the first page');
   await page.keyboard.press('ArrowRight');
@@ -279,19 +287,19 @@ test('lay-pp-xhtml-icb_multi (must): each pre-paginated page has the size of its
 });
 
 test('lay-pp-xhtml-icb_multi_declarations (must): of two viewport metas the first is the page\'s size (quire#1066)', async ({ page }) => {
-  await start(page);
+  await startAtNight(page);
   await readW3cFixed(page, 'grid-icb-declarations', 'Grid page with two viewport metas');
   await expectGrid(page, 900, 600, 'the page');
 });
 
 test('lay-pp-xhtml-icb_repeated-in-meta (must): of a width and a height repeated in one meta the first are the page\'s size (quire#1066)', async ({ page }) => {
-  await start(page);
+  await startAtNight(page);
   await readW3cFixed(page, 'grid-icb-repeated', 'Grid page with a repeated width');
   await expectGrid(page, 900, 600, 'the page');
 });
 
 test('lay-pp-xhtml-icb_units (must): a viewport in pixels with their unit is the page\'s size (quire#1066)', async ({ page }) => {
-  await start(page);
+  await startAtNight(page);
   await readW3cFixed(page, 'grid-icb-units', 'Grid page in units');
   await expectGrid(page, 900, 600, 'the page');
 });
