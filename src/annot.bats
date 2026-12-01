@@ -566,7 +566,8 @@ fun _cfi_find {count:nat} .<count>. (list: !cfi_entries(count), book_high: int, 
   | cfi_nil() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
   | cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, rest) =>
     if other_book_high = book_high && other_book_low = book_low && other_high = id_high && other_low = id_low then
-      (if want_end then @(_copy_prefix(finish, finish_len), finish_len) else @(_copy_prefix(start, start_len), start_len))
+      (if want_end then let val copy = _copy_prefix(finish, finish_len) in @(copy, finish_len) end
+       else let val copy = _copy_prefix(start, start_len) in @(copy, start_len) end)
     else _cfi_find(rest, book_high, book_low, id_high, id_low, want_end)
 
 fn _cfi_of (book_high: int, book_low: int, id_high: Int, id_low: Int, want_end: bool)
