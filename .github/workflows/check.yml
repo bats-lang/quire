@@ -774,6 +774,14 @@ jobs:
     if: always() && github.event.action != 'destroyed'
     needs: [plan, queue, checked, build, static, e2e]
     runs-on: ubuntu-24.04
+    # pitboss check-ready reads the pull request, its comments, its tickets and the
+    # head's tree, files and branch rules (keyword: plan gate, quire#1232)
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
     steps:
       - name: Start the job's clock
         run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -826,6 +834,17 @@ jobs:
         with:
           jobs: plan checked build
           results: ${{ toJSON(needs) }}
+
+      # A ready pull request, and each merge-group entry, is red until pitboss has
+      # checked its current Plan (quire#1232, keyword: plan gate): pitboss's own
+      # parser, run with its CI state ignored, says whether the PR is past the
+      # plan check; a draft is exempt (the owner: "red or draft")
+      - name: The pull request is past pitboss's plan check
+        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number || github.event.merge_group.head_ref }}
+        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@836339110b20561faf7e1d41d2c09173f05f264b" pitboss check-ready bats-lang/quire "$PULL"
 
       # Every job in needs must have passed: skipped, cancelled and failed are
       # not a pass, and a job missing from needs fails (repository-prototype's

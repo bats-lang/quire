@@ -1,0 +1,46 @@
+name: plan-gate
+
+# The required `check` reads pitboss's plan check (quire#1232, keyword: plan gate), but a
+# comment or a body edit starts no `check` run. So a plan check posted, edited or deleted,
+# and an edit of a pull request's body, re-run the `check` job of the head's newest finished
+# `check.yml` run: green once the current Plan has a `Plan check: ok`, red again when the
+# Plan is edited after it. `pitboss recheck-ready` finds that job and re-runs it alone (its
+# needs keep their results; it takes seconds). A run still going needs no re-run: its
+# `check` job reads the comments when it starts.
+#
+# STOPGAP (CLAUDE.md, "Pipeline and tooling improvements belong in bats or pwa"): every
+# repository pitboss runs would copy this file, so its move is a shared caller in
+# repository-prototype (listed in quire#1232's pull request), and this file is deleted when
+# that lands. Avenue exhausted for non-bats code: bats has no HTTP client and no command that
+# reads a comment (bats#431); the one call is pitboss, a third-party tool used as it is,
+# pinned by commit.
+#
+# Safe on issue_comment and pull_request_target: both run this file as the default branch
+# has it, check out nothing and run no code of the pull request.
+on:
+  issue_comment:
+    types: [created, edited, deleted]
+  pull_request_target:
+    types: [edited]
+
+permissions: {}
+
+concurrency:
+  group: plan-gate-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  recheck:
+    # a plan check comment of a pull request, or an edit of a pull request's body
+    if: (github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, 'Plan check')) || (github.event_name == 'pull_request_target' && github.event.changes.body)
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Re-run the check job of the head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@836339110b20561faf7e1d41d2c09173f05f264b" pitboss recheck-ready bats-lang/quire "$PULL" --job check

@@ -273,6 +273,42 @@ causes, and the `merge_group` runs that read `skipped` or `cancelled` beside a r
 Read the cause from the PR timeline first: the minutes between the two events (about 60 is the window), then the
 failed job of the group's run (`failure` in `check`). A removal with another cause is a ticket of its own.
 
+### The plan gate: `check` is red until pitboss has checked the current Plan (quire#1232, keyword: plan gate)
+
+The owner's rule: "IF A PR IS NOT READY IT SHOULD BE RED OR DRAFT. ANYTHING ELSE IS CHEATING." quire#1157 had a
+green `check`, an approving review and a clean merge state with no `Plan check:` comment, and went into the queue.
+
+* **The decision is pitboss's own parser, not a copy.** The `check` job's step "The pull request is past pitboss's
+  plan check" runs `pitboss check-ready bats-lang/quire <number>` (pipx, pitboss pinned by commit): pitboss reads
+  the PR as its sweep does, with the PR's own CI state ignored (it runs inside that CI), and exits non-zero unless
+  the state is past the plan check. So the digest of the Plan (`digests.plan_digests`, the run and job ids of
+  Actions addresses dropped), what a plan check comment is (`thread.FORMS`, a trusted author: OWNER, MEMBER or
+  COLLABORATOR) and which check counts (`facets.plan_of`: the newest `Plan check:` whose `Plan-digest:` is the
+  current Plan's) are pitboss's, and the gate cannot disagree with the sweep. Python rules copied into
+  `guidelines.py` would drift from pitboss (the misparse class of bug); bats has no HTTP client and no comment
+  reader (bats#431).
+* **When it runs**: a ready pull request's run and every merge-group run (the group's ref,
+  `gh-readonly-queue/main/pr-<N>-<sha>`, names the PR; pitboss reads the number from it), so the queue cannot merge
+  a PR whose current Plan is not checked even when the PR's own green is older than an edit. A draft is exempt
+  (the owner's "or draft"); `ready_for_review` runs the whole check, gate included. Push, schedule and dispatch
+  have no PR and do not run it.
+* **Kept fresh** (`.github/workflows/plan-gate.yml`): a comment starting `Plan check` (created, edited, deleted) and
+  an edit of the body re-run the `check` job alone of the head's newest finished run (`pitboss recheck-ready`); its
+  `needs` keep their results, so it takes seconds. A run still going is left: its `check` job reads the comments
+  when it starts. Known limit: a plan check posted in the seconds between the gate step and the end of that run is
+  seen at the next comment, edit, push or merge-group run.
+* **In the required `check`, not a new context**: the ruleset requires `check`, `android / build-android` and
+  `android / smoke-test`; a new required context is an admin's change of the ruleset, and a status that pitboss
+  reads red would be its `Failure.FAILED` either way (below).
+* **Pitboss must read this red as the plan check's** (listed in quire#1232's pull request): pitboss names a PR with
+  a red check `FAILED` before it reaches the plan check, so a ready PR with no plan check would wait for a fix that
+  only pitboss's plan check makes. The drafts pitboss runs are not affected (they are exempt, and are plan-checked
+  before they are made ready).
+* **Shown on quire#1157's own answers**: pitboss's parser at the pin names #1157 `PLAN_UNCHECKED` (digest
+  `b3955de6f9e958e5`); with a trusted `Plan check: ok` of that digest added it is past the check
+  (`DRAFT_UNREVIEWED`); with the Plan then edited, `PLAN_UNCHECKED` again; a refused check, a check of another
+  digest and a check by a CONTRIBUTOR do not pass. The answers and the replay are in the pull request.
+
 The static groups (`tests/groups.json`) are balanced by measured time (#618):
 `build` pays the app's cold check once, and every group that needs the compiler
 starts from the `build/` it made (keyword: checked app, #974), so a group pays
@@ -362,7 +398,7 @@ each kind selects) and prints each path's reason in its summary. Rules:
   path filter: GitHub leaves a required check "Pending" for ever then.
 * **Fail closed**: a path no rule names, a diff that cannot be read, an empty
   diff, a deletion under `e2e/` select everything. The guideline files (`CLAUDE.md`,
-  `.claude/**`, and `text-lint.yml` and `guidelines-lint.yml`, which the test of the lint reads) select the `checkers` group only (`tests/static/guidelines.py` reads them,
+  `.claude/**`, and `text-lint.yml`, `guidelines-lint.yml` and `plan-gate.yml`, which the test of the lint reads) select the `checkers` group only (`tests/static/guidelines.py` reads them,
   #751), and nothing else. A merge queue's group, a push, the nightly run and a dispatch run
   every group; the mutation groups keep their own rule.
 * A new path, spec or fixture kind needs its rule: `tests/static/affected_test.py`

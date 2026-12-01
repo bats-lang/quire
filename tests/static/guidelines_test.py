@@ -874,7 +874,19 @@ class GitHub(unittest.TestCase):
             self.assertIn(draft, blocks[name], name)
         self.assertIn('jobs: plan checked build\n', blocks['check'])
         self.assertIn('jobs: plan queue checked build static e2e\n', blocks['check'])
-        self.assertEqual(blocks['check'].count('github.event.pull_request.draft'), 3)
+        # the two aggregate steps, the draft summary, and the plan gate's exemption of a draft (quire#1232)
+        self.assertEqual(blocks['check'].count('github.event.pull_request.draft'), 4)
+
+    def test_check_runs_the_plan_gate_on_a_ready_pr_and_the_queue(self):
+        # quire#1232 (keyword: plan gate): the required `check` runs pitboss check-ready, pinned by commit, on a
+        # ready pull request and on every merge group, and the PR number reaches it from either event
+        text = read_root('.github', 'workflows', 'check.yml')
+        step = text.split("- name: The pull request is past pitboss's plan check\n", 1)[1].split('\n\n', 1)[0]
+        self.assertIn("if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && !github.event.pull_request.draft)", step)
+        self.assertIn('PULL: ${{ github.event.pull_request.number || github.event.merge_group.head_ref }}', step)
+        self.assertRegex(step, r'run: pipx run --spec "git\+https://github\.com/dev-skill-up/pitboss@[0-9a-f]{40}" pitboss check-ready bats-lang/quire "\$PULL"\n?$')
+        gate = read_root('.github', 'workflows', 'plan-gate.yml')
+        self.assertRegex(gate, r'pitboss@[0-9a-f]{40}" pitboss recheck-ready bats-lang/quire "\$PULL" --job check')
 
     def test_an_ordinary_comment_is_not_linted(self):
         ordinary = {'author_association': 'OWNER', 'body': 'Use Refs instead of Fixes. It passed alone.', 'html_url': 'u'}
