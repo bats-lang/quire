@@ -95,16 +95,34 @@ async function arrange(page, mode) {
     the browser would open the same page (#423) */
 const OPEN_TIMES = 3;
 const OPEN_ALLOWANCE_MS = 1000;
+/** notes: [what, the app's ms, Chrome's ms for the arrangement it was laid
+    out in]; a note with no Chrome time is held to the arrangement shown now.
+    Each step is held to Chrome's time in the arrangement it laid out: an
+    opening is laid out paged (its indicator says "in chapter"), whatever the
+    mode chosen after it, and a scrolled column costs Chrome about half of a
+    paged chapter (quire#1237, keyword: open baseline) */
 async function expectOpenBudget(page, notes) {
-  // Chrome's time is taken last, after the turns the test times: the copy
-  // it makes is garbage afterwards, and a collection must not fall in a turn
-  const base = await bareFrameMs(page);
-  for (const [what, tookMs] of notes) {
+  // Chrome's time for the arrangement shown is taken last, after the turns the
+  // test times: the copy it makes is garbage afterwards, and a collection must
+  // not fall in a turn
+  const now = notes.some(([, , base]) => base === undefined) ? await bareFrameMs(page) : 0;
+  for (const [what, tookMs, measured] of notes) {
+    const base = measured === undefined ? now : measured;
     const log = `${what}: ${Math.round(tookMs)} ms against Chrome's ${Math.round(base)} ms to lay out and draw the same DOM`;
     console.log(log);
     expect.soft(tookMs, log).toBeLessThanOrEqual(OPEN_TIMES * base + OPEN_ALLOWANCE_MS);
   }
 }
+
+/** Chrome's time for the arrangement a book opened in, taken right after the
+    opening and before the mode is chosen (quire#1237, keyword: open baseline).
+    Its copy is garbage from then on, before the choice of the mode and the
+    turns. When the engine collects it is the engine's (not measured here): in
+    the choice, a step of seconds held to its own budget with a second's
+    allowance, or later. The opening cannot be measured last instead, since
+    by then the page is laid out in the mode chosen, which is the error this
+    fixes; the arrangement's own baseline is still taken last */
+const openedBaseMs = page => bareFrameMs(page);
 
 /** Imports a book and opens it from its card: the time from the tap to
     the chapter's indicator, in ms */
@@ -677,6 +695,7 @@ test.describe('ten thousand short paragraphs in one chapter', { tag: '@serial' }
       test.setTimeout(85000);
       const errors = await start(page);
       const openMs = await openTimed(page, shortParagraphsBook());
+      const openBase = await openedBaseMs(page);
       const arrangeMs = await arrange(page, mode);
       await settled(page);
       // shown and paged: the first paragraphs are on the page and the chapter fills many screens
@@ -700,7 +719,7 @@ test.describe('ten thousand short paragraphs in one chapter', { tag: '@serial' }
       await goToResult(page);
       expect((await marks(page)).text).toBe(TAIL_WORD);
       await expect.poll(async () => (await where(page)).end).toBe(true);
-      await expectOpenBudget(page, [['opening', openMs], [`choosing ${mode}`, arrangeMs]]);
+      await expectOpenBudget(page, [['opening', openMs, openBase], [`choosing ${mode}`, arrangeMs]]);
       expect(errors).toEqual([]);
     });
   }
@@ -739,6 +758,7 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
       // a hosted runner takes a minute to lay out a megabyte of one word:
       // the waits of this test are as long as the test itself
       const openMs = await openTimed(page, unbrokenBook());
+      const openBase = await openedBaseMs(page);
       const arrangeMs = await arrange(page, mode);
       await settled(page);
       await slow(bookPage(page)).toContainText('Unbroken chapter');
@@ -762,7 +782,7 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
       await page.keyboard.press('End');
       await slow.poll(async () => (await where(page)).end).toBe(true);
       await slow(bookPage(page)).toContainText(TAIL_WORD);
-      await expectOpenBudget(page, [['opening', openMs], [`choosing ${mode}`, arrangeMs]]);
+      await expectOpenBudget(page, [['opening', openMs, openBase], [`choosing ${mode}`, arrangeMs]]);
       expect(errors).toEqual([]);
     });
   }

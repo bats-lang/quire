@@ -121,7 +121,12 @@ machine slows both. Standing decisions:
   * **The open budget** (`expectOpenBudget`): the time from the card's tap to the chapter's
     indicator, and from the choice of Two, Scroll or One to its page indicator, is at most 3
     times Chrome's own time to lay out and draw a copy of that DOM in that window
-    (`bareFrameMs`) plus 1 s. No timeout is raised to meet it.
+    (`bareFrameMs`) plus 1 s. No timeout is raised to meet it. Each is held to Chrome's time in the
+    arrangement it laid out (keyword: open baseline, quire#1237): the opening is laid out paged
+    whatever mode the test chooses after it, so its time is taken right after it (`openedBaseMs`),
+    and the choice's at the end. Held to the scrolled column's time (about half a paged chapter's),
+    the opening failed on a slow runner (run 46533253071: 3163 ms against 3 x 617 + 1000) while the
+    same opening was within its paged budget in the other two modes of that run.
 * **The cut is proved a function of the text's cells** (#568). The walks of a chapter's text
   (render's `_text_spans`, search's `_scan_text`, read aloud's `_runs_text`, `_skip_spans` /
   `_text_count`) number a text's pieces by one rule, `src/cut.bats`, stated over the cells of
