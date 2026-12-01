@@ -1,10 +1,10 @@
 (* anchor_cfi -- Quire's place (a content node and an offset in it) as an EPUB CFI, and a CFI as a place
-   (keyword: anchor-cfi, #902, a piece of #603)
+   (#902, a piece of #603)
 
    The numbering of the content nodes is content_numbers.bats's (the one render, search and read aloud use), the steps
    are cfi.bats's. An offset is in UTF-16 units of the node's piece, as the page counts them; a CFI's offset is in the
    units of the whole text between two elements, so a text cut into pieces of 64 KiB (#568) gives the same CFI as the
-   text uncut. The detail is in .claude/rules/cfi.md. *)
+   text uncut. *)
 
 #target wasm begin
 

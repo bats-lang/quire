@@ -1,5 +1,5 @@
 (* content_numbers -- how a chapter's content nodes are numbered, as a function of its parsed tree, written once
-   (keyword: content-numbers, #902, a piece of #603)
+   (#902, a piece of #603)
 
    A content node is what render makes in the page: an element, and each piece of a text (a text of 64 KiB or more is
    cut into pieces by cut.bats, #568). Render, search and read aloud each walk the tree and number them in document
@@ -18,7 +18,7 @@
    `content_place_of` finds where a node is (an element's name or a piece of a text), `content_anchor_of` the node
    and the offset (in UTF-16 units of the piece, as the page counts them) of a byte position. A position at the
    border of two pieces of a text, or of two texts that a comment splits, is the end of the earlier one: the two
-   places have the same steps in a CFI (cfi.md). The detail is in .claude/rules/cfi.md. *)
+   places have the same steps in a CFI *)
 
 #target wasm begin
 

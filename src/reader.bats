@@ -3742,7 +3742,7 @@ and _render_node
   | $X.xml_element(name_offset, name_len, attrs, children) => let
     var _tag_math = @[char][4]('m', 'a', 't', 'h')
   in
-    (* which elements take a number, and which take none, is content_element_of's (keyword: content-numbers) *)
+    (* which elements take a number, and which take none, is content_element_of's (#902) *)
     case+ content_element_of(data, name_offset, name_len) of
     (* Skipped: head, title, meta, link, style, script *)
     | ContentHead() => let
@@ -6660,7 +6660,7 @@ and _scan_node {data_location,query_location:agz}{data_size:pos}{cs:$A.cells}{tr
       else if xml_name_eq(data, name_offset, name_len, _tag_ruby_text_container, 3) then true
       else xml_name_eq(data, name_offset, name_len, _tag_ruby_parenthesis, 2)): bool
   in
-    (* which elements take a number is content_element_of's, as render's (keyword: content-numbers) *)
+    (* which elements take a number is content_element_of's, as render's (#902) *)
     case+ content_element_of(data, name_offset, name_len) of
     | ContentHead() => @(content_node, found, hit_count)
     | ContentSkipped() => @(content_node, found, hit_count)
@@ -8193,7 +8193,7 @@ and _runs_node {l:agz}{n:pos}{cs:$A.cells}{tree_size:pos}{count:nat} .<tree_size
       else if xml_name_eq(data, name_offset, name_len, _tag_ruby_text_container, 3) then true
       else xml_name_eq(data, name_offset, name_len, _tag_ruby_parenthesis, 2)): bool
   in
-    (* which elements take a number is content_element_of's, as render's (keyword: content-numbers) *)
+    (* which elements take a number is content_element_of's, as render's (#902) *)
     case+ content_element_of(data, name_offset, name_len) of
     | ContentHead() => @(content_node, blocks, found)
     | ContentSkipped() => @(content_node, blocks, found)

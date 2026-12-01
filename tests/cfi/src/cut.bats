@@ -1,4 +1,4 @@
-(* cut -- the stand-in of src/cut.bats for tests/cfi (keyword: anchor-cfi, #902).
+(* cut -- the stand-in of src/cut.bats for tests/cfi (#902).
    The app's cut.bats is wasm only (it reads the text of a book through bridge), so the native test cannot
    build it. This one has the names and types of the two functions content_numbers.bats calls (cut_find
    and pieces_find) and the dataprops they return, and cuts a text of 64 KiB or more at 65535 bytes, a

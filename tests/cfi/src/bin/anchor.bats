@@ -12,7 +12,7 @@ staload "content_numbers.sats"
 staload "anchor_cfi.sats"
 
 (* What the mapping of a content node and an offset to a CFI and back does that its types cannot say
-   (keyword anchor-cfi, #902): the numbering of the nodes of a chapter, the round trip of every node and
+   (#902): the numbering of the nodes of a chapter, the round trip of every node and
    offset of the chapters below, and a text cut into pieces. The numbering rule is content_numbers.bats's
    own, the cut is the stand-in's (tests/cfi/src/cut.bats). *)
 

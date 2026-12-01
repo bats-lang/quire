@@ -93,33 +93,3 @@ positions inside a tag and a comment must give no steps.
 Limits: a path is at most 255 bytes in the tests; `cfi_of`'s buffer needs 11 bytes of room beyond the
 steps (a number is written whole or not at all); `cfi_resolve_range` reads a CFI of at most 1048576 bytes
 (an array's limit); a number in a step saturates at 10^8.
-
-## Quire's place and a CFI (keyword: anchor-cfi, content-numbers, #902)
-
-A Quire anchor is a content node's number and an offset in UTF-16 units of the node's text (a piece of
-a text, #568). The numbering is `src/content_numbers.bats`, written once:
-
-* `content_element_of` says what an element is to the numbering (`ContentHead`, `ContentSkipped`, `ContentHtml`,
-  `ContentBody`, the void `ContentBreak`, `ContentRule`, `ContentImage`, `ContentSvgImage`, and `ContentOther`), and
-  render, search and read aloud (`_render_node`, `_scan_node`, `_runs_node` of `src/reader.bats`) match on it with
-  `case+`, so none keeps a list of names. A text takes `pieces_find` numbers (`cut.bats`). The three walks were three
-  copies of the name list before.
-* `content_place_of` gives the place of a node (an element's name offset, or the bytes of a piece, found with
-  `cut_find`, the one cut) and `content_anchor_of` the node and offset of a byte position; the walk is the numbering's
-  own. A position at the border of two pieces, or of two texts a comment splits, is the earlier one's end (the two
-  have the same steps), so a round trip of the first offset of a later piece gives the earlier piece's end.
-* `src/anchor_cfi.bats`: `anchor_cfi` (node and offset to `epubcfi(/6/N[idref]!steps)`; an element has the offset 0
-  only, a missing node or an offset past the text is `CfiNowhere`) and `cfi_anchor` (a CFI, a range's start, to
-  `ContentAnchorAt(node, offset)` or `ContentAnchorNone`: a place in no content node, such as a tag, a comment, `html`,
-  `body`, `head`). A CFI offset counts the units of the whole text between two elements, so a text cut into pieces
-  gives the CFI of the uncut text. Not covered: a cut inside a character reference (`&amp;` cut between its bytes)
-  counts the pieces' bytes as the page shows them.
-
-Tested natively in `tests/cfi/run.sh` (`tests/cfi/src/bin/anchor.bats`): the numbering of a chapter with a head, a
-void element and an astral reference, the round trip of every node and offset of two chapters (with comments, an
-empty element, text after a block), and a text of three pieces whose CFI at an offset equals `cfi_make` of the same
-byte of the whole text. `cut.bats` is wasm only (it reads the book through bridge), so the test has a stand-in
-(`tests/cfi/src/cut.bats`, a fixed cut at 65535) with the same names and types; the rule of the cut stays `cut.bats`'s.
-Not done here: an e2e spec over the books' chapters and other reading systems' CFIs in a rendered chapter (Done-when 3
-and 4 as the ticket words them): the app has no test hook (`.claude/rules/e2e.md`), and a CFI is shown nowhere until
-#903 stores it; the native test is what could be made.

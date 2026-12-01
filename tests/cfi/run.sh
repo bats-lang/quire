@@ -30,7 +30,10 @@ for m in cfi xhtml_parse entity epub_xml; do
 done
 # the mapping of a content node to a CFI (content_numbers and anchor_cfi, quire#902) is wasm in the app, where
 # cut.bats is; here its target is changed to native, as tests/codec/run.sh does, and the stand-in of cut.bats
-# (tests/cfi/src/cut.bats) is beside it
+# (tests/cfi/src/cut.bats) is beside it. The rewrite is the one of tests/codec/run.sh (quire#646, avenue exhausted: the
+# target of a module is written in its own source (`#target wasm begin ... end`), `bats build` takes no option that
+# builds a module for another target, and the module cannot be left as it is, because the wasm block is skipped in a
+# native build and nothing of it would be tested; the rewrite is of text, as codec's, not of logic)
 cp "$ROOT/tests/cfi/src/bin/anchor.bats" "$TMP/src/bin/anchor.bats"
 cp "$ROOT/tests/cfi/src/cut.bats" "$TMP/src/cut.bats"
 for m in content_numbers anchor_cfi; do
