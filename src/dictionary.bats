@@ -1875,7 +1875,7 @@ fn _kept (status: $IDB.stored): bool =
   | $IDB.NotStored() => false
 
 (* The file cell holds, stored under letter for dictionary id from the
-   JS side, and closed: whether it was kept (a promise of bool, not of bridge's stored: keyword: stored-answer, quire#1151) *)
+   JS side, and closed: whether it was kept (a promise of bool, not of bridge's stored, quire#1151) *)
 fn _file_store {letter:nat | letter < 256} (cell: ref(file_slot), letter: int letter, id: int): $P.promise(bool, $P.Chained) =
   case+ _slot_take(cell) of
   | ~NoFile() => $P.ret<bool>(true)

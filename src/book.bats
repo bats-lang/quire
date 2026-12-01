@@ -239,7 +239,7 @@ staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 #pub fn book_meta_get(): $R.option(book_meta)
 
 (* A write's answer already known, as a promise of it. Made by bridge's own decode of JS's code (idb.bats's _stored: 0 is Stored,
-   anything else NotStored), so no promise of bridge's stored is created here (keyword: stored-answer, quire#1151) *)
+   anything else NotStored), so no promise of bridge's stored is created here (quire#1151) *)
 #define STORED_CODE_KEPT 0
 #define STORED_CODE_REFUSED 1
 
