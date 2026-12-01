@@ -89,12 +89,31 @@ fn place_parts {n:int} (place: content_place(n)): @(int, int, int) =
   | ~ContentAtPiece(start, stop) => @(2, start, stop)
   | ~ContentNowhere() => @(0, 0, 0)
 
+(* The anchor of the CFI written in the first length bytes of a buffer of 512, none when nothing was written *)
+fn anchor_if_written {l:agz}{n:pos}{cs:$A.cells}{size:nat}{cl:agz}{length:nat | length <= 512}
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, size), cfi: !$A.borrow(byte, cl, 512), length: int length): content_anchor =
+  if length > 0 then cfi_anchor(data, bytes, nodes, cfi, length) else ContentAnchorNone()
+
+(* The anchor's node and offset made a CFI again: as long as the first, the same bytes, and the place it was made
+   from (or the start of the pair of units the offset is inside of, or the end of the text before, at a border) *)
+fn check_again {l:agz}{n:pos}{cs:$A.cells}{size:nat}{il:agz}{fl:agz}{length:nat | length <= 512}
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, size), idref: !$A.borrow(byte, il, 16),
+   first_bytes: !$A.borrow(byte, fl, 512), length: int length, node: int, offset: Int, found_node: Nat, found_offset: Nat, what: string): void = let
+  val second = $A.alloc<byte>(512)
+  val @(again_kind, again_length) = written_parts(anchor_cfi(data, bytes, nodes, found_node, found_offset, 1, idref, 0, 9, second, 512))
+  val () = expect(is_written(again_kind) && again_length = length, what)
+  val identical = same_bytes(first_bytes, second, length, 0)
+  val () = expect(again_length != length || identical, what)
+  val () = expect((found_node = node && (found_offset = offset || found_offset + 1 = offset)) || found_node < node, what)
+  val () = $A.free<byte>(second)
+in end
+
 (* node and offset made a CFI (whether they have one) and the CFI is read back to a place that has the same CFI;
    the place is the node and offset itself unless offset is at a border of two texts, where it is the end of the
    one before (n2 < node) *)
 fn check_one {l:agz}{n:pos}{cs:$A.cells}{size:nat}{il:agz}
   (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, size), idref: !$A.borrow(byte, il, 16),
-   node: int, offset: int, what: string): bool = let
+   node: int, offset: Int, what: string): bool = let
   val first = $A.alloc<byte>(512)
   val @(kind, length) = written_parts(anchor_cfi(data, bytes, nodes, node, offset, 1, idref, 0, 9, first, 512))
 in
@@ -106,17 +125,11 @@ in
     in false end
   | WrittenKind() => let
       val @(first_frozen, first_bytes) = $A.freeze<byte>(first)
-      val found = (if length > 0 then cfi_anchor(data, bytes, nodes, first_bytes, length) else ContentAnchorNone())
+      val found = anchor_if_written(data, bytes, nodes, first_bytes, length)
       val () = (case+ found of
         | ~ContentAnchorNone() => fail(what)
-        | ~ContentAnchorAt(found_node, found_offset) => let
-            val second = $A.alloc<byte>(512)
-            val @(again_kind, again_length) = written_parts(anchor_cfi(data, bytes, nodes, found_node, found_offset, 1, idref, 0, 9, second, 512))
-            val () = expect(is_written(again_kind) && again_length = length, what)
-            val () = (if again_length = length then expect(same_bytes(first_bytes, second, length, 0), what) else ())
-            val () = expect((found_node = node && found_offset = offset) || found_node < node, what)
-            val () = $A.free<byte>(second)
-          in end)
+        | ~ContentAnchorAt(found_node, found_offset) =>
+          check_again(data, bytes, nodes, idref, first_bytes, length, node, offset, found_node, found_offset, what))
       val () = $A.drop<byte>(first_frozen, first_bytes)
       val () = $A.free<byte>($A.thaw<byte>(first_frozen))
     in true end
@@ -133,12 +146,13 @@ fun same_arrays {l:agz}{k:agz}{n:pos}{m:nat | m <= n}{i:nat | i <= m} .<m - i>.
    whole, which knows nothing of pieces *)
 fn same_as_position {l:agz}{n:pos}{cs:$A.cells}{size:nat}{il:agz}{position:nat}
   (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, size), idref: !$A.borrow(byte, il, 16),
-   node: int, offset: int, position: int position): bool = let
+   node: int, offset: Int, position: int position): bool = let
   val first = $A.alloc<byte>(512)
   val @(kind, length) = written_parts(anchor_cfi(data, bytes, nodes, node, offset, 1, idref, 0, 9, first, 512))
   val second = $A.alloc<byte>(512)
   val @(whole_kind, whole_length) = written_parts(cfi_make(data, nodes, position, 1, idref, 0, 9, second, 512))
-  val same = (if is_written(kind) && is_written(whole_kind) && length = whole_length then same_arrays(first, second, length, 0) else false)
+  val identical = same_arrays(first, second, length, 0)
+  val same = is_written(kind) && is_written(whole_kind) && length = whole_length && identical
   val () = $A.free<byte>(first)
   val () = $A.free<byte>(second)
 in same end
@@ -146,7 +160,7 @@ in same end
 (* The offsets of node from offset by step, while they have a CFI: how many *)
 fun check_offsets {l:agz}{n:pos}{cs:$A.cells}{size:nat}{il:agz}{fuel:nat} .<fuel>.
   (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, size), idref: !$A.borrow(byte, il, 16),
-   node: int, offset: int, step: int, what: string, fuel: int fuel): int =
+   node: int, offset: Int, step: Int, what: string, fuel: int fuel): int =
   if fuel <= 0 then 0
   else if check_one(data, bytes, nodes, idref, node, offset, what) then 1 + check_offsets(data, bytes, nodes, idref, node, offset + step, step, what, fuel - 1)
   else 0
@@ -154,7 +168,7 @@ fun check_offsets {l:agz}{n:pos}{cs:$A.cells}{size:nat}{il:agz}{fuel:nat} .<fuel
 (* Every node from node on, each at every offset (by step): how many offsets in all *)
 fun check_nodes {l:agz}{n:pos}{cs:$A.cells}{size:nat}{il:agz}{fuel:nat} .<fuel>.
   (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, size), idref: !$A.borrow(byte, il, 16),
-   node: int, step: int, what: string, fuel: int fuel): int =
+   node: int, step: Int, what: string, fuel: int fuel): int =
   if fuel <= 0 then 0
   else let
     val count = check_offsets(data, bytes, nodes, idref, node, 0, step, what, 400000)
@@ -163,7 +177,7 @@ fun check_nodes {l:agz}{n:pos}{cs:$A.cells}{size:nat}{il:agz}{fuel:nat} .<fuel>.
   end
 
 (* A chapter of n bytes in data (rest zero) as a barr: what a check of it needs, then the chapter given back *)
-fn with_chapter {l:agz}{n:pos}(doc: $A.arr(byte, l, n), size: int n, step: int, what: string, wanted_nodes: int): void = let
+fn with_chapter {l:agz}{n:pos}(doc: $A.arr(byte, l, n), size: int n, step: Int, what: string, wanted_nodes: int): void = let
   val (_ | whole) = $A.barr_of_arr(doc)
   val @(frozen, cells) = $A.barr_freeze(whole)
   val data = $A.cborrow_view(frozen, cells)
@@ -188,28 +202,28 @@ in $A.free<byte>($A.barr_to_arr(back)) end
 #define NUMBERED "<html><head><title>T</title><style>p{}</style></head><body><p id=\"first\">Hello &amp; <b>wor</b>ld<br/>x</p><img src=\"i.png\"/><p>&#x1F600;ab</p></body></html>"
 
 fn check_numbering (): void = let
-  val doc = $A.alloc<byte>(1024)
+  val doc = $A.alloc<byte>(157)
   val () = fill_bytes(doc, NUMBERED, 157, 0)
   val (_ | whole) = $A.barr_of_arr(doc)
   val @(frozen, cells) = $A.barr_freeze(whole)
   val data = $A.cborrow_view(frozen, cells)
-  val nodes = xhtml_parse(data, 1024)
+  val nodes = xhtml_parse(data, 157)
   val idref_array = $A.alloc<byte>(16)
   val () = fill_bytes(idref_array, "chap01ref", 9, 0)
   val @(idref_frozen, idref) = $A.freeze<byte>(idref_array)
   (* head (title, style) takes no number; html and body none; p is 0, its text 1, b 2, its text 3, "ld" 4, br 5, "x" 6, img 7, p 8, its text 9 *)
   val @(kind0, at0, _) = place_parts(content_place_of(data, cells, nodes, 0))
-  val () = expect(kind0 = 1 && at0 = find_text(data, 1024, "p id=", 5, 0), "numbering: the first paragraph is node 0")
+  val () = expect(kind0 = 1 && at0 = find_text(data, 157, "p id=", 5, 0), "numbering: the first paragraph is node 0")
   val @(kind1, start1, stop1) = place_parts(content_place_of(data, cells, nodes, 1))
-  val () = expect(kind1 = 2 && start1 = find_text(data, 1024, "Hello", 5, 0) && stop1 - start1 = 12, "numbering: its text is node 1")
+  val () = expect(kind1 = 2 && start1 = find_text(data, 157, "Hello", 5, 0) && stop1 - start1 = 12, "numbering: its text is node 1")
   val @(kind2, at2, _) = place_parts(content_place_of(data, cells, nodes, 2))
-  val () = expect(kind2 = 1 && at2 = find_text(data, 1024, "b>wor", 5, 0), "numbering: b is node 2")
+  val () = expect(kind2 = 1 && at2 = find_text(data, 157, "b>wor", 5, 0), "numbering: b is node 2")
   val @(kind5, at5, _) = place_parts(content_place_of(data, cells, nodes, 5))
-  val () = expect(kind5 = 1 && at5 = find_text(data, 1024, "br/", 3, 0), "numbering: br is node 5")
+  val () = expect(kind5 = 1 && at5 = find_text(data, 157, "br/", 3, 0), "numbering: br is node 5")
   val @(kind7, at7, _) = place_parts(content_place_of(data, cells, nodes, 7))
-  val () = expect(kind7 = 1 && at7 = find_text(data, 1024, "img src", 7, 0), "numbering: img is node 7")
+  val () = expect(kind7 = 1 && at7 = find_text(data, 157, "img src", 7, 0), "numbering: img is node 7")
   val @(kind9, start9, _) = place_parts(content_place_of(data, cells, nodes, 9))
-  val () = expect(kind9 = 2 && start9 = find_text(data, 1024, "&#x1F600;", 9, 0), "numbering: the last text is node 9")
+  val () = expect(kind9 = 2 && start9 = find_text(data, 157, "&#x1F600;", 9, 0), "numbering: the last text is node 9")
   val @(kind10, _, _) = place_parts(content_place_of(data, cells, nodes, 10))
   val () = expect(kind10 = 0, "numbering: there is no node 10")
   (* the offsets of a text are its UTF-16 units: "Hello &amp; " is 8 and the astral reference and "ab" are 4 *)
@@ -231,26 +245,26 @@ in $A.free<byte>($A.barr_to_arr(back)) end
 #define WITH_COMMENT "<html><head><title>T</title></head><body><div id=\"d1\"><p>one<!--c-->two<em>th</em>ree</p><p/><ul><li>a</li><li><!--c-->b</li></ul><br/></div>tail</body></html>"
 
 fn check_round_trips (): void = let
-  val first = $A.alloc<byte>(1024)
+  val first = $A.alloc<byte>(157)
   val () = fill_bytes(first, NUMBERED, 157, 0)
-  val () = with_chapter(first, 1024, 1, "round trip: numbered chapter", 15)
-  val second = $A.alloc<byte>(1024)
+  val () = with_chapter(first, 157, 1, "round trip: numbered chapter", 15)
+  val second = $A.alloc<byte>(159)
   val () = fill_bytes(second, WITH_COMMENT, 159, 0)
-  val () = with_chapter(second, 1024, 1, "round trip: comments, an empty element, text after a block", 15)
+  val () = with_chapter(second, 159, 1, "round trip: comments, an empty element, text after a block", 15)
 in end
 
 (* ---------------- a text cut into pieces ---------------- *)
 
 (* a paragraph of 140000 letters: the stand-in cuts it at 65535, 65535 and 8930 bytes, nodes 1, 2 and 3 *)
 fn check_cut (): void = let
-  val doc = $A.alloc<byte>(200000)
+  val doc = $A.alloc<byte>(140033)
   val () = fill_bytes(doc, "<html><body><p>", 15, 0)
   val () = fill_letters(doc, 15, 140000)
   val () = fill_text_at(doc, 140015, "</p></body></html>", 18, 0)
   val (_ | whole) = $A.barr_of_arr(doc)
   val @(frozen, cells) = $A.barr_freeze(whole)
   val data = $A.cborrow_view(frozen, cells)
-  val nodes = xhtml_parse(data, 200000)
+  val nodes = xhtml_parse(data, 140033)
   val idref_array = $A.alloc<byte>(16)
   val () = fill_bytes(idref_array, "chap01ref", 9, 0)
   val @(idref_frozen, idref) = $A.freeze<byte>(idref_array)
