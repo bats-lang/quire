@@ -95,12 +95,9 @@ async function arrange(page, mode) {
     the browser would open the same page (#423) */
 const OPEN_TIMES = 3;
 const OPEN_ALLOWANCE_MS = 1000;
-/** notes: [what, the app's ms, Chrome's ms for the arrangement it was laid
-    out in]; a note with no Chrome time is held to the arrangement shown now.
-    Each step is held to Chrome's time in the arrangement it laid out: an
-    opening is laid out paged (its indicator says "in chapter"), whatever the
-    mode chosen after it, and a scrolled column costs Chrome about half of a
-    paged chapter (quire#1237, keyword: open baseline) */
+/** notes: [what, the app's ms, Chrome's ms for the arrangement it laid out,
+    or none for the arrangement shown now] */
+// Each step is held to Chrome's time for the arrangement it laid out, since a scrolled column costs Chrome half a paged chapter (quire#1237)
 async function expectOpenBudget(page, notes) {
   // Chrome's time for the arrangement shown is taken last, after the turns the
   // test times: the copy it makes is garbage afterwards, and a collection must
@@ -114,14 +111,7 @@ async function expectOpenBudget(page, notes) {
   }
 }
 
-/** Chrome's time for the arrangement a book opened in, taken right after the
-    opening and before the mode is chosen (quire#1237, keyword: open baseline).
-    Its copy is garbage from then on, before the choice of the mode and the
-    turns. When the engine collects it is the engine's (not measured here): in
-    the choice, a step of seconds held to its own budget with a second's
-    allowance, or later. The opening cannot be measured last instead, since
-    by then the page is laid out in the mode chosen, which is the error this
-    fixes; the arrangement's own baseline is still taken last */
+// Measured before the mode is chosen, since an opening is laid out paged whatever mode follows it (quire#1237)
 const openedBaseMs = page => bareFrameMs(page);
 
 /** Imports a book and opens it from its card: the time from the tap to
