@@ -2005,9 +2005,9 @@ fun _place_cfis_drop {count:nat} .<count>. (list: place_cfis(count), id_high: In
 fun _place_cfis_copy {count:nat} .<count>. (list: !place_cfis(count), id_high: Int, id_low: Int)
   : [m:agz][k:nat | k < 256] @($A.arr(byte, m, k + 1), int k) =
   case+ list of
-  | place_cfis_nil() => @($A.alloc<byte>(1), 0)
+  | place_cfis_nil() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
   | place_cfis_cons(other_high, other_low, text, len, rest) =>
-    if other_high = id_high then (if other_low = id_low then @(_copy_plus(text, len), len)
+    if other_high = id_high then (if other_low = id_low then let val copy = _copy_plus(text, len) in @(copy, len) end
       else _place_cfis_copy(rest, id_high, id_low))
     else _place_cfis_copy(rest, id_high, id_low)
 
