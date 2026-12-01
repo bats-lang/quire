@@ -286,7 +286,7 @@ running.
 
 Both jobs that use Node install it with pwa's `e2e-setup` action (called by
 commit; `npm ci`, retried on a dropped connection, Playwright checked against
-`playwright-minimum`). Quire holds no install logic of its own (CLAUDE.md, "Pipeline and tooling improvements belong in bats or pwa").
+gen-pwa test's own floor when the suite runs; quire passes no `playwright-minimum`, #1152). Quire holds no install logic of its own (CLAUDE.md, "Pipeline and tooling improvements belong in bats or pwa").
 
 The owner ruled that every pin moves from the relock and that no bot opens a pull request (pitboss's `ci.md`); #996 moves these two to the relock and deletes `.github/dependabot.yml`. Until it does, which tool moves which pin here (#760): Dependabot
 (`.github/dependabot.yml`, weekly, `cooldown` 7 days) moves the npm versions and `package-lock.json`
@@ -315,7 +315,7 @@ needs. The docs: "Each version of Playwright needs specific versions of browser 
 operate." (playwright.dev/docs/browsers), so the browser moves with `@playwright/test` and no
 browser is pinned by hand in CI. A bump is a pull request like any other and runs the whole e2e
 suite; a pixel or timing difference it shows is a finding to fix, not a test to relax. The floor
-`playwright-minimum` (1.58, the fake clock) stays where it is. Dependabot's documentation names
+(1.58, the fake clock) is gen-pwa test's, not an input of quire's. Dependabot's documentation names
 `.github/workflows` and the root `action.yml` for github-actions, and not the local composite actions
 (`.github/actions/build-cache`, which pins `actions/cache`): whether those are read is
 shown by the first Dependabot run, not by the docs. The hand-pinned Chromium of `ux-review/` is #761.
