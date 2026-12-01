@@ -11,6 +11,7 @@ import { w3cBooks, W3C_TEXT } from './w3c-books.js';
 import {
   start, rawFile, importFiles, importInput, openBook, bookPage, cards, visibleText, expectBannerSaysWhatToDo, clickControl, dialog, openReadingSettings, readingSettings, card, quiet, place, indicator,
 } from './helpers.js';
+import { chooseTheme } from './book-css-books.js';
 
 /** Imports the book of that name from w3c-books.js (what makes it the
     library's one more card) and opens it by its title */
@@ -27,6 +28,8 @@ async function readW3cFixed(page, name, title) {
   await card(page, title).click();
   await expect(bookPage(page)).toBeVisible();
   await expect(indicator(page)).toContainText('in book');
+  // Auto is Night from 22:00 to 07:00 by the host's clock, and a night page's sheet hides the grid's cells (quire#1219): the theme is chosen
+  await chooseTheme(page, 'Light');
 }
 
 /** Imports the book, and goes as far into it as the reader lets: the

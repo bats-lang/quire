@@ -487,3 +487,7 @@ Cost, measured (quire#993) on the code before #910, where `snapshot` read `trace
 ## Ring hold: the monitor judges a stop by the heartbeat's own holders (quire#993)
 
 Keyword: ring hold (removed by quire#910). A heartbeat used to read the holders of the ring's pause with its state; a capture no longer pauses the ring, so the heartbeat reads only the state, and a ring that is not recording after the monitor began is the ring's failure (ring snapshot).
+
+## Theme: a spec that needs a light page chooses it (quire#1219)
+
+Keyword: host clock theme. The theme is Auto by default, and Auto is Night from 22:00 to 07:00 by the host's clock (`class="app th-night"`), so a spec that reads the page's colours depends on the hour the runner is at. A night page's sheet makes the lay-pp grid's cells transparent (`src/book_rules.bats`, the dark-theme gate), which failed the five `lay-pp-xhtml-icb*` tests of `e2e/w3c-epub-tests.spec.js` after 22:00 UTC (run 46516464116). `readW3cFixed` now chooses Light (`chooseTheme(page, 'Light')`) after opening the book. A spec that asserts what a night page shows chooses Night the same way; no injection of the clock is kept (the first head of the pull request had one, removed: it moved every spec to 23:00 and fixed no spec's own dependence).
