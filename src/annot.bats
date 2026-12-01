@@ -491,7 +491,7 @@ fun _serialize_tombs {l:agz}{arena:addr}{n:int}{count:nat}{left:nat}{position:na
 datavtype cfi_entries(int) =
   | cfi_nil(0) of ()
   | {count:nat}{start_loc,finish_loc:agz}{start_len,finish_len:nat | start_len < 256; finish_len < 256}
-    cfi_cons(count + 1) of (Int, Int, Int, Int, $A.arr(byte, start_loc, start_len + 1), int start_len, $A.arr(byte, finish_loc, finish_len + 1), int finish_len, cfi_entries(count))
+    cfi_cons(count + 1) of (int, int, Int, Int, $A.arr(byte, start_loc, start_len + 1), int start_len, $A.arr(byte, finish_loc, finish_len + 1), int finish_len, cfi_entries(count))
 
 datavtype cfi_cell =
   | {count:nat} CfiCell of (cfi_entries(count))
@@ -526,7 +526,7 @@ fun _cfi_len {count:nat} .<count>. (list: !cfi_entries(count)): int count =
   | cfi_cons(_, _, _, _, _, _, _, _, rest) => 1 + _cfi_len(rest)
 
 (* The entry of the annotation (id_high, id_low) of book (book_high, book_low) dropped *)
-fun _cfi_drop_one {count:nat} .<count>. (list: cfi_entries(count), book_high: Int, book_low: Int, id_high: Int, id_low: Int): [more:nat] cfi_entries(more) =
+fun _cfi_drop_one {count:nat} .<count>. (list: cfi_entries(count), book_high: int, book_low: int, id_high: Int, id_low: Int): [more:nat] cfi_entries(more) =
   case+ list of
   | ~cfi_nil() => cfi_nil()
   | ~cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, rest) =>
@@ -537,7 +537,7 @@ fun _cfi_drop_one {count:nat} .<count>. (list: cfi_entries(count), book_high: In
     else cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, _cfi_drop_one(rest, book_high, book_low, id_high, id_low))
 
 (* Every entry of the book dropped *)
-fun _cfi_drop_book {count:nat} .<count>. (list: cfi_entries(count), book_high: Int, book_low: Int): [more:nat] cfi_entries(more) =
+fun _cfi_drop_book {count:nat} .<count>. (list: cfi_entries(count), book_high: int, book_low: int): [more:nat] cfi_entries(more) =
   case+ list of
   | ~cfi_nil() => cfi_nil()
   | ~cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, rest) =>
@@ -549,7 +549,7 @@ fun _cfi_drop_book {count:nat} .<count>. (list: cfi_entries(count), book_high: I
 
 (* The CFIs of an annotation set, replacing its entry (none when both are empty) *)
 fn _cfi_set {start_loc,finish_loc:agz}{start_size,finish_size:pos}{start_len,finish_len:nat | start_len < start_size; finish_len < finish_size; start_len < 256; finish_len < 256}
-  (book_high: Int, book_low: Int, id_high: Int, id_low: Int,
+  (book_high: int, book_low: int, id_high: Int, id_low: Int,
    start: !$A.arr(byte, start_loc, start_size), start_len: int start_len, finish: !$A.arr(byte, finish_loc, finish_size), finish_len: int finish_len): void = let
   val+ ~CfiCell(list) = _cfi_take()
   val dropped = _cfi_drop_one(list, book_high, book_low, id_high, id_low)
@@ -560,7 +560,7 @@ in
 end
 
 (* The start CFI (or the end one) of the annotation, as a copy of start_len bytes, none (0) when it has none *)
-fun _cfi_find {count:nat} .<count>. (list: !cfi_entries(count), book_high: Int, book_low: Int, id_high: Int, id_low: Int, want_end: bool)
+fun _cfi_find {count:nat} .<count>. (list: !cfi_entries(count), book_high: int, book_low: int, id_high: Int, id_low: Int, want_end: bool)
   : [copy_loc:agz][copy_len:nat | copy_len < 256] @($A.arr(byte, copy_loc, copy_len + 1), int copy_len) =
   case+ list of
   | cfi_nil() => @($A.alloc<byte>(1), 0)
@@ -569,7 +569,7 @@ fun _cfi_find {count:nat} .<count>. (list: !cfi_entries(count), book_high: Int, 
       (if want_end then @(_copy_prefix(finish, finish_len), finish_len) else @(_copy_prefix(start, start_len), start_len))
     else _cfi_find(rest, book_high, book_low, id_high, id_low, want_end)
 
-fn _cfi_of (book_high: Int, book_low: Int, id_high: Int, id_low: Int, want_end: bool)
+fn _cfi_of (book_high: int, book_low: int, id_high: Int, id_low: Int, want_end: bool)
   : [copy_loc:agz][copy_len:nat | copy_len < 256] @($A.arr(byte, copy_loc, copy_len + 1), int copy_len) = let
   val cell = _cfi_take()
   val+ CfiCell(list) = cell
@@ -579,7 +579,7 @@ in found end
 
 (* The entries of the book at out[position], each after the one before *)
 fun _cfi_serialize {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | position + CFI_STORED_MAX * count <= n} .<count>.
-  (out: !$A.arrx(byte, l, n, arena), position: int position, list: !cfi_entries(count), book_high: Int, book_low: Int): [next:nat | next <= n] int next =
+  (out: !$A.arrx(byte, l, n, arena), position: int position, list: !cfi_entries(count), book_high: int, book_low: int): [next:nat | next <= n] int next =
   case+ list of
   | cfi_nil() => position
   | @cfi_cons(other_book_high, other_book_low, id_high, id_low, start, start_len, finish, finish_len, rest) =>
@@ -823,13 +823,13 @@ in
 end
 
 (* The book's entries dropped from the table (before they are read again, or when the book is done with) *)
-fn _cfi_forget_book (book_high: Int, book_low: Int): void = let
+fn _cfi_forget_book (book_high: int, book_low: int): void = let
   val+ ~CfiCell(list) = _cfi_take()
 in _cfi_put(CfiCell(_cfi_drop_book(list, book_high, book_low))) end
 
 (* The CFIs stored at stored[position, n), each set for the book *)
 fun _cfi_parse {l:agz}{arena:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (stored: !$A.arrx(byte, l, n, arena), n: int n, position: int position, book_high: Int, book_low: Int): void =
+  (stored: !$A.arrx(byte, l, n, arena), n: int n, position: int position, book_high: int, book_low: int): void =
   if position + 10 > n then ()
   else let
     val start_len = $AR.low_byte(byte2int0($A.get<byte>(stored, position + 8)))
