@@ -1154,7 +1154,7 @@ fn _settings (): void = let
   val () = ui_text_btn("narration-skip-choice", "narration-read", "sbtn", "Read")
   val () = _hide("narration-skip-row")
   (* reset, away from Close and asked first: every tab's settings *)
-  val () = ui_el("typography-panel", "typography-foot", TDiv, "srow sfoot")
+  val () = ui_el("typography-panel", "typography-foot", TDiv, "srow sfoot sfoot-after")
   val () = ui_text_btn("typography-foot", "typography-reset", "link", "Reset reading settings")
 in _hide("typography-panel") end
 
