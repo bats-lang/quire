@@ -2569,10 +2569,19 @@ fn _cfi_text {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{buffer_loc:agz}
   (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), index: Nat, node: Int, offset: Int,
    buffer: !$A.arr(byte, buffer_loc, 256)): [k:nat | k < 256] int k =
   (* no idref: the CFI's step is the spine position alone, which a reader resolves as well *)
-  case+ anchor_cfi(data, bytes, nodes, node, offset, index, data, 0, 0, buffer, 256) of
-  | ~CfiWritten(length) => if length < 256 then length else 0
-  | ~CfiNowhere() => 0
-  | ~CfiNoRoom() => 0
+  let
+    (* the idref is a borrow of its own (the chapter's borrow cannot be passed twice), empty: length 0 *)
+    val idref = $A.alloc<byte>(1)
+    val @(idref_frozen, idref_borrow) = $A.freeze<byte>(idref)
+    val written = anchor_cfi(data, bytes, nodes, node, offset, index, idref_borrow, 0, 0, buffer, 256)
+    val () = $A.drop<byte>(idref_frozen, idref_borrow)
+    val () = $A.free<byte>($A.thaw<byte>(idref_frozen))
+  in
+    case+ written of
+    | ~CfiWritten(length) => if length < 256 then length else 0
+    | ~CfiNowhere() => 0
+    | ~CfiNoRoom() => 0
+  end
 
 (* The CFIs of one annotation of the chapter, when it has none: whether they were made *)
 fn _cfi_fill_one {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{start_loc,finish_loc:agz}
