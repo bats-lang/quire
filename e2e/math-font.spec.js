@@ -36,20 +36,25 @@ test('with no font in the book, the default math font is loaded and is the font 
   expect(errors).toEqual([]);
 });
 
-test('the display sum is taller than a line of the text around it', async ({ page }) => {
+test('the display sum is a larger variant than the same sum inline', async ({ page }) => {
   const errors = await start(page);
   await readCalculus(page);
   await mathFontLoaded(page);
+  // Only a font with a MATH table has a larger variant of a sum for a display equation (math-style: normal);
+  // without one, the display sum and a sum in a line of text are the same glyph at the same size.
+  // The inline sum is made in the page, in the first paragraph, so it has the text's font size and the font of math.
   const sizes = () => bookPage(page).evaluate(root => {
-    const sum = root.querySelector('math[display=block] munderover > mo').getBoundingClientRect();
-    // a line of the body text: one character of the first paragraph
-    const text = document.createTreeWalker(root.querySelector('p'), NodeFilter.SHOW_TEXT).nextNode();
-    const range = document.createRange();
-    range.setStart(text, 0);
-    range.setEnd(text, 1);
-    return { sum: sum.height, line: range.getBoundingClientRect().height };
+    const ns = 'http://www.w3.org/1998/Math/MathML';
+    const inline = document.createElementNS(ns, 'math');
+    inline.append(document.createElementNS(ns, 'mo'));
+    inline.firstChild.textContent = '\u2211';
+    root.querySelector('p').append(inline);
+    const sum = root.querySelector('math[display=block] munderover > mo');
+    const sizes = { display: sum.getBoundingClientRect().height, inline: inline.firstChild.getBoundingClientRect().height };
+    inline.remove();
+    return sizes;
   });
-  await expect.poll(async () => { const { sum, line } = await sizes(); return sum > line; }, { message: JSON.stringify(await sizes()) }).toBe(true);
+  await expect.poll(async () => { const { display, inline } = await sizes(); return display > inline * 1.2; }, { message: JSON.stringify(await sizes()) }).toBe(true);
   expect(errors).toEqual([]);
 });
 
