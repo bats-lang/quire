@@ -393,7 +393,7 @@ only for a red. The design, with the research and what each means cannot find, i
   **The rr proof is read each job from rr itself** (`capabilities`): `perf stat -e cycles` and `rr --version` and `rr record true` (e2e-setup's `stall-tools` input installs rr; not installed is logged as such), with the answer in `capabilities.json` and the `[capabilities]` line, and a `::notice` when rr works.
   **`cutOnPurpose`** (a test of the capture's own teardown) says what it cuts: `'whole capture'` owes nothing of the capture, `'native step'` owes both rings and not the native step's fields (`missingEvidence`).
 * **A red without its record is its own failure.** A test that timed out, or whose renderer froze or crashed, and has no kernel ring (written and with events) or no
-  browser trace (unless the browser itself is gone) fails its teardown with `EVIDENCE MISSING: <field>`; `e2e/evidence-check.js` (the job's `Evidence check` step) turns that into the
+  browser trace (unless the browser itself is gone) fails its teardown with `EVIDENCE MISSING: <field>`; `tools/evidence-check` (bats, quire#1193; the job's `Evidence check` step) turns that into the
   job's named error and also fails a job whose tests timed out with no flight file at all; the stall artifact's upload fails when a test failed and there is nothing to upload.
   That failure is the bug to fix, ahead of the test's own.
 * **What identifies each class, and the test that induces it** (`e2e/evidence.spec.js`, and `sanitizer.spec.js`): an untimed futex wait in a renderer's main thread (sync XHR to a
@@ -441,7 +441,7 @@ so there was nothing to root-cause. Its root cause is quire#1041 (it was #932 it
   A page that cannot answer gives the reason as the text of `page-dom`, so the file always exists.
 * **Where it goes**: `test-results/` is uploaded by `Upload test screenshots` as `e2e-screenshots-<group>` (every run, 14 days); the
   HTML report, with the same traces, as `e2e-report-<group>` when the job failed; the stall and flight files as
-  `e2e-stall-captures-<group>`. The job's `Evidence check` step runs `e2e/evidence-check.js --require-capture --summary ...`:
+  `e2e-stall-captures-<group>`. The job's `Evidence check` step runs `tools/evidence-check/dist/debug/evidence_check --require-capture --summary ...`:
   a failed test with a part missing is `EVIDENCE MISSING: failure capture (test "<title>" failed and left no <part>)` and fails the
   job, and the job's summary lists each failed test as `file:line`, project, status and error, with the file of each part and the
   names of the three artifacts. Open a trace with `npx playwright show-trace <trace.zip>`.

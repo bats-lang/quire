@@ -3,9 +3,11 @@
  * of failure, and the check that a failing run has them. Keyword: evidence. Every function is a note, never a failure.
  */
 
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, readlinkSync, statSync, statfsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { futexAnalysis, readMemory, ringContent, wanted } from './flight-recorder.js';
 
 const within = (promise, ms) => new Promise((resolve) => {
@@ -327,4 +329,21 @@ export async function capabilities({ run, fetchHead, version, platform = 'linux6
     }
   }
   return result;
+}
+
+/**
+ * The job's last step (#575, quire#1193), the bats program `tools/evidence-check` (built by `bats build` there; its path is
+ * `QUIRE_EVIDENCE_CHECK` when set). Runs it with `args` in `cwd`: { code, text } (standard output and error, and the file
+ * `summaryFile` when given, as GITHUB_STEP_SUMMARY). A binary that is not built fails by name, never silently. Keyword: evidence check.
+ */
+export function evidenceCheckRun(args, { cwd, summaryFile = null } = {}) {
+  const binary = process.env.QUIRE_EVIDENCE_CHECK || join(dirname(fileURLToPath(import.meta.url)), '..', 'tools', 'evidence-check', 'dist', 'debug', 'evidence_check');
+  if (!existsSync(binary)) throw new Error(`the evidence-check program is not built: ${binary} (run \`bats build\` in tools/evidence-check, or set QUIRE_EVIDENCE_CHECK)`);
+  const env = { ...process.env };
+  delete env.GITHUB_STEP_SUMMARY;
+  if (summaryFile) env.GITHUB_STEP_SUMMARY = summaryFile;
+  const result = spawnSync(binary, args, { encoding: 'utf8', cwd, env });
+  if (result.error) throw result.error;
+  const summary = summaryFile && existsSync(summaryFile) ? readFileSync(summaryFile, 'utf8') : '';
+  return { code: result.status, text: `${result.stdout}${result.stderr}${summary}` };
 }

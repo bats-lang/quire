@@ -19,9 +19,8 @@ import { createGunzip, createGzip, gunzipSync, gzipSync } from 'node:zlib';
 import { createInterface } from 'node:readline';
 import { test, expect } from './fixtures.js';
 import { arm, capture, CAPTURE_MOST_MS, CRASH_RECORD_MOST_MS, NATIVE_MOST_MS, stallWatch as makeWatch } from './stall-capture.js';
-import { capabilities, diskEvidence, incompleteCapture, missingEvidence, pageState, parseBlocked, symbolEvidence } from './evidence.js';
+import { capabilities, diskEvidence, evidenceCheckRun, incompleteCapture, missingEvidence, pageState, parseBlocked, symbolEvidence } from './evidence.js';
 import { pixelDiff } from './relaunch.js';
-import { captureSummary, missingFields } from './evidence-check.js';
 import { futexAnalysis, inputPathOf, ringContent, ringReach, traceEvents } from './flight-recorder.js';
 import { callerOf, pressesOf } from './press-record.js';
 import { INSTANCE_VARIABLE, OUT_VARIABLE, keepBoth, keepKernel, nowSeconds, pauseInstance, readSyscall, ringSeen, ringState, ringStats, startBrowserTrace, startKernel, startWatchdog, stopKernel, stopWatchdog, wanted } from './flight-recorder.js';
@@ -29,8 +28,34 @@ import { RING_LINES, Watchdog } from './flight-watchdog.js';
 import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } from './preflight.js';
 import { startBlockedProcess } from './blocked-process.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
-import { LINES_KEPT, LOCK_NAME, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, lockFailuresIn, segmentsIn, withRingLock } from './flight-tracefs.js';
+import { LINES_KEPT, LOCK_NAME, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, LOCK_FAILED_PREFIX, lockFailuresIn, segmentsIn, withRingLock } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
+
+/**
+ * The job's last step on `reports` (parsed JSON), run as the bats program `tools/evidence-check` runs it (quire#1193): the reports are
+ * written as files, `sidecar` as the runner's records, `fatal` as the monitor's note, and the program runs in a directory of its own.
+ * Answers the fields it names missing, its exit status and its whole text (its summary too, on standard output).
+ */
+function jobCheck(testInfo, reports, sidecar = [], { requireReport = false, fatal = [], unlocked = [], requireCapture = false, summary = null, group = '', relativeTo = null } = {}) {
+  const base = testInfo.outputPath(`job-${(jobCheck.count = (jobCheck.count || 0) + 1)}`);
+  const cwd = relativeTo || join(base, 'cwd');
+  mkdirSync(join(base, 'cwd', 'test-results', 'runner-evidence'), { recursive: true });
+  mkdirSync(cwd, { recursive: true });
+  const files = reports.map((report, at) => { const path = join(base, `report-${at}.json`); writeFileSync(path, JSON.stringify(report)); return path; });
+  if (sidecar.length) writeFileSync(join(base, 'cwd', 'test-results', 'runner-evidence', 'runner-evidence-1.json'), JSON.stringify(sidecar));
+  if (fatal.length || unlocked.length) mkdirSync(join(cwd, 'flight-watchdog'), { recursive: true });
+  if (fatal.length) writeFileSync(join(cwd, 'flight-watchdog', 'FATAL.txt'), `EVIDENCE MISSING: ${fatal[0]}\n`);
+  for (const [at, text] of unlocked.entries()) writeFileSync(join(cwd, 'flight-watchdog', `${LOCK_FAILED_PREFIX}${at}`), `${text}\n`);
+  const args = [...files, '--results', join(base, 'cwd', 'test-results')];
+  if (requireReport) args.push('--require-report');
+  if (requireCapture) args.push('--require-capture');
+  if (group) args.push('--group', group);
+  if (summary !== null) args.push('--summary', summary);
+  const ran = evidenceCheckRun(args, { cwd });
+  const marker = '::error title=EVIDENCE MISSING::EVIDENCE MISSING: ';
+  return { ...ran, fields: ran.text.split('\n').filter((line) => line.startsWith(marker)).map((line) => line.slice(marker.length)) };
+}
+const fieldsOf = (testInfo, reports, sidecar, options) => jobCheck(testInfo, reports, sidecar, options).fields;
 
 function desktopOnly(testInfo) {
   test.skip(testInfo.project.name !== 'desktop', 'the renderer and the machine do not depend on the project: once, in desktop, is enough');
@@ -719,8 +744,8 @@ test('a ring lock that cannot be had in its limit leaves a record, runs the acti
   expect(said.join('\n'), 'and a line says so').toMatch(/^\[ring lock\] .*did not get the ring lock/);
   expect(existsSync(join(dir, LOCK_NAME)), 'the other holder\'s lock is not taken down').toBe(true);
   // the job-level check names it, with no report needed to hold it
-  const unlocked = lockFailuresIn(dir).map((each) => `ring lock (${each.text})`);
-  expect(missingFields([], [], { unlocked })[0]).toMatch(/^ring lock \(.*did not get the ring lock/);
+  const unlocked = lockFailuresIn(dir).map((each) => each.text);
+  expect(fieldsOf(testInfo, [], [], { unlocked })[0]).toMatch(/^ring lock \(.*did not get the ring lock/);
   // and a lock that is free is had at once, with no record
   const free = testInfo.outputPath('free');
   mkdirSync(free, { recursive: true });
@@ -1195,21 +1220,21 @@ test('the job-level check with --require-capture: a failed test names each part 
   writeFileSync(`${kept}.reach.json`, JSON.stringify({ redAt: 100, lastAt: 100.2, others: [], reaches: true }));
   const whole = [{ name: 'flight-kernel', path: kept }, { name: 'flight-kernel-reach', path: `${kept}.reach.json` }, { name: 'trace', path: file('trace.zip') }, { name: 'screenshot', path: file('shot.png') }, { name: 'page-dom', path: file('dom.html') }, { name: 'page-history', path: file('history.json') }, { name: 'press-record', path: file('press-record.json') }];
   const report = (status, attachments) => ({ suites: [{ specs: [{ title: 'the Search dialog opens', file: 'vertical.spec.js', line: 238, tests: [{ projectName: 'desktop', expectedStatus: 'passed', results: [{ status, errors: [{ message: 'Error: expect(locator).toBeVisible()\n at x' }], attachments }] }] }] }] });
-  expect(missingFields([report('failed', whole)], [], { requireCapture: true }), 'a whole capture').toEqual([]);
+  expect(fieldsOf(testInfo, [report('failed', whole)], [], { requireCapture: true }), 'a whole capture').toEqual([]);
   for (const part of ['trace', 'screenshot', 'page-dom', 'page-history', 'press-record']) {
-    const found = missingFields([report('failed', whole.filter((each) => each.name !== part))], [], { requireCapture: true });
+    const found = fieldsOf(testInfo, [report('failed', whole.filter((each) => each.name !== part))], [], { requireCapture: true });
     expect(found, `without ${part}`).toEqual([`failure capture (test "the Search dialog opens" failed and left no ${part})`]);
   }
-  expect(missingFields([report('failed', whole.filter((each) => each.name !== 'trace' && each.name !== 'screenshot'))], [], { requireCapture: true })[0], 'two parts').toMatch(/left no trace, no screenshot\)$/);
-  expect(missingFields([report('failed', [...whole.filter((each) => each.name !== 'trace'), { name: 'trace', path: testInfo.outputPath('gone.zip') }])], [], { requireCapture: true })[0], 'a trace named in the report whose file is gone').toMatch(/left no trace\)/);
-  expect(missingFields([report('failed', whole.filter((each) => each.name !== 'trace'))]), 'not asked for: as it was').toEqual([]);
-  const summary = captureSummary([report('failed', whole.filter((each) => each.name !== 'page-dom'))], { artifacts: ['e2e-screenshots-g'], relativeTo: testInfo.outputDir, group: 'g' });
+  expect(fieldsOf(testInfo, [report('failed', whole.filter((each) => each.name !== 'trace' && each.name !== 'screenshot'))], [], { requireCapture: true })[0], 'two parts').toMatch(/left no trace, no screenshot\)$/);
+  expect(fieldsOf(testInfo, [report('failed', [...whole.filter((each) => each.name !== 'trace'), { name: 'trace', path: testInfo.outputPath('gone.zip') }])], [], { requireCapture: true })[0], 'a trace named in the report whose file is gone').toMatch(/left no trace\)/);
+  expect(fieldsOf(testInfo, [report('failed', whole.filter((each) => each.name !== 'trace'))]), 'not asked for: as it was').toEqual([]);
+  const summary = jobCheck(testInfo, [report('failed', whole.filter((each) => each.name !== 'page-dom'))], [], { summary: 'e2e-screenshots-g', group: 'g', relativeTo: testInfo.outputDir }).text;
   expect(summary).toContain('### e2e (g): failed tests and what was kept of each');
   expect(summary).toContain('`vertical.spec.js:238` the Search dialog opens (project `desktop`, failed): Error: expect(locator).toBeVisible()');
   expect(summary).toContain('e2e-screenshots-g');
   expect(summary).toContain('  * trace: `trace.zip`');
   expect(summary).toContain('  * page-dom: **missing**');
-  expect(captureSummary([report('passed', whole)]), 'nothing failed, nothing said').toBe('');
+  expect(jobCheck(testInfo, [report('passed', whole)], [], { summary: '' }).text, 'nothing failed, nothing said').toBe('evidence: nothing missing in 1 report(s)\n');
 });
 
 test('the job-level check: a test that ended unexpectedly names a kernel ring or it is missing, a named error is repeated, no report is a failure', async ({}, testInfo) => {
@@ -1221,20 +1246,20 @@ test('the job-level check: a test that ended unexpectedly names a kernel ring or
   const stale = testInfo.outputPath('stale.reach.json');
   writeFileSync(stale, JSON.stringify({ redAt: 100, lastAt: 40, reaches: false, why: 'the last event is 60.0 s before the red' }));
   const report = (status, message, attachments = []) => ({ suites: [{ specs: [{ title: 'a test', file: 'a.spec.js', tests: [{ expectedStatus: 'passed', results: [{ status, errors: message ? [{ message }] : [], attachments }] }] }] }] });
-  expect(missingFields([report('failed', 'Error: EVIDENCE MISSING: kernel ring (not written)\n at x')])).toEqual(expect.arrayContaining(['kernel ring (not written) (test: a test)']));
-  expect(missingFields([report('failed', 'Error: expected 1 to be 2')])[0], 'a plain failure with no record').toMatch(/^kernel ring \(test "a test" ended failed and left no record/);
-  expect(missingFields([report('timedOut', 'Test timeout of 90000ms exceeded')])[0]).toMatch(/ended timedOut and left no record/);
-  expect(missingFields([report('failed', 'x', [{ name: 'flight-kernel', path: kept }, { name: 'flight-kernel-reach', path: reaching }])]), 'a record named in the report').toEqual([]);
-  expect(missingFields([report('failed', 'x', [{ name: 'flight-kernel', path: kept }, { name: 'flight-kernel-reach', path: stale }])])[0], 'a ring that ends before the red (a ring a fault stopped) is not a record of it').toMatch(/does not reach the red: the last event is 60.0 s before the red/);
-  expect(missingFields([report('failed', 'x', [{ name: 'flight-kernel', path: kept }])])[0], 'a ring with no reach record').toMatch(/has no reach record/);
-  expect(missingFields([report('failed', 'x', [{ name: 'flight-kernel', path: testInfo.outputPath('gone.gz') }])])[0], 'a record named but gone').toMatch(/left no record/);
-  expect(missingFields([report('failed', 'x')], [{ source: 'the runner', file: kept, test: 'file > a test', reach: { reaches: true } }]), 'a record the runner wrote').toEqual([]);
-  expect(missingFields([report('failed', 'x')], [{ source: 'the runner', file: kept, test: 'file > a test', reach: { reaches: false, why: 'stale' } }])[0], 'a record the runner wrote that stops before the red').toMatch(/does not reach the red: stale/);
-  expect(missingFields([report('passed')])).toEqual([]);
-  expect(missingFields([])).toEqual([]);
-  expect(missingFields([], [], { requireReport: true })[0]).toMatch(/^report \(no Playwright JSON report/);
-  expect(missingFields([{ errors: [{ message: 'Error: PREFLIGHT FAILED: watchdog: exited at start' }], suites: [] }])[0]).toMatch(/^watchdog: exited at start/);
-  expect(missingFields([report('passed')], [], { fatal: ['watchdog: no heartbeat for 9000 ms'] })).toEqual(['watchdog: no heartbeat for 9000 ms']);
+  expect(fieldsOf(testInfo, [report('failed', 'Error: EVIDENCE MISSING: kernel ring (not written)\n at x')])).toEqual(expect.arrayContaining(['kernel ring (not written) (test: a test)']));
+  expect(fieldsOf(testInfo, [report('failed', 'Error: expected 1 to be 2')])[0], 'a plain failure with no record').toMatch(/^kernel ring \(test "a test" ended failed and left no record/);
+  expect(fieldsOf(testInfo, [report('timedOut', 'Test timeout of 90000ms exceeded')])[0]).toMatch(/ended timedOut and left no record/);
+  expect(fieldsOf(testInfo, [report('failed', 'x', [{ name: 'flight-kernel', path: kept }, { name: 'flight-kernel-reach', path: reaching }])]), 'a record named in the report').toEqual([]);
+  expect(fieldsOf(testInfo, [report('failed', 'x', [{ name: 'flight-kernel', path: kept }, { name: 'flight-kernel-reach', path: stale }])])[0], 'a ring that ends before the red (a ring a fault stopped) is not a record of it').toMatch(/does not reach the red: the last event is 60.0 s before the red/);
+  expect(fieldsOf(testInfo, [report('failed', 'x', [{ name: 'flight-kernel', path: kept }])])[0], 'a ring with no reach record').toMatch(/has no reach record/);
+  expect(fieldsOf(testInfo, [report('failed', 'x', [{ name: 'flight-kernel', path: testInfo.outputPath('gone.gz') }])])[0], 'a record named but gone').toMatch(/left no record/);
+  expect(fieldsOf(testInfo, [report('failed', 'x')], [{ source: 'the runner', file: kept, test: 'file > a test', reach: { reaches: true } }]), 'a record the runner wrote').toEqual([]);
+  expect(fieldsOf(testInfo, [report('failed', 'x')], [{ source: 'the runner', file: kept, test: 'file > a test', reach: { reaches: false, why: 'stale' } }])[0], 'a record the runner wrote that stops before the red').toMatch(/does not reach the red: stale/);
+  expect(fieldsOf(testInfo, [report('passed')])).toEqual([]);
+  expect(fieldsOf(testInfo, [])).toEqual([]);
+  expect(fieldsOf(testInfo, [], [], { requireReport: true })[0]).toMatch(/^report \(no Playwright JSON report/);
+  expect(fieldsOf(testInfo, [{ errors: [{ message: 'Error: PREFLIGHT FAILED: watchdog: exited at start' }], suites: [] }])[0]).toMatch(/^watchdog: exited at start/);
+  expect(fieldsOf(testInfo, [report('passed')], [], { fatal: ['watchdog: no heartbeat for 9000 ms'] })).toEqual(['watchdog: no heartbeat for 9000 ms']);
 });
 
 test('what a system call that waits for ever looks like: the table reads epoll, poll, ppoll and read, and tells a timeout from none', async ({}, testInfo) => {
