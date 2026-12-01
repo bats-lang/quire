@@ -579,23 +579,27 @@ fn _cfi_of (book_high: int, book_low: int, id_high: Int, id_low: Int, want_end: 
 in found end
 
 (* The entries of the book at out[position], each after the one before *)
-fun _cfi_serialize {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | position + CFI_STORED_MAX * count <= n} .<count>.
-  (out: !$A.arrx(byte, l, n, arena), position: int position, list: !cfi_entries(count), book_high: int, book_low: int): [next:nat | next <= n] int next =
+fun _cfi_serialize {l:agz}{arena:addr}{n:int}{count:nat}{room:nat}{position:nat | position + CFI_STORED_MAX * room <= n} .<count>.
+  (out: !$A.arrx(byte, l, n, arena), position: int position, list: !cfi_entries(count), room: int room, book_high: int, book_low: int): [next:nat | next <= n] int next =
   case+ list of
   | cfi_nil() => position
   | @cfi_cons(other_book_high, other_book_low, id_high, id_low, start, start_len, finish, finish_len, rest) =>
-    if other_book_high = book_high && other_book_low = book_low then let
+    (* room entries fit the piece: the others are not written (a book holds at most ANNOTATIONS_MAX) *)
+    if room <= 0 then let
+        prval () = fold@(list)
+      in position end
+    else if other_book_high = book_high && other_book_low = book_low then let
         val () = $A.write_i32(out, position, id_high)
         val () = $A.write_i32(out, position + 4, id_low)
         val () = $A.write_byte(out, position + 8, start_len)
         val () = _put_bytes(start, start_len, out, position + 9, 0)
         val () = $A.write_byte(out, position + 9 + start_len, finish_len)
         val () = _put_bytes(finish, finish_len, out, position + 10 + start_len, 0)
-        val next = _cfi_serialize(out, position + 10 + start_len + finish_len, rest, book_high, book_low)
+        val next = _cfi_serialize(out, position + 10 + start_len + finish_len, rest, room - 1, book_high, book_low)
         prval () = fold@(list)
       in next end
     else let
-        val next = _cfi_serialize(out, position, rest, book_high, book_low)
+        val next = _cfi_serialize(out, position, rest, room, book_high, book_low)
         prval () = fold@(list)
       in next end
 
@@ -605,7 +609,8 @@ fn _cfi_key (letter_book_high: int, letter_book_low: int): [l:agz] $A.arr(byte, 
 fn _cfi_store (id_high: int, id_low: int): void = let
   val cell = _cfi_take()
   val+ @CfiCell(list) = cell
-  val total = _cfi_len(list)
+  val held = _cfi_len(list)
+  val total = (if held < ANNOTATIONS_MAX then held else ANNOTATIONS_MAX): [room:nat | room <= ANNOTATIONS_MAX] int room
 in
   if total <= 0 then let
       prval () = fold@(cell)
@@ -617,7 +622,7 @@ in
     | ~Piece(owner, out) => let
         val () = $A.write_text(out, 0, $A.text_lit("QF1"), 3)
         val () = $A.write_byte(out, 3, 10)
-        val used_len = _cfi_serialize(out, 4, list, id_high, id_low)
+        val used_len = _cfi_serialize(out, 4, list, total, id_high, id_low)
         prval () = fold@(cell)
         val () = _cfi_put(cell)
         val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
