@@ -104,8 +104,8 @@ narration's audio is, is not done). Leaving the chapter removes the element.
   controls, so reading aloud by speech takes its place and reads from the page; the
   SMIL's order and `media:active-class` are not used.
 * **The package's fonts are the Book font**: Font: Book loads the first font of the
-  manifest (`font/otf`, `ttf`, `woff`, `woff2`) for the text, since the book's CSS is
-  dropped (#411).
+  manifest (`font/otf`, `ttf`, `woff`, `woff2`) for the text, as the Font setting says
+  (the book's own `@font-face` is read as well, `book-text.md`).
 
 ## Obfuscated fonts are undone (#410)
 
@@ -143,15 +143,17 @@ copied by `_font_locate`). Which algorithm a font has comes from
 A must test stays failing only where two documented behaviours conflict, and the one
 that wins is named:
 
-* **The book's CSS is not applied (#411) wins over the suite's CSS tests**
-  (`cnt-svg-css-inclusion`, `lay-pp-xhtml-icb`,
-  `_multi`, `_multi_declarations`, `_repeated-in-meta`, `_units`, the deprecated
-  `lay-fxl-*` copies, `css-epub-*`, `mol-css`, `ocf-font_obfuscation`): each asks that a
-  rule of the book's style sheet change how its text is drawn. The colours are the app's,
-  each text and ground pair proven 4.5:1 in each theme (`SURF`), and the size, margins,
-  spacing, Justify, Hyphenation and Font settings are the reader's; a book's colours or
-  sizes would break the proofs and the settings. Readium CSS (Thorium) keeps publisher
-  styles by default; Quire is the other way round, on purpose.
+* **The book's CSS is applied where the css package can state it (#1063)**, and fails where
+  it cannot: the rows `lay-pp-xhtml-icb`, `_multi`, `_multi_declarations`, `_repeated-in-meta`
+  and `_units` pass since #1066 (a fixed page keeps the book's sheet, in the fixed grammar of
+  the css package, clipped at the page's box, and the dark themes take its colours as in
+  reflow). `cnt-svg-css-inclusion` still fails: the page's `<style>` that paints an svg needs
+  the css package's walk for plain selectors (no `[data-book-element]` scope, no container
+  prefix), which it has not (the change is bats-lang/css's, named on quire#1149, blocked on bats-lang/css#104).
+  `css-epub-*`, `mol-css` and `ocf-font_obfuscation` stay failing by the decisions below.
+  The colours are the app's, each text and ground pair proven 4.5:1 in each theme (`SURF`),
+  and the size, margins, spacing, Justify, Hyphenation and Font settings are the reader's, so
+  a book's rule loses to them (`reader-base` and `book` layers, `book-text.md`).
 * **`pkg-manifest-unlisted-resource`**: `epub-format.md`.
 * **The 14 failing `should` tests are decided not to be followed (#829, keyword: should decisions)**:
   `css-epub-*`, `lay-pp-xhtml-icb_invalid_meta`, `mol-css`, `ocf-font_obfuscation` and
@@ -181,7 +183,8 @@ one DOM shared with its own interface, so a `<style>` in an svg would be a globa
 that could restyle the interface (what the proofs of `style.bats` and #411 are about), an
 id could collide with the app's, and a book may never put a script-capable element there.
 A sandboxed image has the same drawing, its own style scope and no script or outside load.
-Cost: the page CSS does not reach it (`cnt-svg-css-inclusion`), its links and scripts do
+Cost: the page CSS does not reach it (`cnt-svg-css-inclusion`: the page's `<style>` needs a
+plain-selector walk in the css package, quire#1149 and bats-lang/css#104), its links and scripts do
 nothing, it uses system fonts, and a dark theme does not recolour its black text (the image
 dimming setting applies).
 
@@ -217,7 +220,7 @@ engine; Chromium has MathML Core since 109. `e2e/math-native.spec.js`,
 A picture of an equation (a PNG, an inline `<svg>`, an `<img src="x.svg">`) is a picture of
 text. Two decisions:
 
-* **A picture grows with the reader's text size.** Quire drops the book's CSS, so the `em`
+* **A picture grows with the reader's text size.** Quire's reader settings outrank the book's sizes, so the `em`
   heights publishers give such pictures are not there. A picture is its own size at the
   default text size (18px) and is scaled by the reader's size from there (`--image-zoom`, in
   thousandths, written by `_apply_type` in `src/settings.bats`; CSS `zoom` in
