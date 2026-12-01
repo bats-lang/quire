@@ -250,6 +250,45 @@ in
   | ~$R.ok(fd) => small_in_fd(fd)
 end
 
+fn large_in_fd (fd: $F.fd): small_text =
+  case+ $F.fd_size(fd) of
+  | ~$R.err(e) => let
+      val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+    in small_of_error(e) end
+  | ~$R.ok(z) =>
+    if z > 1048575 then let
+      val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+    in small_too_large() end
+    else let
+      val buf = $A.alloc<byte>(z + 1)
+      val got = $F.file_read(fd, buf, z + 1)
+      val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+    in
+      case+ got of
+      | ~$R.err(e) => let
+          val () = $A.free<byte>(buf)
+        in small_of_error(e) end
+      | ~$R.ok(k) =>
+        if k = z then small_ok(buf, z)
+        else let
+          val () = $A.free<byte>(buf)
+        in small_unreadable($F.DeviceError()) end
+    end
+
+(* The file at the path (consumed), read whole, at most 1048575 bytes (a published archive) *)
+#pub fn read_large {l:agz} (path: $A.arr(byte, l, 8192)): small_text
+
+implement read_large (path) = let
+  val @(fz, bv) = $A.freeze<byte>(path)
+  val opened = $F.file_open(bv, 8192, $F.ReadOnly(), $F.OpenExisting(), 0)
+  val () = $A.drop<byte>(fz, bv)
+  val () = $A.free<byte>($A.thaw<byte>(fz))
+in
+  case+ opened of
+  | ~$R.err(e) => small_of_error(e)
+  | ~$R.ok(fd) => large_in_fd(fd)
+end
+
 (* ============================================================
    A directory's names
    ============================================================ *)
