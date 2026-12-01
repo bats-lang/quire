@@ -48,7 +48,7 @@ BOOK_KIND = 1
 # table that ever shipped is a prefix of this list on top of the first table's groups (the req and opt ones),
 # and e2e/old-library.spec.js opens a library of each: tests/static/groups.py fails a group that is not
 # here, one added as "req" or "opt", and a table with no such library.
-RELEASES = [("prog", "bb473e5"), ("tdir", "04dcf63"), ("snum", "6002bcf")]
+RELEASES = [("prog", "bb473e5"), ("tdir", "04dcf63"), ("snum", "6002bcf"), ("cfip", "d506f83")]
 INDEX_GROUPS = [
   ("LEGA", "opt", [("legacy_size", "i"), ("legacy_sum", "i")]),
   ("NAMS", "req", [("name_count", "i")] + [(f"name{k}", "s") for k in range(8)]),
