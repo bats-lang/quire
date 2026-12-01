@@ -40,7 +40,7 @@
   {"name": "playwright's configuration", "changes": [["M", "playwright.config.js"]], "e2e": "all", "static": "all"},
   {"name": "assets", "changes": [["M", "assets/fonts/inter-latin.woff2"]], "e2e": "all", "static": "all"},
   {"name": "a path no rule knows", "changes": [["A", "somewhere/new-thing.bin"]], "e2e": "all", "static": "all"},
-  {"name": "a script no rule knows", "changes": [["M", "scripts/gen-record.py"]], "e2e": "all", "static": "all"},
+  {"name": "a script no rule knows", "changes": [["M", "scripts/gen-harmony.py"]], "e2e": "all", "static": "all"},
   {"name": "the docs and a source file", "changes": [["M", "CLAUDE.md"], ["M", "src/reader.bats"]], "e2e": "all", "static": "all"},
   {"name": "a spec and a fixture", "changes": [["M", "e2e/folders.spec.js"], ["M", "tests/static/reject/clip-past-end/snippet.bats"]], "e2e": ["library"], "static": ["checkers", "reject/clip-past-end"]},
   {"name": "an empty diff cannot be explained", "changes": [], "e2e": "all", "static": "all"}

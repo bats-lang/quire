@@ -241,6 +241,8 @@ RULES = [
         'test/*.js', 'vitest.config.js', 'tests/codec/**', 'tests/css-size/**',
         'tests/layout-cap/**', 'tests/version/**', 'tools/review-churn/**',
     ], NONE, NONE),
+    # The record generator (quire#920): its tests are the build job's; its tables are read by groups.py
+    Rule('the record generator', ['tools/record-gen/**'], NONE, only_checkers),
     Rule('test books', ['test/fixtures/**'], e2e_by_name, NONE),
     Rule('home page', ['homepage/**'], ALL, NONE),
     # The e2e suite: the specs it reaches; the static checkers that read e2e/
