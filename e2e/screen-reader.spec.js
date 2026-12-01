@@ -37,7 +37,11 @@ test('Virtual Screen Reader (simulation): the bottom bar says its controls, in o
   await showChrome(page);
   const phrases = await spoken(bottomBar(page));
   expect(phrases[0]).toMatch(/^toolbar, Page controls/);
-  expect(announced(phrases, ['button']), phrases.join(' | ')).toEqual([
+  // Next chapter (a book of more than one chapter) and Read aloud (a browser that
+  // speaks) are shown only where there is something to do, so the walk of this
+  // machine may or may not say them: the others are always there, in this order
+  const conditional = /^button, (Next chapter|Previous chapter|Read aloud)/;
+  expect(announced(phrases, ['button']).filter(p => !conditional.test(p)), phrases.join(' | ')).toEqual([
     'button, Previous page',
     'button, Next page',
     'button, Contents',
@@ -60,22 +64,23 @@ test('Virtual Screen Reader (simulation): the nested Contents says each entry wi
   const phrases = await spoken(panel);
   expect(phrases[0]).toBe('tabpanel, Contents');
   // an entry is a list item at its depth (level), its place among its
-  // siblings (position) and their number (set size), then its name
+  // siblings (position) and their number (set size), then its name and whether
+  // it is the current one (the book opens at its first entry)
   expect(announced(phrases, ['listitem', 'button']), phrases.join(' | ')).toEqual([
     'listitem, level 1, position 1, set size 2',
-    'button, Part One',
+    'button, Part One, current item',
     'listitem, level 2, position 1, set size 2',
-    'button, Section A',
+    'button, Section A, not current item',
     'listitem, level 3, position 1, set size 1',
-    'button, Subsection A1',
+    'button, Subsection A1, not current item',
     'listitem, level 4, position 1, set size 1',
-    'button, Detail A1a',
+    'button, Detail A1a, not current item',
     'listitem, level 2, position 2, set size 2',
-    'button, Section B',
+    'button, Section B, not current item',
     'listitem, level 1, position 2, set size 2',
-    'button, Part Two',
+    'button, Part Two, not current item',
     'listitem, level 2, position 1, set size 1',
-    'button, Section C',
+    'button, Section C, not current item',
   ]);
   expect(errors).toEqual([]);
 });
