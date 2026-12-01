@@ -198,7 +198,7 @@ hypothesis makes the context contradictory and anything is proved; so do nested 
 (`h/256 + 256*(l mod 256)`), a product passing 2^32 (`v == 4096*b`) and matched copies of
 arith's `ROTR1`. CI uses the infinite-precision GMP build, whose risk is a proof it cannot
 answer in time (bats's setup action's caps end that); `tests/static/solver/` (run by
-`tests/static/solver.py`, the `solver` member) holds the cases. `tests/static/literals.py` fails the checkers on a literal of 2 to
+the bats runner `tests/static/solver/runner`, the `solver` member) holds the cases. `tests/static/literals.py` fails the checkers on a literal of 2 to
 the 29 or more in `src/` (a run-time value marked `(* wide *)` is exempt). Rules for a
 proof's arithmetic:
 
