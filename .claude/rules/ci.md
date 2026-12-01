@@ -280,8 +280,9 @@ green `check`, an approving review and a clean merge state with no `Plan check:`
 
 * **The decision is pitboss's own parser, not a copy.** `check.yml`'s job `check-ready` runs `pitboss check-ready
   bats-lang/quire <number>` (pipx, pitboss pinned by commit; one call): pitboss reads the PR as its sweep does, with
-  the PR's own CI state ignored (it runs inside that CI), and exits non-zero unless the state is past the plan
-  check. So the digest of the Plan (`digests.plan_digests`, the run and job ids of Actions addresses dropped), what
+  the PR's own CI state ignored (it runs inside that CI), and exits 0 only for a state past the plan check
+  (`CHECKS_PENDING`, `MERGEABLE`, `QUEUEABLE`, `QUEUED`, `RELOCK`; pitboss at 7aee0c0, dev-skill-up/pitboss#586,
+  keyword there: check-ready). It takes the number or the merge queue's branch. So the digest of the Plan (`digests.plan_digests`, the run and job ids of Actions addresses dropped), what
   a plan check comment is (`thread.FORMS`, a trusted author: OWNER, MEMBER or COLLABORATOR) and which check counts
   (`facets.plan_of`: the newest `Plan check:` whose `Plan-digest:` is the current Plan's) are pitboss's, and the
   gate cannot disagree with the sweep. Python rules copied into `guidelines.py` would drift from pitboss (the
@@ -303,10 +304,14 @@ green `check`, an approving review and a clean merge state with no `Plan check:`
 * **Required**: the ruleset requires `check`, `android / build-android` and `android / smoke-test`; `check-ready` is
   required once a repository admin adds it to the rule for `main` (human only). Until then the merge queue's
   group run still shows it red beside `check`.
-* **Shown on quire#1157's own answers**: pitboss's parser at the pin names #1157 `PLAN_UNCHECKED` (digest
-  `b3955de6f9e958e5`); with a trusted `Plan check: ok` of that digest added it is past the check
-  (`DRAFT_UNREVIEWED`); with the Plan then edited, `PLAN_UNCHECKED` again; a refused check, a check of another
-  digest and a check by a CONTRIBUTOR do not pass. The answers and the replay are in the pull request.
+* **What green needs**: a state past the plan check, so also an approving review in pitboss's form of the current
+  head and Plan (`Plan:`, `Execution:`, `Body:` and `Plan-digest:` lines); a review without its grades is read as
+  no review (`UNREVIEWED`), and is red here as it is in the sweep.
+* **Shown on quire#1157's own answers** (pitboss 7aee0c0, its gh answers recorded and replayed): #1157 as it is and
+  as it was when enqueued (ready) is `PLAN_UNCHECKED`, exit 1; with a trusted `Plan check: ok` of its digest
+  `b3955de6f9e958e5` and a review in pitboss's form after it, `CHECKS_PENDING`, exit 0; with the Plan then edited,
+  `PLAN_UNCHECKED`, exit 1; a refused check (`PLAN_REFUSED`), a check of another digest and a check by a CONTRIBUTOR
+  exit 1. The run and the answers are in the pull request.
 
 The static groups (`tests/groups.json`) are balanced by measured time (#618):
 `build` pays the app's cold check once, and every group that needs the compiler
