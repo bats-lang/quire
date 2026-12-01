@@ -3178,10 +3178,13 @@ fun _annotations_take {left:nat} .<left>. (k: int, left: int left): void =
       if start < 0 then _words_take()
       else if left <= 0 then _words_take()
       else let
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-        val pending = $IDB.idb_get(key_bytes, 15)
-        val () = release_bytes(key_frozen, key_bytes)
       in
+        (* the book's CFIs are read first, so that what is stored with them keeps them (keyword: annotation-cfi) *)
+        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) => let
+          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
+          val pending = $IDB.idb_get(key_bytes, 15)
+          val () = release_bytes(key_frozen, key_bytes)
+        in
         $P.finish<$IDB.lookup>(pending, llam(found) => let
           val stored = lookup_content(found)
           val readable = (case+ stored of ContentUnreadable() => false | _ => true): bool
@@ -3200,6 +3203,7 @@ fun _annotations_take {left:nat} .<left>. (k: int, left: int left): void =
                     else _content_free(own))
                 in _held_free(_held_swap(_written, Held(file_owner, bytes, size, names_at, books, devices))) end))
         in _annotations_take(k + 1, left - 1) end)
+        end)
       end
     end
 
@@ -3488,16 +3492,22 @@ fun _books {book_index,count:nat | book_index <= count} .<count - book_index>. (
         val () = _push(backup_book_chunk(book_index, numbers, ~(!_books_written)))
         val () = !_books_written := true
         val () = $A.free<Int>(numbers)
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-        val pending = $IDB.idb_get(key_bytes, 15)
-        val () = release_bytes(key_frozen, key_bytes)
       in
+        (* the book's CFIs are read first: its annotations carry them (keyword: annotation-cfi) *)
+        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) => let
+          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
+          val pending = $IDB.idb_get(key_bytes, 15)
+          val () = release_bytes(key_frozen, key_bytes)
+        in
         $P.finish<$IDB.lookup>(pending, llam(found) => let
           (* a record that could not be read is not taken for none: the
              file's annotations go back as they are *)
           val own = _content_of(lookup_content(found))
+          val () = annot_cfi_book(id_high, id_low)
           val () = _push(_annotations_chunk(own, id_high, id_low))
+          val () = annot_cfi_forget(id_high, id_low)
         in _books(book_index + 1, count) end)
+        end)
       end)
 
 (* The merge of the file read (held in _remote) and this device's,
