@@ -610,6 +610,16 @@ jobs:
           # shots are empty boxes without one (quire#359, #932; vertical.spec.js checks it)
           japanese-font: "true"
 
+      - name: Set up bats
+        if: env.GROUP_RUN == 'yes'
+        uses: bats-lang/bats/.github/actions/setup@beea2e7268f70d3fe490fd2a10b4f61c53a5e949 # bats main beea2e7
+
+      # the evidence check is a bats program (quire#1193, bats-lang/repository-prototype#753)
+      - name: Build the evidence check
+        if: env.GROUP_RUN == 'yes'
+        working-directory: tools/evidence-check
+        run: bats build
+
       # Each spec of the group, and only those: the filters must name
       # exactly as many files as the group lists
       - name: Run e2e tests
@@ -636,7 +646,7 @@ jobs:
       # tooling: the check and the summary move to gen-pwa test's evidence check with bats-lang/pwa#260
       - name: Evidence check
         if: always() && env.GROUP_RUN == 'yes'
-        run: node e2e/evidence-check.js "$RUNNER_TEMP/e2e-timings" --results test-results --require-report --require-capture --group "${{ matrix.group }}" --summary "e2e-screenshots-${{ matrix.group }},e2e-report-${{ matrix.group }},e2e-stall-captures-${{ matrix.group }}"
+        run: tools/evidence-check/dist/debug/evidence_check "$RUNNER_TEMP/e2e-timings" --results test-results --require-report --require-capture --group "${{ matrix.group }}" --summary "e2e-screenshots-${{ matrix.group }},e2e-report-${{ matrix.group }},e2e-stall-captures-${{ matrix.group }}"
 
       # Chromium's public AddressSanitizer build (pinned by file and SHA-256; position 1625077, Chromium 149.0.7827.0, the
       # branch of the headless shell the suite runs; the server's md5 of the file was checked against the download), run on
@@ -681,13 +691,13 @@ jobs:
 
       - name: Sanitizer reports
         if: always() && env.GROUP_RUN == 'yes' && matrix.group == 'reading-tools'
-        run: node e2e/evidence-check.js --sanitizer "$QUIRE_SANITIZER_LOGS"
+        run: tools/evidence-check/dist/debug/evidence_check --sanitizer "$QUIRE_SANITIZER_LOGS"
         env:
           QUIRE_SANITIZER_LOGS: ${{ runner.temp }}/sanitizer-reports
 
       - name: Evidence check of the sanitizer run
         if: always() && env.GROUP_RUN == 'yes' && matrix.group == 'reading-tools'
-        run: node e2e/evidence-check.js "$RUNNER_TEMP/sanitizer-timings" --results test-results-sanitizer --require-report
+        run: tools/evidence-check/dist/debug/evidence_check "$RUNNER_TEMP/sanitizer-timings" --results test-results-sanitizer --require-report
 
       - name: Upload sanitizer reports
         if: always() && env.GROUP_RUN == 'yes' && matrix.group == 'reading-tools'
