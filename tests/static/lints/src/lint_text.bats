@@ -183,7 +183,7 @@ end
 implement print_path (path, p) = print_span(path, p, 0, p)
 
 (* ============================================================
-   A file read whole, at most 65536 bytes
+   A file read whole, at most 65536 bytes (read_large: 1048575)
    ============================================================ *)
 
 #pub datavtype small_text =
@@ -211,13 +211,13 @@ implement small_of_error (e) =
   | $F.IsADirectory() => small_absent()
   | _ => small_unreadable(e)
 
-fn small_in_fd (fd: $F.fd): small_text =
+fn small_in_fd {cap:nat | cap <= 1048575} (fd: $F.fd, cap: int cap): small_text =
   case+ $F.fd_size(fd) of
   | ~$R.err(e) => let
       val () = $R.discard<int><$F.io_error>($F.file_close(fd))
     in small_of_error(e) end
   | ~$R.ok(z) =>
-    if z > 65536 then let
+    if z > cap then let
       val () = $R.discard<int><$F.io_error>($F.file_close(fd))
     in small_too_large() end
     else let
@@ -247,7 +247,22 @@ implement read_small (path) = let
 in
   case+ opened of
   | ~$R.err(e) => small_of_error(e)
-  | ~$R.ok(fd) => small_in_fd(fd)
+  | ~$R.ok(fd) => small_in_fd(fd, 65536)
+end
+
+(* The same, for a file of at most 1048575 bytes (the largest array the array package allocates, less the byte the read asks for
+   past the end; keyword: e2e waits, quire#1205: a spec of e2e/ is over 65536 bytes). A larger file is small_too_large. *)
+#pub fn read_large {l:agz} (path: $A.arr(byte, l, 8192)): small_text
+
+implement read_large (path) = let
+  val @(fz, bv) = $A.freeze<byte>(path)
+  val opened = $F.file_open(bv, 8192, $F.ReadOnly(), $F.OpenExisting(), 0)
+  val () = $A.drop<byte>(fz, bv)
+  val () = $A.free<byte>($A.thaw<byte>(fz))
+in
+  case+ opened of
+  | ~$R.err(e) => small_of_error(e)
+  | ~$R.ok(fd) => small_in_fd(fd, 1048575)
 end
 
 (* ============================================================

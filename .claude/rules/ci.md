@@ -200,6 +200,17 @@ each a refusal where the Python raised or read differently: a `file` that cannot
 `\n` only (the Python's text mode also took `\r\n` and `\r` as line ends); a space is an ASCII one. Because `checkers` now needs the
 compiler, `scripts/affected.py` gives a group that runs only `checkers` `bats: true`.
 
+**The third lint is bats too (keyword: e2e waits, quire#976, quire#1205).** `e2e_waits [<root>]` (`tests/static/lints/src/bin/e2e_waits.bats`, in
+`checkers`) reads the sources of `<root>/e2e/` (`.js`, `.mjs`, `.cjs`, node_modules left out) and refuses a fixed wait (`waitForTimeout(`, or
+`setTimeout(` with a bare function or a resolving arrow as its callback and a delay that is not 0, unless it is the span helper's definition or a
+kept handle cleared within 15 lines), a `.fixme(` whose first argument is not a ticketed string (or `true,` and one), and a second definition of
+the span helper `lasting`; its calls are printed as `span:` lines. It is the port of `e2e_waits.py` (the test of which, `e2e_waits_test.py`, is
+the trees of `tests/static/e2e_waits/`: `accept/<name>` must pass, with the `span:` line of its `expect` if it has one, `reject/<name>` must fail with
+its `expect` and `count` findings, one when there is no `count`; the verdict is the last line `<n> fixed waits in <k> files of e2e/, <m> refused`).
+Differences from the Python: the allowance list is gone (it was empty since #985; a wait is refused wherever it is); a file over 1048575 bytes or
+unreadable is a finding of its own; a directory nested deeper than 16 levels is a finding; a line is split at `\n` only, a space and a word
+character are ASCII, a symbolic link to a directory is entered; a finding does not say how many waits the file has.
+
 ### The solver fixtures written from the sources (keyword: solver fixtures, #837 to #841, pieces of #594)
 
 `tests/static/solver.py` runs the files of `tests/static/solver/{accept,reject}/` with the machine's
