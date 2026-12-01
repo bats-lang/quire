@@ -768,8 +768,8 @@ jobs:
   # The one check main's branch protection requires: every group passed
   # (a group skipped or cancelled is not a pass). A group the plan showed
   # unaffected (#619) is a job that ran and ended after its first step, so it
-  # passes as itself, and the plan's selection is printed here, beside the
-  # results, with the reason of each path in the plan job's summary
+  # passes as itself, and the plan's selection and the reason of each path are
+  # in the plan job's log and summary
   check:
     if: always() && github.event.action != 'destroyed'
     needs: [plan, queue, checked, build, static, e2e]
@@ -778,49 +778,24 @@ jobs:
       - name: Start the job's clock
         run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 
-      # What the plan selected, printed beside the results (as the aggregator
-      # printed it before the action of repository-prototype, #328)
-      - name: What the plan selected
-        env:
-          E2E_RUN: ${{ needs.plan.outputs.e2e_run }}
-          STATIC_RUN: ${{ needs.plan.outputs.static_run }}
-        run: |
-          echo "e2e groups run (false: shown unaffected by the change): $E2E_RUN"
-          echo "static members run, by group: $STATIC_RUN"
+      # No shell in this job's summary (quire#1201, we write bats, not shell): the plan job
+      # prints what it selected (`scripts/ci-groups.py plan`, its summary), and the two
+      # facts only this job has are in step names, which take expressions (the queue's
+      # reason and run: queue-passed, #882; a draft's scope: #978, keyword: draft)
 
       # The app's check failed: `build` went on to the end as a success so that
-      # this is the one failed job of the run (keyword: checked app, #974)
-      - name: The app passed its check
-        env:
-          APP_CHECK: ${{ needs.checked.outputs.app }}
-        run: |
-          if [ "$APP_CHECK" != success ]; then
-            echo "::error::bats check of the app did not pass (the step 'Check the app' of job checked ended: '$APP_CHECK')"
-            exit 1
-          fi
-
-      # Why the groups did not run again, when they did not: the queue run that
-      # passed this commit (pwa's queue-passed, #882). No compiler is set up in
-      # this job, so the only avenue is the shell that already prints above
-      - name: Why the groups did not run again
-        env:
-          QUEUE_SKIP: ${{ needs.queue.outputs.skip }}
-          QUEUE_RUN_URL: ${{ needs.queue.outputs.run_url }}
-          QUEUE_REASON: ${{ needs.queue.outputs.reason }}
-        run: |
-          echo "queue-passed: skip=$QUEUE_SKIP: $QUEUE_REASON"
-          echo "queue-passed run: $QUEUE_RUN_URL"
-          echo "queue-passed: skip=$QUEUE_SKIP, $QUEUE_REASON ($QUEUE_RUN_URL)" >> "$GITHUB_STEP_SUMMARY"
+      # this is the one failed job of the run (keyword: checked app, #974). The
+      # aggregator reads a job's result, so the app's outcome is given to it as one
+      - name: The app passed its check (the step 'Check the app' of job checked)
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2c1ee072464c01f2c47d8fe2f380e9b3c58751d4 # repository-prototype main 2c1ee07
+        with:
+          jobs: app
+          results: ${{ toJSON(fromJSON(format('{{"app":{{"result":"{0}"}}}}', needs.checked.outputs.app))) }}
 
       # A draft pull request ran `plan` and `build` only (#978, keyword: draft):
       # `check` asks for those two and says so, so a draft head has a completed
-      # `check` run that a reviewer can read, and the summary says what it was
-      - name: A draft ran plan and build only
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        run: |
-          echo "### Draft: plan and build only" >> "$GITHUB_STEP_SUMMARY"
-          echo "static, e2e and android are not run for a draft; marking the pull request ready runs the whole check on this head." >> "$GITHUB_STEP_SUMMARY"
-      - name: Plan and build passed
+      # `check` run that a reviewer can read
+      - name: Plan and build passed (a draft; static, e2e and android are not run, marking the pull request ready runs the whole check on this head)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
         uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2c1ee072464c01f2c47d8fe2f380e9b3c58751d4 # repository-prototype main 2c1ee07
         with:
@@ -830,7 +805,7 @@ jobs:
       # Every job in needs must have passed: skipped, cancelled and failed are
       # not a pass, and a job missing from needs fails (repository-prototype's
       # check-aggregate, #328, called by commit)
-      - name: Every group passed
+      - name: Every group passed (queue-passed skip=${{ needs.queue.outputs.skip }}, ${{ needs.queue.outputs.reason }}, ${{ needs.queue.outputs.run_url }})
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
         uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2c1ee072464c01f2c47d8fe2f380e9b3c58751d4 # repository-prototype main 2c1ee07
         with:

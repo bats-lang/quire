@@ -396,7 +396,7 @@ each kind selects) and prints each path's reason in its summary. Rules:
   check` of the app and the PWA, under 15 minutes) run on every push to a draft; `queue`, `static`, `e2e` and
   `android` carry `github.event_name != 'pull_request' || !github.event.pull_request.draft` (beside the
   app's check having passed, #974) and are skipped. `check` runs on a draft too and asks for `plan` and `build` only (the step "Plan and
-  build passed", with a summary that says the rest was not run), so a draft head has a completed
+  build passed", whose name says the rest was not run), so a draft head has a completed
   `check` run. Research for the choice: a skipped job counts as passed for a required check (GitHub's
   troubleshooting page), so a skipped `check` would read the same as a green one while reporting nothing;
   a `check` that ran and passed two jobs says what it did, and a draft cannot merge in any case. The
@@ -416,8 +416,8 @@ each kind selects) and prints each path's reason in its summary. Rules:
   `workflow_dispatch` and a pull request run everything. `static` and `e2e` read `skip`: on `true`
   a group is a job that runs and ends after its first step, as an unaffected group does (a skipped
   job would fail `check`). `build`, `android` and `play-internal` never read it, so the AAB that
-  goes to Play is built and signed in the push run. `check` needs `queue`, prints its reason and
-  writes its `run_url` to the step summary. Tested: `Workflow` in `tests/static/affected_test.py`.
+  goes to Play is built and signed in the push run. `check` needs `queue` and puts its reason and
+  `run_url` in the name of the step "Every group passed" (no shell writes a summary there, #1201). Tested: `Workflow` in `tests/static/affected_test.py`.
 * **The merge queue's group runs everything, by decision (#656).** Its diff
   (against `HEAD^1`) is one PR's, so a selection by it would be the PR's own
   and would miss what two PRs do together, which is what the queue is for
