@@ -1067,7 +1067,8 @@ class FreeSlotOrder(unittest.TestCase):
         text = read_root('.claude', 'orchestration.md')
         section = text.split('## Agents and slots', 1)[1].split('\n## ', 1)[0]
         self.assertIn('ListAgents', section)
-        self.assertIn('order of the reference\'s "Agents and slots"', section)
+        self.assertIn('`plugins/pitboss/skills/sweep/references/rules.md` ("Agents and slots")', section)
+        self.assertNotIn('runs this section', section)
 
 
 class NextReadsEveryRepository(unittest.TestCase):
