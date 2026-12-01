@@ -46,6 +46,8 @@ const run = (process.env.PLAYWRIGHT_JSON_OUTPUT_NAME || '').match(/(?:^|[\\/])(s
 if (run && !process.env.PLAYWRIGHT_HTML_OUTPUT_DIR) process.env.PLAYWRIGHT_HTML_OUTPUT_DIR = `playwright-report/${run}`;
 
 export default defineConfig({
+  // slow tests are analysed and kept on purpose, so Playwright's slow-test warning is off (quire#942)
+  reportSlowTests: null,
   testDir: './e2e',
   // every spec's test carries the stall watch (e2e/stall-capture.js, #244)
   globalSetup: './e2e/global-setup.js',

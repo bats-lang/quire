@@ -4,6 +4,8 @@
 import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
+  // slow tests are analysed and kept on purpose, so Playwright's slow-test warning is off (quire#942)
+  reportSlowTests: null,
   testDir: '.',
   testMatch: /\.case\.js$/,
   // in the run's own directory (its working directory): runs side by side must not clear each other's results
