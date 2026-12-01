@@ -199,23 +199,23 @@ only when the errors are exactly those; one without it fails. `solver.py --recor
 read and commit. patsopt reports the first unsolved constraint of a file only, so a fixture holds one
 false claim.
 
-* **Written from the text, not retyped.** `tests/static/proof_sources.py` reads the declarations of
+* **Written from the text, not retyped.** `tools/solver-fixtures` (a bats command, `solver_fixtures GENERATOR`; quire#1210) reads the declarations of
   `src/*.bats` and of the locked packages' archives (array, arith, css: `PROVIDERS`) and writes a
-  declaration with what it uses as a `.dats` needing the prelude only. Four generators use it, each
+  declaration with what it uses as a `.dats` needing the prelude only. Eight generators use it, each
   with `--check` (run by `run.sh`'s `solver` member): it writes the fixtures again and fails when a
   committed one differs, is missing, or belongs to nothing, so a changed lemma, dataprop or constant
   changes its fixture or fails the check. Each writes the unchanged text to `accept/` as the control, so a
   rejection is the change's and not a typo of the copy.
-  * `gen_luminance.py`: the `prval L_<rrggbb>` constants of `src/palette_proofs.bats` (60), the low
+  * `luminance`: the `prval L_<rrggbb>` constants of `src/palette_proofs.bats` (60), the low
     and the high bound of each plus one.
-  * `gen_lemmas.py`: the lemmas that conclude `FALSEP()`, an `EQFD`, a tuple or a bare existential, which
+  * `lemmas`: the lemmas that conclude `FALSEP()`, an `EQFD`, a tuple or a bare existential, which
     `mutation_check.py` makes no mutant of: the lemma under a statement that is false (a guard shifted
     so that the premises can both hold, or the conclusion changed).
-  * `gen_guards.py`: each atom of the guard of each dataprop constructor of `src/`, shifted by one
-    in a probe that states the constructor under the weaker guard (`--list` prints them), a probe that the
+  * `guards`: each atom of the guard of each dataprop constructor of `src/`, shifted by one
+    in a probe that states the constructor under the weaker guard, a probe that the
     guards hold of some values (also css's HUE, SATNEAR and CONTRAST), and an accept control for each
     dataprop. FALSEP's constructor, whose two atoms exclude each other, is `falsep-made-at-*`.
-  * `gen_vacuity.py`: the contexts `proofs_audit.py` flags (below).
+  * `vacuity`: the contexts `proofs_audit.py` flags (below).
 * **The audit's verdicts** (`tests/static/proofs_audit_verdicts.txt`). Each HIGH row of
   `proofs_audit.py` over `src/` and over the locked packages (`--lock bats.lock --repository`) is
   keyed by scope, file, the declaration it is in and its kind, and names the reject fixtures that put a
