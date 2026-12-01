@@ -761,13 +761,28 @@ test('a ring lock that is empty, is not a time, or is older than the stale limit
 });
 
 // The re-creation of the lock (ring lock): a file with the same content replaces it at one instant, so no instant has no lock; `gap` is called after the sibling is written and before the rename.
+// The new lock must get the inode of the first (#1224). A filesystem gives a new file the lowest free inode, not the one just freed: a lower inode freed by another process
+// (a parallel worker removing its files) is taken first, and repeating the replacement then only alternates between two other inodes (measured: 100 of 100 rounds never
+// returned with 5 lower inodes free). So the first lock is replaced once (its inode is free), then files are made and kept, each taking the next lowest free inode, until one
+// has the first lock's inode, and that one replaces the lock, again at one instant. The probes are removed at the end.
 const recreateSource = `
 function recreate(path, gap) {
-  const before = statSync(path).ino; // the inode the filesystem may give again (ext4 and tmpfs do on the next file made)
+  const before = statSync(path).ino; // the inode the filesystem may give again (ext4 and tmpfs do)
   const text = readFileSync(path, 'utf8'); // the same content, so the content alone does not tell the two locks apart
+  const replace = (from) => { gap(); renameSync(from, path); };
+  writeFileSync(path + '.next', text); replace(path + '.next'); // the first lock's inode is free from here
+  const probes = [];
   let reused = false;
-  for (let tries = 0; tries < 1000 && !reused; tries++) { writeFileSync(path + '.next', text); gap(); renameSync(path + '.next', path); reused = statSync(path).ino === before; }
-  return reused;
+  for (let rounds = 0; rounds < 20 && !reused; rounds++) {
+    for (let made = 0; made < 20000 && !reused; made++) {
+      const probe = path + '.probe' + probes.length;
+      writeFileSync(probe, text);
+      if (statSync(probe).ino === before) { replace(probe); reused = true; } else probes.push(probe);
+    }
+    if (!reused) { for (const probe of probes.splice(0)) unlinkSync(probe); writeFileSync(path + '.next', text); replace(path + '.next'); } // another process took it: free the probes and go again
+  }
+  for (const probe of probes) unlinkSync(probe);
+  return { reused, probes: probes.length };
 }
 `;
 // A live holder as another process plays it: `steps` is [[ms, 'write' | 'unlink', content]], from the moment the script starts, on the lock `path`.
@@ -780,7 +795,7 @@ for (const [ms, action, content] of steps) {
   while (Date.now() - begun < ms) { /* wait */ }
   if (action === 'write') writeFileSync(path, content.replace('NOW', new Date().toISOString() + ' ' + process.pid + '\\n'), content.startsWith('NEW') ? { flag: 'wx' } : {});
   else if (action === 'swap') { writeFileSync(path + '.next', content); renameSync(path + '.next', path); } // another holder's lock in the first one's place, at one instant
-  else if (action === 'recreate') writeFileSync(path + '.reused', String(recreate(path, () => {})));
+  else if (action === 'recreate') { const made = recreate(path, () => {}); writeFileSync(path + '.reused', String(made.reused)); writeFileSync(path + '.probes', String(made.probes)); }
   else unlinkSync(path);
 }
 `;
@@ -858,7 +873,7 @@ test('a ring lock re-created with the same inode and still unreadable when the f
   const holder = playHolder(dir, [[0, 'write', 'NEW'], [REPLACED_AT_MS, 'recreate', ''], [REPLACEMENT_VALID_AT_MS, 'write', 'NOW'], [REPLACEMENT_GIVEN_BACK_AT_MS, 'unlink']]);
   const ran = withRingLock(dir, () => ({ elapsed: Date.now() - holder.began }), { most: 3000, stale: 60000 });
   await holder.closed;
-  expect(readFileSync(join(dir, `${LOCK_NAME}.reused`), 'utf8'), 'the lock was made again with the inode of the first').toBe('true');
+  expect(readFileSync(join(dir, `${LOCK_NAME}.reused`), 'utf8'), `the lock was made again with the inode of the first (${readFileSync(join(dir, `${LOCK_NAME}.probes`), 'utf8')} files made on the way)`).toBe('true');
   expect.soft(ran.elapsed, 'the re-created lock is not taken down while its holder is live').toBeGreaterThanOrEqual(REPLACEMENT_GIVEN_BACK_AT_MS - 50);
   expect.soft(lockFailuresIn(dir), 'and no record').toEqual([]);
 });
