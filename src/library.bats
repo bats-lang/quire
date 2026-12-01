@@ -2034,7 +2034,7 @@ fn _place_cfi_forget (id_high: Int, id_low: Int): void = let
 in _place_cfi_put(PlaceCfiCell(_place_cfis_drop(list, id_high, id_low))) end
 
 (* The CFI of the place the book at index was left at, as a copy (0 bytes when it has none; keyword: place-cfi) *)
-#pub fn lib_place_cfi (index: int): [m:agz][k:nat | k < 256] @($A.arr(byte, m, k + 1), int k)
+#pub fn lib_place_cfi {index:int} (index: int index): [m:agz][k:nat | k < 256] @($A.arr(byte, m, k + 1), int k)
 
 implement lib_place_cfi (index) =
   case+ lib_nums(index) of
@@ -2042,7 +2042,7 @@ implement lib_place_cfi (index) =
   | ~$R.some(nums) => _place_cfi_of(nums.id_high, nums.id_low)
 
 (* The CFI of the place the book at index was left at set (the caller saves; keyword: place-cfi) *)
-#pub fn lib_place_cfi_set {l:agz}{size,n:nat | n < 256; n <= size} (index: int, text: !$A.arr(byte, l, size), len: int n): void
+#pub fn lib_place_cfi_set {index:int}{l:agz}{size,n:nat | n < 256; n <= size} (index: int index, text: !$A.arr(byte, l, size), len: int n): void
 
 implement lib_place_cfi_set (index, text, len) =
   case+ lib_nums(index) of
