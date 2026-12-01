@@ -573,6 +573,30 @@ test('a chunk this version does not know is kept whole, twice if it was there tw
   expect(damagedKeys(saved, bookId)).toHaveLength(0);
 });
 
+// The CFI of the place a book was left at is a group of its own, cfip (#903): a record that holds one opens whole, and a save
+// writes the same CFI back (the library keeps it beside the book), with nothing said or set aside
+test('a record with the CFI of its place keeps it through a save (#903)', async ({ page }) => {
+  await startWithLegacy(page, 6);
+  await expect(cards(page)).toHaveCount(2);
+  const record = (await store(page))[bookKey(books[0])];
+  const parts = partsOf(record);
+  const cfi = 'epubcfi(/6/4!/4/2/1:5)';
+  const bytes = [cfi.length, ...[...cfi].map(c => c.charCodeAt(0))];
+  const withCfi = assemble(record, before_end(parts.filter(part => part.tag !== 'cfip'), [makeChunk('cfip', bytes)]));
+  await put(page, bookKey(books[0]), withCfi);
+  await reloadSettled(page);
+  await expect(card(page, 'Alpha Tales')).toContainText('Ann Writer');
+  await expect(alert(page)).toBeHidden();
+  await bookMenu(page, 'Alpha Tales');
+  await menuItem(page, 'Hide').click();
+  await reload(page);
+  const saved = await store(page);
+  const group = chunks(saved[bookKey(books[0])]).find(one => one.tag === 'cfip');
+  expect(group, 'the cfip group is written').toBeDefined();
+  expect([...group.data]).toEqual(bytes);
+  expect(damagedKeys(saved, bookId)).toHaveLength(0);
+});
+
 // ---- a group the record needs, lost (#510): the record is used, with the group's substitute ----
 
 const le32 = bytes => bytes[0] + bytes[1] * 256 + bytes[2] * 65536 + bytes[3] * 16777216;
