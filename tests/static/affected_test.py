@@ -475,10 +475,22 @@ class Cases(unittest.TestCase):
                                          if all(m.startswith('mutation/') for m in members)))
         self.assertEqual(running(result)[1], {'mutation/chunk'})
 
-    def test_checkers_alone_need_no_compiler(self):
+    def test_checkers_alone_need_the_repository(self):
+        # page_state_no_value.py reads the locked pwa archive from the repository, which only
+        # the bats setup gives the job (quire#1156: it ran with repository `none`)
         result = run_plan([('M', 'tests/static/ids.py')])
-        self.assertEqual(result['static']['app'], {'members': 'checkers', 'bats': False})
+        self.assertEqual(result['static']['app'], {'members': 'checkers', 'bats': True})
         self.assertEqual(result['static']['accepts'], {'members': '', 'bats': False})
+
+    def test_the_ticket_case_sets_up_bats_for_the_checkers(self):
+        # quire#1156's Done-when: a PR that changes only tests/static/guidelines.py, and quire#1154's diff (the PR it
+        # failed on: guidelines.py and its test); each selects `checkers` alone, in `app`, with the setup
+        for changes in ([('M', 'tests/static/guidelines.py')],
+                        [('M', 'tests/static/guidelines.py'), ('M', 'tests/static/guidelines_test.py')]):
+            with self.subTest(changes):
+                result = run_plan(changes)
+                self.assertEqual(result['static']['app'], {'members': 'checkers', 'bats': True})
+                self.assertEqual(running(result)[1], {'checkers'})
 
     def test_a_fixture_needs_the_compiler_in_its_own_group_only(self):
         result = run_plan([('M', 'tests/static/accept/clip-last/expect')])
