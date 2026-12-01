@@ -355,6 +355,13 @@ class Workflow(unittest.TestCase):
         self.assertRegex(scope, r'merge_group\) base=\$\(git rev-parse HEAD\^1\); full=full ;;')
         self.assertIn('scripts/ci-groups.py plan $base $full', scope)
 
+    def test_mutation_groups_are_the_static_groups_named_mutation(self):
+        spec = importlib.util.spec_from_file_location('ci_groups_mutation', ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        groups = {'static': {'check': [], 'mutation-b': [], 'accepts': [], 'mutation-a': []}}
+        self.assertEqual(module.mutation_groups(groups), ['mutation-a', 'mutation-b'])
+
     def test_the_whole_plan_ignores_the_base(self):
         spec = importlib.util.spec_from_file_location('ci_groups', ROOT / 'scripts' / 'ci-groups.py')
         module = importlib.util.module_from_spec(spec)
