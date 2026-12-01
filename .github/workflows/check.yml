@@ -615,17 +615,7 @@ jobs:
       - name: Run e2e tests
         id: tests
         if: env.GROUP_RUN == 'yes'
-        run: |
-          specs=$(scripts/ci-groups.py members e2e ${{ matrix.group }})
-          listed=$(npx playwright test --list $specs | tail -1)
-          echo "$listed"
-          echo "$listed" | grep -q " in $(echo "$specs" | wc -l) files$" || { echo "::error::the group's filters do not name exactly its $(echo "$specs" | wc -l) specs"; exit 1; }
-          # through gen-pwa test (pwa#82, #499): dist/pwa served at a port
-          # the kernel picks, the tests that measure time (tagged @serial)
-          # alone on one worker first, then the others; each run's JSON
-          # report in the timings directory (serial.json, parallel.json)
-          mkdir -p "$RUNNER_TEMP/e2e-timings"
-          ./dist/debug/gen-pwa test --timings "$RUNNER_TEMP/e2e-timings" -- --reporter=list,html,json,./e2e/evidence-reporter.js $specs
+        run: scripts/ci-groups.py e2e ${{ matrix.group }} "$RUNNER_TEMP/e2e-timings"
         env:
           PLAYWRIGHT_HTML_OPEN: never
 
