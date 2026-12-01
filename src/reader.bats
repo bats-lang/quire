@@ -5564,6 +5564,8 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = _fragment_put(fragment)
                   val () = outside_sink_close()
                   val () = $D.destroy(doc)
+                  (* the CFIs of this chapter's annotations that have none (quire#903, keyword: annotation-cfi) *)
+                  val () = annot_cfi_fill(chapter_index, xhtml_bytes, xhtml_cells, nodes, chapter_index)
                   val () = $X.free_nodes(nodes)
                   (* only the clip table is kept, for the narration *)
                   val () = _overlay_finish(chapter_index, generation)

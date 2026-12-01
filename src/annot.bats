@@ -15,6 +15,7 @@
 #use result as R
 #use str as S
 #use sha256 as SHA
+#use xml-tree as X
 
 staload "book.sats"
 staload "ui.sats"
@@ -30,6 +31,8 @@ staload "jsonio.sats"
 staload "mem.sats"
 staload "clock.sats"
 staload "chapter_hrefs.sats"
+staload "cfi.sats"
+staload "anchor_cfi.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 staload "storage.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
@@ -2556,6 +2559,75 @@ in
       val () = piece_free(owner, $A.thaw<byte>(out_frozen))
     in ending end
 end
+
+(* ============================================================
+   The CFIs of the open book's annotations, made as a chapter is shown (quire#903, keyword: annotation-cfi)
+   ============================================================ *)
+
+(* The CFI of the place (node, offset) of the chapter, written into buffer: how many bytes (0 when it has none, or does not fit) *)
+fn _cfi_text {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{buffer_loc:agz}
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), index: Nat, node: Int, offset: Int,
+   buffer: !$A.arr(byte, buffer_loc, 256)): [k:nat | k < 256] int k =
+  (* no idref: the CFI's step is the spine position alone, which a reader resolves as well *)
+  case+ anchor_cfi(data, bytes, nodes, node, offset, index, data, 0, 0, buffer, 256) of
+  | ~CfiWritten(length) => if length < 256 then length else 0
+  | ~CfiNowhere() => 0
+  | ~CfiNoRoom() => 0
+
+(* The CFIs of one annotation of the chapter, when it has none: whether they were made *)
+fn _cfi_fill_one {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{start_loc,finish_loc:agz}
+  (kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, made_at: Int,
+   data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), index: Nat,
+   start_buffer: !$A.arr(byte, start_loc, 256), finish_buffer: !$A.arr(byte, finish_loc, 256)): bool = let
+  val @(id_high, id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
+  val @(have, have_len) = _cfi_of(!_book_id_high, !_book_id_low, id_high, id_low, false)
+  val () = $A.free<byte>(have)
+in
+  if have_len > 0 then false
+  else let
+    val start_len = _cfi_text(data, bytes, nodes, index, start_node, start_offset, start_buffer)
+    (* a bookmark is one place *)
+    val finish_len = (if _is_highlight(kind) then _cfi_text(data, bytes, nodes, index, end_node, end_offset, finish_buffer) else 0): [k:nat | k < 256] int k
+  in
+    if start_len > 0 then let
+      val () = _cfi_set(!_book_id_high, !_book_id_low, id_high, id_low, start_buffer, start_len, finish_buffer, finish_len)
+    in true end
+    else false
+  end
+end
+
+fun _cfi_fill_walk {count:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{start_loc,finish_loc:agz} .<count>.
+  (annotations: !annotations(count), shown_chapter: Int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs),
+   nodes: !$X.xml_node_list(n, tree_size), index: Nat, start_buffer: !$A.arr(byte, start_loc, 256), finish_buffer: !$A.arr(byte, finish_loc, 256)): bool =
+  case+ annotations of
+  | annotations_nil() => false
+  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, _, _, _, _, _, _, rest) => let
+      val here = (if chapter = shown_chapter then _cfi_fill_one(kind, chapter, start_node, start_offset, end_node, end_offset, made_at, data, bytes, nodes, index, start_buffer, finish_buffer) else false)
+      val later = _cfi_fill_walk(rest, shown_chapter, data, bytes, nodes, index, start_buffer, finish_buffer)
+      prval () = fold@(annotations)
+    in here || later end
+
+(* The CFIs of the open book's annotations in the chapter shown (its text data, its cells bytes, its nodes, its place index in
+   the spine) that have none, made and stored: so that an annotation made, or read from a backup without CFIs, has them once its
+   chapter is shown *)
+#pub fn annot_cfi_fill {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
+  (shown_chapter: Int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), index: Nat): void
+
+implement annot_cfi_fill (shown_chapter, data, bytes, nodes, index) =
+  if ~_changeable() then ()
+  else let
+    val start_buffer = $A.alloc<byte>(256)
+    val finish_buffer = $A.alloc<byte>(256)
+    val cell = _take()
+    val+ @AnnotationsCell(annotations, count) = cell
+    val made = _cfi_fill_walk(annotations, shown_chapter, data, bytes, nodes, index, start_buffer, finish_buffer)
+    prval () = fold@(cell)
+    val () = _put(cell)
+    val () = $A.free<byte>(start_buffer)
+    val () = $A.free<byte>(finish_buffer)
+  in
+    if made then _cfi_store(!_book_id_high, !_book_id_low) else ()
+  end
 
 (* ============================================================
    Backup and sync: a book's annotations as JSON
