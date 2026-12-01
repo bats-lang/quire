@@ -13,7 +13,7 @@
 # With members named, it runs only those (CI's static groups, in
 # tests/groups.json, each run by a job of its own): `check` (bats check of
 # the app itself), `checkers` (ids.py, case_plus.py, groups.py, with their
-# fixtures, the bats lints anchors and among (tests/static/lints), affected_test.py, pre_push_test.py, guidelines.py with its test, e2e_waits.py with its test, and page_state_no_value.py), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
+# fixtures, the bats lints anchors, among and pre_push_test (tests/static/lints), affected_test.py, guidelines.py with its test, e2e_waits.py with its test, and page_state_no_value.py), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
 # it runs the checkers and every fixture (the mutation members, which take
 # minutes a module, only when named: mutation/<module>, see below).
 #
@@ -198,8 +198,10 @@ for d in "$ROOT"/tests/static/anchors/reject/*/; do
 done
 
 # The pre-push hook's four checks, each failed by an injected class, and the hook run by
-# `git push` (pre_push_test.py, quire#973)
-if python3 "$ROOT/tests/static/pre_push_test.py" > "$TMP/pre_push_test.log" 2>&1; then echo "ok   pre_push_test: $(tail -1 "$TMP/pre_push_test.log")"
+# `git push` (lints/pre_push_test, quire#973, quire#1213); the program under test is lints/pre_push and the tree
+# it exports is the HEAD of $ROOT; the verdict is the last line, `<n> cases, <m> refused`
+# (run.sh exports GIT_DIR for bats; the repositories the cases make must not inherit it)
+if env -u GIT_DIR "$lints/dist/debug/pre_push_test" "$lints/dist/debug/pre_push" "$ROOT" > "$TMP/pre_push_test.log" 2>&1 && lint_passes "$TMP/pre_push_test.log"; then echo "ok   pre_push_test: $(tail -n 1 "$TMP/pre_push_test.log")"
 else echo "FAIL pre_push_test:"; cat "$TMP/pre_push_test.log"; fail=1; fi
 
 # The fixed waits of the e2e specs and the quarantine marks (e2e_waits.py, quire#976): no new

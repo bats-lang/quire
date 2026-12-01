@@ -440,7 +440,7 @@ each kind selects) and prints each path's reason in its summary. Rules:
 
 ## The pre-push hook (quire#973, keyword: pre-push)
 
-`.githooks/pre-push` (tracked) runs `scripts/pre-push.py` on every `git push`, `qsweep push` included, for the
+`.githooks/pre-push` (tracked, one line: `bats run` of the bin `pre_push` of `tests/static/lints`, quire#1213) runs `tests/static/lints/src/bin/pre_push.bats` on every `git push`, `qsweep push` included, for the
 commits being pushed, in this order and stopping at the first failure: (1) `scripts/ci-groups.py matrix`, as
 CI's `plan` job runs it, on the pushed commit's tree: every spec and fixture is in exactly one group of
 `tests/groups.json`; (2) every `bats.lock` of the tree (`./bats.lock`, `tests/*/bats.lock`) names only
@@ -451,27 +451,26 @@ not matter; (3) the `bats` on PATH is built from the commit of `.github/bats-ver
 overrides. A failure prints `pre-push: check <n> (<name>) failed:` with what is wrong and `fix:` with the fix.
 
 * **Its variables:** the hook reads `BATS_REPOSITORY` and `BATS_PATSOPT_MEM_MB` and the `bats` on PATH from the pushing
-  process. `qsweep push` sources the env file for the push (tested: `test_qsweep_push_passes_the_env_file`); a
+  process. `qsweep push` sources the env file for the push (tested: `qsweep push passes the env file` in `tests/static/lints/src/bin/pre_push_test.bats`); a
   plain `git push` gets them from `bats with-env ~/quire.env git push` or the shell's profile.
 * **Every compiler a worker already has** needs its `bats.pin` written once (the recipe below), or check 3 refuses.
 * **Install:** workers make their checkouts with `git worktree add` (a pitboss brief, not a quire script), so
   `qsweep` sets `core.hooksPath .githooks` in the repository's own config (`git config --local`), which every
   worktree inherits. The sweep prints `HOOKS-NOT-INSTALLED` for a checkout whose effective `core.hooksPath` differs, and
-  `NO-VERIFY` for a transcript with `git push --no-verify` (tested: `SweepHooks` in `tests/static/pre_push_test.py`). `qsweep push` keeps the pressure hold only.
+  `NO-VERIFY` for a transcript with `git push --no-verify` (tested: `sweep_case` in `tests/static/lints/src/bin/pre_push_test.bats`). `qsweep push` keeps the pressure hold only.
 * **Check 3's record:** a binary does not carry its commit, so the compiler's directory holds `bats.pin`,
   `<commit> <sha256 of the binary>`, written when it is built from the bats checkout at the pin:
   `printf '%s %s\n' "$(git rev-parse HEAD)" "$(sha256sum release/bats | cut -d' ' -f1)" > release/bats.pin`.
   A binary replaced after the record, or built from another commit, or with no record, fails the check.
-* **A stopgap for bats-lang/bats#575 (keyword: pre-push):** the new non-bats code is the hook wrapper and checks 2 to 4 of
-  `scripts/pre-push.py`; check 1 is the existing `scripts/ci-groups.py`. Waiting costs more than the move
+* **A stopgap for bats-lang/bats#575 (keyword: pre-push):** checks 2 to 4 are bats code of quire (`pre_push.bats`, written in bats by quire#1213; the Python it replaced is gone); check 1 is the existing `scripts/ci-groups.py`. Waiting costs more than the move
   (quire#973: seven of fifty runs of a week were rejected by these classes, each a second full run of 1.5 to 12.6
   hours; the bats route is `bats check-push`, a src-touching bats PR behind bats#573 and #574 and then the
-  pin move through the reviewed relock: days). `scripts/pre-push.py` is deleted when `bats check-push` lands and
+  pin move through the reviewed relock: days). `pre_push.bats` is deleted when `bats check-push` lands and
   quire's compiler pin moves to it; the hook then calls `bats check-push` and `scripts/ci-groups.py matrix`. The
   `bats.pin` record exists only until bats#575 gives the compiler its own commit.
-  `tests/static/pre_push_test.py` (group `checkers`) fails each check by injection
+  `tests/static/lints/src/bin/pre_push_test.bats` (group `checkers`, run by `tests/static/run.sh`; its last line is `<n> cases, <m> refused`) fails each check by injection
   (a fixture in no group, a lock of another sha256, a version the pinned repository lacks, a compiler of
-  another commit or changed after its record, the variable unset) and runs the hook through `git push`.
+  another commit or changed after its record, the variable unset) and runs the hook through `git push`. The program takes the top of the work tree as its argument and works there, because `bats run` runs it in the lints directory (a `git archive` from there would export only that directory). A bats program has no exit status to set: the program `exec`s `false` to fail the push.
 
 ## Checking locally before a push
 
