@@ -206,6 +206,11 @@ false claim.
   committed one differs, is missing, or belongs to nothing, so a changed lemma, dataprop or constant
   changes its fixture or fails the check. Each writes the unchanged text to `accept/` as the control, so a
   rejection is the change's and not a typo of the copy.
+  * `shade`: the page-turn shade (`SHADE`, `src/palette.bats`) at its exact value (accepted) and one more or
+    less (rejected).
+  * `blend`: the reading ruler's veil (`BLEND`), each channel's product by the strength shifted by one.
+  * `contrast`: the contrast of css's table at its boundary values and one off, with the sRGB table copied in.
+  * `harmony`: css's HUE, CHROMA, CALM and SATNEAR claims at their boundaries and one off.
   * `luminance`: the `prval L_<rrggbb>` constants of `src/palette_proofs.bats` (60), the low
     and the high bound of each plus one.
   * `lemmas`: the lemmas that conclude `FALSEP()`, an `EQFD`, a tuple or a bare existential, which
@@ -232,8 +237,9 @@ false claim.
   variables, only where they are literals, so its fixtures call the guard at the literal word of the first constant
   (accept) and at the word one off (reject); the array `iarr_*` rows are the int range, with a `[1 == 2]` probe and the
   largest int plus one (#876).
-* Python, as every `tests/static` checker: they extend and import `proofs_audit.py`, `mutation_check.py`
-  and `solver.py`, which read text and run patsopt, before any bats program is built.
+* The generators are bats (`tools/solver-fixtures`, built by the `solver` member); the checkers `proofs_audit.py`,
+  `mutation_check.py` and `solver.py` stay Python, as every `tests/static` checker: they read text and run
+  patsopt, before any bats program is built.
 
 ### The merge queue (#586)
 

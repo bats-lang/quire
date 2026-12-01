@@ -330,13 +330,13 @@ if named solver; then
   if python3 "$ROOT/tests/static/solver.py" > "$TMP/solver.log" 2>&1; then echo "ok   solver: $(tail -1 "$TMP/solver.log")"
   else echo "FAIL solver:"; grep -v '^ok' "$TMP/solver.log"; fail=1; fi
   tool="$ROOT/tools/solver-fixtures"
-  if (cd "$tool" && bats check --repository "$repository") > "$TMP/solver-fixtures-build.log" 2>&1; then :
+  if (cd "$tool" && bats build --repository "$repository") > "$TMP/solver-fixtures-build.log" 2>&1; then
+    for generator in shade blend contrast harmony luminance lemmas guards vacuity; do
+      if "$tool/dist/debug/solver_fixtures" "$generator" --check --root "$ROOT" \
+          --modules "$tool/bats_modules" --lock "$tool/bats.lock" > "$TMP/solver-$generator.log" 2>&1; then echo "ok   solver/$generator: $(tail -1 "$TMP/solver-$generator.log")"
+      else echo "FAIL solver/$generator:"; cat "$TMP/solver-$generator.log"; fail=1; fi
+    done
   else echo "FAIL solver/solver_fixtures (build):"; cat "$TMP/solver-fixtures-build.log"; fail=1; fi
-  for generator in shade blend contrast harmony luminance lemmas guards vacuity; do
-    if [ -x "$tool/dist/debug/solver_fixtures" ] && "$tool/dist/debug/solver_fixtures" "$generator" --check --root "$ROOT" \
-        --modules "$tool/bats_modules" --lock "$tool/bats.lock" > "$TMP/solver-$generator.log" 2>&1; then echo "ok   solver/$generator: $(tail -1 "$TMP/solver-$generator.log")"
-    else echo "FAIL solver/$generator:"; cat "$TMP/solver-$generator.log" 2>/dev/null; fail=1; fi
-  done
 fi
 
 # The fixtures (bats-lang/bats#267): `bats fixtures` copies the checkout to
