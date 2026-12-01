@@ -175,20 +175,41 @@ changed `#pub` declaration re-checks what depends on it).
 A fixture finds its edit by a marker (keyword: fixture anchors, #983): `before` is a line `(* fixture: <name> *)`
 that exists in the module for that purpose, or a code line such as a function's name, never a comment's prose
 (a reworded comment, or a keyword added to it, would break every fixture that anchors on it). The marker sits
-directly above the place the snippet goes. `tests/static/anchors.py` (in `checkers`, with its own accept and reject
-trees in `tests/static/anchors/`) refuses a `before` that is a comment with no marker, one that is a line inside a block comment (a continuation
-line, found by reading the module's `(* *)` nesting; its tree has a `comment-continuation` reject), and one that no
-line of its `file` equals. It is Python as a stopgap (bats's `fixtures` cannot judge a `before`): bats#577 moves it.
+directly above the place the snippet goes. `anchors` (a bats program, `tests/static/lints/src/bin/anchors.bats`, in `checkers`, with its own
+accept and reject trees in `tests/static/anchors/`) refuses a `before` that is a comment with no marker, one that is a line inside a block
+comment (a continuation line, found by reading the module's `(* *)` nesting; its tree has a `comment-continuation` reject), and one that no
+line of its `file` equals. It is the port of `anchors.py` (quire#1212), run on the same inputs with the same output; bats#577 (`bats fixtures`
+judging a `before`) would move it to bats.
 
 A reject fixture about a nonexhaustive match names the one constructor it is about (keyword: fixture among, #984): its
 `expect` is `function <name>`, `line <n>`, `pattern match is nonexhaustive:` and `among <Constructor>` (bats#573, in the
 compiler since the pin of 2026-10-29), written as patsopt prints the constructor, and its snippet is a match with one arm of
 another constructor (nothing spells out the datatype's other constructors, so adding one breaks no fixture). The expect is
 written by hand in that form: `bats fixtures --bless` writes the full error, which is the form this removes. A nested
-constructor keeps the arms that make patsopt print it (`Fixed(Grey())` needs the other `Fixed` arms). `tests/static/among.py`
-(in `checkers`, with its trees in `tests/static/among/`) refuses an `expect` that says `pattern match is nonexhaustive` in any
-other form: constructors listed line for line (one or several) or more than one `among` line. Python as a stopgap, as anchors.py
-is (bats's `fixtures` accepts both forms and cannot refuse one); it is deleted with anchors.py.
+constructor keeps the arms that make patsopt print it (`Fixed(Grey())` needs the other `Fixed` arms). `among`
+(`tests/static/lints/src/bin/among.bats`, in `checkers`, with its trees in `tests/static/among/`) refuses an `expect` that says
+`pattern match is nonexhaustive` in any other form: constructors listed line for line (one or several) or more than one `among` line.
+
+**The two lints are bats (keyword: fixture lints, quire#1212).** `tests/static/lints` is a bin package (`bats.toml`, `bats.lock`, the shared
+module `src/lint_text.bats`); `tests/static/run.sh` builds it in a copy kept in its work directory and runs `anchors <dir> [<checkout>]` and
+`among <dir>`. A bats program has no exit status to set (the process package has no exit), so the verdict is the last line,
+`<n> fixtures, <m> refused` or `<n> expects, <m> refused`, and a run passes when m is 0; a missing last line fails. Sizes are in the types:
+a path is at most 8191 bytes, a `before`, `file` or `expect` at most 65536 bytes (a larger one is refused as its own case, never read cut), the
+module `anchors` checks is read in chunks of 4096 bytes whatever its size, and the arguments at most 4095 bytes. Differences from the Python,
+each a refusal where the Python raised or read differently: a `file` that cannot be read is a finding, not a traceback; a line is split at
+`\n` only (the Python's text mode also took `\r\n` and `\r` as line ends); a space is an ASCII one. Because `checkers` now needs the
+compiler, `scripts/affected.py` gives a group that runs only `checkers` `bats: true`.
+
+**The third lint is bats too (keyword: e2e waits, quire#976, quire#1205).** `e2e_waits [<root>]` (`tests/static/lints/src/bin/e2e_waits.bats`, in
+`checkers`) reads the sources of `<root>/e2e/` (`.js`, `.mjs`, `.cjs`, node_modules left out) and refuses a fixed wait (`waitForTimeout(`, or
+`setTimeout(` with a bare function or a resolving arrow as its callback and a delay that is not 0, unless it is the span helper's definition or a
+kept handle cleared within 15 lines), a `.fixme(` whose first argument is not a ticketed string (or `true,` and one), and a second definition of
+the span helper `lasting`; its calls are printed as `span:` lines. It is the port of `e2e_waits.py` (the test of which, `e2e_waits_test.py`, is
+the trees of `tests/static/e2e_waits/`: `accept/<name>` must pass, with the `span:` line of its `expect` if it has one, `reject/<name>` must fail with
+its `expect` and `count` findings, one when there is no `count`; the verdict is the last line `<n> fixed waits in <k> files of e2e/, <m> refused`).
+Differences from the Python: the allowance list is gone (it was empty since #985; a wait is refused wherever it is); a file over 1048575 bytes or
+unreadable is a finding of its own; a directory nested deeper than 16 levels is a finding; a line is split at `\n` only, a space and a word
+character are ASCII, a symbolic link to a directory is entered; a finding does not say how many waits the file has.
 
 ### The solver fixtures written from the sources (keyword: solver fixtures, #837 to #841, pieces of #594)
 
