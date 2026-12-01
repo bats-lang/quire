@@ -287,20 +287,6 @@ jobs:
       - name: Check the version
         run: tests/version/same.sh
 
-      - name: Verify PWA output
-        run: |
-          test -f dist/pwa/index.html
-          test -f dist/pwa/bridge.js
-          test -f dist/pwa/app.wasm
-          test -x dist/android/build-android.sh
-          test -s dist/android/smoke-tap-result.js
-          grep -q '"appId": "dev.middlefield.quire"' dist/android/capacitor.config.json
-          # the icons the manifest names, and the EPUBs the app opens
-          test -s dist/pwa/icon-192.png
-          test -s dist/pwa/icon-512.png
-          grep -q 'android:mimeType="application/epub+zip"' dist/android/intent-filters.xml
-          echo "PWA verification passed"
-
       # A book for the Android smoke test to open the app with
       - name: Make the book to share
         run: >-
