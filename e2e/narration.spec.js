@@ -298,6 +298,10 @@ test('a narration whose audio is deflated in the book plays', async ({ page }) =
 /** An audio element of the chapter, between the narrated paragraphs (#450) */
 function embeddedBook(title) {
   const book = turningBook(title);
+  // the narration is 20 s a paragraph: with the 0.6 s of the turning book it read through to chapter 2 (where the
+  // element is not) before the test's tap on the element, as the page snapshot of the failed run shows (#450)
+  book.rawChapters[0].overlay = smil(1, [{ id: 'p1', seconds: 20 }, { id: 'p2', seconds: 20 }, { id: 'p3', seconds: 20 }], { openEnd: true });
+  book.extraFiles = book.extraFiles.map(f => f.name === 'audio/chapter1.wav' ? { ...f, data: silentWav(60) } : f);
   book.rawChapters[0].body = book.rawChapters[0].body.replace('<p id="p2">',
     '<audio controls="controls" src="audio/clip.mp3">An embedded clip.</audio><p id="p2">');
   book.extraFiles.push({ name: 'audio/clip.mp3', data: readFileSync(new URL('./media-clip.mp3', import.meta.url)), mediaType: 'audio/mpeg', store: true });
