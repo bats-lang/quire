@@ -308,24 +308,15 @@ class Review(unittest.TestCase):
         self.assertEqual(self.findings(GOOD_REVIEW), [])
         self.assertEqual(self.findings(GATE_REVIEW), [])
 
-    def test_the_first_line_is_exactly_the_one_form(self):
-        self.assertTrue(self.findings(GOOD_REVIEW.replace('approved', 'provisional', 1)))
-        self.assertTrue(self.findings(GOOD_REVIEW.replace(HEAD, 'abc1234')))
-        self.assertTrue(self.findings(GOOD_REVIEW.replace('approved', 'approved.', 1)))
-        self.assertTrue(self.findings('approved\n\n' + HEAD))
-        self.assertEqual(self.findings(GOOD_REVIEW.replace('approved', 'changes needed', 1)), [])
-
-    def test_qsweep_and_the_workflow_recognise_the_same_first_lines(self):
-        self.assertTrue(gl.is_review_first_line(FIRST + 'approved'))
-        self.assertTrue(gl.is_review_first_line(FIRST + 'changes needed'))
+    def test_quire_holds_no_copy_of_the_review_form(self):
+        # quire#1233: a review of quire is pitboss's form (`composed.review_text`), read by pitboss; quire's lint, its sweep
+        # and the reviewer's notes keep no second copy of its first line, so a review in that form is no review here
+        self.assertFalse(hasattr(gl, 'UNGATED_FIRST'))
+        self.assertFalse(gl.is_review_first_line(FIRST + 'approved'))
         self.assertTrue(gl.is_review_first_line('## Adversarial review'))
-        for other in ('approved', 'changes needed', FIRST + 'maybe', 'Independent review of head ' + HEAD + ': approved'):
-            self.assertFalse(gl.is_review_first_line(other), other)
-        with open(os.path.join(gl.ROOT, '.claude', 'skills', 'sweep', 'qsweep'), encoding='utf-8') as handle:
-            qsweep = handle.read()
-        self.assertIn('Independent review \\\\(a separate reviewer agent, not the author\\\\) of head [0-9a-f]{40}: (approved|changes needed)', qsweep)
-        with open(os.path.join(gl.ROOT, '.claude', 'agents', 'reviewer.md'), encoding='utf-8') as handle:
-            self.assertIn('Independent review (a separate reviewer agent, not the author) of head <the 40-character head SHA>: approved', handle.read())
+        self.assertEqual(self.findings(GOOD_REVIEW.replace('approved', 'provisional', 1)), [])
+        for parts in (('.claude', 'skills', 'sweep', 'qsweep'), ('.claude', 'agents', 'reviewer.md'), ('tests', 'static', 'guidelines.py')):
+            self.assertNotIn('a separate reviewer agent, not the author) of head', read_root(*parts), parts)
 
     def test_two_reviewed_lines_are_refused_as_bridge_200_was(self):
         found = self.findings(GATE_REVIEW.replace('Findings.', f'Reviewed: {HEAD} again'))
@@ -783,7 +774,7 @@ class GitHub(unittest.TestCase):
         api = FakeApi()
         self.assertTrue(self.run_event('pull_request_target', {'pull_request': dict(draft, body=GOOD_BODY.replace('Fixes #751', 'Refs #751'))}, api))
         self.assertEqual(self.status(api)['state'], 'failure')
-        bad = {'author_association': 'OWNER', 'body': FIRST + 'approved\n\nUse Refs instead of Fixes.', 'html_url': 'u'}
+        bad = {'author_association': 'OWNER', 'body': GATE_REVIEW.replace('Findings.', 'Use Refs instead of Fixes.'), 'html_url': 'u'}
         api = FakeApi([bad])
         self.assertTrue(self.run_event('pull_request_target', {'pull_request': draft}, api))
         self.assertEqual(self.status(api)['state'], 'failure')
@@ -823,7 +814,7 @@ class GitHub(unittest.TestCase):
         code = '\n'.join(line for line in text.split('\n') if not line.lstrip().startswith('#'))
         self.assertNotIn('guidelines.py', code)
 
-    def approval_status(self, runs, review=GOOD_REVIEW, head=HEAD):
+    def approval_status(self, runs, review=GATE_REVIEW, head=HEAD):
         api = FakeApi([{'author_association': 'OWNER', 'body': review, 'html_url': 'u'}], runs)
         pull = dict(PULL, head={'sha': head, 'ref': 'x'}, body=GOOD_BODY.replace(HEAD, head))
         return self.run_event('pull_request_target', {'pull_request': pull}, api), self.status(api)
@@ -851,13 +842,14 @@ class GitHub(unittest.TestCase):
         self.assertEqual(self.approval_status([dict(old, id=2, conclusion='failure'), dict(old, id=1)])[0] != [], True)
         self.assertEqual(self.approval_status([dict(old, id=1, conclusion='failure'), dict(old, id=2)])[0], [])
 
-    def test_the_gated_form_and_a_review_of_an_older_head_are_read_too(self):
+    def test_a_review_of_an_older_head_and_one_of_changes_needed_claim_nothing(self):
         findings, _ = self.approval_status([], GATE_REVIEW)
         self.assertEqual(len(findings), 1)
         self.assertIn('no `check` run', findings[0])
-        self.assertEqual(self.approval_status([], GOOD_REVIEW, OTHER)[0], [])  # the review names another head: no claim about this one
-        changes = GOOD_REVIEW.replace(': approved', ': changes needed')
+        self.assertEqual(self.approval_status([], GATE_REVIEW, OTHER)[0], [])  # the review names another head: no claim about this one
+        changes = GATE_REVIEW.replace('Verdict: approved', 'Verdict: changes needed')
         self.assertEqual(self.approval_status([], changes)[0], [])  # a verdict of changes needed claims nothing
+        self.assertEqual(self.approval_status([], FIRST + 'approved\n')[0], [])  # pitboss's form is pitboss's to read (quire#1233)
 
     def test_a_draft_runs_plan_build_and_check_and_skips_the_rest(self):
         # quire#978 (keyword: draft): the jobs of check.yml and which of them carry the draft condition
@@ -889,9 +881,9 @@ class GitHub(unittest.TestCase):
             self.assertEqual(self.status(api)['state'], 'success')
 
     def test_the_newest_trusted_review_is_linted(self):
-        bad = {'author_association': 'OWNER', 'body': FIRST + 'approved\n\nUse Refs instead of Fixes.', 'html_url': 'u'}
-        good = {'author_association': 'OWNER', 'body': GOOD_REVIEW, 'html_url': 'v'}
-        stranger = {'author_association': 'NONE', 'body': FIRST + 'approved\nrefs instead of fixes', 'html_url': 'w'}
+        bad = {'author_association': 'OWNER', 'body': GATE_REVIEW.replace('Findings.', 'Use Refs instead of Fixes.'), 'html_url': 'u'}
+        good = {'author_association': 'OWNER', 'body': GATE_REVIEW, 'html_url': 'v'}
+        stranger = {'author_association': 'NONE', 'body': GATE_REVIEW.replace('Findings.', 'refs instead of fixes'), 'html_url': 'w'}
         api = FakeApi([good, bad, stranger])
         self.assertTrue(self.run_event('issue_comment', {'issue': {'number': 5, 'pull_request': {}}}, api))
         self.assertEqual(self.status(api)['state'], 'failure')
@@ -1149,10 +1141,10 @@ class QsweepLibraries(unittest.TestCase):
         # arith: a head whose checks are only partly created (no aggregate `check` yet), and one whose `check` waits
         self.pr(f, 'arith', 1, 'blocked', (('build', 'completed', 'success'),))
         self.pr(f, 'arith', 2, 'blocked', (('build', 'completed', 'success'), ('check', 'waiting', None)))
-        # array: green with no review, green with an ungated approval of its head, green with an ungated approval of an older head
+        # array: green with no review, green with an approval of its head, green with an approval of an older head
         self.pr(f, 'array', 3, 'blocked', self.GREEN)
-        self.pr(f, 'array', 4, 'clean', self.GREEN, f'Independent review (a separate reviewer agent, not the author) of head SHA: approved\n\nDone.')
-        self.pr(f, 'array', 5, 'blocked', self.GREEN, f'Independent review (a separate reviewer agent, not the author) of head {OTHER}: approved\n\nDone.')
+        self.pr(f, 'array', 4, 'clean', self.GREEN, '## Adversarial review\n\nReviewed: SHA\n\nVerdict: approved\n')
+        self.pr(f, 'array', 5, 'blocked', self.GREEN, f'## Adversarial review\n\nReviewed: {OTHER}\n\nVerdict: approved\n')
         # a requested check, a skipped job under a green aggregate, a queued one
         self.pr(f, 'sha256', 6, 'blocked', (('build', 'requested', None), ('check', 'completed', 'success')))
         self.pr(f, 'sha256', 7, 'blocked', (('smoke', 'completed', 'skipped'), ('check', 'completed', 'success')))
@@ -1179,8 +1171,8 @@ class QsweepLibraries(unittest.TestCase):
         self.assertIn('WAIT-FOR-CI', self.line_of(lines, 'arith #2 '))    # check is waiting
         self.assertIn('WAIT-FOR-CI', self.line_of(lines, 'sha256 #6 '))   # a check that is requested
         self.assertIn('READY-FOR-REVIEW', self.line_of(lines, 'array #3 '))
-        self.assertIn('REVIEWED-approved READY-TO-MERGE', self.line_of(lines, 'array #4 '))   # an ungated approval of this head
-        line = self.line_of(lines, 'array #5 ')   # an ungated approval of an older head is no approval of this one
+        self.assertIn('REVIEWED-approved READY-TO-MERGE', self.line_of(lines, 'array #4 '))   # an approval of this head
+        line = self.line_of(lines, 'array #5 ')   # an approval of an older head is no approval of this one
         self.assertIn('review=approved-older-head', line)
         self.assertIn('READY-FOR-REVIEW', line)
         self.assertIn('skipped=1', self.line_of(lines, 'sha256 #7 '))
