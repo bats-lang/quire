@@ -80,7 +80,7 @@ jobs:
       - name: Did the merge queue pass this commit
         id: queue
         # pinned like the other pwa calls; the relock moves it (relock.yml's workflow-pins)
-        uses: bats-lang/pwa/.github/actions/queue-passed@0118c24f6e8f3715265a5c42b7ad7cde81b2ab88 # pwa main 0118c24
+        uses: bats-lang/pwa/.github/actions/queue-passed@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
 
       # The queue run's number, the last path segment of its URL (keyword: memo transfer, #1113)
       - name: The queue run's number
@@ -158,7 +158,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@7c8d3aff388e11ae6cfb8209413fae4549f32736 # bats main 7c8d3af
+        uses: bats-lang/bats/.github/actions/setup@beea2e7268f70d3fe490fd2a10b4f61c53a5e949 # bats main beea2e7
 
       - name: Restore the checked app's cache
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -243,7 +243,7 @@ jobs:
           echo "play_signing_sha1=$sha1" >> "$GITHUB_OUTPUT"
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@7c8d3aff388e11ae6cfb8209413fae4549f32736 # bats main 7c8d3af
+        uses: bats-lang/bats/.github/actions/setup@beea2e7268f70d3fe490fd2a10b4f61c53a5e949 # bats main beea2e7
 
       # A pull request and a merge group restore the newest build; main builds cold (#460)
       - name: Restore the compiler cache
@@ -367,7 +367,7 @@ jobs:
       # pwa's action (quire#637). The WASM smoke tests need no browsers, which
       # are restored from the cache here
       - name: Set up Node.js and Playwright
-        uses: bats-lang/pwa/.github/actions/e2e-setup@0118c24f6e8f3715265a5c42b7ad7cde81b2ab88 # pwa main 0118c24
+        uses: bats-lang/pwa/.github/actions/e2e-setup@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
         with:
           playwright-minimum: "1.58"
 
@@ -476,7 +476,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_BATS == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@7c8d3aff388e11ae6cfb8209413fae4549f32736 # bats main 7c8d3af
+        uses: bats-lang/bats/.github/actions/setup@beea2e7268f70d3fe490fd2a10b4f61c53a5e949 # bats main beea2e7
 
       # What bats keeps of the static run, in the directory run.sh works in
       # (QUIRE_STATIC_WORK): the app's build/, which `build` made and every
@@ -602,7 +602,7 @@ jobs:
       # 1.58 is the least Playwright the suite may run on: its fake clock needs it (keyword: the fake clock)
       - name: Set up Node.js and Playwright
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/pwa/.github/actions/e2e-setup@0118c24f6e8f3715265a5c42b7ad7cde81b2ab88 # pwa main 0118c24
+        uses: bats-lang/pwa/.github/actions/e2e-setup@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
         with:
           playwright-minimum: "1.58"
           stall-tools: "true"
@@ -822,7 +822,7 @@ jobs:
           echo "static, e2e and android are not run for a draft; marking the pull request ready runs the whole check on this head." >> "$GITHUB_STEP_SUMMARY"
       - name: Plan and build passed
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@a243928b8eb987e33958225ee52d94a4079ebcb3 # repository-prototype main a243928
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2c1ee072464c01f2c47d8fe2f380e9b3c58751d4 # repository-prototype main 2c1ee07
         with:
           jobs: plan checked build
           results: ${{ toJSON(needs) }}
@@ -832,7 +832,7 @@ jobs:
       # check-aggregate, #328, called by commit)
       - name: Every group passed
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@a243928b8eb987e33958225ee52d94a4079ebcb3 # repository-prototype main a243928
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2c1ee072464c01f2c47d8fe2f380e9b3c58751d4 # repository-prototype main 2c1ee07
         with:
           jobs: plan queue checked build static e2e
           results: ${{ toJSON(needs) }}
@@ -859,7 +859,7 @@ jobs:
     # a draft runs plan, checked and build only (#978, keyword: draft); not if the app failed (#974)
     if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     # Pinned by commit; the relock workflow moves it (#203)
-    uses: bats-lang/pwa/.github/workflows/android.yml@0118c24f6e8f3715265a5c42b7ad7cde81b2ab88 # pwa main 0118c24
+    uses: bats-lang/pwa/.github/workflows/android.yml@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
     secrets: inherit
     with:
       artifact: quire-android
@@ -869,7 +869,7 @@ jobs:
       # quire#623; replaces sync-identity.yml's own steps). pwa-ref is the
       # pin above (a reusable workflow cannot read the commit it was called
       # at; the relock moves it with the pin, #821); the SHA-1 is the committed one (scripts/sync-clients.env)
-      pwa-ref: 0118c24f6e8f3715265a5c42b7ad7cde81b2ab88
+      pwa-ref: b755eb5bac91bda29be478ab4c25fdb2d0268454
       play-signing-sha1: ${{ needs.build.outputs.play_signing_sha1 }}
       require-signed: true
       publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -904,12 +904,12 @@ jobs:
   play-internal:
     needs: [check, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: bats-lang/pwa/.github/workflows/play-release.yml@0118c24f6e8f3715265a5c42b7ad7cde81b2ab88 # pwa main 0118c24
+    uses: bats-lang/pwa/.github/workflows/play-release.yml@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
     permissions:
       contents: read
       id-token: write
     with:
-      pwa-ref: 0118c24f6e8f3715265a5c42b7ad7cde81b2ab88
+      pwa-ref: b755eb5bac91bda29be478ab4c25fdb2d0268454
       package: dev.middlefield.quire
       workload-identity-provider: projects/162611675413/locations/global/workloadIdentityPools/github/providers/quire
       service-account: quire-play-release@spring-duality-395520.iam.gserviceaccount.com
