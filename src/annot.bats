@@ -2369,6 +2369,23 @@ fn _markdown_note {out_loc:agz}{arena:addr}{out_size:int}{position:nat | positio
     val () = _flat_at(note, note_len, out, note_at, 0)
   in _literal(out, note_at + note_len, "\n\n") end
 
+(* An annotation's CFI line, "**CFI:** `start`" or "**CFI:** `start` to `end`", when it has a start CFI (keyword: annotation-cfi) *)
+fn _markdown_cfi {out_loc:agz}{arena:addr}{out_size:int}{position:nat | position + 600 <= out_size}{start_loc,finish_loc:agz}{start_size,finish_size:pos}{start_len,finish_len:nat | start_len < start_size; finish_len < finish_size; start_len <= CFI_MAX; finish_len <= CFI_MAX}
+  (out: !$A.arrx(byte, out_loc, out_size, arena), position: int position, start: !$A.arr(byte, start_loc, start_size), start_len: int start_len, finish: !$A.arr(byte, finish_loc, finish_size), finish_len: int finish_len)
+  : [next:nat | position <= next; next <= position + 600] int next =
+  if start_len <= 0 then position
+  else let
+    val start_at = _literal(out, position, "**CFI:** `")
+    val () = _flat_at(start, start_len, out, start_at, 0)
+    val after_start = start_at + start_len
+  in
+    if finish_len <= 0 then _literal(out, after_start, "`\n\n")
+    else let
+      val finish_at = _literal(out, after_start, "` to `")
+      val () = _flat_at(finish, finish_len, out, finish_at, 0)
+    in _literal(out, finish_at + finish_len, "`\n\n") end
+  end
+
 fn _markdown_heading_if_new {l:agz}{arena:addr}{n:int}{position:nat | position + 206 <= n}
   (out: !$A.arrx(byte, l, n, arena), position: int position, chapter: Int, last_chapter: Int): [next:nat | position <= next; next <= position + 206] int next =
   if _group_of(chapter) <> _group_of(last_chapter) then _markdown_heading(out, position, chapter) else position
@@ -2423,12 +2440,12 @@ fn _markdown_cite {out_loc,title_loc,author_loc,label_loc:agz}{arena:addr}{out_s
   val after_page = _cite_page(out, after_chapter, label, label_len)
 in _literal(out, after_page, "\n\n") end
 
-fun _markdown {out_loc,title_loc,author_loc:agz}{arena:addr}{out_size:int}{count:nat}{position:nat | position + 3600 * count + 64 <= out_size}{title_size,author_size:pos}{title_len:nat | title_len < title_size; title_len < 256}{author_len:nat | author_len < author_size; author_len < 256} .<count>.
+fun _markdown {out_loc,title_loc,author_loc:agz}{arena:addr}{out_size:int}{count:nat}{position:nat | position + 4300 * count + 64 <= out_size}{title_size,author_size:pos}{title_len:nat | title_len < title_size; title_len < 256}{author_len:nat | author_len < author_size; author_len < 256} .<count>.
   (out: !$A.arrx(byte, out_loc, out_size, arena), position: int position, annotations: !annotations(count), last_chapter: Int,
    title: !$A.arr(byte, title_loc, title_size), title_len: int title_len, author: !$A.arr(byte, author_loc, author_size), author_len: int author_len): [next:nat | next + 64 <= out_size] int next =
   case+ annotations of
   | annotations_nil() => position
-  | @annotations_cons(kind, chapter, _, _, _, _, _, _, _, text, text_len, note, note_len, label, label_len, rest) =>
+  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, text, text_len, note, note_len, label, label_len, rest) =>
     (* a bookmark is exported when it has a note *)
     if _is_bookmark(kind) then (if note_len > 0 then let
       val after_heading = _markdown_heading_if_new(out, position, chapter, last_chapter)
@@ -2436,7 +2453,13 @@ fun _markdown {out_loc,title_loc,author_loc:agz}{arena:addr}{out_size:int}{count
       val () = _flat_at(text, text_len, out, text_at, 0)
       val after_text = _literal(out, text_at + text_len, "\n\n")
       val after_note = _markdown_note(out, after_text, note, note_len)
-      val next = _markdown(out, after_note, rest, chapter, title, title_len, author, author_len)
+      val @(cfi_id_high, cfi_id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
+      val @(cfi_start, cfi_start_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, false)
+      val @(cfi_finish, cfi_finish_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, true)
+      val after_cfi = _markdown_cfi(out, after_note, cfi_start, cfi_start_len, cfi_finish, cfi_finish_len)
+      val () = $A.free<byte>(cfi_start)
+      val () = $A.free<byte>(cfi_finish)
+      val next = _markdown(out, after_cfi, rest, chapter, title, title_len, author, author_len)
       prval () = fold@(annotations)
     in next end
     else let
@@ -2457,7 +2480,13 @@ fun _markdown {out_loc,title_loc,author_loc:agz}{arena:addr}{out_size:int}{count
       val after_style = _markdown_style(out, after_quote, style)
       val after_cite = _markdown_cite(out, after_style, chapter, title, title_len, author, author_len, label, label_len)
       val after_note = _markdown_note(out, after_cite, note, note_len)
-      val next = _markdown(out, after_note, rest, chapter, title, title_len, author, author_len)
+      val @(cfi_id_high, cfi_id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
+      val @(cfi_start, cfi_start_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, false)
+      val @(cfi_finish, cfi_finish_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, true)
+      val after_cfi = _markdown_cfi(out, after_note, cfi_start, cfi_start_len, cfi_finish, cfi_finish_len)
+      val () = $A.free<byte>(cfi_start)
+      val () = $A.free<byte>(cfi_finish)
+      val next = _markdown(out, after_cfi, rest, chapter, title, title_len, author, author_len)
       prval () = fold@(annotations)
     in next end
 
@@ -2489,9 +2518,11 @@ implement $P.dispose<share_end>(_) = ()
   (title: $A.arr(byte, title_loc, title_size), title_len: int title_len, author: $A.arr(byte, author_loc, author_size), author_len: int author_len, destination: export_to): $P.promise(share_end, $P.Chained)
 
 implement annot_export (title, title_len, author, author_len, destination) = let
+  (* the CFIs are the open book's (keyword: annotation-cfi) *)
+  val () = annot_cfi_book(!_book_id_high, !_book_id_low)
   val cell = _take()
   val+ @AnnotationsCell(annotations, count) = cell
-  val piece_size = 1024 + 3600 * count
+  val piece_size = 1024 + 4300 * count
 in
   case+ piece_new(piece_size) of
   | ~NoPiece() => let
