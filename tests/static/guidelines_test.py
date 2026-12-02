@@ -879,7 +879,7 @@ class GitHub(unittest.TestCase):
             self.assertIn(draft, blocks[name], name)
         self.assertIn('jobs: plan checked build\n', blocks['check'])
         self.assertIn('jobs: plan queue checked build static e2e\n', blocks['check'])
-        self.assertEqual(blocks['check'].count('github.event.pull_request.draft'), 3)
+        self.assertEqual(blocks['check'].count('github.event.pull_request.draft'), 2)
 
     def test_check_ready_runs_the_plan_gate_on_a_ready_pr_and_the_queue(self):
         # quire#1232 (keyword: plan gate): a job of its own, `check-ready`, runs pitboss check-ready, pinned by commit,
