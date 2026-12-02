@@ -45,8 +45,10 @@
    CHECK: <what>` and exit status 1, where the JS crashed or read past the bound: arguments over 4096 bytes; the system giving no
    arguments (usage is printed too); a file of 16777216 bytes or more; a GITHUB_STEP_SUMMARY of 4095 bytes or more (an env value
    over 4096 bytes is one of these); a GITHUB_STEP_SUMMARY that cannot be opened or written (appendFileSync threw); a
-   flight-watchdog/FATAL.txt that is there and cannot be read (readFileSync threw). After one, the summary is not written and the
-   missing fields are not said, as the JS's crash said none.
+   flight-watchdog/FATAL.txt that is there and cannot be read (readFileSync threw; one over the file bound is said once, as
+   that bound); a current directory that cannot be read when the summary is asked for (process.cwd() threw). After one, nothing more is said: the walks of
+   the reports, the records and the ring-lock notes stop, no file of a later report is read, the summary is not written and
+   no missing field is said (say_field is silent), as the JS's crash said none.
 
    What differs from the JS, each a reading where the JS read otherwise: a status that is no one of Playwright's five (passed,
    failed, timedOut, skipped, interrupted) is compared with another such as the same; the 200 characters of an error's first
@@ -249,11 +251,14 @@ fun print_range {l:agz}{n:pos}{z:nat | z <= n}{p:nat | p <= z} .<z - p>.
   else let val () = print_char(int2char0(byte2int0($A.read<byte>(bv, p)))) in print_range(bv, p + 1, z) end
 
 (* A missing field, as the job's annotation says it *)
-fn say_field (b: $B.builder_v): void = let
-  val () = print! ("::error title=EVIDENCE MISSING::EVIDENCE MISSING: ")
-  val () = print_builder(b)
-  val () = println! ()
-in !g_missing := !g_missing + 1 end
+(* Nothing is said after a named outcome of the program (evidence check outcome) *)
+fn say_field (b: $B.builder_v): void =
+  if !g_failed then $B.builder_free(b)
+  else let
+    val () = print! ("::error title=EVIDENCE MISSING::EVIDENCE MISSING: ")
+    val () = print_builder(b)
+    val () = println! ()
+  in !g_missing := !g_missing + 1 end
 
 (* A named outcome of the program itself (keyword: evidence check outcome): a bound it does not reach past, or a write or a
    read the JS would have crashed on. The run ends with exit status 1. *)
@@ -1291,6 +1296,7 @@ and walk_loop {nside:nat} {d:nat}{n:nat}{i:nat | i <= n} .<d, 0, n - i>.
   (depth: int d, dir: !text, cwd: !text, out: !$B.builder_v >> $B.builder_v, side: !sidecar(nside),
    es: !$F.entries(n), n: int n, i: int i): void =
   if i >= n then ()
+  else if !g_failed then ()
   else let
     val name = entry_text(es, i)
     val () = (if is_dot_name(name) then ()
@@ -1317,6 +1323,7 @@ fun walk_records {d:nat} .<d, 1, 0>. (depth: int d, dir: !text, side: &side_v >>
 and records_loop {d:nat}{n:nat}{i:nat | i <= n} .<d, 0, n - i>.
   (depth: int d, dir: !text, side: &side_v >> side_v, es: !$F.entries(n), n: int n, i: int i): void =
   if i >= n then ()
+  else if !g_failed then ()
   else let
     val name = entry_text(es, i)
     val () = (if is_dot_name(name) then ()
@@ -1381,6 +1388,7 @@ fun parse_args {nside:nat} {l:agz}{am:nat | am <= 4096}{p:nat | p <= am} .<am - 
   (bv: !$A.borrow(byte, l, 4097), am: int am, p: int p, want: int, visiting: bool,
    cwd: !text, out: !$B.builder_v >> $B.builder_v, side: !sidecar(nside)): void =
   if p >= am then ()
+  else if !g_failed then ()
   else let
     val z = nul_at(bv, p, am)
     val nx = (if z < am then z + 1 else am): [r:nat | r <= am; r > p] int r
@@ -1463,7 +1471,7 @@ fn fatal_note (): void = let
 in
   (if file_there(path) then
     (case+ read_trimmed(path, true) of
-    | ~mt_none() => say_failure_s("flight-watchdog/FATAL.txt is there and cannot be read")
+    | ~mt_none() => (if !g_failed then () else say_failure_s("flight-watchdog/FATAL.txt is there and cannot be read"))
     | ~mt_some(t) => let
         var b : $B.builder_v = $B.create()
         val () = put_text(b, t)
@@ -1479,6 +1487,7 @@ fn lock_notes (): void = let
   fun loop {n:nat}{i:nat | i <= n} .<n - i>.
     (dir: !text, es: !$F.entries(n), n: int n, i: int i): void =
     if i >= n then ()
+    else if !g_failed then ()
     else let
       val name = entry_text(es, i)
       val () = (if text_has_at(name, 0, "ring-lock-failed-") then let
@@ -1553,17 +1562,20 @@ fun print_head {l:agz}{m:pos}{n:nat | n < m}{p:nat | p <= n} .<n - p>.
   end
 
 (* One sanitizer report: its ERROR or WARNING line, else its path, and its head *)
-fn sanitizer_report (path: !text): void = let
-  val () = print! ("::error title=SANITIZER REPORT::SANITIZER REPORT: ")
-in
+fn say_sanitizer_path (path: !text): void =
+  if !g_failed then ()
+  else let
+    val () = print! ("::error title=SANITIZER REPORT::SANITIZER REPORT: ")
+    val () = print_text(path)
+  in println!(); println!() end
+
+(* The file is read before anything is printed, so a named outcome of its reading stands alone *)
+fn sanitizer_report (path: !text): void =
   case+ whole_of_text(path) of
-  | ~whole_err(_) => let
-      val () = print_text(path)
-    in println!(); println!() end
-  | ~whole_too_large() => let
-      val () = print_text(path)
-    in println!(); println!() end
+  | ~whole_err(_) => say_sanitizer_path(path)
+  | ~whole_too_large() => say_sanitizer_path(path)
   | ~whole_ok(ar, p, m, n) => let
+      val () = print! ("::error title=SANITIZER REPORT::SANITIZER REPORT: ")
       val @(fz, bv) = $A.freeze<byte>(p)
       val q = find_line(bv, n, 0)
       val () = (if q >= 0 then print_range(bv, q, line_stop(bv, n, q)) else print_text(path))
@@ -1572,7 +1584,6 @@ in
       val () = println! ()
       val () = $A.drop<byte>(fz, bv)
     in whole_free(ar, $A.thaw<byte>(fz)) end
-end
 
 fn sanitizer_name (t: !text): bool =
   text_has_at(t, 0, "asan.") || text_has_at(t, 0, "tsan.") || text_has_at(t, 0, "ubsan.") || text_has_at(t, 0, "msan.")
@@ -1582,6 +1593,7 @@ fn sanitizer_mode (dir: !text): bool = let
   fun loop {n:nat}{i:nat | i <= n} .<n - i>.
     (dir: !text, es: !$F.entries(n), n: int n, i: int i, found: bool): bool =
     if i >= n then found
+    else if !g_failed then found
     else let
       val name = entry_text(es, i)
       val here = sanitizer_name(name)
@@ -1758,16 +1770,24 @@ in
   end
 end
 
+(* The current directory, for the summary's paths; one that cannot be read is a named outcome (evidence check outcome: the
+   JS's process.cwd(), called for the summary only, throws) *)
+fn cwd_text (): text = let
+  val buf = $A.alloc<byte>(4096)
+  val k = (case+ $E.cwd_read(buf, 4096) of
+    | ~$R.some(k) => k
+    | ~$R.none() => let
+        val () = say_failure_s("the current directory cannot be read (getcwd failed), so the summary's paths cannot be made relative to it")
+      in 0 end): [k:nat | k <= 4096] int k
+  val t = text_of_arr(buf, k)
+  val () = $A.free<byte>(buf)
+in t end
+
 (* A named outcome of the program (evidence check outcome) ends the run where the JS would have crashed: the summary is
    not written after one, and the missing fields are not said *)
 fn run_checks {l:agz}{am:nat | am <= 4096} (bv: !$A.borrow(byte, l, 4097), am: int am): void = let
   val results = text_of_span(bv, !g_results, "test-results")
-  val buf = $A.alloc<byte>(4096)
-  val k = (case+ $E.cwd_read(buf, 4096) of
-    | ~$R.some(k) => k
-    | ~$R.none() => 0): [k:nat | k <= 4096] int k
-  val cwd = text_of_arr(buf, k)
-  val () = $A.free<byte>(buf)
+  val cwd = (if !g_have_summary then cwd_text() else text_of_string("")): text
   val side = load_records(results)
   val () = summary_pass(bv, am, cwd, side)
   val () = missing_pass(bv, am, cwd, side)

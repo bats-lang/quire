@@ -19,7 +19,7 @@ import { createGunzip, createGzip, gunzipSync, gzipSync } from 'node:zlib';
 import { createInterface } from 'node:readline';
 import { test, expect } from './fixtures.js';
 import { arm, capture, CAPTURE_MOST_MS, CRASH_RECORD_MOST_MS, NATIVE_MOST_MS, stallWatch as makeWatch } from './stall-capture.js';
-import { capabilities, diskEvidence, evidenceCheckRun, incompleteCapture, missingEvidence, pageState, parseBlocked, symbolEvidence } from './evidence.js';
+import { capabilities, diskEvidence, evidenceCheckBinary, evidenceCheckRun, incompleteCapture, missingEvidence, pageState, parseBlocked, symbolEvidence } from './evidence.js';
 import { pixelDiff } from './relaunch.js';
 import { futexAnalysis, inputPathOf, ringContent, ringReach, traceEvents } from './flight-recorder.js';
 import { callerOf, pressesOf } from './press-record.js';
@@ -1322,6 +1322,35 @@ test('the job-level check names its own outcomes: argv[0] is no argument, argume
   const large = evidenceCheckRun([big], { cwd: dir });
   expect(large.code).toBe(1);
   expect(own(large.text)).toEqual([`${big} is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)`]);
+  // after a named outcome nothing more is said: a later report is not read, and no report is not said missing
+  const after = evidenceCheckRun([big, report, '--require-report'], { cwd: dir });
+  expect(after.code).toBe(1);
+  expect(after.text, 'only the outcome').toBe(`::error title=EVIDENCE CHECK::EVIDENCE CHECK: ${big} is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)\n`);
+  // a ring-lock note over the bound: no field of the note, nor of the report after it
+  const lockDir = testInfo.outputPath('own-lock');
+  mkdirSync(join(lockDir, 'flight-watchdog'), { recursive: true });
+  const lockNote = join(lockDir, 'flight-watchdog', `${LOCK_FAILED_PREFIX}0`);
+  writeFileSync(lockNote, '');
+  truncateSync(lockNote, 16777216);
+  const locked = evidenceCheckRun([report, '--require-report'], { cwd: lockDir });
+  expect(locked.code).toBe(1);
+  expect(locked.text, 'only the outcome').toBe(`::error title=EVIDENCE CHECK::EVIDENCE CHECK: flight-watchdog/${LOCK_FAILED_PREFIX}0 is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)\n`);
+  // a FATAL note over the bound is said once, as that bound
+  const bigFatalDir = testInfo.outputPath('own-big-fatal');
+  mkdirSync(join(bigFatalDir, 'flight-watchdog'), { recursive: true });
+  writeFileSync(join(bigFatalDir, 'flight-watchdog', 'FATAL.txt'), '');
+  truncateSync(join(bigFatalDir, 'flight-watchdog', 'FATAL.txt'), 16777216);
+  const bigFatal = evidenceCheckRun([report], { cwd: bigFatalDir });
+  expect(bigFatal.code).toBe(1);
+  expect(own(bigFatal.text)).toEqual(['flight-watchdog/FATAL.txt is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array\'s largest class)']);
+  // a current directory that is gone, when the summary is asked for (the JS's process.cwd() threw there only)
+  for (const summary of [true, false]) {
+    const gone = testInfo.outputPath(`own-gone-${summary}`);
+    mkdirSync(gone, { recursive: true });
+    const ran = spawnSync('sh', ['-c', 'cd "$1" && rmdir "$1" && shift && exec "$0" "$@"', evidenceCheckBinary(), gone, report, ...(summary ? ['--summary', 'e2e-screenshots'] : [])], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '' } });
+    expect(ran.status, `summary ${summary}`).toBe(1);
+    expect(own(ran.stdout), `summary ${summary}`).toEqual(summary ? ["the current directory cannot be read (getcwd failed), so the summary's paths cannot be made relative to it"] : []);
+  }
 });
 
 test('the job-level check: a test that ended unexpectedly names a kernel ring or it is missing, a named error is repeated, no report is a failure', async ({}, testInfo) => {
