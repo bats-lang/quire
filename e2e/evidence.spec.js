@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { Worker } from 'node:worker_threads';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -1275,6 +1275,53 @@ test('the job-level check with --require-capture: a failed test names each part 
   expect(summary).toContain('  * trace: `trace.zip`');
   expect(summary).toContain('  * page-dom: **missing**');
   expect(jobCheck(testInfo, [report('passed', whole)], [], { summary: '' }).text, 'nothing failed, nothing said').toBe('evidence: nothing missing in 1 report(s)\n');
+});
+
+test('the job-level check names its own outcomes: argv[0] is no argument, arguments past its bound, a summary it cannot write, a FATAL note it cannot read, a file past its bound', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // keyword: evidence check outcome (quire#1193): each is an `::error title=EVIDENCE CHECK::` line and exit status 1, where the JS crashed
+  const marker = '::error title=EVIDENCE CHECK::EVIDENCE CHECK: ';
+  const own = (text) => text.split('\n').filter((line) => line.startsWith(marker)).map((line) => line.slice(marker.length));
+  const dir = testInfo.outputPath('own');
+  mkdirSync(dir, { recursive: true });
+  // argv[0] is the program, not a report or an option (JS: process.argv.slice(2))
+  const named = evidenceCheckRun([], { cwd: dir, argv0: '--require-report' });
+  expect(named, 'an argv[0] that reads as an option is not one').toEqual({ code: 0, text: 'evidence: nothing missing in 0 report(s)\n' });
+  // the arguments are at most 4096 bytes (argv[0] counted): more is refused by name, never cut
+  const long = evidenceCheckRun(['a'.repeat(5000), '--require-report'], { cwd: dir });
+  expect(long.code).toBe(1);
+  expect(own(long.text)).toEqual([expect.stringMatching(/the arguments are longer than 4096 bytes/)]);
+  expect(long.text, 'nothing else is judged').not.toContain('EVIDENCE MISSING');
+  const failed = { suites: [{ specs: [{ title: 'a test', file: 'a.spec.js', line: 3, tests: [{ projectName: 'desktop', expectedStatus: 'passed', results: [{ status: 'failed', errors: [{ message: 'x' }], attachments: [] }] }] }] }] };
+  const report = join(dir, 'report.json');
+  writeFileSync(report, JSON.stringify(failed));
+  // a summary that cannot be appended to (a directory) is named, and nothing after it is said
+  const unwritable = join(dir, 'summary-is-a-directory');
+  mkdirSync(unwritable, { recursive: true });
+  const blocked = evidenceCheckRun([report, '--summary', 'e2e-screenshots'], { cwd: dir, summaryFile: unwritable });
+  expect(blocked.code).toBe(1);
+  expect(own(blocked.text)).toEqual([`the summary could not be appended to GITHUB_STEP_SUMMARY (${unwritable})`]);
+  expect(blocked.text).not.toContain('EVIDENCE MISSING');
+  // a GITHUB_STEP_SUMMARY of 4095 bytes or more is longer than any path the program opens
+  for (const length of [4095, 6000]) {
+    const path = `/${'p'.repeat(length - 1)}`;
+    const over = evidenceCheckRun([report, '--summary', 'e2e-screenshots'], { cwd: dir, summaryFile: path });
+    expect(over.code, `a value of ${length} bytes`).toBe(1);
+    expect(own(over.text), `a value of ${length} bytes`).toEqual(['GITHUB_STEP_SUMMARY is 4095 bytes or more, longer than the longest path this program opens (4094 bytes)']);
+  }
+  // a FATAL note that is there and cannot be read (a directory)
+  const fatalDir = testInfo.outputPath('own-fatal');
+  mkdirSync(join(fatalDir, 'flight-watchdog', 'FATAL.txt'), { recursive: true });
+  const fatal = evidenceCheckRun([report], { cwd: fatalDir });
+  expect(fatal.code).toBe(1);
+  expect(own(fatal.text)).toEqual(['flight-watchdog/FATAL.txt is there and cannot be read']);
+  // a file over 16777215 bytes (one arena of array's largest class) is refused by name
+  const big = join(dir, 'big.json');
+  writeFileSync(big, '');
+  truncateSync(big, 16777216);
+  const large = evidenceCheckRun([big], { cwd: dir });
+  expect(large.code).toBe(1);
+  expect(own(large.text)).toEqual([`${big} is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)`]);
 });
 
 test('the job-level check: a test that ended unexpectedly names a kernel ring or it is missing, a named error is repeated, no report is a failure', async ({}, testInfo) => {

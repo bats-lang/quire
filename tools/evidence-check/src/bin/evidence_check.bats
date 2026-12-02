@@ -13,6 +13,9 @@
 (* evidence-check: the last step of an e2e job, a red whose evidence is missing (keyword: evidence check,
    quire#1193, quire#575, quire#918; the notes are .claude/rules/e2e.md, "Evidence check").
 
+   A STOPGAP: with the rest of the evidence tooling it is what a second Playwright app would copy, so it moves to pwa (the
+   evidence check of pwa's e2e-setup and gen-pwa test, bats-lang/pwa#132 and bats-lang/pwa#260) and is deleted here then.
+
    It is e2e/evidence-check.js written in bats: the same arguments, the same lines on standard output, the same
    exit status. Reads the Playwright JSON reports (arguments: report files or directories) and the files the run left:
      --results <dir>    the test results (default test-results), and with them flight-watchdog/ for a FATAL note
@@ -22,19 +25,37 @@
                         page-history and the stall watch's press-record (quire#1008, quire#1079; keyword: failure capture)
      --summary <artifacts>  write to $GITHUB_STEP_SUMMARY (else standard output) each failed test and the files of its capture,
                         named with the artifacts (comma separated) that hold them; --group <name> titles it
+   argv[0] is the program and is not an argument (JS: process.argv.slice(2)).
    For each test that did not end as expected: its report names a kernel ring (attachment `flight-kernel`, a file with content)
    or the runner's reporter (evidence-reporter.js) wrote one for it; the test's own `EVIDENCE MISSING` or `PREFLIGHT FAILED` is
    repeated by name; a `FATAL.txt` of the run's monitor is shown. Prints `::error title=EVIDENCE MISSING::EVIDENCE MISSING: <field>`
    for each and exits 1; exits 0 only when there is something to read and nothing is missing. No file time is read.
 
-   What it reads and the bounds, each stated where it is used: the arguments are at most 4095 bytes in all; a path is at most
-   4094 bytes (a longer one names no file); a report or any file is read whole, whatever its size (an arena of its own, at most
-   268435454 bytes); a string of a report is at most 1 MiB (the json package's cap); the summary of failed tests is cut at
-   524288 bytes, a line of it too; a directory is walked 64 levels down. What differs from the JS, each a reading where the JS read otherwise: a status that is
-   no one of Playwright's five (passed, failed, timedOut, skipped, interrupted) is compared with another such as the same;
-   the 200 characters of an error's first line and the 1500 of a sanitizer report are counted in UTF-16 units over the UTF-8
-   text (an astral character counts two); a path is made relative to the current directory by its components, as
-   path.relative does for a normalized path; trim takes the ASCII white space. *)
+   The bounds (keyword: evidence check bounds), each a named outcome or stated: the arguments are at most 4096 bytes in all,
+   argv[0] and the NUL after each counted (read into 4097 bytes, so that a longer list is seen, never cut); a path is at most
+   4094 bytes (a longer one names no file); a report or any other file is read whole into one arena of array's classes
+   (arena_class_of, array's CLAUDE.md "An arena's size is a class"), so at most 16777215 bytes; a string of a report is at most
+   1 MiB (the json package's cap); a directory entry's name is at most 1024 bytes; the current directory is at most 4096 bytes;
+   a directory is walked 64 levels down. Every byte read is at an index the types prove below its bound: the length left is
+   compared once, as a decision on the data, and nothing is clamped. Stated, not a named outcome: every builder of a text
+   (bats-lang/builder) holds at most 524288 bytes and a byte past it is dropped, so the summary of the failed tests, a line of
+   it, a report's string written out and the FATAL note are cut there.
+
+   Named outcomes of the program itself (keyword: evidence check outcome), each a line `::error title=EVIDENCE CHECK::EVIDENCE
+   CHECK: <what>` and exit status 1, where the JS crashed or read past the bound: arguments over 4096 bytes; the system giving no
+   arguments (usage is printed too); a file of 16777216 bytes or more; a GITHUB_STEP_SUMMARY of 4095 bytes or more (an env value
+   over 4096 bytes is one of these); a GITHUB_STEP_SUMMARY that cannot be opened or written (appendFileSync threw); a
+   flight-watchdog/FATAL.txt that is there and cannot be read (readFileSync threw). After one, the summary is not written and the
+   missing fields are not said, as the JS's crash said none.
+
+   What differs from the JS, each a reading where the JS read otherwise: a status that is no one of Playwright's five (passed,
+   failed, timedOut, skipped, interrupted) is compared with another such as the same; the 200 characters of an error's first
+   line and the 1500 of a sanitizer report are counted in UTF-16 units over the UTF-8 text (an astral character counts two, and
+   one that would cross the limit is left out where JS keeps its first half); a path is made relative to the current
+   directory by its components, as path.relative does for a normalized path (a path given with `.`, `..` or a doubled slash is
+   not normalized, nor is a directory joined with an entry's name, where JS's join normalizes); trim takes the ASCII white
+   space; a value that is an object where a text is read (a record's `test`, a reach's `why`) is read as the default, where JS
+   writes `[object Object]`. *)
 
 (* ------------------------------------------------------------------ *)
 (* The run's state *)
@@ -44,15 +65,43 @@ val g_require_capture = ref<bool>(false)
 val g_missing = ref<int>(0)
 val g_reports = ref<int>(0)
 val g_lines = ref<int>(0)            (* the failed results the summary names *)
+val g_failed = ref<bool>(false)      (* a named outcome of the program itself (evidence check outcome) *)
 
 (* ------------------------------------------------------------------ *)
 (* Bytes *)
 
-fn peek {l:agz}{n:pos}{m:nat | m <= n}{p:int}
-  (src: !$A.borrow(byte, l, n), p: int p, m: int m): int =
-  if p < 0 then 0
-  else if p >= m then 0
-  else byte2int0($A.read<byte>(src, p))
+(* Where s ends when it is at position i of bv[0, lim): i + |s|, else ~1. The length left is compared once, as a decision
+   on the data, so every byte read is below lim by type (keyword: evidence check bounds). *)
+fn bv_match_end {l:agz}{n:pos}{lim:nat | lim <= n}{i:nat}{sn:nat}
+  (bv: !$A.borrow(byte, l, n), lim: int lim, i: int i, s: string sn): [r:int | r == ~1 || (i <= r && r <= lim)] int r = let
+  fun loop {k:nat | k <= sn; i + k <= lim}{j:nat | j <= k} .<k - j>.
+    (bv: !$A.borrow(byte, l, n), i: int i, s: string sn, k: int k, j: int j): bool =
+    if j >= k then true
+    else if byte2int0($A.read<byte>(bv, i + j)) = char2int0(string_get_at(s, j)) then loop(bv, i, s, k, j + 1)
+    else false
+  val sl = g1u2i(string1_length(s))
+in
+  if i + sl > lim then ~1
+  else if loop(bv, i, s, sl, 0) then i + sl
+  else ~1
+end
+
+(* The same for an array of which n bytes are the content *)
+fn arr_match_end {l:agz}{c:pos}{n:nat | n <= c}{i:nat}{sn:nat}
+  (a: !$A.arr(byte, l, c), n: int n, i: int i, s: string sn): [r:int | r == ~1 || (i <= r && r <= n)] int r = let
+  fun loop {k:nat | k <= sn; i + k <= n}{j:nat | j <= k} .<k - j>.
+    (a: !$A.arr(byte, l, c), i: int i, s: string sn, k: int k, j: int j): bool =
+    if j >= k then true
+    else if byte2int0($A.get<byte>(a, i + j)) = char2int0(string_get_at(s, j)) then loop(a, i, s, k, j + 1)
+    else false
+  val sl = g1u2i(string1_length(s))
+in
+  if i + sl > n then ~1
+  else if loop(a, i, s, sl, 0) then i + sl
+  else ~1
+end
+
+fn arr_byte {l:agz}{c:pos}{i:nat | i < c} (a: !$A.arr(byte, l, c), i: int i): int = byte2int0($A.get<byte>(a, i))
 
 (* JS's white space, the ASCII of it *)
 fn is_space (b: int): bool = b = 32 || (b >= 9 && b <= 13)
@@ -82,23 +131,21 @@ fn put_string_v {sn:nat} (out: !$B.builder_v >> $B.builder_v, s: string sn): voi
     in loop(out, s, slen, i + 1) end
 in loop(out, s, g1u2i(string1_length(s)), 0) end
 
-(* src[start, stop) appended to dst, stopping at the end of src (max bytes) *)
-fn put_range_v {l:agz}{n:pos}{m:nat | m <= n}{s:int}
-  (src: !$A.borrow(byte, l, n), start: int s, stop: int, max: int m,
-   dst: !$B.builder_v >> $B.builder_v): void = let
-  fun loop {j:nat | j <= m} .<m - j>.
-    (src: !$A.borrow(byte, l, n), j: int j, stop: int, max: int m,
-     dst: !$B.builder_v >> $B.builder_v): void =
-    if j >= max then ()
-    else if j >= stop then ()
-    else let
-      val () = put_char_v(dst, byte2int0($A.read<byte>(src, j)))
-    in loop(src, j + 1, stop, max, dst) end
-in
-  if start < 0 then ()
-  else if start > max then ()
-  else loop(src, start, stop, max, dst)
-end
+(* src[start, stop) appended to dst *)
+fun put_range_v {l:agz}{n:pos}{e:nat | e <= n}{j:nat | j <= e} .<e - j>.
+  (src: !$A.borrow(byte, l, n), j: int j, stop: int e, dst: !$B.builder_v >> $B.builder_v): void =
+  if j >= stop then ()
+  else let
+    val () = put_char_v(dst, byte2int0($A.read<byte>(src, j)))
+  in put_range_v(src, j + 1, stop, dst) end
+
+(* a[start, stop) appended to dst *)
+fun put_arr_range {l:agz}{c:pos}{e:nat | e <= c}{j:nat | j <= e} .<e - j>.
+  (dst: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, c), j: int j, stop: int e): void =
+  if j >= stop then ()
+  else let
+    val () = put_char_v(dst, arr_byte(a, j))
+  in put_arr_range(dst, a, j + 1, stop) end
 
 (* ------------------------------------------------------------------ *)
 (* Text: bytes of a string, owned *)
@@ -113,14 +160,6 @@ in $A.free<byte>(a) end
 fn text_len (t: !text): [n:nat] int n =
   case+ t of
   | text_mk(_, n) => n
-
-(* The byte at i, or 0 outside the text *)
-fn text_at {i:int} (t: !text, i: int i): int =
-  case+ t of
-  | text_mk(a, n) =>
-    if i < 0 then 0
-    else if i >= n then 0
-    else byte2int0($A.get<byte>(a, i))
 
 fn text_of_builder (b: $B.builder_v): text = let
   val @(a, n) = $B.into_arr(b)
@@ -144,55 +183,44 @@ fn text_of_arr {l:agz}{c:pos}{n:nat | n <= c; n <= 1048576} (a: !$A.arr(byte, l,
     val () = loop(d, a, 0)
   in text_mk(d, n) end
 
-(* t's bytes, then s, as text *)
-fn text_is {sn:nat} (t: !text, s: string sn): bool = let
-  fun loop {k:nat | k <= sn}{i:nat | i <= k} .<k - i>.
-    (t: !text, s: string sn, k: int k, i: int i): bool =
-    if i >= k then true
-    else if text_at(t, i) = char2int0(string_get_at(s, i)) then loop(t, s, k, i + 1)
-    else false
-  val sl = g1u2i(string1_length(s))
-in
-  if text_len(t) = sl then loop(t, s, sl, 0) else false
-end
+(* t's bytes are s *)
+fn text_is {sn:nat} (t: !text, s: string sn): bool =
+  case+ t of
+  | text_mk(a, n) => arr_match_end(a, n, 0, s) = n
 
 (* s is at position i of t *)
-fn text_has_at {i:int}{sn:nat} (t: !text, i: int i, s: string sn): bool = let
-  fun loop {b:int}{k:nat | k <= sn}{j:nat | j <= k} .<k - j>.
-    (t: !text, i: int b, s: string sn, k: int k, j: int j): bool =
-    if j >= k then true
-    else if text_at(t, i + j) = char2int0(string_get_at(s, j)) then loop(t, i, s, k, j + 1)
+fn text_has_at {i:nat}{sn:nat} (t: !text, i: int i, s: string sn): bool =
+  case+ t of
+  | text_mk(a, n) => arr_match_end(a, n, i, s) >= 0
+
+(* a[0, n) ends with b[0, m) *)
+fn arr_ends {la:agz}{ca:pos}{n:nat | n <= ca}{lb:agz}{cb:pos}{m:nat | m <= cb; m <= n}
+  (a: !$A.arr(byte, la, ca), n: int n, b: !$A.arr(byte, lb, cb), m: int m): bool = let
+  fun loop {j:nat | j <= m} .<m - j>. (a: !$A.arr(byte, la, ca), b: !$A.arr(byte, lb, cb), j: int j): bool =
+    if j >= m then true
+    else if arr_byte(a, n - m + j) = arr_byte(b, j) then loop(a, b, j + 1)
     else false
-in loop(t, i, s, g1u2i(string1_length(s)), 0) end
+in loop(a, b, 0) end
 
 (* t ends with u *)
-fn text_ends (t: !text, u: !text): bool = let
-  fun loop {o:int}{k:nat}{j:nat | j <= k} .<k - j>. (t: !text, u: !text, off: int o, k: int k, j: int j): bool =
-    if j >= k then true
-    else if text_at(t, off + j) = text_at(u, j) then loop(t, u, off, k, j + 1)
-    else false
-  val lt = text_len(t)
-  val lu = text_len(u)
-in
-  if lu > lt then false else loop(t, u, lt - lu, lu, 0)
-end
+fn text_ends (t: !text, u: !text): bool =
+  case+ t of
+  | text_mk(a, n) =>
+    (case+ u of
+    | text_mk(b, m) => if m > n then false else arr_ends(a, n, b, m))
 
-fn text_ends_with {sn:nat} (t: !text, s: string sn): bool = let
-  val sl = g1u2i(string1_length(s))
-  val lt = text_len(t)
-in
-  if sl > lt then false else text_has_at(t, lt - sl, s)
-end
+fn text_ends_with {sn:nat} (t: !text, s: string sn): bool =
+  case+ t of
+  | text_mk(a, n) => let
+      val sl = g1u2i(string1_length(s))
+    in
+      if sl > n then false else arr_match_end(a, n, n - sl, s) = n
+    end
 
 (* t, written to the builder *)
-fn put_text (out: !$B.builder_v >> $B.builder_v, t: !text): void = let
-  fun loop {n:nat}{i:nat | i <= n} .<n - i>.
-    (out: !$B.builder_v >> $B.builder_v, t: !text, n: int n, i: int i): void =
-    if i >= n then ()
-    else let
-      val () = put_char_v(out, text_at(t, i))
-    in loop(out, t, n, i + 1) end
-in loop(out, t, text_len(t), 0) end
+fn put_text (out: !$B.builder_v >> $B.builder_v, t: !text): void =
+  case+ t of
+  | text_mk(a, n) => put_arr_range(out, a, 0, n)
 
 (* ------------------------------------------------------------------ *)
 (* Printing *)
@@ -214,12 +242,11 @@ fn print_builder (b: $B.builder_v): void = let
   val () = print_arr(a, n, 0)
 in $A.free<byte>(a) end
 
-(* bv[a, z) printed *)
-fun print_range {l:agz}{n:pos}{m:nat | m <= n}{p:nat | p <= m} .<m - p>.
-  (bv: !$A.borrow(byte, l, n), m: int m, p: int p, z: int): void =
-  if p >= m then ()
-  else if p >= z then ()
-  else let val () = print_char(int2char0(peek(bv, p, m))) in print_range(bv, m, p + 1, z) end
+(* bv[p, z) printed *)
+fun print_range {l:agz}{n:pos}{z:nat | z <= n}{p:nat | p <= z} .<z - p>.
+  (bv: !$A.borrow(byte, l, n), p: int p, z: int z): void =
+  if p >= z then ()
+  else let val () = print_char(int2char0(byte2int0($A.read<byte>(bv, p)))) in print_range(bv, p + 1, z) end
 
 (* A missing field, as the job's annotation says it *)
 fn say_field (b: $B.builder_v): void = let
@@ -228,6 +255,19 @@ fn say_field (b: $B.builder_v): void = let
   val () = println! ()
 in !g_missing := !g_missing + 1 end
 
+(* A named outcome of the program itself (keyword: evidence check outcome): a bound it does not reach past, or a write or a
+   read the JS would have crashed on. The run ends with exit status 1. *)
+fn say_failure (b: $B.builder_v): void = let
+  val () = print! ("::error title=EVIDENCE CHECK::EVIDENCE CHECK: ")
+  val () = print_builder(b)
+  val () = println! ()
+in !g_failed := true end
+
+fn say_failure_s {sn:nat} (s: string sn): void = let
+  var b : $B.builder_v = $B.create()
+  val () = put_string_v(b, s)
+in say_failure(b) end
+
 (* ------------------------------------------------------------------ *)
 (* Files: a path is a text of at most 4094 bytes, copied to an array one longer (the NUL is the last byte) *)
 
@@ -235,28 +275,32 @@ datavtype cpath =
   | {l:agz}{n:pos | n <= 4095} cpath_ok of ($A.arr(byte, l, n), int n)
   | cpath_none of ()
 
-fn cpath_of (t: !text): cpath = let
-  fun fill {ld:agz}{n:nat}{k:pos | n < k}{i:nat | i <= n} .<n - i>.
-    (d: !$A.arr(byte, ld, k), t: !text, n: int n, i: int i): void =
-    if i >= n then ()
-    else let
-      val () = $A.set<byte>(d, i, int2byte0(text_at(t, i)))
-    in fill(d, t, n, i + 1) end
-  val n = text_len(t)
-in
-  if n >= 4095 then cpath_none()
+(* a[0, n) copied to d, which is longer by its NUL *)
+fun arr_copy_into {ld:agz}{k:pos}{l:agz}{c:pos}{n:nat | n <= c; n < k}{i:nat | i <= n} .<n - i>.
+  (d: !$A.arr(byte, ld, k), a: !$A.arr(byte, l, c), n: int n, i: int i): void =
+  if i >= n then ()
   else let
-    val d = $A.alloc<byte>(n + 1)
-    val () = fill(d, t, n, 0)
-  in cpath_ok(d, n + 1) end
-end
+    val () = $A.set<byte>(d, i, $A.get<byte>(a, i))
+  in arr_copy_into(d, a, n, i + 1) end
+
+fn cpath_of (t: !text): cpath =
+  case+ t of
+  | text_mk(a, n) =>
+    if n >= 4095 then cpath_none()
+    else let
+      val d = $A.alloc<byte>(n + 1)
+      val () = arr_copy_into(d, a, n, 0)
+    in cpath_ok(d, n + 1) end
 
 datavtype whole_file =
-  | {la,l:agz}{m:pos}{n:nat | n < m}
-    whole_ok of ($A.arena(byte, la, m, m, 1), $A.arrx(byte, l, m, la), int m, int n)
+  | {la,l:agz}{max:int}{m:pos | m <= max}{n:nat | n < m}
+    whole_ok of ($A.arena(byte, la, max, m, 1), $A.arrx(byte, l, m, la), int m, int n)
   | whole_err of $F.io_error
+  | whole_too_large of ()
 
-(* The file just opened, read whole in an arena of its own; a file of any size below 268435455 bytes *)
+(* The file just opened, read whole in an arena of its own: an arena of array's classes (arena_class_of), so at most
+   16777215 bytes (the largest class, 16 MiB, holds the bytes and a zero after them); a larger file is whole_too_large
+   (keyword: evidence check bounds) *)
 fn whole_of_open (opened: $R.result($F.fd, $F.io_error)): whole_file =
   case+ opened of
   | ~$R.err(e) => whole_err(e)
@@ -266,37 +310,42 @@ fn whole_of_open (opened: $R.result($F.fd, $F.io_error)): whole_file =
         val () = $R.discard<int><$F.io_error>($F.file_close(fd))
       in whole_err(e) end
     | ~$R.ok(z) =>
-      if z >= 268435455 then let
+      if z >= 16777216 then let
         val () = $R.discard<int><$F.io_error>($F.file_close(fd))
-      in whole_err($F.FileTooLarge()) end
-      else (case+ $A.arena_create<byte>(z + 1) of
-      | ~$A.arena_none() => let
+      in whole_too_large() end
+      else (case+ $A.arena_class_of(z + 1) of
+      | ~$A.arena_too_large() => let
           val () = $R.discard<int><$F.io_error>($F.file_close(fd))
-        in whole_err($F.OutOfMemory()) end
-      | ~$A.arena_some(ar) => let
-          val p = $A.arena_alloc<byte>(ar, z + 1)
-          val read_result = $F.file_read(fd, p, z + 1)
-          val () = $R.discard<int><$F.io_error>($F.file_close(fd))
-        in
-          case+ read_result of
-          | ~$R.ok(k) =>
-            if k = z then whole_ok(ar, p, z + 1, z)
-            else let
-              val () = $A.arena_return<byte>(ar, p)
-              val () = $A.arena_destroy<byte>(ar)
-            in whole_err($F.DeviceError()) end
-          | ~$R.err(e) => let
-              val () = $A.arena_return<byte>(ar, p)
-              val () = $A.arena_destroy<byte>(ar)
-            in whole_err(e) end
-        end))
+        in whole_too_large() end
+      | ~$A.arena_fits(class | max) =>
+        (case+ $A.arena_create_class<byte>(class | max) of
+        | ~$A.arena_none() => let
+            val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+          in whole_err($F.OutOfMemory()) end
+        | ~$A.arena_some(ar) => let
+            val p = $A.arena_alloc<byte>(ar, z + 1)
+            val read_result = $F.file_read(fd, p, z + 1)
+            val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+          in
+            case+ read_result of
+            | ~$R.ok(k) =>
+              if k = z then whole_ok(ar, p, z + 1, z)
+              else let
+                val () = $A.arena_return<byte>(ar, p)
+                val () = $A.arena_destroy<byte>(ar)
+              in whole_err($F.DeviceError()) end
+            | ~$R.err(e) => let
+                val () = $A.arena_return<byte>(ar, p)
+                val () = $A.arena_destroy<byte>(ar)
+              in whole_err(e) end
+          end)))
 
-fn whole_free {la,l:agz}{m:pos}
-  (ar: $A.arena(byte, la, m, m, 1), p: $A.arrx(byte, l, m, la)): void = let
+fn whole_free {la,l:agz}{max:nat}{m:pos}
+  (ar: $A.arena(byte, la, max, m, 1), p: $A.arrx(byte, l, m, la)): void = let
   val () = $A.arena_return<byte>(ar, p)
 in $A.arena_destroy<byte>(ar) end
 
-(* The file at the path, read whole *)
+(* The file at the path, read whole; one over the bound is refused by name (evidence check outcome), and is then no file *)
 fn whole_of_text (t: !text): whole_file =
   case+ cpath_of(t) of
   | ~cpath_none() => whole_err($F.InvalidFilename())
@@ -305,7 +354,17 @@ fn whole_of_text (t: !text): whole_file =
       val w = whole_of_open($F.file_open(pbv, pn, $F.ReadOnly(), $F.OpenExisting(), 0))
       val () = $A.drop<byte>(fz, pbv)
       val () = $A.free<byte>($A.thaw<byte>(fz))
-    in w end
+    in
+      case+ w of
+      | ~whole_too_large() => let
+          var b : $B.builder_v = $B.create()
+          val () = put_text(b, t)
+          val () = put_string_v(b, " is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)")
+          val () = say_failure(b)
+        in whole_err($F.FileTooLarge()) end
+      | whole_ok(_, _, _, _) => w
+      | whole_err(_) => w
+    end
 
 (* Whether the file at the path has content (a size over 0) *)
 fn holds (t: !text): bool =
@@ -382,8 +441,9 @@ in t end
 fn path_join (dir: !text, name: !text): text = let
   var b : $B.builder_v = $B.create()
   val () = put_text(b, dir)
-  val n = text_len(dir)
-  val () = (if n > 0 then (if text_at(dir, n - 1) = 47 then () else put_char_v(b, 47)) else ())
+  val slash_last = (case+ dir of
+    | text_mk(a, n) => (if n > 0 then arr_byte(a, n - 1) = 47 else true)): bool
+  val () = (if slash_last then () else put_char_v(b, 47))
   val () = put_text(b, name)
 in text_of_builder(b) end
 
@@ -500,6 +560,7 @@ datavtype parsed =
 fn read_json (path: !text): parsed =
   case+ whole_of_text(path) of
   | ~whole_err(_) => parsed_none()
+  | ~whole_too_large() => parsed_none()
   | ~whole_ok(ar, p, m, n) => let
       val @(fz, bv) = $A.freeze<byte>(p)
       val @(piece, rest) = $A.borrow_split<byte>(fz, bv, n)
@@ -515,41 +576,38 @@ fn read_json (path: !text): parsed =
 (* ------------------------------------------------------------------ *)
 (* The line of an error that names a missing piece of evidence: `EVIDENCE MISSING: x` or `PREFLIGHT FAILED: x` *)
 
-(* The first place in t, from i, where one of the two begins: @(the start of x, 1 or 2), or @(~1, 0) *)
-fun marker_from {n:nat}{i:nat | i <= n} .<n - i>. (t: !text, i: int i, n: int n): [r:int] @(int r, int) =
+(* The first place in a[0, n), from i, where one of the two ends: @(the start of x, 1 or 2), or @(~1, 0) *)
+fun marker_from {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n} .<n - i>.
+  (a: !$A.arr(byte, l, c), n: int n, i: int i): [r:int | r == ~1 || (0 <= r && r <= n)] @(int r, int) =
   if i >= n then @(~1, 0)
-  else if text_has_at(t, i, "EVIDENCE MISSING: ") then @(i + 18, 1)
-  else if text_has_at(t, i, "PREFLIGHT FAILED: ") then @(i + 18, 2)
-  else marker_from(t, i + 1, n)
-
-(* t[from, the first newline or the end), trimmed, written to the builder *)
-fn put_group {f:int} (out: !$B.builder_v >> $B.builder_v, t: !text, from: int f): void = let
-  fun line_end {n:nat}{p:nat | p <= n} .<n - p>. (t: !text, p: int p, n: int n): [r:nat | p <= r; r <= n] int r =
-    if p >= n then p
-    else if text_at(t, p) = 10 then p
-    else line_end(t, p + 1, n)
-  fun skip_front {z:nat}{p:nat | p <= z} .<z - p>. (t: !text, p: int p, z: int z): [r:nat | p <= r; r <= z] int r =
-    if p >= z then p
-    else if is_space(text_at(t, p)) then skip_front(t, p + 1, z)
-    else p
-  fun skip_back {a:nat}{q:nat | a <= q} .<q - a>. (t: !text, a: int a, q: int q): [r:nat | a <= r; r <= q] int r =
-    if q <= a then a
-    else if is_space(text_at(t, q - 1)) then skip_back(t, a, q - 1)
-    else q
-  fun copy {z:nat}{p:nat | p <= z} .<z - p>.
-    (out: !$B.builder_v >> $B.builder_v, t: !text, p: int p, z: int z): void =
-    if p >= z then ()
-    else let val () = put_char_v(out, text_at(t, p)) in copy(out, t, p + 1, z) end
-  val n = text_len(t)
-in
-  if from < 0 then ()
-  else if from > n then ()
   else let
-    val z = line_end(t, from, n)
-    val a = skip_front(t, from, z)
-    val q = skip_back(t, a, z)
-  in copy(out, t, a, q) end
-end
+    val e = arr_match_end(a, n, i, "EVIDENCE MISSING: ")
+  in
+    if e >= 0 then @(e, 1)
+    else let
+      val p = arr_match_end(a, n, i, "PREFLIGHT FAILED: ")
+    in if p >= 0 then @(p, 2) else marker_from(a, n, i + 1) end
+  end
+
+(* a[from, the first newline or n), trimmed, written to the builder *)
+fn put_group {l:agz}{c:pos}{n:nat | n <= c}{f:nat | f <= n}
+  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, c), n: int n, from: int f): void = let
+  fun line_end {p:nat | p <= n} .<n - p>. (a: !$A.arr(byte, l, c), p: int p): [r:nat | p <= r; r <= n] int r =
+    if p >= n then p
+    else if arr_byte(a, p) = 10 then p
+    else line_end(a, p + 1)
+  fun skip_front {z:nat | z <= n}{p:nat | p <= z} .<z - p>. (a: !$A.arr(byte, l, c), p: int p, z: int z): [r:nat | p <= r; r <= z] int r =
+    if p >= z then p
+    else if is_space(arr_byte(a, p)) then skip_front(a, p + 1, z)
+    else p
+  fun skip_back {s:nat}{q:nat | s <= q; q <= n} .<q - s>. (a: !$A.arr(byte, l, c), s: int s, q: int q): [r:nat | s <= r; r <= q] int r =
+    if q <= s then s
+    else if is_space(arr_byte(a, q - 1)) then skip_back(a, s, q - 1)
+    else q
+  val z = line_end(a, from)
+  val s = skip_front(a, from, z)
+  val q = skip_back(a, s, z)
+in put_arr_range(out, a, s, q) end
 
 (* ------------------------------------------------------------------ *)
 (* The runner's reporter's records (runner-evidence-<n>.json), kept as parsed *)
@@ -767,101 +825,103 @@ fn part_captured {sz:nat} (ents: !$J.json_entries(sz), i: int): bool = let
     | ~att_some(p, _) => text_free(p))
 in ok end
 
-(* The path made relative to the current directory by its components (as path.relative does a normalized path) *)
-fn relative_to (cwd: !text, path: !text): text = let
-  (* the last position, up to i, where both texts are at a component boundary and equal before it *)
-  fun boundary {i:nat}{lc,lp:nat | i <= lc + 1}{b:int} .<lc + 1 - i>.
-    (cwd: !text, path: !text, i: int i, lc: int lc, lp: int lp, best: int b): [r:int] int r =
-    if i > lc then best
-    else if i > lp then best
-    else let
-      val equal_so_far = (if i = 0 then true else text_at(cwd, i - 1) = text_at(path, i - 1)): bool
-    in
-      if ~equal_so_far then best
-      else let
-        val at_c = (if i = lc then true else text_at(cwd, i) = 47): bool
-        val at_p = (if i = lp then true else text_at(path, i) = 47): bool
-        val best2 = (if at_c && at_p then i else best): [r:int] int r
-      in boundary(cwd, path, i + 1, lc, lp, best2) end
-    end
-  fun slashes {z:nat}{p:nat | p <= z}{c:nat} .<z - p>. (t: !text, p: int p, z: int z, count: int c): [r:nat] int r =
-    if p >= z then count
-    else slashes(t, p + 1, z, (if text_at(t, p) = 47 then count + 1 else count): [c2:nat] int c2)
-  fun copy {z:nat}{p:nat | p <= z} .<z - p>.
-    (out: !$B.builder_v >> $B.builder_v, t: !text, p: int p, z: int z): void =
-    if p >= z then ()
-    else let val () = put_char_v(out, text_at(t, p)) in copy(out, t, p + 1, z) end
-  fun ups {k:nat} .<k>. (out: !$B.builder_v >> $B.builder_v, k: int k): void =
-    if k <= 0 then ()
-    else let
-      val () = put_string_v(out, "../")
-    in ups(out, k - 1) end
-  fn path_copy (path: !text): text = let
-    var b : $B.builder_v = $B.create()
-    val () = put_text(b, path)
-  in text_of_builder(b) end
-  val lc = text_len(cwd)
-  val lp = text_len(path)
+(* The last position, up to i, where cwd and path are both at a component boundary and equal before it *)
+fun rel_boundary {la:agz}{ca:pos}{lc:nat | lc <= ca}{lb:agz}{cb:pos}{lp:nat | lp <= cb}
+  {i:nat | i <= lc; i <= lp}{b:int | b >= ~1; b <= lc; b <= lp} .<lc - i>.
+  (cwd: !$A.arr(byte, la, ca), lc: int lc, path: !$A.arr(byte, lb, cb), lp: int lp, i: int i, best: int b)
+  : [r:int | r >= ~1; r <= lc; r <= lp] int r = let
+  val equal_so_far = (if i = 0 then true else arr_byte(cwd, i - 1) = arr_byte(path, i - 1)): bool
 in
-  if ~(text_at(path, 0) = 47) then path_copy(path)
+  if ~equal_so_far then best
   else let
-    val k = boundary(cwd, path, 0, lc, lp, ~1)
+    val at_c = (if i < lc then arr_byte(cwd, i) = 47 else true): bool
+    val at_p = (if i < lp then arr_byte(path, i) = 47 else true): bool
+    val best2 = (if at_c && at_p then i else best): [r:int | r >= ~1; r <= lc; r <= lp] int r
   in
-    if k < 0 then path_copy(path)
-    else if k > lc then path_copy(path)
-    else if k > lp then path_copy(path)
-    else let
-      var b : $B.builder_v = $B.create()
-      val below_cwd = slashes(cwd, k, lc, 0)
-      val () = ups(b, below_cwd)
-      val s = (if k < lp then (if text_at(path, k) = 47 then k + 1 else k) else k): [r:int] int r
-      val () = (if s >= 0 then (if s < lp then copy(b, path, s, lp) else ()) else ())
-    in text_of_builder(b) end
+    if i < lc then (if i < lp then rel_boundary(cwd, lc, path, lp, i + 1, best2) else best2)
+    else best2
   end
 end
+
+(* The directories of cwd[p, z) below the boundary: a slash followed by a name (the root's own slash is none) *)
+fun rel_levels {la:agz}{ca:pos}{z:nat | z <= ca}{p:nat | p <= z}{c:nat} .<z - p>.
+  (cwd: !$A.arr(byte, la, ca), p: int p, z: int z, count: int c): [r:nat] int r =
+  if p >= z then count
+  else let
+    val named = (if arr_byte(cwd, p) = 47 then (if p + 1 < z then ~(arr_byte(cwd, p + 1) = 47) else false) else false): bool
+  in rel_levels(cwd, p + 1, z, (if named then count + 1 else count): [c2:nat] int c2) end
+
+fun ups {k:nat} .<k>. (out: !$B.builder_v >> $B.builder_v, k: int k): void =
+  if k <= 0 then ()
+  else let
+    val () = put_string_v(out, "../")
+  in ups(out, k - 1) end
+
+fn relative_arrs {la:agz}{ca:pos}{lc:nat | lc <= ca}{lb:agz}{cb:pos}{lp:nat | lp <= cb}
+  (cwd: !$A.arr(byte, la, ca), lc: int lc, path: !$A.arr(byte, lb, cb), lp: int lp): text = let
+  var b : $B.builder_v = $B.create()
+  val absolute = (if lp > 0 then arr_byte(path, 0) = 47 else false): bool
+  val k = (if absolute then rel_boundary(cwd, lc, path, lp, 0, ~1) else ~1): [r:int | r >= ~1; r <= lc; r <= lp] int r
+  val () = (if k < 0 then put_arr_range(b, path, 0, lp)
+    else let
+      val () = ups(b, rel_levels(cwd, k, lc, 0))
+      val s = (if k < lp then (if arr_byte(path, k) = 47 then k + 1 else k) else k): [r:nat | r <= lp] int r
+    in put_arr_range(b, path, s, lp) end)
+in text_of_builder(b) end
+
+(* The path made relative to the current directory by its components (as path.relative does a normalized path) *)
+fn relative_to (cwd: !text, path: !text): text =
+  case+ cwd of
+  | text_mk(a, lc) =>
+    (case+ path of
+    | text_mk(p, lp) => relative_arrs(a, lc, p, lp))
 
 (* ------------------------------------------------------------------ *)
 (* A failed result in the summary: the first line of its error (no colour codes, at most 200 characters) *)
 
-fn put_first_line {sz:nat} (out: !$B.builder_v >> $B.builder_v, v: !$J.json(sz)): void = let
-  val msg = (case+ v of
-    | $J.json_obj(ents) => ents_text(ents, "message", "")
-    | _ => text_of_string("")): text
-  fun loop {n:nat}{i:nat | i <= n} .<n - i>.
-    (out: !$B.builder_v >> $B.builder_v, t: !text, n: int n, i: int i, units: int): void =
-    if i >= n then ()
+(* ESC [ digits and semicolons m from j: where its m is, or ~1 *)
+fun code_end {l:agz}{c:pos}{n:nat | n <= c}{j:nat | j <= n} .<n - j>.
+  (a: !$A.arr(byte, l, c), n: int n, j: int j): [r:int | r == ~1 || (j <= r && r < n)] int r =
+  if j >= n then ~1
+  else let
+    val x = arr_byte(a, j)
+  in
+    if x = 109 then j
+    else if is_digit(x) || x = 59 then code_end(a, n, j + 1)
+    else ~1
+  end
+
+(* a[i, the first newline or n), its colour codes dropped, the first 200 UTF-16 units of what is left *)
+fun first_line_loop {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n} .<n - i>.
+  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, c), n: int n, i: int i, units: int): void =
+  if i >= n then ()
+  else let
+    val b = arr_byte(a, i)
+    val z = (if b = 27 then (if i + 1 < n then (if arr_byte(a, i + 1) = 91 then code_end(a, n, i + 2) else ~1) else ~1) else ~1)
+      : [r:int | r == ~1 || (i + 2 <= r && r < n)] int r
+  in
+    if b = 10 then ()
+    else if z >= 0 then first_line_loop(out, a, n, z + 1, units)
     else let
-      val b = text_at(t, i)
+      val u = units_of(b)
     in
-      if b = 10 then ()
-      else if b = 27 && text_at(t, i + 1) = 91 then let
-          (* ESC [ digits and semicolons m: a colour code, dropped; anything else is kept *)
-          fun code_end {m:nat}{j:int | j >= 0; j <= m} .<m - j>. (t: !text, j: int j, m: int m): [r:int | r >= ~1; r < m; r == ~1 || r >= j] int r =
-            if j >= m then ~1
-            else let
-              val c = text_at(t, j)
-            in
-              if c = 109 then j
-              else if is_digit(c) || c = 59 then code_end(t, j + 1, m)
-              else ~1
-            end
-          val z = (if i + 2 <= n then code_end(t, i + 2, n) else ~1): [r:int | r >= ~1; r < n; r == ~1 || r >= i + 2] int r
-        in
-          if z >= 0 then loop(out, t, n, z + 1, units)
-          else let
-            val () = put_char_v(out, b)
-          in loop(out, t, n, i + 1, units + 1) end
-        end
+      if units + u > 200 then ()
       else let
-        val u = units_of(b)
-      in
-        if units + u > 200 then ()
-        else let
-          val () = put_char_v(out, b)
-        in loop(out, t, n, i + 1, units + u) end
-      end
+        val () = put_char_v(out, b)
+      in first_line_loop(out, a, n, i + 1, units + u) end
     end
-  val () = loop(out, msg, text_len(msg), 0, 0)
+  end
+
+fn put_first_text (out: !$B.builder_v >> $B.builder_v, t: !text): void =
+  case+ t of
+  | text_mk(a, n) => first_line_loop(out, a, n, 0, 0)
+
+fn put_first_line {sz:nat} (out: !$B.builder_v >> $B.builder_v, v: !$J.json(sz)): void = let
+  (* JS's `message || ''`: a message that is not truthy is empty *)
+  val msg = (case+ v of
+    | $J.json_obj(ents) => (if ents_truthy(ents, "message") then ents_text(ents, "message", "") else text_of_string(""))
+    | _ => text_of_string("")): text
+  val () = put_first_text(out, msg)
 in text_free(msg) end
 
 fun ents_first_error {sz:nat} .<sz>. (out: !$B.builder_v >> $B.builder_v, ents: !$J.json_entries(sz)): void =
@@ -996,6 +1056,26 @@ in
   else ()
 end
 
+(* The field an error's message names, when it names one *)
+fn say_marker (msg: !text, title: !text, before_any_test: bool): void =
+  case+ msg of
+  | text_mk(a, n) => let
+      val @(from, which) = marker_from(a, n, 0)
+    in
+      if from >= 0 then let
+        var b : $B.builder_v = $B.create()
+        val () = put_group(b, a, n, from)
+        val () = (if before_any_test then
+            (if which = 1 then put_string_v(b, " (evidence missing, before any test)")
+             else put_string_v(b, " (preflight failed, before any test)"))
+          else let
+            val () = put_string_v(b, " (test: ")
+            val () = put_text(b, title)
+          in put_char_v(b, 41) end)
+      in say_field(b) end
+      else ()
+    end
+
 (* "EVIDENCE MISSING: x" or "PREFLIGHT FAILED: x" in the error's message: `x (<tail>)` *)
 fun errors_of {sz:nat} .<sz>. (lst: !$J.json_list(sz), title: !text, before_any_test: bool): void =
   case+ lst of
@@ -1004,18 +1084,7 @@ fun errors_of {sz:nat} .<sz>. (lst: !$J.json_list(sz), title: !text, before_any_
       val () = (case+ v of
         | $J.json_obj(ents) => let
             val msg = (if ents_truthy(ents, "message") then ents_text(ents, "message", "") else text_of_string("")): text
-            val @(from, which) = marker_from(msg, 0, text_len(msg))
-            val () = (if which > 0 then let
-                var b : $B.builder_v = $B.create()
-                val () = put_group(b, msg, from)
-                val () = (if before_any_test then
-                    (if which = 1 then put_string_v(b, " (evidence missing, before any test)")
-                     else put_string_v(b, " (preflight failed, before any test)"))
-                  else let
-                    val () = put_string_v(b, " (test: ")
-                    val () = put_text(b, title)
-                  in put_char_v(b, 41) end)
-              in say_field(b) end else ())
+            val () = say_marker(msg, title, before_any_test)
           in text_free(msg) end
         | _ => ())
     in errors_of(rest, title, before_any_test) end
@@ -1188,24 +1257,26 @@ fn handle_record (path: !text, side: &side_v >> side_v): void =
   | ~parsed_none() => ()
   | ~parsed_ok(v) => (side := side_cons(v, side))
 
-(* runner-evidence-<digits>.json *)
-fn is_record_name (t: !text): bool = let
-  val n = text_len(t)
-  fun digits {p:nat} .<p>. (t: !text, p: int p): [r:nat] int r =
-    if p <= 0 then 0
-    else if is_digit(text_at(t, p - 1)) then digits(t, p - 1) + 1
-    else 0
-in
-  if ~text_ends_with(t, ".json") then false
-  else let
-    val stop = n - 5
-    val k = (if stop > 0 then digits(t, stop) else 0): [r:nat] int r
-  in
-    if k <= 0 then false
-    else if stop - k < 16 then false
-    else text_has_at(t, stop - k - 16, "runner-evidence-")
-  end
-end
+(* The digits that end a[0, p) *)
+fun arr_digits {l:agz}{c:pos}{p:nat | p <= c} .<p>. (a: !$A.arr(byte, l, c), p: int p): [r:nat | r <= p] int r =
+  if p <= 0 then 0
+  else if is_digit(arr_byte(a, p - 1)) then arr_digits(a, p - 1) + 1
+  else 0
+
+(* runner-evidence-<digits>.json at the end *)
+fn is_record_name (t: !text): bool =
+  case+ t of
+  | text_mk(a, n) =>
+    if n < 5 then false
+    else if arr_match_end(a, n, n - 5, ".json") < 0 then false
+    else let
+      val stop = n - 5
+      val k = arr_digits(a, stop)
+    in
+      if k <= 0 then false
+      else if stop - k < 16 then false
+      else arr_match_end(a, n, stop - k - 16, "runner-evidence-") >= 0
+    end
 
 (* The reports (.json files) below the directory, in the order of readdir (sorted by name, a directory where it stands) *)
 fun walk_dir {nside:nat} {d:nat} .<d, 1, 0>. (depth: int d, dir: !text, cwd: !text, out: !$B.builder_v >> $B.builder_v, side: !sidecar(nside)): void =
@@ -1261,69 +1332,71 @@ and records_loop {d:nat}{n:nat}{i:nat | i <= n} .<d, 0, n - i>.
   in records_loop(depth, dir, side, es, n, i + 1) end
 
 (* ------------------------------------------------------------------ *)
-(* The arguments: argv[0], then NUL-terminated strings back to back in 4096 bytes *)
+(* The arguments: argv[0], then NUL-terminated strings back to back, at most 4096 bytes in all (argv[0] and each NUL
+   counted), read into 4097 bytes so that one more byte says they are longer (evidence check outcome) *)
 
-val g_sanitizer_a = ref<[n:int] int n>(~1)
-val g_sanitizer_z = ref<[n:int] int n>(~1)
-val g_results_a = ref<[n:int] int n>(~1)
-val g_results_z = ref<[n:int] int n>(~1)
-val g_summary_a = ref<[n:int] int n>(~1)
-val g_summary_z = ref<[n:int] int n>(~1)
-val g_group_a = ref<[n:int] int n>(~1)
-val g_group_z = ref<[n:int] int n>(~1)
+(* Where an argument is in the arguments' bytes *)
+datatype span =
+  | span_none of ()
+  | {a,z:nat | a <= z; z <= 4096} span_of of (int a, int z)
+
+val g_sanitizer = ref<span>(span_none())
+val g_results = ref<span>(span_none())
+val g_summary = ref<span>(span_none())
+val g_group = ref<span>(span_none())
 val g_have_summary = ref<bool>(false)
 val g_require_report = ref<bool>(false)
 
-fun nul_at {l:agz}{p:nat | p <= 4096} .<4096 - p>.
-  (buf: !$A.borrow(byte, l, 4096), p: int p, k: int): [r:nat | p <= r; r <= 4096] int r =
-  if p >= 4096 then p
-  else if p >= k then p
-  else if peek(buf, p, 4096) = 0 then p
-  else nul_at(buf, p + 1, k)
+(* The first NUL at or after p, or am when there is none before it *)
+fun nul_at {l:agz}{am:nat | am <= 4096}{p:nat | p <= am} .<am - p>.
+  (buf: !$A.borrow(byte, l, 4097), p: int p, am: int am): [r:nat | p <= r; r <= am] int r =
+  if p >= am then p
+  else if byte2int0($A.read<byte>(buf, p)) = 0 then p
+  else nul_at(buf, p + 1, am)
 
-fn arg_is {l:agz}{a,z:int}{sn:nat} (bv: !$A.borrow(byte, l, 4096), a: int a, z: int z, s: string sn): bool = let
-  fun loop {k:nat | k <= sn}{j:nat | j <= k} .<k - j>.
-    (bv: !$A.borrow(byte, l, 4096), a: int a, s: string sn, k: int k, j: int j): bool =
-    if j >= k then true
-    else if peek(bv, a + j, 4096) = char2int0(string_get_at(s, j)) then loop(bv, a, s, k, j + 1)
-    else false
-  val sl = g1u2i(string1_length(s))
-in
-  if z - a = sl then loop(bv, a, s, sl, 0) else false
-end
+(* The argument bv[a, z) is s *)
+fn arg_is {l:agz}{a,z:nat | a <= z; z <= 4096}{sn:nat} (bv: !$A.borrow(byte, l, 4097), a: int a, z: int z, s: string sn): bool =
+  bv_match_end(bv, z, a, s) = z
 
 (* The text of the argument bv[a, z) *)
-fn text_of_args {l:agz}{a:int} (bv: !$A.borrow(byte, l, 4096), a: int a, z: int): text = let
+fn text_of_args {l:agz}{a,z:nat | a <= z; z <= 4096} (bv: !$A.borrow(byte, l, 4097), a: int a, z: int z): text = let
   var b : $B.builder_v = $B.create()
-  val () = put_range_v(bv, a, z, 4096, b)
+  val () = put_range_v(bv, a, z, b)
 in text_of_builder(b) end
 
+(* The text of an argument that was given and is not empty, else the default *)
+fn text_of_span {l:agz}{dn:nat} (bv: !$A.borrow(byte, l, 4097), sp: span, default: string dn): text =
+  case+ sp of
+  | span_of(a, z) => (if a < z then text_of_args(bv, a, z) else text_of_string(default))
+  | span_none() => text_of_string(default)
+
+(* Where the arguments after argv[0] start (JS's process.argv.slice(2): the node binary and the script are its first two) *)
+fn args_start {l:agz}{am:nat | am <= 4096} (bv: !$A.borrow(byte, l, 4097), am: int am): [s:nat | s <= am] int s = let
+  val z = nul_at(bv, 0, am)
+in if z < am then z + 1 else am end
+
 (* The arguments after argv[0], from p: the options set the slots, and each other argument is a path, handed to visit when
-   visiting (mode 1) *)
-fun parse_args {nside:nat} {l:agz}{am:nat | am <= 4096}{p:nat | p <= 4096} .<4096 - p>.
-  (bv: !$A.borrow(byte, l, 4096), am: int am, p: int p, want: int, visiting: bool,
+   visiting (mode 1). The last argument ends at its NUL, or at am when it has none. *)
+fun parse_args {nside:nat} {l:agz}{am:nat | am <= 4096}{p:nat | p <= am} .<am - p>.
+  (bv: !$A.borrow(byte, l, 4097), am: int am, p: int p, want: int, visiting: bool,
    cwd: !text, out: !$B.builder_v >> $B.builder_v, side: !sidecar(nside)): void =
   if p >= am then ()
   else let
     val z = nul_at(bv, p, am)
-    val nx = (if z + 1 > 4096 then 4096 else z + 1): [r:nat | r <= 4096; r > p] int r
+    val nx = (if z < am then z + 1 else am): [r:nat | r <= am; r > p] int r
   in
     if want = 1 then let
-      val () = (!g_sanitizer_a := p)
-      val () = (!g_sanitizer_z := z)
+      val () = (!g_sanitizer := span_of(p, z))
     in parse_args(bv, am, nx, 0, visiting, cwd, out, side) end
     else if want = 2 then let
-      val () = (!g_results_a := p)
-      val () = (!g_results_z := z)
+      val () = (!g_results := span_of(p, z))
     in parse_args(bv, am, nx, 0, visiting, cwd, out, side) end
     else if want = 3 then let
-      val () = (!g_summary_a := p)
-      val () = (!g_summary_z := z)
+      val () = (!g_summary := span_of(p, z))
       val () = (!g_have_summary := true)
     in parse_args(bv, am, nx, 0, visiting, cwd, out, side) end
     else if want = 4 then let
-      val () = (!g_group_a := p)
-      val () = (!g_group_z := z)
+      val () = (!g_group := span_of(p, z))
     in parse_args(bv, am, nx, 0, visiting, cwd, out, side) end
     else if arg_is(bv, p, z, "--sanitizer") then parse_args(bv, am, nx, 1, visiting, cwd, out, side)
     else if arg_is(bv, p, z, "--results") then parse_args(bv, am, nx, 2, visiting, cwd, out, side)
@@ -1347,7 +1420,6 @@ fun parse_args {nside:nat} {l:agz}{am:nat | am <= 4096}{p:nat | p <= 4096} .<409
     in parse_args(bv, am, nx, 0, visiting, cwd, out, side) end
   end
 
-
 (* ------------------------------------------------------------------ *)
 (* Small files read as text, and the sanitizer's reports *)
 
@@ -1356,45 +1428,42 @@ datavtype maybe_text =
   | mt_none of ()
 
 (* The file's text, trimmed (JS's trim); with strip, a leading `EVIDENCE MISSING: ` taken off. At most 524288 bytes are kept. *)
+fun trim_front {l:agz}{m:pos}{n:nat | n < m}{q:nat | q <= n} .<n - q>.
+  (bv: !$A.borrow(byte, l, m), n: int n, q: int q): [r:nat | q <= r; r <= n] int r =
+  if q >= n then q
+  else if is_space(byte2int0($A.read<byte>(bv, q))) then trim_front(bv, n, q + 1)
+  else q
+
+fun trim_back {l:agz}{m:pos}{n:nat | n < m}{a:nat}{q:nat | a <= q; q <= n} .<q - a>.
+  (bv: !$A.borrow(byte, l, m), n: int n, a: int a, q: int q): [r:nat | a <= r; r <= q] int r =
+  if q <= a then a
+  else if is_space(byte2int0($A.read<byte>(bv, q - 1))) then trim_back(bv, n, a, q - 1)
+  else q
+
 fn read_trimmed (path: !text, strip: bool): maybe_text =
   case+ whole_of_text(path) of
   | ~whole_err(_) => mt_none()
-  | ~whole_ok{la,l}{mm}{nn}(ar, p, m, n) => let
+  | ~whole_too_large() => mt_none()
+  | ~whole_ok(ar, p, m, n) => let
       val @(fz, bv) = $A.freeze<byte>(p)
-      fun front {l:agz}{mm:pos}{q:nat | q <= mm} .<mm - q>.
-        (bv: !$A.borrow(byte, l, mm), mm: int mm, q: int q, n: int): [r:nat | q <= r; r <= mm] int r =
-        if q >= mm then q
-        else if q >= n then q
-        else if is_space(peek(bv, q, mm)) then front(bv, mm, q + 1, n)
-        else q
-      fun back {l:agz}{mm:pos}{a:nat}{q:nat | a <= q; q <= mm} .<q - a>.
-        (bv: !$A.borrow(byte, l, mm), mm: int mm, a: int a, q: int q): [r:nat | a <= r; r <= q] int r =
-        if q <= a then a
-        else if is_space(peek(bv, q - 1, mm)) then back(bv, mm, a, q - 1)
-        else q
-      val [a:int] a = front(bv, m, 0, n)
-      val qq = (if a <= n then n else a): [r:nat | a <= r; r <= mm] int r
-      val z = back(bv, m, a, qq)
-      val skip = (if strip then
-          (if peek(bv, a, m) = 69 && peek(bv, a + 1, m) = 86 && peek(bv, a + 2, m) = 73 && peek(bv, a + 3, m) = 68
-            && peek(bv, a + 4, m) = 69 && peek(bv, a + 5, m) = 78 && peek(bv, a + 6, m) = 67 && peek(bv, a + 7, m) = 69
-            && peek(bv, a + 8, m) = 32 && peek(bv, a + 9, m) = 77 && peek(bv, a + 10, m) = 73 && peek(bv, a + 11, m) = 83
-            && peek(bv, a + 12, m) = 83 && peek(bv, a + 13, m) = 73 && peek(bv, a + 14, m) = 78 && peek(bv, a + 15, m) = 71
-            && peek(bv, a + 16, m) = 58 && peek(bv, a + 17, m) = 32 && a + 18 <= z then a + 18 else a)
-        else a): [r:int] int r
+      val [a:int] a = trim_front(bv, n, 0)
+      val [z:int] z = trim_back(bv, n, a, n)
+      val e = (if strip then bv_match_end(bv, z, a, "EVIDENCE MISSING: ") else ~1): [r:int | r == ~1 || (a <= r && r <= z)] int r
+      val skip = (if e >= 0 then e else a): [r:nat | r <= z] int r
       var b : $B.builder_v = $B.create()
-      val () = put_range_v(bv, skip, z, m, b)
+      val () = put_range_v(bv, skip, z, b)
       val () = $A.drop<byte>(fz, bv)
       val () = whole_free(ar, $A.thaw<byte>(fz))
     in mt_some(text_of_builder(b)) end
 
-(* A file that is there is the monitor's note of a fatal failure *)
+(* A file that is there is the monitor's note of a fatal failure; one that is there and cannot be read is a named outcome
+   (evidence check outcome: the JS crashed on it) *)
 fn fatal_note (): void = let
   val path = text_of_string("flight-watchdog/FATAL.txt")
 in
   (if file_there(path) then
     (case+ read_trimmed(path, true) of
-    | ~mt_none() => ()
+    | ~mt_none() => say_failure_s("flight-watchdog/FATAL.txt is there and cannot be read")
     | ~mt_some(t) => let
         var b : $B.builder_v = $B.create()
         val () = put_text(b, t)
@@ -1438,57 +1507,49 @@ in
   ; text_free(dir)
 end
 
-(* "ERROR: " or "WARNING: " at q, then a run of word characters that holds "Sanitizer": where the run begins, or ~1 *)
-fn sanitizer_line_at {l:agz}{m:pos}{q:int} (bv: !$A.borrow(byte, l, m), m: int m, q: int q): int = let
-  fun has_word {f:int}{k:nat}{j:nat | j <= k} .<k - j>.
-    (bv: !$A.borrow(byte, l, m), m: int m, from: int f, k: int k, j: int j): bool =
-    if j >= k then false
-    else if peek(bv, from + j, m) = 83 && peek(bv, from + j + 1, m) = 97 && peek(bv, from + j + 2, m) = 110
-      && peek(bv, from + j + 3, m) = 105 && peek(bv, from + j + 4, m) = 116 && peek(bv, from + j + 5, m) = 105
-      && peek(bv, from + j + 6, m) = 122 && peek(bv, from + j + 7, m) = 101 && peek(bv, from + j + 8, m) = 114 then true
-    else has_word(bv, m, from, k, j + 1)
-  fun run {p:nat | p <= m} .<m - p>. (bv: !$A.borrow(byte, l, m), m: int m, p: int p): [r:nat | p <= r; r <= m] int r =
-    if p >= m then p
-    else if is_word(peek(bv, p, m)) then run(bv, m, p + 1)
+(* "ERROR: " or "WARNING: " at q of bv[0, n), then a run of word characters that holds "Sanitizer" *)
+fn sanitizer_line_at {l:agz}{m:pos}{n:nat | n < m}{q:nat | q <= n} (bv: !$A.borrow(byte, l, m), n: int n, q: int q): bool = let
+  (* "Sanitizer" from a position of [j, stop): it is all word characters, so it is in the run or not at all *)
+  fun has_word {stop:nat | stop <= n}{j:nat | j <= stop} .<stop - j>.
+    (bv: !$A.borrow(byte, l, m), stop: int stop, j: int j): bool =
+    if j >= stop then false
+    else if bv_match_end(bv, stop, j, "Sanitizer") >= 0 then true
+    else has_word(bv, stop, j + 1)
+  fun run {p:nat | p <= n} .<n - p>. (bv: !$A.borrow(byte, l, m), p: int p): [r:nat | p <= r; r <= n] int r =
+    if p >= n then p
+    else if is_word(byte2int0($A.read<byte>(bv, p))) then run(bv, p + 1)
     else p
-  val error_at = (peek(bv, q, m) = 69 && peek(bv, q + 1, m) = 82 && peek(bv, q + 2, m) = 82 && peek(bv, q + 3, m) = 79
-    && peek(bv, q + 4, m) = 82 && peek(bv, q + 5, m) = 58 && peek(bv, q + 6, m) = 32): bool
-  val warning_at = (peek(bv, q, m) = 87 && peek(bv, q + 1, m) = 65 && peek(bv, q + 2, m) = 82 && peek(bv, q + 3, m) = 78
-    && peek(bv, q + 4, m) = 73 && peek(bv, q + 5, m) = 78 && peek(bv, q + 6, m) = 71 && peek(bv, q + 7, m) = 58
-    && peek(bv, q + 8, m) = 32): bool
-  val from = (if error_at then q + 7 else if warning_at then q + 9 else ~1): [r:int] int r
+  val error_end = bv_match_end(bv, n, q, "ERROR: ")
+  val from = (if error_end >= 0 then error_end else bv_match_end(bv, n, q, "WARNING: ")): [r:int | r == ~1 || (q <= r && r <= n)] int r
 in
-  if from < 0 then ~1
-  else if from > m then ~1
-  else let
-    val stop = run(bv, m, from)
-  in if has_word(bv, m, from, stop - from, 0) then from else ~1 end
+  if from < 0 then false
+  else has_word(bv, run(bv, from), from)
 end
 
-fun find_line {l:agz}{m:pos}{n:nat | n <= m}{q:nat | q <= n} .<n - q>.
-  (bv: !$A.borrow(byte, l, m), m: int m, n: int n, q: int q): [r:int] int r =
+fun find_line {l:agz}{m:pos}{n:nat | n < m}{q:nat | q <= n} .<n - q>.
+  (bv: !$A.borrow(byte, l, m), n: int n, q: int q): [r:int | r == ~1 || (0 <= r && r <= n)] int r =
   if q >= n then ~1
-  else if sanitizer_line_at(bv, m, q) >= 0 then q
-  else find_line(bv, m, n, q + 1)
+  else if sanitizer_line_at(bv, n, q) then q
+  else find_line(bv, n, q + 1)
 
-fun line_stop {l:agz}{m:pos}{n:nat | n <= m}{q:nat | q <= n} .<n - q>.
-  (bv: !$A.borrow(byte, l, m), m: int m, n: int n, q: int q): [r:nat | q <= r; r <= n] int r =
+fun line_stop {l:agz}{m:pos}{n:nat | n < m}{q:nat | q <= n} .<n - q>.
+  (bv: !$A.borrow(byte, l, m), n: int n, q: int q): [r:nat | q <= r; r <= n] int r =
   if q >= n then q
-  else if peek(bv, q, m) = 10 then q
-  else line_stop(bv, m, n, q + 1)
+  else if byte2int0($A.read<byte>(bv, q)) = 10 then q
+  else line_stop(bv, n, q + 1)
 
 (* The first 1500 characters (UTF-16 units) of bv[p, n) *)
-fun print_head {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
-  (bv: !$A.borrow(byte, l, m), m: int m, n: int n, p: int p, units: int): void =
+fun print_head {l:agz}{m:pos}{n:nat | n < m}{p:nat | p <= n} .<n - p>.
+  (bv: !$A.borrow(byte, l, m), n: int n, p: int p, units: int): void =
   if p >= n then ()
   else let
-    val b = peek(bv, p, m)
+    val b = byte2int0($A.read<byte>(bv, p))
     val u = units_of(b)
   in
     if units + u > 1500 then ()
     else let
       val () = print_char(int2char0(b))
-    in print_head(bv, m, n, p + 1, units + u) end
+    in print_head(bv, n, p + 1, units + u) end
   end
 
 (* One sanitizer report: its ERROR or WARNING line, else its path, and its head *)
@@ -1499,15 +1560,15 @@ in
   | ~whole_err(_) => let
       val () = print_text(path)
     in println!(); println!() end
-  | ~whole_ok{la,l}{mm}{nn}(ar, p, m, n) => let
+  | ~whole_too_large() => let
+      val () = print_text(path)
+    in println!(); println!() end
+  | ~whole_ok(ar, p, m, n) => let
       val @(fz, bv) = $A.freeze<byte>(p)
-      val q = find_line(bv, m, n, 0)
-      val () = (if q >= 0 then (if q <= n then let
-            val z = line_stop(bv, m, n, q)
-          in print_range(bv, m, q, z) end else ())
-        else print_text(path))
+      val q = find_line(bv, n, 0)
+      val () = (if q >= 0 then print_range(bv, q, line_stop(bv, n, q)) else print_text(path))
       val () = println! ()
-      val () = print_head(bv, m, n, 0, 0)
+      val () = print_head(bv, n, 0, 0)
       val () = println! ()
       val () = $A.drop<byte>(fz, bv)
     in whole_free(ar, $A.thaw<byte>(fz)) end
@@ -1541,8 +1602,14 @@ end
 (* ------------------------------------------------------------------ *)
 (* The summary of the failed tests: to $GITHUB_STEP_SUMMARY, else to standard output *)
 
-(* The value of $GITHUB_STEP_SUMMARY as text (empty when it is not set); at most 4094 bytes *)
-fn env_read {l:agz}{nn:pos | nn < 1048576} (nbv: !$A.borrow(byte, l, nn), nn: int nn): text = let
+(* Where the summary goes: $GITHUB_STEP_SUMMARY when it is set and not empty, else standard output; a value of 4095
+   bytes or more is longer than the longest path this program opens (4094 bytes), a named outcome (evidence check outcome) *)
+datavtype summary_sink =
+  | sink_output of ()
+  | sink_file of text
+  | sink_too_long of ()
+
+fn sink_of_env {l:agz}{nn:pos | nn < 1048576} (nbv: !$A.borrow(byte, l, nn), nn: int nn): summary_sink = let
   val buf = $A.alloc<byte>(4096)
   val got = $E.get(nbv, nn, buf, 4096)
   val k = (case+ got of
@@ -1550,47 +1617,49 @@ fn env_read {l:agz}{nn:pos | nn < 1048576} (nbv: !$A.borrow(byte, l, nn), nn: in
     | ~$R.none() => 0): [k:nat | k <= 4096] int k
   val t = text_of_arr(buf, k)
   val () = $A.free<byte>(buf)
-in t end
+in
+  if k >= 4095 then let val () = text_free(t) in sink_too_long() end
+  else if k = 0 then let val () = text_free(t) in sink_output() end
+  else sink_file(t)
+end
 
-fn env_of_path (path: cpath): text =
-  case+ path of
-  | ~cpath_none() => text_of_string("")
-  | ~cpath_ok(na, nn) => let
-      val @(fz, nbv) = $A.freeze<byte>(na)
-      val r = env_read(nbv, nn)
-      val () = $A.drop<byte>(fz, nbv)
-      val () = $A.free<byte>($A.thaw<byte>(fz))
-    in r end
-
-fn summary_file (): text = let
+fn summary_sink_of (): summary_sink = let
   val name = text_of_string("GITHUB_STEP_SUMMARY")
-  val t = env_of_path(cpath_of(name))
+  val r = (case+ cpath_of(name) of
+    | ~cpath_none() => sink_output()
+    | ~cpath_ok(na, nn) => let
+        val @(fz, nbv) = $A.freeze<byte>(na)
+        val r = sink_of_env(nbv, nn)
+        val () = $A.drop<byte>(fz, nbv)
+        val () = $A.free<byte>($A.thaw<byte>(fz))
+      in r end): summary_sink
   val () = text_free(name)
-in t end
+in r end
 
-(* t[p, z) written to the builder *)
-fun put_span {p:int}{z:int | p <= z} .<z - p>.
-  (out: !$B.builder_v >> $B.builder_v, t: !text, p: int p, z: int z): void =
-  if p >= z then ()
-  else let val () = put_char_v(out, text_at(t, p)) in put_span(out, t, p + 1, z) end
-
-(* One artifact name, t[start, stop), when it is not empty: in backticks, after a comma when it is not the first *)
-fn put_piece {s,e:int} (out: !$B.builder_v >> $B.builder_v, t: !text, start: int s, stop: int e, count: int): int =
+(* One artifact name, a[start, stop), when it is not empty: in backticks, after a comma when it is not the first *)
+fn put_piece {l:agz}{c:pos}{e:nat | e <= c}{s:nat | s <= e}
+  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, c), start: int s, stop: int e, count: int): int =
   if start < stop then let
     val () = (if count > 0 then put_string_v(out, ", ") else ())
     val () = put_char_v(out, 96)
-    val () = put_span(out, t, start, stop)
+    val () = put_arr_range(out, a, start, stop)
     val () = put_char_v(out, 96)
   in count + 1 end
   else count
 
-(* The summary's lead: the title, and the artifacts that hold the files (comma separated, the empty names left out) *)
+(* The artifact names of a[0, n), comma separated, the empty ones left out *)
+fun artifact_names {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n}{s:nat | s <= i} .<n - i>.
+  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, c), n: int n, i: int i, start: int s, count: int): int =
+  if i >= n then put_piece(out, a, start, i, count)
+  else if arr_byte(a, i) = 44 then artifact_names(out, a, n, i + 1, i + 1, put_piece(out, a, start, i, count))
+  else artifact_names(out, a, n, i + 1, start, count)
+
+fn put_artifacts (out: !$B.builder_v >> $B.builder_v, t: !text): int =
+  case+ t of
+  | text_mk(a, n) => artifact_names(out, a, n, 0, 0, 0)
+
+(* The summary's lead: the title, and the artifacts that hold the files *)
 fn summary_head (group: !text, artifacts: !text): $B.builder_v = let
-  fun names {n:nat}{i:nat | i <= n}{s:int} .<n - i>.
-    (out: !$B.builder_v >> $B.builder_v, t: !text, n: int n, i: int i, start: int s, count: int): int =
-    if i >= n then put_piece(out, t, start, i, count)
-    else if text_at(t, i) = 44 then names(out, t, n, i + 1, i + 1, put_piece(out, t, start, i, count))
-    else names(out, t, n, i + 1, start, count)
   var b : $B.builder_v = $B.create()
   val () = put_string_v(b, "### e2e")
   val () = (if text_len(group) > 0 then let
@@ -1599,32 +1668,41 @@ fn summary_head (group: !text, artifacts: !text): $B.builder_v = let
     in put_char_v(b, 41) end else ())
   val () = put_string_v(b, ": failed tests and what was kept of each\n\nArtifacts of this run: ")
   var list : $B.builder_v = $B.create()
-  val count = names(list, artifacts, text_len(artifacts), 0, 0, 0)
+  val count = put_artifacts(list, artifacts)
   val listed = text_of_builder(list)
   val () = (if count > 0 then put_text(b, listed) else put_string_v(b, "none named"))
   val () = text_free(listed)
   val () = put_string_v(b, ". `npx playwright show-trace <trace.zip>` opens a trace (its DOM snapshots, console and network).\n\n")
 in b end
 
-(* The summary, to its sink *)
-fn emit_summary (head: $B.builder_v, body: !text): void = let
-  val path = summary_file()
-in
-  if text_len(path) > 0 then let
-      val _ = append_builder(path, head)
-      var again : $B.builder_v = $B.create()
-      val () = put_text(again, body)
-      val _ = append_builder(path, again)
-      var tail : $B.builder_v = $B.create()
-      val () = put_char_v(tail, 10)
-      val _ = append_builder(path, tail)
-    in text_free(path) end
-  else let
+(* The summary, to its sink; a sink that cannot take it is a named outcome (evidence check outcome: the JS's appendFileSync
+   threw) *)
+fn emit_summary (head: $B.builder_v, body: !text): void =
+  case+ summary_sink_of() of
+  | ~sink_output() => let
       val () = print_builder(head)
       val () = print_text(body)
-      val () = println! ()
+    in println! () end
+  | ~sink_too_long() => let
+      val () = $B.builder_free(head)
+    in say_failure_s("GITHUB_STEP_SUMMARY is 4095 bytes or more, longer than the longest path this program opens (4094 bytes)") end
+  | ~sink_file(path) => let
+      val sent_head = append_builder(path, head)
+      val sent_body = (if sent_head then let
+          var again : $B.builder_v = $B.create()
+          val () = put_text(again, body)
+        in append_builder(path, again) end else false): bool
+      val sent_all = (if sent_body then let
+          var tail : $B.builder_v = $B.create()
+          val () = put_char_v(tail, 10)
+        in append_builder(path, tail) end else false): bool
+      val () = (if sent_all then () else let
+          var b : $B.builder_v = $B.create()
+          val () = put_string_v(b, "the summary could not be appended to GITHUB_STEP_SUMMARY (")
+          val () = put_text(b, path)
+          val () = put_char_v(b, 41)
+        in say_failure(b) end)
     in text_free(path) end
-end
 
 (* ------------------------------------------------------------------ *)
 (* The run *)
@@ -1639,52 +1717,51 @@ fn load_records (results: !text): side_v = let
   val () = text_free(dir)
 in side_reverse(side, side_nil()) end
 
-fn results_dir {l:agz} (bv: !$A.borrow(byte, l, 4096)): text = let
-  val a = !g_results_a
-  val z = !g_results_z
-in
-  if a < 0 then text_of_string("test-results")
-  else if z <= a then text_of_string("test-results")
-  else text_of_args(bv, a, z)
-end
-
 (* The summary of the failed tests, when it is asked for (quire#1008) *)
 fn summary_pass {l:agz}{am:nat | am <= 4096}{nside:nat}
-  (bv: !$A.borrow(byte, l, 4096), am: int am, cwd: !text, side: !sidecar(nside)): void =
+  (bv: !$A.borrow(byte, l, 4097), am: int am, cwd: !text, side: !sidecar(nside)): void =
   if ~(!g_have_summary) then ()
+  else if !g_failed then ()
   else let
     val () = (!g_mode := 1)
     var out : $B.builder_v = $B.create()
-    val () = parse_args(bv, am, 0, 0, true, cwd, out, side)
+    val () = parse_args(bv, am, args_start(bv, am), 0, true, cwd, out, side)
     val body = text_of_builder(out)
-    val artifacts = (if !g_summary_z > !g_summary_a then text_of_args(bv, !g_summary_a, !g_summary_z) else text_of_string("")): text
-    val group = (if !g_group_z > !g_group_a then text_of_args(bv, !g_group_a, !g_group_z) else text_of_string("")): text
-    val () = (if !g_lines > 0 then let
+    val artifacts = text_of_span(bv, !g_summary, "")
+    val group = text_of_span(bv, !g_group, "")
+    val () = (if !g_lines > 0 then (if !g_failed then () else let
         val head = summary_head(group, artifacts)
-      in emit_summary(head, body) end else ())
+      in emit_summary(head, body) end) else ())
     val () = text_free(body)
     val () = text_free(artifacts)
   in text_free(group) end
 
 (* The missing evidence: the monitor's note, the locks, then each report *)
 fn missing_pass {l:agz}{am:nat | am <= 4096}{nside:nat}
-  (bv: !$A.borrow(byte, l, 4096), am: int am, cwd: !text, side: !sidecar(nside)): void = let
+  (bv: !$A.borrow(byte, l, 4097), am: int am, cwd: !text, side: !sidecar(nside)): void =
+  if !g_failed then () else let
   val () = (!g_mode := 0)
   val () = fatal_note()
-  val () = lock_notes()
-  var out : $B.builder_v = $B.create()
-  val () = parse_args(bv, am, 0, 0, true, cwd, out, side)
-  val () = $B.builder_free(out)
 in
-  if !g_reports = 0 && !g_require_report then let
-      var b : $B.builder_v = $B.create()
-      val () = put_string_v(b, "report (no Playwright JSON report: the run did not finish, or never started)")
-    in say_field(b) end
-  else ()
+  if !g_failed then ()
+  else let
+    val () = lock_notes()
+    var out : $B.builder_v = $B.create()
+    val () = parse_args(bv, am, args_start(bv, am), 0, true, cwd, out, side)
+    val () = $B.builder_free(out)
+  in
+    if !g_reports = 0 && !g_require_report then let
+        var b : $B.builder_v = $B.create()
+        val () = put_string_v(b, "report (no Playwright JSON report: the run did not finish, or never started)")
+      in say_field(b) end
+    else ()
+  end
 end
 
-fn run_checks {l:agz}{am:nat | am <= 4096} (bv: !$A.borrow(byte, l, 4096), am: int am): void = let
-  val results = results_dir(bv)
+(* A named outcome of the program (evidence check outcome) ends the run where the JS would have crashed: the summary is
+   not written after one, and the missing fields are not said *)
+fn run_checks {l:agz}{am:nat | am <= 4096} (bv: !$A.borrow(byte, l, 4097), am: int am): void = let
+  val results = text_of_span(bv, !g_results, "test-results")
   val buf = $A.alloc<byte>(4096)
   val k = (case+ $E.cwd_read(buf, 4096) of
     | ~$R.some(k) => k
@@ -1698,35 +1775,45 @@ fn run_checks {l:agz}{am:nat | am <= 4096} (bv: !$A.borrow(byte, l, 4096), am: i
   val () = text_free(cwd)
   val () = side_free(side)
 in
-  if !g_missing > 0 then exit(1)
+  if !g_failed then ()
+  else if !g_missing > 0 then (!g_failed := true)
   else println! ("evidence: nothing missing in ", !g_reports, " report(s)")
 end
 
-fn run_args {l:agz}{am:nat | am <= 4096} (bv: !$A.borrow(byte, l, 4096), am: int am): void = let
+fn run_args {l:agz}{am:nat | am <= 4096} (bv: !$A.borrow(byte, l, 4097), am: int am): void = let
   val cwd = text_of_string("")
   var out : $B.builder_v = $B.create()
   val none = side_nil()
-  val () = parse_args(bv, am, 0, 0, false, cwd, out, none)
+  val () = parse_args(bv, am, args_start(bv, am), 0, false, cwd, out, none)
   val () = $B.builder_free(out)
   val () = side_free(none)
   val () = text_free(cwd)
+  val dir = text_of_span(bv, !g_sanitizer, "")
 in
-  if !g_sanitizer_a >= 0 && !g_sanitizer_z > !g_sanitizer_a then let
-      val dir = text_of_args(bv, !g_sanitizer_a, !g_sanitizer_z)
+  if text_len(dir) > 0 then let
       val found = sanitizer_mode(dir)
       val () = text_free(dir)
     in
-      if found then exit(1) else println! ("sanitizer: no report")
+      if found then (!g_failed := true) else println! ("sanitizer: no report")
     end
-  else run_checks(bv, am)
+  else let
+    val () = text_free(dir)
+  in run_checks(bv, am) end
 end
 
 implement main0 () = let
-  val buf = $A.alloc<byte>(4096)
-  val got = $E.args_read(buf, 4096)
+  val buf = $A.alloc<byte>(4097)
+  val got = $E.args_read(buf, 4097)
   val @(fz, bv) = $A.freeze<byte>(buf)
   val () = (case+ got of
-    | ~$R.some(k) => run_args(bv, k)
-    | ~$R.none() => println! ("usage: evidence-check [--results DIR] [--require-report] [--require-capture] [--sanitizer DIR] [--group NAME] [--summary ARTIFACTS] <reports>"))
+    | ~$R.some(k) =>
+      if k <= 4096 then run_args(bv, k)
+      else say_failure_s("the arguments are longer than 4096 bytes (argv[0] and the NUL after each counted), more than this program reads")
+    | ~$R.none() => let
+        val () = say_failure_s("the system did not give the arguments")
+      in println! ("usage: evidence-check [--results DIR] [--require-report] [--require-capture] [--sanitizer DIR] [--group NAME] [--summary ARTIFACTS] <reports>") end)
   val () = $A.drop<byte>(fz, bv)
-in $A.free<byte>($A.thaw<byte>(fz)) end
+  val () = $A.free<byte>($A.thaw<byte>(fz))
+in
+  if !g_failed then exit(1) else ()
+end
