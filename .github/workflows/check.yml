@@ -367,9 +367,7 @@ jobs:
       # pwa's action (quire#637). The WASM smoke tests need no browsers, which
       # are restored from the cache here
       - name: Set up Node.js and Playwright
-        uses: bats-lang/pwa/.github/actions/e2e-setup@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
-        with:
-          playwright-minimum: "1.58"
+        uses: bats-lang/pwa/.github/actions/e2e-setup@0e5f4b0a65df584148590c8ca3fa8d4cf7c5c20f # pwa main 0e5f4b0
 
       - name: Run WASM smoke tests
         run: npm test
@@ -599,12 +597,11 @@ jobs:
 
       # Node's packages, retried and cached, and the Playwright browsers in
       # one directory (PLAYWRIGHT_BROWSERS_PATH): pwa's action (quire#637).
-      # 1.58 is the least Playwright the suite may run on: its fake clock needs it (keyword: the fake clock)
+      # The least Playwright the suite may run on (1.58, its fake clock) is gen-pwa test's own floor (keyword: the fake clock)
       - name: Set up Node.js and Playwright
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/pwa/.github/actions/e2e-setup@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
+        uses: bats-lang/pwa/.github/actions/e2e-setup@0e5f4b0a65df584148590c8ca3fa8d4cf7c5c20f # pwa main 0e5f4b0
         with:
-          playwright-minimum: "1.58"
           stall-tools: "true"
           # A font with Japanese characters, from pwa's cache: the vertical book's
           # shots are empty boxes without one (quire#359, #932; vertical.spec.js checks it)
