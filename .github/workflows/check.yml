@@ -571,6 +571,8 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.GROUP_RUN == 'yes'
+        with:
+          fetch-depth: 2
 
       - name: Download the PWA
         if: env.GROUP_RUN == 'yes'
