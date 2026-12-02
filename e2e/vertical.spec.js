@@ -10,6 +10,7 @@ import {
   readingSettings, openReadingSettings, expectBarFollows, marks, selectionButton,
   rawMouse, touchPath, straight,
 } from './helpers.js';
+import { timersDrained } from './quiet.js';
 
 const verticalBook = (title) => ({ title, author: 'Vertical Tests', language: 'ja', rtl: true, rawChapters: japaneseChapters(2, 40) });
 
@@ -156,6 +157,52 @@ test('the place in a book set vertically survives a reload', async ({ page }) =>
   expect((await place(page)).t).toBe(at.t);
   expect((await scroll(page)).top).toBe(top);
   expect(await visibleText(page)).toBe(shown);
+});
+
+// quire#1227 (keyword: indicator-titled): after a reload the reader is up before its chapter is
+// shown, and a layout then (a face arriving, a resize) painted the empty reading state in the
+// indicator, " · pages 1–2 of 2 in chapter", which the test above took for the place. The book's
+// file read is held here, so the layout lands while no chapter is shown, whatever the runner's speed
+test('a layout made after a reload, before the chapter is shown, paints no place', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('hold-book-file') !== '1') return;
+    // a stored value over 4 KiB is the book's file (the library's records are smaller): its read
+    // answers when the test lets it
+    const held = [];
+    let holding = true;
+    Object.defineProperty(window, 'releaseBookFile', { value: () => { holding = false; for (const go of held.splice(0)) go(); } });
+    Object.defineProperty(window, 'bookFileHeld', { get: () => held.length });
+    const own = Object.getOwnPropertyDescriptor(IDBRequest.prototype, 'onsuccess');
+    Object.defineProperty(IDBRequest.prototype, 'onsuccess', {
+      configurable: true,
+      get() { return own.get.call(this); },
+      set(handler) {
+        const request = this;
+        own.set.call(this, event => {
+          const value = request.result;
+          const size = value instanceof ArrayBuffer || ArrayBuffer.isView(value) ? value.byteLength : 0;
+          if (holding && size > 4096) held.push(() => handler.call(request, event));
+          else handler.call(request, event);
+        });
+      },
+    });
+  });
+  await start(page);
+  await readBook(page, verticalBook('縦の頁を待つ'));
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(async () => (await place(page)).p).toBe(2);
+  const at = await place(page);
+  await page.evaluate(() => sessionStorage.setItem('hold-book-file', '1'));
+  await reload(page);
+  await expect.poll(() => page.evaluate(() => window.bookFileHeld)).toBeGreaterThan(0);
+  // a layout while the file is held: the app's resize waits for the area to settle, a timer
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  await timersDrained(page);
+  await expect(indicator(page)).toHaveText('');
+  await page.evaluate(() => window.releaseBookFile());
+  await expect(indicator(page)).toContainText('in chapter');
+  await expect.poll(async () => (await place(page)).p).toBe(at.p);
+  expect((await place(page)).t).toBe(at.t);
 });
 
 test.describe('on a touch screen', () => {
