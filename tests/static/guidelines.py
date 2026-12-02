@@ -27,6 +27,9 @@ them, and nothing refused the text that made them. This checks, without a compil
   reads the PR body in text-lint.yml; quire#1047) (a ticket's body, its table rows included, with its code spans as quotations: a
   comment on the ticket, since a ticket has no head); a bot's PR and a relock branch are exempt;
   an approval of the head needs the newest `check` run of that head completed and green (quire#978);
+* `--cost-report FILE...` (quire#746): the review comments in the files, their `Cost:` lines summed by the class on
+  the `Kind:` line; every review has one `Reviewer:` line that names its model and one `Cost:` line, which
+  `--review` and the status refuse to lack;
 * `--brief FILE --ticket FILE`: the text rules, and that every line of the ticket's
   Done-when is in the brief word for word (a brief never restates it).
 
@@ -40,6 +43,7 @@ usage: python3 tests/static/guidelines.py [ROOT]
        python3 tests/static/guidelines.py --text FILE
        python3 tests/static/guidelines.py --pr-body FILE --head SHA
        python3 tests/static/guidelines.py --review FILE [--gate-form]
+       python3 tests/static/guidelines.py --cost-report FILE...
        python3 tests/static/guidelines.py --brief FILE --ticket FILE
 Any mode takes --phrases FILE, a list in the form of tests/static/guidelines/phrases.tsv, in place of that one.
        python3 tests/static/guidelines.py --github        (in a workflow: GITHUB_EVENT_NAME, GITHUB_EVENT_PATH)
@@ -476,8 +480,40 @@ def lint_worker_lines(text, name):
             for line_form, line_name, reason in WORKER_LINES if not line_form.search(text)]
 
 
+REVIEWER_LINE = re.compile(r'Reviewer: \S.*, model [A-Za-z0-9][A-Za-z0-9._:/-]*')
+COST_LINE = re.compile(r'Cost: (\d+) tokens, (\d+(?:\.\d+)?) minutes')
+KIND_LINE = re.compile(r'Kind: (\S.*)')
+
+
+def lint_review_cost(text):
+    """quire#746 (keyword: review cost): a review has one `Reviewer:` line that names the model and one `Cost:` line with tokens and minutes, in plain ASCII."""
+    lines = [line for line in text.split('\n') if line.strip()]
+    findings = []
+    reviewer = [line for line in lines if line.startswith('Reviewer:')]
+    cost = [line for line in lines if line.startswith('Cost:')]
+    if len(reviewer) != 1 or not REVIEWER_LINE.fullmatch(reviewer[0]) or not reviewer[0].isascii():
+        findings.append(f'review: exactly one line starts "Reviewer:", and it is "Reviewer: <agent>, model <model id>" in plain ASCII (found {len(reviewer)}; quire#746)')
+    if len(cost) != 1 or not COST_LINE.fullmatch(cost[0]):
+        findings.append(f'review: exactly one line starts "Cost:", and it is "Cost: <tokens> tokens, <minutes> minutes" with numbers (found {len(cost)}; quire#746)')
+    return findings
+
+
+def cost_report(texts):
+    """quire#746: the tokens and minutes of the reviews, by the class of change each names on its `Kind:` line (else unclassified)."""
+    classes = {}
+    for text in texts:
+        found = [COST_LINE.fullmatch(line.strip()) for line in text.split('\n') if line.startswith('Cost:')]
+        if len(found) != 1 or not found[0]:
+            continue
+        kind = [KIND_LINE.fullmatch(line.strip()).group(1).strip().lower() for line in text.split('\n') if KIND_LINE.fullmatch(line.strip())]
+        count, tokens, minutes = classes.get(kind[0] if kind else 'unclassified', (0, 0, 0.0))
+        classes[kind[0] if kind else 'unclassified'] = (count + 1, tokens + int(found[0].group(1)), minutes + float(found[0].group(2)))
+    return [f'{kind}: {count} reviews, {tokens} tokens ({tokens // count} each), {minutes:g} minutes ({minutes / count:.1f} each)'
+            for kind, (count, tokens, minutes) in sorted(classes.items())]
+
+
 def lint_review(text, phrases, gate_form=False):
-    findings = (lint_text(text, 'review', phrases) + lint_overlap(text, 'review', OVERLAP_REVIEW, 'Overlap check: ...')
+    findings = (lint_text(text, 'review', phrases) + lint_review_cost(text) + lint_overlap(text, 'review', OVERLAP_REVIEW, 'Overlap check: ...')
                 + lint_quarantine_race(text, 'review', QUARANTINE_REVIEW, 'Quarantine check: ...', RACE_REVIEW, 'Race check: ...'))
     lines = [line for line in text.split('\n') if line.strip()]
     first = lines[0].strip() if lines else ''
@@ -490,6 +526,10 @@ def lint_review(text, phrases, gate_form=False):
             findings.append(f'review: exactly one line holds "Verdict:", and it is exactly "Verdict: approved" or "Verdict: changes needed" (found {len(verdicts)}; bridge#200)')
         if len(reviewed) != 1 or not re.fullmatch(r'Reviewed: [0-9a-f]{40}', reviewed[0]):
             findings.append(f'review: exactly one line holds "Reviewed:", and it is "Reviewed: <40-character SHA>" (found {len(reviewed)}; bridge#200): do not write the word in any other line')
+        costs = [number for number, line in enumerate(lines) if line.startswith('Cost:')]
+        reviewed_at = [number for number, line in enumerate(lines) if 'Reviewed:' in line]
+        if len(costs) == 1 and len(reviewed_at) == 1 and costs[0] < reviewed_at[0]:
+            findings.append('review: in the gate form the "Cost:" line comes after the "Reviewed:" line (quire#746)')
     elif not UNGATED_FIRST.fullmatch(first):
         findings.append('review: the first line is exactly "Independent review (a separate reviewer agent, not the author) of head <40-character SHA>: approved" or ": changes needed"')
     return findings
@@ -714,6 +754,10 @@ def main(arguments):
         findings = lint_pr_body(read(option(arguments, '--pr-body')), option(arguments, '--head'), phrases, marks_left(ROOT))
     elif '--review' in arguments:
         findings = lint_review(read(option(arguments, '--review')), phrases, '--gate-form' in arguments)
+    elif '--cost-report' in arguments:
+        rows = cost_report([read(path) for path in arguments[arguments.index('--cost-report') + 1:]])
+        print('\n'.join(rows) if rows else 'no review with a Cost line')
+        return 0
     elif '--brief' in arguments:
         findings = lint_brief(read(option(arguments, '--brief')), read(option(arguments, '--ticket')), phrases)
     else:
