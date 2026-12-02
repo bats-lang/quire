@@ -6186,9 +6186,12 @@ fn _relayout (): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
 in
+  (* no chapter shown yet (a reload, a first open): nothing is laid out, and the chapter measures itself as it is shown;
+     a layout now painted an empty place in the indicator (keyword: indicator-titled, quire#1227) *)
+  if (case+ reading_get() of @(_, _, chapter, _) => chapter = 0) then ()
   (* a fixed page whose spreads are now wanted, or no longer: shown
      again, alone or in its spread *)
-  if (if _is_fixed() then (if _spreads_wanted() then ~(!_spreads_shown) else !_spreads_shown) else false) then
+  else if (if _is_fixed() then (if _spreads_wanted() then ~(!_spreads_shown) else !_spreads_shown) else false) then
     (case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto(chapter - 1, 0, ~1)))
   else let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
