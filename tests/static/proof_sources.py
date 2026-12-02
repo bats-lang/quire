@@ -5,7 +5,7 @@ The fixtures of tests/static/solver/ are generated from the text of the proofs, 
 fixture holds the declarations a proof uses (`closure`), as the module states them, so a change
 to a lemma or a dataprop changes what the fixture says and the generator's --check fails until
 the fixture is written again. This file reads `.bats` text into top-level declaration blocks
-(the heads proofs_audit.py knows), follows the names a block mentions, and writes the blocks as
+(the heads of tests/static/proofs-audit/src/scan.bats), follows the names a block mentions, and writes the blocks as
 a `.dats` that needs only the prelude (`dats_text`).
 
 A name used as `$A.cells` (a package alias) is looked up in the package `PROVIDERS` names, so
@@ -16,8 +16,35 @@ import sys
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from proofs_audit import strip  # noqa: E402  (comments and strings blanked, lines kept)
+
+def strip(text):
+    """The text without comments (nested) and strings, line count kept."""
+    out = []
+    depth = 0
+    i = 0
+    while i < len(text):
+        two = text[i:i + 2]
+        if two == '(*' and not text.startswith('(*)', i):
+            depth += 1
+            i += 2
+        elif two == '*)' and depth:
+            depth -= 1
+            i += 2
+        elif depth:
+            out.append('\n' if text[i] == '\n' else ' ')
+            i += 1
+        elif text[i] == '"':
+            j = i + 1
+            while j < len(text) and text[j] != '"':
+                j += 2 if text[j] == '\\' else 1
+            seg = text[i:j + 1]
+            out.append(''.join(c if c == '\n' else ' ' for c in seg))
+            i = j + 1
+        else:
+            out.append(text[i])
+            i += 1
+    return ''.join(out)
+
 
 # the alias a module gives a package -> the package and the file of it whose declarations it names
 PROVIDERS = {
