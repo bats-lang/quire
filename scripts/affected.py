@@ -345,8 +345,9 @@ def plan(groups, changes, tree, mutation_runs):
             continue
         chosen = [member for member in members
                   if not member.startswith('mutation/') and (picked.static == ALL or member in picked.static)]
-        needs_bats = any(member != CHECKERS for member in chosen)
-        result['static'][group] = {'members': ' '.join(chosen), 'bats': needs_bats}
+        # every member needs the compiler's setup: `checkers` reads the package repository
+        # (page_state_no_value.py and proofs_audit.py --lock take BATS_REPOSITORY, quire#1156)
+        result['static'][group] = {'members': ' '.join(chosen), 'bats': bool(chosen)}
     return result
 
 
