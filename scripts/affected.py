@@ -252,9 +252,9 @@ RULES = [
     Rule('a static fixture', ['tests/static/accept/*/**', 'tests/static/reject/*/**'], NONE, static_fixture),
     Rule('the solver fixtures', ['tests/static/solver.py', 'tests/static/solver/**'], NONE, only_solver),
     # The proofs audit and its verdicts (the audit and its test are `checkers`; the verdicts name the
-    # solver fixtures, and the fixtures are written from the same sources: proof_sources.py)
+    # solver fixtures, and the fixtures are written from the same sources: tools/solver-fixtures)
     Rule('the proofs audit', ['tests/static/proofs_audit.py', 'tests/static/proofs_audit_test.py',
-                              'tests/static/proofs_audit_verdicts.txt', 'tests/static/proof_sources.py'],
+                              'tests/static/proofs_audit_verdicts.txt', 'tools/solver-fixtures/**'],
          NONE, checkers_and_solver),
     Rule('the static checkers', ['tests/static/**'], NONE, only_checkers),
 ]
