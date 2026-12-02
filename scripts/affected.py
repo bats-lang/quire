@@ -225,7 +225,7 @@ RULES = [
     # skills and settings) are read by one static checker, guidelines.py (#751), which refuses
     # the phrases that made the agents' mistakes come back (#680 first had them read by none);
     # text-lint.yml and guidelines-lint.yml are read by the test of the lint (no draft condition, #943; #1047)
-    Rule('the agents\' guidelines', ['CLAUDE.md', '.claude/**', '.github/workflows/text-lint.yml', '.github/workflows/guidelines-lint.yml'], NONE, only_checkers),
+    Rule('the agents\' guidelines', ['CLAUDE.md', '.claude/**', '.github/workflows/text-lint.yml', '.github/workflows/guidelines-lint.yml', '.github/workflows/plan-gate.yml'], NONE, only_checkers),
     # Notes nothing reads, and the workflows that are runs of their own
     Rule('docs and other workflows', [
         'README.md', 'ANDROID.md', 'implementation-plan.md', 'plan.txt',
@@ -346,8 +346,9 @@ def plan(groups, changes, tree, mutation_runs):
             continue
         chosen = [member for member in members
                   if not member.startswith('mutation/') and (picked.static == ALL or member in picked.static)]
-        needs_bats = any(member != CHECKERS for member in chosen)
-        result['static'][group] = {'members': ' '.join(chosen), 'bats': needs_bats}
+        # every member needs the compiler's setup: `checkers` reads the package repository
+        # (page_state_no_value.py and proofs_audit.py --lock take BATS_REPOSITORY, quire#1156)
+        result['static'][group] = {'members': ' '.join(chosen), 'bats': bool(chosen)}
     return result
 
 
