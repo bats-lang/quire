@@ -250,7 +250,7 @@ RULES = [
     Rule('the pre-push hook', ['.githooks/**', 'scripts/pre-push.py'], NONE, only_checkers),
     # The static tests
     Rule('a static fixture', ['tests/static/accept/*/**', 'tests/static/reject/*/**'], NONE, static_fixture),
-    Rule('the solver fixtures', ['tests/static/solver.py', 'tests/static/solver/**'], NONE, only_solver),
+    Rule('the solver fixtures', ['tests/static/solver/**'], NONE, only_solver),
     # The proofs audit and its verdicts (the audit and its test are `checkers`; the verdicts name the
     # solver fixtures, and the fixtures are written from the same sources: proof_sources.py)
     Rule('the proofs audit', ['tests/static/proofs_audit.py', 'tests/static/proofs_audit_test.py',

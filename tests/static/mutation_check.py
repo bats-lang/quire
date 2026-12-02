@@ -89,7 +89,7 @@ BATS_ERROR = re.compile(r'^\s*--> (?P<path>\S+):(?P<line>\d+):\d+')
 # solver's own fixtures). The ATS2 build is installed by bats's setup action (bats#280), called by
 # commit from the workflows, so a changed line there that names the action is a move of that pin.
 # A compiler or package move is the scheduled run's.
-EVERYTHING_PATHS = ('tests/static/solver.py',)
+EVERYTHING_PATHS = ()
 SETUP_ACTION = 'bats-lang/bats/.github/actions/setup@'
 SETUP_ACTION_WORKFLOWS = ('.github/workflows/check.yml', '.github/workflows/mutation.yml', '.github/workflows/deploy.yml')
 EVERYTHING_PREFIXES = ('tests/static/solver/',)
