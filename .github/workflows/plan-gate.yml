@@ -25,14 +25,14 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: plan-gate-${{ github.event.issue.number || github.event.pull_request.number }}
-  cancel-in-progress: false
-
 jobs:
   recheck:
     # a plan check comment of a pull request, or an edit of a pull request's body
     if: (github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, 'Plan check')) || (github.event_name == 'pull_request_target' && github.event.changes.body)
+    # queue flood (quire#1221): the job's group, so a skipped comment never displaces a pending recheck; a newer recheck supersedes the older
+    concurrency:
+      group: plan-gate-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     permissions:
       actions: write
