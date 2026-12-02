@@ -80,7 +80,7 @@ jobs:
       - name: Did the merge queue pass this commit
         id: queue
         # pinned like the other pwa calls; the relock moves it (relock.yml's workflow-pins)
-        uses: bats-lang/pwa/.github/actions/queue-passed@ba816772bcca043bdc354545cbd5885cdddb79db # pwa main ba81677
+        uses: bats-lang/pwa/.github/actions/queue-passed@7b7964a68cb39e00af00ed9908dbd1db5b3964c9 # pwa main 7b7964a
 
       # The queue run's number, the last path segment of its URL (keyword: memo transfer, #1113)
       - name: The queue run's number
@@ -367,7 +367,7 @@ jobs:
       # pwa's action (quire#637). The WASM smoke tests need no browsers, which
       # are restored from the cache here
       - name: Set up Node.js and Playwright
-        uses: bats-lang/pwa/.github/actions/e2e-setup@ba816772bcca043bdc354545cbd5885cdddb79db # pwa main ba81677
+        uses: bats-lang/pwa/.github/actions/e2e-setup@7b7964a68cb39e00af00ed9908dbd1db5b3964c9 # pwa main 7b7964a
         with:
           playwright-minimum: "1.58"
 
@@ -602,7 +602,7 @@ jobs:
       # 1.58 is the least Playwright the suite may run on: its fake clock needs it (keyword: the fake clock)
       - name: Set up Node.js and Playwright
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/pwa/.github/actions/e2e-setup@ba816772bcca043bdc354545cbd5885cdddb79db # pwa main ba81677
+        uses: bats-lang/pwa/.github/actions/e2e-setup@7b7964a68cb39e00af00ed9908dbd1db5b3964c9 # pwa main 7b7964a
         with:
           playwright-minimum: "1.58"
           stall-tools: "true"
@@ -890,7 +890,7 @@ jobs:
     # a draft runs plan, checked and build only (#978, keyword: draft); not if the app failed (#974)
     if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     # Pinned by commit; the relock workflow moves it (#203)
-    uses: bats-lang/pwa/.github/workflows/android.yml@ba816772bcca043bdc354545cbd5885cdddb79db # pwa main ba81677
+    uses: bats-lang/pwa/.github/workflows/android.yml@7b7964a68cb39e00af00ed9908dbd1db5b3964c9 # pwa main 7b7964a
     secrets: inherit
     with:
       artifact: quire-android
@@ -900,7 +900,7 @@ jobs:
       # quire#623; replaces sync-identity.yml's own steps). pwa-ref is the
       # pin above (a reusable workflow cannot read the commit it was called
       # at; the relock moves it with the pin, #821); the SHA-1 is the committed one (scripts/sync-clients.env)
-      pwa-ref: ba816772bcca043bdc354545cbd5885cdddb79db
+      pwa-ref: 7b7964a68cb39e00af00ed9908dbd1db5b3964c9
       play-signing-sha1: ${{ needs.build.outputs.play_signing_sha1 }}
       require-signed: true
       publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -935,12 +935,12 @@ jobs:
   play-internal:
     needs: [check, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: bats-lang/pwa/.github/workflows/play-release.yml@ba816772bcca043bdc354545cbd5885cdddb79db # pwa main ba81677
+    uses: bats-lang/pwa/.github/workflows/play-release.yml@7b7964a68cb39e00af00ed9908dbd1db5b3964c9 # pwa main 7b7964a
     permissions:
       contents: read
       id-token: write
     with:
-      pwa-ref: ba816772bcca043bdc354545cbd5885cdddb79db
+      pwa-ref: 7b7964a68cb39e00af00ed9908dbd1db5b3964c9
       package: dev.middlefield.quire
       workload-identity-provider: projects/162611675413/locations/global/workloadIdentityPools/github/providers/quire
       service-account: quire-play-release@spring-duality-395520.iam.gserviceaccount.com
