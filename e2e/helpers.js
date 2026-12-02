@@ -334,7 +334,8 @@ export async function pageShown(page) {
 /** Waits until the indicator names a chapter: the reader is up before its
     chapter has rendered, and an early relayout paints the placeholder
     " · page 1 of 1 in chapter" with an empty title, which `place` cannot
-    read (quire#1131, keyword: indicator-titled). A title is the text before
+    read (quire#1131, keyword: indicator-titled; since quire#1227 a layout
+    before the first chapter is shown paints nothing). A title is the text before
     the " · page" */
 export async function indicatorTitled(page) {
   await expect(indicator(page)).toHaveText(/\S.*\s· pages? \d+(–\d+)? of \d+ in chapter\s*$/);
