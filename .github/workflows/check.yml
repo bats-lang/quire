@@ -423,6 +423,12 @@ jobs:
         working-directory: tools/sync-clients
         run: bats test --repository $BATS_REPOSITORY
 
+      # The record generator (tools/record-gen, #920): the modules in src/ are what tools/record-gen/tables.json makes
+      - name: Record generator tests
+        if: steps.app.outcome == 'success'
+        working-directory: tools/record-gen
+        run: bats test --repository $BATS_REPOSITORY
+
       # The capped layout waits of the e2e helpers, in node with a fake page
       # (tests/layout-cap/check.mjs, #600): node is set up above by e2e-setup
       - name: Layout cap tests
