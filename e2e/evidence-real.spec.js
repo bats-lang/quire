@@ -3,7 +3,7 @@
  * global setup, fixtures and runner reporter, and makes a part of the apparatus really fail: a ring that cannot start, a watchdog
  * that exits, one that is killed in the middle of the run, a ring that is stopped or removed, a real timeout, a launch that fails, a
  * killed runner, a killed worker. What is asserted is what the job would show: the exit code, the named line, the JSON report
- * Playwright wrote and `evidence-check.js` reading it. Keyword: real path.
+ * Playwright wrote and the `tools/evidence-check` program reading it. Keyword: real path.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -16,6 +16,7 @@ import { test, expect } from './fixtures.js';
 import { OUT_VARIABLE, INSTANCE_VARIABLE, isRoot, pauseInstance, removeInstance, ringSeen, silenceInstance, wanted } from './flight-recorder.js';
 import { processTable, tree } from './flight-watchdog.js';
 import { lasting, resumeUntilRunning } from './preflight.js';
+import { evidenceCheckRun } from './evidence.js';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -122,9 +123,7 @@ function evidenceCheck(run, extra = []) {
   // the nested check gets a file of its own, whose text is part of what the case reads, so the same case holds on a developer's machine and in a job (#1008, keyword: failure capture)
   const summaryFile = join(run.directory, 'step-summary.md');
   rmSync(summaryFile, { force: true });
-  const result = spawnSync(process.execPath, [join(here, 'evidence-check.js'), run.directory, '--results', join(run.directory, 'test-results'), '--require-report', ...extra], { encoding: 'utf8', cwd: run.directory, env: { ...process.env, GITHUB_STEP_SUMMARY: summaryFile } });
-  const summary = existsSync(summaryFile) ? readFileSync(summaryFile, 'utf8') : '';
-  return { code: result.status, text: `${result.stdout}${result.stderr}${summary}` };
+  return evidenceCheckRun([run.directory, '--results', join(run.directory, 'test-results'), '--require-report', ...extra], { cwd: run.directory, summaryFile });
 }
 
 const kill = (pid, signal = 'SIGKILL') => (isRoot ? process.kill(pid, signal) : spawnSync('sudo', ['-n', 'kill', `-${signal.replace('SIG', '')}`, String(pid)]));
