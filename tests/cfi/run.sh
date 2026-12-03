@@ -28,11 +28,31 @@ cp "$ROOT/tests/cfi/fixtures/epubjs-chapter1.xhtml" "$TMP/fixtures/"
 for m in cfi xhtml_parse entity epub_xml; do
   cp "$ROOT/src/$m.bats" "$TMP/src/$m.bats"
 done
+# the mapping of a content node to a CFI (content_numbers and anchor_cfi, quire#902) is wasm in the app, where
+# cut.bats is; here its target is changed to native, as tests/codec/run.sh does, and the stand-in of cut.bats
+# (tests/cfi/src/cut.bats) is beside it. The rewrite is the one of tests/codec/run.sh (quire#646, avenue exhausted: the
+# target of a module is written in its own source (`#target wasm begin ... end`), `bats build` has no option (none found in cli.md or --help) that
+# builds a module for another target, and the module cannot be left as it is, because the wasm block is skipped in a
+# native build and nothing of it would be tested; the rewrite is of text, as codec's, not of logic)
+cp "$ROOT/tests/cfi/src/bin/anchor.bats" "$TMP/src/bin/anchor.bats"
+cp "$ROOT/tests/cfi/src/cut.bats" "$TMP/src/cut.bats"
+for m in content_numbers anchor_cfi; do
+  python3 - "$ROOT/src/$m.bats" "$TMP/src/$m.bats" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+assert "#target wasm begin\n" in s, sys.argv[1]
+s = s.replace("#target wasm begin\n", "#target native\n")
+i = s.rstrip().rfind("\nend")
+open(sys.argv[2], "w").write(s[:i] + "\n")
+PY
+done
 cd "$TMP"
 bats build --repository "$1" > build.log 2>&1 || { cat build.log; exit 1; }
-BIN=$(find dist/debug -type f -perm -u+x | head -1)
-[ -n "$BIN" ] || { ls -R dist; exit 1; }
 LIMIT=""
 if command -v timeout >/dev/null 2>&1; then LIMIT="timeout 600"; fi
-$LIMIT "$BIN" | tee out.log
-tail -1 out.log | grep -qx "all ok"
+for name in cfi anchor; do
+  BIN=$(find dist/debug -type f -perm -u+x -name "$name" | head -1)
+  [ -n "$BIN" ] || { ls -R dist; exit 1; }
+  $LIMIT "$BIN" | tee "out-$name.log"
+  tail -1 "out-$name.log" | grep -qx "all ok"
+done

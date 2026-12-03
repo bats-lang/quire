@@ -72,7 +72,7 @@ datavtype of_walk(bn:int) =
 
 (* Where a text position falls in text data[from, limit]: at a byte, or the
    text ended before the units were reached *)
-datavtype units_position(limit:int) =
+#pub datavtype units_position(limit:int) =
   | {at:nat | at <= limit} UnitsAt(limit) of (int at)
   | UnitsEnded(limit)
 
@@ -176,6 +176,19 @@ fun _position_of_units {l:agz}{n:pos}{limit:nat | limit <= n}{from:nat | from <=
     if units + step_units > target then UnitsAt(from)
     else _position_of_units(data, limit, stop, units + step_units, target)
   end
+
+(* The UTF-16 units of the text data[start, stop) up to byte position until (as cfi_of counts them in a text) *)
+#pub fn cfi_units_of_span {l:agz}{n:pos}{start,stop:nat | start <= stop; stop <= n}{until:nat | until <= stop}
+  (data: !$A.borrow(byte, l, n), start: int start, stop: int stop, until: int until): Nat
+
+implement cfi_units_of_span (data, start, stop, until) = _units(data, stop, until, start, 0)
+
+(* The byte position that is units UTF-16 units into the text data[start, stop): UnitsAt, or UnitsEnded when the text
+   has fewer; a number inside a pair of units is the pair's start *)
+#pub fn cfi_position_of_units {l:agz}{n:pos}{start,stop:nat | start <= stop; stop <= n}
+  (data: !$A.borrow(byte, l, n), start: int start, stop: int stop, units: Int): units_position(stop)
+
+implement cfi_position_of_units (data, start, stop, units) = _position_of_units(data, stop, start, 0, units)
 
 (* ============================================================
    The tree

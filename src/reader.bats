@@ -18,6 +18,7 @@ staload "epub_xml.sats"
 staload "xhtml_parse.sats"
 staload "language.sats"
 staload "cut.sats"
+staload "content_numbers.sats"
 staload "text_proved.sats"
 staload "book.sats"
 staload "outside_chain.sats"
@@ -3739,53 +3740,39 @@ and _render_node
         else _text_shown(taken | doc, data, bytes, parent, offset, text_len))
     in found end
   | $X.xml_element(name_offset, name_len, attrs, children) => let
-    var _tag_head = @[char][4]('h', 'e', 'a', 'd')
-    var _tag_title = @[char][5]('t', 'i', 't', 'l', 'e')
-    var _tag_meta = @[char][4]('m', 'e', 't', 'a')
-    var _tag_link = @[char][4]('l', 'i', 'n', 'k')
-    var _tag_style = @[char][5]('s', 't', 'y', 'l', 'e')
-    var _tag_script = @[char][6]('s', 'c', 'r', 'i', 'p', 't')
-    var _tag_html = @[char][4]('h', 't', 'm', 'l')
-    var _tag_body = @[char][4]('b', 'o', 'd', 'y')
-    var _tag_br = @[char][2]('b', 'r')
-    var _tag_hr = @[char][2]('h', 'r')
-    var _tag_img = @[char][3]('i', 'm', 'g')
-    var _tag_image = @[char][5]('i', 'm', 'a', 'g', 'e')
     var _tag_math = @[char][4]('m', 'a', 't', 'h')
   in
+    (* which elements take a number, and which take none, is content_element_of's (#902) *)
+    case+ content_element_of(data, name_offset, name_len) of
     (* Skipped: head, title, meta, link, style, script *)
-    if xml_name_eq(data, name_offset, name_len, _tag_head, 4) then let
+    | ContentHead() => let
       (* its links to sheets are kept for the sheets' load (keyword: book sheets) *)
       val () = _sheets_collect(data, data_len, children)
     in found end
-    else if xml_name_eq(data, name_offset, name_len, _tag_title, 5) then found
-    else if xml_name_eq(data, name_offset, name_len, _tag_meta, 4) then found
-    else if xml_name_eq(data, name_offset, name_len, _tag_link, 4) then found
-    else if xml_name_eq(data, name_offset, name_len, _tag_style, 5) then found
-    else if xml_name_eq(data, name_offset, name_len, _tag_script, 6) then found
+    | ContentSkipped() => found
     (* Transparent: html, body (their children go to the same parent);
        their language is the page's *)
-    else if xml_name_eq(data, name_offset, name_len, _tag_html, 4) then let
+    | ContentHtml() => let
       val () = _root_lang(doc, data, attrs)
       val () = _root_direction(data, attrs)
     in _render_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment) end
-    else if xml_name_eq(data, name_offset, name_len, _tag_body, 4) then let
+    | ContentBody() => let
       val () = _root_lang(doc, data, attrs)
       val () = _root_direction(data, attrs)
       val () = _body_make(own | doc, bytes, as_book, name_offset, name_len)
     in _render_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment) end
     (* Void: br, hr, img *)
-    else if xml_name_eq(data, name_offset, name_len, _tag_br, 2) then let
+    | ContentBreak() => let
       val content_node = _next_content_node()
       val () = _add_content_node(own | doc, data, bytes, as_book, parent, content_node, 1, name_offset, name_len)
       val () = _align_mark(doc, content_node, publisher_aligns_next(name_offset))
     in found end
-    else if xml_name_eq(data, name_offset, name_len, _tag_hr, 2) then let
+    | ContentRule() => let
       val content_node = _next_content_node()
       val () = _add_content_node(own | doc, data, bytes, as_book, parent, content_node, 2, name_offset, name_len)
       val () = _align_mark(doc, content_node, publisher_aligns_next(name_offset))
     in found end
-    else if xml_name_eq(data, name_offset, name_len, _tag_img, 3) then let
+    | ContentImage() => let
       (* An image: shown once its bytes are read from the book
          (_load_images); until then its src is an empty data URL *)
       val content_node = _next_content_node()
@@ -3808,7 +3795,7 @@ and _render_node
     end
     (* An SVG <image> (a cover page's usual form): shown as an <img>,
        its source xlink:href, or href *)
-    else if xml_name_eq(data, name_offset, name_len, _tag_image, 5) then let
+    | ContentSvgImage() => let
       val content_node = _next_content_node()
       val () = _add_content_node(own | doc, data, bytes, as_book, parent, content_node, 4, name_offset, name_len)
       val () = _node_src_empty(doc, content_node)
@@ -3822,7 +3809,8 @@ and _render_node
         | ~xspan_at(src_start, src_len) => images_cons(content_node, src_start, src_len, found)
         | ~xspan_none() => found)
     end
-    else if !_math_inside > 0 || xml_name_eq(data, name_offset, name_len, _tag_math, 4) then let
+    | ContentOther() =>
+    (if !_math_inside > 0 || xml_name_eq(data, name_offset, name_len, _tag_math, 4) then let
       val content_node = _next_content_node()
       val made = _math_add(doc, data, data_len, parent, content_node, name_offset, name_len)
       val () = (if made then _math_attrs(doc, data, data_len, attrs, content_node) else ())
@@ -3902,7 +3890,7 @@ and _render_node
           val add_xlink = (case+ find_attr(data, attrs, _attr_xmlns_xlink, 11) of ~xspan_at(_, _) => false | ~xspan_none() => true): bool
         in images_svg(content_node, name_offset + 3, svg_end, add_xmlns, add_xlink, found) end
         else found): [new_count:nat] images(n, new_count)
-    in found end
+    in found end)
   end
 
 (* The length of the directory part of the name [name_offset, name_offset + name_len) of the
@@ -6665,18 +6653,6 @@ and _scan_node {data_location,query_location:agz}{data_size:pos}{cs:$A.cells}{tr
     in result end
     else @(_text_count(taken | bytes, offset, text_len, content_node), found, hit_count)
   | $X.xml_element(name_offset, name_len, _, children) => let
-    var _tag_head = @[char][4]('h', 'e', 'a', 'd')
-    var _tag_title = @[char][5]('t', 'i', 't', 'l', 'e')
-    var _tag_meta = @[char][4]('m', 'e', 't', 'a')
-    var _tag_link = @[char][4]('l', 'i', 'n', 'k')
-    var _tag_style = @[char][5]('s', 't', 'y', 'l', 'e')
-    var _tag_script = @[char][6]('s', 'c', 'r', 'i', 'p', 't')
-    var _tag_html = @[char][4]('h', 't', 'm', 'l')
-    var _tag_body = @[char][4]('b', 'o', 'd', 'y')
-    var _tag_br = @[char][2]('b', 'r')
-    var _tag_hr = @[char][2]('h', 'r')
-    var _tag_img = @[char][3]('i', 'm', 'g')
-    var _tag_image = @[char][5]('i', 'm', 'a', 'g', 'e')
     var _tag_ruby_text = @[char][2]('r', 't')
     var _tag_ruby_text_container = @[char][3]('r', 't', 'c')
     var _tag_ruby_parenthesis = @[char][2]('r', 'p')
@@ -6687,21 +6663,19 @@ and _scan_node {data_location,query_location:agz}{data_size:pos}{cs:$A.cells}{tr
       else if xml_name_eq(data, name_offset, name_len, _tag_ruby_text_container, 3) then true
       else xml_name_eq(data, name_offset, name_len, _tag_ruby_parenthesis, 2)): bool
   in
-    if xml_name_eq(data, name_offset, name_len, _tag_head, 4) then @(content_node, found, hit_count)
-    else if xml_name_eq(data, name_offset, name_len, _tag_title, 5) then @(content_node, found, hit_count)
-    else if xml_name_eq(data, name_offset, name_len, _tag_meta, 4) then @(content_node, found, hit_count)
-    else if xml_name_eq(data, name_offset, name_len, _tag_link, 4) then @(content_node, found, hit_count)
-    else if xml_name_eq(data, name_offset, name_len, _tag_style, 5) then @(content_node, found, hit_count)
-    else if xml_name_eq(data, name_offset, name_len, _tag_script, 6) then @(content_node, found, hit_count)
-    else if xml_name_eq(data, name_offset, name_len, _tag_html, 4) then
+    (* which elements take a number is content_element_of's, as render's (#902) *)
+    case+ content_element_of(data, name_offset, name_len) of
+    | ContentHead() => @(content_node, found, hit_count)
+    | ContentSkipped() => @(content_node, found, hit_count)
+    | ContentHtml() =>
       _scan_nodes(taken | data, bytes, children, top, searched, query, query_len, chapter, content_node, found, hit_count)
-    else if xml_name_eq(data, name_offset, name_len, _tag_body, 4) then
+    | ContentBody() =>
       _scan_nodes(taken | data, bytes, children, top, searched, query, query_len, chapter, content_node, found, hit_count)
-    else if xml_name_eq(data, name_offset, name_len, _tag_br, 2) then let val () = _tail_reset() in @(content_node + 1, found, hit_count) end
-    else if xml_name_eq(data, name_offset, name_len, _tag_hr, 2) then let val () = _tail_reset() in @(content_node + 1, found, hit_count) end
-    else if xml_name_eq(data, name_offset, name_len, _tag_img, 3) then let val () = _tail_reset() in @(content_node + 1, found, hit_count) end
-    else if xml_name_eq(data, name_offset, name_len, _tag_image, 5) then let val () = _tail_reset() in @(content_node + 1, found, hit_count) end
-    else let
+    | ContentBreak() => let val () = _tail_reset() in @(content_node + 1, found, hit_count) end
+    | ContentRule() => let val () = _tail_reset() in @(content_node + 1, found, hit_count) end
+    | ContentImage() => let val () = _tail_reset() in @(content_node + 1, found, hit_count) end
+    | ContentSvgImage() => let val () = _tail_reset() in @(content_node + 1, found, hit_count) end
+    | ContentOther() => let
       (* a block ends the text before it and the text after it *)
       val inline = _inline_element(data, name_offset, name_len)
       val () = (if inline then () else _tail_reset())
@@ -8213,18 +8187,6 @@ and _runs_node {l:agz}{n:pos}{cs:$A.cells}{tree_size:pos}{count:nat} .<tree_size
     in @(next_node, blocks, found_after) end
     else @(_text_count(taken | bytes, offset, text_len, content_node), blocks, found)
   | $X.xml_element(name_offset, name_len, attrs, children) => let
-    var _tag_head = @[char][4]('h', 'e', 'a', 'd')
-    var _tag_title = @[char][5]('t', 'i', 't', 'l', 'e')
-    var _tag_meta = @[char][4]('m', 'e', 't', 'a')
-    var _tag_link = @[char][4]('l', 'i', 'n', 'k')
-    var _tag_style = @[char][5]('s', 't', 'y', 'l', 'e')
-    var _tag_script = @[char][6]('s', 'c', 'r', 'i', 'p', 't')
-    var _tag_html = @[char][4]('h', 't', 'm', 'l')
-    var _tag_body = @[char][4]('b', 'o', 'd', 'y')
-    var _tag_br = @[char][2]('b', 'r')
-    var _tag_hr = @[char][2]('h', 'r')
-    var _tag_img = @[char][3]('i', 'm', 'g')
-    var _tag_image = @[char][5]('i', 'm', 'a', 'g', 'e')
     var _tag_ruby_text = @[char][2]('r', 't')
     var _tag_ruby_text_container = @[char][3]('r', 't', 'c')
     var _tag_ruby_parenthesis = @[char][2]('r', 'p')
@@ -8234,21 +8196,19 @@ and _runs_node {l:agz}{n:pos}{cs:$A.cells}{tree_size:pos}{count:nat} .<tree_size
       else if xml_name_eq(data, name_offset, name_len, _tag_ruby_text_container, 3) then true
       else xml_name_eq(data, name_offset, name_len, _tag_ruby_parenthesis, 2)): bool
   in
-    if xml_name_eq(data, name_offset, name_len, _tag_head, 4) then @(content_node, blocks, found)
-    else if xml_name_eq(data, name_offset, name_len, _tag_title, 5) then @(content_node, blocks, found)
-    else if xml_name_eq(data, name_offset, name_len, _tag_meta, 4) then @(content_node, blocks, found)
-    else if xml_name_eq(data, name_offset, name_len, _tag_link, 4) then @(content_node, blocks, found)
-    else if xml_name_eq(data, name_offset, name_len, _tag_style, 5) then @(content_node, blocks, found)
-    else if xml_name_eq(data, name_offset, name_len, _tag_script, 6) then @(content_node, blocks, found)
-    else if xml_name_eq(data, name_offset, name_len, _tag_html, 4) then
+    (* which elements take a number is content_element_of's, as render's (#902) *)
+    case+ content_element_of(data, name_offset, name_len) of
+    | ContentHead() => @(content_node, blocks, found)
+    | ContentSkipped() => @(content_node, blocks, found)
+    | ContentHtml() =>
       _runs_nodes(taken | data, bytes, children, top, readable, block, blocks, content_node, found)
-    else if xml_name_eq(data, name_offset, name_len, _tag_body, 4) then
+    | ContentBody() =>
       _runs_nodes(taken | data, bytes, children, top, readable, block, blocks, content_node, found)
-    else if xml_name_eq(data, name_offset, name_len, _tag_br, 2) then @(content_node + 1, blocks, found)
-    else if xml_name_eq(data, name_offset, name_len, _tag_hr, 2) then @(content_node + 1, blocks, found)
-    else if xml_name_eq(data, name_offset, name_len, _tag_img, 3) then @(content_node + 1, blocks, found)
-    else if xml_name_eq(data, name_offset, name_len, _tag_image, 5) then @(content_node + 1, blocks, found)
-    else let
+    | ContentBreak() => @(content_node + 1, blocks, found)
+    | ContentRule() => @(content_node + 1, blocks, found)
+    | ContentImage() => @(content_node + 1, blocks, found)
+    | ContentSvgImage() => @(content_node + 1, blocks, found)
+    | ContentOther() => let
       (* its language, if it says one, is the language of what is in it; a phrase in another language
          inside a block is a block of its own, so a sentence of its own, said in its language *)
       val own = _element_lang(data, attrs)
