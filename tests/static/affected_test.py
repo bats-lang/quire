@@ -297,19 +297,25 @@ class Workflow(unittest.TestCase):
         self.assertIn('types: [opened, synchronize, reopened, ready_for_review]', self.TEXT)
 
     def test_every_job_of_this_workflow_prints_how_long_it_took_in_its_last_step(self):
-        """#1113 (keyword: job clock): a job starts its clock in its first step and its
-        last step, which runs always, prints `job took N s`, so a grep of the log of
-        each job shows the cold run of a pin move under 1800 s. The android and
+        """#1113 (keyword: job clock), #1195: the last step of a job, which runs always, calls the
+        bats program tools/job-clock, which prints `job took N s` (the seconds since the runner wrote
+        the event file at the job's start), so a grep of the log of each job shows the cold run of a
+        pin move under 1800 s. No job has shell of its own for the clock. A static group or an e2e
+        group the plan ended after its first step has no compiler and prints no line. The android and
         play-internal jobs call pwa's workflows and have no steps of their own."""
-        start = '- name: Start the job\'s clock\n        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"'
-        end = '- name: How long the job took\n        if: always()\n        run: echo "job took $(( $(date +%s) - JOB_STARTED )) s"'
+        end = ('- name: How long the job took\n        if: always()%s\n'
+               '        run: tools/job-clock/dist/debug/job_clock "$GITHUB_EVENT_PATH" "$RUNNER_TEMP/job-clock-now"')
+        gates = {'static': " && env.GROUP_BATS == 'yes'", 'e2e': " && env.GROUP_RUN == 'yes'"}
+        self.assertNotIn('JOB_STARTED', self.TEXT)
+        self.assertNotIn('date +%s', self.TEXT)
         for name in ('queue', 'plan', 'checked', 'build', 'static', 'e2e', 'check'):
             with self.subTest(name):
                 steps = self.job(name).split('    steps:\n', 1)[1]
                 body = '\n'.join(line for line in steps.split('\n') if not line.lstrip().startswith('#'))
-                self.assertTrue(body.lstrip().startswith(start), 'first step')
-                self.assertTrue(body.rstrip().endswith(end), 'last step')
-                self.assertEqual(body.count('JOB_STARTED='), 1)
+                self.assertTrue(body.rstrip().endswith(end % gates.get(name, '')), 'last step')
+                self.assertEqual(body.count('job_clock "$GITHUB_EVENT_PATH"'), 1)
+                self.assertIn('- name: Build the job clock command', body)
+                self.assertLess(body.index('Build the job clock command'), body.index('How long the job took'))
 
     def test_the_queue_job_calls_queue_passed_by_commit_and_the_groups_read_its_skip(self):
         """#882: pwa's queue-passed is called by commit in its own job, the static and
@@ -354,12 +360,28 @@ class Workflow(unittest.TestCase):
         # the push without a queue run saves what its own cold run made, as before
         self.assertIn("(github.event_name == 'pull_request' || github.event_name == 'push')", static)
         self.assertIn('run_id: ${{ steps.number.outputs.id }}', self.job('queue'))
-        self.assertIn("RUN_URL##*/", self.job('queue'))
+        # the number is cut by the bats program tools/run-id, not by a shell expansion (#1200)
+        self.assertIn('run: tools/run-id/dist/debug/run_id "$RUN_URL" >> "$GITHUB_OUTPUT"', self.job('queue'))
+        self.assertNotIn('RUN_URL##', self.job('queue'))
 
     def test_a_merge_group_plans_the_whole_check(self):
         scope = self.job('plan')[self.job('plan').index('id: scope'):]
-        self.assertRegex(scope, r'merge_group\) base=\$\(git rev-parse HEAD\^1\); full=full ;;')
-        self.assertIn('scripts/ci-groups.py plan $base $full', scope)
+        self.assertIn('scripts/ci-groups.py plan-event ${{ github.event_name }}', scope)
+        self.assertNotIn('rev-parse', scope.split('\n      - name:')[0])
+
+    def test_the_base_of_each_event_is_chosen_by_ci_groups(self):
+        spec = importlib.util.spec_from_file_location('ci_groups_event', ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.event_base('pull_request', 'abc'), ('abc', False))
+        self.assertEqual(module.event_base('merge_group', 'abc'), ('abc', True))
+        for event in ('push', 'workflow_dispatch', 'schedule'):
+            self.assertEqual(module.event_base(event, 'abc'), ('none', False))
+
+    def test_no_run_body_of_check_yml_chooses_by_the_event_name(self):
+        text = (ROOT / '.github' / 'workflows' / 'check.yml').read_text()
+        self.assertNotIn('rev-parse HEAD^1', text)
+        self.assertIn('scripts/ci-groups.py base-event ${{ github.event_name }}', text)
 
     def test_the_whole_plan_ignores_the_base(self):
         spec = importlib.util.spec_from_file_location('ci_groups', ROOT / 'scripts' / 'ci-groups.py')
