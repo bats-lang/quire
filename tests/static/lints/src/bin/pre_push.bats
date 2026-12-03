@@ -29,9 +29,8 @@ staload "procs.sats"
                  recorded beside it in `bats.pin` (`<commit> <sha256>`)
     4. memory    BATS_PATSOPT_MEM_MB is CI's value, in this shell
 
-   A failure prints `pre-push: check <n> (<name>) failed:` and `fix: <the remedy>` and the exit status is 1. A bats
-   program has no exit status to set (the process package has no exit; a ticket of bats-lang/process), so it ends by
-   replacing itself with `false`. `git push --no-verify` skips the hook; the sweep reports a transcript that has it.
+   A failure prints `pre-push: check <n> (<name>) failed:` and `fix: <the remedy>` and the exit status is 1
+   (the prelude's exit_void). `git push --no-verify` skips the hook; the sweep reports a transcript that has it.
 
    STOPGAP for bats-lang/bats#575 (keyword: pre-push, quire#646): checks 2 to 4 are what `bats check-push` does, and
    this program is deleted when quire's compiler pin is one that has it and a compiler that knows its commit (it
@@ -814,13 +813,8 @@ fn say (v: verdict): void =
       val () = prerr_newline()
     in $A.free<byte>(wa) end
 
-(* The program ends with status 1: a bats program has no exit status to set, so it is replaced by `false` *)
-fn end_with_one (): void = let
-  var c : $B.builder_v = $B.create()
-  val () = arg_s(c, "false")
-  val @(ca, cn) = txt_of(c)
-  val _ = exec_with("false", ca, cn)
-in $A.free<byte>(ca) end
+(* The program ends with status 1, the prelude's exit_void (as bats's fixture_shards) *)
+fn end_with_one (): void = exit_void(1)
 
 (* Whether the line acc[ls, le) of acc[0, n) is the commit c[0, k) *)
 fun has_commit {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{k:nat | k <= mc}{p:nat | p <= n} .<n - p>.

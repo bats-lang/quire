@@ -196,9 +196,9 @@ done
 
 # The pre-push hook's four checks, each failed by an injected class, and the hook run by
 # `git push` (lints/pre_push_test, quire#973, quire#1213); the program under test is lints/pre_push and the tree
-# it exports is the HEAD of $ROOT; the verdict is the last line, `<n> cases, <m> refused`
+# it exports is the HEAD of $ROOT; it exits 1 when a case is refused and its last line is `<n> cases, <m> refused`
 # (run.sh exports GIT_DIR for bats; the repositories the cases make must not inherit it)
-if env -u GIT_DIR "$lints/dist/debug/pre_push_test" "$lints/dist/debug/pre_push" "$ROOT" > "$TMP/pre_push_test.log" 2>&1 && lint_passes "$TMP/pre_push_test.log"; then echo "ok   pre_push_test: $(tail -n 1 "$TMP/pre_push_test.log")"
+if env -u GIT_DIR "$lints/dist/debug/pre_push_test" "$lints/dist/debug/pre_push" "$ROOT" > "$TMP/pre_push_test.log" 2>&1; then echo "ok   pre_push_test: $(tail -n 1 "$TMP/pre_push_test.log")"
 else echo "FAIL pre_push_test:"; cat "$TMP/pre_push_test.log"; fail=1; fi
 
 # The fixed waits of the e2e specs and the quarantine marks (e2e_waits.py, quire#976): no new

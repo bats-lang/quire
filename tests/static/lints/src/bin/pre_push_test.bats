@@ -31,7 +31,7 @@ staload "procs.sats"
    build and no patsopt here: the compiler is a stand-in with the record of the real pin.
 
    usage: pre_push_test <the pre_push program> <the root of the checkout> (the commit that is tested is the root's HEAD)
-   The last line is `<n> cases, <m> refused`; the verdict is m = 0 (a bats program sets no exit status). *)
+   The last line is `<n> cases, <m> refused`, and the exit status is 1 when m > 0 or the arguments are wrong (as anchors'). *)
 
 val g_cases = ref<int>(0)
 val g_refused = ref<int>(0)
@@ -303,7 +303,7 @@ fn has_branch {lr:agz}{mr:pos | mr <= 524288}{rn:nat | rn <= mr}{bn:nat}
 in sp_ok("git", b) end
 
 (* A push of `branch` from the repository w[0, wn) to the bare repository r[0, rn), with the environment of the hook: PATH starts with
-   the directory `bin` of the scratch directory, then the system's; BATS_REPOSITORY is the clone c[0, cn) (not set when cn is 0) and
+   the directory `bin` of the scratch directory, then its `tools` (links to the commands the program runs, so no bats of the machine is on PATH); BATS_REPOSITORY is the clone c[0, cn) (not set when cn is 0) and
    BATS_PATSOPT_MEM_MB is `mem` (not set when it is empty). What the push wrote to standard error, and its status. *)
 fn push {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lw:agz}{mw:pos | mw <= 524288}{wn:nat | wn <= mw}
   {lr:agz}{mr:pos | mr <= 524288}{rn:nat | rn <= mr}{lc:agz}{mc:pos | mc <= 524288}{cn:nat | cn <= mc}{bn:nat}{mn:nat}{ln:nat}
@@ -315,7 +315,9 @@ fn push {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lw:agz}{mw:pos | mw <
   val () = put_a(b, scratch, s)
   val () = put_c(b, 47)
   val () = put_s(b, bin)
-  val () = put_s(b, ":/usr/local/bin:/usr/bin:/bin")
+  val () = put_c(b, 58)
+  val () = put_a(b, scratch, s)
+  val () = put_s(b, "/tools")
   val () = (if cn > 0 then let
       val () = put_s(b, " BATS_REPOSITORY=")
     in put_a(b, repo, cn) end else ())
@@ -703,6 +705,31 @@ fn clone_of {lc:agz}{mc:pos | mc <= 524288}{cn:nat | cn <= mc}{lx:agz}{mx:pos | 
   val () = put_a(b, x, xn)
 in sp_ok("git", b) end
 
+(* The command `name` of the system's directories (the one the hook's PATH ended with before) linked into the directory d[0, dn) *)
+fn link_tool {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}
+  (d: !$A.arr(byte, l, m), dn: int n, name: string sn): bool = let
+  var w : $B.builder_v = $B.create()
+  val () = put_s(w, "PATH=/usr/local/bin:/usr/bin:/bin which ")
+  val () = put_s(w, name)
+in
+  case+ sp_out("env", w) of
+  | ~ran_not_started(_) => false
+  | ~ran_end(status, oa, on) => let
+      val @(sa, sn2) = txt_strip(oa, on)
+      var b : $B.builder_v = $B.create()
+      val () = put_s(b, "ln -s ")
+      val () = put_a(b, sa, sn2)
+      val () = put_c(b, 32)
+      val () = put_a(b, d, dn)
+      val () = put_c(b, 47)
+      val () = put_s(b, name)
+      val linked = sp_ok("ln", b)
+      val ok = (status = 0 && sn2 > 0 && linked): bool
+      val () = $A.free<byte>(sa)
+      val () = $A.free<byte>(oa)
+    in ok end
+end
+
 fn make_all {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lr:agz}{mr:pos | mr <= 524288}{rn:nat | rn <= mr}
   {lp:agz}{mp:pos | mp <= 524288}{pn:nat | pn <= mp}{l0:agz}{m0:pos | m0 <= 524288}{n0:nat | n0 <= m0}
   (scratch: !$A.arr(byte, ls, ms), s: int sn, root: !$A.arr(byte, lr, mr), rn: int rn, program: !$A.arr(byte, lp, mp), pn: int pn,
@@ -717,6 +744,12 @@ fn make_all {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lr:agz}{mr:pos | 
   val empty_path = sub(scratch, s, "empty")
   val @(empty, n2) = empty_path
   val ok_script = "#!/bin/sh\nexit 0\n"
+  val tools_path = sub(scratch, s, "tools")
+  val @(tla, tln) = tools_path
+  val tools = mkdir_of(tla, tln) && link_tool(tla, tln, "env") && link_tool(tla, tln, "git") && link_tool(tla, tln, "mktemp")
+    && link_tool(tla, tln, "realpath") && link_tool(tla, tln, "mkdir") && link_tool(tla, tln, "rm") && link_tool(tla, tln, "tar")
+    && link_tool(tla, tln, "false") && link_tool(tla, tln, "python3")
+  val () = $A.free<byte>(tla)
   val compilers = make_compiler(scratch, s, "bin", ca, cn, ok_script) && make_compiler(scratch, s, "bin-other", oa, on, ok_script)
     && make_compiler(scratch, s, "bin-changed", ca, cn, ok_script) && make_compiler(scratch, s, "bin-norecord", ca, cn, ok_script)
   val changed_path = sub(scratch, s, "bin-changed/bats")
@@ -732,7 +765,7 @@ fn make_all {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lr:agz}{mr:pos | 
   val fixtures = cloned && mkdir_of(da, dn)
     && write_text(sa, sn2, "2222222222222222222222222222222222222222222222222222222222222222  x\n", 420)
     && g(newer, n1, "add -A") && g(newer, n1, "commit -q -m newer") && mkdir_of(empty, n2) && g(empty, n2, "init -q .")
-  val () = expect("the stand-in compilers and package repositories are made", compilers && tweaked && fixtures)
+  val () = expect("the stand-in compilers and package repositories are made", tools && compilers && tweaked && fixtures)
   val () = case_run(scratch, s, root, rn, program, pn, real, n0, newer, n1, empty, n2, "case-base-ok", "bin", 0, "4096", 0)
   val () = case_run(scratch, s, root, rn, program, pn, real, n0, newer, n1, empty, n2, "case-groups-none", "bin", 0, "4096", 2)
   val () = case_run(scratch, s, root, rn, program, pn, real, n0, newer, n1, empty, n2, "case-groups-two", "bin", 0, "4096", 3)
@@ -793,13 +826,17 @@ in
     in () end
 end
 
-fn run_args {l:agz}{n:nat | n <= 4096} (args: !$A.arr(byte, l, 4096), n: int n): void =
-  if n >= 4096 then println! ("the arguments are longer than 4095 bytes")
+fn run_args {l:agz}{n:nat | n <= 4096} (args: !$A.arr(byte, l, 4096), n: int n): bool =
+  if n >= 4096 then let
+    val () = println! ("the arguments are longer than 4095 bytes")
+  in false end
   else let
     val s1 = arg_start(args, n, 0, 1)
     val s2 = arg_start(args, n, 0, 2)
   in
-    if s2 >= n then println! ("usage: pre_push_test <the pre_push program> <the root of the checkout>")
+    if s2 >= n then let
+      val () = println! ("usage: pre_push_test <the pre_push program> <the root of the checkout>")
+    in false end
     else let
       val e1 = arg_end(args, n, s1)
       val e2 = arg_end(args, n, s2)
@@ -808,13 +845,17 @@ fn run_args {l:agz}{n:nat | n <= 4096} (args: !$A.arr(byte, l, 4096), n: int n):
       val () = with_scratch(root, rn, program, pn)
       val () = $A.free<byte>(root)
       val () = $A.free<byte>(program)
-    in println! (!g_cases, " cases, ", !g_refused, " refused") end
+      val () = println! (!g_cases, " cases, ", !g_refused, " refused")
+    in !g_refused = 0 end
   end
 
-fn run_main {l:agz} (args: $A.arr(byte, l, 4096)): void = let
-  val () = (case+ $E.args_read(args, 4096) of
-    | ~$R.none() => println! ("usage: pre_push_test <the pre_push program> <the root of the checkout>")
-    | ~$R.some(n) => run_args(args, n))
-in $A.free<byte>(args) end
+fn run_main {l:agz} (args: $A.arr(byte, l, 4096)): bool = let
+  val ok = (case+ $E.args_read(args, 4096) of
+    | ~$R.none() => let
+        val () = println! ("usage: pre_push_test <the pre_push program> <the root of the checkout>")
+      in false end
+    | ~$R.some(n) => run_args(args, n)): bool
+  val () = $A.free<byte>(args)
+in ok end
 
-implement main0 () = run_main($A.alloc<byte>(4096))
+implement main0 () = if run_main($A.alloc<byte>(4096)) then () else exit_void(1)

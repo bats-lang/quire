@@ -559,18 +559,6 @@ in
     in ran_end(status, oa, 0) end
 end
 
-(* The process replaced by `cmd` with the arguments of c[0, n); returns only the errno of a failure to *)
-#pub fn exec_with {sn:nat | sn < 524288}{l:agz}{m:pos}{n:nat | n <= m}
-  (cmd: string sn, c: !$A.arr(byte, l, m), n: int n): [e:pos] int e
-
-implement exec_with (cmd, c, n) = let
-  val (nul | pa) = $P.path_of_string_proved(cmd)
-  val @(fp, bp) = $A.barr_freeze(pa)
-  val e = $P.exec_inherit_env_with(nul | bp, args_of(c, n, 0), $L.list_vt_nil())
-  val () = $A.cborrow_drop(fp, bp)
-  val () = $A.barr_free($A.barr_thaw(fp))
-in e end
-
 (* ============================================================
    The sha256 of a file, as 64 lowercase hex digits
    ============================================================ *)

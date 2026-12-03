@@ -460,7 +460,7 @@ overrides. A failure prints `pre-push: check <n> (<name>) failed:` with what is 
   `bats.pin` record exists only until bats#575 gives the compiler its own commit.
   `tests/static/lints/src/bin/pre_push_test.bats` (group `checkers`, run by `tests/static/run.sh`; its last line is `<n> cases, <m> refused`) fails each check by injection
   (a fixture in no group, a lock of another sha256, a version the pinned repository lacks, a compiler of
-  another commit or changed after its record, the variable unset) and runs the hook through `git push`. The program takes the top of the work tree as its argument and works there, because `bats run` runs it in the lints directory (a `git archive` from there would export only that directory). A bats program has no exit status to set: the program `exec`s `false` to fail the push.
+  another commit or changed after its record, the variable unset) and runs the hook through `git push`. The program takes the top of the work tree as its argument and works there, because `bats run` runs it in the lints directory (a `git archive` from there would export only that directory). The program fails the push with the prelude's `exit_void(1)`, as the lints of #1212 do, and the test exits 1 when a case is refused (run.sh tests the exit status).
 
 ## Checking locally before a push
 
