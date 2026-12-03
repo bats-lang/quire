@@ -172,27 +172,24 @@ else echo "FAIL guidelines_test:"; cat "$TMP/guidelines_test.log"; fail=1; fi
 # A fixture anchors on a marker line, not on a comment's prose (lints/anchors, quire#983, quire#1212): the
 # fixtures here, and the checker's own, each a tree of fixtures that must pass it (accept/) or fail it with its
 # `expect` (reject/). The lints are bats programs (tests/static/lints), built once in a copy that is kept in
-# the work directory; a bats program sets no exit status, so each says its verdict on its last line
-# (`<n> fixtures, <m> refused`) and a run passes when m is 0
+# the work directory; each exits 1 when it refuses anything
 lints="$TMP/lints"
 mkdir -p "$lints"
 cp -R "$ROOT/tests/static/lints/src" "$ROOT/tests/static/lints/bats.toml" "$ROOT/tests/static/lints/bats.lock" "$lints/"
 if (cd "$lints" && bats build --only debug --repository "$repository") > "$TMP/lints-build.log" 2>&1; then echo "ok   lints build"
 else echo "FAIL lints build:"; cat "$TMP/lints-build.log"; fail=1; fi
-lint_passes() { tail -n 1 "$1" | grep -q ' 0 refused$'; }
-if "$lints/dist/debug/anchors" "$ROOT/tests/static" "$ROOT" > "$TMP/anchors.log" 2>&1 && lint_passes "$TMP/anchors.log"; then echo "ok   anchors: $(tail -n 1 "$TMP/anchors.log")"
+if "$lints/dist/debug/anchors" "$ROOT/tests/static" "$ROOT" > "$TMP/anchors.log" 2>&1; then echo "ok   anchors: $(tail -n 1 "$TMP/anchors.log")"
 else echo "FAIL anchors:"; cat "$TMP/anchors.log"; fail=1; fi
 for d in "$ROOT"/tests/static/anchors/accept/*/; do
   [ -d "$d" ] || continue
   n=$(basename "$d")
-  if "$lints/dist/debug/anchors" "$d" "$d" > "$TMP/anchors-$n.log" 2>&1 && lint_passes "$TMP/anchors-$n.log"; then echo "ok   anchors/accept/$n"
+  if "$lints/dist/debug/anchors" "$d" "$d" > "$TMP/anchors-$n.log" 2>&1; then echo "ok   anchors/accept/$n"
   else echo "FAIL anchors/accept/$n: should pass"; cat "$TMP/anchors-$n.log"; fail=1; fi
 done
 for d in "$ROOT"/tests/static/anchors/reject/*/; do
   [ -d "$d" ] || continue
   n=$(basename "$d")
-  "$lints/dist/debug/anchors" "$d" "$d" > "$TMP/anchors-$n.log" 2>&1 || true
-  if lint_passes "$TMP/anchors-$n.log"; then echo "FAIL anchors/reject/$n: should be rejected"; fail=1
+  if "$lints/dist/debug/anchors" "$d" "$d" > "$TMP/anchors-$n.log" 2>&1; then echo "FAIL anchors/reject/$n: should be rejected"; fail=1
   elif grep -qF -- "$(cat "$d/expect")" "$TMP/anchors-$n.log"; then echo "ok   anchors/reject/$n"
   else echo "FAIL anchors/reject/$n: rejected, but not with: $(cat "$d/expect")"; cat "$TMP/anchors-$n.log"; fail=1; fi
 done
@@ -218,20 +215,19 @@ else echo "FAIL page_state_no_value:"; cat "$TMP/page_state_no_value.log"; fail=
 
 # A reject fixture's expect names the one constructor it is about (lints/among, quire#984, quire#1212): the
 # fixtures here, and the checker's own, each a tree of expects that must pass it (accept/) or fail it with its
-# `expect` (reject/); the verdict is the last line, `<n> expects, <m> refused`, as for anchors
-if "$lints/dist/debug/among" "$ROOT/tests/static" > "$TMP/among.log" 2>&1 && lint_passes "$TMP/among.log"; then echo "ok   among: $(tail -n 1 "$TMP/among.log")"
+# `expect` (reject/)
+if "$lints/dist/debug/among" "$ROOT/tests/static" > "$TMP/among.log" 2>&1; then echo "ok   among: $(tail -n 1 "$TMP/among.log")"
 else echo "FAIL among:"; cat "$TMP/among.log"; fail=1; fi
 for d in "$ROOT"/tests/static/among/accept/*/; do
   [ -d "$d" ] || continue
   n=$(basename "$d")
-  if "$lints/dist/debug/among" "$d" > "$TMP/among-$n.log" 2>&1 && lint_passes "$TMP/among-$n.log"; then echo "ok   among/accept/$n"
+  if "$lints/dist/debug/among" "$d" > "$TMP/among-$n.log" 2>&1; then echo "ok   among/accept/$n"
   else echo "FAIL among/accept/$n: should pass"; cat "$TMP/among-$n.log"; fail=1; fi
 done
 for d in "$ROOT"/tests/static/among/reject/*/; do
   [ -d "$d" ] || continue
   n=$(basename "$d")
-  "$lints/dist/debug/among" "$d" > "$TMP/among-$n.log" 2>&1 || true
-  if lint_passes "$TMP/among-$n.log"; then echo "FAIL among/reject/$n: should be rejected"; fail=1
+  if "$lints/dist/debug/among" "$d" > "$TMP/among-$n.log" 2>&1; then echo "FAIL among/reject/$n: should be rejected"; fail=1
   elif grep -qF -- "$(cat "$d/expect")" "$TMP/among-$n.log"; then echo "ok   among/reject/$n"
   else echo "FAIL among/reject/$n: rejected, but not with: $(cat "$d/expect")"; cat "$TMP/among-$n.log"; fail=1; fi
 done

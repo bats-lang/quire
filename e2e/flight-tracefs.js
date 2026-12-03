@@ -78,7 +78,7 @@ export const LOCK_MOST_MS = 40000;
 export const LOCK_RENEW_MS = 200;
 export const LOCK_UNREADABLE_MS = 500;
 export const LOCK_FAILED_PREFIX = 'ring-lock-failed-';
-// Which lock a read was of: its inode, the nanosecond its file was born and its content. An inode number is reused at once by tmpfs and ext4,
+// Which lock a read was of: its inode, the nanosecond its file was born and its content. An inode number is reused at once by ext4 (not by tmpfs),
 // so a lock re-created in a removed lock's place has the same inode and, while it is still empty, the same content; its birth is new.
 // The birth is only compared for equality, never against the clock (ring lock, unreadable lock; #870).
 const lockIdentity = (path) => { const found = statSync(path, { bigint: true }); return `${found.ino}:${found.birthtimeNs}:${readFileSync(path, 'utf8')}`; };

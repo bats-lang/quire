@@ -1,0 +1,10 @@
+[package]
+name = "run-id"
+kind = "bin"
+unsafe = false
+
+[dependencies]
+"array" = ""
+"builder" = ""
+"env" = ""
+"result" = ""
