@@ -240,6 +240,8 @@ RULES = [
     Rule('the build job\'s tests', [
         'test/*.js', 'vitest.config.js', 'tests/codec/**', 'tests/css-size/**',
         'tests/layout-cap/**', 'tests/version/**', 'tools/review-churn/**',
+        'tools/job-clock/**',
+        'tools/run-id/**',
     ], NONE, NONE),
     # The record generator (quire#920): its tests are the build job's; its tables are read by groups.py
     Rule('the record generator', ['tools/record-gen/**'], NONE, only_checkers),
