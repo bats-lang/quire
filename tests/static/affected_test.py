@@ -366,8 +366,22 @@ class Workflow(unittest.TestCase):
 
     def test_a_merge_group_plans_the_whole_check(self):
         scope = self.job('plan')[self.job('plan').index('id: scope'):]
-        self.assertRegex(scope, r'merge_group\) base=\$\(git rev-parse HEAD\^1\); full=full ;;')
-        self.assertIn('scripts/ci-groups.py plan $base $full', scope)
+        self.assertIn('scripts/ci-groups.py plan-event ${{ github.event_name }}', scope)
+        self.assertNotIn('rev-parse', scope.split('\n      - name:')[0])
+
+    def test_the_base_of_each_event_is_chosen_by_ci_groups(self):
+        spec = importlib.util.spec_from_file_location('ci_groups_event', ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.event_base('pull_request', 'abc'), ('abc', False))
+        self.assertEqual(module.event_base('merge_group', 'abc'), ('abc', True))
+        for event in ('push', 'workflow_dispatch', 'schedule'):
+            self.assertEqual(module.event_base(event, 'abc'), ('none', False))
+
+    def test_no_run_body_of_check_yml_chooses_by_the_event_name(self):
+        text = (ROOT / '.github' / 'workflows' / 'check.yml').read_text()
+        self.assertNotIn('rev-parse HEAD^1', text)
+        self.assertIn('scripts/ci-groups.py base-event ${{ github.event_name }}', text)
 
     def test_the_whole_plan_ignores_the_base(self):
         spec = importlib.util.spec_from_file_location('ci_groups', ROOT / 'scripts' / 'ci-groups.py')

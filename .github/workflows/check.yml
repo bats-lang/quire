@@ -151,14 +151,7 @@ jobs:
       # request's diff (keyword: merge queue, #656)
       - name: What this run has to run
         id: scope
-        run: |
-          base=none
-          full=
-          case "${{ github.event_name }}" in
-            pull_request) base=$(git rev-parse HEAD^1) ;;
-            merge_group) base=$(git rev-parse HEAD^1); full=full ;;
-          esac
-          scripts/ci-groups.py plan $base $full
+        run: scripts/ci-groups.py plan-event ${{ github.event_name }}
 
       - name: How long the job took
         if: always()
@@ -488,12 +481,7 @@ jobs:
       - name: What this group compares with
         id: scope
         if: env.GROUP_MEMBERS != ''
-        run: |
-          base=none
-          case "${{ github.event_name }}" in
-            pull_request|merge_group) base=$(git rev-parse HEAD^1) ;;
-          esac
-          echo "base=$base" >> "$GITHUB_OUTPUT"
+        run: scripts/ci-groups.py base-event ${{ github.event_name }}
 
       - name: Set up bats
         if: env.GROUP_BATS == 'yes'
