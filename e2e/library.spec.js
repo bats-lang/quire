@@ -1254,8 +1254,10 @@ test('an EPUB shared with the installed web app is imported', async ({ page }) =
   const bytes = (await import('node:fs')).readFileSync(epubFile({ title: 'Shared To The App', author: 'Share Target' })).toString('base64');
   // the platform's share target is a navigation: a multipart form post the page submits,
   // which bridge's service worker keeps only for a navigation (bridge#268) and answers with
-  // the redirect to /?shared=1, which the browser follows
-  const posted = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/share-target'));
+  // the redirect to /?shared=1, which the browser follows. Playwright reports only the request
+  // the redirect lands on (the worker-answered POST has no request event and no redirectedFrom()),
+  // so the proof that the worker kept the POST is the book it hands over below
+  const landed = page.waitForRequest(r => r.isNavigationRequest() && r.url().endsWith('/?shared=1'));
   await page.evaluate(async b64 => {
     const data = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
     const transfer = new DataTransfer();
@@ -1272,11 +1274,7 @@ test('an EPUB shared with the installed web app is imported', async ({ page }) =
     document.body.append(form);
     form.submit();
   }, bytes);
-  const request = await posted;
-  expect(request.isNavigationRequest()).toBe(true);
-  const answer = await request.response();
-  expect([301, 302, 303, 307, 308]).toContain(answer.status());
-  expect(await answer.headerValue('location')).toContain('shared=1');
+  await landed;
   await handedBookOpened(page);
   await expect(card(page, 'Shared To The App')).toBeVisible({ timeout: 30000 });
   expect(await page.evaluate(() => location.search)).toBe('');
