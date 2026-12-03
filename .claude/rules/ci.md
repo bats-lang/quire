@@ -364,7 +364,7 @@ each kind selects) and prints each path's reason in its summary. Rules:
   diff, a deletion under `e2e/` select everything. The guideline files (`CLAUDE.md`,
   `.claude/**`, and `text-lint.yml` and `guidelines-lint.yml`, which the test of the lint reads) select the `checkers` group only (`tests/static/guidelines.py` reads them,
   #751), and nothing else. A merge queue's group, a push, the nightly run and a dispatch run
-  every group; the mutation groups keep their own rule.
+  every group but the mutation groups, which a merge group does not run (`scripts/ci-groups.py`, #1274) and a pull request's run selects by their own rule.
 * A new path, spec or fixture kind needs its rule: `tests/static/affected_test.py`
   (in `checkers`) tests the table on `tests/static/affected/cases.json`, that
   every spec and fixture is selected by a change to itself, and that a rule

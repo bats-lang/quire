@@ -393,6 +393,22 @@ class Workflow(unittest.TestCase):
         groups, members = running(result)
         self.assertEqual(members, non_mutation_members())
 
+    def test_a_merge_group_runs_no_mutation_group_whatever_its_base(self):
+        """quire#1274: the pull request's run did the mutants of this very diff, and the nightly run
+        has them all, so the merge group (full, with a real base) asks the mutation rule with no
+        base: no mutation group has a member, and the checker's own selection is never consulted."""
+        spec = importlib.util.spec_from_file_location('ci_groups_merge', ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with patch.object(module.selection, 'git_changes', side_effect=AssertionError('the diff was read')), \
+                patch.dict(sys.modules, {'mutation_check': None}):
+            result = module.plan(GROUPS, 'abc', full=True)
+        self.assertEqual(set(result['e2e'].values()), {True})
+        self.assertEqual(running(result)[1], non_mutation_members())
+        for group, info in result['static'].items():
+            if all(member.startswith('mutation/') for member in GROUPS['static'][group]):
+                self.assertEqual(info, {'members': '', 'bats': False}, group)
+
 
 class Diff(unittest.TestCase):
     """The paths a change touched, as git says them (-z: any name).
@@ -484,7 +500,8 @@ class Cases(unittest.TestCase):
         self.assertEqual(members, non_mutation_members())
 
     def test_the_mutation_groups_are_asked_when_the_rest_runs_whole(self):
-        """The merge group runs the e2e and static groups whole and the mutation groups by their rule."""
+        """A run with no base runs the e2e and static groups whole and the mutation groups by the rule
+        `run_plan` is given (the merge group's plan asks it with no base, quire#1274)."""
         result = run_plan(None, mutation=lambda members: members[0] == 'mutation/chunk')
         self.assertEqual(result['static']['mutation-chunk']['members'], 'mutation/chunk')
         self.assertEqual(result['static']['mutation-crc-1']['members'], '')

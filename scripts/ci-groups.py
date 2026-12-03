@@ -46,7 +46,9 @@ usage:
                                        revision <base> (`none`: no change to go by, a push,
                                        a dispatch, the nightly run: every group; `full`: the
                                        merge group, whose e2e and static groups run whole
-                                       and whose mutation groups still compare with <base>):
+                                       and whose mutation groups run none, as on a push: the
+                                       pull request ran them for this diff and the nightly run
+                                       has them all, quire#1274):
                                        the outputs e2e_run and static_run (JSON) to
                                        $GITHUB_OUTPUT, or to standard output, and the reason
                                        of each path to $GITHUB_STEP_SUMMARY (#619)
@@ -255,7 +257,8 @@ def affected(members, base):
 
 def event_base(event, parent=None):
     """(base, full) of a workflow event (#1196): a pull request and the merge group compare with
-    their first parent, the merge group runs whole, any other event has no change to go by."""
+    their first parent, the merge group runs whole (and no mutation group, quire#1274), any other
+    event has no change to go by."""
     if event not in ('pull_request', 'merge_group'):
         return 'none', False
     if parent is None:
@@ -265,10 +268,12 @@ def event_base(event, parent=None):
 
 def plan(groups, base, full=False):
     """What every group runs for a change since `base` (scripts/affected.py); `full`
-    runs every e2e and static group whole, the mutation groups by their own rule."""
+    runs every e2e and static group whole and no mutation group (keyword: merge-group mutation,
+    quire#1274: the pull request's run did them for this very diff, the nightly run has them all)."""
     changes = None if base == 'none' or full else selection.git_changes(base, ROOT)
+    mutation_base = 'none' if full else base
     return selection.plan(groups, changes, selection.Tree(ROOT),
-                          lambda members: affected(members, base) == 'yes')
+                          lambda members: affected(members, mutation_base) == 'yes')
 
 
 def group_affected(groups, group, base):
