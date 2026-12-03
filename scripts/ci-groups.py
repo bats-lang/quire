@@ -95,6 +95,13 @@ usage:
                                        check, then print that group's
                                        members, one per line (e2e specs
                                        as paths from the checkout's root)
+  scripts/ci-groups.py e2e <group> <timings-dir>
+                                       check that playwright's filters name exactly
+                                       the group's specs (#1202), then run them
+                                       through gen-pwa test (pwa#82, #499): dist/pwa
+                                       served at a port the kernel picks, the
+                                       @serial tests alone first, then the others;
+                                       each run's JSON report in <timings-dir>
 """
 import json
 import os
@@ -392,6 +399,21 @@ def write_plan(groups, base, full):
     return 0
 
 
+def run_e2e(members, timings):
+    """The `e2e` command (#1202): the group's filters must name exactly its specs, then gen-pwa test runs them."""
+    specs_list = ['e2e/' + member for member in members]
+    listed = subprocess.run(['npx', 'playwright', 'test', '--list'] + specs_list, cwd=ROOT,
+                            stdout=subprocess.PIPE, universal_newlines=True).stdout.splitlines()
+    last = listed[-1] if listed else ''
+    print(last)
+    if not last.endswith(f' in {len(specs_list)} files'):
+        print(f"::error::the group's filters do not name exactly its {len(specs_list)} specs")
+        return 1
+    os.makedirs(timings, exist_ok=True)
+    return subprocess.run([os.path.join(ROOT, 'dist', 'debug', 'gen-pwa'), 'test', '--timings', timings, '--',
+                           '--reporter=list,html,json,./e2e/evidence-reporter.js'] + specs_list, cwd=ROOT).returncode
+
+
 def main(arguments):
     with open(os.path.join(ROOT, 'tests', 'groups.json')) as groups_file:
         groups = json.load(groups_file)
@@ -438,6 +460,8 @@ def main(arguments):
         prefix = 'e2e/' if kind == 'e2e' else ''
         print('\n'.join(prefix + member for member in groups[kind][group]))
         return 0
+    if len(arguments) == 3 and arguments[0] == 'e2e' and arguments[1] in groups['e2e']:
+        return run_e2e(groups['e2e'][arguments[1]], arguments[2])
     print(__doc__.split('usage:')[1], file=sys.stderr)
     return 2
 
