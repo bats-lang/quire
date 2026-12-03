@@ -50,6 +50,13 @@ usage:
                                        the outputs e2e_run and static_run (JSON) to
                                        $GITHUB_OUTPUT, or to standard output, and the reason
                                        of each path to $GITHUB_STEP_SUMMARY (#619)
+  scripts/ci-groups.py plan-event <event>
+                                       `plan` for the workflow's event name (github.event_name, #1196):
+                                       a pull request compares with its first parent (HEAD^1), the merge
+                                       group too and runs whole, any other event has no change to go by
+  scripts/ci-groups.py base-event <event>
+                                       base=<revision> to $GITHUB_OUTPUT, or to standard output: HEAD^1
+                                       for a pull request and the merge group, `none` for any other event
   scripts/ci-groups.py affected <group> <base>
                                        print `yes` when the group has something to run for
                                        the same change, else `no`: the groups of mutation
@@ -246,6 +253,16 @@ def affected(members, base):
     return 'no'
 
 
+def event_base(event, parent=None):
+    """(base, full) of a workflow event (#1196): a pull request and the merge group compare with
+    their first parent, the merge group runs whole, any other event has no change to go by."""
+    if event not in ('pull_request', 'merge_group'):
+        return 'none', False
+    if parent is None:
+        parent = subprocess.run(['git', 'rev-parse', 'HEAD^1'], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    return parent, event == 'merge_group'
+
+
 def plan(groups, base, full=False):
     """What every group runs for a change since `base` (scripts/affected.py); `full`
     runs every e2e and static group whole, the mutation groups by their own rule."""
@@ -358,6 +375,30 @@ def local(groups, arguments):
     return status
 
 
+def write_plan(groups, base, full):
+    """The `plan` command: run it, write its outputs and its report."""
+    result = plan(groups, base, full=full)
+    lines = [f"e2e_run={json.dumps(result['e2e'], separators=(',', ':'))}",
+             f"static_run={json.dumps(result['static'], separators=(',', ':'))}"]
+    output = os.environ.get('GITHUB_OUTPUT')
+    if output:
+        with open(output, 'a') as output_file:
+            output_file.write(''.join(line + '\n' for line in lines))
+    report = [f'## What this run has to run (base: {base})', '']
+    report += [f'* {line}' for line in result['why']] + ['']
+    report += ['e2e groups run: ' + (', '.join(group for group, run in result['e2e'].items() if run) or 'none')]
+    for group, info in result['static'].items():
+        members = info['members'].split()
+        report.append(f'static {group}: ' + ('nothing' if not members else
+                      f'{len(members)} of {len(groups["static"][group])} members' + (f' ({info["members"]})' if len(members) <= 6 else '')))
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary:
+        with open(summary, 'a') as summary_file:
+            summary_file.write('\n'.join(report) + '\n')
+    print('\n'.join(lines + report))
+    return 0
+
+
 def run_e2e(members, timings):
     """The `e2e` command (#1202): the group's filters must name exactly its specs, then gen-pwa test runs them."""
     specs_list = ['e2e/' + member for member in members]
@@ -393,25 +434,17 @@ def main(arguments):
               file=sys.stderr)
         return 0
     if arguments[:1] == ['plan'] and len(arguments) in (2, 3) and arguments[2:] in ([], ['full']):
-        result = plan(groups, arguments[1], full=len(arguments) == 3)
-        lines = [f"e2e_run={json.dumps(result['e2e'], separators=(',', ':'))}",
-                 f"static_run={json.dumps(result['static'], separators=(',', ':'))}"]
+        return write_plan(groups, arguments[1], len(arguments) == 3)
+    if arguments[:1] == ['plan-event'] and len(arguments) == 2:
+        base, full = event_base(arguments[1])
+        return write_plan(groups, base, full)
+    if arguments[:1] == ['base-event'] and len(arguments) == 2:
+        line = f'base={event_base(arguments[1])[0]}'
         output = os.environ.get('GITHUB_OUTPUT')
         if output:
             with open(output, 'a') as output_file:
-                output_file.write(''.join(line + '\n' for line in lines))
-        report = [f'## What this run has to run (base: {arguments[1]})', '']
-        report += [f'* {line}' for line in result['why']] + ['']
-        report += ['e2e groups run: ' + (', '.join(group for group, run in result['e2e'].items() if run) or 'none')]
-        for group, info in result['static'].items():
-            members = info['members'].split()
-            report.append(f'static {group}: ' + ('nothing' if not members else
-                          f'{len(members)} of {len(groups["static"][group])} members' + (f' ({info["members"]})' if len(members) <= 6 else '')))
-        summary = os.environ.get('GITHUB_STEP_SUMMARY')
-        if summary:
-            with open(summary, 'a') as summary_file:
-                summary_file.write('\n'.join(report) + '\n')
-        print('\n'.join(lines + report))
+                output_file.write(line + '\n')
+        print(line)
         return 0
     if arguments[:1] == ['local'] and len(arguments) >= 2:
         status = local(groups, arguments[1:])
