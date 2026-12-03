@@ -170,17 +170,23 @@ fun scan_chunk {l:agz}{m:pos}{before_at:agz}{before_size:pos}{before_length:nat 
     val () = scan_byte(before, before_length, byte2int0($A.get<byte>(chunk, i)))
   in scan_chunk(chunk, count, i + 1, before, before_length) end
 
+(* What a scan of the module came to *)
+datavtype scan_outcome =
+  | scan_read of ()
+  | scan_failed of ($F.io_error)
+  | scan_grew of () (* more reads than its size allows: the file grew while it was read *)
+
 (* Reads the open file to its end, each read continuing after the last (a read of 0 bytes is the end); fuel is
-   the reads the size allows, so a file that grows while it is read is an error, not a loop *)
+   the reads the size allows, so a file that grows while it is read is scan_grew, not a loop *)
 fun scan_fd {l:agz}{before_at:agz}{before_size:pos}{before_length:nat | before_length <= before_size}{fuel:nat} .<fuel>.
-  (fd: !$F.fd, chunk: !$A.arr(byte, l, CHUNK_BYTES), before: !$A.arr(byte, before_at, before_size), before_length: int before_length, fuel: int fuel): $R.result(int, $F.io_error) =
-  if fuel <= 0 then $R.err($F.DeviceError())
+  (fd: !$F.fd, chunk: !$A.arr(byte, l, CHUNK_BYTES), before: !$A.arr(byte, before_at, before_size), before_length: int before_length, fuel: int fuel): scan_outcome =
+  if fuel <= 0 then scan_grew()
   else case+ $F.file_read(fd, chunk, CHUNK_BYTES) of
-  | ~$R.err(error) => $R.err(error)
+  | ~$R.err(error) => scan_failed(error)
   | ~$R.ok(got_bytes) =>
     if got_bytes = 0 then let
       val () = line_done(before_length)
-    in $R.ok(0) end
+    in scan_read() end
     else let
       val () = scan_chunk(chunk, got_bytes, 0, before, before_length)
     in scan_fd(fd, chunk, before, before_length, fuel - 1) end
@@ -188,21 +194,21 @@ fun scan_fd {l:agz}{before_at:agz}{before_size:pos}{before_length:nat | before_l
 (* The reads the file's size allows, then the scan: one for each whole chunk, one for the part chunk at the
    end, and the read of 0 bytes that says the end (so the + 2) *)
 fn scan_sized {l:agz}{before_at:agz}{before_size:pos}{before_length:nat | before_length <= before_size}
-  (fd: !$F.fd, chunk: !$A.arr(byte, l, CHUNK_BYTES), before: !$A.arr(byte, before_at, before_size), before_length: int before_length): $R.result(int, $F.io_error) =
+  (fd: !$F.fd, chunk: !$A.arr(byte, l, CHUNK_BYTES), before: !$A.arr(byte, before_at, before_size), before_length: int before_length): scan_outcome =
   case+ $F.fd_size(fd) of
-  | ~$R.err(error) => $R.err(error)
+  | ~$R.err(error) => scan_failed(error)
   | ~$R.ok(file_size) => scan_fd(fd, chunk, before, before_length, file_size / CHUNK_BYTES + 2)
 
-(* The module at the path (consumed): ok when it was read, with g_found_equal and g_found_comment set *)
+(* The module at the path (consumed): scan_read when it was read, with g_found_equal and g_found_comment set *)
 fn scan_module {l:agz}{before_at:agz}{before_size:pos}{before_length:nat | before_length <= before_size}
-  (path: $A.arr(byte, l, PATH_ARRAY), before: !$A.arr(byte, before_at, before_size), before_length: int before_length): $R.result(int, $F.io_error) = let
+  (path: $A.arr(byte, l, PATH_ARRAY), before: !$A.arr(byte, before_at, before_size), before_length: int before_length): scan_outcome = let
   val @(fz, bv) = $A.freeze<byte>(path)
   val opened = $F.file_open(bv, PATH_ARRAY, $F.ReadOnly(), $F.OpenExisting(), 0)
   val () = $A.drop<byte>(fz, bv)
   val () = $A.free<byte>($A.thaw<byte>(fz))
 in
   case+ opened of
-  | ~$R.err(error) => $R.err(error)
+  | ~$R.err(error) => scan_failed(error)
   | ~$R.ok(fd) => let
       val () = scan_reset()
       val chunk = $A.alloc<byte>(CHUNK_BYTES)
@@ -298,12 +304,16 @@ fn judge_scan {verdict_length:nat}{before_at:agz}{before_size:pos}{before_length
     val () = refusal(verdict, name, name_length)
   in println! ("the path of the module does not fit in ", PATH_ROOM, " bytes") end
   | ~path_fits(_) => (case+ scan_module(scan_path, before, before_length) of
-    | ~$R.err(error) => let
+    | ~scan_failed(error) => let
         val () = refusal(verdict, name, name_length)
         val () = print! ("cannot read ")
         val () = print_path(shown_path, shown_end)
       in println! (": ", $F.io_error_text(error)) end
-    | ~$R.ok(_) =>
+    | ~scan_grew() => let
+        val () = refusal(verdict, name, name_length)
+        val () = print_path(shown_path, shown_end)
+      in println! (" grew while it was read") end
+    | ~scan_read() =>
       if ~(!g_found_equal) then let
         val () = refusal(verdict, name, name_length)
         val () = print! ("no line of ")
@@ -344,6 +354,9 @@ in
     | ~small_unreadable(error) => let
         val () = refusal(verdict, name, name_length)
       in println! ("`file` cannot be read: ", $F.io_error_text(error)) end
+    | ~small_changed() => let
+        val () = refusal(verdict, name, name_length)
+      in println! ("`file` changed while it was read") end
     | ~small_ok(file_text, file_length) => let
         val scan_path = new_path()
         val shown_path = new_path()
@@ -377,6 +390,10 @@ in
         val () = !g_count := !g_count + 1
         val () = refusal(verdict, name, name_length)
       in println! ("`before` cannot be read: ", $F.io_error_text(error)) end
+    | ~small_changed() => let
+        val () = !g_count := !g_count + 1
+        val () = refusal(verdict, name, name_length)
+      in println! ("`before` changed while it was read") end
     | ~small_ok(before, n) => let
         val () = !g_count := !g_count + 1
         val before_length = trim_newlines(before, n)
@@ -434,7 +451,7 @@ fn run_args {l:agz}{n:nat | n <= ARGS_ARRAY} (args: !$A.arr(byte, l, ARGS_ARRAY)
     val () = println! ("the arguments are longer than ", ARGS_ARRAY - 1, " bytes")
   in false end
   else let
-    val dir_start = arg_start(args, n, 0, 1)
+    val dir_start = arg_start(args, n, 0, NEXT_ARGUMENT)
   in
     if dir_start >= n then let
       val () = println! ("usage: anchors <dir with accept/ and reject/> [<checkout>]")
@@ -442,7 +459,7 @@ fn run_args {l:agz}{n:nat | n <= ARGS_ARRAY} (args: !$A.arr(byte, l, ARGS_ARRAY)
     else let
       val dir_end = arg_end(args, n, dir_start)
       val @(dir, dir_length) = arg_copy(args, n, dir_start, dir_end)
-      val checkout_start = arg_start(args, n, dir_end, 1)
+      val checkout_start = arg_start(args, n, dir_end, NEXT_ARGUMENT)
       val checkout_end = arg_end(args, n, checkout_start)
       val @(checkout, checkout_length) = arg_copy(args, n, checkout_start, checkout_end)
       val has_checkout = (checkout_end > checkout_start): bool

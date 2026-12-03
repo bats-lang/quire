@@ -16,8 +16,8 @@
 (* The sizes: each a stadef for the types and a macdef of the same value for the code *)
 #pub stadef PATH_ARRAY = 8192
 #pub macdef PATH_ARRAY = 8192
-#pub stadef PATH_ROOM = 8191
-#pub macdef PATH_ROOM = 8191
+#pub stadef PATH_ROOM = PATH_ARRAY - 1
+#pub macdef PATH_ROOM = (PATH_ARRAY - 1)
 #pub stadef ARGS_ARRAY = 4096
 #pub macdef ARGS_ARRAY = 4096
 #pub stadef NAME_ARRAY = 1024
@@ -268,15 +268,7 @@ implement path_end_free (at) =
   | small_absent of ()
   | small_unreadable of ($F.io_error)
   | small_too_large of ()
-
-#pub fn small_text_free (text: small_text): void
-
-implement small_text_free (text) =
-  case+ text of
-  | ~small_ok(bytes, _) => $A.free<byte>(bytes)
-  | ~small_absent() => ()
-  | ~small_unreadable(_) => ()
-  | ~small_too_large() => ()
+  | small_changed of () (* the read gave another count of bytes than the size said: the file grew or shrank *)
 
 (* A path that names nothing (or a directory, or goes through a file) is absent, as os.path.isfile says; any other failure is its own *)
 #pub fn small_of_error (error: $F.io_error): small_text
@@ -298,6 +290,7 @@ fn small_in_fd (fd: $F.fd): small_text =
       val () = $R.discard<int><$F.io_error>($F.file_close(fd))
     in small_too_large() end
     else let
+      (* One byte more than the size, so a file that grew since its size was read gives more and is seen *)
       val buffer = $A.alloc<byte>(file_size + 1)
       val got = $F.file_read(fd, buffer, file_size + 1)
       val () = $R.discard<int><$F.io_error>($F.file_close(fd))
@@ -310,10 +303,10 @@ fn small_in_fd (fd: $F.fd): small_text =
         if got_bytes = file_size then small_ok(buffer, file_size)
         else let
           val () = $A.free<byte>(buffer)
-        in small_unreadable($F.DeviceError()) end
+        in small_changed() end
     end
 
-(* The file at the path (consumed), read whole: the size first, then one read of exactly that size *)
+(* The file at the path (consumed), read whole: the size first, then one read of one byte more than it *)
 #pub fn read_small {l:agz} (path: $A.arr(byte, l, PATH_ARRAY)): small_text
 
 implement read_small (path) = let
@@ -370,6 +363,9 @@ fun arg_start_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
   else if p >= n then n
   else if byte_in(bytes, n, p) = BYTE_NUL then arg_start_loop(bytes, n, p + 1, i - 1)
   else arg_start_loop(bytes, n, p + 1, i)
+
+(* The i of arg_start for the argument after the one at p (one NUL further), or the first after argv[0] from 0 *)
+#pub macdef NEXT_ARGUMENT = 1
 
 #pub fn arg_start {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}
   (bytes: !$A.arr(byte, l, m), n: int n, p: int p, i: int): [after:nat | p <= after; after <= n] int after

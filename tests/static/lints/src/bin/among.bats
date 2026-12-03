@@ -65,17 +65,30 @@ fn line_starts {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{after_line:nat | p
     | text_absent() => text_absent())
   else text_absent()
 
-(* Line number idx of the expect, bytes[p, after_line): the first two lines are the function and the line, the rest are counted *)
+(* The lines of an expect before the ones counted: `function <name>` and `line <n>` *)
+macdef HEAD_LINES = 2
+(* The lines after them in the `among` form: the header and one `among` *)
+macdef FORM_LINES = 2
+
+(* Whether line number idx, bytes[p, after_line), lists a constructor: after the head, not an `among`, not the
+   header, not blank *)
+fn is_listed {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{after_line:nat | p <= after_line; after_line <= n}
+  (bytes: !$A.arr(byte, l, m), n: int n, p: int p, after_line: int after_line, idx: int): bool =
+  if idx < HEAD_LINES then false
+  else if text_is_here(line_starts(bytes, n, p, after_line, "among ")) then false
+  else if text_is_here(line_starts(bytes, n, p, after_line, "pattern match is nonexhaustive")) then false
+  else after_line > p
+
+(* Line number idx of the expect, bytes[p, after_line): the head lines are the function and the line, the rest are counted *)
 fn count_line {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{after_line:nat | p <= after_line; after_line <= n}
   (bytes: !$A.arr(byte, l, m), n: int n, p: int p, after_line: int after_line, idx: int): void =
-  if idx < 2 then ()
+  if idx < HEAD_LINES then ()
   else let
     val among_mark = "among "
     val among_mark_length = g1u2i(string1_length(among_mark))
-    val rest_at = idx - 2
+    val rest_at = idx - HEAD_LINES
     val among_found = line_starts(bytes, n, p, after_line, among_mark)
     val is_among = text_is_here(among_found)
-    val is_header_line = text_is_here(line_starts(bytes, n, p, after_line, "pattern match is nonexhaustive"))
     val () = (if rest_at = 0 then !g_rest0_header := line_is(bytes, n, p, after_line, "pattern match is nonexhaustive:") else ())
     val () = (if rest_at = 1 then !g_rest1_among := is_among else ())
     val () = !g_rest_lines := !g_rest_lines + 1
@@ -86,10 +99,7 @@ fn count_line {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{after_line:nat | p 
             !g_first_among_named := has_non_space(bytes, n, p + among_mark_length, after_line)
           else ())
       in !g_amongs := !g_amongs + 1 end
-    | text_absent() =>
-      if is_header_line then ()
-      else if after_line = p then ()
-      else !g_listed := !g_listed + 1
+    | text_absent() => if is_listed(bytes, n, p, after_line, idx) then !g_listed := !g_listed + 1 else ()
   end
 
 fun count_lines {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
@@ -104,11 +114,7 @@ end
 fun print_listed {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
   (bytes: !$A.arr(byte, l, m), n: int n, p: int p, idx: int, seen: int): void = let
   val after_line = line_end(bytes, n, p)
-  val listed = (if idx < 2 then false
-    else if text_is_here(line_starts(bytes, n, p, after_line, "among ")) then false
-    else if text_is_here(line_starts(bytes, n, p, after_line, "pattern match is nonexhaustive")) then false
-    else if after_line = p then false
-    else true): bool
+  val listed = is_listed(bytes, n, p, after_line, idx)
   val () = (if listed then (if seen > 0 then print! (", ") else ()) else ())
   val () = (if listed then print_span(bytes, n, p, after_line) else ())
   val seen_after = (if listed then seen + 1 else seen): int
@@ -135,10 +141,20 @@ fn expect_problem_of {l:agz}{m:pos}{n:nat | n <= m} (bytes: !$A.arr(byte, l, m),
     if !g_amongs > 1 then ExpectManyAmongs()
     else if !g_listed > 0 then ExpectListsConstructors()
     else if !g_amongs = 0 then ExpectNoAmong()
-    else if ~(!g_rest_lines = 2 && !g_rest0_header && !g_rest1_among) then ExpectOtherLines()
+    else if ~(!g_rest_lines = FORM_LINES && !g_rest0_header && !g_rest1_among) then ExpectOtherLines()
     else if ~(!g_first_among_named) then ExpectAmongNamesNone()
     else ExpectFits()
   end
+
+(* Whether the expect is refused *)
+fn is_refusal (problem: expect_problem): bool =
+  case+ problem of
+  | ExpectFits() => false
+  | ExpectManyAmongs() => true
+  | ExpectListsConstructors() => true
+  | ExpectNoAmong() => true
+  | ExpectOtherLines() => true
+  | ExpectAmongNamesNone() => true
 
 fn say_problem {l:agz}{m:pos}{n:nat | n <= m} (bytes: !$A.arr(byte, l, m), n: int n, problem: expect_problem): void =
   case+ problem of
@@ -193,16 +209,14 @@ in
         val () = !g_count := !g_count + 1
         val () = refusal(name, name_length)
       in println! ("the expect cannot be read: ", $F.io_error_text(error)) end
+    | ~small_changed() => let
+        val () = !g_count := !g_count + 1
+        val () = refusal(name, name_length)
+      in println! ("the expect changed while it was read") end
     | ~small_ok(bytes, n) => let
         val () = !g_count := !g_count + 1
         val problem = expect_problem_of(bytes, n)
-        val () = (case+ problem of
-          | ExpectFits() => ()
-          | ExpectManyAmongs() => refused_with(bytes, n, name, name_length, problem)
-          | ExpectListsConstructors() => refused_with(bytes, n, name, name_length, problem)
-          | ExpectNoAmong() => refused_with(bytes, n, name, name_length, problem)
-          | ExpectOtherLines() => refused_with(bytes, n, name, name_length, problem)
-          | ExpectAmongNamesNone() => refused_with(bytes, n, name, name_length, problem))
+        val () = (if is_refusal(problem) then refused_with(bytes, n, name, name_length, problem) else ())
       in $A.free<byte>(bytes) end
 end
 
@@ -243,7 +257,7 @@ fn run_args {l:agz}{n:nat | n <= ARGS_ARRAY} (args: !$A.arr(byte, l, ARGS_ARRAY)
     val () = println! ("the arguments are longer than ", ARGS_ARRAY - 1, " bytes")
   in false end
   else let
-    val dir_start = arg_start(args, n, 0, 1)
+    val dir_start = arg_start(args, n, 0, NEXT_ARGUMENT)
   in
     if dir_start >= n then let
       val () = println! ("usage: among <dir with reject/>")
