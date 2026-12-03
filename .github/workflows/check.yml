@@ -80,7 +80,7 @@ jobs:
       - name: Did the merge queue pass this commit
         id: queue
         # pinned like the other pwa calls; the relock moves it (relock.yml's workflow-pins)
-        uses: bats-lang/pwa/.github/actions/queue-passed@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
+        uses: bats-lang/pwa/.github/actions/queue-passed@7b7964a68cb39e00af00ed9908dbd1db5b3964c9 # pwa main 7b7964a
 
       # The queue run's number, the last path segment of its URL (keyword: memo transfer, #1113)
       - name: The queue run's number
@@ -158,7 +158,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@beea2e7268f70d3fe490fd2a10b4f61c53a5e949 # bats main beea2e7
+        uses: bats-lang/bats/.github/actions/setup@49b1c777b150b52b8535b57b656612e55e7c2d1e # bats main 49b1c77
 
       - name: Restore the checked app's cache
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -243,7 +243,7 @@ jobs:
           echo "play_signing_sha1=$sha1" >> "$GITHUB_OUTPUT"
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@beea2e7268f70d3fe490fd2a10b4f61c53a5e949 # bats main beea2e7
+        uses: bats-lang/bats/.github/actions/setup@49b1c777b150b52b8535b57b656612e55e7c2d1e # bats main 49b1c77
 
       # A pull request and a merge group restore the newest build; main builds cold (#460)
       - name: Restore the compiler cache
@@ -303,9 +303,7 @@ jobs:
 
       # A book for the Android smoke test to open the app with
       - name: Make the book to share
-        run: >-
-          node -e "import('./e2e/create-epub.js').then(m => require('fs').writeFileSync('dist/android/smoke-share.epub',
-          m.createEpub({ title: 'Shared With Quire', author: 'Smoke Test', chapters: 2, storeChapters: true })))"
+        run: node e2e/make-smoke-share.js dist/android/smoke-share.epub
 
       # The PWA and the Android project, for the Android jobs and the e2e
       # groups (which add the home page themselves: the Android project
@@ -367,7 +365,7 @@ jobs:
       # pwa's action (quire#637). The WASM smoke tests need no browsers, which
       # are restored from the cache here
       - name: Set up Node.js and Playwright
-        uses: bats-lang/pwa/.github/actions/e2e-setup@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
+        uses: bats-lang/pwa/.github/actions/e2e-setup@7b7964a68cb39e00af00ed9908dbd1db5b3964c9 # pwa main 7b7964a
         with:
           playwright-minimum: "1.58"
 
@@ -476,7 +474,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_BATS == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@beea2e7268f70d3fe490fd2a10b4f61c53a5e949 # bats main beea2e7
+        uses: bats-lang/bats/.github/actions/setup@49b1c777b150b52b8535b57b656612e55e7c2d1e # bats main 49b1c77
 
       # What bats keeps of the static run, in the directory run.sh works in
       # (QUIRE_STATIC_WORK): the app's build/, which `build` made and every
@@ -571,6 +569,8 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.GROUP_RUN == 'yes'
+        with:
+          fetch-depth: 2
 
       - name: Download the PWA
         if: env.GROUP_RUN == 'yes'
@@ -602,7 +602,7 @@ jobs:
       # 1.58 is the least Playwright the suite may run on: its fake clock needs it (keyword: the fake clock)
       - name: Set up Node.js and Playwright
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/pwa/.github/actions/e2e-setup@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
+        uses: bats-lang/pwa/.github/actions/e2e-setup@7b7964a68cb39e00af00ed9908dbd1db5b3964c9 # pwa main 7b7964a
         with:
           playwright-minimum: "1.58"
           stall-tools: "true"
@@ -610,22 +610,22 @@ jobs:
           # shots are empty boxes without one (quire#359, #932; vertical.spec.js checks it)
           japanese-font: "true"
 
+      - name: Set up bats
+        if: env.GROUP_RUN == 'yes'
+        uses: bats-lang/bats/.github/actions/setup@beea2e7268f70d3fe490fd2a10b4f61c53a5e949 # bats main beea2e7
+
+      # the evidence check is a bats program (quire#1193, bats-lang/repository-prototype#753)
+      - name: Build the evidence check
+        if: env.GROUP_RUN == 'yes'
+        working-directory: tools/evidence-check
+        run: bats build
+
       # Each spec of the group, and only those: the filters must name
       # exactly as many files as the group lists
       - name: Run e2e tests
         id: tests
         if: env.GROUP_RUN == 'yes'
-        run: |
-          specs=$(scripts/ci-groups.py members e2e ${{ matrix.group }})
-          listed=$(npx playwright test --list $specs | tail -1)
-          echo "$listed"
-          echo "$listed" | grep -q " in $(echo "$specs" | wc -l) files$" || { echo "::error::the group's filters do not name exactly its $(echo "$specs" | wc -l) specs"; exit 1; }
-          # through gen-pwa test (pwa#82, #499): dist/pwa served at a port
-          # the kernel picks, the tests that measure time (tagged @serial)
-          # alone on one worker first, then the others; each run's JSON
-          # report in the timings directory (serial.json, parallel.json)
-          mkdir -p "$RUNNER_TEMP/e2e-timings"
-          ./dist/debug/gen-pwa test --timings "$RUNNER_TEMP/e2e-timings" -- --reporter=list,html,json,./e2e/evidence-reporter.js $specs
+        run: scripts/ci-groups.py e2e ${{ matrix.group }} "$RUNNER_TEMP/e2e-timings"
         env:
           PLAYWRIGHT_HTML_OPEN: never
 
@@ -636,7 +636,7 @@ jobs:
       # tooling: the check and the summary move to gen-pwa test's evidence check with bats-lang/pwa#260
       - name: Evidence check
         if: always() && env.GROUP_RUN == 'yes'
-        run: node e2e/evidence-check.js "$RUNNER_TEMP/e2e-timings" --results test-results --require-report --require-capture --group "${{ matrix.group }}" --summary "e2e-screenshots-${{ matrix.group }},e2e-report-${{ matrix.group }},e2e-stall-captures-${{ matrix.group }}"
+        run: tools/evidence-check/dist/debug/evidence_check "$RUNNER_TEMP/e2e-timings" --results test-results --require-report --require-capture --group "${{ matrix.group }}" --summary "e2e-screenshots-${{ matrix.group }},e2e-report-${{ matrix.group }},e2e-stall-captures-${{ matrix.group }}"
 
       # Chromium's public AddressSanitizer build (pinned by file and SHA-256; position 1625077, Chromium 149.0.7827.0, the
       # branch of the headless shell the suite runs; the server's md5 of the file was checked against the download), run on
@@ -681,13 +681,13 @@ jobs:
 
       - name: Sanitizer reports
         if: always() && env.GROUP_RUN == 'yes' && matrix.group == 'reading-tools'
-        run: node e2e/evidence-check.js --sanitizer "$QUIRE_SANITIZER_LOGS"
+        run: tools/evidence-check/dist/debug/evidence_check --sanitizer "$QUIRE_SANITIZER_LOGS"
         env:
           QUIRE_SANITIZER_LOGS: ${{ runner.temp }}/sanitizer-reports
 
       - name: Evidence check of the sanitizer run
         if: always() && env.GROUP_RUN == 'yes' && matrix.group == 'reading-tools'
-        run: node e2e/evidence-check.js "$RUNNER_TEMP/sanitizer-timings" --results test-results-sanitizer --require-report
+        run: tools/evidence-check/dist/debug/evidence_check "$RUNNER_TEMP/sanitizer-timings" --results test-results-sanitizer --require-report
 
       - name: Upload sanitizer reports
         if: always() && env.GROUP_RUN == 'yes' && matrix.group == 'reading-tools'
@@ -768,8 +768,8 @@ jobs:
   # The one check main's branch protection requires: every group passed
   # (a group skipped or cancelled is not a pass). A group the plan showed
   # unaffected (#619) is a job that ran and ended after its first step, so it
-  # passes as itself, and the plan's selection is printed here, beside the
-  # results, with the reason of each path in the plan job's summary
+  # passes as itself, and the plan's selection and the reason of each path are
+  # in the plan job's log and summary
   check:
     if: always() && github.event.action != 'destroyed'
     needs: [plan, queue, checked, build, static, e2e]
@@ -778,51 +778,26 @@ jobs:
       - name: Start the job's clock
         run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 
-      # What the plan selected, printed beside the results (as the aggregator
-      # printed it before the action of repository-prototype, #328)
-      - name: What the plan selected
-        env:
-          E2E_RUN: ${{ needs.plan.outputs.e2e_run }}
-          STATIC_RUN: ${{ needs.plan.outputs.static_run }}
-        run: |
-          echo "e2e groups run (false: shown unaffected by the change): $E2E_RUN"
-          echo "static members run, by group: $STATIC_RUN"
+      # No shell in this job's summary (quire#1201, we write bats, not shell): the plan job
+      # prints what it selected (`scripts/ci-groups.py plan`, its summary), and the two
+      # facts only this job has are in step names, which take expressions (the queue's
+      # reason and run: queue-passed, #882; a draft's scope: #978, keyword: draft)
 
       # The app's check failed: `build` went on to the end as a success so that
-      # this is the one failed job of the run (keyword: checked app, #974)
-      - name: The app passed its check
-        env:
-          APP_CHECK: ${{ needs.checked.outputs.app }}
-        run: |
-          if [ "$APP_CHECK" != success ]; then
-            echo "::error::bats check of the app did not pass (the step 'Check the app' of job checked ended: '$APP_CHECK')"
-            exit 1
-          fi
-
-      # Why the groups did not run again, when they did not: the queue run that
-      # passed this commit (pwa's queue-passed, #882). No compiler is set up in
-      # this job, so the only avenue is the shell that already prints above
-      - name: Why the groups did not run again
-        env:
-          QUEUE_SKIP: ${{ needs.queue.outputs.skip }}
-          QUEUE_RUN_URL: ${{ needs.queue.outputs.run_url }}
-          QUEUE_REASON: ${{ needs.queue.outputs.reason }}
-        run: |
-          echo "queue-passed: skip=$QUEUE_SKIP: $QUEUE_REASON"
-          echo "queue-passed run: $QUEUE_RUN_URL"
-          echo "queue-passed: skip=$QUEUE_SKIP, $QUEUE_REASON ($QUEUE_RUN_URL)" >> "$GITHUB_STEP_SUMMARY"
+      # this is the one failed job of the run (keyword: checked app, #974). The
+      # aggregator reads a job's result, so the app's outcome is given to it as one
+      - name: The app passed its check (the step 'Check the app' of job checked)
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2e0d877109a800b2ab7498b73ec703468f981fd6 # repository-prototype main 2e0d877
+        with:
+          jobs: app
+          results: ${{ toJSON(fromJSON(format('{{"app":{{"result":"{0}"}}}}', needs.checked.outputs.app))) }}
 
       # A draft pull request ran `plan` and `build` only (#978, keyword: draft):
       # `check` asks for those two and says so, so a draft head has a completed
-      # `check` run that a reviewer can read, and the summary says what it was
-      - name: A draft ran plan and build only
+      # `check` run that a reviewer can read
+      - name: Plan and build passed (a draft; static, e2e and android are not run, marking the pull request ready runs the whole check on this head)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        run: |
-          echo "### Draft: plan and build only" >> "$GITHUB_STEP_SUMMARY"
-          echo "static, e2e and android are not run for a draft; marking the pull request ready runs the whole check on this head." >> "$GITHUB_STEP_SUMMARY"
-      - name: Plan and build passed
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2c1ee072464c01f2c47d8fe2f380e9b3c58751d4 # repository-prototype main 2c1ee07
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2e0d877109a800b2ab7498b73ec703468f981fd6 # repository-prototype main 2e0d877
         with:
           jobs: plan checked build
           results: ${{ toJSON(needs) }}
@@ -830,12 +805,43 @@ jobs:
       # Every job in needs must have passed: skipped, cancelled and failed are
       # not a pass, and a job missing from needs fails (repository-prototype's
       # check-aggregate, #328, called by commit)
-      - name: Every group passed
+      - name: Every group passed (queue-passed skip=${{ needs.queue.outputs.skip }}, ${{ needs.queue.outputs.reason }}, ${{ needs.queue.outputs.run_url }})
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2c1ee072464c01f2c47d8fe2f380e9b3c58751d4 # repository-prototype main 2c1ee07
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2e0d877109a800b2ab7498b73ec703468f981fd6 # repository-prototype main 2e0d877
         with:
           jobs: plan queue checked build static e2e
           results: ${{ toJSON(needs) }}
+
+      - name: How long the job took
+        if: always()
+        run: echo "job took $(( $(date +%s) - JOB_STARTED )) s"
+
+  # A ready pull request, and each merge-group entry, is red until pitboss has
+  # checked its current Plan (quire#1232, keyword: plan gate): pitboss's own
+  # parser, run with its CI state ignored, says whether the PR is past the plan
+  # check. A job of its own, so `check` says only what CI found and pitboss
+  # leaves this context out of a failure to fix; a draft is exempt (the owner:
+  # "red or draft"), and a destroyed group's run ends it like every job here
+  check-ready:
+    if: (github.event_name == 'merge_group' && github.event.action != 'destroyed') || (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+    runs-on: ubuntu-24.04
+    # pitboss reads the pull request, its comments, its tickets and the head's
+    # tree, files and branch rules
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
+    steps:
+      - name: Start the job's clock
+        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: The pull request is past pitboss's plan check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number || github.event.merge_group.head_ref }}
+        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@7aee0c0cbb6c5cc58415f41344b8d49586625a4d" pitboss check-ready bats-lang/quire "$PULL"
 
       - name: How long the job took
         if: always()
@@ -859,7 +865,7 @@ jobs:
     # a draft runs plan, checked and build only (#978, keyword: draft); not if the app failed (#974)
     if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     # Pinned by commit; the relock workflow moves it (#203)
-    uses: bats-lang/pwa/.github/workflows/android.yml@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
+    uses: bats-lang/pwa/.github/workflows/android.yml@7b7964a68cb39e00af00ed9908dbd1db5b3964c9 # pwa main 7b7964a
     secrets: inherit
     with:
       artifact: quire-android
@@ -869,7 +875,7 @@ jobs:
       # quire#623; replaces sync-identity.yml's own steps). pwa-ref is the
       # pin above (a reusable workflow cannot read the commit it was called
       # at; the relock moves it with the pin, #821); the SHA-1 is the committed one (scripts/sync-clients.env)
-      pwa-ref: b755eb5bac91bda29be478ab4c25fdb2d0268454
+      pwa-ref: 7b7964a68cb39e00af00ed9908dbd1db5b3964c9
       play-signing-sha1: ${{ needs.build.outputs.play_signing_sha1 }}
       require-signed: true
       publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -904,12 +910,12 @@ jobs:
   play-internal:
     needs: [check, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: bats-lang/pwa/.github/workflows/play-release.yml@b755eb5bac91bda29be478ab4c25fdb2d0268454 # pwa main b755eb5
+    uses: bats-lang/pwa/.github/workflows/play-release.yml@7b7964a68cb39e00af00ed9908dbd1db5b3964c9 # pwa main 7b7964a
     permissions:
       contents: read
       id-token: write
     with:
-      pwa-ref: b755eb5bac91bda29be478ab4c25fdb2d0268454
+      pwa-ref: 7b7964a68cb39e00af00ed9908dbd1db5b3964c9
       package: dev.middlefield.quire
       workload-identity-provider: projects/162611675413/locations/global/workloadIdentityPools/github/providers/quire
       service-account: quire-play-release@spring-duality-395520.iam.gserviceaccount.com
