@@ -354,7 +354,9 @@ class Workflow(unittest.TestCase):
         # the push without a queue run saves what its own cold run made, as before
         self.assertIn("(github.event_name == 'pull_request' || github.event_name == 'push')", static)
         self.assertIn('run_id: ${{ steps.number.outputs.id }}', self.job('queue'))
-        self.assertIn("RUN_URL##*/", self.job('queue'))
+        # the number is cut by the bats program tools/run-id, not by a shell expansion (#1200)
+        self.assertIn('run: tools/run-id/dist/debug/run_id "$RUN_URL" >> "$GITHUB_OUTPUT"', self.job('queue'))
+        self.assertNotIn('RUN_URL##', self.job('queue'))
 
     def test_a_merge_group_plans_the_whole_check(self):
         scope = self.job('plan')[self.job('plan').index('id: scope'):]

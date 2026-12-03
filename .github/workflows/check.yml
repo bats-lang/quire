@@ -82,13 +82,20 @@ jobs:
         # pinned like the other pwa calls; the relock moves it (relock.yml's workflow-pins)
         uses: bats-lang/pwa/.github/actions/queue-passed@7b7964a68cb39e00af00ed9908dbd1db5b3964c9 # pwa main 7b7964a
 
-      # The queue run's number, the last path segment of its URL (keyword: memo transfer, #1113)
+      # The queue run's number, the last path segment of its URL, cut by the bats program
+      # tools/run-id (keyword: memo transfer, #1113; run id, #1200). pwa's action has set bats
+      # up in this job when skip is true (a push), so the program is built where it is used
+      - name: Build the run id command
+        if: steps.queue.outputs.skip == 'true'
+        working-directory: tools/run-id
+        run: bats build
+
       - name: The queue run's number
         id: number
         if: steps.queue.outputs.skip == 'true'
         env:
           RUN_URL: ${{ steps.queue.outputs.run-url }}
-        run: echo "id=${RUN_URL##*/}" >> "$GITHUB_OUTPUT"
+        run: tools/run-id/dist/debug/run_id "$RUN_URL" >> "$GITHUB_OUTPUT"
 
       - name: How long the job took
         if: always()
@@ -378,6 +385,12 @@ jobs:
       - name: Review churn tests
         if: steps.app.outcome == 'success'
         working-directory: tools/review-churn
+        run: bats test --repository $BATS_REPOSITORY
+
+      # The run id command (tools/run-id, #1200): the run number at the end of a run's URL
+      - name: Run id tests
+        if: steps.app.outcome == 'success'
+        working-directory: tools/run-id
         run: bats test --repository $BATS_REPOSITORY
 
       # The capped layout waits of the e2e helpers, in node with a fake page
