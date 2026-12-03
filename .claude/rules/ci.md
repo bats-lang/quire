@@ -534,7 +534,7 @@ or with `BATS_REPOSITORY=<the clone>` and no flag (the flag wins).
   shared by every checkout of the machine (#499). Set it in the profile.
 * The e2e suite runs through the app's generator, `./dist/debug/gen-pwa test [--timings
   <dir>] [-- <playwright args> <spec>...]` (pwa's `test_run`, bats-lang/pwa#82), after `bats
-  build`, `./dist/debug/gen-pwa`, `scripts/sync-clients.sh dist/pwa` and `cp -R homepage
+  build`, `./dist/debug/gen-pwa`, `tools/sync-clients/dist/debug/sync_clients dist/pwa` (built by `bats build` in `tools/sync-clients`) and `cp -R homepage
   dist/pwa/homepage` (`e2e/about.spec.js` reads the home page). It serves `dist/pwa` at a port
   the kernel picks, takes a slot, checks that `PLAYWRIGHT_BROWSERS_PATH` holds the headless
   Chromium this Playwright expects (it never downloads one), and runs the `@serial` tests alone
@@ -545,7 +545,7 @@ or with `BATS_REPOSITORY=<the clone>` and no flag (the flag wins).
   **The tight loop** (keyword: e2e loop): to edit, build and test again, gen-pwa is not rebuilt (it
   changes only with `src/bin/gen-pwa.bats` or the way the pwa is assembled): `bats build --only debug
   --only wasm`, then `cp dist/debug/quire.wasm dist/pwa/app.wasm` (the two are byte-identical), then
-  `./dist/debug/gen-pwa test -- <spec>`. The full build, gen-pwa and `scripts/sync-clients.sh` are for
+  `./dist/debug/gen-pwa test -- <spec>`. The full build, gen-pwa and the sync clients command are for
   the final evidence, when the Done-when names it.
 
 ## Running the e2e flight recorder on a local machine: tracefs and a non-root user (quire#765)

@@ -36,6 +36,7 @@
   {"name": "the plan", "changes": [["M", "scripts/ci-groups.py"]], "e2e": "all", "static": "all"},
   {"name": "the static runner", "changes": [["M", "tests/static/run.sh"]], "e2e": "all", "static": "all"},
   {"name": "the sync clients the build writes", "changes": [["M", "scripts/sync-clients.env"]], "e2e": "all", "static": "all"},
+  {"name": "the sync clients command", "changes": [["M", "tools/sync-clients/src/clients.bats"]], "e2e": "all", "static": "all"},
   {"name": "node's packages", "changes": [["M", "package-lock.json"]], "e2e": "all", "static": "all"},
   {"name": "playwright's configuration", "changes": [["M", "playwright.config.js"]], "e2e": "all", "static": "all"},
   {"name": "assets", "changes": [["M", "assets/fonts/inter-latin.woff2"]], "e2e": "all", "static": "all"},

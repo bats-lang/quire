@@ -220,7 +220,7 @@ RULES = [
         'bats.toml', 'bats.lock', 'package.json', 'package-lock.json', 'playwright.config.js',
     ], ALL, ALL),
     # What the app is built from
-    Rule('the app', ['src/**', 'assets/**', 'scripts/sync-clients.*'], ALL, ALL),
+    Rule('the app', ['src/**', 'assets/**', 'scripts/sync-clients.env', 'tools/sync-clients/**'], ALL, ALL),
     # The agents' guidelines (CLAUDE.md and `.claude/`: rules, orchestration notes, agents,
     # skills and settings) are read by one static checker, guidelines.py (#751), which refuses
     # the phrases that made the agents' mistakes come back (#680 first had them read by none);
