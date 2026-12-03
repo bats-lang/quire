@@ -11,7 +11,8 @@
       "series.spec.js",
       "spreads.spec.js",
       "sync-fastmail.spec.js",
-      "sync-lost-groups.spec.js"
+      "sync-lost-groups.spec.js",
+      "sync-idempotent.spec.js"
     ],
     "reader": [
       "android-smoke-probes.spec.js",
@@ -27,7 +28,8 @@
       "w3c-epub-tests.spec.js",
       "wide.spec.js",
       "back.spec.js",
-      "sync-android.spec.js"
+      "sync-android.spec.js",
+      "vocabulary.spec.js"
     ],
     "reading-tools": [
       "annotations.spec.js",
@@ -48,7 +50,8 @@
       "settings.spec.js",
       "stats.spec.js",
       "sync-android-hang.spec.js",
-      "stability.spec.js"
+      "stability.spec.js",
+      "reader.spec.js"
     ],
     "sync": [
       "evidence-real.spec.js",
@@ -65,8 +68,7 @@
       "touch-selection.spec.js",
       "containers.spec.js",
       "replace.spec.js",
-      "replace-corrected.spec.js",
-      "sync-idempotent.spec.js"
+      "replace-corrected.spec.js"
     ],
     "settings": [
       "a11y.spec.js",
@@ -84,8 +86,7 @@
       "search.spec.js",
       "search-responsive.spec.js",
       "titles-redraw.spec.js",
-      "vertical.spec.js",
-      "vocabulary.spec.js"
+      "vertical.spec.js"
     ],
     "relaunch": [
       "drm.spec.js",
@@ -94,7 +95,6 @@
       "modal-panels.spec.js",
       "navigation.spec.js",
       "pagebreak.spec.js",
-      "reader.spec.js",
       "storage.spec.js",
       "sync-nextcloud.spec.js",
       "fonts.spec.js",

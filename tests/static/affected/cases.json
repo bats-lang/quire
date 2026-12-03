@@ -15,7 +15,7 @@
   {"name": "playwright loads this one by name, no spec imports it", "changes": [["M", "e2e/global-setup.js"]], "e2e": "all", "static": ["checkers"]},
   {"name": "an asset a books module reads", "changes": [["M", "e2e/marker-font.ttf"]], "e2e": ["relaunch"], "static": ["checkers"], "note": "font-books.js reads it with new URL(...); fonts.spec.js imports font-books.js"},
   {"name": "a deleted spec", "changes": [["D", "e2e/folders.spec.js"]], "e2e": "all", "static": ["checkers"]},
-  {"name": "a test book two specs read by name", "changes": [["M", "test/fixtures/strikerville-he.epub"]], "e2e": ["relaunch"], "static": "none"},
+  {"name": "a test book two specs read by name", "changes": [["M", "test/fixtures/strikerville-he.epub"]], "e2e": ["reading-tools-2"], "static": "none"},
   {"name": "the wasm smoke test, run by the build job", "changes": [["M", "test/wasm-smoke.test.js"]], "e2e": "none", "static": "none"},
   {"name": "the home page", "changes": [["M", "homepage/privacy.html"]], "e2e": "all", "static": "none"},
   {"name": "a reject fixture only", "changes": [["M", "tests/static/reject/clip-past-end/snippet.bats"]], "e2e": "none", "static": ["reject/clip-past-end"]},
