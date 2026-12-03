@@ -277,12 +277,7 @@ The static groups (`tests/groups.json`) are balanced by measured time (#618):
 `build` pays the app's cold check once, and every group that needs the compiler
 starts from the `build/` it made (keyword: checked app, #974), so a group pays
 its members (a reject is seconds, an accept a minute or more) and what bats
-checks again of that `build/`. Rebalanced on run 47132548627's per-member times (#1274: `static (accepts)`
-was the idle pole, 1326 s of members against 290 to 710 s elsewhere; now 711 to 765 s each, with `check` and
-`checkers` (about 300 s) in `app` and `solver` (about 390 s) in `rejects` counted). The e2e groups are
-leveled the same way (#1274): each spec's cost is its Playwright time from the `e2e-timings-<group>` artifacts of that run
-(parallel time over the two workers plus serial time), scaled to its group's job time less 250 s of setup and uploads; three
-specs moved and the groups run 13.7 to 14.5 minutes, `perf` (two serial specs, 15.7 minutes) being the pole. A new fixture goes in the group with the
+checks again of that `build/`. A new fixture goes in the group with the
 least member time; `scripts/ci-groups.py` fails a spec or fixture in no group
 (or two), so a new one that is not in a group fails CI instead of never
 running.
@@ -345,16 +340,6 @@ mutants, too long for the required `check` and for a merge queue window. So:
   (`mutation_check.py`, `mutation_test.py`, `mutation_modules.txt`,
   `mutation_known.txt`, `proofs_audit.py`) selects the modules marked `smoke`,
   whole. Groups, workflows and notes select nothing.
-* **A merge group runs no mutation group (#1274, keyword: merge-group mutation).** The group's first parent
-  is the entry ahead or main, so its diff is this pull request's own, the diff the pull request's run already
-  mutated, and the nightly run (below) has every lemma of the combination. Measured in the merge-group runs of
-  2026-12-02 and 2026-12-03 (the ticket's evidence): where a group selected mutation members they took 91 to 268
-  of a run's 270 to 520 job-minutes (run 47075994669: 268 of 398 static, 46.4 minutes; run 47121072119: 119,
-  39.2 minutes), and the runs that selected none took 29 to 34 minutes. The pool is 20 jobs (the
-  peak of concurrently running jobs was 20 in the window of run 46866966648), two groups and a pull request run
-  share it, and every job-minute a group asks for is a minute of someone's wait. `scripts/ci-groups.py plan`
-  with `full` asks the mutation rule with no base (as a push does): no member, so a mutation group ends after its first step.
-  `check.yml` is unchanged (the plan is the rule). What stays: the pull request's `--diff` run, the nightly run.
 * **Nightly, in full** (`.github/workflows/mutation.yml`, on main, from
   nothing, an issue opened when a group fails): it has what a diff cannot see
   (a relocked package whose lemmas a proof calls, a compiler move). A vacuous
@@ -379,8 +364,7 @@ each kind selects) and prints each path's reason in its summary. Rules:
   diff, a deletion under `e2e/` select everything. The guideline files (`CLAUDE.md`,
   `.claude/**`, and `text-lint.yml` and `guidelines-lint.yml`, which the test of the lint reads) select the `checkers` group only (`tests/static/guidelines.py` reads them,
   #751), and nothing else. A merge queue's group, a push, the nightly run and a dispatch run
-  every group but the mutation groups: the merge group runs none of them (keyword: merge-group mutation,
-  #1274, below), and the pull request's run keeps their rule.
+  every group but the mutation groups, which a merge group does not run (`scripts/ci-groups.py`, #1274) and a pull request's run selects by their own rule.
 * A new path, spec or fixture kind needs its rule: `tests/static/affected_test.py`
   (in `checkers`) tests the table on `tests/static/affected/cases.json`, that
   every spec and fixture is selected by a change to itself, and that a rule
