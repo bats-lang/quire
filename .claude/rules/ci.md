@@ -277,7 +277,9 @@ The static groups (`tests/groups.json`) are balanced by measured time (#618):
 `build` pays the app's cold check once, and every group that needs the compiler
 starts from the `build/` it made (keyword: checked app, #974), so a group pays
 its members (a reject is seconds, an accept a minute or more) and what bats
-checks again of that `build/`. A new fixture goes in the group with the
+checks again of that `build/`. Rebalanced on run 47132548627's per-member times (#1274: `static (accepts)`
+was the idle pole, 1326 s of members against 290 to 710 s elsewhere; now 711 to 765 s each, with `check` and
+`checkers` (about 300 s) in `app` and `solver` (about 390 s) in `rejects` counted). A new fixture goes in the group with the
 least member time; `scripts/ci-groups.py` fails a spec or fixture in no group
 (or two), so a new one that is not in a group fails CI instead of never
 running.
