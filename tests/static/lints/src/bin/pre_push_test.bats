@@ -102,13 +102,13 @@ in ok end
 
 (* The first position at or after p where the text s starts in a[0, n), or n *)
 fun find_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{sn:nat} .<n - p>.
-  (a: !$A.arr(byte, l, m), n: int n, p: int p, s: string sn): [q:nat | q <= n] int q =
+  (a: !$A.arr(byte, l, m), n: int n, p: int p, s: string sn): [q:nat | p <= q; q <= n] int q =
   if p >= n then n
   else if text_is_here(has_text_at(a, n, p, s)) then p
   else find_loop(a, n, p + 1, s)
 
 (* a[0, n) with a[from, upto) replaced by the text s *)
-fn splice {l:agz}{m:pos}{n:nat | n <= m}{sn:nat}{f:int}{u:int}
+fn splice {l:agz}{m:pos}{n:nat | n <= m}{sn:nat}{f:nat}{u:int | f <= u; u <= n}
   (a: !$A.arr(byte, l, m), n: int n, from: int f, upto: int u, s: string sn): txt = let
   var b : $B.builder_v = $B.create()
   val () = put_r(b, a, n, 0, from)
@@ -123,15 +123,16 @@ fn edit_file {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}{rn:nat}
   | ~small_ok(a, n) => let
       val at = find_loop(a, n, 0, needle)
     in
-      if at >= n then let
-        val () = $A.free<byte>(a)
-      in false end
-      else let
-        val @(ta, tn) = splice(a, n, at, at + s_len(needle), s)
-        val ok = write_file(p, pn, ta, tn, 420)
-        val () = $A.free<byte>(ta)
-        val () = $A.free<byte>(a)
-      in ok end
+      case+ has_text_at(a, n, at, needle) of
+      | text_absent() => let
+          val () = $A.free<byte>(a)
+        in false end
+      | text_here() => let
+          val @(ta, tn) = splice(a, n, at, at + s_len(needle), s)
+          val ok = write_file(p, pn, ta, tn, 420)
+          val () = $A.free<byte>(ta)
+          val () = $A.free<byte>(a)
+        in ok end
     end
   | ~small_absent() => false
   | ~small_too_large() => false
@@ -559,7 +560,7 @@ fn qsweep_case {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lr:agz}{mr:pos
   val () = put_a(content, real, n0)
   val () = put_s(content, "\nBATS_PATSOPT_MEM_MB=4096\n")
   val @(ca, cn) = txt_of(content)
-  val prepared = mkdir_of(da, dn) && write_text(ga, gn, "#!/bin/sh\nexit 0\n", 493) && write_file(ea, en, ca, cn, 420) && chdir_at(ta, tn)
+  val prepared = mkdir_of(da, dn) && write_text(ga, gn, "#!/bin/sh\nexit 0\n", 493) && write_file(ea, en, ca, cn, 420) && (if tn > 0 then chdir_at(ta, tn) else false)
   val () = (if made && prepared then let
       val () = refused("a push with none of the env file is refused", qs_push(da, dn, ea, en, ra, rn2, ga, 0), ra, rn2,
         "pre-push: check 2 (locks)", "BATS_REPOSITORY is not set", "clone bats-lang/repository-prototype", "")
@@ -574,6 +575,24 @@ fn qsweep_case {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lr:agz}{mr:pos
   val () = $A.free<byte>(ra)
   val () = $A.free<byte>(ta)
 in () end
+
+(* The committed hook, run with no bats on PATH, says check 3's verdict as the old hook did, and fails *)
+fn hook_case {lr:agz}{mr:pos | mr <= 524288}{rn:nat | rn <= mr} (root: !$A.arr(byte, lr, mr), rn: int rn): void = let
+  val hook = sub(root, rn, ".githooks/pre-push")
+  val @(ha, hn) = hook
+  var b : $B.builder_v = $B.create()
+  val () = put_s(b, "-i PATH=/nonexistent /bin/sh ")
+  val () = put_a(b, ha, hn)
+  val () = $A.free<byte>(ha)
+in
+  case+ sp_err("env", b) of
+  | ~ran_not_started(_) => expect("the hook with no bats on PATH says check 3", false)
+  | ~ran_end(status, ea, en) => let
+      val ok = status <> 0 && has_text_from(ea, en, 0, "pre-push: check 3 (compiler) failed") && has_text_from(ea, en, 0, "there is no bats on PATH")
+        && has_text_from(ea, en, 0, "fix:")
+      val () = $A.free<byte>(ea)
+    in expect("the hook with no bats on PATH says check 3", ok) end
+end
 
 (* No workflow of quire gives patsopt-mem-mb a value: CI runs the setup action's default, which check 4 compares with *)
 fn workflow_case {lr:agz}{mr:pos | mr <= 524288}{rn:nat | rn <= mr} (root: !$A.arr(byte, lr, mr), rn: int rn): void = let
@@ -782,6 +801,7 @@ fn make_all {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lr:agz}{mr:pos | 
   val () = case_run(scratch, s, root, rn, program, pn, real, n0, newer, n1, empty, n2, "case-memory-unset", "bin", 0, "", 14)
   val () = case_run(scratch, s, root, rn, program, pn, real, n0, newer, n1, empty, n2, "case-memory-other", "bin", 0, "8192", 15)
   val () = case_run(scratch, s, root, rn, program, pn, real, n0, newer, n1, empty, n2, "case-order", "bin-other", 0, "", 16)
+  val () = hook_case(root, rn)
   val () = worktree_case(scratch, s, root, rn, program, pn, real, n0)
   val () = deletion_case(scratch, s, root, rn, program, pn, real, n0)
   val () = qsweep_case(scratch, s, root, rn, program, pn, real, n0)

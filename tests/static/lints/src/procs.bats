@@ -48,22 +48,23 @@ implement s_len (s) = g1u2i(string1_length(s))
 
 implement put_s (out, s) = put_s_loop(out, s, g1u2i(string1_length(s)), 0)
 
-fun put_r_loop {l:agz}{m:pos}{n:nat | n <= m}{i:nat | i <= n} .<n - i>.
-  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n, i: int i, upto: int): void =
-  if i >= n then ()
-  else if i >= upto then ()
+fun put_r_loop {l:agz}{m:pos}{n:nat | n <= m}{u:nat | u <= n}{i:nat | i <= u} .<u - i>.
+  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n, i: int i, upto: int u): void =
+  if i >= upto then ()
   else let
     val () = put_c(out, byte_in(a, n, i))
   in put_r_loop(out, a, n, i + 1, upto) end
 
-(* The bytes a[from, upto) of a[0, n), cut to the text, appended *)
-#pub fn put_r {l:agz}{m:pos}{n:nat | n <= m}{f:int}
-  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n, from: int f, upto: int): void
+(* The bytes a[from, upto) of a[0, n), cut to the text, appended: the bounds are in the type, so nothing is clamped *)
+#pub fn put_r {l:agz}{m:pos}{n:nat | n <= m}{f:nat}{u:int | f <= u; u <= n}
+  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n, from: int f, upto: int u): void
 
-implement put_r (out, a, n, from, upto) =
-  if from < 0 then ()
-  else if from >= n then ()
-  else put_r_loop(out, a, n, from, upto)
+implement put_r (out, a, n, from, upto) = put_r_loop(out, a, n, from, upto)
+
+(* The end of a span a[s, e) cut to its first k bytes, for a text that shows a head of a word *)
+#pub fn span_head {s:nat}{e:int | s <= e}{k:nat} (s: int s, e: int e, k: int k): [u:int | s <= u; u <= e] int u
+
+implement span_head (s, e, k) = if e - s > k then s + k else e
 
 #pub fn put_a {l:agz}{m:pos}{n:nat | n <= m}
   (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n): void
@@ -121,8 +122,8 @@ implement txt_cat_s (a, n, s) = let
 in txt_of(b) end
 
 (* A copy of a[from, upto) *)
-#pub fn txt_sub {l:agz}{m:pos}{n:nat | n <= m}{f:int}
-  (a: !$A.arr(byte, l, m), n: int n, from: int f, upto: int): txt
+#pub fn txt_sub {l:agz}{m:pos}{n:nat | n <= m}{f:nat}{u:int | f <= u; u <= n}
+  (a: !$A.arr(byte, l, m), n: int n, from: int f, upto: int u): txt
 
 implement txt_sub (a, n, from, upto) = let
   var b : $B.builder_v = $B.create()
@@ -265,60 +266,48 @@ in
 end
 
 (* Whether a file or directory is at the path a[0, n) *)
-#pub fn exists_at {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}
+#pub fn exists_at {l:agz}{m:pos | m <= 524288}{n:pos | n <= m}
   (a: !$A.arr(byte, l, m), n: int n): bool
 
-implement exists_at (a, n) =
-  if n <= 0 then false
-  else let
-    val ca = exact_of(a, n)
-  in
-    let
-      val @(fz, bv) = $A.freeze<byte>(ca)
-      val e = $F.file_exists(bv, n)
-      val () = $A.drop<byte>(fz, bv)
-      val () = $A.free<byte>($A.thaw<byte>(fz))
-    in e end
-  end
+implement exists_at (a, n) = let
+  val ca = exact_of(a, n)
+  val @(fz, bv) = $A.freeze<byte>(ca)
+  val e = $F.file_exists(bv, n)
+  val () = $A.drop<byte>(fz, bv)
+  val () = $A.free<byte>($A.thaw<byte>(fz))
+in e end
 
 (* The current directory of this process made the directory at the path a[0, n); true when it is *)
-#pub fn chdir_at {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}
+#pub fn chdir_at {l:agz}{m:pos | m <= 524288}{n:pos | n <= m}
   (a: !$A.arr(byte, l, m), n: int n): bool
 
-implement chdir_at (a, n) =
-  if n <= 0 then false
-  else let
-    val ca = exact_of(a, n)
-    val @(fz, bv) = $A.freeze<byte>(ca)
-    val r = $F.file_chdir(bv, n)
-    val () = $A.drop<byte>(fz, bv)
-    val () = $A.free<byte>($A.thaw<byte>(fz))
-  in
-    case+ r of
-    | ~$R.ok(_) => true
-    | ~$R.err(_) => false
-  end
+implement chdir_at (a, n) = let
+  val ca = exact_of(a, n)
+  val @(fz, bv) = $A.freeze<byte>(ca)
+  val r = $F.file_chdir(bv, n)
+  val () = $A.drop<byte>(fz, bv)
+  val () = $A.free<byte>($A.thaw<byte>(fz))
+in
+  case+ r of
+  | ~$R.ok(_) => true
+  | ~$R.err(_) => false
+end
 
 (* The permission bits of the file at the path a[0, n), or -1 *)
-#pub fn mode_at {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}
+#pub fn mode_at {l:agz}{m:pos | m <= 524288}{n:pos | n <= m}
   (a: !$A.arr(byte, l, m), n: int n): int
 
-implement mode_at (a, n) =
-  if n <= 0 then ~1
-  else let
-    val ca = exact_of(a, n)
-  in
-    let
-      val @(fz, bv) = $A.freeze<byte>(ca)
-      val r = $F.file_mode(bv, n)
-      val () = $A.drop<byte>(fz, bv)
-      val () = $A.free<byte>($A.thaw<byte>(fz))
-    in
-      case+ r of
-      | ~$R.ok(m) => m
-      | ~$R.err(_) => ~1
-    end
-  end
+implement mode_at (a, n) = let
+  val ca = exact_of(a, n)
+  val @(fz, bv) = $A.freeze<byte>(ca)
+  val r = $F.file_mode(bv, n)
+  val () = $A.drop<byte>(fz, bv)
+  val () = $A.free<byte>($A.thaw<byte>(fz))
+in
+  case+ r of
+  | ~$R.ok(m) => m
+  | ~$R.err(_) => ~1
+end
 
 (* The file at the path a[0, n) made, or emptied, and written with the bytes c[0, k); mode is its permission bits.
    True when it is written. *)
@@ -406,8 +395,8 @@ end
    Commands: a text of arguments, each followed by a zero byte, run as a child
    ============================================================ *)
 
-fn arg_entry_of {l:agz}{m:pos}{n:nat | n <= m}{f:int}
-  (a: !$A.arr(byte, l, m), n: int n, from: int f, upto: int): $P.arg_entry = let
+fn arg_entry_of {l:agz}{m:pos}{n:nat | n <= m}{f:nat}{u:int | f <= u; u <= n}
+  (a: !$A.arr(byte, l, m), n: int n, from: int f, upto: int u): $P.arg_entry = let
   var b : $B.builder_v = $B.create()
   val () = put_r(b, a, n, from, upto)
   val @(ea, en) = $B.into_arr(b)

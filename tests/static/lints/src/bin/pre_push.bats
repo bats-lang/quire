@@ -65,7 +65,7 @@ fun hex_run {l:agz}{m:pos}{n:nat | n <= m}{i:nat | i <= n} .<n - i>.
 
 (* The pin at <tree>/.github/<name>: 40 lowercase hex digits (a newline after them is stripped); the pin text or a verdict *)
 datavtype pin_read =
-  | pin_ok of (txt)
+  | {l:agz}{m:pos | 40 <= m; m <= 524288} pin_ok of ($A.arr(byte, l, m), int 40)
   | pin_bad of (verdict)
 
 fn read_pin {l:agz}{m:pos}{n:nat | n <= m}{sn:nat}
@@ -85,7 +85,7 @@ in
       val @(sa, sn2) = s
     in
       if sn2 = 40 then
-        (if hex_run(sa, sn2, 0) then pin_ok(@(sa, sn2))
+        (if hex_run(sa, sn2, 0) then pin_ok(sa, sn2)
         else let
             var b : $B.builder_v = $B.create()
             val () = put_s(b, ".github/")
@@ -219,7 +219,7 @@ fn put_where {l:agz}{m:pos}{n:nat | n <= m}
 in end
 
 (* The repository's word as Python shows a list of at most one word: ['abc'], or [] *)
-fn put_first_word {lo:agz}{mo:pos}{on:nat | on <= mo}{os,oe:int}
+fn put_first_word {lo:agz}{mo:pos}{on:nat | on <= mo}{os:nat}{oe:int | os <= oe; oe <= on}
   (wrong: !$B.builder_v >> $B.builder_v, oa: !$A.arr(byte, lo, mo), on: int on, os: int os, oe: int oe): void =
   if oe > os then let
     val () = put_s(wrong, "['")
@@ -229,7 +229,7 @@ fn put_first_word {lo:agz}{mo:pos}{on:nat | on <= mo}{os,oe:int}
 
 (* A lock line whose digest is not the one of the repository: the line la[0, ln) with words [s0, e0), [s1, e1), [s2, e2), the
    repository's answer oa[0, on) with its first word [os, oe) *)
-fn put_mismatch {l:agz}{m:pos}{n:nat | n <= m}{ls:agz}{ms:pos}{sn:nat | sn <= ms}{lp:agz}{mp:pos}{pn:nat | pn <= mp}
+fn put_mismatch {l:agz}{m:pos}{n:nat | n <= m}{ls:agz}{ms:pos}{sn:nat | sn <= ms}{lp:agz}{mp:pos}{pn:int | 12 <= pn; pn <= mp}
   {lo:agz}{mo:pos}{on:nat | on <= mo}{s0,s1,s2:nat}{e0,e1,e2:int | s0 <= e0; e0 <= n; s1 <= e1; e1 <= n; s2 <= e2; e2 <= n}{os:nat}{oe:int | os <= oe; oe <= on}
   (wrong: !$B.builder_v >> $B.builder_v, shown: !$A.arr(byte, ls, ms), sn: int sn, number: int,
    la: !$A.arr(byte, l, m), ln: int n, s0: int s0, e0: int e0, s1: int s1, e1: int e1, s2: int s2, e2: int e2,
@@ -240,7 +240,7 @@ fn put_mismatch {l:agz}{m:pos}{n:nat | n <= m}{ls:agz}{ms:pos}{sn:nat | sn <= ms
   val () = put_c(wrong, 32)
   val () = put_r(wrong, la, ln, s1, e1)
   val () = put_s(wrong, " has sha256 ")
-  val () = put_r(wrong, la, ln, s2, (if e2 - s2 > 16 then s2 + 16 else e2))
+  val () = put_r(wrong, la, ln, s2, span_head(s2, e2, 16))
   val () = put_s(wrong, "..")
   val () = put_s(wrong, ", the repository at ")
   val () = put_r(wrong, pin, pn, 0, 12)
@@ -250,10 +250,10 @@ fn put_mismatch {l:agz}{m:pos}{n:nat | n <= m}{ls:agz}{ms:pos}{sn:nat | sn <= ms
 in end
 
 (* One line of the lock `shown`, a[ls, le) of a[0, n): what is wrong with it, appended to `wrong` *)
-fn judge_lock_line {l:agz}{m:pos}{n:nat | n <= m}{from:int}{ls:agz}{ms:pos}{sn:nat | sn <= ms}
-  {lr:agz}{mr:pos}{rn:nat | rn <= mr}{lp:agz}{mp:pos}{pn:nat | pn <= mp}
+fn judge_lock_line {l:agz}{m:pos}{n:nat | n <= m}{from:nat}{u:int | from <= u; u <= n}{ls:agz}{ms:pos}{sn:nat | sn <= ms}
+  {lr:agz}{mr:pos}{rn:nat | rn <= mr}{lp:agz}{mp:pos}{pn:int | 12 <= pn; pn <= mp}
   (wrong: !$B.builder_v >> $B.builder_v, shown: !$A.arr(byte, ls, ms), sn: int sn, number: int,
-   a: !$A.arr(byte, l, m), n: int n, from: int from, upto: int,
+   a: !$A.arr(byte, l, m), n: int n, from: int from, upto: int u,
    repo: !$A.arr(byte, lr, mr), rn: int rn, pin: !$A.arr(byte, lp, mp), pn: int pn): void = let
   val line = txt_sub(a, n, from, upto)
   val @(la, ln) = line
@@ -317,7 +317,7 @@ in
 end
 
 fun judge_lock_lines {l:agz}{m:pos}{n:nat | n <= m}{ls:agz}{ms:pos}{sn:nat | sn <= ms}
-  {lr:agz}{mr:pos}{rn:nat | rn <= mr}{lp:agz}{mp:pos}{pn:nat | pn <= mp}{p:nat | p <= n} .<n - p>.
+  {lr:agz}{mr:pos}{rn:nat | rn <= mr}{lp:agz}{mp:pos}{pn:int | 12 <= pn; pn <= mp}{p:nat | p <= n} .<n - p>.
   (wrong: !$B.builder_v >> $B.builder_v, shown: !$A.arr(byte, ls, ms), sn: int sn, number: int,
    a: !$A.arr(byte, l, m), n: int n, p: int p,
    repo: !$A.arr(byte, lr, mr), rn: int rn, pin: !$A.arr(byte, lp, mp), pn: int pn): void = let
@@ -329,7 +329,7 @@ end
 
 (* The lock at <tree>/<shown> *)
 fn judge_lock_file {l:agz}{m:pos}{n:nat | n <= m}{ls:agz}{ms:pos}{sn:nat | sn <= ms}
-  {lr:agz}{mr:pos}{rn:nat | rn <= mr}{lp:agz}{mp:pos}{pn:nat | pn <= mp}
+  {lr:agz}{mr:pos}{rn:nat | rn <= mr}{lp:agz}{mp:pos}{pn:int | 12 <= pn; pn <= mp}
   (wrong: !$B.builder_v >> $B.builder_v, tree: !$A.arr(byte, l, m), tn: int n, shown: !$A.arr(byte, ls, ms), sn: int sn,
    repo: !$A.arr(byte, lr, mr), rn: int rn, pin: !$A.arr(byte, lp, mp), pn: int pn): void = let
   var pb : $B.builder_v = $B.create()
@@ -365,7 +365,7 @@ in
 end
 
 fun judge_lock_files {l:agz}{m:pos}{n:nat | n <= m}{lo:agz}{mo:pos}{on:nat | on <= mo}
-  {lr:agz}{mr:pos}{rn:nat | rn <= mr}{lp:agz}{mp:pos}{pn:nat | pn <= mp}{p:nat | p <= on} .<on - p>.
+  {lr:agz}{mr:pos}{rn:nat | rn <= mr}{lp:agz}{mp:pos}{pn:int | 12 <= pn; pn <= mp}{p:nat | p <= on} .<on - p>.
   (wrong: !$B.builder_v >> $B.builder_v, tree: !$A.arr(byte, l, m), tn: int n, listing: !$A.arr(byte, lo, mo), on: int on, p: int p,
    repo: !$A.arr(byte, lr, mr), rn: int rn, pin: !$A.arr(byte, lp, mp), pn: int pn): void = let
   val e = line_end(listing, on, p)
@@ -381,7 +381,7 @@ in
   if e >= on then () else judge_lock_files(wrong, tree, tn, listing, on, e + 1, repo, rn, pin, pn)
 end
 
-fn lock_fix {lp:agz}{mp:pos}{pn:nat | pn <= mp} (pin: !$A.arr(byte, lp, mp), pn: int pn): $B.builder_v = let
+fn lock_fix {lp:agz}{mp:pos}{pn:int | 12 <= pn; pn <= mp} (pin: !$A.arr(byte, lp, mp), pn: int pn): $B.builder_v = let
   var b : $B.builder_v = $B.create()
   val () = put_s(b, "relock against the pin: bats lock --repository <clone at ")
   val () = put_a(b, pin, pn)
@@ -389,7 +389,7 @@ fn lock_fix {lp:agz}{mp:pos}{pn:nat | pn <= mp} (pin: !$A.arr(byte, lp, mp), pn:
 in b end
 
 (* The locks of the commit, listed by git and read from the exported tree, against the package repository at the pin *)
-fn locks_of {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}{lp:agz}{mp:pos}{pn:nat | pn <= mp}
+fn locks_of {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}{lp:agz}{mp:pos}{pn:int | 12 <= pn; pn <= mp}
   {lr:agz}{mr:pos}{rn:nat | rn <= mr}
   (tree: !$A.arr(byte, l, m), tn: int n, commit: !$A.arr(byte, lc, mc), cn: int cn,
    pin: !$A.arr(byte, lp, mp), pn: int pn, repo: !$A.arr(byte, lr, mr), rn: int rn): verdict = let
@@ -451,7 +451,7 @@ in
   end
 end
 
-fn check_locks {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}{lp:agz}{mp:pos}{pn:nat | pn <= mp}
+fn check_locks {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}{lp:agz}{mp:pos}{pn:int | 12 <= pn; pn <= mp}
   (tree: !$A.arr(byte, l, m), tn: int n, commit: !$A.arr(byte, lc, mc), cn: int cn,
    pin: !$A.arr(byte, lp, mp), pn: int pn): verdict =
   case+ env_of("BATS_REPOSITORY") of
@@ -502,7 +502,7 @@ fun find_bats {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
   val () = (if e <= p then put_s(b, ".") else put_r(b, a, n, p, e))
   val () = put_s(b, "/bats")
   val @(ca, cn) = txt_of(b)
-  val mode = mode_at(ca, cn)
+  val mode = (if cn > 0 then mode_at(ca, cn) else ~1): int
   val executable = (if mode >= 0 then $AR.band_int_int(mode, 73) <> 0 else false): bool
 in
   if executable then found_at(@(ca, cn))
@@ -513,13 +513,14 @@ in
   end
 end
 
-fun last_slash {l:agz}{m:pos}{n:nat | n <= m}{i:nat | i <= n} .<n - i>.
-  (a: !$A.arr(byte, l, m), n: int n, i: int i, best: int): int =
+fun last_slash {l:agz}{m:pos}{n:nat | n <= m}{i:nat | i <= n}{b:int | ~1 <= b; b < n} .<n - i>.
+  (a: !$A.arr(byte, l, m), n: int n, i: int i, best: int b): [s:int | ~1 <= s; s < n] int s =
   if i >= n then best
-  else last_slash(a, n, i + 1, (if byte_in(a, n, i) = 47 then i else best))
+  else if byte_in(a, n, i) = 47 then last_slash(a, n, i + 1, i)
+  else last_slash(a, n, i + 1, best)
 
 (* The `bats` found at path[0, fn), real path as realpath gives it: its record, its digest and the pin *)
-fn judge_compiler {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{lp:agz}{mp:pos}{pn:nat | pn <= mp}
+fn judge_compiler {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{lp:agz}{mp:pos}{pn:int | 12 <= pn; pn <= mp}
   (found: !$A.arr(byte, l, m), fnn: int n, pin: !$A.arr(byte, lp, mp), pn: int pn): verdict = let
   val slash = last_slash(found, fnn, 0, ~1)
   var rb : $B.builder_v = $B.create()
@@ -582,7 +583,7 @@ in
           val () = put_s(what, ", ")
           val () = put_a(what, ra, rn)
           val () = put_s(what, " records ")
-          val () = put_r(what, a, n, s1, (if e1 - s1 > 16 then s1 + 16 else e1))
+          val () = put_r(what, a, n, s1, span_head(s1, e1, 16))
           val () = put_s(what, "..: another binary")
           val () = $A.free<byte>(d)
           val () = $A.free<byte>(ra)
@@ -592,7 +593,7 @@ in
           var what : $B.builder_v = $B.create()
           val () = put_a(what, found, fnn)
           val () = put_s(what, " is built from ")
-          val () = put_r(what, a, n, s0, (if e0 - s0 > 12 then s0 + 12 else e0))
+          val () = put_r(what, a, n, s0, span_head(s0, e0, 12))
           val () = put_s(what, ", .github/bats-version is ")
           val () = put_r(what, pin, pn, 0, 12)
           val () = $A.free<byte>(d)
@@ -607,7 +608,7 @@ in
     end
 end
 
-fn check_compiler {lp:agz}{mp:pos}{pn:nat | pn <= mp} (pin: !$A.arr(byte, lp, mp), pn: int pn): verdict =
+fn check_compiler {lp:agz}{mp:pos}{pn:int | 12 <= pn; pn <= mp} (pin: !$A.arr(byte, lp, mp), pn: int pn): verdict =
   case+ env_of("PATH") of
   | ~env_unset() => let
       var what : $B.builder_v = $B.create()
@@ -678,13 +679,12 @@ fn check_memory (): verdict =
    One commit: its tree exported, the four checks in order
    ============================================================ *)
 
-fn after_pins {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}{lp:agz}{mp:pos}{pn:nat | pn <= mp}
+fn after_pins {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}{lp:agz}{mp:pos}{pn:int | 12 <= pn; pn <= mp}
   (tree: !$A.arr(byte, l, m), tn: int n, commit: !$A.arr(byte, lc, mc), cn: int cn, pin: !$A.arr(byte, lp, mp), pn: int pn): verdict =
   case+ check_locks(tree, tn, commit, cn, pin, pn) of
   | ~passed() => (case+ read_pin(tree, tn, "bats-version") of
       | ~pin_bad(v) => v
-      | ~pin_ok(cp) => let
-          val @(ca, cnn) = cp
+      | ~pin_ok(ca, cnn) => let
           val v = check_compiler(ca, cnn)
           val () = $A.free<byte>(ca)
         in
@@ -699,8 +699,7 @@ fn checks {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}
   case+ check_groups(tree, tn) of
   | ~passed() => (case+ read_pin(tree, tn, "repository-version") of
       | ~pin_bad(v) => v
-      | ~pin_ok(rp) => let
-          val @(pa, pnn) = rp
+      | ~pin_ok(pa, pnn) => let
           val v = after_pins(tree, tn, commit, cn, pa, pnn)
           val () = $A.free<byte>(pa)
         in v end)
@@ -898,7 +897,7 @@ fn enter_tree {l:agz}{n:nat | n <= 4096} (args: !$A.arr(byte, l, 4096), n: int n
     else let
       val e = arg_end(args, n, s)
       val @(root, rn) = arg_copy(args, n, s, e)
-      val _ = chdir_at(root, rn)
+      val _ = (if rn > 0 then chdir_at(root, rn) else false): bool
     in $A.free<byte>(root) end
   end
 
