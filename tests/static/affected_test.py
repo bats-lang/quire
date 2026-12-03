@@ -328,6 +328,12 @@ class Workflow(unittest.TestCase):
         relock = (ROOT / '.github' / 'workflows' / 'relock.yml').read_text()
         self.assertIn('bats-lang/pwa/.github/actions/queue-passed\n', relock)
 
+    def test_the_check_job_writes_no_summary_of_its_own(self):
+        """#1201: the check job's facts are step names and the aggregator's, not `echo` into
+        the step summary (we write bats, not shell)."""
+        self.assertNotIn('GITHUB_STEP_SUMMARY', self.job('check'))
+        self.assertIn('jobs: app', self.job('check'))
+
     def test_the_build_the_android_job_and_the_release_do_not_read_the_queue(self):
         for name in ('checked', 'build', 'android', 'play-internal'):
             with self.subTest(name):
