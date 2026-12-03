@@ -442,7 +442,7 @@ overrides. A failure prints `pre-push: check <n> (<name>) failed:` with what is 
 
 * **Its variables:** the hook reads `BATS_REPOSITORY` and `BATS_PATSOPT_MEM_MB` and the `bats` on PATH from the pushing
   process. `qsweep push` sources the env file for the push (tested: `qsweep push passes the env file` in `tests/static/lints/src/bin/pre_push_test.bats`); a
-  plain `git push` gets them from `bats with-env ~/quire.env git push` or the shell's profile.
+  plain `git push` gets them from `uvx --from 'python-dotenv[cli]==1.2.3' dotenv -f ~/quire.env run -- git push` or the shell's profile.
 * **Every compiler a worker already has** needs its `bats.pin` written once (the recipe below), or check 3 refuses.
 * **Install:** workers make their checkouts with `git worktree add` (a pitboss brief, not a quire script), so
   `qsweep` sets `core.hooksPath .githooks` in the repository's own config (`git config --local`), which every
@@ -474,7 +474,7 @@ less than CI's), `lld`, the compiler built from the commit in `.github/bats-vers
 commit `.github/repository-version` names. Locally run `bats check --repository <the clone>`,
 or with `BATS_REPOSITORY=<the clone>` and no flag (the flag wins).
 
-* **The command** (quire#751): in the checkout that stays, `bats with-env ~/quire.env bats check`,
+* **The command** (quire#751): in the checkout that stays, `uvx --from 'python-dotenv[cli]==1.2.3' dotenv -f ~/quire.env run -- bats check`,
   where the env file sets `BATS_SLOTS=1` (never 2), `BATS_LOCK_DIR`, `BATS_CACHE_DIR`,
   `BATS_REPOSITORY` and `BATS_PATSOPT_MEM_MB=4096` (CI's value; the pre-push hook needs it). No `timeout` wrapper: the Bash tool's own cap of 600000 ms ends a foreground
   command. A check that takes more than a few minutes, the first build of a new checkout
@@ -526,9 +526,11 @@ or with `BATS_REPOSITORY=<the clone>` and no flag (the flag wins).
   `PWA_TEST_LOCK_DIR` (one directory), `PWA_TEST_SLOTS=1`, `BATS_CACHE_DIR` and
   `BATS_REPOSITORY` in the shell's profile.
 * A shell that reads no profile (an agent's) gets the same from an env file that is not in the
-  repo (say `~/quire.env`) through `bats with-env <env-file> <command> [args...]` (bats#277):
-  it adds the file's variables and runs the command exactly as given, e.g. `bats with-env
-  ~/quire.env bats check`.
+  repo (say `~/quire.env`) through python-dotenv's CLI, pinned, `uvx --from 'python-dotenv[cli]==1.2.3' dotenv -f <env-file> run --
+  <command> [args...]` (bats#599, which deprecates the bats subcommand `with-env`): it adds the file's variables (the file
+  wins) and runs the command as given, e.g. `uvx --from 'python-dotenv[cli]==1.2.3' dotenv -f ~/quire.env run -- bats check`.
+  Differences: a bare `$NAME` in the file is not expanded (write `${NAME}`), a `# comment` after an unquoted
+  value is dropped, and a command found nowhere exits 1, not 127.
 * `BATS_CACHE_DIR=<dir>` keeps patsopt's C in that directory, keyed by what patsopt reads,
   shared by every checkout of the machine (#499). Set it in the profile.
 * The e2e suite runs through the app's generator, `./dist/debug/gen-pwa test [--timings
@@ -597,7 +599,7 @@ reports `the kernel ring did not start (no tracefs, or sudo refused: see the run
   so neither is given here; in this container `getent passwd quireci` is empty and
   `/etc/sudoers.d` holds only its `README`. The run of comment 6325792780 passed as `quireci` with an env file that user read, so the file
   must be readable by that user.
-* **The four specs that passed** (root; each command is `CI=true bats with-env <env> ./dist/debug/gen-pwa test -- <spec>`,
+* **The four specs that passed** (root; each command is `CI=true uvx --from 'python-dotenv[cli]==1.2.3' dotenv -f <env> run -- ./dist/debug/gen-pwa test -- <spec>`,
   shown in the comment that holds the run, for example 6325766934; `.claude/rules/e2e.md` has no
   `CI=true`):
   `e2e/evidence.spec.js` 34 passed, 62 skipped; `e2e/evidence-real.spec.js` 25 passed and the

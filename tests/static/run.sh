@@ -250,7 +250,7 @@ else echo "FAIL proofs_audit lock:"; grep -E '^(NO|BAD) VERDICT' "$TMP/proofs_au
 
 # A group added to the records is "added", with the library of the table
 # before it (groups.py, quire#515): the app's own, and the checker's fixtures,
-# each a checkout's scripts/record_tables.py and e2e/old-library.spec.js
+# each a checkout's tools/record-gen/tables.json and e2e/old-library.spec.js
 # that must fail it with its `expect`
 if python3 "$ROOT/tests/static/groups.py" "$ROOT" > "$TMP/groups.log" 2>&1; then echo "ok   groups: $(tail -1 "$TMP/groups.log")"
 else echo "FAIL groups:"; cat "$TMP/groups.log"; fail=1; fi

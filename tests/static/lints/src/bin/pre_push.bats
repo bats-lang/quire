@@ -411,7 +411,7 @@ in
     val () = put_a(remedy, repo, rn)
     val () = put_s(remedy, " fetch origin ")
     val () = put_a(remedy, pin, pn)
-    val () = put_s(remedy, " (BATS_REPOSITORY comes from ~/quire.env: qsweep push reads it, or use `bats with-env ~/quire.env git push`)")
+    val () = put_s(remedy, " (BATS_REPOSITORY comes from ~/quire.env: qsweep push reads it, or use `uvx --from \"python-dotenv[cli]==1.2.3\" dotenv -f ~/quire.env run -- git push`)")
   in failed_of(2, "locks", what, remedy) end
   else let
     var c : $B.builder_v = $B.create()
@@ -459,7 +459,7 @@ fn check_locks {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}
       var what : $B.builder_v = $B.create()
       val () = put_s(what, "BATS_REPOSITORY is not set, so the package repository at the pin cannot be read")
       var remedy : $B.builder_v = $B.create()
-      val () = put_s(remedy, "clone bats-lang/repository-prototype and set BATS_REPOSITORY to it in the env file (~/quire.env, which qsweep push reads, or `bats with-env ~/quire.env git push`); CI is at ")
+      val () = put_s(remedy, "clone bats-lang/repository-prototype and set BATS_REPOSITORY to it in the env file (~/quire.env, which qsweep push reads, or `uvx --from \"python-dotenv[cli]==1.2.3\" dotenv -f ~/quire.env run -- git push`); CI is at ")
       val () = put_a(remedy, pin, pn)
     in failed_of(2, "locks", what, remedy) end
   | ~env_set(ra, rn) =>
@@ -468,7 +468,7 @@ fn check_locks {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}
       var what : $B.builder_v = $B.create()
       val () = put_s(what, "BATS_REPOSITORY is not set, so the package repository at the pin cannot be read")
       var remedy : $B.builder_v = $B.create()
-      val () = put_s(remedy, "clone bats-lang/repository-prototype and set BATS_REPOSITORY to it in the env file (~/quire.env, which qsweep push reads, or `bats with-env ~/quire.env git push`); CI is at ")
+      val () = put_s(remedy, "clone bats-lang/repository-prototype and set BATS_REPOSITORY to it in the env file (~/quire.env, which qsweep push reads, or `uvx --from \"python-dotenv[cli]==1.2.3\" dotenv -f ~/quire.env run -- git push`); CI is at ")
       val () = put_a(remedy, pin, pn)
     in failed_of(2, "locks", what, remedy) end
     else let
@@ -653,7 +653,7 @@ fn check_compiler {lp:agz}{mp:pos}{pn:nat | pn <= mp} (pin: !$A.arr(byte, lp, mp
 
 fn memory_fix (): $B.builder_v = let
   var b : $B.builder_v = $B.create()
-  val () = put_s(b, "add BATS_PATSOPT_MEM_MB=4096 to ~/quire.env (qsweep push reads it, or push with `bats with-env ~/quire.env git push`); a patsopt that needs more fails there, as in CI")
+  val () = put_s(b, "add BATS_PATSOPT_MEM_MB=4096 to ~/quire.env (qsweep push reads it, or push with `uvx --from \"python-dotenv[cli]==1.2.3\" dotenv -f ~/quire.env run -- git push`); a patsopt that needs more fails there, as in CI")
 in b end
 
 fn check_memory (): verdict =
