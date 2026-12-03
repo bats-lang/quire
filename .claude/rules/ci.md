@@ -232,8 +232,8 @@ false claim.
   variables, only where they are literals, so its fixtures call the guard at the literal word of the first constant
   (accept) and at the word one off (reject); the array `iarr_*` rows are the int range, with a `[1 == 2]` probe and the
   largest int plus one (#876).
-* Python, as every `tests/static` checker: they extend and import `proofs_audit.py`, `mutation_check.py`
-  and `solver.py`, which read text and run patsopt, before any bats program is built.
+* Python, as the checkers they build on: they extend and import `proofs_audit.py`, `mutation_check.py`
+  and `solver.py`, which read text and run patsopt.
 
 ### The merge queue (#586)
 

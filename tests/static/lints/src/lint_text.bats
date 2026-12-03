@@ -7,6 +7,10 @@
 #use file as F
 #use result as R
 
+#define BYTE_NEWLINE 10
+#define BYTE_DOT 46
+#define BYTE_SLASH 47
+
 (* The text and the paths of the fixture lints (among, anchors; keyword: fixture lints, quire#1212).
    Every size is a bound the type holds: a path is at most 8191 bytes (a longer one is the position
    8192, "does not fit", which the caller says), a file read whole at most 65536 bytes (a larger one
@@ -16,14 +20,11 @@
    Bytes
    ============================================================ *)
 
-(* The byte of a[0, n) at i, or 0 outside it *)
-#pub fn byte_in {l:agz}{m:pos}{n:nat | n <= m}{i:int}
+(* The byte of a[0, n) at i, which the type keeps inside it *)
+#pub fn byte_in {l:agz}{m:pos}{n:nat | n <= m}{i:nat | i < n}
   (a: !$A.arr(byte, l, m), n: int n, i: int i): int
 
-implement byte_in (a, n, i) =
-  if i < 0 then 0
-  else if i >= n then 0
-  else byte2int0($A.get<byte>(a, i))
+implement byte_in (a, n, i) = byte2int0($A.get<byte>(a, i))
 
 (* Python's str.isspace on ASCII: the space, \t \n \v \f \r and the separators 28 to 31 *)
 #pub fn is_space (c: int): bool
@@ -85,7 +86,7 @@ implement has_text_from (a, n, p, s) = has_text_from_loop(a, n, p, s)
 fun line_end_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
   (a: !$A.arr(byte, l, m), n: int n, p: int p): [e:nat | p <= e; e <= n] int e =
   if p >= n then p
-  else if byte_in(a, n, p) = 10 then p
+  else if byte_in(a, n, p) = BYTE_NEWLINE then p
   else line_end_loop(a, n, p + 1)
 
 #pub fn line_end {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}
@@ -97,7 +98,7 @@ implement line_end (a, n, p) = line_end_loop(a, n, p)
 fun trim_newlines_loop {l:agz}{m:pos}{n:nat | n <= m} .<n>.
   (a: !$A.arr(byte, l, m), n: int n): [q:nat | q <= n] int q =
   if n <= 0 then 0
-  else if byte_in(a, n, n - 1) = 10 then trim_newlines_loop(a, n - 1)
+  else if byte_in(a, n, n - 1) = BYTE_NEWLINE then trim_newlines_loop(a, n - 1)
   else n
 
 #pub fn trim_newlines {l:agz}{m:pos}{n:nat | n <= m}
@@ -105,7 +106,7 @@ fun trim_newlines_loop {l:agz}{m:pos}{n:nat | n <= m} .<n>.
 
 implement trim_newlines (a, n) = trim_newlines_loop(a, n)
 
-(* a[from, to) printed as it is *)
+(* a[i, upto) of a[0, n) printed as it is *)
 fun print_span_loop {l:agz}{m:pos}{n:nat | n <= m}{i:nat | i <= n} .<n - i>.
   (a: !$A.arr(byte, l, m), n: int n, i: int i, upto: int): void =
   if i >= n then ()
@@ -154,7 +155,7 @@ fun add_bytes_loop {l:agz}{ls:agz}{ms:pos}{n:nat | n <= ms}{p:nat}{i:nat | i <= 
     val () = $A.set<byte>(path, p + i, $A.get<byte>(src, i))
   in add_bytes_loop(path, src, n, p, i + 1) end
 
-(* The bytes src[from, upto) put at p, as path_add_text puts a text *)
+(* The bytes src[0, n) put at p, as path_add_text puts a text *)
 #pub fn path_add_bytes {l:agz}{ls:agz}{ms:pos}{n:nat | n <= ms}{p:nat | p <= 8192}
   (path: !$A.arr(byte, l, 8192), p: int p, src: !$A.arr(byte, ls, ms), n: int n): [q:nat | q <= 8192] int q
 
@@ -173,7 +174,7 @@ implement path_join_bytes (path, p, a, n, tail) = let
   val q = path_add_bytes(path, p, a, n)
 in
   if n <= 0 then q
-  else if byte_in(a, n, n - 1) = 47 then path_add_text(path, q, tail)
+  else if byte_in(a, n, n - 1) = BYTE_SLASH then path_add_text(path, q, tail)
   else path_add_text(path, path_add_text(path, q, "/"), tail)
 end
 
@@ -229,8 +230,8 @@ fn small_in_fd (fd: $F.fd): small_text =
       | ~$R.err(e) => let
           val () = $A.free<byte>(buf)
         in small_of_error(e) end
-      | ~$R.ok(k) =>
-        if k = z then small_ok(buf, z)
+      | ~$R.ok(got_bytes) =>
+        if got_bytes = z then small_ok(buf, z)
         else let
           val () = $A.free<byte>(buf)
         in small_unreadable($F.DeviceError()) end
@@ -255,7 +256,7 @@ end
    ============================================================ *)
 
 (* The entries of the directory at the path (consumed), sorted by name, "." and ".." among them *)
-#pub fn read_directory {l:agz} (path: $A.arr(byte, l, 8192)): $R.result([k:nat] $F.entries(k), $F.io_error)
+#pub fn read_directory {l:agz} (path: $A.arr(byte, l, 8192)): $R.result([count:nat] $F.entries(count), $F.io_error)
 
 implement read_directory (path) = let
   val @(fz, bv) = $A.freeze<byte>(path)
@@ -265,19 +266,19 @@ implement read_directory (path) = let
 in r end
 
 (* Entry i's name in an array of 1024 bytes and its length *)
-#pub fn entry_name {n:nat}{i:nat | i < n} (es: !$F.entries(n), i: int i): [l:agz][k:nat | k < 1024] @($A.arr(byte, l, 1024), int k)
+#pub fn entry_name {n:nat}{i:nat | i < n} (entries: !$F.entries(n), i: int i): [l:agz][name_length:nat | name_length < 1024] @($A.arr(byte, l, 1024), int name_length)
 
-implement entry_name (es, i) = let
+implement entry_name (entries, i) = let
   val name = $A.alloc<byte>(1024)
-  val k = $F.entries_name(es, i, name, 1024)
-in @(name, k) end
+  val name_length = $F.entries_name(entries, i, name, 1024)
+in @(name, name_length) end
 
 (* The name is "." or ".." *)
-#pub fn is_dot_name {l:agz}{k:nat | k < 1024} (name: !$A.arr(byte, l, 1024), k: int k): bool
+#pub fn is_dot_name {l:agz}{name_length:nat | name_length < 1024} (name: !$A.arr(byte, l, 1024), name_length: int name_length): bool
 
-implement is_dot_name (name, k) =
-  if k = 1 then byte_in(name, 1024, 0) = 46
-  else if k = 2 then byte_in(name, 1024, 0) = 46 && byte_in(name, 1024, 1) = 46
+implement is_dot_name (name, name_length) =
+  if name_length = 1 then byte_in(name, 1024, 0) = BYTE_DOT
+  else if name_length = 2 then byte_in(name, 1024, 0) = BYTE_DOT && byte_in(name, 1024, 1) = BYTE_DOT
   else false
 
 (* ============================================================
@@ -310,27 +311,27 @@ fun arg_end_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
 implement arg_end (a, n, p) = arg_end_loop(a, n, p)
 
 (* The argument bytes a[from, upto) as an array of 4096 of their own, and their count *)
-fun arg_copy_loop {l:agz}{ld:agz}{from:nat}{k:nat | from + k <= 4096}{i:nat | i <= k} .<k - i>.
-  (a: !$A.arr(byte, l, 4096), dst: !$A.arr(byte, ld, 4096), from: int from, k: int k, i: int i): void =
-  if i >= k then ()
+fun arg_copy_loop {l:agz}{ld:agz}{from:nat}{count:nat | from + count <= 4096}{i:nat | i <= count} .<count - i>.
+  (a: !$A.arr(byte, l, 4096), dst: !$A.arr(byte, ld, 4096), from: int from, count: int count, i: int i): void =
+  if i >= count then ()
   else let
     val () = $A.set<byte>(dst, i, $A.get<byte>(a, from + i))
-  in arg_copy_loop(a, dst, from, k, i + 1) end
+  in arg_copy_loop(a, dst, from, count, i + 1) end
 
 #pub fn arg_copy {l:agz}{n:nat | n <= 4096}{from:nat | from <= n}{upto:nat | from <= upto; upto <= n}
-  (a: !$A.arr(byte, l, 4096), n: int n, from: int from, upto: int upto): [ld:agz][k:nat | k <= 4096] @($A.arr(byte, ld, 4096), int k)
+  (a: !$A.arr(byte, l, 4096), n: int n, from: int from, upto: int upto): [ld:agz][count:nat | count <= 4096] @($A.arr(byte, ld, 4096), int count)
 
 implement arg_copy (a, n, from, upto) = let
   val dst = $A.alloc<byte>(4096)
   val () = arg_copy_loop(a, dst, from, upto - from, 0)
 in @(dst, upto - from) end
 
-fun add_range_loop {l:agz}{ls:agz}{ms:pos}{p:nat}{from:nat}{k:nat | from + k <= ms; p + k <= 8191}{i:nat | i <= k} .<k - i>.
-  (path: !$A.arr(byte, l, 8192), src: !$A.arr(byte, ls, ms), from: int from, k: int k, p: int p, i: int i): void =
-  if i >= k then ()
+fun add_range_loop {l:agz}{ls:agz}{ms:pos}{p:nat}{from:nat}{count:nat | from + count <= ms; p + count <= 8191}{i:nat | i <= count} .<count - i>.
+  (path: !$A.arr(byte, l, 8192), src: !$A.arr(byte, ls, ms), from: int from, count: int count, p: int p, i: int i): void =
+  if i >= count then ()
   else let
     val () = $A.set<byte>(path, p + i, $A.get<byte>(src, from + i))
-  in add_range_loop(path, src, from, k, p, i + 1) end
+  in add_range_loop(path, src, from, count, p, i + 1) end
 
 (* The bytes src[from, upto) of src[0, n) put at p, as path_add_text puts a text *)
 #pub fn path_add_range {l:agz}{ls:agz}{ms:pos}{n:nat | n <= ms}{p:nat | p <= 8192}{from:nat | from <= n}{upto:nat | from <= upto; upto <= n}
