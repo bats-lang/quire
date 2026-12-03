@@ -206,14 +206,9 @@ fun span_eq_loop {l:agz}{m:pos}{n:nat | n <= m}{s:nat}{lb:agz}{mb:pos}{k:nat | k
   else false
 
 (* Whether a[s, e) and b[s2, e2) are the same bytes *)
-fn span_eq {l:agz}{m:pos}{n:nat | n <= m}{s,e:int}{lb:agz}{mb:pos}{k:nat | k <= mb}{s2,e2:int}
+fn span_eq {l:agz}{m:pos}{n:nat | n <= m}{s:nat}{e:int | s <= e; e <= n}{lb:agz}{mb:pos}{k:nat | k <= mb}{s2:nat}{e2:int | s2 <= e2; e2 <= k}
   (a: !$A.arr(byte, l, m), n: int n, s: int s, e: int e, b: !$A.arr(byte, lb, mb), k: int k, s2: int s2, e2: int e2): bool =
   if e - s <> e2 - s2 then false
-  else if e - s < 0 then false
-  else if s < 0 then false
-  else if s2 < 0 then false
-  else if e > n then false
-  else if e2 > k then false
   else span_eq_loop(a, n, s, b, k, s2, e - s, 0)
 
 fn put_where {l:agz}{m:pos}{n:nat | n <= m}
@@ -236,7 +231,7 @@ fn put_first_word {lo:agz}{mo:pos}{on:nat | on <= mo}{os,oe:int}
 (* A lock line whose digest is not the one of the repository: the line la[0, ln) with words [s0, e0), [s1, e1), [s2, e2), the
    repository's answer oa[0, on) with its first word [os, oe) *)
 fn put_mismatch {l:agz}{m:pos}{n:nat | n <= m}{ls:agz}{ms:pos}{sn:nat | sn <= ms}{lp:agz}{mp:pos}{pn:nat | pn <= mp}
-  {lo:agz}{mo:pos}{on:nat | on <= mo}{s0,e0,s1,e1,s2,e2,os,oe:int}
+  {lo:agz}{mo:pos}{on:nat | on <= mo}{s0,s1,s2:nat}{e0,e1,e2:int | s0 <= e0; e0 <= n; s1 <= e1; e1 <= n; s2 <= e2; e2 <= n}{os:nat}{oe:int | os <= oe; oe <= on}
   (wrong: !$B.builder_v >> $B.builder_v, shown: !$A.arr(byte, ls, ms), sn: int sn, number: int,
    la: !$A.arr(byte, l, m), ln: int n, s0: int s0, e0: int e0, s1: int s1, e1: int e1, s2: int s2, e2: int e2,
    pin: !$A.arr(byte, lp, mp), pn: int pn, oa: !$A.arr(byte, lo, mo), on: int on, os: int os, oe: int oe): void =
