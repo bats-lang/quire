@@ -132,7 +132,7 @@ for _r in quire bats pwa bridge dom gestures arith array zip sha256 capacitor-pl
   if [ "$_b" != main ] || [ -n "$(git -C "$_d" status --porcelain | head -1)" ]; then echo "STRAY-WORK $_d (the orchestrator's checkout) [${_b:-detached}] dirty=$(git -C "$_d" status --porcelain | wc -l): no worker works here; move the work to its own worktree, then fast-forward to main"; fi
 done
 # the pre-push hook (.githooks/pre-push, quire#973): a checkout that has it and whose core.hooksPath is not .githooks pushes with none of its checks
-# (QSWEEP_CHECKOUTS and QSWEEP_TRANSCRIPTS name other places for the test, tests/static/pre_push_test.py)
+# (QSWEEP_CHECKOUTS and QSWEEP_TRANSCRIPTS name other places for the test, tests/static/lints/src/bin/pre_push_test.bats)
 for d in ${QSWEEP_CHECKOUTS:-/home/user/*} ; do
   [ -e "$d/.githooks/pre-push" ] || continue
   # workers make their checkouts with `git worktree add` (a pitboss brief, not a quire script), so the setting is made here, in the repository's own config, which every worktree inherits
