@@ -303,9 +303,7 @@ jobs:
 
       # A book for the Android smoke test to open the app with
       - name: Make the book to share
-        run: >-
-          node -e "import('./e2e/create-epub.js').then(m => require('fs').writeFileSync('dist/android/smoke-share.epub',
-          m.createEpub({ title: 'Shared With Quire', author: 'Smoke Test', chapters: 2, storeChapters: true })))"
+        run: node e2e/make-smoke-share.js dist/android/smoke-share.epub
 
       # The PWA and the Android project, for the Android jobs and the e2e
       # groups (which add the home page themselves: the Android project
