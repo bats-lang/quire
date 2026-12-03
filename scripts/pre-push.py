@@ -112,11 +112,11 @@ def check_locks(tree, repository, pin):
     package repository at `pin`, read from the commit and not from the clone's files."""
     if not repository:
         raise Failure(2, 'locks', 'BATS_REPOSITORY is not set, so the package repository at the pin cannot be read',
-                      f'clone bats-lang/repository-prototype and set BATS_REPOSITORY to it in the env file (~/quire.env, which qsweep push reads, or `bats with-env ~/quire.env git push`); CI is at {pin}')
+                      f'clone bats-lang/repository-prototype and set BATS_REPOSITORY to it in the env file (~/quire.env, which qsweep push reads, or `uvx --from "python-dotenv[cli]==1.2.3" dotenv -f ~/quire.env run -- git push`); CI is at {pin}')
     have = subprocess.run(['git', '-C', repository, 'cat-file', '-e', f'{pin}^{{commit}}'], capture_output=True, env=foreign_environment())
     if have.returncode != 0:
         raise Failure(2, 'locks', f'{repository} does not have the commit {pin} of .github/repository-version',
-                      f'git -C {repository} fetch origin {pin} (BATS_REPOSITORY comes from ~/quire.env: qsweep push reads it, or use `bats with-env ~/quire.env git push`)')
+                      f'git -C {repository} fetch origin {pin} (BATS_REPOSITORY comes from ~/quire.env: qsweep push reads it, or use `uvx --from "python-dotenv[cli]==1.2.3" dotenv -f ~/quire.env run -- git push`)')
     wrong = []
     for path in lock_paths(tree):
         shown = os.path.relpath(path, tree)
@@ -180,7 +180,7 @@ def check_memory(environment):
     if value != CI_PATSOPT_MEM_MB:
         shown = 'unset' if value is None else repr(value)
         raise Failure(4, 'memory', f'BATS_PATSOPT_MEM_MB is {shown}, CI runs with {CI_PATSOPT_MEM_MB}',
-                      f'add BATS_PATSOPT_MEM_MB={CI_PATSOPT_MEM_MB} to ~/quire.env (qsweep push reads it, or push with `bats with-env ~/quire.env git push`); a patsopt that needs more fails there, as in CI')
+                      f'add BATS_PATSOPT_MEM_MB={CI_PATSOPT_MEM_MB} to ~/quire.env (qsweep push reads it, or push with `uvx --from "python-dotenv[cli]==1.2.3" dotenv -f ~/quire.env run -- git push`); a patsopt that needs more fails there, as in CI')
 
 
 def run(commits, environment, path_value):
