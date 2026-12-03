@@ -130,14 +130,14 @@ implement txt_sub (a, n, from, upto) = let
 in txt_of(b) end
 
 (* Whether a[from, upto) is exactly the text s *)
-#pub fn span_is {l:agz}{m:pos}{n:nat | n <= m}{sn:nat}{f:int}
+#pub fn span_is {l:agz}{m:pos}{n:nat | n <= m}{sn:nat}{f:nat}
   (a: !$A.arr(byte, l, m), n: int n, from: int f, upto: int, s: string sn): bool
 
 implement span_is (a, n, from, upto, s) = let
   val slen = g1u2i(string1_length(s))
 in
   if upto - from <> slen then false
-  else has_text_at(a, n, from, s, slen, 0)
+  else text_is_here(has_text_at(a, n, from, s))
 end
 
 (* Whether a[0, n) is exactly the text s *)
@@ -147,7 +147,7 @@ end
 implement txt_is (a, n, s) = span_is(a, n, 0, n, s)
 
 (* Whether the bytes a[0, n) and b[0, k) are the same *)
-fun same_loop {l:agz}{m:pos}{n:nat | n <= m}{lb:agz}{mb:pos}{k:nat | k <= mb}{i:nat | i <= n} .<n - i>.
+fun same_loop {l:agz}{m:pos}{n:nat | n <= m}{lb:agz}{mb:pos}{k:nat | k <= mb; k == n}{i:nat | i <= n} .<n - i>.
   (a: !$A.arr(byte, l, m), n: int n, b: !$A.arr(byte, lb, mb), k: int k, i: int i): bool =
   if i >= n then true
   else if byte_in(a, n, i) = byte_in(b, k, i) then same_loop(a, n, b, k, i + 1)
@@ -224,8 +224,12 @@ end
 
 implement path_of_txt (a, n) = let
   val path = new_path()
-  val p = path_add_bytes(path, 0, a, n)
-in @(path, p) end
+  val at = path_add_bytes(path, path_fits(0), a, n)
+in
+  case+ at of
+  | ~path_fits(p) => @(path, p)
+  | ~path_does_not_fit() => @(path, 8192)
+end
 
 (* ============================================================
    Files

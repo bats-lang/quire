@@ -122,6 +122,12 @@ in
       val () = put_s(b, name)
       val () = put_s(b, " cannot be read")
     in pin_bad(not_run_of(b)) end
+  | ~small_changed() => let
+      var b : $B.builder_v = $B.create()
+      val () = put_s(b, ".github/")
+      val () = put_s(b, name)
+      val () = put_s(b, " changed while it was read")
+    in pin_bad(not_run_of(b)) end
 end
 
 (* ============================================================
@@ -193,7 +199,7 @@ fun put_flat {l:agz}{m:pos}{n:nat | n <= m}{i:nat | i <= n} .<n - i>.
     val () = put_c(out, (if c = 47 then 95 else c))
   in put_flat(out, a, n, i + 1) end
 
-fun span_eq_loop {l:agz}{m:pos}{n:nat | n <= m}{s:int}{lb:agz}{mb:pos}{k:nat | k <= mb}{s2:int}{len:nat}{i:nat | i <= len} .<len - i>.
+fun span_eq_loop {l:agz}{m:pos}{n:nat | n <= m}{s:nat}{lb:agz}{mb:pos}{k:nat | k <= mb}{s2:nat}{len:nat | s + len <= n; s2 + len <= k}{i:nat | i <= len} .<len - i>.
   (a: !$A.arr(byte, l, m), n: int n, s: int s, b: !$A.arr(byte, lb, mb), k: int k, s2: int s2, len: int len, i: int i): bool =
   if i >= len then true
   else if byte_in(a, n, s + i) = byte_in(b, k, s2 + i) then span_eq_loop(a, n, s, b, k, s2, len, i + 1)
@@ -204,6 +210,10 @@ fn span_eq {l:agz}{m:pos}{n:nat | n <= m}{s,e:int}{lb:agz}{mb:pos}{k:nat | k <= 
   (a: !$A.arr(byte, l, m), n: int n, s: int s, e: int e, b: !$A.arr(byte, lb, mb), k: int k, s2: int s2, e2: int e2): bool =
   if e - s <> e2 - s2 then false
   else if e - s < 0 then false
+  else if s < 0 then false
+  else if s2 < 0 then false
+  else if e > n then false
+  else if e2 > k then false
   else span_eq_loop(a, n, s, b, k, s2, e - s, 0)
 
 fn put_where {l:agz}{m:pos}{n:nat | n <= m}
@@ -353,6 +363,11 @@ in
       val () = put_s(wrong, "the lock cannot be read")
       val () = put_c(wrong, 10)
     in end
+  | ~small_changed() => let
+      val () = put_where(wrong, shown, sn, 0)
+      val () = put_s(wrong, "the lock changed while it was read")
+      val () = put_c(wrong, 10)
+    in end
 end
 
 fun judge_lock_files {l:agz}{m:pos}{n:nat | n <= m}{lo:agz}{mo:pos}{on:nat | on <= mo}
@@ -361,7 +376,7 @@ fun judge_lock_files {l:agz}{m:pos}{n:nat | n <= m}{lo:agz}{mo:pos}{on:nat | on 
    repo: !$A.arr(byte, lr, mr), rn: int rn, pin: !$A.arr(byte, lp, mp), pn: int pn): void = let
   val e = line_end(listing, on, p)
   val is_lock = (if e - p < 9 then false
-    else if ~has_text_at(listing, on, e - 9, "bats.lock", 9, 0) then false
+    else if ~text_is_here(has_text_at(listing, on, e - 9, "bats.lock")) then false
     else if e - 9 = p then true
     else byte_in(listing, on, e - 10) = 47): bool
   val () = (if is_lock then let
@@ -535,6 +550,11 @@ in
       val () = $A.free<byte>(ra)
       var b : $B.builder_v = $B.create()
       val () = put_s(b, "bats.pin cannot be read")
+    in not_run_of(b) end
+  | ~small_changed() => let
+      val () = $A.free<byte>(ra)
+      var b : $B.builder_v = $B.create()
+      val () = put_s(b, "bats.pin changed while it was read")
     in not_run_of(b) end
   | ~small_ok(a, n) =>
     if count_words(a, n, 0) <> 2 then let

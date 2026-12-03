@@ -104,7 +104,7 @@ in ok end
 fun find_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{sn:nat} .<n - p>.
   (a: !$A.arr(byte, l, m), n: int n, p: int p, s: string sn): [q:nat | q <= n] int q =
   if p >= n then n
-  else if has_text_at(a, n, p, s, s_len(s), 0) then p
+  else if text_is_here(has_text_at(a, n, p, s)) then p
   else find_loop(a, n, p + 1, s)
 
 (* a[0, n) with a[from, upto) replaced by the text s *)
@@ -136,6 +136,7 @@ fn edit_file {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}{rn:nat}
   | ~small_absent() => false
   | ~small_too_large() => false
   | ~small_unreadable(_) => false
+  | ~small_changed() => false
 
 (* Whether the text of p[0, pn) holds the text s *)
 fn file_has {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}
@@ -148,6 +149,7 @@ fn file_has {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}
   | ~small_absent() => false
   | ~small_too_large() => false
   | ~small_unreadable(_) => false
+  | ~small_changed() => false
 
 (* The first word of the third column of the first line of the lock p[0, pn), replaced by 64 zeros *)
 fn zero_first_digest {l:agz}{m:pos | m <= 524288}{n:nat | n <= m} (p: !$A.arr(byte, l, m), pn: int n): bool =
@@ -163,6 +165,7 @@ fn zero_first_digest {l:agz}{m:pos | m <= 524288}{n:nat | n <= m} (p: !$A.arr(by
   | ~small_absent() => false
   | ~small_too_large() => false
   | ~small_unreadable(_) => false
+  | ~small_changed() => false
 
 (* The lock p[0, pn) with the line s added *)
 fn add_line {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}
@@ -180,6 +183,7 @@ fn add_line {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}
   | ~small_absent() => false
   | ~small_too_large() => false
   | ~small_unreadable(_) => false
+  | ~small_changed() => false
 
 (* ============================================================
    The scratch directory, the stand-in compilers, the package repositories
@@ -196,6 +200,7 @@ fn stripped_file {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}
   | ~small_absent() => txt_of_s("")
   | ~small_too_large() => txt_of_s("")
   | ~small_unreadable(_) => txt_of_s("")
+  | ~small_changed() => txt_of_s("")
 
 (* The directory `name` of the scratch directory with a `bats` (a script that exits 0, or `content`) and the record of `commit`;
    its digest is the program's own function: the cases that follow break each part of the record *)
@@ -633,6 +638,7 @@ fn write_section {lq:agz}{mq:pos | mq <= 524288}{qn:nat | qn <= mq}{ls:agz}{ms:p
   | ~small_absent() => false
   | ~small_too_large() => false
   | ~small_unreadable(_) => false
+  | ~small_changed() => false
 
 (* qsweep sets core.hooksPath .githooks in the repository's own config, which a worktree made by `git worktree add` inherits, and
    reports a checkout whose effective value differs and a transcript with a push --no-verify (quire#973) *)
