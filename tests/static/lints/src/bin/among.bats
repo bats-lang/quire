@@ -45,71 +45,68 @@ fn reset_counts (): void = let
 in () end
 
 (* Whether a[i, upto) of a[0, n) holds a byte that is not a space *)
-fun has_non_space {l:agz}{m:pos}{n:nat | n <= m}{i:nat | i <= n} .<n - i>.
-  (a: !$A.arr(byte, l, m), n: int n, i: int i, upto: int): bool =
-  if i >= n then false
-  else if i >= upto then false
+fun has_non_space {l:agz}{m:pos}{n:nat | n <= m}{upto:nat | upto <= n}{i:nat | i <= upto} .<upto - i>.
+  (a: !$A.arr(byte, l, m), n: int n, i: int i, upto: int upto): bool =
+  if i >= upto then false
   else if is_space(byte_in(a, n, i)) then has_non_space(a, n, i + 1, upto)
   else true
 
-(* The line a[p, e) is `s` exactly *)
-fn line_is {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{sl:nat}
-  (a: !$A.arr(byte, l, m), n: int n, p: int p, e: int, s: string sl): bool = let
-  val slen = g1u2i(string1_length(s))
-in
-  if e - p = slen then has_text_at(a, n, p, s, slen, 0) else false
-end
+(* The line a[p, after_line) is the text exactly *)
+fn line_is {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{after_line:nat | p <= after_line; after_line <= n}{text_length:nat}
+  (a: !$A.arr(byte, l, m), n: int n, p: int p, after_line: int after_line, text: string text_length): bool =
+  if after_line - p = g1u2i(string1_length(text)) then has_text_at(a, n, p, text) else false
 
-(* The line a[p, e) starts with `s` *)
-fn line_starts {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{sl:nat}
-  (a: !$A.arr(byte, l, m), n: int n, p: int p, e: int, s: string sl): bool = let
-  val slen = g1u2i(string1_length(s))
-in
-  if e - p >= slen then has_text_at(a, n, p, s, slen, 0) else false
-end
+(* The line a[p, after_line) starts with the text *)
+fn line_starts {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{after_line:nat | p <= after_line; after_line <= n}{text_length:nat}
+  (a: !$A.arr(byte, l, m), n: int n, p: int p, after_line: int after_line, text: string text_length): bool =
+  if after_line - p >= g1u2i(string1_length(text)) then has_text_at(a, n, p, text) else false
 
-(* Line number idx of the expect, a[p, e): the first two lines are the function and the line, the rest are counted *)
-fn count_line {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}
-  (a: !$A.arr(byte, l, m), n: int n, p: int p, e: int, idx: int): void =
+(* Line number idx of the expect, a[p, after_line): the first two lines are the function and the line, the rest are counted *)
+fn count_line {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{after_line:nat | p <= after_line; after_line <= n}
+  (a: !$A.arr(byte, l, m), n: int n, p: int p, after_line: int after_line, idx: int): void =
   if idx < 2 then ()
   else let
+    val among_mark = "among "
+    val among_mark_length = g1u2i(string1_length(among_mark))
     val rest_at = idx - 2
-    val is_among = line_starts(a, n, p, e, "among ")
-    val is_header_line = line_starts(a, n, p, e, "pattern match is nonexhaustive")
-    val () = (if rest_at = 0 then !g_rest0_header := line_is(a, n, p, e, "pattern match is nonexhaustive:") else ())
+    val is_among = line_starts(a, n, p, after_line, among_mark)
+    val is_header_line = line_starts(a, n, p, after_line, "pattern match is nonexhaustive")
+    val () = (if rest_at = 0 then !g_rest0_header := line_is(a, n, p, after_line, "pattern match is nonexhaustive:") else ())
     val () = (if rest_at = 1 then !g_rest1_among := is_among else ())
     val () = !g_rest_lines := !g_rest_lines + 1
   in
     if is_among then let
-      val () = (if !g_amongs = 0 then !g_first_among_named := (if p + 6 <= n then has_non_space(a, n, p + 6, e) else false) else ())
+      val () = (if !g_amongs = 0 then
+          !g_first_among_named := (if p + among_mark_length <= after_line then has_non_space(a, n, p + among_mark_length, after_line) else false)
+        else ())
     in !g_amongs := !g_amongs + 1 end
     else if is_header_line then ()
-    else if e = p then ()
+    else if after_line = p then ()
     else !g_listed := !g_listed + 1
   end
 
 fun count_lines {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
   (a: !$A.arr(byte, l, m), n: int n, p: int p, idx: int): void = let
-  val e = line_end(a, n, p)
-  val () = count_line(a, n, p, e, idx)
+  val after_line = line_end(a, n, p)
+  val () = count_line(a, n, p, after_line, idx)
 in
-  if e >= n then () else count_lines(a, n, e + 1, idx + 1)
+  if after_line >= n then () else count_lines(a, n, after_line + 1, idx + 1)
 end
 
 (* Prints the listed lines joined by ", " (seen counts those printed before) *)
 fun print_listed {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
   (a: !$A.arr(byte, l, m), n: int n, p: int p, idx: int, seen: int): void = let
-  val e = line_end(a, n, p)
+  val after_line = line_end(a, n, p)
   val listed = (if idx < 2 then false
-    else if line_starts(a, n, p, e, "among ") then false
-    else if line_starts(a, n, p, e, "pattern match is nonexhaustive") then false
-    else if e = p then false
+    else if line_starts(a, n, p, after_line, "among ") then false
+    else if line_starts(a, n, p, after_line, "pattern match is nonexhaustive") then false
+    else if after_line = p then false
     else true): bool
   val () = (if listed then (if seen > 0 then print! (", ") else ()) else ())
-  val () = (if listed then print_span(a, n, p, e) else ())
-  val seen2 = (if listed then seen + 1 else seen): int
+  val () = (if listed then print_span(a, n, p, after_line) else ())
+  val seen_after = (if listed then seen + 1 else seen): int
 in
-  if e >= n then () else print_listed(a, n, e + 1, idx + 1, seen2)
+  if after_line >= n then () else print_listed(a, n, after_line + 1, idx + 1, seen_after)
 end
 
 (* What an expect is, against the `among` form *)
@@ -158,21 +155,27 @@ fn refusal {l:agz}{name_length:nat | name_length < 1024} (name: !$A.arr(byte, l,
   val () = !g_refused := !g_refused + 1
 in () end
 
+(* The refusal of reject/<name> and why *)
+fn refused_with {l:agz}{m:pos}{n:nat | n <= m}{ln:agz}{name_length:nat | name_length < 1024}
+  (a: !$A.arr(byte, l, m), n: int n, name: !$A.arr(byte, ln, 1024), name_length: int name_length, problem: expect_problem): void = let
+  val () = refusal(name, name_length)
+in say_problem(a, n, problem) end
+
 (* reject/<name>/expect of the fixtures directory dir[0, dir_length) *)
 fn judge_one {ld:agz}{dir_length:nat | dir_length <= 4096}{ln:agz}{name_length:nat | name_length < 1024}
   (dir: !$A.arr(byte, ld, 4096), dir_length: int dir_length, name: !$A.arr(byte, ln, 1024), name_length: int name_length): void = let
   val path = new_path()
-  val after_reject = path_join_bytes(path, 0, dir, dir_length, "reject")
+  val after_reject = path_join_bytes(path, path_fits(0), dir, dir_length, "reject")
   val after_slash = path_add_text(path, after_reject, "/")
   val after_name = path_add_bytes(path, after_slash, name, name_length)
-  val path_end = path_add_text(path, after_name, "/expect")
 in
-  if path_end >= 8192 then let
+  case+ path_add_text(path, after_name, "/expect") of
+  | ~path_does_not_fit() => let
     val () = $A.free<byte>(path)
     val () = !g_count := !g_count + 1
     val () = refusal(name, name_length)
   in println! ("the path of its expect does not fit in 8191 bytes") end
-  else
+  | ~path_fits(_) =>
     case+ read_small(path) of
     | ~small_absent() => ()
     | ~small_too_large() => let
@@ -188,9 +191,11 @@ in
         val problem = expect_problem_of(a, n)
         val () = (case+ problem of
           | ExpectFits() => ()
-          | _ => let
-              val () = refusal(name, name_length)
-            in say_problem(a, n, problem) end)
+          | ExpectManyAmongs() => refused_with(a, n, name, name_length, problem)
+          | ExpectListsConstructors() => refused_with(a, n, name, name_length, problem)
+          | ExpectNoAmong() => refused_with(a, n, name, name_length, problem)
+          | ExpectOtherLines() => refused_with(a, n, name, name_length, problem)
+          | ExpectAmongNamesNone() => refused_with(a, n, name, name_length, problem))
       in $A.free<byte>(a) end
 end
 
@@ -205,13 +210,13 @@ fun judge_all {ld:agz}{dir_length:nat | dir_length <= 4096}{n:nat}{i:nat | i <= 
 
 fn run_dir {ld:agz}{dir_length:nat | dir_length <= 4096} (dir: !$A.arr(byte, ld, 4096), dir_length: int dir_length): void = let
   val path = new_path()
-  val path_end = path_join_bytes(path, 0, dir, dir_length, "reject")
 in
-  if path_end >= 8192 then let
+  case+ path_join_bytes(path, path_fits(0), dir, dir_length, "reject") of
+  | ~path_does_not_fit() => let
     val () = $A.free<byte>(path)
     val () = println! ("reject: the path does not fit in 8191 bytes")
   in !g_refused := !g_refused + 1 end
-  else
+  | ~path_fits(_) =>
     case+ read_directory(path) of
     | ~$R.err(e) => (case+ e of
         | $F.NotFound() => ()

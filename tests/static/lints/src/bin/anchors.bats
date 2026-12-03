@@ -50,42 +50,51 @@ staload "lint_text.sats"
 fn is_name_byte (c: int): bool = (c >= BYTE_SMALL_A && c <= BYTE_SMALL_Z) || (c >= BYTE_DIGIT_ZERO && c <= BYTE_DIGIT_NINE)
 
 fun name_end {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
-  (a: !$A.arr(byte, l, m), n: int n, p: int p): [q:nat | p <= q; q <= n] int q =
+  (a: !$A.arr(byte, l, m), n: int n, p: int p): [after:nat | p <= after; after <= n] int after =
   if p >= n then p
   else if is_name_byte(byte_in(a, n, p)) then name_end(a, n, p + 1)
   else p
 
-(* The end of `name(-name)*` from p, or -1 when there is no name at p *)
+(* Where `name(-name)*` from a position ends, or that there is no name there *)
+datavtype names_found =
+  | {after:nat} names_end_at of int after
+  | no_name of ()
+
+(* The end of `name(-name)*` from p *)
 fun names_end {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
-  (a: !$A.arr(byte, l, m), n: int n, p: int p): [q:int] int q = let
-  val q = name_end(a, n, p)
+  (a: !$A.arr(byte, l, m), n: int n, p: int p): names_found = let
+  val after_name = name_end(a, n, p)
 in
-  if q = p then ~1
-  else if q >= n then q
-  else if byte_in(a, n, q) = BYTE_DASH then let
-    val r = names_end(a, n, q + 1)
-  in if r < 0 then q else r end
-  else q
+  if after_name = p then no_name()
+  else if after_name >= n then names_end_at(after_name)
+  else if byte_in(a, n, after_name) = BYTE_DASH then
+    (case+ names_end(a, n, after_name + 1) of
+     | ~no_name() => names_end_at(after_name)
+     | ~names_end_at(after_names) => names_end_at(after_names))
+  else names_end_at(after_name)
 end
 
-(* Python's MARKER on a[0, n): spaces, the mark, ' fixture: ', a name of words joined by single dashes, a space and the closing mark, nothing after *)
+(* Python's MARKER on a[0, n): spaces, the opening, a name of words joined by single dashes and the closing, nothing after *)
 fn is_marker {l:agz}{m:pos}{n:nat | n <= m} (a: !$A.arr(byte, l, m), n: int n): bool = let
-  val p = skip_space(a, n, 0)
+  val opening = "(* fixture: "
+  val closing = " *)"
+  val opening_length = g1u2i(string1_length(opening))
+  val closing_length = g1u2i(string1_length(closing))
+  val mark_start = skip_space(a, n, 0)
 in
-  if ~has_text_at(a, n, p, "(* fixture: ", 12, 0) then false
-  else if p + 12 > n then false
-  else let
-    val q = names_end(a, n, p + 12)
-  in
-    if q < 0 then false
-    else if ~has_text_at(a, n, q, " *)", 3, 0) then false
-    else q + 3 = n
-  end
+  if ~has_text_at(a, n, mark_start, opening) then false
+  else if mark_start + opening_length > n then false
+  else
+    case+ names_end(a, n, mark_start + opening_length) of
+    | ~no_name() => false
+    | ~names_end_at(after_names) =>
+      if ~has_text_at(a, n, after_names, closing) then false
+      else after_names + closing_length = n
 end
 
 (* a[0, n) starts, after its spaces, with an opening comment mark *)
 fn starts_comment {l:agz}{m:pos}{n:nat | n <= m} (a: !$A.arr(byte, l, m), n: int n): bool =
-  has_text_at(a, n, skip_space(a, n, 0), "(*", 2, 0)
+  has_text_at(a, n, skip_space(a, n, 0), "(*")
 
 (* ============================================================
    The module, read in chunks: does a line equal `before`, and is it in a comment
@@ -127,7 +136,7 @@ fn lead_is_comment (lead: line_lead): bool =
   | LeadComment() => true
   | LeadOther() => false
 
-(* The line after a byte c that is not a newline *)
+(* The lead of the line after a byte c that is not a newline *)
 fn lead_after (lead: line_lead, c: int): line_lead =
   case+ lead of
   | LeadNone() => if is_space(c) then LeadNone() else if c = BYTE_OPEN_PAREN then LeadParen() else LeadOther()
@@ -193,7 +202,7 @@ fn scan_sized {l:agz}{lb:agz}{mb:pos}{before_length:nat | before_length <= mb}
   (fd: !$F.fd, chunk: !$A.arr(byte, l, 4096), before: !$A.arr(byte, lb, mb), before_length: int before_length): $R.result(int, $F.io_error) =
   case+ $F.fd_size(fd) of
   | ~$R.err(e) => $R.err(e)
-  | ~$R.ok(z) => scan_fd(fd, chunk, before, before_length, z / 4096 + 2)
+  | ~$R.ok(file_size) => scan_fd(fd, chunk, before, before_length, file_size / 4096 + 2)
 
 (* The module at the path (consumed): ok when it was read, with g_found_equal and g_found_comment set *)
 fn scan_module {l:agz}{lb:agz}{mb:pos}{before_length:nat | before_length <= mb}
@@ -263,11 +272,11 @@ fn refusal {verdict_length:nat}{l:agz}{name_length:nat | name_length < 1024}
   val () = !g_refused := !g_refused + 1
 in () end
 
-(* <dir>/<verdict>/<name>/<leaf> as a path, or a position of 8192 when it does not fit *)
+(* <dir>/<verdict>/<name>/<leaf> as a path, or path_does_not_fit *)
 fn fixture_path {verdict_length:nat}{leaf_length:nat}{ld:agz}{dir_length:nat | dir_length <= 4096}{ln:agz}{name_length:nat | name_length < 1024}{lp:agz}
   (path: !$A.arr(byte, lp, 8192), dir: !$A.arr(byte, ld, 4096), dir_length: int dir_length, verdict: string verdict_length,
-   name: !$A.arr(byte, ln, 1024), name_length: int name_length, leaf: string leaf_length): [q:nat | q <= 8192] int q = let
-  val after_verdict = path_join_bytes(path, 0, dir, dir_length, verdict)
+   name: !$A.arr(byte, ln, 1024), name_length: int name_length, leaf: string leaf_length): path_end = let
+  val after_verdict = path_join_bytes(path, path_fits(0), dir, dir_length, verdict)
   val after_slash = path_add_text(path, after_verdict, "/")
   val after_name = path_add_bytes(path, after_slash, name, name_length)
 in path_add_text(path, after_name, leaf) end
@@ -275,26 +284,28 @@ in path_add_text(path, after_name, leaf) end
 (* The file named in `file` (a[0, n), stripped), under the checkout: os.path.join, an absolute one standing alone *)
 fn module_path {la:agz}{ma:pos}{n:nat | n <= ma}{lc:agz}{checkout_length:nat | checkout_length <= 4096}{lp:agz}
   (path: !$A.arr(byte, lp, 8192), checkout: !$A.arr(byte, lc, 4096), checkout_length: int checkout_length,
-   a: !$A.arr(byte, la, ma), n: int n): [q:nat | q <= 8192] int q = let
+   a: !$A.arr(byte, la, ma), n: int n): path_end = let
   val text_start = skip_space(a, n, 0)
   val text_end = trim_end(a, n, n)
 in
-  if text_start >= text_end then path_join_bytes(path, 0, checkout, checkout_length, "")
-  else if byte_in(a, n, text_start) = BYTE_SLASH then path_add_range(path, 0, a, n, text_start, text_end)
-  else path_add_range(path, path_join_bytes(path, 0, checkout, checkout_length, ""), a, n, text_start, text_end)
+  if text_start >= text_end then path_join_bytes(path, path_fits(0), checkout, checkout_length, "")
+  else if byte_in(a, n, text_start) = BYTE_SLASH then path_add_range(path, path_fits(0), a, n, text_start, text_end)
+  else path_add_range(path, path_join_bytes(path, path_fits(0), checkout, checkout_length, ""), a, n, text_start, text_end)
 end
 
 (* The module is scanned and the finding, if any, said; scan_path is consumed *)
 fn judge_scan {verdict_length:nat}{lb:agz}{mb:pos}{before_length:nat | before_length <= mb}{ln:agz}{name_length:nat | name_length < 1024}
-  {lp:agz}{lh:agz}{shown_end:nat | shown_end <= 8192}
+  {lp:agz}{lh:agz}
   (verdict: string verdict_length, before: !$A.arr(byte, lb, mb), before_length: int before_length, marker_bad: bool,
    name: !$A.arr(byte, ln, 1024), name_length: int name_length,
-   scan_path: $A.arr(byte, lp, 8192), scan_end: int, shown_path: !$A.arr(byte, lh, 8192), shown_end: int shown_end): void =
-  if scan_end >= 8192 then let
+   scan_path: $A.arr(byte, lp, 8192), scan_end: path_end, shown_path: !$A.arr(byte, lh, 8192), shown_end: path_end): void =
+  case+ scan_end of
+  | ~path_does_not_fit() => let
     val () = $A.free<byte>(scan_path)
+    val () = path_end_free(shown_end)
     val () = refusal(verdict, name, name_length)
   in println! ("the path of the module does not fit in 8191 bytes") end
-  else (case+ scan_module(scan_path, before, before_length) of
+  | ~path_fits(_) => (case+ scan_module(scan_path, before, before_length) of
     | ~$R.err(e) => let
         val () = refusal(verdict, name, name_length)
         val () = print! ("cannot read ")
@@ -312,8 +323,9 @@ fn judge_scan {verdict_length:nat}{lb:agz}{mb:pos}{before_length:nat | before_le
         val () = refusal(verdict, name, name_length)
         val () = print! ("`before` is a line of a comment with no marker: ")
         val () = print_repr(before, before_length)
+        val () = path_end_free(shown_end)
       in println! (" (put `(* fixture: <name> *)` above the comment and anchor on that)") end
-      else ())
+      else path_end_free(shown_end))
 
 (* The checks against the module of one fixture whose `before` is before[0, before_length): its `file` is read
    and the module it names is scanned for a line that equals `before`, and for such a line inside a comment *)
@@ -323,13 +335,13 @@ fn judge_module {verdict_length:nat}{lb:agz}{mb:pos}{before_length:nat | before_
    dir: !$A.arr(byte, ld, 4096), dir_length: int dir_length, name: !$A.arr(byte, ln, 1024), name_length: int name_length,
    checkout: !$A.arr(byte, lc, 4096), checkout_length: int checkout_length): void = let
   val file_path = new_path()
-  val file_path_end = fixture_path(file_path, dir, dir_length, verdict, name, name_length, "/file")
 in
-  if file_path_end >= 8192 then let
+  case+ fixture_path(file_path, dir, dir_length, verdict, name, name_length, "/file") of
+  | ~path_does_not_fit() => let
     val () = $A.free<byte>(file_path)
     val () = refusal(verdict, name, name_length)
   in println! ("the path of `file` does not fit in 8191 bytes") end
-  else
+  | ~path_fits(_) =>
     case+ read_small(file_path) of
     | ~small_absent() => let
         val () = refusal(verdict, name, name_length)
@@ -355,14 +367,14 @@ fn judge_one {verdict_length:nat}{ld:agz}{dir_length:nat | dir_length <= 4096}{l
   (verdict: string verdict_length, dir: !$A.arr(byte, ld, 4096), dir_length: int dir_length, name: !$A.arr(byte, ln, 1024),
    name_length: int name_length, checkout: !$A.arr(byte, lc, 4096), checkout_length: int checkout_length, has_checkout: bool): void = let
   val path = new_path()
-  val path_end = fixture_path(path, dir, dir_length, verdict, name, name_length, "/before")
 in
-  if path_end >= 8192 then let
+  case+ fixture_path(path, dir, dir_length, verdict, name, name_length, "/before") of
+  | ~path_does_not_fit() => let
     val () = $A.free<byte>(path)
     val () = !g_count := !g_count + 1
     val () = refusal(verdict, name, name_length)
   in println! ("the path of `before` does not fit in 8191 bytes") end
-  else
+  | ~path_fits(_) =>
     case+ read_small(path) of
     | ~small_absent() => ()
     | ~small_too_large() => let
@@ -404,13 +416,13 @@ fn run_verdict {verdict_length:nat}{ld:agz}{dir_length:nat | dir_length <= 4096}
   (verdict: string verdict_length, dir: !$A.arr(byte, ld, 4096), dir_length: int dir_length, checkout: !$A.arr(byte, lc, 4096),
    checkout_length: int checkout_length, has_checkout: bool): void = let
   val path = new_path()
-  val path_end = path_join_bytes(path, 0, dir, dir_length, verdict)
 in
-  if path_end >= 8192 then let
+  case+ path_join_bytes(path, path_fits(0), dir, dir_length, verdict) of
+  | ~path_does_not_fit() => let
     val () = $A.free<byte>(path)
     val () = println! (verdict, ": the path does not fit in 8191 bytes")
   in !g_refused := !g_refused + 1 end
-  else
+  | ~path_fits(_) =>
     case+ read_directory(path) of
     | ~$R.err(e) => (case+ e of
         | $F.NotFound() => ()
