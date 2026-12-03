@@ -153,6 +153,9 @@ in
   | ~$R.err(_) => ~1
 end
 
+(* The owner's execute bit of a file's mode (S_IXUSR, 0100) *)
+#define OWNER_EXECUTE 64
+
 (* Whether the file at name is executable by its owner (the mode
    build-android.sh is written with is 0755) *)
 fn _is_executable {nn:pos | nn < 256} (name: string nn): bool = let
@@ -163,7 +166,7 @@ fn _is_executable {nn:pos | nn < 256} (name: string nn): bool = let
   val () = $A.free<byte>($A.thaw<byte>(path_frozen))
 in
   case+ mode of
-  | ~$R.ok(m) => (m / 64) % 2 = 1
+  | ~$R.ok(m) => (m / OWNER_EXECUTE) % 2 = 1
   | ~$R.err(_) => false
 end
 
@@ -174,8 +177,10 @@ fun _find_from {l:agz}{n:pos}{k:nat | k <= n}{lp:agz}{np:pos}{i:nat | i <= k + 1
   else if $S.match_at_arr(hay, i, needle, np) then true
   else _find_from(hay, k, needle, np, i + 1)
 
-(* Whether the file at name holds needle in its first 65536 bytes (the
-   files checked are a few hundred bytes) *)
+(* The bytes of a file _file_has reads (the files checked are a few hundred bytes) *)
+#define FILE_HAS_READ 65536
+
+(* Whether the file at name holds needle in its first FILE_HAS_READ bytes *)
 fn _file_has {nn:pos | nn < 256}{np:pos | np < 256} (name: string nn, needle: string np): bool = let
   val path_bytes = _path_of(name)
   val @(path_frozen, path_borrow) = $A.freeze<byte>(path_bytes)
@@ -186,10 +191,10 @@ fn _file_has {nn:pos | nn < 256}{np:pos | np < 256} (name: string nn, needle: st
   val needle_bytes = $A.alloc<byte>(np)
   val () = $A.write_text(needle_bytes, 0, $A.text_lit(needle), np)
   val @(needle_frozen, needle_borrow) = $A.freeze<byte>(needle_bytes)
-  val hay: [l:agz] $A.arr(byte, l, 65536) = $A.alloc<byte>(65536)
+  val hay: [l:agz] $A.arr(byte, l, FILE_HAS_READ) = $A.alloc<byte>(FILE_HAS_READ)
   val found = (case+ opened of
     | ~$R.ok(fd) => let
-        val got = $F.file_read(fd, hay, 65536)
+        val got = $F.file_read(fd, hay, FILE_HAS_READ)
         val () = $R.discard<int><$F.io_error>($F.file_close(fd))
       in
         case+ got of
@@ -207,7 +212,7 @@ fn _expect (ok: bool, what: string): bool =
   if ok then true
   else let val () = println! ("gen-pwa: ", what) in false end
 
-(* What generating wrote is there (the files the CI used to test and grep for in a step of check.yml, keyword: pwa-output, #1198); every missing piece is said *)
+(* What generating wrote is there, each missing piece said, so no workflow step tests the output again (#1198) *)
 fn _verify (): bool = let
   val page = _expect(_size_of("dist/pwa/index.html") >= 0, "dist/pwa/index.html is missing")
   val bridge = _expect(_size_of("dist/pwa/bridge.js") >= 0, "dist/pwa/bridge.js is missing")
