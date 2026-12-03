@@ -175,20 +175,20 @@ changed `#pub` declaration re-checks what depends on it).
 A fixture finds its edit by a marker (keyword: fixture anchors, #983): `before` is a line `(* fixture: <name> *)`
 that exists in the module for that purpose, or a code line such as a function's name, never a comment's prose
 (a reworded comment, or a keyword added to it, would break every fixture that anchors on it). The marker sits
-directly above the place the snippet goes. `tests/static/anchors.py` (in `checkers`, with its own accept and reject
+directly above the place the snippet goes. `anchors` (`tests/static/lints/src/bin/anchors.bats`, in `checkers`, with its own accept and reject
 trees in `tests/static/anchors/`) refuses a `before` that is a comment with no marker, one that is a line inside a block comment (a continuation
 line, found by reading the module's `(* *)` nesting; its tree has a `comment-continuation` reject), and one that no
-line of its `file` equals. It is Python as a stopgap (bats's `fixtures` cannot judge a `before`): bats#577 moves it.
+line of its `file` equals. It is a bats program of quire's (bats's `fixtures` cannot judge a `before`): bats#577 moves it.
 
 A reject fixture about a nonexhaustive match names the one constructor it is about (keyword: fixture among, #984): its
 `expect` is `function <name>`, `line <n>`, `pattern match is nonexhaustive:` and `among <Constructor>` (bats#573, in the
 compiler since the pin of 2026-10-29), written as patsopt prints the constructor, and its snippet is a match with one arm of
 another constructor (nothing spells out the datatype's other constructors, so adding one breaks no fixture). The expect is
 written by hand in that form: `bats fixtures --bless` writes the full error, which is the form this removes. A nested
-constructor keeps the arms that make patsopt print it (`Fixed(Grey())` needs the other `Fixed` arms). `tests/static/among.py`
+constructor keeps the arms that make patsopt print it (`Fixed(Grey())` needs the other `Fixed` arms). `among` (`tests/static/lints/src/bin/among.bats`)
 (in `checkers`, with its trees in `tests/static/among/`) refuses an `expect` that says `pattern match is nonexhaustive` in any
-other form: constructors listed line for line (one or several) or more than one `among` line. Python as a stopgap, as anchors.py
-is (bats's `fixtures` accepts both forms and cannot refuse one); it is deleted with anchors.py.
+other form: constructors listed line for line (one or several) or more than one `among` line. A bats program of quire's, as `anchors`
+is (bats's `fixtures` accepts both forms and cannot refuse one).
 
 ### The solver fixtures written from the sources (keyword: solver fixtures, #837 to #841, pieces of #594)
 
@@ -232,8 +232,8 @@ false claim.
   variables, only where they are literals, so its fixtures call the guard at the literal word of the first constant
   (accept) and at the word one off (reject); the array `iarr_*` rows are the int range, with a `[1 == 2]` probe and the
   largest int plus one (#876).
-* Python, as every `tests/static` checker: they extend and import `proofs_audit.py`, `mutation_check.py`
-  and `solver.py`, which read text and run patsopt, before any bats program is built.
+* Python, as the checkers they build on: they extend and import `proofs_audit.py`, `mutation_check.py`
+  and `solver.py`, which read text and run patsopt.
 
 ### The merge queue (#586)
 
@@ -534,7 +534,7 @@ or with `BATS_REPOSITORY=<the clone>` and no flag (the flag wins).
   shared by every checkout of the machine (#499). Set it in the profile.
 * The e2e suite runs through the app's generator, `./dist/debug/gen-pwa test [--timings
   <dir>] [-- <playwright args> <spec>...]` (pwa's `test_run`, bats-lang/pwa#82), after `bats
-  build`, `./dist/debug/gen-pwa`, `scripts/sync-clients.sh dist/pwa` and `cp -R homepage
+  build`, `./dist/debug/gen-pwa`, `tools/sync-clients/dist/debug/sync_clients dist/pwa` (built by `bats build` in `tools/sync-clients`) and `cp -R homepage
   dist/pwa/homepage` (`e2e/about.spec.js` reads the home page). It serves `dist/pwa` at a port
   the kernel picks, takes a slot, checks that `PLAYWRIGHT_BROWSERS_PATH` holds the headless
   Chromium this Playwright expects (it never downloads one), and runs the `@serial` tests alone
@@ -545,7 +545,7 @@ or with `BATS_REPOSITORY=<the clone>` and no flag (the flag wins).
   **The tight loop** (keyword: e2e loop): to edit, build and test again, gen-pwa is not rebuilt (it
   changes only with `src/bin/gen-pwa.bats` or the way the pwa is assembled): `bats build --only debug
   --only wasm`, then `cp dist/debug/quire.wasm dist/pwa/app.wasm` (the two are byte-identical), then
-  `./dist/debug/gen-pwa test -- <spec>`. The full build, gen-pwa and `scripts/sync-clients.sh` are for
+  `./dist/debug/gen-pwa test -- <spec>`. The full build, gen-pwa and the sync clients command are for
   the final evidence, when the Done-when names it.
 
 ## Running the e2e flight recorder on a local machine: tracefs and a non-root user (quire#765)
