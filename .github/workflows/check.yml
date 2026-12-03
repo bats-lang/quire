@@ -91,13 +91,20 @@ jobs:
         working-directory: tools/job-clock
         run: bats build
 
-      # The queue run's number, the last path segment of its URL (keyword: memo transfer, #1113)
+      # The queue run's number, the last path segment of its URL, cut by the bats program
+      # tools/run-id (keyword: memo transfer, #1113; run id, #1200). pwa's action has set bats
+      # up in this job when skip is true (a push), so the program is built where it is used
+      - name: Build the run id command
+        if: steps.queue.outputs.skip == 'true'
+        working-directory: tools/run-id
+        run: bats build
+
       - name: The queue run's number
         id: number
         if: steps.queue.outputs.skip == 'true'
         env:
           RUN_URL: ${{ steps.queue.outputs.run-url }}
-        run: echo "id=${RUN_URL##*/}" >> "$GITHUB_OUTPUT"
+        run: tools/run-id/dist/debug/run_id "$RUN_URL" >> "$GITHUB_OUTPUT"
 
       - name: How long the job took
         if: always()
@@ -308,25 +315,9 @@ jobs:
       - name: Check the version
         run: tests/version/same.sh
 
-      - name: Verify PWA output
-        run: |
-          test -f dist/pwa/index.html
-          test -f dist/pwa/bridge.js
-          test -f dist/pwa/app.wasm
-          test -x dist/android/build-android.sh
-          test -s dist/android/smoke-tap-result.js
-          grep -q '"appId": "dev.middlefield.quire"' dist/android/capacitor.config.json
-          # the icons the manifest names, and the EPUBs the app opens
-          test -s dist/pwa/icon-192.png
-          test -s dist/pwa/icon-512.png
-          grep -q 'android:mimeType="application/epub+zip"' dist/android/intent-filters.xml
-          echo "PWA verification passed"
-
       # A book for the Android smoke test to open the app with
       - name: Make the book to share
-        run: >-
-          node -e "import('./e2e/create-epub.js').then(m => require('fs').writeFileSync('dist/android/smoke-share.epub',
-          m.createEpub({ title: 'Shared With Quire', author: 'Smoke Test', chapters: 2, storeChapters: true })))"
+        run: node e2e/make-smoke-share.js dist/android/smoke-share.epub
 
       # The PWA and the Android project, for the Android jobs and the e2e
       # groups (which add the home page themselves: the Android project
@@ -415,6 +406,12 @@ jobs:
       - name: Review churn tests
         if: steps.app.outcome == 'success'
         working-directory: tools/review-churn
+        run: bats test --repository $BATS_REPOSITORY
+
+      # The run id command (tools/run-id, #1200): the run number at the end of a run's URL
+      - name: Run id tests
+        if: steps.app.outcome == 'success'
+        working-directory: tools/run-id
         run: bats test --repository $BATS_REPOSITORY
 
       # The job clock command (tools/job-clock, #1195): the seconds between two modification times
@@ -651,22 +648,22 @@ jobs:
           # shots are empty boxes without one (quire#359, #932; vertical.spec.js checks it)
           japanese-font: "true"
 
+      - name: Set up bats
+        if: env.GROUP_RUN == 'yes'
+        uses: bats-lang/bats/.github/actions/setup@beea2e7268f70d3fe490fd2a10b4f61c53a5e949 # bats main beea2e7
+
+      # the evidence check is a bats program (quire#1193, bats-lang/repository-prototype#753)
+      - name: Build the evidence check
+        if: env.GROUP_RUN == 'yes'
+        working-directory: tools/evidence-check
+        run: bats build
+
       # Each spec of the group, and only those: the filters must name
       # exactly as many files as the group lists
       - name: Run e2e tests
         id: tests
         if: env.GROUP_RUN == 'yes'
-        run: |
-          specs=$(scripts/ci-groups.py members e2e ${{ matrix.group }})
-          listed=$(npx playwright test --list $specs | tail -1)
-          echo "$listed"
-          echo "$listed" | grep -q " in $(echo "$specs" | wc -l) files$" || { echo "::error::the group's filters do not name exactly its $(echo "$specs" | wc -l) specs"; exit 1; }
-          # through gen-pwa test (pwa#82, #499): dist/pwa served at a port
-          # the kernel picks, the tests that measure time (tagged @serial)
-          # alone on one worker first, then the others; each run's JSON
-          # report in the timings directory (serial.json, parallel.json)
-          mkdir -p "$RUNNER_TEMP/e2e-timings"
-          ./dist/debug/gen-pwa test --timings "$RUNNER_TEMP/e2e-timings" -- --reporter=list,html,json,./e2e/evidence-reporter.js $specs
+        run: scripts/ci-groups.py e2e ${{ matrix.group }} "$RUNNER_TEMP/e2e-timings"
         env:
           PLAYWRIGHT_HTML_OPEN: never
 
@@ -677,7 +674,7 @@ jobs:
       # tooling: the check and the summary move to gen-pwa test's evidence check with bats-lang/pwa#260
       - name: Evidence check
         if: always() && env.GROUP_RUN == 'yes'
-        run: node e2e/evidence-check.js "$RUNNER_TEMP/e2e-timings" --results test-results --require-report --require-capture --group "${{ matrix.group }}" --summary "e2e-screenshots-${{ matrix.group }},e2e-report-${{ matrix.group }},e2e-stall-captures-${{ matrix.group }}"
+        run: tools/evidence-check/dist/debug/evidence_check "$RUNNER_TEMP/e2e-timings" --results test-results --require-report --require-capture --group "${{ matrix.group }}" --summary "e2e-screenshots-${{ matrix.group }},e2e-report-${{ matrix.group }},e2e-stall-captures-${{ matrix.group }}"
 
       # Chromium's public AddressSanitizer build (pinned by file and SHA-256; position 1625077, Chromium 149.0.7827.0, the
       # branch of the headless shell the suite runs; the server's md5 of the file was checked against the download), run on
@@ -722,13 +719,13 @@ jobs:
 
       - name: Sanitizer reports
         if: always() && env.GROUP_RUN == 'yes' && matrix.group == 'reading-tools'
-        run: node e2e/evidence-check.js --sanitizer "$QUIRE_SANITIZER_LOGS"
+        run: tools/evidence-check/dist/debug/evidence_check --sanitizer "$QUIRE_SANITIZER_LOGS"
         env:
           QUIRE_SANITIZER_LOGS: ${{ runner.temp }}/sanitizer-reports
 
       - name: Evidence check of the sanitizer run
         if: always() && env.GROUP_RUN == 'yes' && matrix.group == 'reading-tools'
-        run: node e2e/evidence-check.js "$RUNNER_TEMP/sanitizer-timings" --results test-results-sanitizer --require-report
+        run: tools/evidence-check/dist/debug/evidence_check "$RUNNER_TEMP/sanitizer-timings" --results test-results-sanitizer --require-report
 
       - name: Upload sanitizer reports
         if: always() && env.GROUP_RUN == 'yes' && matrix.group == 'reading-tools'
@@ -809,8 +806,8 @@ jobs:
   # The one check main's branch protection requires: every group passed
   # (a group skipped or cancelled is not a pass). A group the plan showed
   # unaffected (#619) is a job that ran and ended after its first step, so it
-  # passes as itself, and the plan's selection is printed here, beside the
-  # results, with the reason of each path in the plan job's summary
+  # passes as itself, and the plan's selection and the reason of each path are
+  # in the plan job's log and summary
   check:
     if: always() && github.event.action != 'destroyed'
     needs: [plan, queue, checked, build, static, e2e]
@@ -830,49 +827,24 @@ jobs:
         working-directory: tools/job-clock
         run: bats build
 
-      # What the plan selected, printed beside the results (as the aggregator
-      # printed it before the action of repository-prototype, #328)
-      - name: What the plan selected
-        env:
-          E2E_RUN: ${{ needs.plan.outputs.e2e_run }}
-          STATIC_RUN: ${{ needs.plan.outputs.static_run }}
-        run: |
-          echo "e2e groups run (false: shown unaffected by the change): $E2E_RUN"
-          echo "static members run, by group: $STATIC_RUN"
+      # No shell in this job's summary (quire#1201, we write bats, not shell): the plan job
+      # prints what it selected (`scripts/ci-groups.py plan`, its summary), and the two
+      # facts only this job has are in step names, which take expressions (the queue's
+      # reason and run: queue-passed, #882; a draft's scope: #978, keyword: draft)
 
       # The app's check failed: `build` went on to the end as a success so that
-      # this is the one failed job of the run (keyword: checked app, #974)
-      - name: The app passed its check
-        env:
-          APP_CHECK: ${{ needs.checked.outputs.app }}
-        run: |
-          if [ "$APP_CHECK" != success ]; then
-            echo "::error::bats check of the app did not pass (the step 'Check the app' of job checked ended: '$APP_CHECK')"
-            exit 1
-          fi
-
-      # Why the groups did not run again, when they did not: the queue run that
-      # passed this commit (pwa's queue-passed, #882). No compiler is set up in
-      # this job, so the only avenue is the shell that already prints above
-      - name: Why the groups did not run again
-        env:
-          QUEUE_SKIP: ${{ needs.queue.outputs.skip }}
-          QUEUE_RUN_URL: ${{ needs.queue.outputs.run_url }}
-          QUEUE_REASON: ${{ needs.queue.outputs.reason }}
-        run: |
-          echo "queue-passed: skip=$QUEUE_SKIP: $QUEUE_REASON"
-          echo "queue-passed run: $QUEUE_RUN_URL"
-          echo "queue-passed: skip=$QUEUE_SKIP, $QUEUE_REASON ($QUEUE_RUN_URL)" >> "$GITHUB_STEP_SUMMARY"
+      # this is the one failed job of the run (keyword: checked app, #974). The
+      # aggregator reads a job's result, so the app's outcome is given to it as one
+      - name: The app passed its check (the step 'Check the app' of job checked)
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2e0d877109a800b2ab7498b73ec703468f981fd6 # repository-prototype main 2e0d877
+        with:
+          jobs: app
+          results: ${{ toJSON(fromJSON(format('{{"app":{{"result":"{0}"}}}}', needs.checked.outputs.app))) }}
 
       # A draft pull request ran `plan` and `build` only (#978, keyword: draft):
       # `check` asks for those two and says so, so a draft head has a completed
-      # `check` run that a reviewer can read, and the summary says what it was
-      - name: A draft ran plan and build only
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        run: |
-          echo "### Draft: plan and build only" >> "$GITHUB_STEP_SUMMARY"
-          echo "static, e2e and android are not run for a draft; marking the pull request ready runs the whole check on this head." >> "$GITHUB_STEP_SUMMARY"
-      - name: Plan and build passed
+      # `check` run that a reviewer can read
+      - name: Plan and build passed (a draft; static, e2e and android are not run, marking the pull request ready runs the whole check on this head)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
         uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2e0d877109a800b2ab7498b73ec703468f981fd6 # repository-prototype main 2e0d877
         with:
@@ -882,7 +854,7 @@ jobs:
       # Every job in needs must have passed: skipped, cancelled and failed are
       # not a pass, and a job missing from needs fails (repository-prototype's
       # check-aggregate, #328, called by commit)
-      - name: Every group passed
+      - name: Every group passed (queue-passed skip=${{ needs.queue.outputs.skip }}, ${{ needs.queue.outputs.reason }}, ${{ needs.queue.outputs.run_url }})
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
         uses: bats-lang/repository-prototype/.github/actions/check-aggregate@2e0d877109a800b2ab7498b73ec703468f981fd6 # repository-prototype main 2e0d877
         with:

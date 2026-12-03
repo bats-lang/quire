@@ -334,6 +334,12 @@ class Workflow(unittest.TestCase):
         relock = (ROOT / '.github' / 'workflows' / 'relock.yml').read_text()
         self.assertIn('bats-lang/pwa/.github/actions/queue-passed\n', relock)
 
+    def test_the_check_job_writes_no_summary_of_its_own(self):
+        """#1201: the check job's facts are step names and the aggregator's, not `echo` into
+        the step summary (we write bats, not shell)."""
+        self.assertNotIn('GITHUB_STEP_SUMMARY', self.job('check'))
+        self.assertIn('jobs: app', self.job('check'))
+
     def test_the_build_the_android_job_and_the_release_do_not_read_the_queue(self):
         for name in ('checked', 'build', 'android', 'play-internal'):
             with self.subTest(name):
@@ -354,7 +360,9 @@ class Workflow(unittest.TestCase):
         # the push without a queue run saves what its own cold run made, as before
         self.assertIn("(github.event_name == 'pull_request' || github.event_name == 'push')", static)
         self.assertIn('run_id: ${{ steps.number.outputs.id }}', self.job('queue'))
-        self.assertIn("RUN_URL##*/", self.job('queue'))
+        # the number is cut by the bats program tools/run-id, not by a shell expansion (#1200)
+        self.assertIn('run: tools/run-id/dist/debug/run_id "$RUN_URL" >> "$GITHUB_OUTPUT"', self.job('queue'))
+        self.assertNotIn('RUN_URL##', self.job('queue'))
 
     def test_a_merge_group_plans_the_whole_check(self):
         scope = self.job('plan')[self.job('plan').index('id: scope'):]
