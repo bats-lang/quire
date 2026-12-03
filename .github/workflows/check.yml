@@ -283,8 +283,12 @@ jobs:
 
       # The OAuth clients it signs in with: public IDs, committed in
       # scripts/sync-clients.env
+      - name: Build the sync clients command
+        working-directory: tools/sync-clients
+        run: bats build
+
       - name: Sync clients
-        run: scripts/sync-clients.sh dist/pwa
+        run: tools/sync-clients/dist/debug/sync_clients dist/pwa
 
       # The Android project's committed lock, beside its build-android.sh: the
       # script installs from it with --frozen-lockfile, so the android job fails
@@ -411,6 +415,12 @@ jobs:
       - name: Job clock tests
         if: steps.app.outcome == 'success'
         working-directory: tools/job-clock
+        run: bats test --repository $BATS_REPOSITORY
+
+      # The OAuth clients command (tools/sync-clients, #923): the form of each client ID and the line of the env file that holds it
+      - name: Sync clients tests
+        if: steps.app.outcome == 'success'
+        working-directory: tools/sync-clients
         run: bats test --repository $BATS_REPOSITORY
 
       # The capped layout waits of the e2e helpers, in node with a fake page
