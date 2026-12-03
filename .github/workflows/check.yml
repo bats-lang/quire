@@ -883,8 +883,19 @@ jobs:
       checks: read
       statuses: read
     steps:
-      - name: Start the job's clock
-        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
+      # the seconds since the runner wrote the event file, when the job began
+      # Two commits deep: the commit bats names is a pull request's head, the merge's second parent
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Set up bats
+        uses: bats-lang/bats/.github/actions/setup@beea2e7268f70d3fe490fd2a10b4f61c53a5e949 # bats main beea2e7
+
+      - name: Build the job clock command
+        working-directory: tools/job-clock
+        run: bats build
 
       - name: The pull request is past pitboss's plan check
         env:
@@ -894,7 +905,7 @@ jobs:
 
       - name: How long the job took
         if: always()
-        run: echo "job took $(( $(date +%s) - JOB_STARTED )) s"
+        run: tools/job-clock/dist/debug/job_clock "$GITHUB_EVENT_PATH" "$RUNNER_TEMP/job-clock-now"
 
   # The Android app (AAB and APK), built by the pwa package's workflow and
   # signed with this repository's secrets; see ANDROID.md. Every run whose
