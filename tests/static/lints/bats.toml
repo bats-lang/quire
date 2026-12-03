@@ -6,6 +6,11 @@ unsafe = false
 [dependencies]
 "array" = ""
 "arith" = ""
+"builder" = ""
 "env" = ""
 "file" = ""
+"list" = ""
+"process" = ""
 "result" = ""
+"sha256" = ""
+"zip" = ""
