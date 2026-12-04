@@ -5234,11 +5234,44 @@ implement load_shown (outcome) =
 implement $P.dispose<text_either>(text) = text_either_free(text)
 implement $P.dispose<outside_text>(text) = outside_text_free(text)
 
+(* How many inflate blocks one step of a chapter's text takes before the load yields to the timer (quire#1080, #1300) *)
+#define TEXT_STEP_BLOCKS 16
+
+(* The most steps of one chapter's text: a stream of 256 MiB of at least 3 bits a block is under 700 million blocks, 16 a step, under 44 million
+   steps; a step is at least one block, so the count ends the recursion, and a text that needs more is abandoned and answers none, which the callers read as an unreadable chapter *)
+#define TEXT_STEPS_MOST 100000000
+
+(* A step given up: its state is freed and the compressed entry given back *)
+fn _chapter_text_dropped {arena_loc:addr}{kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}
+  (lent: $A.arrx_lent(l, n, arena_loc) | owner: piece_owner(n, arena_loc), step: text_step(kind, cs, l, n)): $P.promise(text_either, $P.Chained) = let
+  val back = text_step_abandon(step)
+  val () = piece_free(owner, $A.barr_to_arrx(lent | back))
+in $P.ret<text_either>(TextEitherNone()) end
+
+(* The inflate of a chapter's text a few blocks at a time, the timer between the steps: a load superseded since (its generation is
+   no longer the last) frees the state and the compressed entry and answers none (keyword: text-step, #1300) *)
+fun _chapter_text_steps {arena_loc:addr}{kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}{fuel:nat} .<fuel>.
+  (lent: $A.arrx_lent(l, n, arena_loc) | fuel: int fuel, generation: int, owner: piece_owner(n, arena_loc), step: text_step(kind, cs, l, n))
+  : $P.promise(text_either, $P.Chained) =
+  case+ step of
+  | ~TextStepDone(back, taken) => let
+      val () = piece_free(owner, $A.barr_to_arrx(lent | back))
+    in $P.ret<text_either>(text_either_of_taken(taken)) end
+  | other =>
+    if fuel <= 0 then _chapter_text_dropped(lent | owner, other)
+    else if generation <> !_load_generation then _chapter_text_dropped(lent | owner, other)
+    else let
+      val next = text_step_next(other, TEXT_STEP_BLOCKS)
+    in
+      (* a timer's status carries nothing *)
+      $P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => _chapter_text_steps(lent | fuel - 1, generation, owner, next))
+    end
+
 (* The text of the chapter entry [data_offset, data_offset + data_size): read as outside cells of the book's outside copy when it
-   has one (the browser decompresses them), else taken in the app (zip's inflate) as before; the sum the archive states is
+   has one (the browser decompresses them), else taken in the app (zip's inflate, in steps) as before; the sum the archive states is
    checked on the inflated cells either way (quire#529, #849; keyword: outside-chain) *)
 fn _chapter_text {file_size:pos}{data_offset:nat}{data_size:pos | data_offset + data_size <= file_size; data_size <= 268435456}{name_offset:nat}
-  (serial: int, file_size: int file_size, data_offset: int data_offset, data_size: int data_size, method: $Z.compression, name_offset: int name_offset)
+  (serial: int, generation: int, file_size: int file_size, data_offset: int data_offset, data_size: int data_size, method: $Z.compression, name_offset: int name_offset)
   : $P.promise(text_either, $P.Chained) =
   case+ book_entry_sum(serial, name_offset) of
   | ~SumUnknown() => $P.ret<text_either>(TextEitherNone())
@@ -5252,9 +5285,8 @@ fn _chapter_text {file_size:pos}{data_offset:nat}{data_size:pos | data_offset + 
          | ~Piece(compressed_owner, compressed) => let
              val _ = book_read(serial, file_size, data_offset, compressed, data_size)
              val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
-             val @(compressed_back, text) = take_text_proved_sum(compressed_length | entry_method_of(method), compressed_barr, data_size, want_high, want_low)
-             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
-           in $P.ret<text_either>(text_either_of_taken(text)) end))
+             val first = text_step_start(compressed_length | entry_method_of(method), compressed_barr, data_size, true, want_high, want_low)
+           in _chapter_text_steps(compressed_lent | TEXT_STEPS_MOST, generation, compressed_owner, first) end))
 
 
 (* The entries the @import rules of a sheet name, in order: the paths are relative to the sheet's own directory *)
@@ -5417,7 +5449,7 @@ fun _font_jobs_chain {count:nat} .<count>.
   | ~FontJobsCons(fs, data_offset, data_size, method, name_offset, face, weight, style, rest) =>
     if generation <> !_load_generation then let val () = _font_jobs_free(rest) in $P.ret<int>(0) end
     else
-      $P.and_then<text_either><int>(_chapter_text(serial, fs, data_offset, data_size, method, name_offset), llam(either) =>
+      $P.and_then<text_either><int>(_chapter_text(serial, generation, fs, data_offset, data_size, method, name_offset), llam(either) =>
         $P.and_then<int><int>(_font_jobs_chain(serial, generation, rest), llam(more) =>
           $P.ret<int>(_font_added(generation, face, weight, style, either) + more)))
 
@@ -5508,11 +5540,11 @@ fun _sheet_named {g:int | g == 1 || g == 2}{file_size,name_offset,name_len:int}{
     case+ hit of
     | ~EntryMiss() => $P.ret<int>(0)
     | ~EntryHit(data_offset, data_size, method, found_offset, found_len) =>
-      $P.and_then<text_either><int>(_chapter_text(serial, file_size, data_offset, data_size, method, found_offset), llam(first) => let
+      $P.and_then<text_either><int>(_chapter_text(serial, generation, file_size, data_offset, data_size, method, found_offset), llam(first) => let
         val ~SheetNamesCell(names) = _sheet_imports_of(serial, file_size, found_offset, found_len, first)
       in
         $P.and_then<int><int>(_sheets_chain(layout, serial, file_size, names, depth + 1, generation), llam(_) =>
-          $P.and_then<text_either><int>(_chapter_text(serial, file_size, data_offset, data_size, method, found_offset), llam(second) =>
+          $P.and_then<text_either><int>(_chapter_text(serial, generation, file_size, data_offset, data_size, method, found_offset), llam(second) =>
             $P.ret<int>(_sheet_added(layout, serial, file_size, found_offset, found_len, generation, second))))
       end)
   end
@@ -5567,7 +5599,7 @@ fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index,
   | ~ChaptersUnknown() => $P.ret<load_outcome>(SpineNotRead())
   | ~ChapterNone(_) => $P.ret<load_outcome>(NoSuchChapter())
   | ~ChapterGot(file_size, chapter_start, compressed_size, method, chapter_name_offset, _, dir_len, _, _) =>
-    $P.and_then<text_either><load_outcome>(_chapter_text(serial, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
+    $P.and_then<text_either><load_outcome>(_chapter_text(serial, generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
       case+ either of
       | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) =>
              if generation <> !_load_generation then let
@@ -5598,7 +5630,7 @@ fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index,
                val () = _fixed_fit()
              in $P.ret<load_outcome>(ChapterShown()) end
       | ~TextEitherNoRoom() => $P.ret<load_outcome>(NoRoomForChapter())
-      | ~TextEitherNone() => $P.ret<load_outcome>(ChapterNotRead()))
+      | ~TextEitherNone() => $P.ret<load_outcome>(if generation <> !_load_generation then ChapterSuperseded() else ChapterNotRead()))
 
 (* The document's queued operations are applied, and a new document is opened: what was written is there for what follows *)
 fn _document_again {doc_location:agz} (doc: $D.document(doc_location)): [fresh:agz] $D.document(fresh) = let
@@ -5621,9 +5653,14 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
       val () = (case+ reading_get() of
         | @(page, page_count, chapter, _) => reading_set(@(page, page_count, chapter, chapter_count)))
     in
-      $P.and_then<text_either><load_outcome>(_chapter_text(serial, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
+      $P.and_then<text_either><load_outcome>(_chapter_text(serial, generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
       case+ either of
-      | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) => let
+      | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) =>
+        (* a load superseded while its text was taken in steps shows nothing and leaves the newer load's pending overlay (#1300) *)
+        if generation <> !_load_generation then let
+          val () = text_give_back(text_array_owner, xhtml)
+        in $P.ret<load_outcome>(ChapterSuperseded()) end
+        else let
                   (* the text is the barr of the take, as the facing page's is (#568, #849) *)
                   val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
                   val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
@@ -5761,7 +5798,9 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
       | ~TextEitherNoRoom() => let
           val () = _overlay_pending_put(NoOverlayPending())
         in $P.ret<load_outcome>(NoRoomForChapter()) end
-      | ~TextEitherNone() => let
+      | ~TextEitherNone() =>
+        if generation <> !_load_generation then $P.ret<load_outcome>(ChapterSuperseded())
+        else let
           val () = _overlay_pending_put(NoOverlayPending())
         in $P.ret<load_outcome>(ChapterNotRead()) end)
     end
