@@ -4023,6 +4023,22 @@ in dir_len end
    chapter began loading is not shown (its element is gone) *)
 val _load_generation = ref<int>(0)
 
+(* The search's number: a new search makes the one before it stop *)
+val _search_generation = ref<int>(0)
+
+(* The number of the pass that counts the content nodes of the chapters that hold annotations (#525), so an annotation row says
+   where in the book its node is, as a search hit does. A new pass makes the one before it stop *)
+val _places_generation = ref<int>(0)
+
+(* Whose generation a stepped take watches (quire#1301): the chapter loads', the search's or the places pass's *)
+datatype text_watch = WatchLoad | WatchSearch | WatchPlaces
+
+fn _text_watch_current (watch: text_watch, generation: int): bool =
+  case+ watch of
+  | WatchLoad() => generation = !_load_generation
+  | WatchSearch() => generation = !_search_generation
+  | WatchPlaces() => generation = !_places_generation
+
 (* The image viewer's image's id, "image-full" *)
 fn _viewer_id (): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id_len), int id_len) = let
   val id = $A.alloc<byte>(10)
@@ -5251,7 +5267,7 @@ in $P.ret<text_either>(TextEitherNone()) end
 (* The inflate of a chapter's text a few blocks at a time, the timer between the steps: a load superseded since (its generation is
    no longer the last) frees the state and the compressed entry and answers none (keyword: text-step, #1300) *)
 fun _chapter_text_steps {arena_loc:addr}{kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}{fuel:nat} .<fuel>.
-  (lent: $A.arrx_lent(l, n, arena_loc) | fuel: int fuel, generation: int, owner: piece_owner(n, arena_loc), step: text_step(kind, cs, l, n))
+  (lent: $A.arrx_lent(l, n, arena_loc) | fuel: int fuel, watch: text_watch, generation: int, owner: piece_owner(n, arena_loc), step: text_step(kind, cs, l, n))
   : $P.promise(text_either, $P.Chained) =
   case+ step of
   | ~TextStepDone(back, taken) => let
@@ -5259,13 +5275,21 @@ fun _chapter_text_steps {arena_loc:addr}{kind:$Z.inflate_kind}{cs:$A.cells}{l:ag
     in $P.ret<text_either>(text_either_of_taken(taken)) end
   | other =>
     if fuel <= 0 then _chapter_text_dropped(lent | owner, other)
-    else if generation <> !_load_generation then _chapter_text_dropped(lent | owner, other)
+    else if not(_text_watch_current(watch, generation)) then _chapter_text_dropped(lent | owner, other)
     else let
       val next = text_step_next(other, TEXT_STEP_BLOCKS)
     in
       (* a timer's status carries nothing *)
-      $P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => _chapter_text_steps(lent | fuel - 1, generation, owner, next))
+      $P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => _chapter_text_steps(lent | fuel - 1, watch, generation, owner, next))
     end
+
+(* An entry's text, not checked against a sum, taken in steps while the watched generation is current: the search's and the places pass's
+   take (quire#1301); the compressed entry is lent as a barr and given back with the owner, whatever the answer *)
+fn _text_stepped {arena_loc:addr}{l:agz}{n:pos}{cs:$A.cells}
+  (length: $A.CLEN(cs, n), lent: $A.arrx_lent(l, n, arena_loc) | watch: text_watch, generation: int, owner: piece_owner(n, arena_loc),
+   compressed: $A.barr(l, n, cs), n: int n, method: $Z.compression): $P.promise(text_either, $P.Chained) = let
+  val first = text_step_start(length | entry_method_of(method), compressed, n, false, 0, 0)
+in _chapter_text_steps(lent | TEXT_STEPS_MOST, watch, generation, owner, first) end
 
 (* The text of the chapter entry [data_offset, data_offset + data_size): read as outside cells of the book's outside copy when it
    has one (the browser decompresses them), else taken in the app (zip's inflate, in steps) as before; the sum the archive states is
@@ -5286,7 +5310,7 @@ fn _chapter_text {file_size:pos}{data_offset:nat}{data_size:pos | data_offset + 
              val _ = book_read(serial, file_size, data_offset, compressed, data_size)
              val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
              val first = text_step_start(compressed_length | entry_method_of(method), compressed_barr, data_size, true, want_high, want_low)
-           in _chapter_text_steps(compressed_lent | TEXT_STEPS_MOST, generation, compressed_owner, first) end))
+           in _chapter_text_steps(compressed_lent | TEXT_STEPS_MOST, WatchLoad(), generation, compressed_owner, first) end))
 
 
 (* The entries the @import rules of a sheet name, in order: the paths are relative to the sheet's own directory *)
@@ -6445,7 +6469,6 @@ datavtype search_cell =
   | SearchNone of ()
 
 val _search = ref<search_cell>(SearchNone())
-val _search_generation = ref<int>(0)
 (* The hit shown, and whether a hit was jumped to since the search opened *)
 val _hit_current = ref<Int>(~1)
 val _hit_jumped = ref<bool>(false)
@@ -7086,19 +7109,16 @@ fun _search_chapters {chapter,chapter_count:nat} .<max(chapter_count - chapter, 
        | ~Piece(compressed_owner, compressed) => let
            val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
          in
-          (* one task for each chapter, as the platform's decompress gave one (#849, async-yield): the take,
-             TAKEN_of and the walk are all in the continuation, so the proof never crosses a task *)
-          $P.finish<Int>($P.vow($TM.timer_set(0)), llam(_) => let
-           (* the entry's bytes are lent as a barr and taken with the proofs the walks take (#849); an entry
-              of over 1048576 bytes is taken whole too (arena-text) *)
-           val taken_text = (let
-               val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
-               val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
-               val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
-             in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
-           val () = (case+ taken_text of
-             | ~TextTaken(inflates, text_of, held, length | text_array_owner, xhtml, xhtml_size) => let
-                 prval taken = TEXT_TAKEN_inflated(TAKEN_of(inflates, text_of, held))
+          (* one task for each chapter, as the platform's decompress gave one (#849, async-yield), then the inflate in steps of a few blocks
+             with the timer between them (#1301); the walk is in the continuation, so the proof never crosses a task. A search that a newer one
+             superseded frees the state and the entry and walks nothing *)
+          $P.finish<text_either>($P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => let
+              val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+            in _text_stepped(compressed_length, compressed_lent | WatchSearch(), generation, compressed_owner, compressed_barr, compressed_size, method) end),
+            llam(either) => let
+           (* the entry's bytes are taken with the proofs the walks take (#849); an entry of over 1048576 bytes is taken whole too (arena-text) *)
+           val () = (case+ either of
+             | ~TextEither(taken, _, _ | text_array_owner, xhtml, xhtml_size, _) => let
                  val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
                  val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
                  val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
@@ -7107,14 +7127,12 @@ fun _search_chapters {chapter,chapter_count:nat} .<max(chapter_count - chapter, 
                  val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
                  val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
                in text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen)) end
-             | other => text_taken_free(other))
+             | ~TextEitherNone() => ()
+             | ~TextEitherNoRoom() => ())
          in _search_chapters(serial, chapter + 1, chapter_count, generation) end)
          end))
 
-(* The pass that counts the content nodes of the chapters that hold
-   annotations (#525), so an annotation row says where in the book its
-   node is, as a search hit does. A new pass makes the one before it stop *)
-val _places_generation = ref<int>(0)
+(* The pass that counts the content nodes of the chapters that hold annotations (#525) is stopped by a newer pass (_places_generation, above) *)
 
 (* Counts the content nodes of the chapter data[0, n), as render and a search number them *)
 fn _count_nodes {data_location:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
@@ -7147,17 +7165,13 @@ fun _places_chapters {after:int | after >= ~1}{bound:nat} .<max(bound - after, 0
          | ~Piece(compressed_owner, compressed) => let
              val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
            in
-            (* one task for each chapter, as the search's is (#849, async-yield) *)
-            $P.finish<Int>($P.vow($TM.timer_set(0)), llam(_) => let
-             (* taken as the search's is (#849) *)
-             val taken_text = (let
-                 val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
-                 val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
-                 val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
-               in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
-             val () = (case+ taken_text of
-               | ~TextTaken(inflates, text_of, held, length | text_array_owner, xhtml, xhtml_size) => let
-                   prval taken = TEXT_TAKEN_inflated(TAKEN_of(inflates, text_of, held))
+            (* one task for each chapter, as the search's is (#849, async-yield), the inflate in steps as the search's (#1301) *)
+            $P.finish<text_either>($P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => let
+                val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+              in _text_stepped(compressed_length, compressed_lent | WatchPlaces(), generation, compressed_owner, compressed_barr, compressed_size, method) end),
+              llam(either) => let
+             val () = (case+ either of
+               | ~TextEither(taken, _, _ | text_array_owner, xhtml, xhtml_size, _) => let
                    val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
                    val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
                    val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
@@ -7167,7 +7181,8 @@ fun _places_chapters {after:int | after >= ~1}{bound:nat} .<max(bound - after, 0
                    val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
                    val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
                  in text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen)) end
-               | other => text_taken_free(other))
+               | ~TextEitherNone() => ()
+               | ~TextEitherNoRoom() => ())
            in _places_chapters(serial, chapter, bound, generation) end)
            end))
   end
