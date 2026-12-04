@@ -408,6 +408,15 @@ export const w3cBooks = {
     ${SVG_PAINTED_BY_PAGE}`, { head: '<style type="text/css">.fil0 { fill: red; }</style>' }, { properties: 'svg' })],
     spine: [{ idref: 'one' }],
   })),
+  // an svg's own <style> is not collected for the pictures of the chapter (quire#1149): the second svg has no style and no
+  // page style paints it, so it is black, as it would not be were the first one's rule held for it
+  'svg-style-not-shared': book(() => packageEpub({
+    title: 'Two inline SVGs, one with its own style',
+    items: [page('one', `<p>The first image is red, the second is black.</p>
+    ${SVG_INLINE}
+    ${SVG_PAINTED_BY_PAGE}`, {}, { properties: 'svg' })],
+    spine: [{ idref: 'one' }],
+  })),
   // the budget of the page's svg style (16384 bytes in all, a text as a whole): the first text is over it
   'svg-page-style-over': book(() => packageEpub({
     title: 'Inline SVG with a page style over the budget',

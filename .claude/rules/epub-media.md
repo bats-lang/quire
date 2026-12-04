@@ -196,7 +196,7 @@ reach another, which a browser's inline svg would do: `svg-inline`'s style is in
 chapter's sheets and before a facing page) and written by `_load_svg_with` as a `<style>` right
 after the svg's opening tag in the picture's own copy, so it paints the picture and reaches
 nothing of the page. An svg with no children, and a chapter with no such rule, are the picture
-as before. `e2e/w3c-epub-tests.spec.js` (`cnt-svg-css-inclusion`, book `svg-page-style`; the budget: `svg-page-style-over` and `svg-page-style-later`).
+as before. `e2e/w3c-epub-tests.spec.js` (`cnt-svg-css-inclusion`, book `svg-page-style`; the budget: `svg-page-style-over` and `svg-page-style-later`; an svg's own style not reaching the next svg: `svg-style-not-shared`).
 
 ## MathML is the browser's (#419, #408)
 
