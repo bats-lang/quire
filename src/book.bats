@@ -756,17 +756,11 @@ implement piece_new (piece_size) =
     if piece_size <= 1048576 then let
       val piece = $A.alloc<byte>(piece_size)
     in Piece(OwnerAlloc(), piece) end
-    else (case+ $A.arena_class_of(piece_size) of
-     (* over the largest class (16 MiB, ARENA_MOST) the bare-size arena, as before: the pieces of books, downloads and backup files over 16 MiB
-        stay as they are until array has a bigger class (quire#1277, array#117; array#67 removes this call) *)
-     | ~$A.arena_too_large() =>
-       (case+ $A.arena_create<byte>(piece_size) of
-        | ~$A.arena_none() => NoPiece()
-        | ~$A.arena_some(arena) => let
-            val piece = $A.arena_alloc<byte>(arena, piece_size)
-          in Piece(OwnerOwn(arena), piece) end)
-     | ~$A.arena_fits(class | max) =>
-       (case+ $A.arena_create_class<byte>(class | max) of
+    else (case+ $A.arena_class_of_large(piece_size) of
+     (* piece_size is at most 268435456 (ARENA_MOST_LARGE) in the type, so this answer is not given; NoPiece is the safe one (quire#954, quire#1277, array#117) *)
+     | ~$A.arena_too_large_large() => NoPiece()
+     | ~$A.arena_fits_large(class | max) =>
+       (case+ $A.arena_create_class_large<byte>(class | max) of
         | ~$A.arena_none() => NoPiece()
         | ~$A.arena_some(arena) => let
             val piece = $A.arena_alloc<byte>(arena, piece_size)
