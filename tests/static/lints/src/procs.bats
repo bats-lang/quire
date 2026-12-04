@@ -311,32 +311,30 @@ end
 
 (* The file at the path a[0, n) made, or emptied, and written with the bytes c[0, k); mode is its permission bits.
    True when it is written. *)
-#pub fn write_file {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{lc:agz}{mc:pos | mc <= 524288}{k:nat | k <= mc}
+#pub fn write_file {l:agz}{m:pos | m <= 524288}{n:pos | n <= m}{lc:agz}{mc:pos | mc <= 524288}{k:nat | k <= mc}
   (a: !$A.arr(byte, l, m), n: int n, c: !$A.arr(byte, lc, mc), k: int k, mode: int): bool
 
-implement write_file (a, n, c, k, mode) =
-  if n <= 0 then false
-  else let
-    val ca = exact_of(a, n)
-    val @(fz, bv) = $A.freeze<byte>(ca)
-    val opened = $F.file_open(bv, n, $F.WriteOnly(), $F.CreateOrTruncate(), mode)
-    val () = $A.drop<byte>(fz, bv)
-    val () = $A.free<byte>($A.thaw<byte>(fz))
-  in
-    case+ opened of
-    | ~$R.err(_) => false
-    | ~$R.ok(fd) => let
-        val ok = (if k <= 0 then true
-          else let
-            val cc = exact_of(c, k)
-            val @(fc, bc) = $A.freeze<byte>(cc)
-            val w = (case+ $F.file_write(fd, bc, k) of | ~$R.ok(_) => true | ~$R.err(_) => false): bool
-            val () = $A.drop<byte>(fc, bc)
-            val () = $A.free<byte>($A.thaw<byte>(fc))
-          in w end): bool
-        val closed = $F.file_close(fd)
-      in (case+ closed of | ~$R.ok(_) => ok | ~$R.err(_) => false) end
-  end
+implement write_file (a, n, c, k, mode) = let
+  val ca = exact_of(a, n)
+  val @(fz, bv) = $A.freeze<byte>(ca)
+  val opened = $F.file_open(bv, n, $F.WriteOnly(), $F.CreateOrTruncate(), mode)
+  val () = $A.drop<byte>(fz, bv)
+  val () = $A.free<byte>($A.thaw<byte>(fz))
+in
+  case+ opened of
+  | ~$R.err(_) => false
+  | ~$R.ok(fd) => let
+      val ok = (if k <= 0 then true
+        else let
+          val cc = exact_of(c, k)
+          val @(fc, bc) = $A.freeze<byte>(cc)
+          val w = (case+ $F.file_write(fd, bc, k) of | ~$R.ok(_) => true | ~$R.err(_) => false): bool
+          val () = $A.drop<byte>(fc, bc)
+          val () = $A.free<byte>($A.thaw<byte>(fc))
+        in w end): bool
+      val closed = $F.file_close(fd)
+    in (case+ closed of | ~$R.ok(_) => ok | ~$R.err(_) => false) end
+end
 
 (* ============================================================
    The environment
@@ -367,11 +365,7 @@ implement env_of (name) = let
   val nn = g1u2i(string1_length(name))
   val na = $A.alloc<byte>(nn)
   val () = fill_name_loop(na, name, nn, 0)
-in
-  if nn <= 0 then let
-    val () = $A.free<byte>(na)
-  in env_unset() end
-  else let
+in let
     val buf = $A.alloc<byte>(1048576)
     val @(fz, bv) = $A.freeze<byte>(na)
     val got = $E.get(bv, nn, buf, 1048576)

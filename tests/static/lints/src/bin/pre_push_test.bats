@@ -96,7 +96,7 @@ fn mkdir_of {l:agz}{m:pos | m <= 524288}{n:nat | n <= m} (p: !$A.arr(byte, l, m)
 fn write_text {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}
   (p: !$A.arr(byte, l, m), n: int n, s: string sn, mode: int): bool = let
   val @(ta, tn) = txt_of_s(s)
-  val ok = write_file(p, n, ta, tn, mode)
+  val ok = (if n > 0 then write_file(p, n, ta, tn, mode) else false)
   val () = $A.free<byte>(ta)
 in ok end
 
@@ -129,7 +129,7 @@ fn edit_file {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}{rn:nat}
         in false end
       | text_here() => let
           val @(ta, tn) = splice(a, n, at, at + s_len(needle), s)
-          val ok = write_file(p, pn, ta, tn, 420)
+          val ok = (if pn > 0 then write_file(p, pn, ta, tn, 420) else false)
           val () = $A.free<byte>(ta)
           val () = $A.free<byte>(a)
         in ok end
@@ -159,7 +159,7 @@ fn zero_first_digest {l:agz}{m:pos | m <= 524288}{n:nat | n <= m} (p: !$A.arr(by
       val s2 = word_start(a, n, 0, 2)
       val e2 = word_end(a, n, s2)
       val @(ta, tn) = splice(a, n, s2, e2, "0000000000000000000000000000000000000000000000000000000000000000")
-      val ok = write_file(p, pn, ta, tn, 420)
+      val ok = (if pn > 0 then write_file(p, pn, ta, tn, 420) else false)
       val () = $A.free<byte>(ta)
       val () = $A.free<byte>(a)
     in ok end
@@ -177,7 +177,7 @@ fn add_line {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}
       val () = put_a(b, a, n)
       val () = put_s(b, s)
       val @(ta, tn) = txt_of(b)
-      val ok = write_file(p, pn, ta, tn, 420)
+      val ok = (if pn > 0 then write_file(p, pn, ta, tn, 420) else false)
       val () = $A.free<byte>(ta)
       val () = $A.free<byte>(a)
     in ok end
@@ -224,7 +224,7 @@ fn make_compiler {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{nn:nat}{lc:a
         val () = put_a(entry, d, 64)
         val () = put_c(entry, 10)
         val @(ra, rn) = txt_of(entry)
-        val w = write_file(pa, pn, ra, rn, 420)
+        val w = (if pn > 0 then write_file(pa, pn, ra, rn, 420) else false)
         val () = $A.free<byte>(ra)
         val () = $A.free<byte>(d)
       in w end): bool
@@ -281,7 +281,7 @@ fn new_case {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{nn:nat}{lr:agz}{m
   val remote = txt_cat_s(ta, tn, ".git")
   val @(ra, rn2) = remote
   val ok = mkdir_of(ta, tn) && archive_of(root, rn, xa, xn) && untar(xa, xn, ta, tn)
-    && write_file(fa, fn2, ka, kn, 493)
+    && (if fn2 > 0 then write_file(fa, fn2, ka, kn, 493) else false)
     && g(ta, tn, "init -q -b work") && g(ta, tn, "config core.hooksPath .githooks")
     && g(ta, tn, "add -A -f .") && g(ta, tn, "commit -q -m base --no-verify")
     && mkdir_of(ra, rn2) && g(ra, rn2, "init -q --bare .")
@@ -560,7 +560,7 @@ fn qsweep_case {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lr:agz}{mr:pos
   val () = put_a(content, real, n0)
   val () = put_s(content, "\nBATS_PATSOPT_MEM_MB=4096\n")
   val @(ca, cn) = txt_of(content)
-  val prepared = mkdir_of(da, dn) && write_text(ga, gn, "#!/bin/sh\nexit 0\n", 493) && write_file(ea, en, ca, cn, 420) && (if tn > 0 then chdir_at(ta, tn) else false)
+  val prepared = mkdir_of(da, dn) && write_text(ga, gn, "#!/bin/sh\nexit 0\n", 493) && (if en > 0 then write_file(ea, en, ca, cn, 420) else false) && (if tn > 0 then chdir_at(ta, tn) else false)
   val () = (if made && prepared then let
       val () = refused("a push with none of the env file is refused", qs_push(da, dn, ea, en, ra, rn2, ga, 0), ra, rn2,
         "pre-push: check 2 (locks)", "BATS_REPOSITORY is not set", "clone bats-lang/repository-prototype", "")
@@ -651,7 +651,7 @@ fn write_section {lq:agz}{mq:pos | mq <= 524288}{qn:nat | qn <= mq}{ls:agz}{ms:p
       val upto = find_loop(a, n, from, "echo \"stragglers: sweep done\"")
       val ok = (if upto >= n then false else let
           val @(ta, tn) = txt_sub(a, n, from, upto)
-          val w = write_file(script, sn, ta, tn, 420)
+          val w = (if sn > 0 then write_file(script, sn, ta, tn, 420) else false)
           val () = $A.free<byte>(ta)
         in w end): bool
       val () = $A.free<byte>(a)
