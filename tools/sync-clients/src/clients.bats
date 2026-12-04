@@ -96,3 +96,42 @@ end
 implement is_dropbox_key (src, a, b) =
   if b - a < 8 then false
   else run_of(src, a, b, 1) = b
+
+(* Whether src[a, b) is the bytes of s (an argument of the command is a flag) *)
+#pub fn bytes_are {l:agz}{n:pos}{b:nat | b <= n}{a:nat | a <= b}{ks:nat}
+  (src: !$A.borrow(byte, l, n), a: int a, b: int b, s: string ks): bool
+
+implement bytes_are (src, a, b, s) = lit_at(src, a, b, s, g1u2i(string1_length(s)), 0)
+
+(* Whether src[a, b) is a SHA-1 fingerprint: 20 pairs of capital hex digits, joined by colons (AA:BB:...), all of it
+   (what PLAY_SIGNING_SHA1 is; keyword: sync clients check) *)
+#pub fn is_play_sha1 {l:agz}{n:pos}{b:nat | b <= n}{a:nat | a <= b}
+  (src: !$A.borrow(byte, l, n), a: int a, b: int b): bool
+
+fun sha1_from {l:agz}{n:pos}{b:nat | b <= n}{a:nat | a <= b}{i:nat | i <= 59} .<59 - i>.
+  (src: !$A.borrow(byte, l, n), a: int a, b: int b, i: int i): bool =
+  if i >= 59 then true
+  else let
+    val c = peek(src, a + i, b)
+    val hex = ((c >= 48 && c <= 57) || (c >= 65 && c <= 70)): bool
+    val colon = (c = 58): bool
+    val separator = (i % 3 = 2): bool
+  in
+    if separator then (if colon then sha1_from(src, a, b, i + 1) else false)
+    else if hex then sha1_from(src, a, b, i + 1)
+    else false
+  end
+
+implement is_play_sha1 (src, a, b) = if b - a = 59 then sha1_from(src, a, b, 0) else false
+
+(* Whether src[a, b) and src[c, e) are the same bytes *)
+#pub fn same_value {l:agz}{n:pos}{b:nat | b <= n}{a:nat | a <= b}{e:nat | e <= n}{c:nat | c <= e}
+  (src: !$A.borrow(byte, l, n), a: int a, b: int b, c: int c, e: int e): bool
+
+fun same_from {l:agz}{n:pos}{b:nat | b <= n}{a:nat | a <= b}{e:nat | e <= n}{c:nat | c <= e}{k:nat | k <= b - a} .<b - a - k>.
+  (src: !$A.borrow(byte, l, n), a: int a, b: int b, c: int c, e: int e, k: int k): bool =
+  if a + k >= b then true
+  else if peek(src, a + k, b) = peek(src, c + k, e) then same_from(src, a, b, c, e, k + 1)
+  else false
+
+implement same_value (src, a, b, c, e) = if b - a = e - c then same_from(src, a, b, c, e, 0) else false
