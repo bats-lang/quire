@@ -740,8 +740,8 @@ implement piece_new (piece_size) =
       val piece = $A.alloc<byte>(piece_size)
     in Piece(OwnerAlloc(), piece) end
     else (case+ $A.arena_class_of(piece_size) of
-     (* over the largest class (16 MiB) the bare-size arena, as before: a backup of 10000 words is one chunk of 72 MB
-        (_chunk_of, 7200 bytes a word), and a piece that is no class is quire#1277's question (array#67 removes this call) *)
+     (* over the largest class (16 MiB, ARENA_MOST) the bare-size arena, as before: the pieces of books, downloads and backup files over 16 MiB
+        stay as they are until array has a bigger class (quire#1277, array#117; array#67 removes this call) *)
      | ~$A.arena_too_large() =>
        (case+ $A.arena_create<byte>(piece_size) of
         | ~$A.arena_none() => NoPiece()
