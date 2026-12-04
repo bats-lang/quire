@@ -220,12 +220,12 @@ RULES = [
         'bats.toml', 'bats.lock', 'package.json', 'package-lock.json', 'playwright.config.js',
     ], ALL, ALL),
     # What the app is built from
-    Rule('the app', ['src/**', 'assets/**', 'scripts/sync-clients.*'], ALL, ALL),
+    Rule('the app', ['src/**', 'assets/**', 'scripts/sync-clients.env', 'tools/sync-clients/**'], ALL, ALL),
     # The agents' guidelines (CLAUDE.md and `.claude/`: rules, orchestration notes, agents,
     # skills and settings) are read by one static checker, guidelines.py (#751), which refuses
     # the phrases that made the agents' mistakes come back (#680 first had them read by none);
     # text-lint.yml and guidelines-lint.yml are read by the test of the lint (no draft condition, #943; #1047)
-    Rule('the agents\' guidelines', ['CLAUDE.md', '.claude/**', '.github/workflows/text-lint.yml', '.github/workflows/guidelines-lint.yml'], NONE, only_checkers),
+    Rule('the agents\' guidelines', ['CLAUDE.md', '.claude/**', '.github/workflows/text-lint.yml', '.github/workflows/guidelines-lint.yml', '.github/workflows/plan-gate.yml'], NONE, only_checkers),
     # Notes nothing reads, and the workflows that are runs of their own
     Rule('docs and other workflows', [
         'README.md', 'ANDROID.md', 'implementation-plan.md', 'plan.txt',
@@ -240,14 +240,18 @@ RULES = [
     Rule('the build job\'s tests', [
         'test/*.js', 'vitest.config.js', 'tests/codec/**', 'tests/css-size/**',
         'tests/layout-cap/**', 'tests/version/**', 'tools/review-churn/**',
+        'tools/job-clock/**',
+        'tools/run-id/**',
     ], NONE, NONE),
+    # The record generator (quire#920): its tests are the build job's; its tables are read by groups.py
+    Rule('the record generator', ['tools/record-gen/**'], NONE, only_checkers),
     Rule('test books', ['test/fixtures/**'], e2e_by_name, NONE),
     Rule('home page', ['homepage/**'], ALL, NONE),
     # The e2e suite: the specs it reaches; the static checkers that read e2e/
     Rule('e2e modules', ['e2e/*.js', 'e2e/**/*.js'], e2e_modules, only_checkers),
     Rule('e2e files', ['e2e/**'], e2e_assets, only_checkers),
-    # The pre-push hook (#973): read by its test, a checker, and by no spec
-    Rule('the pre-push hook', ['.githooks/**', 'scripts/pre-push.py'], NONE, only_checkers),
+    # The pre-push hook (#973): read by its test (tests/static/lints, a checker), and by no spec
+    Rule('the pre-push hook', ['.githooks/**'], NONE, only_checkers),
     # The static tests
     Rule('a static fixture', ['tests/static/accept/*/**', 'tests/static/reject/*/**'], NONE, static_fixture),
     Rule('the solver fixtures', ['tests/static/solver.py', 'tests/static/solver/**'], NONE, only_solver),

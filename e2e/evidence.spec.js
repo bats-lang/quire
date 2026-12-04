@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { Worker } from 'node:worker_threads';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -19,9 +19,8 @@ import { createGunzip, createGzip, gunzipSync, gzipSync } from 'node:zlib';
 import { createInterface } from 'node:readline';
 import { test, expect } from './fixtures.js';
 import { arm, capture, CAPTURE_MOST_MS, CRASH_RECORD_MOST_MS, NATIVE_MOST_MS, stallWatch as makeWatch } from './stall-capture.js';
-import { capabilities, diskEvidence, incompleteCapture, missingEvidence, pageState, parseBlocked, symbolEvidence } from './evidence.js';
+import { capabilities, diskEvidence, evidenceCheckBinary, evidenceCheckRun, incompleteCapture, missingEvidence, pageState, parseBlocked, symbolEvidence } from './evidence.js';
 import { pixelDiff } from './relaunch.js';
-import { captureSummary, missingFields } from './evidence-check.js';
 import { futexAnalysis, inputPathOf, ringContent, ringReach, traceEvents } from './flight-recorder.js';
 import { callerOf, pressesOf } from './press-record.js';
 import { INSTANCE_VARIABLE, OUT_VARIABLE, keepBoth, keepKernel, nowSeconds, pauseInstance, readSyscall, ringSeen, ringState, ringStats, startBrowserTrace, startKernel, startWatchdog, stopKernel, stopWatchdog, wanted } from './flight-recorder.js';
@@ -29,8 +28,34 @@ import { RING_LINES, Watchdog } from './flight-watchdog.js';
 import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } from './preflight.js';
 import { startBlockedProcess } from './blocked-process.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
-import { LINES_KEPT, LOCK_NAME, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, lockFailuresIn, segmentsIn, withRingLock } from './flight-tracefs.js';
+import { LINES_KEPT, LOCK_NAME, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, LOCK_FAILED_PREFIX, lockFailuresIn, segmentsIn, withRingLock } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
+
+/**
+ * The job's last step on `reports` (parsed JSON), run as the bats program `tools/evidence-check` runs it (quire#1193): the reports are
+ * written as files, `sidecar` as the runner's records, `fatal` as the monitor's note, and the program runs in a directory of its own.
+ * Answers the fields it names missing, its exit status and its whole text (its summary too, on standard output).
+ */
+function jobCheck(testInfo, reports, sidecar = [], { requireReport = false, fatal = [], unlocked = [], requireCapture = false, summary = null, group = '', relativeTo = null } = {}) {
+  const base = testInfo.outputPath(`job-${(jobCheck.count = (jobCheck.count || 0) + 1)}`);
+  const cwd = relativeTo || join(base, 'cwd');
+  mkdirSync(join(base, 'cwd', 'test-results', 'runner-evidence'), { recursive: true });
+  mkdirSync(cwd, { recursive: true });
+  const files = reports.map((report, at) => { const path = join(base, `report-${at}.json`); writeFileSync(path, JSON.stringify(report)); return path; });
+  if (sidecar.length) writeFileSync(join(base, 'cwd', 'test-results', 'runner-evidence', 'runner-evidence-1.json'), JSON.stringify(sidecar));
+  if (fatal.length || unlocked.length) mkdirSync(join(cwd, 'flight-watchdog'), { recursive: true });
+  if (fatal.length) writeFileSync(join(cwd, 'flight-watchdog', 'FATAL.txt'), `EVIDENCE MISSING: ${fatal[0]}\n`);
+  for (const [at, text] of unlocked.entries()) writeFileSync(join(cwd, 'flight-watchdog', `${LOCK_FAILED_PREFIX}${at}`), `${text}\n`);
+  const args = [...files, '--results', join(base, 'cwd', 'test-results')];
+  if (requireReport) args.push('--require-report');
+  if (requireCapture) args.push('--require-capture');
+  if (group) args.push('--group', group);
+  if (summary !== null) args.push('--summary', summary);
+  const ran = evidenceCheckRun(args, { cwd });
+  const marker = '::error title=EVIDENCE MISSING::EVIDENCE MISSING: ';
+  return { ...ran, fields: ran.text.split('\n').filter((line) => line.startsWith(marker)).map((line) => line.slice(marker.length)) };
+}
+const fieldsOf = (testInfo, reports, sidecar, options) => jobCheck(testInfo, reports, sidecar, options).fields;
 
 function desktopOnly(testInfo) {
   test.skip(testInfo.project.name !== 'desktop', 'the renderer and the machine do not depend on the project: once, in desktop, is enough');
@@ -719,8 +744,8 @@ test('a ring lock that cannot be had in its limit leaves a record, runs the acti
   expect(said.join('\n'), 'and a line says so').toMatch(/^\[ring lock\] .*did not get the ring lock/);
   expect(existsSync(join(dir, LOCK_NAME)), 'the other holder\'s lock is not taken down').toBe(true);
   // the job-level check names it, with no report needed to hold it
-  const unlocked = lockFailuresIn(dir).map((each) => `ring lock (${each.text})`);
-  expect(missingFields([], [], { unlocked })[0]).toMatch(/^ring lock \(.*did not get the ring lock/);
+  const unlocked = lockFailuresIn(dir).map((each) => each.text);
+  expect(fieldsOf(testInfo, [], [], { unlocked })[0]).toMatch(/^ring lock \(.*did not get the ring lock/);
   // and a lock that is free is had at once, with no record
   const free = testInfo.outputPath('free');
   mkdirSync(free, { recursive: true });
@@ -761,30 +786,62 @@ test('a ring lock that is empty, is not a time, or is older than the stale limit
 });
 
 // The re-creation of the lock (ring lock): a file with the same content replaces it at one instant, so no instant has no lock; `gap` is called after the sibling is written and before the rename.
+// The new lock must get the inode of the first (#1224). ext4 gives a new file the lowest free inode of the group, not the one just freed: with lower inodes freed by another
+// process (a parallel worker removing its files), repeating the replacement alternated between two of them and never returned (1000 replacements in each of 100 of 100
+// rounds with 5 lower inodes free). So while the first lock still holds its inode, probe files are made and kept until one is above it (every lower free inode is then
+// taken), from the start and once more at `at` for an inode freed meanwhile; then, if the path still holds the first lock, it is replaced: by a sibling (another inode, at
+// the path for one create), then by the next probe, which gets the first lock's inode. The waiter reads every 2 ms, so it rarely sees the sibling, and on #844's identity
+// (inode and content) the first lock's timer runs on. A probe that misses (an inode freed between the two creates) is kept and another is made, until one gets the first
+// lock's inode or one is above it (another process took it). No step has a clock limit: each loop ends on what the filesystem answers, and a late holder is told apart
+// (`late`: the first lock was no longer there to replace). The probes are removed at the end.
 const recreateSource = `
-function recreate(path, gap) {
-  const before = statSync(path).ino; // the inode the filesystem may give again (ext4 and tmpfs do on the next file made)
+function recreate(path, gap, at) {
+  const before = statSync(path).ino; // the inode ext4 gives again once it is the lowest free one (tmpfs never does: it numbers new inodes in order)
   const text = readFileSync(path, 'utf8'); // the same content, so the content alone does not tell the two locks apart
-  let reused = false;
-  for (let tries = 0; tries < 1000 && !reused; tries++) { writeFileSync(path + '.next', text); gap(); renameSync(path + '.next', path); reused = statSync(path).ino === before; }
-  return reused;
+  const first = () => { try { return statSync(path).ino === before && readFileSync(path, 'utf8') === text; } catch (gone) { return false; } };
+  const probes = [];
+  const probe = () => { const name = path + '.probe' + probes.length; writeFileSync(name, text); probes.push(name); return statSync(name).ino; };
+  const fill = () => { while (probe() < before) { /* a free inode below the first lock's, now kept */ } };
+  fill();
+  while (Date.now() < at) { /* wait */ }
+  fill();
+  let outcome = 'late';
+  let misses = 0;
+  if (first()) {
+    writeFileSync(path + '.next', text); gap(); renameSync(path + '.next', path); // the first lock's inode is free from here, and the lowest free one
+    outcome = 'lost';
+    for (let found = 0; found < before;) {
+      const name = path + '.probe' + probes.length;
+      writeFileSync(name, text);
+      found = statSync(name).ino;
+      if (found === before) { gap(); renameSync(name, path); outcome = 'reused'; } else { probes.push(name); misses++; }
+    }
+  }
+  for (const name of probes) unlinkSync(name);
+  return { outcome, probes: probes.length, misses };
 }
 `;
-// A live holder as another process plays it: `steps` is [[ms, 'write' | 'unlink', content]], from the moment the script starts, on the lock `path`.
+// A live holder as another process plays it: `steps` is [[ms, 'write' | 'unlink', content]], from the moment the script starts, on the lock `path`; an `ms` of '+N' is N ms
+// after the step before it ended, and 'give back' unlinks the lock after writing the time it does so to `.given`.
 const holderScript = `
 const { writeFileSync, unlinkSync, renameSync, statSync, readFileSync } = require('node:fs');
 ${recreateSource}
 const [path, steps] = [process.argv[1], JSON.parse(process.argv[2])];
 const begun = Date.now();
+let ended = begun;
 for (const [ms, action, content] of steps) {
-  while (Date.now() - begun < ms) { /* wait */ }
+  const due = typeof ms === 'string' ? ended + Number(ms.slice(1)) : begun + ms;
+  while (Date.now() < due) { /* wait */ }
   if (action === 'write') writeFileSync(path, content.replace('NOW', new Date().toISOString() + ' ' + process.pid + '\\n'), content.startsWith('NEW') ? { flag: 'wx' } : {});
   else if (action === 'swap') { writeFileSync(path + '.next', content); renameSync(path + '.next', path); } // another holder's lock in the first one's place, at one instant
-  else if (action === 'recreate') writeFileSync(path + '.reused', String(recreate(path, () => {})));
+  else if (action === 'recreate') { const made = recreate(path, () => {}, begun + Number(content)); writeFileSync(path + '.reused', made.outcome); writeFileSync(path + '.probes', made.probes + ' probes kept, ' + made.misses + ' of them after the lock was replaced'); }
+  else if (action === 'give back') { writeFileSync(path + '.given', String(Date.now())); unlinkSync(path); }
   else unlinkSync(path);
+  ended = Date.now();
 }
 `;
-const productionRecreate = new Function('require', `const { writeFileSync, unlinkSync, renameSync, statSync, readFileSync } = require('node:fs'); ${recreateSource} return recreate;`)(createRequire(import.meta.url));
+const recreateWithin = new Function('require', `const { writeFileSync, unlinkSync, renameSync, statSync, readFileSync } = require('node:fs'); ${recreateSource} return recreate;`)(createRequire(import.meta.url));
+const productionRecreate = (path, gap) => recreateWithin(path, gap, Date.now());
 // The step the holder had before (ring lock): the lock removed, then made again with an exclusive create, so the path is free between the two.
 const unlinkThenCreate = (path, gap) => {
   const text = readFileSync(path, 'utf8');
@@ -797,6 +854,11 @@ const UNREADABLE_BRIEF_MS = 40; // a live holder's lock is empty this long: less
 const REPLACED_AT_MS = LOCK_UNREADABLE_MS - 50; // the first lock has been seen unreadable almost for the whole window when another holder's takes its place
 const REPLACEMENT_VALID_AT_MS = REPLACED_AT_MS + 100; // the replacement is unreadable for this long, past the window of the first lock's timer but within its own
 const REPLACEMENT_GIVEN_BACK_AT_MS = REPLACEMENT_VALID_AT_MS + 300;
+// The re-created lock (#1224): made in the middle of the first lock's window, so a holder late by up to half the window still replaces a lock the waiter has not taken;
+// valid a fixed time after it was made, measured from the replacement itself, which is past the first lock's window and inside its own on any lateness of the holder.
+const RECREATED_AT_MS = LOCK_UNREADABLE_MS / 2;
+const RECREATED_VALID_AFTER_MS = LOCK_UNREADABLE_MS - 200;
+const RECREATED_GIVEN_BACK_AFTER_MS = 300;
 
 const playHolder = (dir, steps) => {
   const path = join(dir, LOCK_NAME);
@@ -855,11 +917,14 @@ test('a ring lock re-created with the same inode and still unreadable when the f
   mkdirSync(dir, { recursive: true });
   // the first holder's lock is unreadable and stays so; another holder removes it and makes its own at once (the same inode and content), which is unreadable
   // until its write: past the first lock's window, within its own
-  const holder = playHolder(dir, [[0, 'write', 'NEW'], [REPLACED_AT_MS, 'recreate', ''], [REPLACEMENT_VALID_AT_MS, 'write', 'NOW'], [REPLACEMENT_GIVEN_BACK_AT_MS, 'unlink']]);
-  const ran = withRingLock(dir, () => ({ elapsed: Date.now() - holder.began }), { most: 3000, stale: 60000 });
+  const holder = playHolder(dir, [
+    [0, 'write', 'NEW'], [0, 'recreate', String(RECREATED_AT_MS)],
+    [`+${RECREATED_VALID_AFTER_MS}`, 'write', 'NOW'], [`+${RECREATED_GIVEN_BACK_AFTER_MS}`, 'give back'],
+  ]);
+  const ran = withRingLock(dir, () => ({ at: Date.now() }), { most: 3000, stale: 60000 });
   await holder.closed;
-  expect(readFileSync(join(dir, `${LOCK_NAME}.reused`), 'utf8'), 'the lock was made again with the inode of the first').toBe('true');
-  expect.soft(ran.elapsed, 'the re-created lock is not taken down while its holder is live').toBeGreaterThanOrEqual(REPLACEMENT_GIVEN_BACK_AT_MS - 50);
+  expect(readFileSync(join(dir, `${LOCK_NAME}.reused`), 'utf8'), `the lock was made again with the inode of the first (${readFileSync(join(dir, `${LOCK_NAME}.probes`), 'utf8')})`).toBe('reused');
+  expect.soft(ran.at, 'the re-created lock is not taken down while its holder is live: the waiter has it only once it is given back').toBeGreaterThanOrEqual(Number(readFileSync(join(dir, `${LOCK_NAME}.given`), 'utf8')));
   expect.soft(lockFailuresIn(dir), 'and no record').toEqual([]);
 });
 
@@ -1195,21 +1260,98 @@ test('the job-level check with --require-capture: a failed test names each part 
   writeFileSync(`${kept}.reach.json`, JSON.stringify({ redAt: 100, lastAt: 100.2, others: [], reaches: true }));
   const whole = [{ name: 'flight-kernel', path: kept }, { name: 'flight-kernel-reach', path: `${kept}.reach.json` }, { name: 'trace', path: file('trace.zip') }, { name: 'screenshot', path: file('shot.png') }, { name: 'page-dom', path: file('dom.html') }, { name: 'page-history', path: file('history.json') }, { name: 'press-record', path: file('press-record.json') }];
   const report = (status, attachments) => ({ suites: [{ specs: [{ title: 'the Search dialog opens', file: 'vertical.spec.js', line: 238, tests: [{ projectName: 'desktop', expectedStatus: 'passed', results: [{ status, errors: [{ message: 'Error: expect(locator).toBeVisible()\n at x' }], attachments }] }] }] }] });
-  expect(missingFields([report('failed', whole)], [], { requireCapture: true }), 'a whole capture').toEqual([]);
+  expect(fieldsOf(testInfo, [report('failed', whole)], [], { requireCapture: true }), 'a whole capture').toEqual([]);
   for (const part of ['trace', 'screenshot', 'page-dom', 'page-history', 'press-record']) {
-    const found = missingFields([report('failed', whole.filter((each) => each.name !== part))], [], { requireCapture: true });
+    const found = fieldsOf(testInfo, [report('failed', whole.filter((each) => each.name !== part))], [], { requireCapture: true });
     expect(found, `without ${part}`).toEqual([`failure capture (test "the Search dialog opens" failed and left no ${part})`]);
   }
-  expect(missingFields([report('failed', whole.filter((each) => each.name !== 'trace' && each.name !== 'screenshot'))], [], { requireCapture: true })[0], 'two parts').toMatch(/left no trace, no screenshot\)$/);
-  expect(missingFields([report('failed', [...whole.filter((each) => each.name !== 'trace'), { name: 'trace', path: testInfo.outputPath('gone.zip') }])], [], { requireCapture: true })[0], 'a trace named in the report whose file is gone').toMatch(/left no trace\)/);
-  expect(missingFields([report('failed', whole.filter((each) => each.name !== 'trace'))]), 'not asked for: as it was').toEqual([]);
-  const summary = captureSummary([report('failed', whole.filter((each) => each.name !== 'page-dom'))], { artifacts: ['e2e-screenshots-g'], relativeTo: testInfo.outputDir, group: 'g' });
+  expect(fieldsOf(testInfo, [report('failed', whole.filter((each) => each.name !== 'trace' && each.name !== 'screenshot'))], [], { requireCapture: true })[0], 'two parts').toMatch(/left no trace, no screenshot\)$/);
+  expect(fieldsOf(testInfo, [report('failed', [...whole.filter((each) => each.name !== 'trace'), { name: 'trace', path: testInfo.outputPath('gone.zip') }])], [], { requireCapture: true })[0], 'a trace named in the report whose file is gone').toMatch(/left no trace\)/);
+  expect(fieldsOf(testInfo, [report('failed', whole.filter((each) => each.name !== 'trace'))]), 'not asked for: as it was').toEqual([]);
+  const summary = jobCheck(testInfo, [report('failed', whole.filter((each) => each.name !== 'page-dom'))], [], { summary: 'e2e-screenshots-g', group: 'g', relativeTo: testInfo.outputDir }).text;
   expect(summary).toContain('### e2e (g): failed tests and what was kept of each');
   expect(summary).toContain('`vertical.spec.js:238` the Search dialog opens (project `desktop`, failed): Error: expect(locator).toBeVisible()');
   expect(summary).toContain('e2e-screenshots-g');
   expect(summary).toContain('  * trace: `trace.zip`');
   expect(summary).toContain('  * page-dom: **missing**');
-  expect(captureSummary([report('passed', whole)]), 'nothing failed, nothing said').toBe('');
+  expect(jobCheck(testInfo, [report('passed', whole)], [], { summary: '' }).text, 'nothing failed, nothing said').toBe('evidence: nothing missing in 1 report(s)\n');
+});
+
+test('the job-level check names its own outcomes: argv[0] is no argument, arguments past its bound, a summary it cannot write, a FATAL note it cannot read, a file past its bound', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // keyword: evidence check outcome (quire#1193): each is an `::error title=EVIDENCE CHECK::` line and exit status 1, where the JS crashed
+  const marker = '::error title=EVIDENCE CHECK::EVIDENCE CHECK: ';
+  const own = (text) => text.split('\n').filter((line) => line.startsWith(marker)).map((line) => line.slice(marker.length));
+  const dir = testInfo.outputPath('own');
+  mkdirSync(dir, { recursive: true });
+  // argv[0] is the program, not a report or an option (JS: process.argv.slice(2))
+  const named = evidenceCheckRun([], { cwd: dir, argv0: '--require-report' });
+  expect(named, 'an argv[0] that reads as an option is not one').toEqual({ code: 0, text: 'evidence: nothing missing in 0 report(s)\n' });
+  // the arguments are at most 4096 bytes (argv[0] counted): more is refused by name, never cut
+  const long = evidenceCheckRun(['a'.repeat(5000), '--require-report'], { cwd: dir });
+  expect(long.code).toBe(1);
+  expect(own(long.text)).toEqual([expect.stringMatching(/the arguments are longer than 4096 bytes/)]);
+  expect(long.text, 'nothing else is judged').not.toContain('EVIDENCE MISSING');
+  const failed = { suites: [{ specs: [{ title: 'a test', file: 'a.spec.js', line: 3, tests: [{ projectName: 'desktop', expectedStatus: 'passed', results: [{ status: 'failed', errors: [{ message: 'x' }], attachments: [] }] }] }] }] };
+  const report = join(dir, 'report.json');
+  writeFileSync(report, JSON.stringify(failed));
+  // a summary that cannot be appended to (a directory) is named, and nothing after it is said
+  const unwritable = join(dir, 'summary-is-a-directory');
+  mkdirSync(unwritable, { recursive: true });
+  const blocked = evidenceCheckRun([report, '--summary', 'e2e-screenshots'], { cwd: dir, summaryFile: unwritable });
+  expect(blocked.code).toBe(1);
+  expect(own(blocked.text)).toEqual([`the summary could not be appended to GITHUB_STEP_SUMMARY (${unwritable})`]);
+  expect(blocked.text).not.toContain('EVIDENCE MISSING');
+  // a GITHUB_STEP_SUMMARY of 4095 bytes or more is longer than any path the program opens
+  for (const length of [4095, 6000]) {
+    const path = `/${'p'.repeat(length - 1)}`;
+    const over = evidenceCheckRun([report, '--summary', 'e2e-screenshots'], { cwd: dir, summaryFile: path });
+    expect(over.code, `a value of ${length} bytes`).toBe(1);
+    expect(own(over.text), `a value of ${length} bytes`).toEqual(['GITHUB_STEP_SUMMARY is 4095 bytes or more, longer than the longest path this program opens (4094 bytes)']);
+  }
+  // a FATAL note that is there and cannot be read (a directory)
+  const fatalDir = testInfo.outputPath('own-fatal');
+  mkdirSync(join(fatalDir, 'flight-watchdog', 'FATAL.txt'), { recursive: true });
+  const fatal = evidenceCheckRun([report], { cwd: fatalDir });
+  expect(fatal.code).toBe(1);
+  expect(own(fatal.text)).toEqual(['flight-watchdog/FATAL.txt is there and cannot be read']);
+  // a file over 16777215 bytes (one arena of array's largest class) is refused by name
+  const big = join(dir, 'big.json');
+  writeFileSync(big, '');
+  truncateSync(big, 16777216);
+  const large = evidenceCheckRun([big], { cwd: dir });
+  expect(large.code).toBe(1);
+  expect(own(large.text)).toEqual([`${big} is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)`]);
+  // after a named outcome nothing more is said: a later report is not read, and no report is not said missing
+  const after = evidenceCheckRun([big, report, '--require-report'], { cwd: dir });
+  expect(after.code).toBe(1);
+  expect(after.text, 'only the outcome').toBe(`::error title=EVIDENCE CHECK::EVIDENCE CHECK: ${big} is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)\n`);
+  // a ring-lock note over the bound: no field of the note, nor of the report after it
+  const lockDir = testInfo.outputPath('own-lock');
+  mkdirSync(join(lockDir, 'flight-watchdog'), { recursive: true });
+  const lockNote = join(lockDir, 'flight-watchdog', `${LOCK_FAILED_PREFIX}0`);
+  writeFileSync(lockNote, '');
+  truncateSync(lockNote, 16777216);
+  const locked = evidenceCheckRun([report, '--require-report'], { cwd: lockDir });
+  expect(locked.code).toBe(1);
+  expect(locked.text, 'only the outcome').toBe(`::error title=EVIDENCE CHECK::EVIDENCE CHECK: flight-watchdog/${LOCK_FAILED_PREFIX}0 is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)\n`);
+  // a FATAL note over the bound is said once, as that bound
+  const bigFatalDir = testInfo.outputPath('own-big-fatal');
+  mkdirSync(join(bigFatalDir, 'flight-watchdog'), { recursive: true });
+  writeFileSync(join(bigFatalDir, 'flight-watchdog', 'FATAL.txt'), '');
+  truncateSync(join(bigFatalDir, 'flight-watchdog', 'FATAL.txt'), 16777216);
+  const bigFatal = evidenceCheckRun([report], { cwd: bigFatalDir });
+  expect(bigFatal.code).toBe(1);
+  expect(bigFatal.text, 'only the outcome').toBe('::error title=EVIDENCE CHECK::EVIDENCE CHECK: flight-watchdog/FATAL.txt is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array\'s largest class)\n');
+  // a current directory that is gone, when the summary is asked for (the JS's process.cwd() threw there only)
+  for (const summary of [true, false]) {
+    const gone = testInfo.outputPath(`own-gone-${summary}`);
+    mkdirSync(gone, { recursive: true });
+    const ran = spawnSync('sh', ['-c', 'cd "$1" && rmdir "$1" && shift && exec "$0" "$@"', evidenceCheckBinary(), gone, report, ...(summary ? ['--summary', 'e2e-screenshots'] : [])], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '' } });
+    expect(ran.status, `summary ${summary}`).toBe(1);
+    if (summary) expect(ran.stdout, 'only the outcome').toBe("::error title=EVIDENCE CHECK::EVIDENCE CHECK: the current directory cannot be read (getcwd failed), so the summary's paths cannot be made relative to it\n");
+    else expect(own(ran.stdout), 'no outcome without the summary').toEqual([]);
+  }
 });
 
 test('the job-level check: a test that ended unexpectedly names a kernel ring or it is missing, a named error is repeated, no report is a failure', async ({}, testInfo) => {
@@ -1221,20 +1363,20 @@ test('the job-level check: a test that ended unexpectedly names a kernel ring or
   const stale = testInfo.outputPath('stale.reach.json');
   writeFileSync(stale, JSON.stringify({ redAt: 100, lastAt: 40, reaches: false, why: 'the last event is 60.0 s before the red' }));
   const report = (status, message, attachments = []) => ({ suites: [{ specs: [{ title: 'a test', file: 'a.spec.js', tests: [{ expectedStatus: 'passed', results: [{ status, errors: message ? [{ message }] : [], attachments }] }] }] }] });
-  expect(missingFields([report('failed', 'Error: EVIDENCE MISSING: kernel ring (not written)\n at x')])).toEqual(expect.arrayContaining(['kernel ring (not written) (test: a test)']));
-  expect(missingFields([report('failed', 'Error: expected 1 to be 2')])[0], 'a plain failure with no record').toMatch(/^kernel ring \(test "a test" ended failed and left no record/);
-  expect(missingFields([report('timedOut', 'Test timeout of 90000ms exceeded')])[0]).toMatch(/ended timedOut and left no record/);
-  expect(missingFields([report('failed', 'x', [{ name: 'flight-kernel', path: kept }, { name: 'flight-kernel-reach', path: reaching }])]), 'a record named in the report').toEqual([]);
-  expect(missingFields([report('failed', 'x', [{ name: 'flight-kernel', path: kept }, { name: 'flight-kernel-reach', path: stale }])])[0], 'a ring that ends before the red (a ring a fault stopped) is not a record of it').toMatch(/does not reach the red: the last event is 60.0 s before the red/);
-  expect(missingFields([report('failed', 'x', [{ name: 'flight-kernel', path: kept }])])[0], 'a ring with no reach record').toMatch(/has no reach record/);
-  expect(missingFields([report('failed', 'x', [{ name: 'flight-kernel', path: testInfo.outputPath('gone.gz') }])])[0], 'a record named but gone').toMatch(/left no record/);
-  expect(missingFields([report('failed', 'x')], [{ source: 'the runner', file: kept, test: 'file > a test', reach: { reaches: true } }]), 'a record the runner wrote').toEqual([]);
-  expect(missingFields([report('failed', 'x')], [{ source: 'the runner', file: kept, test: 'file > a test', reach: { reaches: false, why: 'stale' } }])[0], 'a record the runner wrote that stops before the red').toMatch(/does not reach the red: stale/);
-  expect(missingFields([report('passed')])).toEqual([]);
-  expect(missingFields([])).toEqual([]);
-  expect(missingFields([], [], { requireReport: true })[0]).toMatch(/^report \(no Playwright JSON report/);
-  expect(missingFields([{ errors: [{ message: 'Error: PREFLIGHT FAILED: watchdog: exited at start' }], suites: [] }])[0]).toMatch(/^watchdog: exited at start/);
-  expect(missingFields([report('passed')], [], { fatal: ['watchdog: no heartbeat for 9000 ms'] })).toEqual(['watchdog: no heartbeat for 9000 ms']);
+  expect(fieldsOf(testInfo, [report('failed', 'Error: EVIDENCE MISSING: kernel ring (not written)\n at x')])).toEqual(expect.arrayContaining(['kernel ring (not written) (test: a test)']));
+  expect(fieldsOf(testInfo, [report('failed', 'Error: expected 1 to be 2')])[0], 'a plain failure with no record').toMatch(/^kernel ring \(test "a test" ended failed and left no record/);
+  expect(fieldsOf(testInfo, [report('timedOut', 'Test timeout of 90000ms exceeded')])[0]).toMatch(/ended timedOut and left no record/);
+  expect(fieldsOf(testInfo, [report('failed', 'x', [{ name: 'flight-kernel', path: kept }, { name: 'flight-kernel-reach', path: reaching }])]), 'a record named in the report').toEqual([]);
+  expect(fieldsOf(testInfo, [report('failed', 'x', [{ name: 'flight-kernel', path: kept }, { name: 'flight-kernel-reach', path: stale }])])[0], 'a ring that ends before the red (a ring a fault stopped) is not a record of it').toMatch(/does not reach the red: the last event is 60.0 s before the red/);
+  expect(fieldsOf(testInfo, [report('failed', 'x', [{ name: 'flight-kernel', path: kept }])])[0], 'a ring with no reach record').toMatch(/has no reach record/);
+  expect(fieldsOf(testInfo, [report('failed', 'x', [{ name: 'flight-kernel', path: testInfo.outputPath('gone.gz') }])])[0], 'a record named but gone').toMatch(/left no record/);
+  expect(fieldsOf(testInfo, [report('failed', 'x')], [{ source: 'the runner', file: kept, test: 'file > a test', reach: { reaches: true } }]), 'a record the runner wrote').toEqual([]);
+  expect(fieldsOf(testInfo, [report('failed', 'x')], [{ source: 'the runner', file: kept, test: 'file > a test', reach: { reaches: false, why: 'stale' } }])[0], 'a record the runner wrote that stops before the red').toMatch(/does not reach the red: stale/);
+  expect(fieldsOf(testInfo, [report('passed')])).toEqual([]);
+  expect(fieldsOf(testInfo, [])).toEqual([]);
+  expect(fieldsOf(testInfo, [], [], { requireReport: true })[0]).toMatch(/^report \(no Playwright JSON report/);
+  expect(fieldsOf(testInfo, [{ errors: [{ message: 'Error: PREFLIGHT FAILED: watchdog: exited at start' }], suites: [] }])[0]).toMatch(/^watchdog: exited at start/);
+  expect(fieldsOf(testInfo, [report('passed')], [], { fatal: ['watchdog: no heartbeat for 9000 ms'] })).toEqual(['watchdog: no heartbeat for 9000 ms']);
 });
 
 test('what a system call that waits for ever looks like: the table reads epoll, poll, ppoll and read, and tells a timeout from none', async ({}, testInfo) => {
