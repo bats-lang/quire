@@ -149,7 +149,7 @@ fn _group_chunk {count,skip,take:nat | take <= WORDS_GROUP}
   | ~Piece(owner, out) => let
       val start = (if first then jw_lit(out, 0, ",\"words\":[") else 0): [start:nat | start <= 10] int start
       val stop = _words_range(out, start, words, skip, take, place, tombstones, now)
-      val closed = (if last then jw_lit(out, stop, "]") else stop): [closed:nat | closed <= stop + 1] int closed
+      val closed = (if last then jw_lit(out, stop, "]") else stop): [closed:nat | closed <= 64 + 7200 * take] int closed
       val place_after = (if stop > start then LaterWord() else place): array_place
     in @(JChunk(owner, out, closed), place_after) end
 
