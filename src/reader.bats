@@ -3665,8 +3665,10 @@ in (case+ previous of ~SheetPathsCell(xs) => _sheet_paths_free(xs)) end
 (* ---- The page's style that paints an svg (keyword: svg style, #1149, cnt-svg-css-inclusion) ----
    An inline svg is drawn as a picture of its own bytes, so the page's <style> cannot reach it. The
    page's style texts are read in the css package's SVG paint grammar (3) and written as the css
-   package's plain walk gives them (selectors as the sheet wrote them), up to 16384 bytes; a rule
-   that would not fit is not kept, nor is anything after it. The picture's copy of the svg holds
+   package's plain walk gives them (selectors as the sheet wrote them), up to 16384 bytes in all.
+   The budget is for a style text as a whole: a text whose pieces do not all fit is not kept (the
+   rules of it that did fit are dropped too), and a later text that fits is kept. An svg's own
+   <style> is not collected (the picture holds its own bytes). The picture's copy of the svg holds
    them in a <style> after its opening tag. *)
 datavtype svg_style_cell =
   | SvgStyleNone of ()
@@ -3713,9 +3715,7 @@ fun _svg_pieces {l:agz}{n:pos}{cs:$A.cells}{lb:agz}{at:nat | at <= 16384}{t:nat}
 (* The style text data[off, off + len) of the page, kept for its svgs *)
 fn _svg_style_add {l:agz}{n:pos}{cs:$A.cells}{o,k:nat | o + k <= n}
   (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n, off: int o, len: int k): void =
-  if len <= 0 then ()
-  else if len > 65536 then ()
-  else let
+  let
     val read = $CB.book_sheet_read_at(bytes, off, len, 3, @(250, 248, 245), @(240, 230, 210))
     val pieces = $CB.book_sheet_pieces_plain(bytes, read)
     val () = $CB.book_read_free(read)
@@ -3858,7 +3858,9 @@ and _render_node
     else if xml_name_eq(data, name_offset, name_len, _tag_meta, 4) then found
     else if xml_name_eq(data, name_offset, name_len, _tag_link, 4) then found
     else if xml_name_eq(data, name_offset, name_len, _tag_style, 5) then let
-      val () = (case+ set_book_styles_get() of BookStylesOn() => _svg_style_texts(data, bytes, data_len, children) | BookStylesOff() => ())
+      val () = (case+ set_book_styles_get() of
+        | BookStylesOn() => (if !_svg_inside > 0 then () else _svg_style_texts(data, bytes, data_len, children))
+        | BookStylesOff() => ())
     in found end
     else if xml_name_eq(data, name_offset, name_len, _tag_script, 6) then found
     (* Transparent: html, body (their children go to the same parent);

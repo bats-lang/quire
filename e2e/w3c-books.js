@@ -127,6 +127,8 @@ const SVG_INLINE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"
 const SVG_PAINTED_BY_PAGE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60" style="width: 70%">
       <g id="layer"><rect class="fil0" x="0" y="0" width="100" height="60"/></g>
     </svg>`;
+/** Rules that paint nothing of the svg and take more than the 16384 bytes of the svg style */
+const SVG_STYLE_PADDING = Array.from({ length: 1500 }, (_, i) => `.pad${i} { fill: blue; }`).join('');
 const SVG_DOCUMENT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60">
   <defs><style type="text/css"><![CDATA[ .fil0 { fill: red } ]]></style></defs>
   <g id="layer"><rect class="fil0" x="0" y="0" width="100" height="60"/></g>
@@ -404,6 +406,20 @@ export const w3cBooks = {
     title: 'Inline SVG painted by the page',
     items: [page('one', `<p>Test passes if you can see a red image.</p>
     ${SVG_PAINTED_BY_PAGE}`, { head: '<style type="text/css">.fil0 { fill: red; }</style>' }, { properties: 'svg' })],
+    spine: [{ idref: 'one' }],
+  })),
+  // the budget of the page's svg style (16384 bytes in all, a text as a whole): the first text is over it
+  'svg-page-style-over': book(() => packageEpub({
+    title: 'Inline SVG with a page style over the budget',
+    items: [page('one', `<p>The page's style is too long, so the svg is not painted by it.</p>
+    ${SVG_PAINTED_BY_PAGE}`, { head: `<style type="text/css">.fil0 { fill: red; }${SVG_STYLE_PADDING}</style>` }, { properties: 'svg' })],
+    spine: [{ idref: 'one' }],
+  })),
+  // a text over the budget is dropped and the second text, which fits, is kept
+  'svg-page-style-later': book(() => packageEpub({
+    title: 'Inline SVG with a later page style that fits',
+    items: [page('one', `<p>Test passes if you can see a red image.</p>
+    ${SVG_PAINTED_BY_PAGE}`, { head: `<style type="text/css">${SVG_STYLE_PADDING}</style><style type="text/css">.fil0 { fill: red; }</style>` }, { properties: 'svg' })],
     spine: [{ idref: 'one' }],
   })),
   'svg-document': book(() => packageEpub({

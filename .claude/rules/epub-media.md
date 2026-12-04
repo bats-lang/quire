@@ -189,12 +189,14 @@ dimming setting applies).
 `<style>` texts (the head's and a body's, when the book's styles are on) are read by the css
 package in its SVG paint grammar (`book_sheet_read_at`, grammar 3) and written by
 `book_sheet_pieces_plain`: selectors as the sheet wrote them, no container scope, only the
-paint declarations the grammar keeps. The text (at most 16384 bytes: a rule that does not fit
-is not kept, nor is anything after it) is held for the chapter (`_svg_style`, reset with the
+paint declarations the grammar keeps. The text (at most 16384 bytes in all, counted for a style text as a whole: a
+text whose pieces do not all fit is not kept, the rules of it that did fit included, and a later text that fits is kept; a
+`<style>` inside an svg that is drawn as a picture is not collected, as the picture holds its own bytes, so one svg's style does not
+reach another, which a browser's inline svg would do: `svg-inline`'s style is in its own picture as before) is held for the chapter (`_svg_style`, reset with the
 chapter's sheets and before a facing page) and written by `_load_svg_with` as a `<style>` right
 after the svg's opening tag in the picture's own copy, so it paints the picture and reaches
 nothing of the page. An svg with no children, and a chapter with no such rule, are the picture
-as before. `e2e/w3c-epub-tests.spec.js` (`cnt-svg-css-inclusion`, book `svg-page-style`).
+as before. `e2e/w3c-epub-tests.spec.js` (`cnt-svg-css-inclusion`, book `svg-page-style`; the budget: `svg-page-style-over` and `svg-page-style-later`).
 
 ## MathML is the browser's (#419, #408)
 

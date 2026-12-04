@@ -536,6 +536,20 @@ test('cnt-svg-css-inclusion (must): the page\'s own style that paints an svg app
   expect([red, green, blue]).toEqual([255, 0, 0]);
 });
 
+test('svg page style budget: a style text that does not fit whole is not kept (quire#1149)', async ({ page }) => {
+  await start(page);
+  await readW3cBookScrolled(page, 'svg-page-style-over', 'Inline SVG with a page style over the budget');
+  // the red rule came first in its text, and the text is over 16384 bytes: none of it is kept, the svg is black
+  expect(await pictureColour(page)).toEqual([0, 0, 0, 255]);
+});
+
+test('svg page style budget: a later style text that fits is kept after one that did not (quire#1149)', async ({ page }) => {
+  await start(page);
+  await readW3cBookScrolled(page, 'svg-page-style-later', 'Inline SVG with a later page style that fits');
+  const [red, green, blue] = await pictureColour(page);
+  expect([red, green, blue]).toEqual([255, 0, 0]);
+});
+
 // ---- MathML ----
 
 test('cnt-mathml-support (must): a math element is drawn as an equation: MathML elements, a fraction set one number over the other', async ({ page }) => {
