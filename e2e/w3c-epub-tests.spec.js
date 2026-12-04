@@ -540,7 +540,7 @@ test('cnt-svg-css-inclusion (must): the page\'s own style that paints an svg app
 test('svg page style: the style inside an svg is not held for the next svg of the chapter (quire#1149)', async ({ page }) => {
   await start(page);
   await readW3cBookScrolled(page, 'svg-style-not-shared', 'Two inline SVGs, one with its own style');
-  expect(await bookPage(page).locator('img').count()).toBe(2);
+  await expect(bookPage(page).locator('img')).toHaveCount(2);
   // the first picture holds its own style, red
   const [red, green, blue] = await pictureColour(page, 0);
   expect([red, green, blue]).toEqual([255, 0, 0]);
