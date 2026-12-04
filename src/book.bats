@@ -275,9 +275,9 @@ implement $P.dispose<$IDB.stored>(_) = ()
    current page's (lent out of the reader's window, see pages.bats), or
    an arena of its own when the page has no room for it *)
 #pub datavtype piece_owner(piece_size:int, arena_loc:addr) =
-  | {used:nat | used <= PAGE_BYTES}{page,pages:int | 0 <= page; page < pages}
+  | {arena_loc:agz}{used:nat | used <= PAGE_BYTES}{page,pages:int | 0 <= page; page < pages}
     OwnerPage(piece_size, arena_loc) of ($A.arena(byte, arena_loc, PAGE_BYTES, used, 1), int page, int pages, int used)
-  | {arena_max:pos | piece_size <= arena_max}
+  | {arena_loc:agz}{arena_max:pos | piece_size <= arena_max}
     OwnerOwn(piece_size, arena_loc) of ($A.arena(byte, arena_loc, arena_max, piece_size, 1))
   | {size:pos | size <= 1048576}
     OwnerAlloc(size, null) of ()

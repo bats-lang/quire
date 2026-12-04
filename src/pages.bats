@@ -64,7 +64,7 @@
    `used` of it handed out: the arena is out of the window (its slot
    Lent) until page_give_back *)
 #pub datavtype page_lend(piece_size:int) =
-  | {arena_loc:addr}{piece_loc:agz}{used:nat | used <= PAGE_BYTES}{page,pages:int | 0 <= page; page < pages}
+  | {arena_loc,piece_loc:agz}{used:nat | used <= PAGE_BYTES}{page,pages:int | 0 <= page; page < pages}
     PageLent(piece_size) of ($A.arena(byte, arena_loc, PAGE_BYTES, used, 1),
       $A.arrx(byte, piece_loc, piece_size, arena_loc), int page, int pages, int used)
   | NoLend(piece_size) of ()
@@ -76,7 +76,7 @@
 (* Gives the piece back to its page's arena, and the arena back to its
    slot when the window is still at page `page` of `pages`; otherwise
    (the window moved while the arena was out) the arena is released *)
-#pub fun page_give_back {arena_loc:addr}{piece_loc:agz}{piece_size:nat}{used:nat | used <= PAGE_BYTES}
+#pub fun page_give_back {arena_loc,piece_loc:agz}{piece_size:nat}{used:nat | used <= PAGE_BYTES}
   {page,pages:int | 0 <= page; page < pages}
   (arena: $A.arena(byte, arena_loc, PAGE_BYTES, used, 1), piece: $A.arrx(byte, piece_loc, piece_size, arena_loc),
    page: int page, pages: int pages, used: int used): void
