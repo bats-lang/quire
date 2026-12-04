@@ -3223,7 +3223,7 @@ end
    chapter is rendered, which finds the elements its clips' fragments
    name) and its clip table, matched up to cursor *)
 datavtype overlay_pending =
-  | {arena_loc,smil_loc:agz}{smil_size:pos}{count:pos | count <= CLIP_MAX}{cursor:nat | cursor <= count}
+  | {arena_loc:addr}{smil_loc:agz}{smil_size:pos}{count:pos | count <= CLIP_MAX}{cursor:nat | cursor <= count}
     OverlayPending of (piece_owner(smil_size, arena_loc), $A.frozenx(byte, smil_loc, smil_size, 1, arena_loc),
       $A.borrow(byte, smil_loc, smil_size), int smil_size, clip_table(count), int count, int cursor, int, int)
   | NoOverlayPending of ()
@@ -4900,7 +4900,7 @@ end
 
 (* The font bytes font[0, font_len), unmasked as the mask says, made the book font: a
    blob URL named QuireBook in the style that the "Book" setting uses *)
-fn _font_blob {arena_loc,piece_loc:agz}{content_size:pos}
+fn _font_blob {arena_loc:addr}{piece_loc:agz}{content_size:pos}
   (font_owner: piece_owner(content_size, arena_loc), font: $A.arrx(byte, piece_loc, content_size, arena_loc), font_len: int content_size): void = let
   val usable = (case+ _font_mask_take() of
     | ~FontUnusable() => false
@@ -8667,7 +8667,7 @@ fun _blocks_sentences {l,lang_loc:agz}{owner:addr}{size:nat}{runs_count,count:na
    while it is read), its sentences, how many, and the chapter's index
    (from 0); none when it has nothing to read *)
 #pub datavtype script =
-  | {arena_loc,piece_loc:agz}{size:pos}{count:pos}
+  | {arena_loc:addr}{piece_loc:agz}{size:pos}{count:pos}
     Script of (piece_owner(size, arena_loc), $A.arrx(byte, piece_loc, size, arena_loc), sentences_of(size, count), int count, Nat)
   | NoScript of ()
 
@@ -8824,7 +8824,7 @@ end
 (* Sentence index's text, in a piece of its own (book content), and its
    length; none when there is no such sentence or no memory for it *)
 #pub datavtype sentence_text =
-  | {arena_loc,piece_loc:agz}{length:pos}
+  | {arena_loc:addr}{piece_loc:agz}{length:pos}
     SentenceText of (piece_owner(length, arena_loc), $A.arrx(byte, piece_loc, length, arena_loc), int length)
   | NoSentenceText of ()
 

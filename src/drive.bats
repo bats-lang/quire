@@ -46,7 +46,7 @@ staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
    the server's status, 0 when no response came, -1 too large, -2 out
    of memory, -3 an answer that is not Drive's *)
 #pub datavtype drive_got =
-  | {owner,l:agz}{n:pos | n <= 268435456} DriveGot of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456} DriveGot of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
   | DriveNothing of ()
   | DriveFailed of (Int)
 
@@ -294,7 +294,7 @@ in listed end
 (* Bytes copied to a piece, to be sent once an earlier request is
    answered *)
 datavtype piece_made =
-  | {owner,l:agz}{n:pos | n <= 268435456} PieceMade of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456} PieceMade of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
   | PieceNone of ()
 
 (* The multipart body that makes the file: its metadata (its name, in
