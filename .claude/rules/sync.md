@@ -6,7 +6,8 @@ paths:
   - src/nextcloud.bats
   - src/web_request.bats
   - src/clock.bats
-  - scripts/sync-clients.*
+  - scripts/sync-clients.env
+  - tools/sync-clients/**
   - scripts/sync-providers.py
   - e2e/sync*
 ---
@@ -148,7 +149,7 @@ sheet each time and is not used).
 * **The client IDs are public and not compiled in**: committed in
   `scripts/sync-clients.env` (#200, #239: the Web client `GOOGLE_WEB_CLIENT_ID`,
   the Android client's ID and Play's app signing SHA-1 beside it, Dropbox's app
-  key), written by `scripts/sync-clients.sh` into `sync-clients.json` beside
+  key), written by `tools/sync-clients` (`dist/debug/sync_clients <pwa-dir>`, #923: a bats command with `bats test`) into `sync-clients.json` beside
   the app (CI and local builds alike) and read by `src/sync_clients.bats`; a
   build with none lists neither Use Android nor Google Drive.
   `sync-identity.yml` checks the committed values' form; that Play's SHA-1 is

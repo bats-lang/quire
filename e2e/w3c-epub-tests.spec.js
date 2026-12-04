@@ -487,9 +487,10 @@ test('ocf-zip-mult (must): an archive split into segments is refused', async ({ 
 
 // ---- SVG ----
 
-/** The red of the picture drawn in the page's first image: the colour of its centre pixel, once it is loaded */
-async function pictureColour(page) {
-  const image = bookPage(page).locator('img').first();
+/** The colour of the picture drawn in the page's image number `index` (the first by default): its centre pixel, once it is loaded */
+async function pictureColour(page, index = 0) {
+  const image = bookPage(page).locator('img').nth(index);
+  await image.scrollIntoViewIfNeeded();
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate(i => i.complete && i.naturalWidth > 0)).toBe(true);
   return image.evaluate(i => {
@@ -527,6 +528,38 @@ test('cnt-svg-css (must): the svg is a picture of its own, its style neither rea
   // and it is a picture: an image whose source is a blob of its own
   const source = await bookPage(page).locator('img').first().getAttribute('src');
   expect(source).toMatch(/^blob:/);
+});
+
+test('cnt-svg-css-inclusion (must): the page\'s own style that paints an svg applies to it (quire#1149)', async ({ page }) => {
+  await start(page);
+  await readW3cBookScrolled(page, 'svg-page-style', 'Inline SVG painted by the page');
+  const [red, green, blue] = await pictureColour(page);
+  expect([red, green, blue]).toEqual([255, 0, 0]);
+});
+
+test('svg page style: the style inside an svg is not held for the next svg of the chapter (quire#1149)', async ({ page }) => {
+  await start(page);
+  await readW3cBookScrolled(page, 'svg-style-not-shared', 'Two inline SVGs, one with its own style');
+  expect(await bookPage(page).locator('img').count()).toBe(2);
+  // the first picture holds its own style, red
+  const [red, green, blue] = await pictureColour(page, 0);
+  expect([red, green, blue]).toEqual([255, 0, 0]);
+  // the second says class fil0 and has no style of its own, and the page has none: black (red if the first's rule were shared)
+  expect(await pictureColour(page, 1)).toEqual([0, 0, 0, 255]);
+});
+
+test('svg page style budget: a style text that does not fit whole is not kept (quire#1149)', async ({ page }) => {
+  await start(page);
+  await readW3cBookScrolled(page, 'svg-page-style-over', 'Inline SVG with a page style over the budget');
+  // the red rule came first in its text, and the text is over 16384 bytes: none of it is kept, the svg is black
+  expect(await pictureColour(page)).toEqual([0, 0, 0, 255]);
+});
+
+test('svg page style budget: a later style text that fits is kept after one that did not (quire#1149)', async ({ page }) => {
+  await start(page);
+  await readW3cBookScrolled(page, 'svg-page-style-later', 'Inline SVG with a later page style that fits');
+  const [red, green, blue] = await pictureColour(page);
+  expect([red, green, blue]).toEqual([255, 0, 0]);
 });
 
 // ---- MathML ----

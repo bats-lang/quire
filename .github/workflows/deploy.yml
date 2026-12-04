@@ -25,7 +25,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@49b1c777b150b52b8535b57b656612e55e7c2d1e # bats main 49b1c77
+        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
 
       # The version is the date and short SHA of the commit deployed
       # (#219): HEAD's, which bats writes as the commit's facts
@@ -38,8 +38,12 @@ jobs:
 
       # The OAuth clients it signs in with: public IDs, committed in
       # scripts/sync-clients.env
+      - name: Build the sync clients command
+        working-directory: tools/sync-clients
+        run: bats build
+
       - name: Sync clients
-        run: scripts/sync-clients.sh dist/pwa
+        run: tools/sync-clients/dist/debug/sync_clients dist/pwa
 
       # The home page, privacy policy and terms (#216), published beside
       # the app at homepage/. They are not the app's: gen-pwa does not

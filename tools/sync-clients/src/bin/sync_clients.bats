@@ -1,0 +1,211 @@
+#target native
+
+#include "share/atspre_staload.hats"
+
+#use array as A
+#use env as E
+#use file as F
+#use result as R
+
+staload "clients.sats"
+
+(* sync-clients PWA-DIR: writes the OAuth clients this build signs in with (#184) beside the
+   app, as PWA-DIR/sync-clients.json, which src/sync_clients.bats reads as the app starts.
+   A client ID is public (it ships in the app), so both are committed in
+   scripts/sync-clients.env (#200, #239), and a local build has the same ones as CI:
+   GOOGLE_WEB_CLIENT_ID, the Google Cloud project's *Web application* client, which Google's
+   Android sign-in takes too; DROPBOX_CLIENT_ID, the Dropbox app's key. A value not of its
+   provider's form fails the build. Run from quire's root (keyword: sync clients) *)
+
+(* The file just opened, read whole in an arena of its own; a file of any size *)
+datavtype whole_file =
+  | {la,l:agz}{m:pos}{n:nat | n < m}
+    whole_ok of ($A.arena(byte, la, m, m, 1), $A.arrx(byte, l, m, la), int m, int n)
+  | whole_err of $F.io_error
+
+fn whole_of_open (opened: $R.result($F.fd, $F.io_error)): whole_file =
+  case+ opened of
+  | ~$R.err(e) => whole_err(e)
+  | ~$R.ok(fd) =>
+    (case+ $F.fd_size(fd) of
+    | ~$R.err(e) => let
+        val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+      in whole_err(e) end
+    | ~$R.ok(z) =>
+      if z >= 268435455 then let
+        val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+      in whole_err($F.FileTooLarge()) end
+      else (case+ $A.arena_create<byte>(z + 1) of
+      | ~$A.arena_none() => let
+          val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+        in whole_err($F.OutOfMemory()) end
+      | ~$A.arena_some(ar) => let
+          val p = $A.arena_alloc<byte>(ar, z + 1)
+          val read_result = $F.file_read(fd, p, z + 1)
+          val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+        in
+          case+ read_result of
+          | ~$R.ok(k) =>
+            if k = z then whole_ok(ar, p, z + 1, z)
+            else let
+              val () = $A.arena_return<byte>(ar, p)
+              val () = $A.arena_destroy<byte>(ar)
+            in whole_err($F.DeviceError()) end
+          | ~$R.err(e) => let
+              val () = $A.arena_return<byte>(ar, p)
+              val () = $A.arena_destroy<byte>(ar)
+            in whole_err(e) end
+        end))
+
+fn whole_free {la,l:agz}{m:pos}
+  (ar: $A.arena(byte, la, m, m, 1), p: $A.arrx(byte, l, m, la)): void = let
+  val () = $A.arena_return<byte>(ar, p)
+in $A.arena_destroy<byte>(ar) end
+
+(* src[a + i, b) copied to dst[o + i ..) *)
+fun copy_range {ls:agz}{ns:pos}{b:nat | b <= ns}{a:nat | a <= b}{ld:agz}{nd:pos}{o:nat | o + (b - a) <= nd}{i:nat | i <= b - a} .<b - a - i>.
+  (src: !$A.borrow(byte, ls, ns), a: int a, b: int b, dst: !$A.arr(byte, ld, nd), o: int o, i: int i): void =
+  if a + i >= b then ()
+  else let
+    val () = $A.set<byte>(dst, o + i, int2byte0(peek(src, a + i, b)))
+  in copy_range(src, a, b, dst, o, i + 1) end
+
+fun print_range {l:agz}{n:pos}{b:nat | b <= n}{i:nat | i <= b} .<b - i>.
+  (src: !$A.borrow(byte, l, n), i: int i, b: int b): void =
+  if i >= b then ()
+  else let
+    val () = print_char(int2char0(peek(src, i, b)))
+  in print_range(src, i + 1, b) end
+
+(* The file named by a literal, read whole *)
+fn read_named {s:pos | s < 4096} (name: string s): whole_file = let
+  val n = g1u2i(string1_length(name))
+  val path = $A.alloc<byte>(n + 1)
+  val () = $A.write_text(path, 0, $A.text_lit(name), n)
+  val @(fz, pbv) = $A.freeze<byte>(path)
+  val w = whole_of_open($F.file_open(pbv, n + 1, $F.ReadOnly(), $F.OpenExisting(), 0))
+  val () = $A.drop<byte>(fz, pbv)
+  val () = $A.free<byte>($A.thaw<byte>(fz))
+in w end
+
+#define ENV_FILE "scripts/sync-clients.env"
+
+(* Writes the clients file: PWA-DIR/sync-clients.json holds
+   {"googleWebClient": "<google>", "dropboxClient": "<dropbox>"} and a newline, and the line
+   of what was written is said *)
+fn write_clients {la:agz}{na:pos | na <= 4096}{z:nat | z <= na}{d:nat | d < z}
+  {le:agz}{ne:pos}{gb:nat | gb <= ne}{ga:nat | ga <= gb; gb - ga <= GOOGLE_ID_MAX}{db:nat | db <= ne}{da:nat | da <= db; db - da <= DROPBOX_KEY_MAX}
+  (args: !$A.borrow(byte, la, na), d: int d, z: int z,
+   env: !$A.borrow(byte, le, ne), ga: int ga, gb: int gb, da: int da, db: int db): void = let
+  val head = "{\"googleWebClient\": \""
+  val middle = "\", \"dropboxClient\": \""
+  val tail = "\"}\n"
+  val hn = g1u2i(string1_length(head))
+  val mn = g1u2i(string1_length(middle))
+  val tn = g1u2i(string1_length(tail))
+  val gl = gb - ga
+  val dl = db - da
+  val total = hn + gl + mn + dl + tn
+  val content = $A.alloc<byte>(total)
+  val () = $A.write_text(content, 0, $A.text_lit(head), hn)
+  val () = copy_range(env, ga, gb, content, hn, 0)
+  val () = $A.write_text(content, hn + gl, $A.text_lit(middle), mn)
+  val () = copy_range(env, da, db, content, hn + gl + mn, 0)
+  val () = $A.write_text(content, hn + gl + mn + dl, $A.text_lit(tail), tn)
+  val suffix = "/sync-clients.json"
+  val sn = g1u2i(string1_length(suffix))
+  val pn = z - d + sn + 1
+  val path = $A.alloc<byte>(pn)
+  val () = copy_range(args, d, z, path, 0, 0)
+  val () = $A.write_text(path, z - d, $A.text_lit(suffix), sn)
+  val @(pfz, pbv) = $A.freeze<byte>(path)
+  val opened = $F.file_open(pbv, pn, $F.WriteOnly(), $F.CreateOrTruncate(), 420)
+  val () = $A.drop<byte>(pfz, pbv)
+  val () = $A.free<byte>($A.thaw<byte>(pfz))
+  val @(cfz, cbv) = $A.freeze<byte>(content)
+  val written = (case+ opened of
+    | ~$R.ok(fd) => let
+        val w = $F.file_write(fd, cbv, total)
+        val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+      in (case+ w of ~$R.ok(_) => true | ~$R.err(_) => false) end
+    | ~$R.err(_) => false): bool
+  val () = $A.drop<byte>(cfz, cbv)
+  val () = $A.free<byte>($A.thaw<byte>(cfz))
+in
+  if written then let
+    val () = print! ("sync-clients.json: Google client ")
+    val () = print_range(env, ga, gb)
+    val () = print! (", Dropbox app key ")
+    val () = print_range(env, da, db)
+  in print_newline() end
+  else let
+    val () = prerrln! ("error: cannot write sync-clients.json in the given directory")
+  in exit_void(1) end
+end
+
+fn clients_of {la:agz}{na:pos | na <= 4096}{z:nat | z <= na}{d:nat | d < z}
+  {le:agz}{ne:pos}{m:nat | m <= ne}
+  (args: !$A.borrow(byte, la, na), d: int d, z: int z, env: !$A.borrow(byte, le, ne), m: int m): void = let
+  val @(ga, gb) = client_value(env, m, "GOOGLE_WEB_CLIENT_ID")
+  val @(da, db) = client_value(env, m, "DROPBOX_CLIENT_ID")
+in
+  if gb - ga > 512 then let
+    val () = prerrln! ("error: GOOGLE_WEB_CLIENT_ID in scripts/sync-clients.env is not a Google client ID (<number>-<letters>.apps.googleusercontent.com, at most 512 bytes)")
+  in exit_void(1) end
+  else if ~is_google_id(env, ga, gb) then let
+    val () = prerrln! ("error: GOOGLE_WEB_CLIENT_ID in scripts/sync-clients.env is not a Google client ID (<number>-<letters>.apps.googleusercontent.com)")
+  in exit_void(1) end
+  else if db - da > 64 then let
+    val () = prerrln! ("error: DROPBOX_CLIENT_ID in scripts/sync-clients.env is not a Dropbox app key (8 to 64 lowercase letters and digits)")
+  in exit_void(1) end
+  else if ~is_dropbox_key(env, da, db) then let
+    val () = prerrln! ("error: DROPBOX_CLIENT_ID in scripts/sync-clients.env is not a Dropbox app key (8 to 64 lowercase letters and digits)")
+  in exit_void(1) end
+  else write_clients(args, d, z, env, ga, gb, da, db)
+end
+
+fn run {la:agz}{na:pos | na <= 4096}{z:nat | z <= na}{d:nat | d < z}
+  (args: !$A.borrow(byte, la, na), d: int d, z: int z): void =
+  (case+ read_named(ENV_FILE) of
+  | ~whole_err(_) => let
+      val () = prerrln! ("error: cannot read scripts/sync-clients.env (run from quire's root)")
+    in exit_void(1) end
+  | ~whole_ok(ar, piece, size, len) => let
+      val @(fz, bv) = $A.freeze<byte>(piece)
+      val () = clients_of(args, d, z, bv, len)
+      val () = $A.drop<byte>(fz, bv)
+    in whole_free(ar, $A.thaw<byte>(fz)) end)
+
+(* The first NUL of the 4096 bytes of arguments at or after p, or k *)
+fun nul_at {l:agz}{p:nat | p <= 4096} .<4096 - p>.
+  (buf: !$A.borrow(byte, l, 4096), p: int p, k: int): [r:nat | p <= r; r <= 4096] int r =
+  if p >= 4096 then p
+  else if p >= k then p
+  else if peek(buf, p, 4096) = 0 then p
+  else nul_at(buf, p + 1, k)
+
+fn usage (): void = let
+  val () = prerrln! ("usage: sync-clients <pwa-dir>")
+in exit_void(1) end
+
+implement main0 () = let
+  val buf = $A.alloc<byte>(4096)
+  val got = $E.args_read(buf, 4096)
+  val @(fz, bv) = $A.freeze<byte>(buf)
+  val () = (case+ got of
+    | ~$R.some(k) => let
+        val first = nul_at(bv, 0, k)
+      in
+        if first >= 4095 then usage()
+        else let
+          val d = first + 1
+          val z = nul_at(bv, d, k)
+        in
+          if d >= z then usage()
+          else if z >= k then usage()
+          else run(bv, d, z)
+        end
+      end
+    | ~$R.none() => usage())
+  val () = $A.drop<byte>(fz, bv)
+in $A.free<byte>($A.thaw<byte>(fz)) end
