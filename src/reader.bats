@@ -5238,7 +5238,7 @@ implement $P.dispose<outside_text>(text) = outside_text_free(text)
 #define TEXT_STEP_BLOCKS 16
 
 (* The most steps of one chapter's text: a stream of 256 MiB of at least 3 bits a block is under 700 million blocks, 16 a step, under 44 million
-   steps; a step is at least one block, so the count ends the recursion, and a text that needs more is abandoned as one superseded *)
+   steps; a step is at least one block, so the count ends the recursion, and a text that needs more is abandoned and answers none, which the callers read as an unreadable chapter *)
 #define TEXT_STEPS_MOST 100000000
 
 (* A step given up: its state is freed and the compressed entry given back *)
@@ -5655,7 +5655,12 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
     in
       $P.and_then<text_either><load_outcome>(_chapter_text(serial, generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
       case+ either of
-      | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) => let
+      | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) =>
+        (* a load superseded while its text was taken in steps shows nothing and leaves the newer load's pending overlay (#1300) *)
+        if generation <> !_load_generation then let
+          val () = text_give_back(text_array_owner, xhtml)
+        in $P.ret<load_outcome>(ChapterSuperseded()) end
+        else let
                   (* the text is the barr of the take, as the facing page's is (#568, #849) *)
                   val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
                   val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
@@ -5793,9 +5798,11 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
       | ~TextEitherNoRoom() => let
           val () = _overlay_pending_put(NoOverlayPending())
         in $P.ret<load_outcome>(NoRoomForChapter()) end
-      | ~TextEitherNone() => let
+      | ~TextEitherNone() =>
+        if generation <> !_load_generation then $P.ret<load_outcome>(ChapterSuperseded())
+        else let
           val () = _overlay_pending_put(NoOverlayPending())
-        in $P.ret<load_outcome>(if generation <> !_load_generation then ChapterSuperseded() else ChapterNotRead()) end)
+        in $P.ret<load_outcome>(ChapterNotRead()) end)
     end
 
 (* The type of the audio entry whose name is [name_offset, name_offset +
