@@ -38,7 +38,11 @@
       "places.spec.js",
       "toc-levels.spec.js",
       "stall-capture.spec.js",
-      "sanitizer.spec.js"
+      "sanitizer.spec.js",
+      "display-size.spec.js",
+      "epub2.spec.js",
+      "font-scale.spec.js",
+      "settings-screen.spec.js"
     ],
     "reading-tools-2": [
       "giant-text-highlights.spec.js",
@@ -104,10 +108,6 @@
       "ruby.spec.js"
     ],
     "extras": [
-      "display-size.spec.js",
-      "epub2.spec.js",
-      "font-scale.spec.js",
-      "settings-screen.spec.js",
       "raw-mouse.spec.js",
       "evidence.spec.js",
       "stability-ruler.spec.js",
