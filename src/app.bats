@@ -1156,6 +1156,10 @@ fn _settings (): void = let
   (* reset, away from Close and asked first: every tab's settings *)
   val () = ui_el("typography-panel", "typography-foot", TDiv, "srow sfoot sfoot-after")
   val () = ui_text_btn("typography-foot", "typography-reset", "link", "Reset reading settings")
+  (* the foot above ends the body; this empty held strip (the .sfoot rules: sticky, the inset and
+     the least space of the sheet's ground) keeps the sheet's bottom clear of the system bar as the
+     held foot did (#1184, #341; no stylesheet bytes: the sheet's budget is full) *)
+  val () = ui_el("typography-panel", "typography-guard", TDiv, "sfoot")
 in _hide("typography-panel") end
 
 (* The search panel *)

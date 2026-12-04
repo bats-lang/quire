@@ -132,7 +132,7 @@ in sheet end
    the forward zone the accent (no text: their font size is 0); a book
    read right to left has it mirrored (.taps.rtl). The drawing and the
    line take no taps, so a tap on them is the button's *)
-#pub fn reading_settings_rules {left:nat | left >= 6400} (sheet: sheet(left, false, false)): [after:nat | after >= left - 6400] sheet(after, false, false)
+#pub fn reading_settings_rules {left:nat | left >= 6070} (sheet: sheet(left, false, false)): [after:nat | after >= left - 6070] sheet(after, false, false)
 
 implement reading_settings_rules (sheet) = let
   val sheet = rule(sheet, ".shead")
@@ -153,20 +153,6 @@ implement reading_settings_rules (sheet) = let
      20 px of the sheet (#1184, keyword: sheet-reach) *)
   val sheet = rule(sheet, ".sheet>.sfoot.sfoot-after")
   val sheet = lay(sheet, Position(), "static")
-  val sheet = spaced(sheet, PaddingBottom(), SpaceLarge())
-  val sheet = close(sheet)
-  (* what held the sheet's bottom clear of the navigation bar was that foot
-     (#341): a held, empty strip of the sheet's ground, the inset and the
-     least space high, keeps it, so no control scrolls under the bar *)
-  val sheet = rule(sheet, "#typography-panel::after")
-  val () = raw(sheet, "content:\"\";")
-  val sheet = lay(sheet, Display(), "block")
-  val sheet = lay(sheet, Flex(), "none")
-  val sheet = lay(sheet, Position(), "sticky")
-  val sheet = lay(sheet, Bottom(), "0")
-  val sheet = lay(sheet, ZIndex(), "1")
-  val sheet = spaced_safe(sheet, PaddingBottom(), SpaceLarge(), SafeBottom())
-  val sheet = fill(sheet, RoleCard())
   val sheet = close(sheet)
   val sheet = rule(sheet, ".tabpanel")
   val sheet = lay(sheet, Display(), "flex")
