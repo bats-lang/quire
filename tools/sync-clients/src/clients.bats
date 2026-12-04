@@ -96,3 +96,61 @@ end
 implement is_dropbox_key (src, a, b) =
   if b - a < 8 then false
   else run_of(src, a, b, 1) = b
+
+(* Whether src[a, b) is the bytes of s (an argument of the command is a flag) *)
+#pub fn bytes_are {l:agz}{n:pos}{b:nat | b <= n}{a:nat | a <= b}{ks:nat}
+  (src: !$A.borrow(byte, l, n), a: int a, b: int b, s: string ks): bool
+
+implement bytes_are (src, a, b, s) = lit_at(src, a, b, s, g1u2i(string1_length(s)), 0)
+
+(* Whether src[a, b) is a SHA-1 fingerprint: 20 pairs of capital hex digits, joined by colons (AA:BB:...), all of it
+   (what PLAY_SIGNING_SHA1 is; keyword: sync clients check) *)
+#pub fn is_play_sha1 {l:agz}{n:pos}{b:nat | b <= n}{a:nat | a <= b}
+  (src: !$A.borrow(byte, l, n), a: int a, b: int b): bool
+
+fun sha1_from {l:agz}{n:pos}{b:nat | b <= n}{a:nat | a <= b}{i:nat | i <= 59} .<59 - i>.
+  (src: !$A.borrow(byte, l, n), a: int a, b: int b, i: int i): bool =
+  if i >= 59 then true
+  else let
+    val c = peek(src, a + i, b)
+    val hex = ((c >= 48 && c <= 57) || (c >= 65 && c <= 70)): bool
+    val colon = (c = 58): bool
+    val separator = (i % 3 = 2): bool
+  in
+    if separator then (if colon then sha1_from(src, a, b, i + 1) else false)
+    else if hex then sha1_from(src, a, b, i + 1)
+    else false
+  end
+
+implement is_play_sha1 (src, a, b) = if b - a = 59 then sha1_from(src, a, b, 0) else false
+
+(* Whether src[a, b) and src[c, e) are the same bytes *)
+#pub fn same_value {l:agz}{n:pos}{b:nat | b <= n}{a:nat | a <= b}{e:nat | e <= n}{c:nat | c <= e}
+  (src: !$A.borrow(byte, l, n), a: int a, b: int b, c: int c, e: int e): bool
+
+fun same_from {l:agz}{n:pos}{b:nat | b <= n}{a:nat | a <= b}{e:nat | e <= n}{c:nat | c <= e}{k:nat | k <= b - a} .<b - a - k>.
+  (src: !$A.borrow(byte, l, n), a: int a, b: int b, c: int c, e: int e, k: int k): bool =
+  if a + k >= b then true
+  else if peek(src, a + k, b) = peek(src, c + k, e) then same_from(src, a, b, c, e, k + 1)
+  else false
+
+implement same_value (src, a, b, c, e) = if b - a = e - c then same_from(src, a, b, c, e, 0) else false
+
+(* What is wrong with the first of the env file's four clients that is wrong, in the order the command says them (quire#1197): 0 none,
+   1 the Web client ID is no Google ID, 2 the Android one is not, 3 they are the same, 4 Play's SHA-1 is no fingerprint, 5 the Dropbox key is no key *)
+#pub fn env_problem {l:agz}{n:pos}{m:nat | m <= n}
+  (env: !$A.borrow(byte, l, n), m: int m): [p:nat | p <= 5] int p
+
+implement env_problem (env, m) = let
+  val @(wa, wb) = client_value(env, m, "GOOGLE_WEB_CLIENT_ID")
+  val @(aa, ab) = client_value(env, m, "GOOGLE_ANDROID_CLIENT_ID")
+  val @(pa, pb) = client_value(env, m, "PLAY_SIGNING_SHA1")
+  val @(da, db) = client_value(env, m, "DROPBOX_CLIENT_ID")
+in
+  if ~is_google_id(env, wa, wb) then 1
+  else if ~is_google_id(env, aa, ab) then 2
+  else if same_value(env, wa, wb, aa, ab) then 3
+  else if ~is_play_sha1(env, pa, pb) then 4
+  else if ~is_dropbox_key(env, da, db) then 5
+  else 0
+end
