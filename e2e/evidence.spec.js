@@ -1044,12 +1044,12 @@ test('a capture whose file cannot be written ends at once, with no reader of the
 
 /**
  * The widest silence of a kept ring from `since` to `until` (CLOCK_MONOTONIC seconds): { seconds, from }, read a line at a time. A pause of the ring is a silence of its
- * length. The window is the test's own clock, both ends (the silence after the first capture's snapshot, not the ring's whole length). The stamp is the line's own (RING_STAMP):
+ * length, but the gap before a segment that overwrote events (`wrapStarts`) is the buffers' wrap, not a pause (#1305). The window is the test's own clock, both ends (the silence after the first capture's snapshot, not the ring's whole length). The stamp is the line's own (RING_STAMP):
  * CI's run 41611800728 read a silence of 2657 s between two lines "stamped" 898.2 and 3555.7 on a machine up for about 700 s; those are the lines 898 and 3555 of the stand-in ring
  * of the test of a capture whose file cannot be written, which a traced `cat` of the stand-in's snapshot wrote into the real ring as the string of a sys_write, and the greedy
  * task of the old reading took the stamp inside the string. Not another test's file: the one ring of the worker holds the text of every ring text written in its tree.
  */
-async function widestSilence(file, since, until) {
+async function widestSilence(file, since, until, wrapStarts = []) {
   const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
   let previous = null;
   let widest = { seconds: 0, from: null };
@@ -1057,11 +1057,16 @@ async function widestSilence(file, since, until) {
     const found = RING_STAMP.exec(line);
     if (!found || Number(found[1]) < since || Number(found[1]) > until) continue;
     const at = Number(found[1]);
-    if (previous !== null && at - previous > widest.seconds) widest = { seconds: at - previous, from: previous };
+    // a gap that ends where a segment that overwrote begins is the buffers' wrap, not a pause (#1305)
+    const wrapped = previous !== null && wrapStarts.some((begins) => previous < begins && begins <= at);
+    if (previous !== null && !wrapped && at - previous > widest.seconds) widest = { seconds: at - previous, from: previous };
     previous = at;
   }
   return widest;
 }
+
+/** Where each segment that overwrote events begins (its first event): what lies before it was lost to the wrap of the buffers and is no silence of the ring (#1305). */
+const wrapStartsOf = (segments) => segments.filter((each) => each.overwritten > 0).map((each) => Math.min(...Object.values(each.cpuStarts)));
 
 /** Every renderer whose main thread is in an untimed futex wait now: [{ pid, address, syscall, readAt }] (FUTEX_WAIT_BITSET, a null timeout). A wait that resumes is not the hang (#1129). */
 async function untimedWaits(browser) {
@@ -1170,9 +1175,6 @@ test('a capture is reading the ring while a renderer in another page begins an u
     // the next capture, whichever worker or watchdog makes it, has the wait unless the live ring wrapped past it (below): it began after the first one's snapshot, in the live ring
     const next = await keepKernel(testInfo.outputPath('after.txt.gz'), process.env);
     expect(next.file, JSON.stringify(next)).toBeTruthy();
-    // no hole: from the first capture's snapshot to the end of the next one the ring has no silence of seconds (a ring paused for the capture has the length of the capture)
-    const silence = await widestSilence(next.file, snapshotAt, Number(process.hrtime.bigint()) / 1e9);
-    expect.soft(silence.seconds, `the widest silence of the ring after the first capture's snapshot began at ${silence.from}`).toBeLessThan(1.5);
     // #1129: the first read can be a wait that ended (a renderer's main thread waits untimed for a moment while it starts); the hang is the wait still held after both captures
     let held = null;
     await expect.poll(async () => { held = stillBlocked(early, await untimedWaits(own)); return held !== null; }, { timeout: 30000, message: `a renderer is still in the untimed wait it was in before the captures: ${JSON.stringify(early)}` }).toBe(true);
@@ -1181,6 +1183,10 @@ test('a capture is reading the ring while a renderer in another page begins an u
     record.waiter = history.waiter;
     // #1129: run 45170031683 had the thread's waits in the ring all timed and none at the address /proc showed: where the ring begins and ends, and what the thread did from its first kept wait on, say whether the wait is missing from the ring or never began
     record.ring = { address: history.address, lines: history.ringLines, start: history.ringStart, end: history.ringEnd, completeFrom: history.ringCompleteFrom, segments: history.segments, cpuStarts: history.cpuStarts, onAddress: history.onAddress.events, snapshotAt, hangAt, arrivedAt, readAt: held.readAt };
+    // no hole: from the first capture's snapshot to the end of the next one the ring has no silence of seconds (a ring paused for the capture has the length of the capture);
+    // events the buffers overwrote are not a silence (#1305), so the segments say where a wrap begins
+    const silence = await widestSilence(next.file, snapshotAt, Number(process.hrtime.bigint()) / 1e9, wrapStartsOf(history.segments));
+    expect.soft(silence.seconds, `the widest silence of the ring after the first capture's snapshot began at ${silence.from}`).toBeLessThan(1.5);
     record.nextFile = next.file;
     record.from = history.waiter.waits.length ? history.waiter.waits[0].at : snapshotAt;
     record.readAgain = { at: Number(process.hrtime.bigint()) / 1e9, waits: await untimedWaits(own) };
@@ -1208,6 +1214,28 @@ test('a capture is reading the ring while a renderer in another page begins an u
     await draining.catch(() => {});
     await own.close().catch(() => {});
   }
+});
+
+test('a gap where the buffers wrapped is no silence of the ring, a pause still is (#1305, CI run 47401540332: 5.18 s between the segments, the second had overwritten 3124111 of 7880038)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const line = (at) => `  chrome-headless-4242   [000] .....   ${at}: sys_futex -> 0x0`;
+  // the run's numbers: the first segment ends at 676.289669, the second begins at 681.466806 (it overwrote) and the file ends at 693.319503; an event a second elsewhere
+  const times = [];
+  for (let at = 654.12; at < 676.28; at += 1) times.push(at.toFixed(6));
+  times.push('676.289669', '681.466806');
+  for (let at = 682.4; at < 693.3; at += 1) times.push(at.toFixed(6));
+  times.push('693.319503');
+  const wrapped = testInfo.outputPath('wrapped.txt.gz');
+  writeFileSync(wrapped, gzipSync(`${times.map(line).join('\n')}\n`));
+  const segments = [{ overwritten: 525416, cpuStarts: { '000': 654.073851, '002': 668.462657 } }, { overwritten: 3124111, cpuStarts: { '000': 681.466806, '002': 685.361028 } }];
+  expect(wrapStartsOf(segments), 'both segments overwrote: each begins where its first event is').toEqual([654.073851, 681.466806]);
+  const injected = await widestSilence(wrapped, 654.1166, 693.4);
+  expect(injected.seconds, 'the cause injected (the check without the segments): the run\'s 5.177137 s').toBeCloseTo(681.466806 - 676.289669, 6);
+  expect(injected.from).toBeCloseTo(676.289669, 6);
+  expect((await widestSilence(wrapped, 654.1166, 693.4, wrapStartsOf(segments))).seconds, 'with the wrap said, the wrapped gap is not counted: the widest left is under the bound').toBeLessThan(1.5);
+  // a pause is still found: the same gap with no overwriting segment
+  const kept = [{ overwritten: 0, cpuStarts: { '000': 654.073851 } }, { overwritten: 0, cpuStarts: { '000': 681.466806 } }];
+  expect((await widestSilence(wrapped, 654.1166, 693.4, wrapStartsOf(kept))).seconds, 'a segment that overwrote nothing: the gap is a pause').toBeCloseTo(681.466806 - 676.289669, 6);
 });
 
 test('a renderer that waits untimed for a moment and runs on is not taken for the hang: the wait still held is, and the ring holds it untimed (#1129)', async ({}, testInfo) => {

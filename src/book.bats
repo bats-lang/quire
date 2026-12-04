@@ -36,9 +36,6 @@ staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
   | {count:nat}{data_offset:nat}{data_size:pos | data_offset + data_size <= file_size; data_size <= 268435456}{name_offset:nat}{name_len:pos | name_offset + name_len <= directory_size; name_len < 65536}
     BookEntry(file_size, directory_size, count + 1) of (int data_offset, int data_size, $Z.compression, int name_offset, int name_len, book_entries(file_size, directory_size, count))
 
-(* A write's answer no consumer took: nothing to free *)
-implement $P.dispose<$IDB.stored>(_) = ()
-
 (* The file's central directory, at directory_offset, kept while the
    book is open (for its entries' names), and its entries: the archive
    checked once, when the book is opened (book_begin) *)
@@ -240,6 +237,26 @@ implement $P.dispose<$IDB.stored>(_) = ()
 
 (* The open book's size and regions, or none when no book is open *)
 #pub fn book_meta_get(): $R.option(book_meta)
+
+(* A write's answer already known, as a promise of it. Made by bridge's own decode of JS's code (idb.bats's _stored: 0 is Stored,
+   anything else NotStored), so no promise of bridge's stored is created here (quire#1151) *)
+#define STORED_CODE_KEPT 0
+#define STORED_CODE_REFUSED 1
+
+fn _stored_answer (code: Int): $P.promise($IDB.stored, $P.Chained) = let
+  val @(pending, resolver) = $P.create<Int>()
+  val () = $P.resolve<Int>(resolver, code)
+in $IDB.stored_decode(pending) end
+
+(* The promise of a write that was kept *)
+#pub fn stored_kept (): $P.promise($IDB.stored, $P.Chained)
+
+implement stored_kept () = _stored_answer(STORED_CODE_KEPT)
+
+(* The promise of a write that was not kept *)
+#pub fn stored_refused (): $P.promise($IDB.stored, $P.Chained)
+
+implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
 
 (* Stores the open book's file in IndexedDB under key, from the JS side:
    the promise resolves with whether it was stored (NotStored when no
@@ -670,7 +687,7 @@ in
     in stored end
   | _ => let
       val () = book_put(book)
-    in $P.ret<$IDB.stored>($IDB.NotStored()) end
+    in stored_refused() end
 end
 
 implement book_read {file_size}{offset,read_len}{out_loc}{out_owner}{out_size} (serial, file_size, offset, out, read_len) = let
