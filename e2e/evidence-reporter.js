@@ -2,7 +2,7 @@
  * A Playwright reporter, in the runner process (#575): the net under the net. A test that did not end as expected and left no
  * kernel ring in its attachments (the worker died, the browser failed to launch before the stall watch existed, a fixture threw) has
  * the ring written here, by the runner, which no worker's death can take. Named in the report as `runner-evidence-<pid>.json`;
- * `evidence-check.js` reads it. If even that fails the reporter fails the run with `EVIDENCE MISSING`. Keyword: runner evidence.
+ * `tools/evidence-check` (bats) reads it. If even that fails the reporter fails the run with `EVIDENCE MISSING`. Keyword: runner evidence.
  * Used as `--reporter=list,html,json,./e2e/evidence-reporter.js` (check.yml).
  */
 

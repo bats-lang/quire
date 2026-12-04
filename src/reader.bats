@@ -3662,8 +3662,103 @@ fn _sheet_paths_put (held: sheet_paths_cell): void = let
   val () = ref_exch_elt<sheet_paths_cell>(_sheet_paths, previous)
 in (case+ previous of ~SheetPathsCell(xs) => _sheet_paths_free(xs)) end
 
+(* ---- The page's style that paints an svg (keyword: svg style, #1149, cnt-svg-css-inclusion) ----
+   An inline svg is drawn as a picture of its own bytes, so the page's <style> cannot reach it. The
+   page's style texts are read in the css package's SVG paint grammar (3) and written as the css
+   package's plain walk gives them (selectors as the sheet wrote them), up to 16384 bytes in all.
+   The budget is for a style text as a whole: a text whose pieces do not all fit is not kept (the
+   rules of it that did fit are dropped too), and a later text that fits is kept. An svg's own
+   <style> is not collected (the picture holds its own bytes). The picture's copy of the svg holds
+   them in a <style> after its opening tag. *)
+datavtype svg_style_cell =
+  | SvgStyleNone of ()
+  | {l:agz}{k:nat | k <= 16384} SvgStyleHeld of ($A.arr(byte, l, 16384), int k)
+
+val _svg_style = ref<svg_style_cell>(SvgStyleNone())
+
+fn _svg_style_take (): svg_style_cell = let
+  var held: svg_style_cell = SvgStyleNone()
+  val () = ref_exch_elt<svg_style_cell>(_svg_style, held)
+in held end
+
+(* Puts held away; what was there is freed *)
+fn _svg_style_put (held: svg_style_cell): void = let
+  var previous: svg_style_cell = held
+  val () = ref_exch_elt<svg_style_cell>(_svg_style, previous)
+in
+  case+ previous of
+  | ~SvgStyleHeld(buf, _) => $A.free<byte>(buf)
+  | ~SvgStyleNone() => ()
+end
+
+(* The pieces of a walk written at buf[at, ...) (a literal, or a span of the chapter's bytes): the end, or ~1 when they do not fit;
+   no number or container id is written: the SVG paint grammar has no font family *)
+fun _svg_pieces {l:agz}{n:pos}{cs:$A.cells}{lb:agz}{at:nat | at <= 16384}{t:nat} .<t>.
+  (data: !$A.borrow(byte, l, n), data_len: int n, buf: !$A.arr(byte, lb, 16384), at: int at, xs: $CB.book_pieces(cs, n, t))
+  : [e:int | ~1 <= e; e <= 16384] int e =
+  case+ xs of
+  | ~$CB.BPNil() => at
+  | ~$CB.BPLit(lit, rest) => let
+      val length = g1u2i(string1_length(lit))
+    in
+      if at + length > 16384 then let val () = $CB.book_pieces_free(rest) in ~1 end
+      else _svg_pieces(data, data_len, buf, _put(buf, at, lit), rest)
+    end
+  | ~$CB.BPNum(_, rest) => _svg_pieces(data, data_len, buf, at, rest)
+  | ~$CB.BPSpan(o, k, rest) =>
+    if at + k > 16384 then let val () = $CB.book_pieces_free(rest) in ~1 end
+    else let
+      val () = $S.copy_from_borrow(data, o, data_len, buf, at, 16384, k)
+    in _svg_pieces(data, data_len, buf, at + k, rest) end
+  | ~$CB.BPContainer(rest) => _svg_pieces(data, data_len, buf, at, rest)
+
+(* The style text data[off, off + len) of the page, kept for its svgs *)
+fn _svg_style_add {l:agz}{n:pos}{cs:$A.cells}{o,k:nat | o + k <= n}
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n, off: int o, len: int k): void =
+  let
+    val read = $CB.book_sheet_read_at(bytes, off, len, 3, @(250, 248, 245), @(240, 230, 210))
+    val pieces = $CB.book_sheet_pieces_plain(bytes, read)
+    val () = $CB.book_read_free(read)
+    val held = _svg_style_take()
+    val next = (case+ held of
+      | ~SvgStyleNone() => let
+          val buf = $A.alloc<byte>(16384)
+          val e = _svg_pieces(data, data_len, buf, 0, pieces)
+          val kept = (if e > 0 then e else 0): [kept_len:nat | kept_len <= 16384] int kept_len
+        in SvgStyleHeld(buf, kept) end
+      | ~SvgStyleHeld(buf, k) => let
+          val e = _svg_pieces(data, data_len, buf, k, pieces)
+          val kept = (if e >= k then e else k): [kept_len:nat | kept_len <= 16384] int kept_len
+        in SvgStyleHeld(buf, kept) end): svg_style_cell
+  in _svg_style_put(next) end
+
+(* The text nodes of a style element's children *)
+fun _svg_style_texts {l:agz}{n:pos}{cs:$A.cells}{sz:nat} .<sz>.
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n, nodes: !$X.xml_node_list(n, sz)): void =
+  case+ nodes of
+  | $X.xml_nodes_cons(node, rest) => let
+      val () = (case+ node of
+        | $X.xml_text(o, k) => _svg_style_add(data, bytes, data_len, o, k)
+        | $X.xml_element(_, _, _, _) => ())
+    in _svg_style_texts(data, bytes, data_len, rest) end
+  | $X.xml_nodes_nil() => ()
+
+(* The style elements among the nodes (the head's children) *)
+fun _svg_style_nodes {l:agz}{n:pos}{cs:$A.cells}{sz:nat} .<sz>.
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n, nodes: !$X.xml_node_list(n, sz)): void =
+  case+ nodes of
+  | $X.xml_nodes_cons(node, rest) => let
+      var _tag_style = @[char][5]('s', 't', 'y', 'l', 'e')
+      val () = (case+ node of
+        | $X.xml_element(name_offset, name_len, _, children) =>
+          if xml_name_eq(data, name_offset, name_len, _tag_style, 5) then _svg_style_texts(data, bytes, data_len, children) else ()
+        | $X.xml_text(_, _) => ())
+    in _svg_style_nodes(data, bytes, data_len, rest) end
+  | $X.xml_nodes_nil() => ()
+
 (* A chapter begins: no sheet is linked yet *)
 fn _sheets_reset (): void = let
+  val () = _svg_style_put(SvgStyleNone())
   val () = _sheet_paths_put(SheetPathsCell(SheetPathsNil()))
   val () = _font_jobs_put(FontJobsCell(FontJobsNil()))
   val () = !_font_total := 0
@@ -3757,11 +3852,16 @@ and _render_node
     if xml_name_eq(data, name_offset, name_len, _tag_head, 4) then let
       (* its links to sheets are kept for the sheets' load (keyword: book sheets) *)
       val () = _sheets_collect(data, data_len, children)
+      val () = (case+ set_book_styles_get() of BookStylesOn() => _svg_style_nodes(data, bytes, data_len, children) | BookStylesOff() => ())
     in found end
     else if xml_name_eq(data, name_offset, name_len, _tag_title, 5) then found
     else if xml_name_eq(data, name_offset, name_len, _tag_meta, 4) then found
     else if xml_name_eq(data, name_offset, name_len, _tag_link, 4) then found
-    else if xml_name_eq(data, name_offset, name_len, _tag_style, 5) then found
+    else if xml_name_eq(data, name_offset, name_len, _tag_style, 5) then let
+      val () = (case+ set_book_styles_get() of
+        | BookStylesOn() => (if !_svg_inside > 0 then () else _svg_style_texts(data, bytes, data_len, children))
+        | BookStylesOff() => ())
+    in found end
     else if xml_name_eq(data, name_offset, name_len, _tag_script, 6) then found
     (* Transparent: html, body (their children go to the same parent);
        their language is the page's *)
@@ -4368,10 +4468,18 @@ in
   if chapter >= 0 then _links_push(first_node, end_node, chapter, fragment, fragment_len, note) else $A.free<byte>(fragment)
 end
 
+(* The picture buf[0, total) of an inline svg, shown as an svg image *)
+fn _svg_shown {l:agz}{total:pos}{node:nat} (node: int node, buf: $A.arr(byte, l, total), total: int total): void = let
+  val @(frozen, bytes) = $A.freeze<byte>(buf)
+  val () = _set_src(node, false, bytes, total, "image/svg+xml")
+  val () = _copy_stale()
+  val () = $A.drop<byte>(frozen, bytes)
+in $A.free<byte>($A.thaw<byte>(frozen)) end
+
 (* A content node's picture, an inline svg: the bytes of opening then the
    body data[body_start, body_end) (what follows the element's "<svg"),
    shown as an svg image *)
-fn _load_svg_with {l:agz}{n:pos}{body_start,body_end:nat | body_start <= body_end; body_end <= n; body_end - body_start <= 524288}{prefix_len:pos | prefix_len <= 128}{node:nat}
+fn _svg_unstyled {l:agz}{n:pos}{body_start,body_end:nat | body_start <= body_end; body_end <= n; body_end - body_start <= 524288}{prefix_len:pos | prefix_len <= 128}{node:nat}
   (node: int node, data: !$A.borrow(byte, l, n), data_len: int n, body_start: int body_start, body_end: int body_end,
    opening: string prefix_len, prefix_len: int prefix_len): void = let
   val body_len = body_end - body_start
@@ -4379,11 +4487,48 @@ fn _load_svg_with {l:agz}{n:pos}{body_start,body_end:nat | body_start <= body_en
   val buf = $A.alloc<byte>(total)
   val _ = _put(buf, 0, opening)
   val () = $S.copy_from_borrow(data, body_start, data_len, buf, prefix_len, total, body_len)
-  val @(frozen, bytes) = $A.freeze<byte>(buf)
-  val () = _set_src(node, false, bytes, total, "image/svg+xml")
-  val () = _copy_stale()
-  val () = $A.drop<byte>(frozen, bytes)
-in $A.free<byte>($A.thaw<byte>(frozen)) end
+in _svg_shown(node, buf, total) end
+
+(* The same with the page's style text style[0, style_len) in a <style> after the opening tag, which ends at open_end
+   (keyword: svg style); the style is given back *)
+fn _svg_styled {ls:agz}{style_len:pos | style_len <= 16384}{l:agz}{n:pos}{body_start,open_end,body_end:nat | body_start <= open_end; open_end <= body_end; body_end <= n; body_end - body_start <= 524288}{prefix_len:pos | prefix_len <= 128}{node:nat}
+  (node: int node, data: !$A.borrow(byte, l, n), data_len: int n, body_start: int body_start, open_end: int open_end, body_end: int body_end,
+   opening: string prefix_len, prefix_len: int prefix_len, style: $A.arr(byte, ls, 16384), style_len: int style_len): $A.arr(byte, ls, 16384) = let
+  val head_len = open_end - body_start
+  val tail_len = body_end - open_end
+  val total = prefix_len + head_len + 7 + style_len + 8 + tail_len
+  val buf = $A.alloc<byte>(total)
+  val _ = _put(buf, 0, opening)
+  val () = $S.copy_from_borrow(data, body_start, data_len, buf, prefix_len, total, head_len)
+  val at_style = _put(buf, prefix_len + head_len, "<style>")
+  val @(frozen, text) = $A.freeze<byte>(style)
+  val () = $S.copy_from_borrow(text, 0, 16384, buf, at_style, total, style_len)
+  val () = $A.drop<byte>(frozen, text)
+  val at_close = _put(buf, at_style + style_len, "</style>")
+  val () = $S.copy_from_borrow(data, open_end, data_len, buf, at_close, total, tail_len)
+  val () = _svg_shown(node, buf, total)
+in $A.thaw<byte>(frozen) end
+
+(* An inline svg's picture, with the page's style that paints an svg in it when the page has one and the svg has children *)
+fn _load_svg_with {l:agz}{n:pos}{body_start,body_end:nat | body_start <= body_end; body_end <= n; body_end - body_start <= 524288}{prefix_len:pos | prefix_len <= 128}{node:nat}
+  (node: int node, data: !$A.borrow(byte, l, n), data_len: int n, body_start: int body_start, body_end: int body_end,
+   opening: string prefix_len, prefix_len: int prefix_len): void =
+  case+ _svg_style_take() of
+  | ~SvgStyleNone() => _svg_unstyled(node, data, data_len, body_start, body_end, opening, prefix_len)
+  | ~SvgStyleHeld(style, style_len) =>
+    if style_len <= 0 then let
+      val () = _svg_unstyled(node, data, data_len, body_start, body_end, opening, prefix_len)
+    in _svg_style_put(SvgStyleHeld(style, style_len)) end
+    else let
+      val open_end = (if body_start < data_len then _svg_tag_end(data, data_len, body_start, 0) else body_end): [e:int | body_start <= e; e <= n] int e
+    in
+      if open_end < body_end then let
+        val style = _svg_styled(node, data, data_len, body_start, open_end, body_end, opening, prefix_len, style, style_len)
+      in _svg_style_put(SvgStyleHeld(style, style_len)) end
+      else let
+        val () = _svg_unstyled(node, data, data_len, body_start, body_end, opening, prefix_len)
+      in _svg_style_put(SvgStyleHeld(style, style_len)) end
+    end
 
 (* An inline svg's picture: its own copy of the element, with the
    namespaces it was given by its page written in *)
@@ -5440,6 +5585,7 @@ fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index,
                val doc = $D.open_document($A.text_lit("bats-root"), 9)
                val () = !_render_into := IntoFacingBox()
                val no_fragment = FragmentNone()
+               val () = _svg_style_put(SvgStyleNone())
                val found = _render_nodes(taken, OUTSIDE_OPT_no() | doc, xhtml_bytes, xhtml_cells, xhtml_size, false, ~1, nodes, images_nil(), no_fragment)
                val () = _fragment_free(no_fragment)
                val () = !_render_into := IntoPage()
@@ -6186,9 +6332,12 @@ fn _relayout (): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
 in
+  (* no chapter shown yet (a reload, a first open): nothing is laid out, and the chapter measures itself as it is shown;
+     a layout now painted an empty place in the indicator (keyword: indicator-titled, quire#1227) *)
+  if (case+ reading_get() of @(_, _, chapter, _) => chapter = 0) then ()
   (* a fixed page whose spreads are now wanted, or no longer: shown
      again, alone or in its spread *)
-  if (if _is_fixed() then (if _spreads_wanted() then ~(!_spreads_shown) else !_spreads_shown) else false) then
+  else if (if _is_fixed() then (if _spreads_wanted() then ~(!_spreads_shown) else !_spreads_shown) else false) then
     (case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto(chapter - 1, 0, ~1)))
   else let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
