@@ -4030,14 +4030,18 @@ val _search_generation = ref<int>(0)
    where in the book its node is, as a search hit does. A new pass makes the one before it stop *)
 val _places_generation = ref<int>(0)
 
-(* Whose generation a stepped take watches (quire#1301): the chapter loads', the search's or the places pass's *)
-datatype text_watch = WatchLoad | WatchSearch | WatchPlaces
+(* The number of the latest script load (read aloud's): a newer load makes the one before it stop (quire#1302) *)
+val _script_generation = ref<int>(0)
+
+(* Whose generation a stepped take watches (quire#1301, #1302): the chapter loads', the search's, the places pass's or the script load's *)
+datatype text_watch = WatchLoad | WatchSearch | WatchPlaces | WatchScript
 
 fn _text_watch_current (watch: text_watch, generation: int): bool =
   case+ watch of
   | WatchLoad() => generation = !_load_generation
   | WatchSearch() => generation = !_search_generation
   | WatchPlaces() => generation = !_places_generation
+  | WatchScript() => generation = !_script_generation
 
 (* The image viewer's image's id, "image-full" *)
 fn _viewer_id (): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id_len), int id_len) = let
@@ -8773,6 +8777,8 @@ end
 
 implement reader_script_load (chapter) = let
   val serial = book_serial()
+  val () = !_script_generation := !_script_generation + 1
+  val generation = !_script_generation
 in
   case+ book_chapter_get(serial, chapter) of
   | ~ChaptersUnknown() => $P.ret<script>(NoScript())
@@ -8783,18 +8789,14 @@ in
      | ~Piece(compressed_owner, compressed) => let
          val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
        in
-        (* a task of its own, as the search's chapters are (#849, async-yield) *)
-        $P.and_then<Int><script>($P.vow($TM.timer_set(0)), llam(_) => let
-         (* taken as the search's is (#849) *)
-         val taken_text = (let
-             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
-             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
-             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
-           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
-       in
-         (case+ taken_text of
-           | ~TextTaken(inflates, text_of, held, length | text_array_owner, xhtml, xhtml_size) => let
-               prval taken = TEXT_TAKEN_inflated(TAKEN_of(inflates, text_of, held))
+        (* a task of its own, as the search's chapters are (#849, async-yield), then the inflate in steps with the timer between
+           them (#1302); a load that a newer one superseded frees the state and the entry and resolves with no script *)
+        $P.and_then<text_either><script>($P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => let
+            val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+          in _text_stepped(compressed_length, compressed_lent | WatchScript(), generation, compressed_owner, compressed_barr, compressed_size, method) end),
+          llam(either) =>
+         (case+ either of
+           | ~TextEither(taken, _, _ | text_array_owner, xhtml, xhtml_size, _) => let
                val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
                val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
                val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
@@ -8804,10 +8806,8 @@ in
                val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
                val () = text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen))
              in $P.ret<script>(script) end
-           | other => let
-               val () = text_taken_free(other)
-             in $P.ret<script>(NoScript()) end)
-         end)
+           | ~TextEitherNone() => $P.ret<script>(NoScript())
+           | ~TextEitherNoRoom() => $P.ret<script>(NoScript())))
        end)
 end
 
