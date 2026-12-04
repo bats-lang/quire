@@ -58,6 +58,25 @@ fn sub {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}
   val () = put_s(b, s)
 in txt_of(b) end
 
+(* A setup command that must succeed: when it does not, the step and what the command said are written to the standard error
+   before the case's FAIL line, so a full disk reads as "No space left on device" and not as a bare FAIL (quire#1285) *)
+fn sp_cause {sn:nat | sn < 524288}{wn:nat} (step: string wn, cmd: string sn, b: $B.builder_v): bool =
+  case+ sp_err(cmd, b) of
+  | ~ran_not_started(e) => let
+      val () = prerr! ("setup step ", step, ": ", cmd, " did not start (error ", e, ")\n")
+    in false end
+  | ~ran_end(status, ea, en) => let
+      val ok = (status = 0)
+      val () = (if ok then () else let
+          val () = prerr! ("setup step ", step, ": ", cmd, " exited with status ", status, ": ")
+        in prerr_txt(ea, en) end)
+      val () = $A.free<byte>(ea)
+    in ok end
+
+(* The setup step `step` of the file or directory work, which failed when ok is false *)
+fn setup_done {wn:nat} (step: string wn, ok: bool): bool =
+  if ok then true else let val () = prerr! ("setup step ", step, " failed\n") in false end
+
 (* git -C dir <rest>, with an identity for a commit, its output dropped *)
 fn g {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}
   (dir: !$A.arr(byte, l, m), n: int n, rest: string sn): bool = let
@@ -66,7 +85,7 @@ fn g {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}
   val () = put_a(b, dir, n)
   val () = put_c(b, 32)
   val () = put_s(b, rest)
-in sp_ok("git", b) end
+in sp_cause(rest, "git", b) end
 
 (* git -C dir <rest> <path>, with an identity for a commit, its output dropped *)
 fn g_with {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}{lp:agz}{mp:pos | mp <= 524288}{pn:nat | pn <= mp}
@@ -78,7 +97,7 @@ fn g_with {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}{lp:agz}{mp:pos | 
   val () = put_s(b, rest)
   val () = put_c(b, 32)
   val () = put_a(b, p, pn)
-in sp_ok("git", b) end
+in sp_cause(rest, "git", b) end
 
 (* <cmd> <word> <path> <word>, its output dropped: for mkdir, tar, rm and the like *)
 fn run3 {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat | sn < 524288}{s1:nat}{s2:nat}
@@ -91,7 +110,11 @@ fn run3 {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat | sn < 524288}{s1:na
   val () = put_s(b, after)
 in sp_ok(cmd, b) end
 
-fn mkdir_of {l:agz}{m:pos | m <= 524288}{n:nat | n <= m} (p: !$A.arr(byte, l, m), n: int n): bool = run3("mkdir", "-p ", p, n, "")
+fn mkdir_of {l:agz}{m:pos | m <= 524288}{n:nat | n <= m} (p: !$A.arr(byte, l, m), n: int n): bool = let
+  var b : $B.builder_v = $B.create()
+  val () = put_s(b, "mkdir -p ")
+  val () = put_a(b, p, n)
+in sp_cause("mkdir", "mkdir", b) end
 
 fn write_text {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{sn:nat}
   (p: !$A.arr(byte, l, m), n: int n, s: string sn, mode: int): bool = let
@@ -253,7 +276,7 @@ fn archive_of {lr:agz}{mr:pos | mr <= 524288}{rn:nat | rn <= mr}{lx:agz}{mx:pos 
   val () = put_s(b, " archive --format=tar -o ")
   val () = put_a(b, x, xn)
   val () = put_s(b, " HEAD")
-in sp_ok("git", b) end
+in sp_cause("archive", "git", b) end
 
 (* tar -x the tar x[0, xn) into the directory d[0, dn) *)
 fn untar {lx:agz}{mx:pos | mx <= 524288}{xn:nat | xn <= mx}{ld:agz}{md:pos | md <= 524288}{dn:nat | dn <= md}
@@ -263,7 +286,7 @@ fn untar {lx:agz}{mx:pos | mx <= 524288}{xn:nat | xn <= mx}{ld:agz}{md:pos | md 
   val () = put_a(b, x, xn)
   val () = put_s(b, " -C ")
   val () = put_a(b, d, dn)
-in sp_ok("tar", b) end
+in sp_cause("untar", "tar", b) end
 
 (* The tree of the case `name`: the HEAD of the root exported, the hook that runs the program, committed on `work`, and the bare remote *)
 fn new_case {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{nn:nat}{lr:agz}{mr:pos | mr <= 524288}{rn:nat | rn <= mr}{lp:agz}{mp:pos | mp <= 524288}{pn:nat | pn <= mp}
@@ -281,7 +304,7 @@ fn new_case {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{nn:nat}{lr:agz}{m
   val remote = txt_cat_s(ta, tn, ".git")
   val @(ra, rn2) = remote
   val ok = mkdir_of(ta, tn) && archive_of(root, rn, xa, xn) && untar(xa, xn, ta, tn)
-    && (if fn2 > 0 then write_file(fa, fn2, ka, kn, 493) else false)
+    && setup_done("write the hook", if fn2 > 0 then write_file(fa, fn2, ka, kn, 493) else false)
     && g(ta, tn, "init -q -b work") && g(ta, tn, "config core.hooksPath .githooks")
     && g(ta, tn, "add -A -f .") && g(ta, tn, "commit -q -m base --no-verify")
     && mkdir_of(ra, rn2) && g(ra, rn2, "init -q --bare .")
