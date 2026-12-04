@@ -342,11 +342,7 @@ implement take_text_proved {kind}{l}{n}{cs} (length | method, compressed, n) = _
 implement take_text_proved_sum {kind}{l}{n}{cs} (length | method, compressed, n, want_high, want_low) =
   _take(length | method, compressed, n, true, want_high, want_low)
 
-(* take_text_proved in steps (keyword: text-step, quire#1080): a deflated entry is inflated a few blocks at a time by zip's
-   resumable inflate, so a caller yields between steps (timer_set(0) through $P.and_then, as the search loads do) and checks its
-   generation before each. The step holds the array of the compressed data (its owner takes it back from TextStepDone or
-   text_step_abandon) and the state of the inflate, which holds its own copy of the data. A stored entry is taken at once
-   (TextStepDone from text_step_start). TextStepDone carries what take_text_proved gives, the same proofs *)
+(* take_text_proved a few inflate blocks at a time, so a caller yields between steps and drops a superseded one (quire#1080) *)
 #pub datavtype text_step($Z.inflate_kind, $A.cells, addr, int) =
   | {kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}
     TextStepDone(kind, cs, l, n) of ($A.barr(l, n, cs), text_taken(kind, cs))
@@ -396,8 +392,7 @@ fn _step_deflated {cs:$A.cells}{l:agz}{n:pos}
   end
   else _step_arena(length | compressed, n, check, want_high, want_low)
 
-(* An entry's data taken as text, the first step of take_text_proved (or of take_text_proved_sum when check): a deflated entry is
-   begun, a stored one is taken at once *)
+(* The first step of taking an entry as text (checked against its sum when check): a deflated entry is begun, a stored one taken at once *)
 #pub fn text_step_start {kind:$Z.inflate_kind}{l:agz}{n:pos}{cs:$A.cells}
   (length: $A.CLEN(cs, n) | method: entry_method(kind), compressed: $A.barr(l, n, cs), n: int n, check: bool, want_high: int, want_low: int)
   : text_step(kind, cs, l, n)
