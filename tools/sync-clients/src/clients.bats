@@ -135,3 +135,22 @@ fun same_from {l:agz}{n:pos}{b:nat | b <= n}{a:nat | a <= b}{e:nat | e <= n}{c:n
   else false
 
 implement same_value (src, a, b, c, e) = if b - a = e - c then same_from(src, a, b, c, e, 0) else false
+
+(* What is wrong with the first of the env file's four clients that is wrong, in the order the command says them (quire#1197): 0 none,
+   1 the Web client ID is no Google ID, 2 the Android one is not, 3 they are the same, 4 Play's SHA-1 is no fingerprint, 5 the Dropbox key is no key *)
+#pub fn env_problem {l:agz}{n:pos}{m:nat | m <= n}
+  (env: !$A.borrow(byte, l, n), m: int m): [p:nat | p <= 5] int p
+
+implement env_problem (env, m) = let
+  val @(wa, wb) = client_value(env, m, "GOOGLE_WEB_CLIENT_ID")
+  val @(aa, ab) = client_value(env, m, "GOOGLE_ANDROID_CLIENT_ID")
+  val @(pa, pb) = client_value(env, m, "PLAY_SIGNING_SHA1")
+  val @(da, db) = client_value(env, m, "DROPBOX_CLIENT_ID")
+in
+  if ~is_google_id(env, wa, wb) then 1
+  else if ~is_google_id(env, aa, ab) then 2
+  else if same_value(env, wa, wb, aa, ab) then 3
+  else if ~is_play_sha1(env, pa, pb) then 4
+  else if ~is_dropbox_key(env, da, db) then 5
+  else 0
+end

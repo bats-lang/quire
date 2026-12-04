@@ -177,21 +177,22 @@ fn check_env {le:agz}{ne:pos}{m:nat | m <= ne}
   val @(aa, ab) = client_value(env, m, "GOOGLE_ANDROID_CLIENT_ID")
   val @(pa, pb) = client_value(env, m, "PLAY_SIGNING_SHA1")
   val @(da, db) = client_value(env, m, "DROPBOX_CLIENT_ID")
+  val problem = env_problem(env, m)
 in
-  if ~is_google_id(env, wa, wb) then let
-    val () = prerrln! ("error: scripts/sync-clients.env: GOOGLE_WEB_CLIENT_ID is not a Google client ID")
+  if problem = 1 then let
+    val () = prerrln! ("::error::scripts/sync-clients.env: GOOGLE_WEB_CLIENT_ID is not a Google client ID")
   in exit_void(1) end
-  else if ~is_google_id(env, aa, ab) then let
-    val () = prerrln! ("error: scripts/sync-clients.env: GOOGLE_ANDROID_CLIENT_ID is not a Google client ID")
+  else if problem = 2 then let
+    val () = prerrln! ("::error::scripts/sync-clients.env: GOOGLE_ANDROID_CLIENT_ID is not a Google client ID")
   in exit_void(1) end
-  else if same_value(env, wa, wb, aa, ab) then let
-    val () = prerrln! ("error: scripts/sync-clients.env: the Web and Android client IDs are the same")
+  else if problem = 3 then let
+    val () = prerrln! ("::error::scripts/sync-clients.env: the Web and Android client IDs are the same")
   in exit_void(1) end
-  else if ~is_play_sha1(env, pa, pb) then let
-    val () = prerrln! ("error: scripts/sync-clients.env: PLAY_SIGNING_SHA1 is not a SHA-1 fingerprint (AA:BB:... in capitals, 20 pairs); without it android.yml would skip the signing-key comparison")
+  else if problem = 4 then let
+    val () = prerrln! ("::error::scripts/sync-clients.env: PLAY_SIGNING_SHA1 is not a SHA-1 fingerprint (AA:BB:... in capitals, 20 pairs); without it android.yml would skip the signing-key comparison")
   in exit_void(1) end
-  else if ~is_dropbox_key(env, da, db) then let
-    val () = prerrln! ("error: scripts/sync-clients.env: DROPBOX_CLIENT_ID is not a Dropbox app key")
+  else if problem = 5 then let
+    val () = prerrln! ("::error::scripts/sync-clients.env: DROPBOX_CLIENT_ID is not a Dropbox app key")
   in exit_void(1) end
   else if mode = 2 then let
     val () = print! ("play_signing_sha1=")

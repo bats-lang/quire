@@ -97,6 +97,17 @@ fn flag_is {s:nat | s <= 128}{w:nat} (text: string s, flag: string w): bool = le
   val () = $A.free<byte>($A.thaw<byte>(fz))
 in ok end
 
+(* The first problem env_problem finds in a text (under 4096 bytes) of the four lines, 0 when none *)
+fn problem_of {s:nat | s < 4096} (text: string s): int = let
+  var b = $B.create()
+  val () = $B.bput(b, text)
+  val @(arr, len) = $B.to_arr(b)
+  val @(fz, bv) = $A.freeze<byte>(arr)
+  val p = env_problem(bv, len)
+  val () = $A.drop<byte>(fz, bv)
+  val () = $A.free<byte>($A.thaw<byte>(fz))
+in p end
+
 $UNITTEST.run begin
 
 fn test_value_the_committed_google_line (): bool =
@@ -186,5 +197,58 @@ fn test_flag_is_the_check (): bool = flag_is("--check", "--check")
 fn test_flag_is_not_a_prefix (): bool = ~flag_is("--check", "--check-more")
 
 fn test_flag_is_not_longer (): bool = ~flag_is("--check-more", "--check")
+
+
+fn test_sha1_slash_before_zero (): bool = ~sha1_ok("/A:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_slash_before_zero_second (): bool = ~sha1_ok("5/:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_colon_after_nine (): bool = ~sha1_ok(":A:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_colon_after_nine_second (): bool = ~sha1_ok("5::48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_at_before_a (): bool = ~sha1_ok("@A:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_at_before_a_second (): bool = ~sha1_ok("5@:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_g_after_f (): bool = ~sha1_ok("GA:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_g_after_f_second (): bool = ~sha1_ok("5G:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_backtick_before_lowercase_a (): bool = ~sha1_ok("`A:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_backtick_before_lowercase_a_second (): bool = ~sha1_ok("5`:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_lowercase_g (): bool = ~sha1_ok("gA:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_lowercase_g_second (): bool = ~sha1_ok("5g:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_zero_ends_ok (): bool = sha1_ok("00:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_nine_ends_ok (): bool = sha1_ok("99:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_capital_a_ends_ok (): bool = sha1_ok("AA:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_sha1_capital_f_ends_ok (): bool = sha1_ok("FF:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97")
+
+fn test_env_all_good (): bool = problem_of("GOOGLE_WEB_CLIENT_ID=1-a.apps.googleusercontent.com\nGOOGLE_ANDROID_CLIENT_ID=2-b.apps.googleusercontent.com\nPLAY_SIGNING_SHA1=5A:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97\nDROPBOX_CLIENT_ID=abcdefg1\n") = 0
+
+fn test_env_web_not_google (): bool = problem_of("GOOGLE_WEB_CLIENT_ID=x\nGOOGLE_ANDROID_CLIENT_ID=2-b.apps.googleusercontent.com\nPLAY_SIGNING_SHA1=5A:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97\nDROPBOX_CLIENT_ID=abcdefg1\n") = 1
+
+fn test_env_android_not_google (): bool = problem_of("GOOGLE_WEB_CLIENT_ID=1-a.apps.googleusercontent.com\nGOOGLE_ANDROID_CLIENT_ID=x\nPLAY_SIGNING_SHA1=5A:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97\nDROPBOX_CLIENT_ID=abcdefg1\n") = 2
+
+fn test_env_same_ids (): bool = problem_of("GOOGLE_WEB_CLIENT_ID=1-a.apps.googleusercontent.com\nGOOGLE_ANDROID_CLIENT_ID=1-a.apps.googleusercontent.com\nPLAY_SIGNING_SHA1=5A:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97\nDROPBOX_CLIENT_ID=abcdefg1\n") = 3
+
+fn test_env_play_bad (): bool = problem_of("GOOGLE_WEB_CLIENT_ID=1-a.apps.googleusercontent.com\nGOOGLE_ANDROID_CLIENT_ID=2-b.apps.googleusercontent.com\nPLAY_SIGNING_SHA1=5a\nDROPBOX_CLIENT_ID=abcdefg1\n") = 4
+
+fn test_env_dropbox_bad (): bool = problem_of("GOOGLE_WEB_CLIENT_ID=1-a.apps.googleusercontent.com\nGOOGLE_ANDROID_CLIENT_ID=2-b.apps.googleusercontent.com\nPLAY_SIGNING_SHA1=5A:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97\nDROPBOX_CLIENT_ID=X\n") = 5
+
+fn test_env_web_before_android_when_both_bad (): bool = problem_of("GOOGLE_WEB_CLIENT_ID=x\nGOOGLE_ANDROID_CLIENT_ID=x\nPLAY_SIGNING_SHA1=5A:48:49:13:05:9A:CC:B8:B3:81:35:81:67:BA:1E:DD:66:0C:27:97\nDROPBOX_CLIENT_ID=abcdefg1\n") = 1
+
+fn test_env_same_before_play_when_both_bad (): bool = problem_of("GOOGLE_WEB_CLIENT_ID=1-a.apps.googleusercontent.com\nGOOGLE_ANDROID_CLIENT_ID=1-a.apps.googleusercontent.com\nPLAY_SIGNING_SHA1=5a\nDROPBOX_CLIENT_ID=abcdefg1\n") = 3
+
+fn test_env_play_before_dropbox_when_both_bad (): bool = problem_of("GOOGLE_WEB_CLIENT_ID=1-a.apps.googleusercontent.com\nGOOGLE_ANDROID_CLIENT_ID=2-b.apps.googleusercontent.com\nPLAY_SIGNING_SHA1=5a\nDROPBOX_CLIENT_ID=X\n") = 4
+
+fn test_env_missing_lines (): bool = problem_of("") = 1
 
 end
