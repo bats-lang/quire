@@ -113,11 +113,6 @@ bats's judgement, by the mechanisms below.
   have served. A snippet is never kept when it names `load` or `include` (it may read a file):
   `reject/export-unmatched` does, inside `ExportedByDownload`, so it runs in every restored job
   until the pin has bats#433 (bats#432).
-  **Memo mark (keyword: memo mark, #1274):** bats serves an entry only when the memo directory holds
-  its mark, the hidden file `.bats-fixtures-memo`. The merge group's memo reaches main by an artifact
-  (`Keep the memo for main`), and an upload leaves hidden files out unless `include-hidden-files: true`,
-  so every memo main kept since #1113 lacked the mark and no fixture of a merge group was served
-  (0 of 49 in run 47271143418 although the entries' keys were the same as the earlier run's).
 * **Paths**: bats takes the checkout's path out of the C (bats#250), so a cache is valid
   anywhere. `QUIRE_STATIC_WORK` (CI: `$RUNNER_TEMP/quire-static`) is the directory
   `tests/static/run.sh` works in. It stays a fixed directory because the save step names the
