@@ -1100,6 +1100,12 @@ async function keepRingRecord(testInfo, record, failed) {
   if (failed && record.nextFile) await testInfo.attach('flight-after-capture', { path: record.nextFile, contentType: 'application/gzip' }).catch(() => {});
 }
 
+/** #1294: whether a segment of the ring file lost events from after `notBefore`: the segment that holds a wait is the one the first capture's swap began, and a later capture's swap
+    ends it and begins a quieter one, so it is not the last (CI's run 47322200262: the first segment overwrote 2664317 events and began again at 582.1, the last overwrote none) */
+function wrappedPast(segments, notBefore) {
+  return segments.some((each) => each.overwritten > 0 && each.completeFrom !== null && each.completeFrom > notBefore);
+}
+
 // The ticket's event (#910, run 40313494155): a capture of one worker held the ring paused for 13 s, a renderer in the other worker began its untimed
 // wait in that window, and the ring never held the wait. The capture here is real (keepKernel, the root step and all) and cannot end: its file is a pipe
 // that nobody reads, so it holds the ring lock and has taken its snapshot, and stays in the middle of reading the ring until the test reads the pipe.
@@ -1190,7 +1196,7 @@ test('a capture is reading the ring while a renderer in another page begins an u
       expect(history.waiter.lastWait.at, 'the wait began after the capture took its snapshot').toBeGreaterThan(snapshotAt);
     } else {
       expect(reach, `a ring that is not complete from the hang is one whose buffers wrapped (${where})`).toBe('unknown');
-      expect(history.segments[history.segments.length - 1].overwritten, `the last segment, the live ring since the first capture's swap, overwrote events (${where})`).toBeGreaterThan(0);
+      expect(wrappedPast(history.segments, hangAt), `a segment of the ring overwrote events from after the hang began (the one that holds the wait; a capture after it makes later, quieter ones) (${where})`).toBe(true);
     }
     finished = true;
   } finally {
@@ -1822,6 +1828,27 @@ test('a ring file of two captures whose later snapshot wrapped past a wait is no
   const unnumbered = await futexAnalysis(plain, { address: '7ffd1209ede8', tid: 3289 });
   expect(unnumbered.segments).toEqual([{ entries: null, written: null, overwritten: null, cpuStarts: { '001': 90.0, '003': 98.0 }, completeFrom: 98.0 }]);
   expect(unnumbered.ringCompleteFrom).toBe(98.0);
+});
+
+test('the segment that wrapped past a wait is not the last one: a later capture begins a quiet segment and the wait is still said to be lost to the wrap (quire#1294)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const { gzipSync } = await import('node:zlib');
+  const quiet = (cpu, at) => `  libuv-worker-4372    [00${cpu}] .....   ${at.toFixed(6)}: sys_futex -> 0x0`;
+  const member = (counts, rows) => gzipSync([`# entries-in-buffer/entries-written: ${counts}   #P:4`, '# the snapshot of the ring taken for this capture; clock: mono', ...rows].join('\n') + '\n');
+  // the file of run 47322200262 in miniature: the first capture's swap at 20.0 begins a segment whose buffers wrapped (12 written, 6 in the buffer: they begin at 20.1 to 22.5, the last after the
+  // hang asked at 20.2), and the next capture's swap at 30.0 begins the last segment, which lost nothing
+  const wrapped = member('6/12', [quiet(2, 20.1), quiet(0, 21.5), quiet(3, 22.0), quiet(1, 22.5), quiet(2, 23.0), quiet(0, 24.0)]);
+  const last = member('4/4', [0, 1, 2, 3].map((cpu) => quiet(cpu, 30 + cpu / 10)));
+  const file = testInfo.outputPath('two-segments.txt.gz');
+  writeFileSync(file, Buffer.concat([wrapped, last]));
+  const history = await futexAnalysis(file, { address: '7ffd1209ede8', tid: 3289 });
+  expect(history.segments.map((each) => each.overwritten), 'the segment of the wait overwrote 6 and the last 0').toEqual([6, 0]);
+  expect(history.waiter.lastWait, 'the wait is not in the file').toBeNull();
+  expect(ringReach({ ringStart: history.ringStart, ringCompleteFrom: history.ringCompleteFrom, waitBegan: { notBefore: 20.2, notAfter: 20.9 } }), 'the file does not say it holds the wait').toBe('unknown');
+  expect(history.segments[history.segments.length - 1].overwritten, 'the check of the test before #1294, on the last segment, finds nothing').toBe(0);
+  expect(wrappedPast(history.segments, 20.2), 'the segment that holds the wait wrapped past it').toBe(true);
+  expect(wrappedPast([{ overwritten: 0, completeFrom: null }, { overwritten: 0, completeFrom: null }], 20.2), 'a ring that lost nothing wrapped past nothing').toBe(false);
+  expect(wrappedPast([{ overwritten: 6, completeFrom: 19.0 }], 20.2), 'a segment that began again before the hang does not hide it').toBe(false);
 });
 
 test('a ring wrapped between the wait and the snapshot is no hole in the capture; one that lost nothing, with the wait missing, is (quire#1140, ring wrapped)', async ({}, testInfo) => {
