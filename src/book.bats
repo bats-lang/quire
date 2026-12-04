@@ -291,7 +291,7 @@ implement $P.dispose<$IDB.stored>(_) = ()
   | {arena_loc:addr}{piece_loc:agz} Piece(piece_size) of (piece_owner(piece_size, arena_loc), $A.arrx(byte, piece_loc, piece_size, arena_loc))
   | NoPiece(piece_size) of ()
 
-(* A piece of piece_size bytes, or none when the memory cannot be had or piece_size is over 16 MiB (array's largest arena class) *)
+(* A piece of piece_size bytes, or none when the memory cannot be had *)
 #pub fn piece_new {piece_size:pos | piece_size <= 268435456} (piece_size: int piece_size): piece(piece_size)
 
 #pub fn piece_free {arena_loc:addr}{piece_loc:agz}{piece_size:pos}
@@ -740,8 +740,14 @@ implement piece_new (piece_size) =
       val piece = $A.alloc<byte>(piece_size)
     in Piece(OwnerAlloc(), piece) end
     else (case+ $A.arena_class_of(piece_size) of
-     (* over the largest class (16 MiB, ARENA_MOST) no piece: a caller that can need more writes its bytes in pieces (_chunk_of, words-pieces, quire#1277) *)
-     | ~$A.arena_too_large() => NoPiece()
+     (* over the largest class (16 MiB, ARENA_MOST) the bare-size arena, as before: the pieces of books, downloads and backup files over 16 MiB
+        stay as they are until array has a bigger class (quire#1277, array#117; array#67 removes this call) *)
+     | ~$A.arena_too_large() =>
+       (case+ $A.arena_create<byte>(piece_size) of
+        | ~$A.arena_none() => NoPiece()
+        | ~$A.arena_some(arena) => let
+            val piece = $A.arena_alloc<byte>(arena, piece_size)
+          in Piece(OwnerOwn(arena), piece) end)
      | ~$A.arena_fits(class | max) =>
        (case+ $A.arena_create_class<byte>(class | max) of
         | ~$A.arena_none() => NoPiece()
