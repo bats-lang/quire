@@ -453,7 +453,8 @@
       "reject/text-textof-single-convert-of-utf16",
       "reject/text-textof-utf16-convert-of-a-table-conversion",
       "reject/text-unit16-range-below-65535",
-      "accept/text-proved-two-takes-one-text"
+      "accept/text-proved-two-takes-one-text",
+      "accept/text-step-driven-to-its-end"
     ],
     "mutation-crc-1": [
       "mutation/crc-part1of5"

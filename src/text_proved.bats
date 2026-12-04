@@ -342,6 +342,99 @@ implement take_text_proved {kind}{l}{n}{cs} (length | method, compressed, n) = _
 implement take_text_proved_sum {kind}{l}{n}{cs} (length | method, compressed, n, want_high, want_low) =
   _take(length | method, compressed, n, true, want_high, want_low)
 
+(* take_text_proved in steps (keyword: text-step, quire#1080): a deflated entry is inflated a few blocks at a time by zip's
+   resumable inflate, so a caller yields between steps (timer_set(0) through $P.and_then, as the search loads do) and checks its
+   generation before each. The step holds the array of the compressed data (its owner takes it back from TextStepDone or
+   text_step_abandon) and the state of the inflate, which holds its own copy of the data. A stored entry is taken at once
+   (TextStepDone from text_step_start). TextStepDone carries what take_text_proved gives, the same proofs *)
+#pub datavtype text_step($Z.inflate_kind, $A.cells, addr, int) =
+  | {kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}
+    TextStepDone(kind, cs, l, n) of ($A.barr(l, n, cs), text_taken(kind, cs))
+  | {cs:$A.cells}{l:agz}{n:pos | n <= 1048576}
+    TextStepMemory($Z.inflate_deflated(), cs, l, n) of ($A.CLEN(cs, n) | $A.barr(l, n, cs), $Z.inflating(cs, false), int n, bool, int, int)
+  | {cs:$A.cells}{l:agz}{n:pos}
+    TextStepArena($Z.inflate_deflated(), cs, l, n) of ($A.barr(l, n, cs), $Z.inflating(cs, true), bool, int, int)
+
+(* The inflate of an entry into an arena of 16 MiB, begun: its state, or its answer *)
+fn _step_arena {cs:$A.cells}{l:agz}{n:pos}
+  (length: $A.CLEN(cs, n) | compressed: $A.barr(l, n, cs), n: int n, check: bool, want_high: int, want_low: int)
+  : text_step($Z.inflate_deflated(), cs, l, n) = let
+  val @(frozen, view) = $A.barr_freeze(compressed)
+  val begun = $Z.inflate_cells_arena_start(length, $A.Arena16MiB() | view, n, 16777216)
+  val () = $A.cborrow_drop(frozen, view)
+  val back = $A.barr_thaw(frozen)
+in
+  case+ begun of
+  | ~$Z.inflate_more(state) => TextStepArena(back, state, check, want_high, want_low)
+  | ~$Z.inflate_arena_finished(answer) => TextStepDone(back, _text_of_arena(answer, check, want_high, want_low))
+end
+
+(* The answer of the 1 MiB inflate as a step: over 1 MiB inflated goes on into an arena *)
+fn _step_memory_answer {cs:$A.cells}{l:agz}{n:pos}
+  (length: $A.CLEN(cs, n) | back: $A.barr(l, n, cs), answer: $Z.inflated_cells(cs), n: int n, check: bool, want_high: int, want_low: int)
+  : text_step($Z.inflate_deflated(), cs, l, n) =
+  case+ answer of
+  | ~$Z.inflated_cells_done(inflates, output_length | output, size) =>
+    TextStepDone(back, _read_checked(inflates, output_length | text_owner_heap(), output, size, check, want_high, want_low))
+  | ~$Z.inflated_cells_empty(inflates | ) => TextStepDone(back, TextEmpty(inflates | ))
+  | ~$Z.inflated_cells_malformed() => TextStepDone(back, TextMalformed())
+  | ~$Z.inflated_cells_too_large() => _step_arena(length | back, n, check, want_high, want_low)
+
+(* The start of a deflated entry's inflate: an entry of 1 MiB of data or fewer in memory, a larger one in an arena *)
+fn _step_deflated {cs:$A.cells}{l:agz}{n:pos}
+  (length: $A.CLEN(cs, n) | compressed: $A.barr(l, n, cs), n: int n, check: bool, want_high: int, want_low: int)
+  : text_step($Z.inflate_deflated(), cs, l, n) =
+  if n <= 1048576 then let
+    val @(frozen, view) = $A.barr_freeze(compressed)
+    val begun = $Z.inflate_cells_start(length | view, n)
+    val () = $A.cborrow_drop(frozen, view)
+    val back = $A.barr_thaw(frozen)
+  in
+    case+ begun of
+    | ~$Z.inflate_more(state) => TextStepMemory(length | back, state, n, check, want_high, want_low)
+    | ~$Z.inflate_cells_finished(answer) => _step_memory_answer(length | back, answer, n, check, want_high, want_low)
+  end
+  else _step_arena(length | compressed, n, check, want_high, want_low)
+
+(* An entry's data taken as text, the first step of take_text_proved (or of take_text_proved_sum when check): a deflated entry is
+   begun, a stored one is taken at once *)
+#pub fn text_step_start {kind:$Z.inflate_kind}{l:agz}{n:pos}{cs:$A.cells}
+  (length: $A.CLEN(cs, n) | method: entry_method(kind), compressed: $A.barr(l, n, cs), n: int n, check: bool, want_high: int, want_low: int)
+  : text_step(kind, cs, l, n)
+
+implement text_step_start {kind}{l}{n}{cs} (length | method, compressed, n, check, want_high, want_low) =
+  case+ method of
+  | MethodDeflated() => _step_deflated(length | compressed, n, check, want_high, want_low)
+  | MethodStored() => let
+      val @(back, taken) = _take(length | method, compressed, n, check, want_high, want_low)
+    in TextStepDone(back, taken) end
+
+(* At most `blocks` blocks more of the inflate: the step again, or TextStepDone *)
+#pub fn text_step_next {kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}{blocks:pos}
+  (step: text_step(kind, cs, l, n), blocks: int blocks): text_step(kind, cs, l, n)
+
+implement text_step_next {kind}{cs}{l}{n}{blocks} (step, blocks) =
+  case+ step of
+  | ~TextStepDone(back, taken) => TextStepDone(back, taken)
+  | ~TextStepMemory(length | back, state, n, check, want_high, want_low) =>
+    (case+ $Z.inflate_step(state, blocks) of
+     | ~$Z.inflate_more(state2) => TextStepMemory(length | back, state2, n, check, want_high, want_low)
+     | ~$Z.inflate_cells_finished(answer) => _step_memory_answer(length | back, answer, n, check, want_high, want_low))
+  | ~TextStepArena(back, state, check, want_high, want_low) =>
+    (case+ $Z.inflate_step(state, blocks) of
+     | ~$Z.inflate_more(state2) => TextStepArena(back, state2, check, want_high, want_low)
+     | ~$Z.inflate_arena_finished(answer) => TextStepDone(back, _text_of_arena(answer, check, want_high, want_low)))
+
+(* A step given up (its load was superseded): the state and the text are freed, the array of the compressed data is given back *)
+#pub fn text_step_abandon {kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}
+  (step: text_step(kind, cs, l, n)): $A.barr(l, n, cs)
+
+implement text_step_abandon {kind}{cs}{l}{n} (step) =
+  case+ step of
+  | ~TextStepDone(back, taken) => let val () = text_taken_free(taken) in back end
+  | ~TextStepMemory(_ | back, state, _, _, _, _) => let val () = $Z.inflating_free(state) in back end
+  | ~TextStepArena(back, state, _, _, _) => let val () = $Z.inflating_free(state) in back end
+
 (* Two decodes of one entry's cells, by one method, give the same text: the same plan and the same bytes *)
 #pub prfun text_taken_functional {kind:$Z.inflate_kind}{compressed,first,second:$A.cells}{first_plan,second_plan:plan}{first_octets,second_octets:bytes}
   ($Z.INFLATES(kind, compressed, first), $Z.INFLATES(kind, compressed, second),
