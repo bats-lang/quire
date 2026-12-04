@@ -124,6 +124,11 @@ const SVG_INLINE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"
       <defs><style type="text/css"><![CDATA[ .fil0 { fill: red } ]]></style></defs>
       <g id="layer"><rect class="fil0" x="0" y="0" width="100" height="60"/></g>
     </svg>`;
+/** An svg with its own style as plain text (no CDATA section, which the chapter parser skips whole): its <style> has a text child */
+const SVG_OWN_STYLE_TEXT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60" style="width: 70%">
+      <defs><style type="text/css">.fil0 { fill: red }</style></defs>
+      <g id="layer"><rect class="fil0" x="0" y="0" width="100" height="60"/></g>
+    </svg>`;
 const SVG_PAINTED_BY_PAGE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60" style="width: 70%">
       <g id="layer"><rect class="fil0" x="0" y="0" width="100" height="60"/></g>
     </svg>`;
@@ -413,7 +418,7 @@ export const w3cBooks = {
   'svg-style-not-shared': book(() => packageEpub({
     title: 'Two inline SVGs, one with its own style',
     items: [page('one', `<p>The first image is red, the second is black.</p>
-    ${SVG_INLINE}
+    ${SVG_OWN_STYLE_TEXT}
     ${SVG_PAINTED_BY_PAGE}`, {}, { properties: 'svg' })],
     spine: [{ idref: 'one' }],
   })),
