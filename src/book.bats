@@ -277,8 +277,7 @@ implement $P.dispose<$IDB.stored>(_) = ()
 #pub datavtype piece_owner(piece_size:int, arena_loc:addr) =
   | {used:nat | used <= PAGE_BYTES}{page,pages:int | 0 <= page; page < pages}
     OwnerPage(piece_size, arena_loc) of ($A.arena(byte, arena_loc, PAGE_BYTES, used, 1), int page, int pages, int used)
-  | {arena_max:pos | piece_size <= arena_max}
-    OwnerOwn(piece_size, arena_loc) of ($A.arena(byte, arena_loc, arena_max, piece_size, 1))
+  | OwnerOwn(piece_size, arena_loc) of ($A.arena(byte, arena_loc, piece_size, piece_size, 1))
 
 (* piece_size bytes of the book's content (an entry's data, a
    decompressed OPF or chapter, an image), which can be larger than
@@ -731,14 +730,11 @@ implement piece_new (piece_size) =
   case+ page_lend(piece_size) of
   | ~PageLent(arena, piece, page, pages, used) => Piece(OwnerPage(arena, page, pages, used), piece)
   | ~NoLend() =>
-    (case+ $A.arena_class_of(piece_size) of
-     | ~$A.arena_too_large() => NoPiece()
-     | ~$A.arena_fits(class | max) =>
-       (case+ $A.arena_create_class<byte>(class | max) of
-        | ~$A.arena_none() => NoPiece()
-        | ~$A.arena_some(arena) => let
-            val piece = $A.arena_alloc<byte>(arena, piece_size)
-          in Piece(OwnerOwn(arena), piece) end))
+    (case+ $A.arena_create<byte>(piece_size) of
+     | ~$A.arena_none() => NoPiece()
+     | ~$A.arena_some(arena) => let
+         val piece = $A.arena_alloc<byte>(arena, piece_size)
+       in Piece(OwnerOwn(arena), piece) end)
 
 implement piece_free (owner, piece) =
   case+ owner of
