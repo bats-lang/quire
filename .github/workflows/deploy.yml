@@ -25,7 +25,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@4e8194cb5ac49236f270674774050f112d9d4723 # bats main 4e8194c
+        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
 
       # The version is the date and short SHA of the commit deployed
       # (#219): HEAD's, which bats writes as the commit's facts
