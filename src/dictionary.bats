@@ -1586,7 +1586,7 @@ fn _keep_file (opened: $BF.opened): bool =
 
 (* An index file (an .idx or a .syn) read whole, for its import *)
 datavtype index_piece =
-  | {arena_loc,piece_loc:agz}{n:pos} IndexPiece of (piece_owner(n, arena_loc), $A.arrx(byte, piece_loc, n, arena_loc), int n)
+  | {arena_loc:addr}{piece_loc:agz}{n:pos} IndexPiece of (piece_owner(n, arena_loc), $A.arrx(byte, piece_loc, n, arena_loc), int n)
   | NoIndex of ()
   | BadIndex of ()
 
