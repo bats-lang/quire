@@ -36,9 +36,6 @@ staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
   | {count:nat}{data_offset:nat}{data_size:pos | data_offset + data_size <= file_size; data_size <= 268435456}{name_offset:nat}{name_len:pos | name_offset + name_len <= directory_size; name_len < 65536}
     BookEntry(file_size, directory_size, count + 1) of (int data_offset, int data_size, $Z.compression, int name_offset, int name_len, book_entries(file_size, directory_size, count))
 
-(* A write's answer no consumer took: nothing to free *)
-implement $P.dispose<$IDB.stored>(_) = ()
-
 (* The file's central directory, at directory_offset, kept while the
    book is open (for its entries' names), and its entries: the archive
    checked once, when the book is opened (book_begin) *)
@@ -241,6 +238,26 @@ implement $P.dispose<$IDB.stored>(_) = ()
 (* The open book's size and regions, or none when no book is open *)
 #pub fn book_meta_get(): $R.option(book_meta)
 
+(* A write's answer already known, as a promise of it. Made by bridge's own decode of JS's code (idb.bats's _stored: 0 is Stored,
+   anything else NotStored), so no promise of bridge's stored is created here (quire#1151) *)
+#define STORED_CODE_KEPT 0
+#define STORED_CODE_REFUSED 1
+
+fn _stored_answer (code: Int): $P.promise($IDB.stored, $P.Chained) = let
+  val @(pending, resolver) = $P.create<Int>()
+  val () = $P.resolve<Int>(resolver, code)
+in $IDB.stored_decode(pending) end
+
+(* The promise of a write that was kept *)
+#pub fn stored_kept (): $P.promise($IDB.stored, $P.Chained)
+
+implement stored_kept () = _stored_answer(STORED_CODE_KEPT)
+
+(* The promise of a write that was not kept *)
+#pub fn stored_refused (): $P.promise($IDB.stored, $P.Chained)
+
+implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
+
 (* Stores the open book's file in IndexedDB under key, from the JS side:
    the promise resolves with whether it was stored (NotStored when no
    book is open) *)
@@ -275,9 +292,12 @@ implement $P.dispose<$IDB.stored>(_) = ()
    current page's (lent out of the reader's window, see pages.bats), or
    an arena of its own when the page has no room for it *)
 #pub datavtype piece_owner(piece_size:int, arena_loc:addr) =
-  | {used:nat | used <= PAGE_BYTES}{page,pages:int | 0 <= page; page < pages}
+  | {arena_loc:agz}{used:nat | used <= PAGE_BYTES}{page,pages:int | 0 <= page; page < pages}
     OwnerPage(piece_size, arena_loc) of ($A.arena(byte, arena_loc, PAGE_BYTES, used, 1), int page, int pages, int used)
-  | OwnerOwn(piece_size, arena_loc) of ($A.arena(byte, arena_loc, piece_size, piece_size, 1))
+  | {arena_loc:agz}{arena_max:pos | piece_size <= arena_max}
+    OwnerOwn(piece_size, arena_loc) of ($A.arena(byte, arena_loc, arena_max, piece_size, 1))
+  | {size:pos | size <= 1048576}
+    OwnerAlloc(size, null) of ()
 
 (* piece_size bytes of the book's content (an entry's data, a
    decompressed OPF or chapter, an image), which can be larger than
@@ -285,18 +305,18 @@ implement $P.dispose<$IDB.stored>(_) = ()
    there, else the one piece of an arena of its own; freed with
    piece_free *)
 #pub datavtype piece(piece_size:int) =
-  | {arena_loc,piece_loc:agz} Piece(piece_size) of (piece_owner(piece_size, arena_loc), $A.arrx(byte, piece_loc, piece_size, arena_loc))
+  | {arena_loc:addr}{piece_loc:agz} Piece(piece_size) of (piece_owner(piece_size, arena_loc), $A.arrx(byte, piece_loc, piece_size, arena_loc))
   | NoPiece(piece_size) of ()
 
 (* A piece of piece_size bytes, or none when the memory cannot be had *)
 #pub fn piece_new {piece_size:pos | piece_size <= 268435456} (piece_size: int piece_size): piece(piece_size)
 
-#pub fn piece_free {arena_loc,piece_loc:agz}{piece_size:pos}
+#pub fn piece_free {arena_loc:addr}{piece_loc:agz}{piece_size:pos}
   (owner: piece_owner(piece_size, arena_loc), piece: $A.arrx(byte, piece_loc, piece_size, arena_loc)): void
 
 (* Decompressed content, read whole into a piece *)
 #pub datavtype content_bytes =
-  | {arena_loc,piece_loc:agz}{content_size:pos} ContentBytes of (piece_owner(content_size, arena_loc), $A.arrx(byte, piece_loc, content_size, arena_loc), int content_size)
+  | {arena_loc:addr}{piece_loc:agz}{content_size:pos} ContentBytes of (piece_owner(content_size, arena_loc), $A.arrx(byte, piece_loc, content_size, arena_loc), int content_size)
   | NoContentBytes of ()
 
 (* What decompress resolves with (bridge's decompressed: the content
@@ -338,7 +358,7 @@ implement $P.dispose<$IDB.stored>(_) = ()
 (* What a read of storage found, as content (in a piece): it, nothing
    stored there, or a read that failed (or no piece could be had) *)
 #pub datavtype stored_content =
-  | {arena_loc,piece_loc:agz}{content_size:pos} StoredContent of (piece_owner(content_size, arena_loc), $A.arrx(byte, piece_loc, content_size, arena_loc), int content_size)
+  | {arena_loc:addr}{piece_loc:agz}{content_size:pos} StoredContent of (piece_owner(content_size, arena_loc), $A.arrx(byte, piece_loc, content_size, arena_loc), int content_size)
   | NoStoredContent of ()
   | ContentUnreadable of ()
 
@@ -359,7 +379,7 @@ implement $P.dispose<$IDB.stored>(_) = ()
    [name_offset, name_offset + name_len), both proven inside the
    archive *)
 #pub datavtype zip_got(file_size:int) =
-  | {arena_loc,piece_loc:agz}{data_size:pos | data_size <= 268435456}{data_offset:nat | data_offset + data_size <= file_size}{name_offset:nat}{name_len:pos | name_offset + name_len <= file_size; name_len < 65536}
+  | {arena_loc:addr}{piece_loc:agz}{data_size:pos | data_size <= 268435456}{data_offset:nat | data_offset + data_size <= file_size}{name_offset:nat}{name_len:pos | name_offset + name_len <= file_size; name_len < 65536}
     ZipGot(file_size) of (piece_owner(data_size, arena_loc), $A.arrx(byte, piece_loc, data_size, arena_loc), int data_size, $Z.compression, int data_offset, int name_offset, int name_len)
   | ZipMissing(file_size) of ()
 
@@ -667,7 +687,7 @@ in
     in stored end
   | _ => let
       val () = book_put(book)
-    in $P.ret<$IDB.stored>($IDB.NotStored()) end
+    in stored_refused() end
 end
 
 implement book_read {file_size}{offset,read_len}{out_loc}{out_owner}{out_size} (serial, file_size, offset, out, read_len) = let
@@ -730,15 +750,26 @@ implement piece_new (piece_size) =
   case+ page_lend(piece_size) of
   | ~PageLent(arena, piece, page, pages, used) => Piece(OwnerPage(arena, page, pages, used), piece)
   | ~NoLend() =>
-    (case+ $A.arena_create<byte>(piece_size) of
-     | ~$A.arena_none() => NoPiece()
-     | ~$A.arena_some(arena) => let
-         val piece = $A.arena_alloc<byte>(arena, piece_size)
-       in Piece(OwnerOwn(arena), piece) end)
+    (* up to alloc's 1 MiB the piece is an array of exactly its size, as a class arena of at least
+       64 KiB, zeroed for each piece, made a restore of 10000 words hold 134 in 400 s (main: 43 s);
+       over it, the one piece of the smallest class that holds it (keyword: piece-small, quire#954) *)
+    if piece_size <= 1048576 then let
+      val piece = $A.alloc<byte>(piece_size)
+    in Piece(OwnerAlloc(), piece) end
+    else (case+ $A.arena_class_of_large(piece_size) of
+     (* piece_size is at most 268435456 (ARENA_MOST_LARGE) in the type, so this answer is not given; NoPiece is the safe one (quire#954, quire#1277, array#117) *)
+     | ~$A.arena_too_large_large() => NoPiece()
+     | ~$A.arena_fits_large(class | max) =>
+       (case+ $A.arena_create_class_large<byte>(class | max) of
+        | ~$A.arena_none() => NoPiece()
+        | ~$A.arena_some(arena) => let
+            val piece = $A.arena_alloc<byte>(arena, piece_size)
+          in Piece(OwnerOwn(arena), piece) end))
 
 implement piece_free (owner, piece) =
   case+ owner of
   | ~OwnerPage(arena, page, pages, used) => page_give_back(arena, piece, page, pages, used)
+  | ~OwnerAlloc() => $A.free<byte>(piece)
   | ~OwnerOwn(arena) => let
       val () = $A.arena_return<byte>(arena, piece)
     in $A.arena_destroy<byte>(arena) end
@@ -762,7 +793,7 @@ implement take_decompressed (inflated) =
   | ~$BD.DecompressFailed() => NoContentBytes()
   | ~$BD.Decompressed(blob) => _blob_content(blob)
 
-fn _text_of_content {arena_loc,piece_loc:agz}{content_size:pos}
+fn _text_of_content {arena_loc:addr}{piece_loc:agz}{content_size:pos}
   (owner: piece_owner(content_size, arena_loc), piece: $A.arrx(byte, piece_loc, content_size, arena_loc), size: int content_size): content_bytes = let
       val @(frozen, bytes) = $A.freeze<byte>(piece)
     in
