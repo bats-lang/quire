@@ -50,6 +50,8 @@ export default defineConfig({
   // every spec's test carries the stall watch (e2e/stall-capture.js, #244)
   globalSetup: './e2e/global-setup.js',
   outputDir: run ? `test-results/${run}` : 'test-results',
+  // slow tests: Playwright's slow-test warning is advice we do not use (quire#942).
+  reportSlowTests: null,
   timeout: 90000,
   expect: { timeout: 15000 },
   use: {
