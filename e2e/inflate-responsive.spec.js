@@ -7,11 +7,26 @@
 
 import { test, expect } from './fixtures.js';
 import { start, readBook, dialog } from './helpers.js';
-import { book, plainChapter, singleFileChapter } from './pathological-books.js';
+import { book, plainChapter } from './pathological-books.js';
 
 const LARGE_BYTES = 8 * 1024 * 1024;
 
-const largeChapterBook = () => book('Large Chapter', [plainChapter(3, 'Short', false), singleFileChapter(LARGE_BYTES)]);
+// pseudo-random words from a fixed seed (a linear congruential generator), so the text does not deflate into a few
+// long matches: it needs many deflate blocks, each a step of the inflate
+const randomChapter = bytes => {
+  let seed = 20261204;
+  const next = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed; };
+  const word = () => Array.from({ length: 3 + (next() >>> 28) % 8 }, () => String.fromCharCode(97 + (next() >>> 24) % 26)).join('');
+  const paragraphs = [];
+  for (let size = 0; size < bytes;) {
+    const text = Array.from({ length: 60 }, word).join(' ');
+    paragraphs.push(`<p>${text}</p>`);
+    size += text.length + 7;
+  }
+  return { body: '<h1>Large chapter</h1>' + paragraphs.join('') };
+};
+
+const largeChapterBook = () => book('Large Chapter', [plainChapter(3, 'Short', false), randomChapter(LARGE_BYTES)]);
 
 const panel = page => dialog(page, 'Search in book');
 const box = page => panel(page).getByRole('searchbox', { name: 'Search in book' });
