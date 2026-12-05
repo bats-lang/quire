@@ -80,6 +80,7 @@
       "dictionary.spec.js",
       "fixed.spec.js",
       "fractional-window.spec.js",
+      "inflate-responsive.spec.js",
       "library-grouping.spec.js",
       "library-records.spec.js",
       "library.spec.js",
