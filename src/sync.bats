@@ -1481,7 +1481,7 @@ in cross end
 (* What a read gives: the file (its bytes in a piece, its version kept
    for the write), none yet, or how it failed (and the server's status) *)
 datavtype read_answer =
-  | {owner,l:agz}{n:pos | n <= 268435456} ReadFile of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456} ReadFile of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
   | ReadNothing of ()
   | ReadBackupNone of ()   (* the backup file is not there (bridge's BackupReadNone) *)
   | ReadBackupEmpty of ()  (* the backup file is there and holds nothing (bridge's BackupReadEmpty) *)
@@ -2554,7 +2554,7 @@ datavtype spans(int, int) =
    (-1 none), and its books and devices *)
 datavtype held =
   | NoHeld of ()
-  | {owner,l:agz}{n:pos | n <= 268435456}{names_at:int | ~1 <= names_at; names_at <= n}{books_count,devices_count:nat}
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456}{names_at:int | ~1 <= names_at; names_at <= n}{books_count,devices_count:nat}
     Held of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n, int names_at, spans(n, books_count), spans(n, devices_count))
 
 fun _spans_free {n:int}{count:nat} .<count>. (spans: spans(n, count)): void =
@@ -2667,7 +2667,7 @@ end
 
 (* A sync file in a piece, read (its bytes checked here, once): held,
    or none when it is not one *)
-fn _hold {owner,l:agz}{n:pos | n <= 268435456} (owner: piece_owner(n, owner), file: $A.arrx(byte, l, n, owner), n: int n): held = let
+fn _hold {owner:addr}{l:agz}{n:pos | n <= 268435456} (owner: piece_owner(n, owner), file: $A.arrx(byte, l, n, owner), n: int n): held = let
   val start = jr_ws(file, n, 0)
 in
   if start >= n then let val () = piece_free(owner, file) in NoHeld() end
