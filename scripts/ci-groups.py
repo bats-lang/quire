@@ -49,7 +49,8 @@ usage:
                                        and whose mutation groups run none, as on a push: the
                                        pull request ran them for this diff and the nightly run
                                        has them all, quire#1274):
-                                       the outputs e2e_run and static_run (JSON) to
+                                       the outputs e2e_run and static_run (JSON; plan-event also e2e_jobs and
+                                       static_jobs, the groups that get a job, quire#1274) to
                                        $GITHUB_OUTPUT, or to standard output, and the reason
                                        of each path to $GITHUB_STEP_SUMMARY (#619)
   scripts/ci-groups.py plan-event <event>
@@ -380,11 +381,27 @@ def local(groups, arguments):
     return status
 
 
-def write_plan(groups, base, full):
+def jobs_of(groups, result, event):
+    """The groups that get a job (quire#1274, keyword: empty jobs): on a pull request and a merge group
+    only those with something to run, since a job with nothing to run still waits for a hosted runner
+    (21 to 26 minutes in a merge group of 51 jobs) just to end after its first step; every group on any
+    other event (a push to main, the nightly run, a dispatch), which decides per group itself."""
+    if event not in ('pull_request', 'merge_group'):
+        return sorted(groups['e2e']), sorted(groups['static'])
+    e2e_jobs = sorted(group for group in groups['e2e'] if result['e2e'].get(group, True))
+    static_jobs = sorted(group for group in groups['static'] if result['static'].get(group, {}).get('members', 'x'))
+    # check's aggregate reads a skipped job as no pass, so a change with nothing to run keeps one job (which ends at its first step)
+    return e2e_jobs or sorted(groups['e2e'])[:1], static_jobs or sorted(groups['static'])[:1]
+
+
+def write_plan(groups, base, full, event=None):
     """The `plan` command: run it, write its outputs and its report."""
     result = plan(groups, base, full=full)
+    e2e_jobs, static_jobs = jobs_of(groups, result, event)
     lines = [f"e2e_run={json.dumps(result['e2e'], separators=(',', ':'))}",
-             f"static_run={json.dumps(result['static'], separators=(',', ':'))}"]
+             f"static_run={json.dumps(result['static'], separators=(',', ':'))}",
+             f"e2e_jobs={json.dumps(e2e_jobs, separators=(',', ':'))}",
+             f"static_jobs={json.dumps(static_jobs, separators=(',', ':'))}"]
     output = os.environ.get('GITHUB_OUTPUT')
     if output:
         with open(output, 'a') as output_file:
@@ -442,7 +459,7 @@ def main(arguments):
         return write_plan(groups, arguments[1], len(arguments) == 3)
     if arguments[:1] == ['plan-event'] and len(arguments) == 2:
         base, full = event_base(arguments[1])
-        return write_plan(groups, base, full)
+        return write_plan(groups, base, full, arguments[1])
     if arguments[:1] == ['base-event'] and len(arguments) == 2:
         line = f'base={event_base(arguments[1])[0]}'
         output = os.environ.get('GITHUB_OUTPUT')

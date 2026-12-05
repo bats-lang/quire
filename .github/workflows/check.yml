@@ -122,6 +122,9 @@ jobs:
       static: ${{ steps.groups.outputs.static }}
       e2e_run: ${{ steps.scope.outputs.e2e_run }}
       static_run: ${{ steps.scope.outputs.static_run }}
+      # the groups that get a job: a pull request's and a merge group's have only the groups with something to run (#1274)
+      e2e_jobs: ${{ steps.scope.outputs.e2e_jobs }}
+      static_jobs: ${{ steps.scope.outputs.static_jobs }}
     steps:
       # Two commits deep: a pull request's checkout is the merge, and its
       # first parent is the base the change is compared with
@@ -466,7 +469,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.plan.outputs.static) }}
+        group: ${{ fromJSON(needs.plan.outputs.static_jobs) }}
     name: static (${{ matrix.group }})
     # What the plan selected of this group's members (#619): none ends the job
     # after its first step, and only `checkers` (python) needs no compiler
@@ -588,7 +591,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.plan.outputs.e2e) }}
+        group: ${{ fromJSON(needs.plan.outputs.e2e_jobs) }}
     name: e2e (${{ matrix.group }})
     # Whether the plan selected a spec of this group (#619); if not, the job
     # ends here: every step below is skipped and the job still passes, as the
