@@ -47,15 +47,11 @@ _read_pr(){  # $1 repository, $2 PR number: sets _st _sha _ref _t _am _created _
   _checkok=$(echo "$cr" | jq '[.check_runs[]|select(.name=="check" and .status=="completed" and .conclusion=="success")]|length')
   # commit statuses (text-lint, guidelines-lint, adversarial-review): one that failed or errored is a fix
   _badstatus=$(_gh "repos/bats-lang/$r/commits/$_sha/status" --jq '[.statuses[]|select(.state=="failure" or .state=="error")|.context]|join(",")') || return 1
-  # the newest review comment of a trusted author, by its FIRST line only (reviewer.md, "The comment"); both forms, in every repository:
-  #   Independent review (a separate reviewer agent, not the author) of head <40 hex>: approved|changes needed     (ungated repositories)
-  #   ## Adversarial review, with one Verdict: line and one Reviewed: line                                           (gated ones)
+  # the newest review comment of a trusted author in the gate's form: ## Adversarial review, with one Verdict: line and one Reviewed: line
   _rv=$(_gh "repos/bats-lang/$r/issues/$n/comments?per_page=100" --jq '
     def lines: (.body|split("\n")|map(select(length>0)));
     def info: (lines|.[0]) as $f
-      | if ($f|test("^Independent review \\(a separate reviewer agent, not the author\\) of head [0-9a-f]{40}: (approved|changes needed)$"))
-        then {v:($f|capture(": (?<v>approved|changes needed)$").v), h:($f|capture("head (?<h>[0-9a-f]{40}):").h)}
-        elif $f=="## Adversarial review"
+      | if $f=="## Adversarial review"
         then {v:((lines|map(select(test("^Verdict: (approved|changes needed)$")))|.[0]//"Verdict: none")|sub("^Verdict: ";"")), h:((lines|map(select(test("^Reviewed: [0-9a-f]{40}$")))|.[0]//"Reviewed: ")|sub("^Reviewed: ";""))}
         else empty end;
     [.[]|select(.author_association=="OWNER" or .author_association=="MEMBER" or .author_association=="COLLABORATOR")|info]|last
@@ -81,8 +77,8 @@ for n in $_quire_numbers; do
 done
 
 _lap "quire PRs done"
-# every library repo quire's agents change: each open PR read by the same _read_pr and _judge_pr as quire's, so the same checks, the same two review forms
-# (gated `## Adversarial review` and ungated `Independent review ... of head <sha>`) and the same states.
+# every library repo quire's agents change: each open PR read by the same _read_pr and _judge_pr as quire's, so the same checks, the same review form
+# (gated `## Adversarial review`) and the same states.
 # READY-TO-MERGE = REVIEWED-approved and mergeable_state clean: merge it now (do not wait for an event: none arrives).
 # The same one order as the quire PRs above (quire#751, row 19): a library PR with a red check, a conflict or a changes-needed review for its head
 # is a fix; one with every check finished and green and no review of its head is a review. They are added to the NEXT line printed after this loop.
@@ -136,7 +132,7 @@ for _r in quire bats pwa bridge dom gestures arith array zip sha256 capacitor-pl
   if [ "$_b" != main ] || [ -n "$(git -C "$_d" status --porcelain | head -1)" ]; then echo "STRAY-WORK $_d (the orchestrator's checkout) [${_b:-detached}] dirty=$(git -C "$_d" status --porcelain | wc -l): no worker works here; move the work to its own worktree, then fast-forward to main"; fi
 done
 # the pre-push hook (.githooks/pre-push, quire#973): a checkout that has it and whose core.hooksPath is not .githooks pushes with none of its checks
-# (QSWEEP_CHECKOUTS and QSWEEP_TRANSCRIPTS name other places for the test, tests/static/pre_push_test.py)
+# (QSWEEP_CHECKOUTS and QSWEEP_TRANSCRIPTS name other places for the test, tests/static/lints/src/bin/pre_push_test.bats)
 for d in ${QSWEEP_CHECKOUTS:-/home/user/*} ; do
   [ -e "$d/.githooks/pre-push" ] || continue
   # workers make their checkouts with `git worktree add` (a pitboss brief, not a quire script), so the setting is made here, in the repository's own config, which every worktree inherits
