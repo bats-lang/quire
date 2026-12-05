@@ -6485,15 +6485,15 @@ fn _relayout_now (): void = let
 in if kind = 1 then _relayout() else if kind = 2 then _relayout_for_bars() else () end
 
 (* The reader moves the page, by a key, a tap, a swipe, a hand scroll, any turn: the one place a move of the page begins
-   (keyword: reader-moved, quire#1318). The move is noted first: a restored place no longer holds, so the relayout that waits
-   keeps the place the reader is at (a scroll's node at the top of the screen) and not the one the move left, and a jump
-   still under way lands on the move, not on the page it was going to. Then the relayout that waits is done, so the move
-   acts on the layout the area has now, not on the counts of the layout before (quire#1314). page >= 0 is the page of a
-   Home or an End, -1 a move on or back by delta pages *)
+   (keyword: reader-moved, quire#1318). The relayout that waits is done first, so the move acts on the layout the area has
+   now, not on the counts of the layout before (quire#1314), and by the place the layout kept (a node a jump or a search
+   hit put mid-page); then a restored place no longer holds, and the move is told to the jump under way, which lands on it
+   (a relayout may begin a jump of its own, whose landing the move is for, so the move is told last). page >= 0 is the page
+   of a Home or an End, -1 a move on or back by delta pages *)
 fn _reader_moved (page: Int, delta: Int): void = let
+  val () = _relayout_now()
   val () = !_anchor_kept := ~1
-  val () = _jump_note(page, delta)
-in _relayout_now() end
+in _jump_note(page, delta) end
 
 (* ============================================================
    Search: every chapter's text, for the query
@@ -7345,7 +7345,11 @@ in _copy_drop() end
 
 implement reader_scrolled () =
   if ~_scrolled() then ()
-  else case+ reading_get() of
+  else let
+    (* the scroll has moved the place already, in the layout drawn: a relayout that waits keeps the node now at the top of
+       the screen (a place kept by a node is what _place_kept hands it), not the page and node of the screen left *)
+    val () = (if !_relayout_wait <> 0 then !_anchor_kept := _anchor_now() else ())
+  in case+ reading_get() of
   | @(page, page_count, chapter, chapter_count) => let
       val top = _scroll_top(page)
       val () = _measure_literal("page")
@@ -7376,6 +7380,7 @@ implement reader_scrolled () =
         in _place_shown(screen, page_count, chapter, chapter_count) end
       end
     end
+  end
 
 (* The reader turns the page on or back. Reading on from where a jump
    landed keeps that place: the positions jumped from are forgotten, and
