@@ -49,8 +49,8 @@ const ROWS = [
 ];
 
 for (const row of ROWS) {
-  test(`${row.name} wears the ${row.look} look`, async ({ browser }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop', 'each row makes its own context, so the one project plays them');
+  // a row makes its own context, so its platform is the same in every project
+  test(`${row.name} wears the ${row.look} look`, async ({ browser }) => {
     const context = await browser.newContext({ userAgent: row.userAgent, hasTouch: row.touch > 0 });
     await context.addInitScript(({ platform, touch, noUserAgentData }) => {
       Object.defineProperty(navigator, 'platform', { get: () => platform });

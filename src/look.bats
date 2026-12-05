@@ -118,16 +118,15 @@ fn _shell_class (shell: $PL.shell_reading): look_shell =
       val () = $PL.platform_fact_free(fact)
     in LookShellUnexpected() end
 
-(* The look of the page it runs in: Material where there is no navigator to
-   read *)
+(* The look of the page it runs in. With no navigator each read of bridge
+   comes back as its own Unexpected (bridge's platform_fact catches the throw
+   and says it), so the table answers Material: no separate check is made *)
 #pub fn look_read (): look
 
 implement look_read () =
-  if ~($PL.platform_available()) then Material()
-  else
-    case+ $PL.platform_read() of
-    | ~$PL.PlatformIs(engine, os, shell) =>
-      look_of(_engine_class(engine), _os_class(os), _shell_class(shell))
+  case+ $PL.platform_read() of
+  | ~$PL.PlatformIs(engine, os, shell) =>
+    look_of(_engine_class(engine), _os_class(os), _shell_class(shell))
 
 (* The look is chosen once, as the app starts: the root says it (data-look),
    and the rules of a look are written against it *)

@@ -6,8 +6,6 @@ paths:
   - src/declarations.bats
   - src/theme*.bats
   - src/ui.bats
-  - src/look.bats
-  - e2e/look*
   - src/layer.bats
   - src/back.bats
   - src/undo.bats
@@ -222,31 +220,3 @@ toast.
   the service worker does not keep them). **The privacy policy states what the
   code does: change it with any change to what is stored, what leaves the
   device, or the Google scopes asked for.**
-
-## The look (quire#688, keyword: platform look)
-
-Which look the page wears is chosen once, as the app starts (`look_start`, `src/look.bats`), from
-bridge's `platform_read` (engine, system and shell, each with its own `...Unexpected`; bridge#191),
-and the root says it as `data-look` (`material` or `hig`). **Only the choice exists so far**: both
-looks render as Material until the rules of a look are written (stage 3 of the plan on quire#688),
-so a reader sees no difference yet and the layout checks of every screen run in the one look.
-
-* **The table** is `look_of`, total by `case+` with no wildcard (`tests/static/reject/look-of-unmatched`
-  leaves out Gecko on a Mac and is refused; `accept/look-of-matched`): an app shell (a WebView of
-  Android, a WKWebView of iOS, a Capacitor app) and anything unexpected is Material; in a browser, iOS
-  and iPadOS are HIG whatever the browser (every iOS browser draws with WebKit; an iPad in its desktop
-  mode is `OsIpadOs` by bridge's touch-point rule), a Mac is HIG in WebKit and Gecko and Material in
-  Blink, and Android, Windows, Linux and ChromeOS are Material. This is keyed on engine, system and
-  shell together, not on the browser's brand as Ionic and Framework7 key on the device: Chrome on an
-  iPhone is `CriOS`, WebKit, so it is HIG as the phone's own look.
-* **No navigator, no look chosen**: `look_read` answers Material when `platform_available` is false.
-* **Not done here, each its own ticket**: a setting to override the look (Same as device, Material,
-  Apple: the Ionic and Flutter practice), the HIG rules (radius, edges, switch and segmented shapes,
-  motion, font stack, under `SURF`, `EDGEP` and `HARMONY`), and the HIG navigation chrome. Fluent and
-  Adwaita are separate issues too (a page cannot read the desktop environment, so GNOME can only be a
-  setting). Target size stays 48 px in every look.
-* **The e2e rows** (`e2e/look.spec.js`, the desktop project only) play every row of the table in a
-  context of its own that sets what bridge reads (the user agent, `navigator.platform`,
-  `navigator.maxTouchPoints`, no `userAgentData` outside Blink, Capacitor's `getPlatform`). The engine
-  is Chromium in all of them: bridge reads only those facts, so a row proves the decoding and the table,
-  not Safari's rendering. A real WebKit project and a device wait for the HIG rules.
