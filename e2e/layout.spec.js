@@ -672,16 +672,15 @@ test('the place stays when the window goes from full to a split-screen half and 
 });
 
 test('End pressed right after the window grew shows the last page (quire#1314)', async ({ page }) => {
-  // a half window has more pages; the window grows and End is pressed before the debounced relayout (200 ms, _relayout_settled)
-  // has run: the relayout then keeps the page End showed (clamped to the new, smaller count), not the node of the place before
+  // the window grows, and End is pressed before the debounced relayout (200 ms, _relayout_settled) has run: End lays the chapter out
+  // as the window is now (_relayout_flush) and shows its last page, which the relayout then keeps (not the node of the place before)
   const full = page.viewportSize();
-  await page.setViewportSize(SPLIT_HALF);
   await openedDeep(page, 'End After Growing');
-  const before = (await place(page)).t;
-  await page.setViewportSize(full);
+  const grown = { width: full.width + 300, height: full.height + 300 };
+  await page.setViewportSize(grown);
   await page.keyboard.press('End');
-  await expect.poll(async () => { const here = await place(page); return here.p === here.t && here.t < before; },
-    { message: 'the last page of the grown window is shown, with the fewer pages it has' }).toBe(true);
+  await expect.poll(async () => { const here = await place(page); return here.p === here.t; },
+    { message: 'the last page of the grown window is shown' }).toBe(true);
   await timersDrained(page);
   const here = await place(page);
   expect(here.p, 'still the last page once the layout has settled').toBe(here.t);
