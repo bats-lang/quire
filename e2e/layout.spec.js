@@ -671,6 +671,21 @@ test('the place stays when the window goes from full to a split-screen half and 
   }
 });
 
+test('End pressed right after the window grew shows the last page (quire#1314)', async ({ page }) => {
+  // the window grows, and End is pressed before the debounced relayout (200 ms, _relayout_settled) has run: End lays the chapter out
+  // as the window is now (_relayout_flush) and shows its last page, which the relayout then keeps (not the node of the place before)
+  const full = page.viewportSize();
+  await openedDeep(page, 'End After Growing');
+  const grown = { width: full.width + 300, height: full.height + 300 };
+  await page.setViewportSize(grown);
+  await page.keyboard.press('End');
+  await expect.poll(async () => { const here = await place(page); return here.p === here.t; },
+    { message: 'the last page of the grown window is shown' }).toBe(true);
+  await timersDrained(page);
+  const here = await place(page);
+  expect(here.p, 'still the last page once the layout has settled').toBe(here.t);
+});
+
 test('a foldable folded and unfolded keeps the place, and shows a spread or one page by the Columns setting', async ({ page }) => {
   await page.setViewportSize(FOLDED);
   const anchor = await openedDeep(page, 'Folding Book');
