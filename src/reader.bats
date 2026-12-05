@@ -6484,20 +6484,16 @@ fn _relayout_now (): void = let
   val () = !_relayout_wait := 0
 in if kind = 1 then _relayout() else if kind = 2 then _relayout_for_bars() else () end
 
-(* The reader has moved the page (keyword: reader-moved, quire#1318): a restored place no longer holds, and a jump still
-   under way lands on the move, not on the page it was going to. page >= 0 is the page of a Home or an End, -1 a move on
-   or back by delta pages *)
-fn _move_noted (page: Int, delta: Int): void = let
-  val () = !_anchor_kept := ~1
-in _jump_note(page, delta) end
-
-(* The reader moves the page, by a key, a tap, a swipe, any turn: the one place a move of the page begins. It acts on the
-   layout the area has now, not on the counts of the layout before (the relayout that waits is done first, quire#1314).
-   A hand scroll (reader_scrolled) is a move already made, in the layout it was made in, measured before this runs: it
-   is _move_noted, with no relayout done under its measures *)
+(* The reader moves the page, by a key, a tap, a swipe, a hand scroll, any turn: the one place a move of the page begins
+   (keyword: reader-moved, quire#1318). The move is noted first: a restored place no longer holds, so the relayout that waits
+   keeps the place the reader is at (a scroll's node at the top of the screen) and not the one the move left, and a jump
+   still under way lands on the move, not on the page it was going to. Then the relayout that waits is done, so the move
+   acts on the layout the area has now, not on the counts of the layout before (quire#1314). page >= 0 is the page of a
+   Home or an End, -1 a move on or back by delta pages *)
 fn _reader_moved (page: Int, delta: Int): void = let
-  val () = _relayout_now()
-in _move_noted(page, delta) end
+  val () = !_anchor_kept := ~1
+  val () = _jump_note(page, delta)
+in _relayout_now() end
 
 (* ============================================================
    Search: every chapter's text, for the query
@@ -7363,18 +7359,18 @@ implement reader_scrolled () =
         (if top - !_scroll_set <= 2 && !_scroll_set - top <= 2 then ()
         else let
           val () = !_scroll_set := top
-          val () = _move_noted(~1, 0)
+          val () = _reader_moved(~1, 0)
           val () = _record_position()
         in ruler_page_shown(_ruler_view()) end)
-      (* the reader moved (keyword: reader-moved): a relayout that waits is done first, and it keeps the place by the node
-         at the top of the screen the reader scrolled to, in the layout the area has now, as any move is made in it *)
+      (* the reader moved (keyword: reader-moved): the place is the screen scrolled to, and a relayout that waits is done by
+         _reader_moved, which keeps it by the node at the top of that screen; its measures here are of the layout before, so
+         when one was done the screen is not shown by them *)
       else let
-        val delta = screen - page
         val waiting = (!_relayout_wait <> 0): bool
-        val () = _move_noted(~1, delta)
+        val () = _reader_moved(~1, screen - page)
         val () = !_dating := true
       in
-        if waiting then _relayout_now()
+        if waiting then ()
         else let
           val () = !_scroll_set := top
         in _place_shown(screen, page_count, chapter, chapter_count) end
