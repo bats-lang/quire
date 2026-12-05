@@ -6512,20 +6512,16 @@ fn _relayout_now (): void = let
   val () = !_relayout_wait := 0
 in if kind = 1 then _relayout() else if kind = 2 then _relayout_for_bars() else () end
 
-(* The reader has moved the page (keyword: reader-moved, quire#1318): a restored place no longer holds, and a jump still
-   under way lands on the move, not on the page it was going to. page >= 0 is the page of a Home or an End, -1 a move on
-   or back by delta pages *)
-fn _move_noted (page: Int, delta: Int): void = let
-  val () = !_anchor_kept := ~1
-in _jump_note(page, delta) end
-
-(* The reader moves the page, by a key, a tap, a swipe, any turn: the one place a move of the page begins. It acts on the
-   layout the area has now, not on the counts of the layout before (the relayout that waits is done first, quire#1314).
-   A hand scroll (reader_scrolled) is a move already made, in the layout it was made in, measured before this runs: it
-   is _move_noted, with no relayout done under its measures *)
+(* The reader moves the page, by a key, a tap, a swipe, a hand scroll, any turn: the one place a move of the page begins
+   (keyword: reader-moved, quire#1318). The relayout that waits is done first, so the move acts on the layout the area has
+   now, not on the counts of the layout before (quire#1314), and by the place the layout kept (a node a jump or a search
+   hit put mid-page); then a restored place no longer holds, and the move is told to the jump under way, which lands on it
+   (a relayout may begin a jump of its own, whose landing the move is for, so the move is told last). page >= 0 is the page
+   of a Home or an End, -1 a move on or back by delta pages *)
 fn _reader_moved (page: Int, delta: Int): void = let
   val () = _relayout_now()
-in _move_noted(page, delta) end
+  val () = !_anchor_kept := ~1
+in _jump_note(page, delta) end
 
 (* ============================================================
    Search: every chapter's text, for the query
@@ -7362,6 +7358,12 @@ implement reader_turn_settle() = let
   val () = _turn_settle()
 in _copy_drop() end
 
+(* The scroll is a move (keyword: reader-moved): it has moved the place already, in the layout drawn, so a relayout that
+   waits keeps the node now at the top of the screen (what _place_kept hands it as the place kept by a node), not the page and
+   node of the screen left. Only where the scroll is a move: a scroll the page made itself, or one a resize caused, is no move,
+   and the node kept stays (the layout is not as shown, _laid_as_shown). _anchor_now measures the page itself *)
+fn _scrolled_to_node (): void = if !_relayout_wait <> 0 then !_anchor_kept := _anchor_now() else ()
+
 (* The page was scrolled (by a finger, the wheel, or a key the browser
    takes): scrolled, the place follows the screenful now shown *)
 #pub fn reader_scrolled (): void
@@ -7382,15 +7384,24 @@ implement reader_scrolled () =
         (if top - !_scroll_set <= 2 && !_scroll_set - top <= 2 then ()
         else let
           val () = !_scroll_set := top
-          val () = _move_noted(~1, 0)
+          val () = _scrolled_to_node()
+          val () = _reader_moved(~1, 0)
           val () = _record_position()
         in ruler_page_shown(_ruler_view()) end)
-      (* the reader moved: a restored place no longer holds them *)
+      (* the reader moved (keyword: reader-moved): the place is the screen scrolled to, and a relayout that waits is done by
+         _reader_moved, which keeps it by the node at the top of that screen; its measures here are of the layout before, so
+         when one was done the screen is not shown by them *)
       else let
-        val () = _move_noted(~1, screen - page)
+        val waiting = (!_relayout_wait <> 0): bool
+        val () = _scrolled_to_node()
+        val () = _reader_moved(~1, screen - page)
         val () = !_dating := true
-        val () = !_scroll_set := top
-      in _place_shown(screen, page_count, chapter, chapter_count) end
+      in
+        if waiting then ()
+        else let
+          val () = !_scroll_set := top
+        in _place_shown(screen, page_count, chapter, chapter_count) end
+      end
     end
 
 (* The reader turns the page on or back. Reading on from where a jump

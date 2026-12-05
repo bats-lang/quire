@@ -397,6 +397,40 @@ async function closeSearch(page) {
   await expect(searchBar(page)).toBeHidden();
 }
 
+/** The tools of a spec that holds a step open (quire#1318): the moves a reader makes, a clock that is paused to hold the step
+    (the load's yields and the relayout's 200 ms are timers) and let go, and what a move must end on. The clock is installed
+    here, once; each hold pauses it, each release lets it run */
+async function heldTools(page) {
+  const tap = async (fraction) => {
+    const box = await bookPage(page).boundingBox();
+    await rawMouse(page, 'click', box.x + box.width * fraction, box.y + box.height * 0.5);
+  };
+  // each move, and the page it ends on: the first, the last, or by from the page the held step lands on
+  const moves = [
+    { name: 'Home', make: () => page.keyboard.press('Home'), ends: () => 'first' },
+    { name: 'End', make: () => page.keyboard.press('End'), ends: () => 'last' },
+    { name: 'ArrowRight', make: () => page.keyboard.press('ArrowRight'), ends: (from) => from + 1 },
+    { name: 'ArrowLeft', make: () => page.keyboard.press('ArrowLeft'), ends: (from) => from - 1 },
+    { name: 'tap forward', make: () => tap(0.9), ends: (from) => from + 1 },
+    { name: 'tap back', make: () => tap(0.1), ends: (from) => from - 1 },
+  ];
+  // installed once; each hold pauses it, each release lets it run
+  await page.clock.install();
+  // (the page's own now: it is ahead of the machine's after the first hold)
+  const hold = async () => page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  const release = async () => { await page.clock.resume(); await settled(page); };
+  const expectEnd = async (move, from, held) => {
+    const want = move.ends(from);
+    const last = (await where(page)).t;
+    // a move past either end of the chapter stays on its first or last page
+    const target = want === 'first' ? 1 : want === 'last' ? last : Math.min(last, Math.max(1, want));
+    await expect.poll(async () => (await where(page)).p, { message: `${move.name} while ${held}: page ${target}`, timeout: 30000 }).toBe(target);
+    await settled(page);
+    expect((await where(page)).p, `${move.name} while ${held}: stays on page ${target}`).toBe(target);
+  };
+  return { moves, hold, release, expectEnd };
+}
+
 /** Selects the first characters of the last paragraph shown with its text
     starting `start` (the chapter's closing paragraph, after End) */
 async function selectIn(page, start, length) {
@@ -714,6 +748,107 @@ test.describe('ten thousand short paragraphs in one chapter', { tag: '@serial' }
       expect(errors).toEqual([]);
     });
   }
+
+  // quire#1318: the window narrowed, its relayout not yet made (the page's clock is paused to hold it), and a move made: the
+  // reader ends on the move's page of the layout the area has now. The page counts differ between the two layouts, so the
+  // moves on and back are by the new layout's own page of the reader's place (read from a relayout made with no move), and
+  // the chapter's pages are many, so that place has pages on both sides
+  test('every move made while a relayout is held is where the reader ends, and stays', async ({ page }) => {
+    test.setTimeout(300000);
+    const errors = await start(page);
+    await openTimed(page, shortParagraphsBook());
+    await settled(page);
+    await expect(bookPage(page)).toContainText('Short chapter');
+    const { moves, hold, release, expectEnd } = await heldTools(page);
+    const size = page.viewportSize();
+    const fromPageFour = async () => {
+      await page.keyboard.press('Home');
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+      await settled(page);
+    };
+    const narrow = () => page.setViewportSize({ width: size.width - 80, height: size.height });
+    await fromPageFour();
+    await narrow();
+    await settled(page);
+    const failed = [];
+    const placed = (await where(page)).p;
+    expect(placed, 'the place is on a page with pages before and after it').toBeGreaterThan(1);
+    await page.setViewportSize(size);
+    await settled(page);
+    for (const move of moves) {
+      await fromPageFour();
+      await hold();
+      await narrow();
+      await move.make();
+      await release();
+      // every move is judged, so that one that fails does not hide the next
+      await expectEnd(move, placed, 'the relayout is held').catch((e) => { failed.push(e.message.split('\n')[0]); });
+      await page.setViewportSize(size);
+      await settled(page);
+    }
+    expect(failed).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  // the same, scrolled: the wheel turns the screen on by a screenful of the layout it scrolled in, and the reader ends
+  // a screenful on from the place in the layout the area has now
+  test('a wheel turn made while a relayout is held ends a screen on, and stays', async ({ page }) => {
+    test.setTimeout(300000);
+    const errors = await start(page);
+    await openTimed(page, shortParagraphsBook());
+    await arrange(page, 'scrolled');
+    await settled(page);
+    await expect(bookPage(page)).toContainText('Short chapter');
+    const { hold, release } = await heldTools(page);
+    const size = page.viewportSize();
+    const fromScreenFour = async () => {
+      await page.keyboard.press('Home');
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+      await settled(page);
+    };
+    const narrow = () => page.setViewportSize({ width: size.width - 80, height: size.height });
+    await fromScreenFour();
+    await narrow();
+    await settled(page);
+    const placed = (await where(page)).fraction;
+    // the screens of the layout the narrowed window has: the reader's end is a screen of it
+    const count = await screens(page);
+    await page.setViewportSize(size);
+    await settled(page);
+    // a screen's pixels: how far a turn on scrolls
+    const top = () => bookPage(page).evaluate(doc => doc.scrollTop);
+    await fromScreenFour();
+    const before = await top();
+    await page.keyboard.press('ArrowRight');
+    await settled(page);
+    const step = (await top()) - before;
+    const box = await bookPage(page).boundingBox();
+    const wheel = async () => {
+      await rawMouse(page, 'move', box.x + box.width / 2, box.y + box.height / 2);
+      await rawMouse(page, 'wheel', 0, step);
+    };
+    // the wheel in a window narrowed and laid out: where a screen on from the place ends
+    await fromScreenFour();
+    await narrow();
+    await settled(page);
+    await wheel();
+    await settled(page);
+    const expected = (await where(page)).fraction;
+    expect(expected, 'the wheel turns a screen on in the laid out window').toBeGreaterThan(placed + 0.5 / count);
+    await page.setViewportSize(size);
+    await settled(page);
+    // the same wheel while the window's relayout is held
+    await fromScreenFour();
+    await hold();
+    await narrow();
+    await wheel();
+    await release();
+    const seen = (await where(page)).fraction;
+    expect(Math.abs(seen - expected) * count, `the wheel's screen on, ${seen} against ${expected} (screens of ${count}): the same place`).toBeLessThan(0.5);
+    await settled(page);
+    expect((await where(page)).fraction, 'stays where it is').toBeCloseTo(seen, 6);
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe('one paragraph of a megabyte without a space', { tag: '@serial' }, () => {
@@ -744,39 +879,13 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
   // during. The page's clock is paused to hold each open: the load's yields and the relayout's pause are timers, so nothing
   // depends on how fast the machine is. Every move made while the step is held (a key, a tap, either way) is the reader's
   // last word: the step lands where the move said, and the page stays
-  for (const held of ['jump', 'relayout', 'search']) test(`every move made while a ${held === 'search' ? 'search result\'s jump' : held} is held is where the reader ends, and stays`, async ({ page }) => {
+  for (const held of ['jump', 'search']) test(`every move made while a ${held === 'search' ? 'search result\'s jump' : held} is held is where the reader ends, and stays`, async ({ page }) => {
     test.setTimeout(sizedTo(page) < 0.5 ? 1500000 : 1200000);
     const errors = await start(page);
     await openTimed(page, unbrokenBook());
     await settled(page);
     await slow(bookPage(page)).toContainText('Unbroken chapter');
-    const tap = async (fraction) => {
-      const box = await bookPage(page).boundingBox();
-      await rawMouse(page, 'click', box.x + box.width * fraction, box.y + box.height * 0.5);
-    };
-    // each move, and the page it ends on: the first, the last, or by from the page the held step lands on
-    const moves = [
-      { name: 'Home', make: () => page.keyboard.press('Home'), ends: () => 'first' },
-      { name: 'End', make: () => page.keyboard.press('End'), ends: () => 'last' },
-      { name: 'ArrowRight', make: () => page.keyboard.press('ArrowRight'), ends: (from) => from + 1 },
-      { name: 'ArrowLeft', make: () => page.keyboard.press('ArrowLeft'), ends: (from) => from - 1 },
-      { name: 'tap forward', make: () => tap(0.9), ends: (from) => from + 1 },
-      { name: 'tap back', make: () => tap(0.1), ends: (from) => from - 1 },
-    ];
-    // installed once; each hold pauses it, each release lets it run
-    await page.clock.install();
-    // (the page's own now: it is ahead of the machine's after the first hold)
-    const hold = async () => page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
-    const release = async () => { await page.clock.resume(); await settled(page); };
-    const expectEnd = async (move, from, held) => {
-      const want = move.ends(from);
-      const last = (await where(page)).t;
-      // a move past either end of the chapter stays on its first or last page
-      const target = want === 'first' ? 1 : want === 'last' ? last : Math.min(last, Math.max(1, want));
-      await slow.poll(async () => (await where(page)).p, { message: `${move.name} while ${held}: page ${target}` }).toBe(target);
-      await settled(page);
-      expect((await where(page)).p, `${move.name} while ${held}: stays on page ${target}`).toBe(target);
-    };
+    const { moves, hold, release, expectEnd } = await heldTools(page);
     // the page a jump with no move made returns to: on and back are by it (the chapter is one paragraph, whose node the position keeps)
     let returned = 0;
     if (held === 'jump') {
@@ -822,33 +931,6 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
         await release();
         await expectEnd(move, hit, 'the search result\'s jump is held');
         await closeSearch(page);
-        await settled(page);
-      }
-    }
-    // the relayout: the window narrowed, its count not yet made (the page's pause). The page counts differ between the two layouts,
-    // so next and back are by the new layout's own page of the reader's place: read from a relayout made with no move
-    if (held === 'relayout') {
-      const size = page.viewportSize();
-      const fromPageFour = async () => {
-        await page.keyboard.press('Home');
-        for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
-        await settled(page);
-      };
-      const narrow = () => page.setViewportSize({ width: size.width - 80, height: size.height });
-      await fromPageFour();
-      await narrow();
-      await settled(page);
-      const placed = (await where(page)).p;
-      await page.setViewportSize(size);
-      await settled(page);
-      for (const move of moves) {
-        await fromPageFour();
-        await hold();
-        await narrow();
-        await move.make();
-        await release();
-        await expectEnd(move, placed, 'the relayout is held');
-        await page.setViewportSize(size);
         await settled(page);
       }
     }
