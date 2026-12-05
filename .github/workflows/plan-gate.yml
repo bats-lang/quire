@@ -1,0 +1,27 @@
+name: plan-gate
+
+on:
+  issue_comment:
+    types: [created, edited, deleted]
+  pull_request:
+    types: [edited]
+
+permissions: {}
+
+jobs:
+  recheck:
+    if: (github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, 'Plan check')) || (github.event_name == 'pull_request' && github.event.changes.body)
+    concurrency:
+      group: plan-gate-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Re-run the check job of the head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@7aee0c0cbb6c5cc58415f41344b8d49586625a4d" pitboss recheck-ready bats-lang/quire "$PULL" --job check-ready

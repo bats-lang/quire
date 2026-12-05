@@ -26,6 +26,8 @@
 staload "ui.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload STORE = "wasm.bats-packages.dev/bridge/src/storage.sats"
+staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
+#use result as R
 
 (* ============================================================
    Installing
@@ -82,10 +84,24 @@ fn _kept_show (state: kept): void =
       val () = ui_text_long("settings-storage", "This browser may clear your books when it runs short of space. Installing Quire makes that less likely. Keep your EPUB files: a backup holds your places, notes and settings, not the books.")
     in ui_show("settings-storage", true) end
 
-fn _kept_of (outcome: $STORE.persist_outcome): kept =
-  case+ outcome of
-  | $STORE.Persisted() => KeptPersisted()
-  | $STORE.NotPersisted() => KeptAtRisk()
+(* The text an answer kept (a refusal's error, an odd answer): nothing here
+   shows it, so it is freed *)
+fn _kept_free_text (text: $R.option([n:nat] $BD.dblob(n))): void =
+  case+ text of
+  | ~$R.some(blob) => $BD.blob_free(blob)
+  | ~$R.none() => ()
+
+(* Each answer of the platform is its own: only its yes and its no say
+   anything about the storage. A call that was rejected or threw, an answer
+   that is no boolean and a code the bridge never gives leave the line as
+   it was found (unknown): the storage is not claimed kept or at risk *)
+fn _kept_of (answer: $STORE.persist_answer): kept =
+  case+ answer of
+  | ~$STORE.PersistKept() => KeptPersisted()
+  | ~$STORE.PersistNotKept() => KeptAtRisk()
+  | ~$STORE.PersistRefused(text) => let val () = _kept_free_text(text) in KeptUnknown() end
+  | ~$STORE.PersistAnswerOdd(text) => let val () = _kept_free_text(text) in KeptUnknown() end
+  | ~$STORE.PersistUnexpected(_) => KeptUnknown()
 
 (* Whether persistence has been asked for in this run *)
 datatype asked = NotAsked | Asked
@@ -103,7 +119,7 @@ implement platform_keep_storage () =
     if ~($STORE.storage_available()) then ()
     else let
       val () = !_asked := Asked()
-    in $P.finish<$STORE.persist_outcome>($STORE.storage_persist(), llam(outcome) => _kept_show(_kept_of(outcome))) end
+    in $P.finish<$STORE.persist_answer>($STORE.storage_persist_answer(), llam(outcome) => _kept_show(_kept_of(outcome))) end
 
 (* ============================================================
    Startup
@@ -118,7 +134,7 @@ implement platform_start () = let
   val () = _kept_show(KeptUnknown())
 in
   if ~($STORE.storage_available()) then ()
-  else $P.finish<$STORE.persist_outcome>($STORE.storage_persisted(), llam(outcome) => _kept_show(_kept_of(outcome)))
+  else $P.finish<$STORE.persist_answer>($STORE.storage_persisted_answer(), llam(outcome) => _kept_show(_kept_of(outcome)))
 end
 
 end (* #target wasm *)

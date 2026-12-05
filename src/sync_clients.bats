@@ -1,7 +1,7 @@
 (* sync_clients -- the OAuth clients this build signs in with (#184)
 
    A client ID is public: it ships in the app, and it is not a secret.
-   It is not compiled in: scripts/sync-clients.sh writes the build's
+   It is not compiled in: tools/sync-clients (a command, #923) writes the build's
    (from the repository's variables, checked there) into
    sync-clients.json beside the app, {"googleWebClient": "<id>"}, and
    it is read here once, as the app starts. A build without one (a

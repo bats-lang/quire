@@ -578,8 +578,6 @@ def lint_review(text, phrases, gate_form=False):
             findings.append(f'review: exactly one line holds "Verdict:", and it is exactly "Verdict: approved" or "Verdict: changes needed" (found {len(verdicts)}; bridge#200)')
         if len(reviewed) != 1 or not re.fullmatch(r'Reviewed: [0-9a-f]{40}', reviewed[0]):
             findings.append(f'review: exactly one line holds "Reviewed:", and it is "Reviewed: <40-character SHA>" (found {len(reviewed)}; bridge#200): do not write the word in any other line')
-    elif not UNGATED_FIRST.fullmatch(first):
-        findings.append('review: the first line is exactly "Independent review (a separate reviewer agent, not the author) of head <40-character SHA>: approved" or ": changes needed"')
     return findings
 
 
@@ -605,14 +603,12 @@ MARKER = '<!-- text-lint -->'
 # the status this script writes; `text-lint` is the shared lint's alone (quire#1047), so two workflows never write one status
 STATUS_CONTEXT = 'guidelines-lint'
 EXEMPT_BRANCHES = ('relock/', 'dependabot/')
-# the one first line of a review in a repository without a review gate (reviewer.md), and the gate's own
-UNGATED_FIRST = re.compile(r'Independent review \(a separate reviewer agent, not the author\) of head ([0-9a-f]{40}): (approved|changes needed)')
+# the first line of a review in a repository with a review gate; quire's reviews are pitboss's form, read by pitboss (quire#1233)
 GATED_FIRST = '## Adversarial review'
 
 
 def is_review_first_line(line):
-    line = line.strip()
-    return bool(UNGATED_FIRST.fullmatch(line)) or line == GATED_FIRST
+    return line.strip() == GATED_FIRST
 
 
 GH_API_WAITS = (2, 5, 10)  # gh-retry (#931): seconds before the 1st, 2nd and 3rd retry of a 5xx answer
@@ -667,13 +663,10 @@ def newest_review(comments):
 
 
 def approved_head(text):
-    """The head SHA a review approves (either first-line form), else None."""
+    """The head SHA a review in the gate's form approves, else None."""
     lines = [line.strip() for line in (text or '').split('\n') if line.strip()]
     if not lines:
         return None
-    found = UNGATED_FIRST.fullmatch(lines[0])
-    if found:
-        return found.group(1) if found.group(2) == 'approved' else None
     if lines[0] == GATED_FIRST and 'Verdict: approved' in lines:
         reviewed = [line[len('Reviewed: '):] for line in lines if re.fullmatch(r'Reviewed: [0-9a-f]{40}', line)]
         return reviewed[0] if len(reviewed) == 1 else None

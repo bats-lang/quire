@@ -1,5 +1,3 @@
-# Holds a review comment and a ticket to tests/static/guidelines.py (quire#751): the status `guidelines-lint` on the PR head, or a comment on a ticket.
-# A STOPGAP until bats#431; it reports and is not a required check (ci.md, "Workflow files").
 name: guidelines-lint
 
 on:
@@ -10,13 +8,12 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: guidelines-lint-${{ github.event.issue.number }}
-  cancel-in-progress: true
-
 jobs:
   lint:
-    if: github.event.comment.user.type != 'Bot'
+    if: github.event.comment.user.type != 'Bot' && (github.event_name == 'issues' || github.event.issue.pull_request)
+    concurrency:
+      group: guidelines-lint-${{ github.event_name == 'issues' && 'ticket' || 'pull' }}-${{ github.event.issue.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     permissions:
       contents: read

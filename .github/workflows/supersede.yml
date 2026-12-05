@@ -1,4 +1,3 @@
-# Cancels the older merge queue runs of a pull request when a new group is requested (#586, #620; ci.md, "The merge queue").
 name: supersede
 
 on:
