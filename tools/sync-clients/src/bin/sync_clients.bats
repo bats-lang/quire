@@ -166,6 +166,65 @@ in
   else write_clients(args, d, z, env, ga, gb, da, db)
 end
 
+(* sync-clients --check and --github-output: the whole of scripts/sync-clients.env is validated (both Google client IDs, and that
+   they differ, Play's signing SHA-1 and the Dropbox app key), so the workflows read the file through this command and not with
+   sed (quire#1197, keyword: sync clients check). Mode 1 (--check) writes the summary of the clients, as markdown, to stdout;
+   mode 2 (--github-output) writes the line `play_signing_sha1=<fingerprint>` of a job's outputs, which the android job compares
+   with the upload key's *)
+fn check_env {le:agz}{ne:pos}{m:nat | m <= ne}
+  (env: !$A.borrow(byte, le, ne), m: int m, mode: int): void = let
+  val @(wa, wb) = client_value(env, m, "GOOGLE_WEB_CLIENT_ID")
+  val @(aa, ab) = client_value(env, m, "GOOGLE_ANDROID_CLIENT_ID")
+  val @(pa, pb) = client_value(env, m, "PLAY_SIGNING_SHA1")
+  val @(da, db) = client_value(env, m, "DROPBOX_CLIENT_ID")
+  val problem = env_problem(env, m)
+in
+  if problem = 1 then let
+    val () = prerrln! ("::error::scripts/sync-clients.env: GOOGLE_WEB_CLIENT_ID is not a Google client ID")
+  in exit_void(1) end
+  else if problem = 2 then let
+    val () = prerrln! ("::error::scripts/sync-clients.env: GOOGLE_ANDROID_CLIENT_ID is not a Google client ID")
+  in exit_void(1) end
+  else if problem = 3 then let
+    val () = prerrln! ("::error::scripts/sync-clients.env: the Web and Android client IDs are the same")
+  in exit_void(1) end
+  else if problem = 4 then let
+    val () = prerrln! ("::error::scripts/sync-clients.env: PLAY_SIGNING_SHA1 is not a SHA-1 fingerprint (AA:BB:... in capitals, 20 pairs); without it android.yml would skip the signing-key comparison")
+  in exit_void(1) end
+  else if problem = 5 then let
+    val () = prerrln! ("::error::scripts/sync-clients.env: DROPBOX_CLIENT_ID is not a Dropbox app key")
+  in exit_void(1) end
+  else if mode = 2 then let
+    val () = print! ("play_signing_sha1=")
+    val () = print_range(env, pa, pb)
+  in print_newline() end
+  else let
+    val () = println! ("## Sync clients")
+    val () = println! ()
+    val () = println! ("All are committed in `scripts/sync-clients.env`.")
+    val () = println! ()
+    val () = println! ("| Name | |")
+    val () = println! ("|---|---|")
+    val () = print! ("| Google Web application client | `")
+    val () = print_range(env, wa, wb)
+    val () = println! ("` |")
+    val () = print! ("| Google Android client (upload key) | `")
+    val () = print_range(env, aa, ab)
+    val () = println! ("` |")
+    val () = print! ("| Play app signing SHA-1 | `")
+    val () = print_range(env, pa, pb)
+    val () = println! ("` |")
+    val () = print! ("| Dropbox app key (Quire reader) | `")
+    val () = print_range(env, da, db)
+    val () = println! ("` |")
+    val () = println! ()
+    val () = println! ("## Entries to register")
+    val () = println! ()
+    val () = println! ("* Google, Web application client: JavaScript origins `https://bats-lang.github.io` and `http://localhost:3737`; scope `https://www.googleapis.com/auth/drive.appdata`.")
+    val () = println! ("* Google, Android clients: package `dev.middlefield.quire`, one with the upload key's SHA-1 (printed in the summary of check.yml's android job) and one with Play's.")
+  in println! ("* Dropbox: redirect URIs `https://bats-lang.github.io/quire/?oauth=dropbox`, `http://localhost:3737/?oauth=dropbox`, `quire://oauth/dropbox`; scopes `files.content.read`, `files.content.write`; App folder; public clients (PKCE) allowed.") end
+end
+
 fn run {la:agz}{na:pos | na <= 4096}{z:nat | z <= na}{d:nat | d < z}
   (args: !$A.borrow(byte, la, na), d: int d, z: int z): void =
   (case+ read_named(ENV_FILE) of
@@ -174,7 +233,10 @@ fn run {la:agz}{na:pos | na <= 4096}{z:nat | z <= na}{d:nat | d < z}
     in exit_void(1) end
   | ~whole_ok(ar, piece, size, len) => let
       val @(fz, bv) = $A.freeze<byte>(piece)
-      val () = clients_of(args, d, z, bv, len)
+      val () =
+        if bytes_are(args, d, z, "--check") then check_env(bv, len, 1)
+        else if bytes_are(args, d, z, "--github-output") then check_env(bv, len, 2)
+        else clients_of(args, d, z, bv, len)
       val () = $A.drop<byte>(fz, bv)
     in whole_free(ar, $A.thaw<byte>(fz)) end)
 
@@ -187,7 +249,7 @@ fun nul_at {l:agz}{p:nat | p <= 4096} .<4096 - p>.
   else nul_at(buf, p + 1, k)
 
 fn usage (): void = let
-  val () = prerrln! ("usage: sync-clients <pwa-dir>")
+  val () = prerrln! ("usage: sync-clients <pwa-dir> | --check | --github-output")
 in exit_void(1) end
 
 implement main0 () = let

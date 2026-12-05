@@ -85,7 +85,7 @@ jobs:
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
         if: steps.queue.outputs.skip != 'true'
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -122,6 +122,9 @@ jobs:
       static: ${{ steps.groups.outputs.static }}
       e2e_run: ${{ steps.scope.outputs.e2e_run }}
       static_run: ${{ steps.scope.outputs.static_run }}
+      # the groups that get a job: a pull request's and a merge group's have only the groups with something to run (#1274)
+      e2e_jobs: ${{ steps.scope.outputs.e2e_jobs }}
+      static_jobs: ${{ steps.scope.outputs.static_jobs }}
     steps:
       # Two commits deep: a pull request's checkout is the merge, and its
       # first parent is the base the change is compared with
@@ -131,7 +134,7 @@ jobs:
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -170,7 +173,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -246,19 +249,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The committed Play app signing SHA-1, which the android job compares with the upload key's
-      - name: Play signing SHA-1
-        id: clients
-        run: |
-          sha1="$(sed -n 's/^PLAY_SIGNING_SHA1=//p' scripts/sync-clients.env)"
-          if ! printf '%s' "$sha1" | grep -Eq '^([0-9A-F]{2}:){19}[0-9A-F]{2}$'; then
-            echo "scripts/sync-clients.env must set PLAY_SIGNING_SHA1 to a SHA-1 fingerprint (AA:BB:... in capitals, 20 pairs) (got: '$sha1'); without it android.yml would skip the signing-key comparison" >&2
-            exit 1
-          fi
-          echo "play_signing_sha1=$sha1" >> "$GITHUB_OUTPUT"
-
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -286,6 +278,11 @@ jobs:
       - name: Build the sync clients command
         working-directory: tools/sync-clients
         run: bats build
+
+      # The committed Play app signing SHA-1, which the android job compares with the upload key's: the command validates scripts/sync-clients.env and writes the output line (quire#1197)
+      - name: Play signing SHA-1
+        id: clients
+        run: tools/sync-clients/dist/debug/sync_clients --github-output >> "$GITHUB_OUTPUT"
 
       - name: Sync clients
         run: tools/sync-clients/dist/debug/sync_clients dist/pwa
@@ -466,7 +463,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.plan.outputs.static) }}
+        group: ${{ fromJSON(needs.plan.outputs.static_jobs) }}
     name: static (${{ matrix.group }})
     # What the plan selected of this group's members (#619): none ends the job
     # after its first step, and only `checkers` (python) needs no compiler
@@ -501,7 +498,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_BATS == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -588,7 +585,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.plan.outputs.e2e) }}
+        group: ${{ fromJSON(needs.plan.outputs.e2e_jobs) }}
     name: e2e (${{ matrix.group }})
     # Whether the plan selected a spec of this group (#619); if not, the job
     # ends here: every step below is skipped and the job still passes, as the
@@ -609,7 +606,7 @@ jobs:
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       - name: Build the job clock command
         if: env.GROUP_RUN == 'yes'
@@ -656,7 +653,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       # the evidence check is a bats program (quire#1193, bats-lang/repository-prototype#753)
       - name: Build the evidence check
@@ -827,7 +824,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -897,7 +894,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       - name: Build the job clock command
         working-directory: tools/job-clock
