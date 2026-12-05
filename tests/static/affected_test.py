@@ -409,6 +409,57 @@ class Workflow(unittest.TestCase):
             if all(member.startswith('mutation/') for member in GROUPS['static'][group]):
                 self.assertEqual(info, {'members': '', 'bats': False}, group)
 
+    def test_jobs_of_has_a_job_for_each_group_on_any_other_event(self):
+        """quire#1274: a push, the nightly run and a dispatch decide per group, so each group keeps its job."""
+        module = self.ci_groups('ci_groups_jobs_other')
+        result = {'e2e': {group: False for group in GROUPS['e2e']},
+                  'static': {group: {'members': '', 'bats': False} for group in GROUPS['static']}}
+        for event in ('push', 'schedule', 'workflow_dispatch', None):
+            self.assertEqual(module.jobs_of(GROUPS, result, event), (sorted(GROUPS['e2e']), sorted(GROUPS['static'])), event)
+
+    def test_jobs_of_in_a_merge_group_has_no_mutation_group(self):
+        module = self.ci_groups('ci_groups_jobs_merge')
+        with patch.object(module.selection, 'git_changes', side_effect=AssertionError('the diff was read')), \
+                patch.dict(sys.modules, {'mutation_check': None}):
+            result = module.plan(GROUPS, 'abc', full=True)
+        e2e_jobs, static_jobs = module.jobs_of(GROUPS, result, 'merge_group')
+        self.assertEqual(e2e_jobs, sorted(GROUPS['e2e']))
+        self.assertEqual([group for group in static_jobs if group.startswith('mutation-')], [])
+        self.assertEqual(set(static_jobs), {group for group, info in result['static'].items() if info['members']})
+
+    def test_jobs_of_in_a_pull_request_keeps_a_group_with_something_to_run(self):
+        module = self.ci_groups('ci_groups_jobs_pull')
+        groups = {'e2e': {'a': ['a.spec.js'], 'b': ['b.spec.js'], 'c': ['c.spec.js']},
+                  'static': {'x': ['m1'], 'y': ['m2'], 'z': ['m3']}}
+        result = {'e2e': {'a': True, 'b': False},
+                  'static': {'x': {'members': 'm1', 'bats': False}, 'y': {'members': '', 'bats': False}}}
+        # c and z are not named by the plan: kept, as a group the rule does not know runs
+        self.assertEqual(module.jobs_of(groups, result, 'pull_request'), (['a', 'c'], ['x', 'z']))
+
+    def test_jobs_of_with_nothing_to_run_keeps_the_first_group_of_each_kind(self):
+        """check's aggregate reads a skipped job as no pass, so one job stays (the first in sorted order)."""
+        module = self.ci_groups('ci_groups_jobs_none')
+        groups = {'e2e': {'zeta': [], 'beta': []}, 'static': {'rest': [], 'app': []}}
+        result = {'e2e': {'zeta': False, 'beta': False},
+                  'static': {'rest': {'members': '', 'bats': False}, 'app': {'members': '', 'bats': False}}}
+        for event in ('pull_request', 'merge_group'):
+            self.assertEqual(module.jobs_of(groups, result, event), (['beta'], ['app']), event)
+
+    def test_both_matrices_read_the_jobs_of_the_plan(self):
+        text = (ROOT / '.github' / 'workflows' / 'check.yml').read_text()
+        self.assertIn('e2e_jobs: ${{ steps.scope.outputs.e2e_jobs }}', text)
+        self.assertIn('static_jobs: ${{ steps.scope.outputs.static_jobs }}', text)
+        self.assertIn('group: ${{ fromJSON(needs.plan.outputs.static_jobs) }}', text)
+        self.assertIn('group: ${{ fromJSON(needs.plan.outputs.e2e_jobs) }}', text)
+        self.assertNotIn('fromJSON(needs.plan.outputs.e2e_run)', text.split('e2e_jobs) }}')[0].rsplit('matrix:', 1)[-1])
+
+    @staticmethod
+    def ci_groups(name):
+        spec = importlib.util.spec_from_file_location(name, ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
 
 class Diff(unittest.TestCase):
     """The paths a change touched, as git says them (-z: any name).
