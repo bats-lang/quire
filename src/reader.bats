@@ -7339,17 +7339,19 @@ implement reader_turn_settle() = let
   val () = _turn_settle()
 in _copy_drop() end
 
+(* The scroll is a move (keyword: reader-moved): it has moved the place already, in the layout drawn, so a relayout that
+   waits keeps the node now at the top of the screen (what _place_kept hands it as the place kept by a node), not the page and
+   node of the screen left. Only where the scroll is a move: a scroll the page made itself, or one a resize caused, is no move,
+   and the node kept stays (the layout is not as shown, _laid_as_shown). _anchor_now measures the page itself *)
+fn _scrolled_to_node (): void = if !_relayout_wait <> 0 then !_anchor_kept := _anchor_now() else ()
+
 (* The page was scrolled (by a finger, the wheel, or a key the browser
    takes): scrolled, the place follows the screenful now shown *)
 #pub fn reader_scrolled (): void
 
 implement reader_scrolled () =
   if ~_scrolled() then ()
-  else let
-    (* the scroll has moved the place already, in the layout drawn: a relayout that waits keeps the node now at the top of
-       the screen (a place kept by a node is what _place_kept hands it), not the page and node of the screen left *)
-    val () = (if !_relayout_wait <> 0 then !_anchor_kept := _anchor_now() else ())
-  in case+ reading_get() of
+  else case+ reading_get() of
   | @(page, page_count, chapter, chapter_count) => let
       val top = _scroll_top(page)
       val () = _measure_literal("page")
@@ -7363,6 +7365,7 @@ implement reader_scrolled () =
         (if top - !_scroll_set <= 2 && !_scroll_set - top <= 2 then ()
         else let
           val () = !_scroll_set := top
+          val () = _scrolled_to_node()
           val () = _reader_moved(~1, 0)
           val () = _record_position()
         in ruler_page_shown(_ruler_view()) end)
@@ -7371,6 +7374,7 @@ implement reader_scrolled () =
          when one was done the screen is not shown by them *)
       else let
         val waiting = (!_relayout_wait <> 0): bool
+        val () = _scrolled_to_node()
         val () = _reader_moved(~1, screen - page)
         val () = !_dating := true
       in
@@ -7380,7 +7384,6 @@ implement reader_scrolled () =
         in _place_shown(screen, page_count, chapter, chapter_count) end
       end
     end
-  end
 
 (* The reader turns the page on or back. Reading on from where a jump
    landed keeps that place: the positions jumped from are forgotten, and
