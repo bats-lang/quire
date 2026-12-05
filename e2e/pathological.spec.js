@@ -739,6 +739,30 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
     expect(errors).toEqual([]);
   });
 
+  // quire#1318: closing a search that jumped returns the reader to where they were by loading the chapter again, and a megabyte
+  // takes seconds to lay out; End pressed before that load has landed is the reader's last word: it shows the last page of the
+  // chapter the load laid out, and the page stays. The main thread runs 4 times slower from the click on, so the key is pressed
+  // with the load still under way on any machine
+  test('End pressed at once after closing a search shows the last page and stays', async ({ page }) => {
+    test.setTimeout(sizedTo(page) < 0.5 ? 840000 : 600000);
+    const errors = await start(page);
+    await openTimed(page, unbrokenBook());
+    await settled(page);
+    await slow(bookPage(page)).toContainText('Unbroken chapter');
+    await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
+    await goToResult(page);
+    expect((await marks(page)).text).toBe(NEEDLE_WORD);
+    const slowed = await page.context().newCDPSession(page);
+    await slowed.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    await closeSearch(page);
+    await page.keyboard.press('End');
+    await slow.poll(async () => (await where(page)).end, { message: 'the last page is shown' }).toBe(true);
+    await slowed.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    await settled(page);
+    expect((await where(page)).end, 'still the last page once the layout has settled').toBe(true);
+    expect(errors).toEqual([]);
+  });
+
   for (const mode of MODES) {
     test(`${mode}: shown, paged, turned within budget and searchable`, async ({ page }) => {
       // a phone fits a third of the text a page, so a megabyte is three

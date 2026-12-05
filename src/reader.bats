@@ -6099,20 +6099,53 @@ fn _settle_start (anchor: Int): void = let
   val () = !_settling := true
 in _settle(!_settle_generation, 12) end
 
+(* The page a reader asked for (Home, End) while a jump's chapter was still loading: the jump lands on it, in the
+   layout the load made, not on the page it was going to (keyword: jump-wish, quire#1318). It is -1 when there is none *)
+val _jump_open = ref<bool>(false)
+val _jump_token = ref<int>(0)
+val _jump_wish = ref<Int>(~1)
+
+(* A jump begins: its token, which only the latest jump's landing holds *)
+fn _jump_begin (): int = let
+  val () = !_jump_token := !_jump_token + 1
+  val () = !_jump_open := true
+  val () = !_jump_wish := ~1
+in !_jump_token end
+
+(* The jump with this token lands, or ends without a page: the wish, or -1 when the reader made none; an earlier jump
+   that a later one superseded neither reads nor ends it *)
+fn _jump_land (token: int): Int =
+  if token = !_jump_token then let
+    val wish = !_jump_wish
+    val () = !_jump_open := false
+    val () = !_jump_wish := ~1
+  in wish end
+  else ~1
+
+(* The page a jump lands on, and the node it keeps its place by: those the reader asked for in the meantime, else the
+   jump's own target (page, anchor) *)
+fn _land_page (wish: Int, page: Int): Int = if wish >= 0 then wish else page
+fn _land_anchor (wish: Int, anchor: Int): Int = if wish >= 0 then ~1 else anchor
+
 (* Loads a chapter (from 0) and shows its page, or the page of
    content node anchor (see _show_target); the promise resolves with how
    the load went *)
 fn _goto (chapter: Int, page: Int, anchor: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
+  val token = _jump_begin()
 in
-  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) =>
+  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
+    val wish = _jump_land(token)
+  in
     if ~load_shown(result) then $P.ret<load_outcome>(result)
     else let
       (* settling from the first page shown, which records its position *)
       val () = !_settling := true
-      val () = _show_target(page, anchor)
-      val () = _settle_start(anchor)
-    in $P.ret<load_outcome>(result) end)
+      val aim = _land_anchor(wish, anchor)
+      val () = _show_target(_land_page(wish, page), aim)
+      val () = _settle_start(aim)
+    in $P.ret<load_outcome>(result) end
+  end)
 end
 
 (* Loads a chapter and shows the page of its element whose id is
@@ -6125,16 +6158,19 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
     val () = _fragment_put(FragmentSome(fragment, fragment_len))
     val () = !_fragment_node := ~1
     val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
+    val token = _jump_begin()
   in
     $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
       val () = _fragment_put(FragmentNone())
+      val wish = _jump_land(token)
     in
       if ~load_shown(result) then $P.ret<load_outcome>(result)
       else let
         val anchor = !_fragment_node
         val () = !_settling := true
-        val () = _show_target(0, anchor)
-        val () = _settle_start(anchor)
+        val aim = _land_anchor(wish, anchor)
+        val () = _show_target(_land_page(wish, 0), aim)
+        val () = _settle_start(aim)
       in $P.ret<load_outcome>(result) end
     end)
   end
@@ -6304,13 +6340,17 @@ end
 (* Loads a chapter and shows its page at a thousandth of it *)
 fn _goto_part (chapter: Int, thousandth: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
+  val token = _jump_begin()
 in
-  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) =>
+  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
+    val wish = _jump_land(token)
+  in
     if ~load_shown(result) then $P.ret<load_outcome>(result)
     else let
       val () = (case+ reading_get() of
-        | @(_, page_count, _, _) => _show_target(thousandth * page_count / 1000, ~1))
-    in $P.ret<load_outcome>(result) end)
+        | @(_, page_count, _, _) => _show_target(_land_page(wish, thousandth * page_count / 1000), ~1))
+    in $P.ret<load_outcome>(result) end
+  end)
 end
 
 (* The next page: in this chapter, else the next chapter's first *)
@@ -8147,6 +8187,8 @@ implement reader_page (page) = let
   val () = !_anchor_kept := ~1
   (* a jump within the chapter, not a turn: one under way ends *)
   val () = _turn_settle()
+  (* a jump whose chapter is still loading lands on this page, not on the page it was going to (keyword: jump-wish) *)
+  val () = (if !_jump_open then !_jump_wish := (if page < 0 then 0 else page) else ())
 in case+ reading_get() of
   | @(_, page_count, chapter, chapter_count) => if page < 0 then _show_page(0, page_count, chapter, chapter_count) else if page >= page_count then _show_page(page_count - 1, page_count, chapter, chapter_count) else _show_page(page, page_count, chapter, chapter_count)
 end
