@@ -249,17 +249,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The committed Play app signing SHA-1, which the android job compares with the upload key's
-      - name: Play signing SHA-1
-        id: clients
-        run: |
-          sha1="$(sed -n 's/^PLAY_SIGNING_SHA1=//p' scripts/sync-clients.env)"
-          if ! printf '%s' "$sha1" | grep -Eq '^([0-9A-F]{2}:){19}[0-9A-F]{2}$'; then
-            echo "scripts/sync-clients.env must set PLAY_SIGNING_SHA1 to a SHA-1 fingerprint (AA:BB:... in capitals, 20 pairs) (got: '$sha1'); without it android.yml would skip the signing-key comparison" >&2
-            exit 1
-          fi
-          echo "play_signing_sha1=$sha1" >> "$GITHUB_OUTPUT"
-
       - name: Set up bats
         uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
 
@@ -289,6 +278,11 @@ jobs:
       - name: Build the sync clients command
         working-directory: tools/sync-clients
         run: bats build
+
+      # The committed Play app signing SHA-1, which the android job compares with the upload key's: the command validates scripts/sync-clients.env and writes the output line (quire#1197)
+      - name: Play signing SHA-1
+        id: clients
+        run: tools/sync-clients/dist/debug/sync_clients --github-output >> "$GITHUB_OUTPUT"
 
       - name: Sync clients
         run: tools/sync-clients/dist/debug/sync_clients dist/pwa
