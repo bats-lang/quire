@@ -5,7 +5,7 @@
 // 9ce1ae3 is the build just before #434: its records hold `prog` and `tdir` but no `snum`.
 //
 // Every table of the book record that ever shipped has a library here (SHAPES, one per prefix of
-// RELEASES in scripts/record_tables.py, which tests/static/groups.py checks): the real one is cut
+// releases in tools/record-gen/tables.json, which tests/static/groups.py checks): the real one is cut
 // of the groups a build before it did not write (a chunk's CRC covers its own tag and data only, so
 // a record with chunks cut out is byte for byte what that build wrote), and a group a later table
 // has is added the way the build wrote it (`prog` and `tdir` as the real library has them, `snum`
