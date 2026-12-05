@@ -15,12 +15,16 @@ name: plan-gate
 # client and no command that reads a comment (bats#431); the one call is pitboss, a
 # third-party tool used as it is, pinned by commit.
 #
-# Safe on issue_comment and pull_request_target: both run this file as the default branch
-# has it, check out nothing and run no code of the pull request.
+# The body edit is a `pull_request` event: GitHub blocks `pull_request_target` in public
+# repositories since 2026-12-02 (its runs end in startup_failure, quire#1278,
+# bats-lang/repository-prototype#876), and the one call reads no secret and needs no base
+# context, only the job's own token. The workflow checks out nothing and runs no code of the
+# pull request; a pull request of this repository runs the file as its branch has it, and the
+# token's permissions are the job's below.
 on:
   issue_comment:
     types: [created, edited, deleted]
-  pull_request_target:
+  pull_request:
     types: [edited]
 
 permissions: {}
@@ -28,7 +32,7 @@ permissions: {}
 jobs:
   recheck:
     # a plan check comment of a pull request, or an edit of a pull request's body
-    if: (github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, 'Plan check')) || (github.event_name == 'pull_request_target' && github.event.changes.body)
+    if: (github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, 'Plan check')) || (github.event_name == 'pull_request' && github.event.changes.body)
     # queue flood (quire#1221): the job's group, so a skipped comment never displaces a pending recheck; a newer recheck supersedes the older
     concurrency:
       group: plan-gate-${{ github.event.issue.number || github.event.pull_request.number }}
