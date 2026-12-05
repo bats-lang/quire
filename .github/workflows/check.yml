@@ -85,7 +85,7 @@ jobs:
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
         if: steps.queue.outputs.skip != 'true'
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -131,7 +131,7 @@ jobs:
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -170,7 +170,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -247,7 +247,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -495,7 +495,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_BATS == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -603,7 +603,7 @@ jobs:
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       - name: Build the job clock command
         if: env.GROUP_RUN == 'yes'
@@ -650,7 +650,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       # the evidence check is a bats program (quire#1193, bats-lang/repository-prototype#753)
       - name: Build the evidence check
@@ -821,7 +821,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -891,7 +891,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f55704621b0c0f0f1d993adf0ee76c927b201d64 # bats main f557046
+        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
       - name: Build the job clock command
         working-directory: tools/job-clock
