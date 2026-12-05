@@ -163,6 +163,21 @@ errors its entry lists.
   overridden). `e2e/table-alignment.spec.js` plays the real book and `e2e/table-alignment-books.js`
   (a plain table, the case that is not mathematics); `tests/css-size/run.sh` plays the real book's
   chapter and sheets through the reader (`css_book_test.bats`) and the cascade.
+* **A default math font is bundled** (#867, keyword: math font). Android's system fonts have no OpenType `MATH`
+  table, which Chromium needs to size large operators, stretch delimiters, build radicals and place accents, so
+  a book that embeds no math font lost its equations' layout. `assets/fonts/latinmodern-math.otf` (Latin Modern
+  Math 1.959, copied by `gen-pwa` beside the page) is named by `src/book_rules.bats` (the reader's stylesheet
+  `style-book`): `@layer reader-base{:where(math){font-family:'Quire Math Default',math}}`, zero specificity
+  in the layer under the book's, so a book rule that reaches math wins. Why this font and not STIX Two Math
+  (OFL): the GUST Font License is an instance of the LPPL, shipping the file unmodified needs nothing, and it
+  is the font of the book's own control (`calculus101-mathml-embedded-font.epub` embeds it), so the layout
+  with and without the book's copy is the same; STIX Two Math is larger. The file is not subset or converted
+  to WOFF2: that makes a derived work, which clause 1 of the GFL asks to be renamed (`assets/fonts/GUST-LatinModernMath.txt`).
+  `tests/static/math_font.py` fails when the stylesheet has no such rule, the family has no `@font-face`, the file
+  is not in `assets/fonts` with a `MATH` table, or `gen-pwa` does not copy it. `e2e/math-font.spec.js` plays the real
+  book. **Not met: a book's own math font** (the fifth point of #867, quire#1178): the css package keeps a book's rule only for
+  the book's elements, and a math element is made by dom's `add_math_element`, so a book's `math{font-family}` never
+  reaches it; its e2e test is written once quire#1178 lands.
 * **The print page list** (#415): the Pages tab lists the entries as the book
   gives them (not sorted, duplicates kept); an entry whose chapter the book lacks
   is listed and leads nowhere (the panel stays), one whose fragment is missing

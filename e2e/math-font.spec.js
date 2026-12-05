@@ -1,0 +1,92 @@
+// The default math font (#867, keyword: math font): Android's system fonts
+// have no OpenType MATH table, which Chromium needs to size large operators,
+// stretch delimiters and place accents, so Quire bundles Latin Modern Math
+// and names it for math in the reader's stylesheet, under the book's layer.
+// The book is the real calculus book of e2e/calculus101-mathml-test.epub
+// (made by Typst's exporter, which embeds no font).
+
+import { fileURLToPath } from 'node:url';
+import { test, expect } from './fixtures.js';
+import { start, importFiles, openBook, cards, bookPage } from './helpers.js';
+
+const calculus = fileURLToPath(new URL('./calculus101-mathml-test.epub', import.meta.url));
+const FAMILY = 'Quire Math Default';
+
+/** Imports the real book and opens it */
+async function readCalculus(page) {
+  const before = await cards(page).count();
+  await importFiles(page, [calculus], before + 1);
+  await openBook(page, 'Calculus 101');
+}
+
+/** Waits until the default math font is loaded: text in math asks for it, so its load is waited for as the page is */
+const mathFontLoaded = page => page.evaluate(async family => {
+  await document.fonts.load(`16px "${family}"`);
+  await document.fonts.ready;
+  return [...document.fonts].filter(face => face.family.replace(/["']/g, '') === family).map(face => face.status);
+}, FAMILY);
+
+test('with no font in the book, the default math font is loaded and is the font of math', async ({ page }) => {
+  const errors = await start(page);
+  await readCalculus(page);
+  expect(await mathFontLoaded(page)).toEqual(['loaded']);
+  const used = await bookPage(page).evaluate(root => getComputedStyle(root.querySelector('math')).fontFamily);
+  expect(used.replace(/["']/g, '').split(',')[0].trim()).toBe(FAMILY);
+  expect(await page.evaluate(family => document.fonts.check(`16px "${family}"`), FAMILY)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('the display sum is a larger variant than the same sum inline', async ({ page }) => {
+  const errors = await start(page);
+  await readCalculus(page);
+  await mathFontLoaded(page);
+  // Only a font with a MATH table has a larger variant of a sum for a display equation (math-style: normal);
+  // without one, the display sum and a sum in a line of text are the same glyph at the same size.
+  // The inline sum is made in the page, in the first paragraph, so it has the text's font size and the font of math.
+  const sizes = () => bookPage(page).evaluate(root => {
+    const ns = 'http://www.w3.org/1998/Math/MathML';
+    const inline = document.createElementNS(ns, 'math');
+    inline.append(document.createElementNS(ns, 'mo'));
+    inline.firstChild.textContent = '\u2211';
+    root.querySelector('p').append(inline);
+    const sum = root.querySelector('math[display=block] munderover > mo');
+    const sizes = { display: sum.getBoundingClientRect().height, inline: inline.firstChild.getBoundingClientRect().height };
+    inline.remove();
+    return sizes;
+  });
+  await expect.poll(async () => { const { display, inline } = await sizes(); return display > inline * 1.2; }, { message: JSON.stringify(await sizes()) }).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('the brace of the cases equation spans both of its rows', async ({ page }) => {
+  const errors = await start(page);
+  await readCalculus(page);
+  await mathFontLoaded(page);
+  const boxes = () => bookPage(page).evaluate(root => {
+    const table = [...root.querySelectorAll('mtable')].find(t => t.textContent.includes('otherwise'));
+    const brace = table.previousElementSibling.getBoundingClientRect();
+    const rows = [...table.children].filter(row => row.localName === 'mtr').map(row => row.getBoundingClientRect());
+    return { brace: { top: brace.top, bottom: brace.bottom }, rows: rows.map(r => ({ top: r.top, bottom: r.bottom })) };
+  });
+  const found = await boxes();
+  expect(found.rows.length, JSON.stringify(found)).toBe(2);
+  expect(found.brace.top, JSON.stringify(found)).toBeLessThanOrEqual(found.rows[0].top + 1);
+  expect(found.brace.bottom, JSON.stringify(found)).toBeGreaterThanOrEqual(found.rows[1].bottom - 1);
+  expect(errors).toEqual([]);
+});
+
+test('the accent of the hat is over its letter, not to its left', async ({ page }) => {
+  const errors = await start(page);
+  await readCalculus(page);
+  await mathFontLoaded(page);
+  const found = await bookPage(page).evaluate(root => {
+    const over = root.querySelector('mover[accent=true]');
+    const letter = over.querySelector('mi').getBoundingClientRect();
+    const accent = over.querySelector('mo').getBoundingClientRect();
+    return { letter: { left: letter.left, right: letter.right }, accent: { left: accent.left, right: accent.right } };
+  });
+  const middle = (found.accent.left + found.accent.right) / 2;
+  expect(middle, JSON.stringify(found)).toBeGreaterThanOrEqual(found.letter.left);
+  expect(middle, JSON.stringify(found)).toBeLessThanOrEqual(found.letter.right);
+  expect(errors).toEqual([]);
+});
