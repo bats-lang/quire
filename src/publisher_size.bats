@@ -188,7 +188,7 @@ implement publisher_sizes_end () = _active_put(SizesActive(size_map_new(), align
 (* The sheets read so far of a chapter, joined (each ended by a line feed) *)
 datavtype sheet_acc =
   | NoSheets of ()
-  | {sheet_size:pos}{arena_loc,piece_loc:agz}
+  | {sheet_size:pos}{arena_loc:addr}{piece_loc:agz}
     SheetsHeld of (piece_owner(sheet_size, arena_loc), $A.arrx(byte, piece_loc, sheet_size, arena_loc), int sheet_size)
 
 implement $P.dispose<sheet_acc>(acc) =
