@@ -267,8 +267,8 @@ test('each theme is a swatch of its own palette, named by its word, the chosen o
   for (const name of names) {
     const button = group.getByRole('button', { name, exact: true });
     await expect(button).toBeVisible();
-    // no words: its name is its aria-label, its sample a drawn "Aa"
-    await expect(button).toHaveText('');
+    // its name is shown under the sample (#863) and is its aria-label, its sample a drawn "Aa"
+    await expect(button).toHaveText(name);
     looks[name] = await button.evaluate(e => {
       const own = getComputedStyle(e);
       const box = e.getBoundingClientRect();
