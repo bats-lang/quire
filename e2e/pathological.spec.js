@@ -744,7 +744,7 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
   // during. The page's clock is paused to hold each open: the load's yields and the relayout's pause are timers, so nothing
   // depends on how fast the machine is. Every move made while the step is held (a key, a tap, either way) is the reader's
   // last word: the step lands where the move said, and the page stays
-  test('every move made while a jump or a relayout is held is where the reader ends, and stays', async ({ page }) => {
+  for (const held of ['jump', 'relayout', 'search']) test(`every move made while a ${held === 'search' ? 'search result\'s jump' : held} is held is where the reader ends, and stays`, async ({ page }) => {
     test.setTimeout(sizedTo(page) < 0.5 ? 1500000 : 1200000);
     const errors = await start(page);
     await openTimed(page, unbrokenBook());
@@ -763,22 +763,39 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
       { name: 'tap forward', make: () => tap(0.9), ends: (from) => from + 1 },
       { name: 'tap back', make: () => tap(0.1), ends: (from) => from - 1 },
     ];
-    const hold = async () => { await page.clock.install(); await page.clock.pauseAt(new Date(Date.now() + 1000)); };
+    // installed once; each hold pauses it, each release lets it run
+    await page.clock.install();
+    // (the page's own now: it is ahead of the machine's after the first hold)
+    const hold = async () => page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
     const release = async () => { await page.clock.resume(); await settled(page); };
     const expectEnd = async (move, from, held) => {
       const want = move.ends(from);
       const last = (await where(page)).t;
-      const target = want === 'first' ? 1 : want === 'last' ? last : want;
+      // a move past either end of the chapter stays on its first or last page
+      const target = want === 'first' ? 1 : want === 'last' ? last : Math.min(last, Math.max(1, want));
       await slow.poll(async () => (await where(page)).p, { message: `${move.name} while ${held}: page ${target}` }).toBe(target);
       await settled(page);
       expect((await where(page)).p, `${move.name} while ${held}: stays on page ${target}`).toBe(target);
     };
-    for (const move of moves) {
+    // the page a jump with no move made returns to: on and back are by it (the chapter is one paragraph, whose node the position keeps)
+    let returned = 0;
+    if (held === 'jump') {
+      await page.keyboard.press('Home');
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+      await settled(page);
+      await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
+      await goToResult(page);
+      await settled(page);
+      await closeSearch(page);
+      await settled(page);
+      returned = (await where(page)).p;
+    }
+    if (held === 'jump') for (const move of moves) {
       // from page 4, so that a move back or on has a page of its own
       await page.keyboard.press('Home');
       for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
       await settled(page);
-      const from = (await where(page)).p;
+      const from = returned;
       await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
       await goToResult(page);
       await settled(page);
@@ -788,17 +805,52 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
       await release();
       await expectEnd(move, from, 'the jump is held');
     }
-    // the relayout: the window narrowed, its count not yet made (the page's pause); only the first and last page are the
-    // same page of either layout
-    const size = page.viewportSize();
-    for (const move of moves.slice(0, 2)) {
-      await hold();
-      await page.setViewportSize({ width: size.width - 80, height: size.height });
-      await move.make();
-      await release();
-      await expectEnd(move, 0, 'the relayout is held');
+    // a jump to a result's node (the jump's page is 0 and the node it shows is on another): on and back are by the page of the node
+    if (held === 'search') {
+      await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
+      await goToResult(page);
+      await settled(page);
+      const hit = (await where(page)).p;
+      await closeSearch(page);
+      await settled(page);
+      const result = () => searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first();
+      for (const move of moves.slice(2)) {
+        await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
+        await hold();
+        await result().click();
+        await move.make();
+        await release();
+        await expectEnd(move, hit, 'the search result\'s jump is held');
+        await closeSearch(page);
+        await settled(page);
+      }
+    }
+    // the relayout: the window narrowed, its count not yet made (the page's pause). The page counts differ between the two layouts,
+    // so next and back are by the new layout's own page of the reader's place: read from a relayout made with no move
+    if (held === 'relayout') {
+      const size = page.viewportSize();
+      const fromPageFour = async () => {
+        await page.keyboard.press('Home');
+        for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+        await settled(page);
+      };
+      const narrow = () => page.setViewportSize({ width: size.width - 80, height: size.height });
+      await fromPageFour();
+      await narrow();
+      await settled(page);
+      const placed = (await where(page)).p;
       await page.setViewportSize(size);
       await settled(page);
+      for (const move of moves) {
+        await fromPageFour();
+        await hold();
+        await narrow();
+        await move.make();
+        await release();
+        await expectEnd(move, placed, 'the relayout is held');
+        await page.setViewportSize(size);
+        await settled(page);
+      }
     }
     expect(errors).toEqual([]);
   });

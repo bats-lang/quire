@@ -6136,10 +6136,13 @@ fn _jump_note (page: Int, delta: Int): void =
   in !_jump_delta := !_jump_delta + delta end
   else ()
 
-(* The page a jump lands on, and the node it keeps its place by: those the reader asked for in the meantime, else the
-   jump's own target (page, anchor) *)
+(* The page a jump lands on, and the node it shows: the page of a Home or an End the reader asked for in the meantime
+   (and no node), else the jump's own target (page, anchor) *)
 fn _land_page (wish: Int, page: Int): Int = if wish >= 0 then wish else page
-fn _land_anchor (wish: Int, delta: Int, anchor: Int): Int = if wish >= 0 || delta <> 0 then ~1 else anchor
+fn _land_anchor (wish: Int, anchor: Int): Int = if wish >= 0 then ~1 else anchor
+
+(* The node the jump then keeps its place by: none once the reader moved (the page shown is the new place) *)
+fn _settle_anchor (wish: Int, delta: Int, anchor: Int): Int = if wish >= 0 || delta <> 0 then ~1 else anchor
 
 (* The pages on or back the reader asked for, from the page the landing showed (clamped to the chapter's) *)
 fn _land_delta (delta: Int): void =
@@ -6167,10 +6170,9 @@ in
     else let
       (* settling from the first page shown, which records its position *)
       val () = !_settling := true
-      val aim = _land_anchor(wish, delta, anchor)
-      val () = _show_target(_land_page(wish, page), aim)
+      val () = _show_target(_land_page(wish, page), _land_anchor(wish, anchor))
       val () = _land_delta(delta)
-      val () = _settle_start(aim)
+      val () = _settle_start(_settle_anchor(wish, delta, anchor))
     in $P.ret<load_outcome>(result) end
   end)
 end
@@ -6195,10 +6197,9 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
       else let
         val anchor = !_fragment_node
         val () = !_settling := true
-        val aim = _land_anchor(wish, delta, anchor)
-        val () = _show_target(_land_page(wish, 0), aim)
+        val () = _show_target(_land_page(wish, 0), _land_anchor(wish, anchor))
         val () = _land_delta(delta)
-        val () = _settle_start(aim)
+        val () = _settle_start(_settle_anchor(wish, delta, anchor))
       in $P.ret<load_outcome>(result) end
     end)
   end
@@ -6483,14 +6484,20 @@ fn _relayout_now (): void = let
   val () = !_relayout_wait := 0
 in if kind = 1 then _relayout() else if kind = 2 then _relayout_for_bars() else () end
 
-(* The reader moves the page, by a key, a tap, a swipe, any turn (keyword: reader-moved, quire#1318): the one place a move
-   of the page begins. It acts on the layout the area has now, not on the counts of the layout before (the relayout that
-   waits is done first, quire#1314), a restored place no longer holds, and a jump still under way lands on the move, not on
-   the page it was going to. page >= 0 is the page of a Home or an End, -1 a move on or back by delta pages *)
-fn _reader_moved (page: Int, delta: Int): void = let
-  val () = _relayout_now()
+(* The reader has moved the page (keyword: reader-moved, quire#1318): a restored place no longer holds, and a jump still
+   under way lands on the move, not on the page it was going to. page >= 0 is the page of a Home or an End, -1 a move on
+   or back by delta pages *)
+fn _move_noted (page: Int, delta: Int): void = let
   val () = !_anchor_kept := ~1
 in _jump_note(page, delta) end
+
+(* The reader moves the page, by a key, a tap, a swipe, any turn: the one place a move of the page begins. It acts on the
+   layout the area has now, not on the counts of the layout before (the relayout that waits is done first, quire#1314).
+   A hand scroll (reader_scrolled) is a move already made, in the layout it was made in, measured before this runs: it
+   is _move_noted, with no relayout done under its measures *)
+fn _reader_moved (page: Int, delta: Int): void = let
+  val () = _relayout_now()
+in _move_noted(page, delta) end
 
 (* ============================================================
    Search: every chapter's text, for the query
@@ -7356,12 +7363,12 @@ implement reader_scrolled () =
         (if top - !_scroll_set <= 2 && !_scroll_set - top <= 2 then ()
         else let
           val () = !_scroll_set := top
-          val () = !_anchor_kept := ~1
+          val () = _move_noted(~1, 0)
           val () = _record_position()
         in ruler_page_shown(_ruler_view()) end)
       (* the reader moved: a restored place no longer holds them *)
       else let
-        val () = !_anchor_kept := ~1
+        val () = _move_noted(~1, screen - page)
         val () = !_dating := true
         val () = !_scroll_set := top
       in _place_shown(screen, page_count, chapter, chapter_count) end
