@@ -739,27 +739,67 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
     expect(errors).toEqual([]);
   });
 
-  // quire#1318: closing a search that jumped returns the reader to where they were by loading the chapter again, and a megabyte
-  // takes seconds to lay out; End pressed before that load has landed is the reader's last word: it shows the last page of the
-  // chapter the load laid out, and the page stays. The main thread runs 4 times slower from the click on, so the key is pressed
-  // with the load still under way on any machine
-  test('End pressed at once after closing a search shows the last page and stays', async ({ page }) => {
-    test.setTimeout(sizedTo(page) < 0.5 ? 840000 : 600000);
+  // quire#1318: a jump (closing a search returns to where the reader was by loading the chapter again, and a megabyte takes
+  // seconds to lay out) and a relayout (the window changed, laid out again after a pause) are steps the reader may move
+  // during. The page's clock is paused to hold each open: the load's yields and the relayout's pause are timers, so nothing
+  // depends on how fast the machine is. Every move made while the step is held (a key, a tap, either way) is the reader's
+  // last word: the step lands where the move said, and the page stays
+  test('every move made while a jump or a relayout is held is where the reader ends, and stays', async ({ page }) => {
+    test.setTimeout(sizedTo(page) < 0.5 ? 1500000 : 1200000);
     const errors = await start(page);
     await openTimed(page, unbrokenBook());
     await settled(page);
     await slow(bookPage(page)).toContainText('Unbroken chapter');
-    await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
-    await goToResult(page);
-    expect((await marks(page)).text).toBe(NEEDLE_WORD);
-    const slowed = await page.context().newCDPSession(page);
-    await slowed.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-    await closeSearch(page);
-    await page.keyboard.press('End');
-    await slow.poll(async () => (await where(page)).end, { message: 'the last page is shown' }).toBe(true);
-    await slowed.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-    await settled(page);
-    expect((await where(page)).end, 'still the last page once the layout has settled').toBe(true);
+    const tap = async (fraction) => {
+      const box = await bookPage(page).boundingBox();
+      await rawMouse(page, 'click', box.x + box.width * fraction, box.y + box.height * 0.5);
+    };
+    // each move, and the page it ends on: the first, the last, or by from the page the held step lands on
+    const moves = [
+      { name: 'Home', make: () => page.keyboard.press('Home'), ends: () => 'first' },
+      { name: 'End', make: () => page.keyboard.press('End'), ends: () => 'last' },
+      { name: 'ArrowRight', make: () => page.keyboard.press('ArrowRight'), ends: (from) => from + 1 },
+      { name: 'ArrowLeft', make: () => page.keyboard.press('ArrowLeft'), ends: (from) => from - 1 },
+      { name: 'tap forward', make: () => tap(0.9), ends: (from) => from + 1 },
+      { name: 'tap back', make: () => tap(0.1), ends: (from) => from - 1 },
+    ];
+    const hold = async () => { await page.clock.install(); await page.clock.pauseAt(new Date(Date.now() + 1000)); };
+    const release = async () => { await page.clock.resume(); await settled(page); };
+    const expectEnd = async (move, from, held) => {
+      const want = move.ends(from);
+      const last = (await where(page)).t;
+      const target = want === 'first' ? 1 : want === 'last' ? last : want;
+      await slow.poll(async () => (await where(page)).p, { message: `${move.name} while ${held}: page ${target}` }).toBe(target);
+      await settled(page);
+      expect((await where(page)).p, `${move.name} while ${held}: stays on page ${target}`).toBe(target);
+    };
+    for (const move of moves) {
+      // from page 4, so that a move back or on has a page of its own
+      await page.keyboard.press('Home');
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+      await settled(page);
+      const from = (await where(page)).p;
+      await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
+      await goToResult(page);
+      await settled(page);
+      await hold();
+      await closeSearch(page);
+      await move.make();
+      await release();
+      await expectEnd(move, from, 'the jump is held');
+    }
+    // the relayout: the window narrowed, its count not yet made (the page's pause); only the first and last page are the
+    // same page of either layout
+    const size = page.viewportSize();
+    for (const move of moves.slice(0, 2)) {
+      await hold();
+      await page.setViewportSize({ width: size.width - 80, height: size.height });
+      await move.make();
+      await release();
+      await expectEnd(move, 0, 'the relayout is held');
+      await page.setViewportSize(size);
+      await settled(page);
+    }
     expect(errors).toEqual([]);
   });
 
