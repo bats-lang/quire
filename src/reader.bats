@@ -7366,12 +7366,19 @@ implement reader_scrolled () =
           val () = _move_noted(~1, 0)
           val () = _record_position()
         in ruler_page_shown(_ruler_view()) end)
-      (* the reader moved: a restored place no longer holds them *)
+      (* the reader moved (keyword: reader-moved): a relayout that waits is done first, and it keeps the place by the node
+         at the top of the screen the reader scrolled to, in the layout the area has now, as any move is made in it *)
       else let
-        val () = _move_noted(~1, screen - page)
+        val delta = screen - page
+        val waiting = (!_relayout_wait <> 0): bool
+        val () = _move_noted(~1, delta)
         val () = !_dating := true
-        val () = !_scroll_set := top
-      in _place_shown(screen, page_count, chapter, chapter_count) end
+      in
+        if waiting then _relayout_now()
+        else let
+          val () = !_scroll_set := top
+        in _place_shown(screen, page_count, chapter, chapter_count) end
+      end
     end
 
 (* The reader turns the page on or back. Reading on from where a jump
