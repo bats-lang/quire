@@ -1,3 +1,5 @@
+# Daily: relocks quire's packages and moves its CI pins as a pull request that runs check.yml (#203);
+# the work is repository-prototype's relock-pins.yml, called by commit.
 name: relock
 
 on:

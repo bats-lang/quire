@@ -38,6 +38,7 @@ jobs:
       - name: Sync clients
         run: tools/sync-clients/dist/debug/sync_clients dist/pwa
 
+      # beside the app at homepage/, not the app's (#216)
       - name: Add the home page
         run: cp -R homepage dist/pwa/homepage
 
