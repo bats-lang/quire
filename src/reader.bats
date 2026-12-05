@@ -6099,20 +6099,82 @@ fn _settle_start (anchor: Int): void = let
   val () = !_settling := true
 in _settle(!_settle_generation, 12) end
 
+(* What the reader asked for while a jump's chapter was still loading (keyword: reader-moved, quire#1318): the jump lands
+   on it, in the layout the load made, not on the page it was going to. The page of a Home or an End (_jump_wish, -1
+   when none) and the pages on or back since (_jump_delta), made by _reader_moved, the one place every move of the page
+   goes through *)
+val _jump_open = ref<bool>(false)
+val _jump_token = ref<int>(0)
+val _jump_wish = ref<Int>(~1)
+val _jump_delta = ref<Int>(0)
+
+(* A jump begins: its token, which only the latest jump's landing holds *)
+fn _jump_begin (): int = let
+  val () = !_jump_token := !_jump_token + 1
+  val () = !_jump_open := true
+  val () = !_jump_wish := ~1
+  val () = !_jump_delta := 0
+in !_jump_token end
+
+(* The jump with this token lands, or ends without a page: what the reader asked for (the page, -1 when none; the pages on
+   or back); an earlier jump that a later one superseded neither reads nor ends it *)
+fn _jump_land (token: int): @(Int, Int) =
+  if token = !_jump_token then let
+    val wish = !_jump_wish
+    val delta = !_jump_delta
+    val () = !_jump_open := false
+    val () = !_jump_wish := ~1
+    val () = !_jump_delta := 0
+  in @(wish, delta) end
+  else @(~1, 0)
+
+(* A move of the reader's while a jump is under way is for the jump's landing: Home and End (page >= 0) name the page,
+   on and back (page = -1) are by pages from it *)
+fn _jump_note (page: Int, delta: Int): void =
+  if !_jump_open then let
+    val () = (if page >= 0 then let val () = !_jump_wish := page in !_jump_delta := 0 end else ())
+  in !_jump_delta := !_jump_delta + delta end
+  else ()
+
+(* The page a jump lands on, and the node it shows: the page of a Home or an End the reader asked for in the meantime
+   (and no node), else the jump's own target (page, anchor) *)
+fn _land_page (wish: Int, page: Int): Int = if wish >= 0 then wish else page
+fn _land_anchor (wish: Int, anchor: Int): Int = if wish >= 0 then ~1 else anchor
+
+(* The node the jump then keeps its place by: none once the reader moved (the page shown is the new place) *)
+fn _settle_anchor (wish: Int, delta: Int, anchor: Int): Int = if wish >= 0 || delta <> 0 then ~1 else anchor
+
+(* The pages on or back the reader asked for, from the page the landing showed (clamped to the chapter's) *)
+fn _land_delta (delta: Int): void =
+  if delta = 0 then ()
+  else case+ reading_get() of
+  | @(page, page_count, chapter, chapter_count) => let
+      val want = (page + delta): Int
+    in
+      if want < 0 then _show_page(0, page_count, chapter, chapter_count)
+      else if want >= page_count then _show_page(page_count - 1, page_count, chapter, chapter_count)
+      else _show_page(want, page_count, chapter, chapter_count)
+    end
+
 (* Loads a chapter (from 0) and shows its page, or the page of
    content node anchor (see _show_target); the promise resolves with how
    the load went *)
 fn _goto (chapter: Int, page: Int, anchor: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
+  val token = _jump_begin()
 in
-  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) =>
+  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
+    val @(wish, delta) = _jump_land(token)
+  in
     if ~load_shown(result) then $P.ret<load_outcome>(result)
     else let
       (* settling from the first page shown, which records its position *)
       val () = !_settling := true
-      val () = _show_target(page, anchor)
-      val () = _settle_start(anchor)
-    in $P.ret<load_outcome>(result) end)
+      val () = _show_target(_land_page(wish, page), _land_anchor(wish, anchor))
+      val () = _land_delta(delta)
+      val () = _settle_start(_settle_anchor(wish, delta, anchor))
+    in $P.ret<load_outcome>(result) end
+  end)
 end
 
 (* Loads a chapter and shows the page of its element whose id is
@@ -6125,16 +6187,19 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
     val () = _fragment_put(FragmentSome(fragment, fragment_len))
     val () = !_fragment_node := ~1
     val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
+    val token = _jump_begin()
   in
     $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
       val () = _fragment_put(FragmentNone())
+      val @(wish, delta) = _jump_land(token)
     in
       if ~load_shown(result) then $P.ret<load_outcome>(result)
       else let
         val anchor = !_fragment_node
         val () = !_settling := true
-        val () = _show_target(0, anchor)
-        val () = _settle_start(anchor)
+        val () = _show_target(_land_page(wish, 0), _land_anchor(wish, anchor))
+        val () = _land_delta(delta)
+        val () = _settle_start(_settle_anchor(wish, delta, anchor))
       in $P.ret<load_outcome>(result) end
     end)
   end
@@ -6304,13 +6369,18 @@ end
 (* Loads a chapter and shows its page at a thousandth of it *)
 fn _goto_part (chapter: Int, thousandth: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
+  val token = _jump_begin()
 in
-  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) =>
+  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
+    val @(wish, delta) = _jump_land(token)
+  in
     if ~load_shown(result) then $P.ret<load_outcome>(result)
     else let
       val () = (case+ reading_get() of
-        | @(_, page_count, _, _) => _show_target(thousandth * page_count / 1000, ~1))
-    in $P.ret<load_outcome>(result) end)
+        | @(_, page_count, _, _) => _show_target(_land_page(wish, thousandth * page_count / 1000), ~1))
+      val () = _land_delta(delta)
+    in $P.ret<load_outcome>(result) end
+  end)
 end
 
 (* The next page: in this chapter, else the next chapter's first *)
@@ -6394,6 +6464,40 @@ in
     else _show_kept(page, anchor)
   end
 end
+
+(* Laid out anew because the app's bars were shown or hidden (the area's insets changed, quire#356): not a page turned, so
+   bars the system brought back are not hidden again by it *)
+fn _relayout_for_bars (): void = let
+  val () = !_bars_left_alone := true
+  val () = _relayout()
+in !_bars_left_alone := false end
+
+(* The relayout an area's change waits out (a resize, the app's bars shown or hidden: 200 ms, the latest asks and the
+   earlier are dropped): 0 when none waits, 1 for the area, 2 for the bars (keyword: reader-moved, quire#1314, #1318) *)
+val _relayout_wait = ref<int>(0)
+val _relayout_generation = ref<int>(0)
+
+(* The relayout that waits, done now, its wait over for good *)
+fn _relayout_now (): void = let
+  val kind = !_relayout_wait
+  val () = !_relayout_generation := !_relayout_generation + 1
+  val () = !_relayout_wait := 0
+in if kind = 1 then _relayout() else if kind = 2 then _relayout_for_bars() else () end
+
+(* The reader has moved the page (keyword: reader-moved, quire#1318): a restored place no longer holds, and a jump still
+   under way lands on the move, not on the page it was going to. page >= 0 is the page of a Home or an End, -1 a move on
+   or back by delta pages *)
+fn _move_noted (page: Int, delta: Int): void = let
+  val () = !_anchor_kept := ~1
+in _jump_note(page, delta) end
+
+(* The reader moves the page, by a key, a tap, a swipe, any turn: the one place a move of the page begins. It acts on the
+   layout the area has now, not on the counts of the layout before (the relayout that waits is done first, quire#1314).
+   A hand scroll (reader_scrolled) is a move already made, in the layout it was made in, measured before this runs: it
+   is _move_noted, with no relayout done under its measures *)
+fn _reader_moved (page: Int, delta: Int): void = let
+  val () = _relayout_now()
+in _move_noted(page, delta) end
 
 (* ============================================================
    Search: every chapter's text, for the query
@@ -7259,12 +7363,12 @@ implement reader_scrolled () =
         (if top - !_scroll_set <= 2 && !_scroll_set - top <= 2 then ()
         else let
           val () = !_scroll_set := top
-          val () = !_anchor_kept := ~1
+          val () = _move_noted(~1, 0)
           val () = _record_position()
         in ruler_page_shown(_ruler_view()) end)
       (* the reader moved: a restored place no longer holds them *)
       else let
-        val () = !_anchor_kept := ~1
+        val () = _move_noted(~1, screen - page)
         val () = !_dating := true
         val () = !_scroll_set := top
       in _place_shown(screen, page_count, chapter, chapter_count) end
@@ -7277,12 +7381,14 @@ implement reader_scrolled () =
 implement page_next() = let
   val () = hint_hide(ActPageTurn())
   val () = reader_back_rest()
+  val () = _reader_moved(~1, 1)
 in _page_next() end
 
 #pub fun page_prev(): void
 implement page_prev() = let
   val () = hint_hide(ActPageTurn())
   val () = reader_back_rest()
+  val () = _reader_moved(~1, ~1)
 in _page_previous() end
 
 (* The chapter before (direction -1) or after (1) the one shown, from its
@@ -8130,21 +8236,28 @@ end
 #pub fun reader_relayout (): void
 implement reader_relayout () = _relayout()
 
-(* Laid out anew because the app's bars were shown or hidden (the area's
-   insets changed, quire#356): not a page turned, so bars the system
-   brought back are not hidden again by it *)
-#pub fun reader_relayout_for_bars (): void
-implement reader_relayout_for_bars () = let
-  val () = !_bars_left_alone := true
-  val () = _relayout()
-in !_bars_left_alone := false end
+(* A relayout asked for after the area changed (bars: by the app's bars): its number, which the wait's end gives back
+   (reader_relayout_due); a move of the reader's before the end does it at once (keyword: reader-moved) *)
+#pub fun reader_relayout_later (bars: bool): int
+implement reader_relayout_later (bars) = let
+  val () = !_relayout_generation := !_relayout_generation + 1
+  val () = !_relayout_wait := (if bars then 2 else 1)
+in !_relayout_generation end
+
+(* The wait of relayout number generation is over: it is done (run: the reader is shown) unless a later ask or a move
+   of the reader's has taken its place *)
+#pub fun reader_relayout_due (generation: int, run: bool): void
+implement reader_relayout_due (generation, run) =
+  if generation = !_relayout_generation then
+    (if run then _relayout_now() else !_relayout_wait := 0)
+  else ()
 
 (* Shows a page of the chapter shown (clamped to its pages) *)
 #pub fun reader_page (page: Int): void
 implement reader_page (page) = let
   val () = !_dating := true
-  (* the reader moved: a restored place no longer holds them *)
-  val () = !_anchor_kept := ~1
+  (* the reader moved (Home is a page below 0, End one past the last) *)
+  val () = _reader_moved((if page < 0 then 0 else page), 0)
   (* a jump within the chapter, not a turn: one under way ends *)
   val () = _turn_settle()
 in case+ reading_get() of
@@ -8178,7 +8291,7 @@ implement $P.dispose<turned>(_) = ()
 implement reader_turn_on () = let
   val () = hint_hide(ActPageTurn())
   val () = reader_back_rest()
-  val () = !_anchor_kept := ~1
+  val () = _reader_moved(~1, 1)
 in
   case+ reading_get() of
   | @(page, page_count, chapter, chapter_count) =>
