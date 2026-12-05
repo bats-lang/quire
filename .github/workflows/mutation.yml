@@ -1,3 +1,5 @@
+# Nightly: every lemma of the proof modules has its false variant rejected (mutation_check.py, #594),
+# on main, built from nothing: what the pull requests' selection cannot see is found here within a day.
 name: mutation
 
 on:
