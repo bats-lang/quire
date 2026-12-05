@@ -1243,7 +1243,7 @@ test('in the Android app, nothing is said about keeping the books, and nothing i
 });
 
 // A file shared with the installed web app (its manifest's
-// share_target): POSTed to share-target, kept by bridge's service
+// share_target): POSTed to share-target as a navigation, kept by bridge's service
 // worker, and handed to the app as an external file once it opens at
 // ?shared=
 test('an EPUB shared with the installed web app is imported', async ({ page }) => {
@@ -1252,15 +1252,29 @@ test('an EPUB shared with the installed web app is imported', async ({ page }) =
   await reload(page);
   await page.waitForFunction(() => !!navigator.serviceWorker.controller, { timeout: 15000 });
   const bytes = (await import('node:fs')).readFileSync(epubFile({ title: 'Shared To The App', author: 'Share Target' })).toString('base64');
-  const redirected = await page.evaluate(async b64 => {
+  // the platform's share target is a navigation: a multipart form post the page submits,
+  // which bridge's service worker keeps only for a navigation (bridge#268) and answers with
+  // the redirect to /?shared=1, which the browser follows. Playwright reports only the request
+  // the redirect lands on (the worker-answered POST has no request event and no redirectedFrom()),
+  // so the proof that the worker kept the POST is the book it hands over below
+  const landed = page.waitForRequest(r => r.isNavigationRequest() && r.url().endsWith('/?shared=1'));
+  await page.evaluate(async b64 => {
     const data = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-    const form = new FormData();
-    form.append('file', new File([data], 'shared.epub', { type: 'application/epub+zip' }));
-    const r = await fetch('share-target', { method: 'POST', body: form, redirect: 'manual' });
-    return r.type;
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([data], 'shared.epub', { type: 'application/epub+zip' }));
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = 'share-target';
+    form.enctype = 'multipart/form-data';
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.name = 'file';
+    input.files = transfer.files;
+    form.append(input);
+    document.body.append(form);
+    form.submit();
   }, bytes);
-  expect(redirected).toBe('opaqueredirect');
-  await page.goto('/?shared=1');
+  await landed;
   await handedBookOpened(page);
   await expect(card(page, 'Shared To The App')).toBeVisible({ timeout: 30000 });
   expect(await page.evaluate(() => location.search)).toBe('');

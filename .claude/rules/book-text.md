@@ -28,7 +28,7 @@ paths:
 (`src/text_encoding.bats`, tables in `src/text_tables.bats` made by
 `scripts/gen-encodings.py`). Every document that is text (container, package,
 navigation document, content document, overlay, encryption.xml; not an image,
-font or audio) goes through `take_text_proved` (`src/text_proved.bats`): a byte order mark says
+font or audio) goes through `take_text` (`src/book.bats`): a byte order mark says
 the encoding (UTF-8's is dropped, UTF-16 either way becomes UTF-8), so does `<`
 and a null byte; else the XML declaration's `encoding` by the WHATWG labels
 (`iso-8859-1`, `latin1`, `us-ascii` are windows-1252, as in a browser) for UTF-8
@@ -261,9 +261,9 @@ method as `entry_method(kind)` (`entry_method_of` makes it from zip's `compressi
 * **The array is a `barr`** (an arena piece lent as one when the text is over 1 MiB, `TextTaken`'s `text_owner`); a caller that
   reads it with a plain borrow freezes it and takes `cborrow_view`. The five chapter loads of `src/reader.bats` call it
   (#849: render and the facing page by `take_text_proved_sum`, which checks the entry's CRC-32 on the inflated cells,
-  search, the places pass and read aloud by `take_text_proved`); the other callers (the font cipher, the
-  spine, the overlay's SMIL, the note, `src/import.bats`, `src/toc.bats`, `src/publisher_size.bats`) moved to it too
-  (#850), and `take_text` and `take_text_sum` are removed from `src/book.bats`. A walk of the text takes the proof of the
+  search, the places pass and read aloud by `take_text_proved`); the other callers of `take_text` (the font cipher, the
+  spine, the overlay's SMIL, the note, `src/import.bats`, `src/toc.bats`, `src/publisher_size.bats`) are a ticket of
+  their own, and `take_text` and the platform's `decompress` stay until then. A walk of the text takes the proof of the
   take (`TAKEN`: the `INFLATES`, `TEXTOF` and `HOLDS` of the `TextTaken` as one proof), and `pieces_of_taken_functional`
   (`src/cut.bats`) shows that two takes of one entry by one method are cut alike (`.claude/rules/book-memory.md`).
 * **Tested, not proved:** that `inflate_cells_proved` and `text_plan_proved` run as their relations say is each

@@ -39,7 +39,8 @@ read as text and answers `TextMalformed` for a mismatch (an unknown sum is no ta
 either, `_entry_take_sum` in `src/reader.bats`), so the chapter is `ChapterNotRead` and
 the others read (libzip, Python's `zipfile` and Java's `ZipFile` check the same sum).
 Render and the facing page check the sum; the OPF, container, images and the
-chapter reads for search, notes and read aloud do not (yet). `src/publisher_size.bats` checks it too, by `take_text_proved_sum` (#850).
+chapter reads for search, notes and read aloud do not (yet). `take_text_sum` (in
+`src/book.bats`, `take_text` and a sum) is called only by `src/publisher_size.bats`.
 `e2e/containers.spec.js` ("a chapter whose CRC is not its data's").
 
 ### The CRC-32 table method is proved (#553), and it is the call's
@@ -62,9 +63,13 @@ type-check; `tests/codec` runs the check value of "123456789" and arrays of ever
 length 1 to 300 and 4000 against the fold, as a check of the boundaries, not as the
 proof.
 
-The call (`take_text_proved_sum`, `_sum_is` in `src/text_proved.bats`): the cells to sum are the
+The call (`take_text_proved_sum`, `_sum_is` in `src/text_proved.bats`; `take_text_sum`,
+`_sum_matches` in `src/book.bats` for `src/publisher_size.bats`): the cells to sum are the
 inflated cells themselves, the `barr` the decode gives (`INFLATES` names its cells), frozen,
-read, thawed and read as text. The compressed bytes at the chapter loads are lent by `barr_of_arrx` the same
+read, thawed and read as text; `take_text_sum` lends its inflated arena piece as a `barr`
+by array's `barr_of_arrx` (its `arrx_lent` proof keeps the owner: the arena cannot be
+destroyed while lent, and `barr_to_arrx` gives it back only as the same piece) for the
+same read. The compressed bytes at the chapter loads are lent by `barr_of_arrx` the same
 way for the decode. **Proved**: the sum compared with the entry's is `crcfrom`'s fold over
 the bytes the cells hold. **Trusted, not
 proved**: array's unsafe core (`barr_of_arrx`, `barr_to_arrx`, `cborrow_get`, tested
