@@ -30,6 +30,7 @@ import {
 } from './helpers.js';
 import { walkEveryScreen, appPlayed } from './walk.js';
 import { fits } from './fits.js';
+import { sheetReach } from './controls-shown.js';
 import { launch, relaunch, rested } from './relaunch.js';
 import { scaledBy } from './font-scale.js';
 
@@ -100,6 +101,22 @@ for (const percent of SCALES) {
     });
   });
 }
+
+// every control of every tab of the reading settings sheet is reachable by
+// scrolling at 320 x 640 and 200%: the sticky head and foot left it about
+// 20 px of body (#1184)
+test('at 320 x 640 and a font scale of 200% every control of the reading settings sheet can be scrolled into reach', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript(voicesPlayed);
+  await page.addInitScript(scaledBy(200));
+  await start(page);
+  await readBook(page, { title: 'Reach', author: 'Scale', rawChapters: chapters(1, 4) });
+  for (const tab of ['Look', 'Page', 'Turning', 'Read aloud']) {
+    await openReadingSettings(page, tab);
+    expect(await sheetReach(page), `${tab} tab`).toEqual([]);
+    await page.keyboard.press('Escape');
+  }
+});
 
 for (const percent of [100, ...SCALES]) {
   test(`at a font scale of ${percent}% the book's text is the Size setting once, not twice`, async ({ page }) => {

@@ -3,7 +3,7 @@ paths:
   - src/word*.bats
   - src/annot.bats
   - e2e/vocabulary.spec.js
-  - scripts/record_tables.py
+  - tools/record-gen/tables.json
 ---
 
 # Vocabulary: the words looked up (quire#565)
@@ -33,7 +33,7 @@ words I look up", on by default) turns keeping off; it is in the backup as `word
 
 One record per word under `words/<14 hex>`, the hex being the SHA-256 of the lowercased word, a colon and the language, so a
 word looked up again (by word and language) is the same entry on every device. It is the record kind `word` of the codec
-(`WORD_GROUPS` in `scripts/record_tables.py`, generated `src/wordrec.bats` and `src/wordimage.bats`; the groups follow the
+(the kind `word` of `tools/record-gen/tables.json`, generated `src/wordrec.bats` and `src/wordimage.bats`; the groups follow the
 `added` rules of #515, tested by `tests/static/groups.py` and its reject fixtures). A word holds the word as looked up, the
 language, the book's id, the place (chapter, content node, UTF-16 offset), the sentence, the minute first and last looked
 up, the count, and the state `Learning(streak, due)` or `Mastered`.

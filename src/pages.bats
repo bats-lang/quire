@@ -84,7 +84,7 @@
 implement page_arena_new {page,pages} (page, pages) =
   if page < 0 then NoPageArena()
   else if page >= pages then NoPageArena()
-  else (case+ $A.arena_create<byte>(4194304) of
+  else (case+ $A.arena_create_class<byte>($A.Arena4MiB() | 4194304) of
     | ~$A.arena_none() => NoPageArena()
     | ~$A.arena_some(arena) => PageArena(arena, 0))
 
