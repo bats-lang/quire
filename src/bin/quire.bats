@@ -84,9 +84,8 @@ fn _rtl (): bool = case+ reader_direction() of RightToLeft() => true | LeftToRig
 val _menu_index = ref<Int>(~1)
 (* reader acts: whether the reader's bars are shown *)
 val _chrome = ref<bool>(true)
-(* A wheel turn waiting out its pause; the latest resize's number *)
+(* A wheel turn waiting out its pause *)
 val _wheel_busy = ref<bool>(false)
-val _resize_generation = ref<int>(0)
 (* The content node of the link within the book that has the focus, or -1 *)
 val _focus_link = ref<int>(~1)
 (* Whether the scrubber's thumb is being dragged *)
@@ -1136,25 +1135,12 @@ fn _fonts_arrived (): void =
   end
   else ()
 
-(* The chapter laid out again once the area has settled: a resize, or
-   the app's bars shown or hidden (the latest asks, the earlier are
-   dropped) *)
-fn _relayout_settled (): void = let
-  val () = !_resize_generation := !_resize_generation + 1
-  val generation = !_resize_generation
+(* The chapter laid out again once the area has settled: a resize, or the app's bars shown or hidden (the latest asks, the
+   earlier are dropped; a move of the reader's before the 200 ms are over does it first, keyword: reader-moved, quire#1318) *)
+fn _relayout_later (bars: bool): void = let
+  val generation = reader_relayout_later(bars)
 in
-  $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) =>
-    if !_resize_generation = generation then (if _in_reader() then reader_relayout() else ()) else ())
-end
-
-(* The same, for the app's bars shown or hidden: bars the system brought
-   back stay until a page is turned *)
-fn _relayout_for_bars (): void = let
-  val () = !_resize_generation := !_resize_generation + 1
-  val generation = !_resize_generation
-in
-  $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) =>
-    if !_resize_generation = generation then (if _in_reader() then reader_relayout_for_bars() else ()) else ())
+  $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) => reader_relayout_due(generation, _in_reader()))
 end
 
 fn _settings_changed (): void = let
@@ -3121,7 +3107,7 @@ fn _wire_reader {count:nat} (listeners: regs(count)): regs(count + 22) = let
   (* a resize lays the chapter out again, once it settles *)
   val listeners = RCons(listeners, OnWindow(), "resize", llam(_) => let
       val () = viewer_resized()
-      val () = _relayout_settled()
+      val () = _relayout_later(false)
     in 0 end)
   (* the browser's Back: it took the guard back.bats pushes once there
      is something to go back from, so the app goes one step back, and
@@ -3166,7 +3152,7 @@ fn _wire_platform {count:nat} (listeners: regs(count)): regs(count + 13) = let
      reading area's insets and no resize comes: the chapter is laid out
      again, keeping its place (quire#356) *)
   val listeners = RSystemBars(listeners, llam(bars) =>
-    if screen_system_bars_changed(bars) then _relayout_for_bars() else ())
+    if screen_system_bars_changed(bars) then _relayout_later(true) else ())
   val listeners = RInstallOffer(listeners, llam(offer) => platform_install_show(offer))
   val listeners = RAppLink(listeners, llam(link) => sync_app_link(link))
   (* Android's Back in the app: one step back, and at the library with

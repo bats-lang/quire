@@ -1,0 +1,12 @@
+[package]
+name = "record-gen"
+kind = "bin"
+unsafe = false
+
+[dependencies]
+"array" = ""
+"arith" = ""
+"builder" = ""
+"file" = ""
+"json" = ""
+"result" = ""
