@@ -387,7 +387,8 @@ async function searchFor(page, word) {
 async function goToResult(page) {
   await searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first().click();
   await expect(searchPanel(page)).toBeHidden();
-  await expect.poll(async () => (await marks(page)).size).toBe(1);
+  // the jump shows its chapter again (the megabyte laid out anew: 16 s on a hosted runner, quire#1314), and the mark is made after it
+  await slow.poll(async () => (await marks(page)).size).toBe(1);
 }
 
 /** Closes a search's result bar, back to reading */

@@ -2109,6 +2109,10 @@ fn _place_shown {page_count:pos}{page:nat | page < page_count}{chapter,chapter_c
   (page: int page, page_count: int page_count, chapter: int chapter, chapter_count: int chapter_count): void = let
   (* the reader moved: a jump or a layout keeps its node again after *)
   val () = !_anchor_kept := ~1
+  (* and the node last recorded is of the place left: _record_position gives the new one, but not while the area changed and
+     the relayout has not run (_laid_as_shown), and a relayout then took the old node for this page, a pressed End back at the
+     chapter's start (keyword: anchor-last, quire#1314) *)
+  val () = !_anchor_last := ~1
   val () = reading_set(@(page, page_count, chapter, chapter_count))
   val () = window_show(page, page_count)
   val () = _update_page_indicator()

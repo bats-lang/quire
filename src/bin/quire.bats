@@ -87,6 +87,8 @@ val _chrome = ref<bool>(true)
 (* A wheel turn waiting out its pause; the latest resize's number *)
 val _wheel_busy = ref<bool>(false)
 val _resize_generation = ref<int>(0)
+(* Whether a relayout is waiting out its 200 ms (keyword: relayout flush, quire#1314) *)
+val _relayout_pending = ref<bool>(false)
 (* The content node of the link within the book that has the focus, or -1 *)
 val _focus_link = ref<int>(~1)
 (* Whether the scrubber's thumb is being dragged *)
@@ -1142,19 +1144,35 @@ fn _fonts_arrived (): void =
 fn _relayout_settled (): void = let
   val () = !_resize_generation := !_resize_generation + 1
   val generation = !_resize_generation
+  val () = !_relayout_pending := true
 in
   $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) =>
-    if !_resize_generation = generation then (if _in_reader() then reader_relayout() else ()) else ())
+    if !_resize_generation = generation then let
+      val () = !_relayout_pending := false
+    in (if _in_reader() then reader_relayout() else ()) end else ())
 end
+
+(* The relayout waiting out its 200 ms, done now: a jump to the first or last page (Home, End) is of the layout
+   the area has now, not of the counts the area before gave, which the relayout then counted anew (keyword:
+   relayout flush, quire#1314: End pressed in that time was the old last page, not the new one) *)
+fn _relayout_flush (): void =
+  if !_relayout_pending then let
+    val () = !_resize_generation := !_resize_generation + 1
+    val () = !_relayout_pending := false
+  in (if _in_reader() then reader_relayout() else ()) end
+  else ()
 
 (* The same, for the app's bars shown or hidden: bars the system brought
    back stay until a page is turned *)
 fn _relayout_for_bars (): void = let
   val () = !_resize_generation := !_resize_generation + 1
   val generation = !_resize_generation
+  val () = !_relayout_pending := true
 in
   $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) =>
-    if !_resize_generation = generation then (if _in_reader() then reader_relayout_for_bars() else ()) else ())
+    if !_resize_generation = generation then let
+      val () = !_relayout_pending := false
+    in (if _in_reader() then reader_relayout_for_bars() else ()) end else ())
 end
 
 fn _settings_changed (): void = let
@@ -2369,8 +2387,8 @@ fn _reader_key (pressed: key, held: modifiers): void =
      Moodi's: previous and next track) *)
   | MediaNext() => let val () = $EV.prevent_default() in _next() end
   | MediaPrevious() => let val () = $EV.prevent_default() in _previous() end
-  | HomeKey() => let val () = $EV.prevent_default() in reader_page(0) end
-  | EndKey() => let val () = $EV.prevent_default() in reader_page(1000000) end
+  | HomeKey() => let val () = $EV.prevent_default() val () = _relayout_flush() in reader_page(0) end
+  | EndKey() => let val () = $EV.prevent_default() val () = _relayout_flush() in reader_page(1000000) end
   | LetterB() => annot_bookmark_toggle(reader_anchor())
   | LetterT() => _chrome_toggle()
   | Slash() => let
