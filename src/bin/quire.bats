@@ -38,6 +38,7 @@ staload "sync.sats"
 staload "catalogue.sats"
 staload "catalogues.sats"
 staload "platform.sats"
+staload "look.sats"
 staload "screen_controls.sats"
 staload "reading_ruler.sats"
 staload "sharing.sats"
@@ -3593,6 +3594,8 @@ implement main0 () = let
   val () = aloud_offer()
   val () = sharing_show()
   val () = platform_start()
+  (* the look the page wears, chosen once (quire#688, keyword: platform look) *)
+  val () = look_start()
   (* ignored: each load deals with its own value (a speed, the
      dictionaries and the catalogues not read start as none) *)
   val () = $P.finish<int>(reader_speed_load(), llam(_) => ())
