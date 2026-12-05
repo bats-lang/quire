@@ -2,8 +2,9 @@
 // Reader (@guidepup/virtual-screen-reader, an exact version in package.json)
 // walks an element of the page the way a screen reader walks the
 // accessibility tree and writes down each phrase it speaks. Keyword:
-// virtual-screen-reader; what it can and cannot say is in
-// `.claude/rules/interface.md`, "The Virtual Screen Reader".
+// virtual-screen-reader. It sees the accessibility tree only: not NVDA's,
+// VoiceOver's or JAWS's own output, nor live-region announcements, and TalkBack
+// on a device is device-only.
 
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';

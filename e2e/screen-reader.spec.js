@@ -3,7 +3,7 @@
 // the order and the words, which axe (a11y.spec.js) and the aria snapshots
 // (toc-levels.spec.js) do not say. It is a simulation: the phrases are the
 // Virtual Screen Reader's, not NVDA's, VoiceOver's or TalkBack's
-// (`.claude/rules/interface.md`, "The Virtual Screen Reader").
+// (keyword: virtual-screen-reader, e2e/screen-reader.js).
 
 import { test, expect } from './fixtures.js';
 import { start, readBook, showChrome, control, dialog, topBar, chapters } from './helpers.js';
