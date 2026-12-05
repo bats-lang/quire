@@ -487,3 +487,22 @@ Cost, measured (quire#993) on the code before #910, where `snapshot` read `trace
 ## Ring hold: the monitor judges a stop by the heartbeat's own holders (quire#993)
 
 Keyword: ring hold (removed by quire#910). A heartbeat used to read the holders of the ring's pause with its state; a capture no longer pauses the ring, so the heartbeat reads only the state, and a ring that is not recording after the monitor began is the ring's failure (ring snapshot).
+
+## Inventory of the non-bats files of e2e/ and ux-review/ (#918, from #730)
+
+Every tracked file of the two directories (190), by `git ls-files` on main. Categories (the rule of #646): (a) impossible in bats
+today, (b) a dependency's own format or configuration, (c) ours and movable.
+
+| Files | Count | Category | Why / ticket |
+|---|---|---|---|
+| `e2e/*.spec.js`, `ux-review/capture.spec.js`, `ux-review/shown.spec.js` | 106 | (b) | Playwright specs: Playwright runs JavaScript |
+| `e2e/nested/*.case.js`, `e2e/nested/playwright.nested.config.js`, `ux-review/playwright.config.js` | 12 | (b) | Playwright cases and configuration formats |
+| `e2e/global-setup.js`, `evidence-reporter.js`, `fixtures.js`, `preflight.js`, `stall-capture.js`, `press-record.js`, `flight-recorder.js`, `evidence.js`, `attempt-log.js`, `runner-load.js`, `blocked-process.js`, `quiet.js`, `relaunch.js`, `changed.js`, `page-history.js`, `storage-stub.js`, `ruler-on.js`, `layout-budget.js`, `fits.js`, `font-scale.js`, `page-margins.js` | 21 | (b) | loaded by Playwright itself (global setup, reporter, fixtures) or by a spec in the test process, which holds the page: the Playwright API is JavaScript |
+| `e2e/helpers.js`, `walk.js`, `controls-shown.js`, `math-helpers.js`, `sync-devices.js`, `sync-stores.js`, `dropbox-server.js`, `replace-steps.js`, `legacy-library.js`, `ux-review/shown-measures.js` | 10 | (b) | helpers the specs import and call with their `page`; `dropbox-server.js` is the stand-in server a spec starts in its own process |
+| `e2e/*-books.js`, `create-epub.js`, `create-stardict.js`, `zip-writer.js` | 31 | (b) | the books and files a spec builds and hands to the page, imported by the specs; no program of their own (`check.yml` calls `create-epub.js` once from `node -e`: #917 lists that step) |
+| `e2e/evidence-check.js` | 1 | (c) | quire#1193: a program of its own, run by `check.yml` outside Playwright |
+| `e2e/flight-tracefs.js`, `e2e/flight-watchdog.js` | 2 | (c) | quire#1194: root processes `flight-recorder.js` starts, outside Playwright; no capability bats lacks was found (files, `/proc`, a child with a timeout), so no (a) ticket |
+| `ux-review/fetch-rendered.mjs` | 1 | (b) | a Playwright script (renders a page in Chromium), as `scripts/w3c-epub-tests-*.mjs` in #915 |
+| `e2e/media-clip.mp3`, `two-books-narration.mp3`, `marker-font.ttf`, `calculus101-mathml-test.epub`, `old-libraries/9ce1ae3.json`, `ux-review/README.md` | 6 | data | test inputs and a note, not code |
+
+No (a) row. Nothing here needs a capability bats lacks; quire#1194 may find one and then files it in the owning package.
