@@ -19,6 +19,11 @@ staload "targets.sats"
    the 32-bit solver's context contradictory (quire#594), and checks that each HIGH row has a verdict in
    tests/static/proofs_audit_verdicts.txt whose fixtures are there.
 
+   Differences from the python it replaced: a bats program sets no exit status, so a pass ends with the line
+   `N verdicts used, M rows without one, B bad verdicts` and a failure with `FAILED: N failing`, which run.sh reads;
+   --verdicts and --fixtures are required (a binary has no script directory to find them in); --summary, --keys and
+   --work are gone (nobody called them; archive members are inflated in memory); an unknown option is an error.
+
    usage: proofs-audit [--fail-on high|medium|low] --verdicts FILE --fixtures DIR [--lock bats.lock --repository DIR] <dir-or-file-or-archive>...
 
    Bounds: the arguments are at most 1048575 bytes, a source (and the verdicts file, and a lock, and an archive) at most
