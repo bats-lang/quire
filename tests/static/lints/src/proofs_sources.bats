@@ -103,11 +103,13 @@ fun insert_loop {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), sourc
   | ~source_file(names, path, rest) =>
     (case+ order_spans(store, label, names.label) of
      | order_before() => node_onto(node, source_file(names, path, rest))
-     | _ => source_file(names, path, insert_loop(store, rest, node, label)))
+     | order_same() => source_file(names, path, insert_loop(store, rest, node, label))
+     | order_after() => source_file(names, path, insert_loop(store, rest, node, label)))
   | ~source_member(names, archive, place, rest) =>
     (case+ order_spans(store, label, names.label) of
      | order_before() => node_onto(node, source_member(names, archive, place, rest))
-     | _ => source_member(names, archive, place, insert_loop(store, rest, node, label)))
+     | order_same() => source_member(names, archive, place, insert_loop(store, rest, node, label))
+     | order_after() => source_member(names, archive, place, insert_loop(store, rest, node, label)))
 
 fn add_source {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, node: source_node): void = let
   val names = names_of(node)
@@ -172,7 +174,7 @@ in
       | ~$R.err(error) => (case+ error of
           | $F.NotFound() => read_absent()
           | $F.NotADirectory() => read_absent()
-          | _ => read_unreadable())
+          | _ => read_unreadable())  (* any other io_error of the file package, one it adds included *)
       | ~$R.ok(fd) => let
           val answer = read_fd(fd, chunk, text)
           val () = $R.discard<int><$F.io_error>($F.file_close(fd))
@@ -181,7 +183,7 @@ in
 end
 
 (* There is a file or a directory at the store's path; a path longer than PATH_ROOM is not one (it is longer than
-   any path the system opens, 4096 bytes) *)
+   any path the system opens: the system's path limit) *)
 fn exists_span {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), path: span): bool = let
   val made = new_path()
 in
@@ -609,7 +611,7 @@ datatype candidate_answer =
   | candidate_failed of ()  (* the store is full, which it has said *)
 
 (* The candidate, audited as a target when there is something at its path; a path longer than PATH_ROOM is absent
-   (longer than any path the system opens, 4096 bytes) *)
+   (longer than any path the system opens: the system's path limit) *)
 fn try_candidate {l,ll,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, repository: span,
   lock: !$A.arr(byte, ll, TEXT_BYTES), entry: entry, which: candidate, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
   archive: !$A.arr(byte, la, TEXT_BYTES)): candidate_answer = let
@@ -652,10 +654,14 @@ fn locate {l,ll,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sourc
                val () = print! (" ")
                val () = print_span(lock, TEXT_BYTES, entry.version_at, entry.version_upto)
              in println! () end
-           | _ => ())
-        | _ => ())
-     | _ => ())
-  | _ => ()
+           | candidate_audited() => ()
+           | candidate_failed() => ())
+        | candidate_audited() => ()
+        | candidate_failed() => ())
+     | candidate_audited() => ()
+     | candidate_failed() => ())
+  | candidate_audited() => ()
+  | candidate_failed() => ()
 
 fun lock_lines {l,ll,lc,la:agz}{n:nat | n <= TEXT_BYTES}{p:nat | p <= n} .<n - p>.
   (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, repository: span, lock: !$A.arr(byte, ll, TEXT_BYTES), n: int n,

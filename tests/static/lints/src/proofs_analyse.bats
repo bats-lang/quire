@@ -93,15 +93,19 @@ implement severity_column (severity) =
 
 #pub fn is_high (severity: severity): bool
 
-implement is_high (severity) = case+ severity of severity_high() => true | _ => false
+implement is_high (severity) =
+  case+ severity of
+  | severity_high() => true
+  | severity_medium() => false
+  | severity_low() => false
 
 #pub fn same_severity (first: severity, second: severity): bool
 
 implement same_severity (first, second) =
   case+ first of
-  | severity_high() => (case+ second of severity_high() => true | _ => false)
-  | severity_medium() => (case+ second of severity_medium() => true | _ => false)
-  | severity_low() => (case+ second of severity_low() => true | _ => false)
+  | severity_high() => (case+ second of severity_high() => true | severity_medium() => false | severity_low() => false)
+  | severity_medium() => (case+ second of severity_high() => false | severity_medium() => true | severity_low() => false)
+  | severity_low() => (case+ second of severity_high() => false | severity_medium() => false | severity_low() => true)
 
 fn same_kind (first: finding_kind, second: finding_kind): bool = kind_name(first) = kind_name(second)
 

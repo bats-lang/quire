@@ -127,7 +127,13 @@ fn print_detail {lc:agz} (clean: !$A.arr(byte, lc, TEXT_BYTES), kind: finding_ki
       val () = (case+ kind of
         | kind_const_coeff() => print! (" * ")
         | kind_nonlinear() => print! (" * ")
-        | _ => print! (" "))
+        | kind_nested() => print! (" ")
+        | kind_var_divisor() => print! (" ")
+        | kind_wide_divisor() => print! (" ")
+        | kind_divides() => print! (" ")
+        | kind_wide_literal() => print! (" ")
+        | kind_wide_coeff() => print! (" ")
+        | kind_edge() => print! (" "))
     in print_text_span(clean, second) end
 
 (* The key of a HIGH row, its proof and kind kept in the store; said with its verdict, or kept as a row without one.

@@ -127,7 +127,10 @@ fun use_loop {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), verdicts
   | ~verdicts_more(other, evidence, used, rest) =>
     (case+ order_keys(store, key, other) of
      | order_same() => @(verdict_with(evidence), verdicts_more(other, evidence, true, rest))
-     | _ => let
+     | order_before() => let
+         val @(found, more) = use_loop(store, rest, key)
+       in @(found, verdicts_more(other, evidence, used, more)) end
+     | order_after() => let
          val @(found, more) = use_loop(store, rest, key)
        in @(found, verdicts_more(other, evidence, used, more)) end)
 
@@ -143,7 +146,7 @@ in verdicts := more; found end
    ============================================================ *)
 
 (* The file `<fixtures>/<item><suffix>` is there; a path longer than PATH_ROOM is not one (it is longer than any
-   path the system opens, 4096 bytes) *)
+   path the system opens: the system's path limit) *)
 fn fixture_exists {l:agz}{length:nat} (store: !$A.arr(byte, l, TEXT_BYTES), fixtures: span, item: span, suffix: string length): bool = let
   val path = new_path()
   val after_dir = path_add_span(path, path_fits(0), store, fixtures)
