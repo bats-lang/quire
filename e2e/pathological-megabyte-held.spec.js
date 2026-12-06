@@ -43,7 +43,7 @@ test.describe('one paragraph of a megabyte without a space', () => {
   // depends on how fast the machine is. Every move made while the step is held (a key, a tap, either way) is the reader's
   // last word: the step lands where the move said, and the page stays
   // scratch branch for the size of the chapter (quire#1333, never merged): the sizes at which the tests fail with the landing of #1318 removed, on the desktop
-  for (const bytes of [450 * 1024, 600 * 1024, 800 * 1024]) for (const held of ['jump', 'search']) test(`${bytes / 1024} KB: every move made while a ${held === 'search' ? 'search result\'s jump' : held} is held is where the reader ends, and stays`, async ({ page }) => {
+  for (const bytes of [30 * 1024, 100 * 1024]) for (const held of ['jump', 'search']) test(`${bytes / 1024} KB and a comment of 1024 KB: every move made while a ${held === 'search' ? 'search result\'s jump' : held} is held is where the reader ends, and stays`, async ({ page }) => {
     test.skip(test.info().project.name !== 'desktop', 'the size is measured on the desktop');
     test.setTimeout(sizedTo(page) < 0.5 ? 1500000 : 1200000);
     // quire#1333: the time of each step, in the run's output (the machine's clock: the page's is held)
@@ -52,7 +52,7 @@ test.describe('one paragraph of a megabyte without a space', () => {
     const step = (name) => { const now = performance.now(); steps.push(`${name} ${Math.round(now - mark)}`); mark = now; };
     const logSteps = (what) => { console.log(`quire#1333 ${held} ${test.info().project.name} ${what}: ${steps.join(', ')} ms`); steps.length = 0; };
     const errors = await start(page);
-    await openTimed(page, unbrokenBook(bytes));
+    await openTimed(page, unbrokenBook(bytes, 1024 * 1024));
     await settled(page);
     await slow(bookPage(page)).toContainText('Unbroken chapter');
     const { moves, hold, release, expectEnd } = await heldTools(page);

@@ -59,11 +59,11 @@ export const manyParagraphsChapter = (count, tag = 'Short') => ({
 /** A chapter of one paragraph of `bytes` letters with no space, NEEDLE_WORD
     at its middle, between a heading and a closing paragraph. The letters
     cycle through the alphabet, so the paragraph is not one repeated cell. */
-export const longParagraphChapter = (bytes, tag = 'Unbroken') => {
+export const longParagraphChapter = (bytes, tag = 'Unbroken', padding = 0) => {
   const alphabet = 'abcdefghijklmnopqrstuvwxyz';
   const half = Math.floor((bytes - NEEDLE_WORD.length) / 2);
   const run = (n) => alphabet.repeat(Math.ceil(n / alphabet.length)).slice(0, n);
-  return { body: `<h1>${tag} chapter</h1><p>${run(half)}${NEEDLE_WORD}${run(half)}</p>` + tailParagraph(tag) };
+  return { body: `<h1>${tag} chapter</h1>${padding > 0 ? `<!--${run(padding)}-->` : ''}<p>${run(half)}${NEEDLE_WORD}${run(half)}</p>` + tailParagraph(tag) };
 };
 
 /** A single-file book of about `bytes` of text: one spine item, as a novel
@@ -103,7 +103,7 @@ export const nestedBook = () => book('Deep Nesting', [
 export const shortParagraphsBook = () => book('Short Paragraphs', [manyParagraphsChapter(SHORT_PARAGRAPHS)]);
 
 /** One paragraph of 1 MB without a space */
-export const unbrokenBook = (bytes = UNBROKEN_BYTES) => book('Unbroken Paragraph', [longParagraphChapter(bytes)]);
+export const unbrokenBook = (bytes = UNBROKEN_BYTES, padding = 0) => book('Unbroken Paragraph', [longParagraphChapter(bytes, 'Unbroken', padding)]);
 
 /** The books the pathological spec reads */
 export const pathologicalBooks = {
