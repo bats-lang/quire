@@ -25,7 +25,7 @@ it does not hang on the machine's fonts.
 
 ## No flaky waits
 
-* **Time-measuring tests are `@serial`** (the describes of `pathological.spec.js`
+* **Time-measuring tests are `@serial`** (the tests of `pathological.spec.js`
   and `page-turn.spec.js` with a budget): `gen-pwa test` runs them alone on one
   worker, then the rest on half the cores (#499). They stay the `perf` group
   alone and no spec that loads the machine joins it (`stall-capture.spec.js`

@@ -10,10 +10,11 @@
 // Budgets are relative, as page-turn.spec.js's are (#307): a turn is
 // measured against an instant turn, and a pathological chapter against a
 // plain chapter of the same length, both in the same page, so a slower
-// machine slows both. Absolute times are only ever printed. The describes
-// that measure are tagged @serial: `gen-pwa test` runs them alone on one
-// worker before the rest (#499), so no other test's load is in what they
-// measure. The stall watch
+// machine slows both. Absolute times are only ever printed. The tests
+// that measure are tagged @serial, each test and not its describe, so a test
+// that measures nothing does not inherit the tag (quire#1332): `gen-pwa test`
+// runs them alone on one worker before the rest (#499), so no other test's
+// load is in what they measure. The stall watch
 // (e2e/stall-capture.js) is on in every test, so a page that stops
 // answering explains itself and fails the test.
 
@@ -274,9 +275,9 @@ const firstTagged = (page, tag) => bookPage(page).evaluate((doc, tag) => {
   return null;
 }, tag);
 
-test.describe('a table cell over many pages', { tag: '@serial' }, () => {
+test.describe('a table cell over many pages', () => {
   for (const mode of MODES) {
-    test(`${mode}: turns across the cell cost what a plain chapter's do, and every page has its place and footer`, async ({ page }) => {
+    test(`${mode}: turns across the cell cost what a plain chapter's do, and every page has its place and footer`, { tag: '@serial' }, async ({ page }) => {
       test.setTimeout(85000);
       const errors = await start(page);
       await readBook(page, tableBook());
@@ -535,7 +536,7 @@ async function operations(page) {
   return { turns, end, summary, found, highlight, phases };
 }
 
-test.describe('a single-file book of 5 MB', { tag: '@serial' }, () => {
+test.describe('a single-file book of 5 MB', () => {
   // The yardstick is the same book's shape at 300 KB (page-turn.spec.js's
   // chapter): the same operations, in the same page, timed the same way. A
   // 5 MB chapter holds about 17 times the text, so an operation that costs
@@ -549,7 +550,7 @@ test.describe('a single-file book of 5 MB', { tag: '@serial' }, () => {
   const smallBook = () => book('Small Novel', [singleFileChapter(NOVEL_SMALL_BYTES, 'Novel'), plainChapter(3, 'After', false)]);
 
   for (const mode of MODES) {
-    test(`${mode}: opening, the first turn, a jump to the end, a search and a highlight each cost in proportion to the text`, async ({ page }) => {
+    test(`${mode}: opening, the first turn, a jump to the end, a search and a highlight each cost in proportion to the text`, { tag: '@serial' }, async ({ page }) => {
       test.fixme(true, '#1117 the close-search press loses its release again after the #1102 fix');
       // Where the time goes (#471, a trace of each step on the desktop,
       // 1024 x 768, the chapter at 5 MB): the app's own script is 20 to
@@ -714,9 +715,9 @@ async function screensOf(page) {
   return screens(page);
 }
 
-test.describe('ten thousand short paragraphs in one chapter', { tag: '@serial' }, () => {
+test.describe('ten thousand short paragraphs in one chapter', () => {
   for (const mode of MODES) {
-    test(`${mode}: shown, paged, turned within budget and searchable`, async ({ page }) => {
+    test(`${mode}: shown, paged, turned within budget and searchable`, { tag: '@serial' }, async ({ page }) => {
       test.setTimeout(85000);
       const errors = await start(page);
       const openMs = await openTimed(page, shortParagraphsBook());
@@ -851,7 +852,7 @@ test.describe('ten thousand short paragraphs in one chapter', { tag: '@serial' }
   });
 });
 
-test.describe('one paragraph of a megabyte without a space', { tag: '@serial' }, () => {
+test.describe('one paragraph of a megabyte without a space', () => {
   // #522: Close does not wait for the layout of what was just chosen. The
   // click on Two and the Escape are one script, so no frame (and so no
   // layout of the columns) lies between them: the dialog's hide must
@@ -938,7 +939,7 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
   });
 
   for (const mode of MODES) {
-    test(`${mode}: shown, paged, turned within budget and searchable`, async ({ page }) => {
+    test(`${mode}: shown, paged, turned within budget and searchable`, { tag: '@serial' }, async ({ page }) => {
       // a phone fits a third of the text a page, so a megabyte is three
       // times the columns and Chrome takes about 2 s to draw each page of it
       // (six turns instant and six animated, then the search): twice the time
