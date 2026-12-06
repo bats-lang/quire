@@ -184,32 +184,32 @@ fn token_value {l:agz}{n:nat | n <= TEXT_BYTES}{q:nat | q <= n}{p:nat | p <= q}
   if p + 2 < q then (if hex_prefix(a, n, p) then digits_value(a, n, p + 2, q, 16, 0) else digits_value(a, n, p, q, 10, 0))
   else digits_value(a, n, p, q, 10, 0)
 
-(* a[x, y) is a literal: an optional `(`, spaces, a number, spaces, an optional `)` (the python's is_literal) *)
-fn is_literal {l:agz}{n:nat | n <= TEXT_BYTES}{y:nat | y <= n}{x:nat | x <= y}
-  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, x: int x, y: int y): bool =
-  if x >= y then false
+(* a[operand_at, operand_upto) is a literal: an optional `(`, spaces, a number, spaces, an optional `)` (the python's is_literal) *)
+fn is_literal {l:agz}{n:nat | n <= TEXT_BYTES}{operand_upto:nat | operand_upto <= n}{operand_at:nat | operand_at <= operand_upto}
+  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, operand_at: int operand_at, operand_upto: int operand_upto): bool =
+  if operand_at >= operand_upto then false
   else let
-    val opened = (if byte_in(a, n, x) = BYTE_OPEN_PAREN then x + 1 else x): [p:nat | x <= p; p <= y] int p
-    val number = skip_spaces(a, n, opened, y)
-    val number_end = token_end(a, n, number, y)
+    val opened = (if byte_in(a, n, operand_at) = BYTE_OPEN_PAREN then operand_at + 1 else operand_at): [p:nat | operand_at <= p; p <= operand_upto] int p
+    val number = skip_spaces(a, n, opened, operand_upto)
+    val number_end = token_end(a, n, number, operand_upto)
   in
     if number_end <= number then false
     else let
-      val after = skip_spaces(a, n, number_end, y)
+      val after = skip_spaces(a, n, number_end, operand_upto)
     in
-      if after >= y then true
-      else after + 1 = y && byte_in(a, n, after) = BYTE_CLOSE_PAREN
+      if after >= operand_upto then true
+      else after + 1 = operand_upto && byte_in(a, n, after) = BYTE_CLOSE_PAREN
     end
   end
 
-(* The value of the first number of a[p, y) *)
-fun first_value {l:agz}{n:nat | n <= TEXT_BYTES}{y:nat | y <= n}{p:nat | p <= y} .<y - p>.
-  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, y: int y): int =
-  if p >= y then 0
+(* The value of the first number of a[p, operand_upto) *)
+fun first_value {l:agz}{n:nat | n <= TEXT_BYTES}{operand_upto:nat | operand_upto <= n}{p:nat | p <= operand_upto} .<operand_upto - p>.
+  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, operand_upto: int operand_upto): int =
+  if p >= operand_upto then 0
   else let
-    val number_end = token_end(a, n, p, y)
+    val number_end = token_end(a, n, p, operand_upto)
   in
-    if number_end > p then token_value(a, n, p, number_end) else first_value(a, n, p + 1, y)
+    if number_end > p then token_value(a, n, p, number_end) else first_value(a, n, p + 1, operand_upto)
   end
 
 (* ============================================================
@@ -299,17 +299,17 @@ fun space_back {l:agz}{n:nat | n <= TEXT_BYTES}{start:nat}{j:nat | start <= j; j
 
 (* The operand before at in the statement that starts at start: its span, stripped (empty when there is none) *)
 fn operand_before {l:agz}{n:nat | n <= TEXT_BYTES}{start:nat}{at:nat | start <= at; at <= n}
-  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, start: int start, at: int at): [x,y:nat | x <= y; y <= at] @(int x, int y) = let
+  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, start: int start, at: int at): [operand_at,operand_upto:nat | operand_at <= operand_upto; operand_upto <= at] @(int operand_at, int operand_upto) = let
   val j = space_back(a, n, start, at)
 in
   if byte_before(a, n, start, j) = BYTE_CLOSE_PAREN then let
     val open = back_paren(a, n, start, j, 0)
-    val x = skip_spaces(a, n, open, at)
-    val y = trim_spaces(a, n, x, at)
-  in @(x, y) end
+    val operand_at = skip_spaces(a, n, open, at)
+    val operand_upto = trim_spaces(a, n, operand_at, at)
+  in @(operand_at, operand_upto) end
   else let
-    val x = name_back(a, n, start, j)
-  in @(x, j) end
+    val operand_at = name_back(a, n, start, j)
+  in @(operand_at, j) end
 end
 
 fun space_ahead {l:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{p:nat | p <= upto} .<upto - p>.
@@ -337,32 +337,32 @@ fun paren_ahead {l:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{p:nat | p
 
 (* The operand after at in the statement that ends at upto: its span, stripped (empty when there is none) *)
 fn operand_after {l:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{at:nat | at <= upto}
-  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, at: int at, upto: int upto): [x,y:nat | at <= x; x <= y; y <= upto] @(int x, int y) = let
+  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, at: int at, upto: int upto): [operand_at,operand_upto:nat | at <= operand_at; operand_at <= operand_upto; operand_upto <= upto] @(int operand_at, int operand_upto) = let
   val j = space_ahead(a, n, at, upto)
 in
   if byte_ahead(a, n, j, upto) = BYTE_OPEN_PAREN then let
-    val y = trim_spaces(a, n, j, paren_ahead(a, n, j, upto, 0))
-  in @(j, y) end
+    val operand_upto = trim_spaces(a, n, j, paren_ahead(a, n, j, upto, 0))
+  in @(j, operand_upto) end
   else let
-    val y = name_ahead(a, n, j, upto)
-  in @(j, y) end
+    val operand_upto = name_ahead(a, n, j, upto)
+  in @(j, operand_upto) end
 end
 
-(* a[x, y) is a name of capitals, digits and `_` that starts with a capital (a #define'd constant) *)
-fun capitals_run {l:agz}{n:nat | n <= TEXT_BYTES}{y:nat | y <= n}{p:nat | p <= y} .<y - p>.
-  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, y: int y): bool =
-  if p >= y then true
+(* a[operand_at, operand_upto) is a name of capitals, digits and `_` that starts with a capital (a #define'd constant) *)
+fun capitals_run {l:agz}{n:nat | n <= TEXT_BYTES}{operand_upto:nat | operand_upto <= n}{p:nat | p <= operand_upto} .<operand_upto - p>.
+  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, operand_upto: int operand_upto): bool =
+  if p >= operand_upto then true
   else let
     val byte = byte_in(a, n, p)
   in
-    if is_capital(byte) || is_digit(byte) || byte = BYTE_UNDERSCORE then capitals_run(a, n, p + 1, y) else false
+    if is_capital(byte) || is_digit(byte) || byte = BYTE_UNDERSCORE then capitals_run(a, n, p + 1, operand_upto) else false
   end
 
-fn is_constant {l:agz}{n:nat | n <= TEXT_BYTES}{y:nat | y <= n}{x:nat | x <= y}
-  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, x: int x, y: int y): bool =
-  if x >= y then false
-  else if ~is_capital(byte_in(a, n, x)) then false
-  else capitals_run(a, n, x + 1, y)
+fn is_constant {l:agz}{n:nat | n <= TEXT_BYTES}{operand_upto:nat | operand_upto <= n}{operand_at:nat | operand_at <= operand_upto}
+  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, operand_at: int operand_at, operand_upto: int operand_upto): bool =
+  if operand_at >= operand_upto then false
+  else if ~is_capital(byte_in(a, n, operand_at)) then false
+  else capitals_run(a, n, operand_at + 1, operand_upto)
 
 (* ============================================================
    The divisions: `mod` and `/`
@@ -406,12 +406,12 @@ fun divisions_loop {l:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{start:
     val length = division_at(a, n, start, p, upto)
   in
     if length >= 1 then let
-      val @(x, y) = operand_after(a, n, p + length, upto)
+      val @(operand_at, operand_upto) = operand_after(a, n, p + length, upto)
       val operator = @(p, p + length): span
-      val divisor = @(x, y): span
-      val more = (if y <= x then found
-        else if ~is_literal(a, n, x, y) then add_two(a, found, kind_var_divisor(), operator, divisor)
-        else if first_value(a, n, x, y) > DIVISOR_NARROW_MOST then add_two(a, found, kind_wide_divisor(), operator, divisor)
+      val divisor = @(operand_at, operand_upto): span
+      val more = (if operand_upto <= operand_at then found
+        else if ~is_literal(a, n, operand_at, operand_upto) then add_two(a, found, kind_var_divisor(), operator, divisor)
+        else if first_value(a, n, operand_at, operand_upto) > DIVISOR_NARROW_MOST then add_two(a, found, kind_wide_divisor(), operator, divisor)
         else if total = 1 then add_two(a, found, kind_divides(), operator, divisor)
         else found): findings
     in divisions_loop(a, n, start, p + length, upto, total, more) end

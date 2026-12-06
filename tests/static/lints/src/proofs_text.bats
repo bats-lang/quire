@@ -10,8 +10,8 @@ staload "lint_text.sats"
    line, the comparison of the strings it keeps, and the text without comments and strings that the audit reads.
    Every text is an array of TEXT_BYTES bytes whose first n are the text: a file larger than that is refused as
    its own case, never read cut (TEXT_BYTES is the array package's largest allocation). A position is typed
-   inside the text it is read from; a scan that looks one byte before or after a match uses byte_or_none, whose
-   NO_BYTE is the start or the end of the text, as the python audit's lookbehinds and lookaheads saw them. *)
+   inside the text it is read from; a scan that looks one byte after a match uses byte_or_none, whose NO_BYTE is
+   the end of the text, as the python audit's lookaheads saw it. *)
 
 #pub stadef TEXT_BYTES = 1048576
 #pub macdef TEXT_BYTES = 1048576
@@ -40,7 +40,7 @@ staload "lint_text.sats"
 #pub macdef BYTE_CONTINUATION_FIRST = 128
 #pub macdef BYTE_LEAD_FIRST = 192
 
-(* What byte_or_none answers outside the text: no byte is any value of 0 to 255 *)
+(* What byte_or_none answers past the text: no byte is any value of 0 to 255 *)
 #pub macdef NO_BYTE = ~1
 
 (* A range [at, upto) of a text array: of the strings the run keeps (proofs_store), or of a source's text *)
@@ -56,13 +56,12 @@ staload "lint_text.sats"
    Bytes
    ============================================================ *)
 
-(* The byte of a[0, n) at i, or NO_BYTE when i is before its start or at or after its end *)
-#pub fn byte_or_none {l:agz}{n:nat | n <= TEXT_BYTES}{i:int}
+(* The byte of a[0, n) at i, or NO_BYTE when i is at or after its end *)
+#pub fn byte_or_none {l:agz}{n:nat | n <= TEXT_BYTES}{i:nat}
   (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, i: int i): int
 
 implement byte_or_none (a, n, i) =
-  if i < 0 then NO_BYTE
-  else if i >= n then NO_BYTE
+  if i >= n then NO_BYTE
   else byte_in(a, n, i)
 
 #pub fn is_digit (byte: int): bool
@@ -180,62 +179,55 @@ implement text_is (a, n, p, upto, text) =
    Spans of one array: the strings the run keeps
    ============================================================ *)
 
-fun same_loop {l:agz}{x,y:nat}{length:nat | x + length <= TEXT_BYTES; y + length <= TEXT_BYTES}{i:nat | i <= length} .<length - i>.
-  (a: !$A.arr(byte, l, TEXT_BYTES), x: int x, y: int y, length: int length, i: int i): bool =
+fun same_loop {l:agz}{first_at,second_at:nat}{length:nat | first_at + length <= TEXT_BYTES; second_at + length <= TEXT_BYTES}{i:nat | i <= length} .<length - i>.
+  (a: !$A.arr(byte, l, TEXT_BYTES), first_at: int first_at, second_at: int second_at, length: int length, i: int i): bool =
   if i >= length then true
-  else if byte_in(a, TEXT_BYTES, x + i) = byte_in(a, TEXT_BYTES, y + i) then same_loop(a, x, y, length, i + 1)
+  else if byte_in(a, TEXT_BYTES, first_at + i) = byte_in(a, TEXT_BYTES, second_at + i) then same_loop(a, first_at, second_at, length, i + 1)
   else false
 
 (* The two spans hold the same bytes *)
 #pub fn same_spans {l:agz} (a: !$A.arr(byte, l, TEXT_BYTES), first: span, second: span): bool
 
 implement same_spans (a, first, second) = let
-  val @(x, x_upto) = first
-  val @(y, y_upto) = second
+  val @(first_at, first_upto) = first
+  val @(second_at, second_upto) = second
 in
-  if x_upto - x != y_upto - y then false else same_loop(a, x, y, x_upto - x, 0)
+  if first_upto - first_at != second_upto - second_at then false else same_loop(a, first_at, second_at, first_upto - first_at, 0)
 end
 
-fun order_loop {l:agz}{x,x_upto,y,y_upto:nat | x <= x_upto; x_upto <= TEXT_BYTES; y <= y_upto; y_upto <= TEXT_BYTES}
-  {i:nat | x + i <= x_upto} .<x_upto - x - i>.
-  (a: !$A.arr(byte, l, TEXT_BYTES), x: int x, x_upto: int x_upto, y: int y, y_upto: int y_upto, i: int i): order =
-  if x + i >= x_upto then (if y + i >= y_upto then order_same() else order_before())
-  else if y + i >= y_upto then order_after()
+fun order_loop {l:agz}{first_at,first_upto,second_at,second_upto:nat | first_at <= first_upto; first_upto <= TEXT_BYTES; second_at <= second_upto; second_upto <= TEXT_BYTES}
+  {i:nat | first_at + i <= first_upto} .<first_upto - first_at - i>.
+  (a: !$A.arr(byte, l, TEXT_BYTES), first_at: int first_at, first_upto: int first_upto, second_at: int second_at, second_upto: int second_upto, i: int i): order =
+  if first_at + i >= first_upto then (if second_at + i >= second_upto then order_same() else order_before())
+  else if second_at + i >= second_upto then order_after()
   else let
-    val first = byte_in(a, TEXT_BYTES, x + i)
-    val second = byte_in(a, TEXT_BYTES, y + i)
+    val first = byte_in(a, TEXT_BYTES, first_at + i)
+    val second = byte_in(a, TEXT_BYTES, second_at + i)
   in
     if first < second then order_before()
     else if first > second then order_after()
-    else order_loop(a, x, x_upto, y, y_upto, i + 1)
+    else order_loop(a, first_at, first_upto, second_at, second_upto, i + 1)
   end
 
 (* The order of the two spans, bytewise (UTF-8 bytes order as the characters do, as the python's sort did) *)
 #pub fn order_spans {l:agz} (a: !$A.arr(byte, l, TEXT_BYTES), first: span, second: span): order
 
 implement order_spans (a, first, second) = let
-  val @(x, x_upto) = first
-  val @(y, y_upto) = second
-in order_loop(a, x, x_upto, y, y_upto, 0) end
-
-(* The span holds exactly the text *)
-#pub fn span_is {l:agz}{length:nat} (a: !$A.arr(byte, l, TEXT_BYTES), x: span, text: string length): bool
-
-implement span_is (a, x, text) = let
-  val @(at, upto) = x
-in text_is(a, TEXT_BYTES, at, upto, text) end
+  val @(first_at, first_upto) = first
+  val @(second_at, second_upto) = second
+in order_loop(a, first_at, first_upto, second_at, second_upto, 0) end
 
 (* The span begins with the text *)
-#pub fn span_begins {l:agz}{length:nat} (a: !$A.arr(byte, l, TEXT_BYTES), x: span, text: string length): bool
+#pub fn span_begins {l:agz}{length:nat} (a: !$A.arr(byte, l, TEXT_BYTES), span: span, text: string length): bool
 
-implement span_begins (a, x, text) = let
-  val @(at, upto) = x
+implement span_begins (a, span, text) = let
+  val @(at, upto) = span
 in text_at(a, TEXT_BYTES, at, upto, text) end
 
-#pub fn print_text_span {l:agz} (a: !$A.arr(byte, l, TEXT_BYTES), x: span): void
+#pub fn print_text_span {l:agz} (a: !$A.arr(byte, l, TEXT_BYTES), span: span): void
 
-implement print_text_span (a, x) = let
-  val @(at, upto) = x
+implement print_text_span (a, span) = let
+  val @(at, upto) = span
 in print_span(a, TEXT_BYTES, at, upto) end
 
 (* a[p, upto) printed as it is, its first `most` characters (a UTF-8 character is one), as the python's
@@ -272,28 +264,28 @@ fun string_end {l:agz}{n:nat | n <= TEXT_BYTES}{j:nat | j <= n} .<n - j>.
     else string_end(a, n, j + 1)
   end
 
-(* a[i, upto) written to out at o as blanks, a newline kept and a character as one blank; the new o *)
-fun blank_loop {l,lo:agz}{n:nat | n <= TEXT_BYTES}{i:nat}{upto:nat | i <= upto; upto <= n}{o:nat | o <= i} .<upto - i>.
-  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, out: !$A.arr(byte, lo, TEXT_BYTES), i: int i, o: int o, upto: int upto)
+(* a[i, upto) written to out at `written` as blanks, a newline kept and a character as one blank; the new `written` *)
+fun blank_loop {l,lo:agz}{n:nat | n <= TEXT_BYTES}{i:nat}{upto:nat | i <= upto; upto <= n}{written:nat | written <= i} .<upto - i>.
+  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, out: !$A.arr(byte, lo, TEXT_BYTES), i: int i, written: int written, upto: int upto)
   : [after:nat | after <= upto] int after =
-  if i >= upto then o
+  if i >= upto then written
   else let
     val byte = byte_in(a, n, i)
   in
     if byte = BYTE_NEWLINE then let
-      val () = $A.write_byte(out, o, BYTE_NEWLINE)
-    in blank_loop(a, n, out, i + 1, o + 1, upto) end
-    else if is_continuation(byte) then blank_loop(a, n, out, i + 1, o, upto)
+      val () = $A.write_byte(out, written, BYTE_NEWLINE)
+    in blank_loop(a, n, out, i + 1, written + 1, upto) end
+    else if is_continuation(byte) then blank_loop(a, n, out, i + 1, written, upto)
     else let
-      val () = $A.write_byte(out, o, BYTE_SPACE)
-    in blank_loop(a, n, out, i + 1, o + 1, upto) end
+      val () = $A.write_byte(out, written, BYTE_SPACE)
+    in blank_loop(a, n, out, i + 1, written + 1, upto) end
   end
 
 (* depth: the comments open at i *)
-fnx strip_loop {l,lo:agz}{n:nat | n <= TEXT_BYTES}{i,o:nat | o <= i; i <= n} .<n - i, 1>.
-  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, out: !$A.arr(byte, lo, TEXT_BYTES), i: int i, o: int o, depth: int)
+fnx strip_loop {l,lo:agz}{n:nat | n <= TEXT_BYTES}{i,written:nat | written <= i; i <= n} .<n - i, 1>.
+  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, out: !$A.arr(byte, lo, TEXT_BYTES), i: int i, written: int written, depth: int)
   : [after:nat | after <= n] int after =
-  if i >= n then o
+  if i >= n then written
   else let
     val byte = byte_in(a, n, i)
   in
@@ -301,29 +293,29 @@ fnx strip_loop {l,lo:agz}{n:nat | n <= TEXT_BYTES}{i,o:nat | o <= i; i <= n} .<n
       val next = byte_in(a, n, i + 1)
     in
       if byte = BYTE_OPEN_PAREN && next = BYTE_STAR && byte_or_none(a, n, i + 2) != BYTE_CLOSE_PAREN then
-        strip_loop(a, n, out, i + 2, o, depth + 1)
+        strip_loop(a, n, out, i + 2, written, depth + 1)
       else if depth > 0 && byte = BYTE_STAR && next = BYTE_CLOSE_PAREN then
-        strip_loop(a, n, out, i + 2, o, depth - 1)
-      else strip_byte(a, n, out, i, o, depth)
+        strip_loop(a, n, out, i + 2, written, depth - 1)
+      else strip_byte(a, n, out, i, written, depth)
     end
-    else strip_byte(a, n, out, i, o, depth)
+    else strip_byte(a, n, out, i, written, depth)
   end
 
 (* The byte at i, which neither opens nor closes a comment *)
-and strip_byte {l,lo:agz}{n:nat | n <= TEXT_BYTES}{i,o:nat | o <= i; i < n} .<n - i, 0>.
-  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, out: !$A.arr(byte, lo, TEXT_BYTES), i: int i, o: int o, depth: int)
+and strip_byte {l,lo:agz}{n:nat | n <= TEXT_BYTES}{i,written:nat | written <= i; i < n} .<n - i, 0>.
+  (a: !$A.arr(byte, l, TEXT_BYTES), n: int n, out: !$A.arr(byte, lo, TEXT_BYTES), i: int i, written: int written, depth: int)
   : [after:nat | after <= n] int after =
   if depth > 0 then let
-    val after = blank_loop(a, n, out, i, o, i + 1)
+    val after = blank_loop(a, n, out, i, written, i + 1)
   in strip_loop(a, n, out, i + 1, after, depth) end
   else if byte_in(a, n, i) = BYTE_DOUBLE_QUOTE then let
     val close = string_end(a, n, i + 1)
     val upto = (if close < n then close + 1 else n): [upto:nat | i < upto; upto <= n] int upto
-    val after = blank_loop(a, n, out, i, o, upto)
+    val after = blank_loop(a, n, out, i, written, upto)
   in strip_loop(a, n, out, upto, after, depth) end
   else let
-    val () = $A.set<byte>(out, o, $A.get<byte>(a, i))
-  in strip_loop(a, n, out, i + 1, o + 1, depth) end
+    val () = $A.set<byte>(out, written, $A.get<byte>(a, i))
+  in strip_loop(a, n, out, i + 1, written + 1, depth) end
 
 (* a[0, n) without its comments (nested; an opener followed by a close paren opens none) and its strings, written to
    out: the delimiters of a comment go, what is in a comment or a string is blanks, a newline is kept (so the lines

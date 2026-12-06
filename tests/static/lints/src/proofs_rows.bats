@@ -35,14 +35,14 @@ val g_rows_unjudged = ref<[count:nat] int count>(0)
 
 #pub vtypedef keys = [n:nat] keys(n)
 
-fun keys_free_loop {n:nat} .<n>. (xs: keys(n)): void =
-  case+ xs of
+fun keys_free_loop {n:nat} .<n>. (keys: keys(n)): void =
+  case+ keys of
   | ~keys_none() => ()
   | ~keys_more(_, rest) => keys_free_loop(rest)
 
-#pub fn keys_free (xs: keys): void
+#pub fn keys_free (keys: keys): void
 
-implement keys_free (xs) = keys_free_loop(xs)
+implement keys_free (keys) = keys_free_loop(keys)
 
 (* The scopes that had a row *)
 #pub datavtype scopes(int) =
@@ -51,14 +51,14 @@ implement keys_free (xs) = keys_free_loop(xs)
 
 #pub vtypedef scopes = [n:nat] scopes(n)
 
-fun scopes_free_loop {n:nat} .<n>. (xs: scopes(n)): void =
-  case+ xs of
+fun scopes_free_loop {n:nat} .<n>. (scopes: scopes(n)): void =
+  case+ scopes of
   | ~scopes_none() => ()
   | ~scopes_more(_, rest) => scopes_free_loop(rest)
 
-#pub fn scopes_free (xs: scopes): void
+#pub fn scopes_free (scopes: scopes): void
 
-implement scopes_free (xs) = scopes_free_loop(xs)
+implement scopes_free (scopes) = scopes_free_loop(scopes)
 
 (* The names of the source being audited: its label, scope and file, strings of the store *)
 #pub typedef source_label = @{label= span, scope= span, file= span}
@@ -70,27 +70,27 @@ typedef enclosing = @{named= bool, name= span}
    The tables a row changes
    ============================================================ *)
 
-fun has_scope {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), xs: !scopes(n), scope: span): bool =
-  case+ xs of
+fun has_scope {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), scopes: !scopes(n), scope: span): bool =
+  case+ scopes of
   | scopes_none() => false
   | scopes_more(other, rest) => if same_spans(store, other, scope) then true else has_scope(store, rest, scope)
 
-fn note_scope {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), xs: &scopes >> scopes, scope: span): void =
-  if has_scope(store, xs, scope) then ()
+fn note_scope {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), scopes: &scopes >> scopes, scope: span): void =
+  if has_scope(store, scopes, scope) then ()
   else let
-    val before = xs
-  in xs := scopes_more(scope, before) end
+    val before = scopes
+  in scopes := scopes_more(scope, before) end
 
 (* The key put in its place, or the list as it was when it has the key *)
-fun insert_key_loop {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), xs: keys(n), x: key): [m:nat] @(bool, keys(m)) =
-  case+ xs of
-  | ~keys_none() => @(true, keys_more(x, keys_none()))
+fun insert_key_loop {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), keys: keys(n), key: key): [m:nat] @(bool, keys(m)) =
+  case+ keys of
+  | ~keys_none() => @(true, keys_more(key, keys_none()))
   | ~keys_more(other, rest) =>
-    (case+ order_keys(store, x, other) of
-     | order_before() => @(true, keys_more(x, keys_more(other, rest)))
+    (case+ order_keys(store, key, other) of
+     | order_before() => @(true, keys_more(key, keys_more(other, rest)))
      | order_same() => @(false, keys_more(other, rest))
      | order_after() => let
-         val @(inserted, more) = insert_key_loop(store, rest, x)
+         val @(inserted, more) = insert_key_loop(store, rest, key)
        in @(inserted, keys_more(other, more)) end)
 
 (* ============================================================
@@ -144,9 +144,9 @@ in
     (case+ keep_text(store, kind_name(kind)) of
      | ~kept_none() => ()
      | ~kept_span(kind_span) => let
-         val x = @{scope= source.scope, file= source.file, proof= proof_span, kind= kind_span}: key
+         val key = @{scope= source.scope, file= source.file, proof= proof_span, kind= kind_span}: key
        in
-         case+ use_verdict(store, verdicts, x) of
+         case+ use_verdict(store, verdicts, key) of
          | ~verdict_with(evidence) => let
              val () = store_rewind(mark)
              val () = print! ("   => verdict: ")
@@ -155,8 +155,8 @@ in
          | ~verdict_without() => let
              val () = !g_rows_unjudged := !g_rows_unjudged + 1
              val () = print! ("   => NO VERDICT for ")
-             val () = print_key(store, x)
-             val @(inserted, more) = insert_key_loop(store, missing, x)
+             val () = print_key(store, key)
+             val @(inserted, more) = insert_key_loop(store, missing, key)
              val () = missing := more
            in if inserted then () else store_rewind(mark) end
        end)
@@ -273,17 +273,17 @@ in lines_loop(store, verdicts, missing, scopes, source, clean, k, pass, 0, 1, fa
    The report after the rows
    ============================================================ *)
 
-fun missing_report {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), xs: !keys(n)): void =
-  case+ xs of
+fun missing_report {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), keys: !keys(n)): void =
+  case+ keys of
   | keys_none() => ()
-  | keys_more(x, rest) => let
+  | keys_more(key, rest) => let
       val () = print! ("NO VERDICT: ")
-      val () = print_key(store, x)
+      val () = print_key(store, key)
       val () = println! ()
     in missing_report(store, rest) end
 
-fun keys_count {n:nat} .<n>. (xs: !keys(n)): int n =
-  case+ xs of
+fun keys_count {n:nat} .<n>. (keys: !keys(n)): int n =
+  case+ keys of
   | keys_none() => 0
   | keys_more(_, rest) => 1 + keys_count(rest)
 
@@ -292,8 +292,8 @@ fn bad_lead {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), path: span, line: int)
   val () = print_text_span(store, path)
 in print! (":", line, ": ") end
 
-fun bad_report {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), path: span, xs: !bad_verdicts(n)): void =
-  case+ xs of
+fun bad_report {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), path: span, bad: !bad_verdicts(n)): void =
+  case+ bad of
   | bad_none() => ()
   | bad_form(line, text, rest) => let
       val () = bad_lead(store, path, line)
@@ -302,10 +302,10 @@ fun bad_report {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), path: 
       val () = print_chars(store, TEXT_BYTES, line_at, line_upto, BAD_LINE_SHOWN)
       val () = println! ()
     in bad_report(store, path, rest) end
-  | bad_second(line, x, rest) => let
+  | bad_second(line, key, rest) => let
       val () = bad_lead(store, path, line)
       val () = print! ("a second verdict for ")
-      val () = print_key(store, x)
+      val () = print_key(store, key)
       val () = println! ()
     in bad_report(store, path, rest) end
   | bad_issue(line, item, rest) => let
@@ -321,13 +321,13 @@ fun bad_report {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), path: 
 
 (* The verdicts no row used, of a scope that had a row (a verdict of a package not audited is not one), said; the
    count of the verdicts used *)
-fun unused_report {l:agz}{n,m:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), xs: !verdicts(n), audited: !scopes(m)): int =
-  case+ xs of
+fun unused_report {l:agz}{n,m:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), verdicts: !verdicts(n), audited: !scopes(m)): int =
+  case+ verdicts of
   | verdicts_none() => 0
-  | verdicts_more(x, _, used, rest) => let
-      val () = (if ~used && has_scope(store, audited, x.scope) then let
+  | verdicts_more(key, _, used, rest) => let
+      val () = (if ~used && has_scope(store, audited, key.scope) then let
           val () = print! ("# a verdict of no row now: ")
-          val () = print_key(store, x)
+          val () = print_key(store, key)
         in println! () end
         else ())
       val below = unused_report(store, rest, audited)

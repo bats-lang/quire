@@ -1,4 +1,4 @@
-# Verdicts of the HIGH rows of tests/static/proofs-audit (a bats program) (quire#840 over src/, #841 over the locked packages):
+# Verdicts of the HIGH rows of tests/static/lints/src/bin/proofs_audit.bats (quire#840 over src/, #841 over the locked packages):
 # for each, whether its context can be contradictory, and the reject fixtures of tests/static/solver/ that show it cannot.
 # A context that is contradictory proves any claim; each fixture puts a false claim in the context of the row, and the
 # solver rejects it, with the error in its .expect. A row is keyed by scope (quire, or the package), file, the declaration

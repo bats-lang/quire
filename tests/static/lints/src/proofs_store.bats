@@ -128,8 +128,8 @@ implement keep_path (store, path, upto) = keep_range(store, path, PATH_ARRAY, 0,
    ============================================================ *)
 
 (* The span put at the end of a path being built *)
-#pub fn path_add_span {l,ls:agz} (path: !$A.arr(byte, l, PATH_ARRAY), at: path_end, store: !$A.arr(byte, ls, TEXT_BYTES), x: span): path_end
+#pub fn path_add_span {l,ls:agz} (path: !$A.arr(byte, l, PATH_ARRAY), at: path_end, store: !$A.arr(byte, ls, TEXT_BYTES), span: span): path_end
 
-implement path_add_span (path, at, store, x) = let
-  val @(from, upto) = x
+implement path_add_span (path, at, store, span) = let
+  val @(from, upto) = span
 in path_add_range(path, at, store, TEXT_BYTES, from, upto) end

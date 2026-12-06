@@ -24,6 +24,12 @@ staload "proofs_inflate.sats"
 #pub macdef CHUNK_BYTES = 65536
 (* The directories a walk goes down; a deeper one is refused, not left out *)
 #pub macdef WALK_DEPTH = 32
+(* The bytes of `.bats`, the end of a source's name *)
+macdef BATS_SUFFIX_BYTES = 5
+(* The shortest member name of a source: `src/` and `.bats` *)
+macdef MEMBER_NAME_LEAST = 9
+(* The shortest `_<version>.bats`: `_`, a digit and `.bats` *)
+macdef VERSION_SUFFIX_LEAST = 7
 
 (* The names of a source: its label (its path, or `<archive>:<member>`), its scope (`quire`, or the package's name)
    and its file (the path from its last `src/`, or the member) *)
@@ -43,15 +49,15 @@ staload "proofs_inflate.sats"
 
 #pub vtypedef sources = [n:nat] sources(n)
 
-fun sources_free_loop {n:nat} .<n>. (xs: sources(n)): void =
-  case+ xs of
+fun sources_free_loop {n:nat} .<n>. (sources: sources(n)): void =
+  case+ sources of
   | ~sources_none() => ()
   | ~source_file(_, _, rest) => sources_free_loop(rest)
   | ~source_member(_, _, _, rest) => sources_free_loop(rest)
 
-#pub fn sources_free (xs: sources): void
+#pub fn sources_free (sources: sources): void
 
-implement sources_free (xs) = sources_free_loop(xs)
+implement sources_free (sources) = sources_free_loop(sources)
 
 (* A source that is not audited, said, and counted as a failure *)
 #pub fn refuse {l:agz}{length:nat} (store: !$A.arr(byte, l, TEXT_BYTES), path: span, why: string length): void
@@ -60,6 +66,16 @@ implement refuse (store, path, why) = let
   val () = print! ("# cannot audit ")
   val () = print_text_span(store, path)
   val () = println! (": ", why)
+in note_failure() end
+
+(* refuse, with a bound in its reason: `<before><bound><after>` *)
+#pub fn refuse_over {l:agz}{before,after:nat}
+  (store: !$A.arr(byte, l, TEXT_BYTES), path: span, before: string before, bound: int, after: string after): void
+
+implement refuse_over (store, path, before, bound, after) = let
+  val () = print! ("# cannot audit ")
+  val () = print_text_span(store, path)
+  val () = println! (": ", before, bound, after)
 in note_failure() end
 
 (* ============================================================
@@ -75,14 +91,14 @@ fn names_of (node: !source_node): source_names =
   | node_file(names, _) => names
   | node_member(names, _, _) => names
 
-fn node_onto {n:nat} (node: source_node, xs: sources(n)): sources(n + 1) =
+fn node_onto {n:nat} (node: source_node, sources: sources(n)): sources(n + 1) =
   case+ node of
-  | ~node_file(names, path) => source_file(names, path, xs)
-  | ~node_member(names, archive, place) => source_member(names, archive, place, xs)
+  | ~node_file(names, path) => source_file(names, path, sources)
+  | ~node_member(names, archive, place) => source_member(names, archive, place, sources)
 
 (* After every source whose label is not after the new one's, `label` *)
-fun insert_loop {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), xs: sources(n), node: source_node, label: span): sources(n + 1) =
-  case+ xs of
+fun insert_loop {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), sources: sources(n), node: source_node, label: span): sources(n + 1) =
+  case+ sources of
   | ~sources_none() => node_onto(node, sources_none())
   | ~source_file(names, path, rest) =>
     (case+ order_spans(store, label, names.label) of
@@ -93,10 +109,10 @@ fun insert_loop {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), xs: s
      | order_before() => node_onto(node, source_member(names, archive, place, rest))
      | _ => source_member(names, archive, place, insert_loop(store, rest, node, label)))
 
-fn add_source {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, node: source_node): void = let
+fn add_source {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, node: source_node): void = let
   val names = names_of(node)
-  val more = insert_loop(store, xs, node, names.label)
-in xs := more end
+  val more = insert_loop(store, sources, node, names.label)
+in sources := more end
 
 (* ============================================================
    Reading a file whole
@@ -192,11 +208,11 @@ fun last_src {l:agz}{at:nat}{upto:nat | at <= upto; upto <= TEXT_BYTES}{i:nat | 
   else if i <= at then upto
   else last_src(store, at, upto, i - 1)
 
-fn add_plain_source {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, path: span): void = let
+fn add_plain_source {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, path: span): void = let
   val @(at, upto) = path
   val found = last_src(store, at, upto, upto)
   val file = (if found < upto then @(found, upto) else path): span
-in add_source(store, xs, node_file(@{label= path, scope= quire_scope(), file= file}, path)) end
+in add_source(store, sources, node_file(@{label= path, scope= quire_scope(), file= file}, path)) end
 
 (* ============================================================
    An archive: the central directory of a zip archive of one disk (the python's zipfile)
@@ -216,7 +232,6 @@ macdef ZIP_END_SIZE = 22
 macdef ZIP_END_ENTRIES = 10       (* the entries of the directory, two bytes *)
 macdef ZIP_END_DIRECTORY = 16     (* the offset of the directory, four bytes *)
 macdef ZIP_COMMENT_MOST = 65535   (* the end record is at most this before the last 22 bytes *)
-stadef ZIP_ENTRY_SIZE = 46
 macdef ZIP_ENTRY_SIZE = 46
 macdef ZIP_ENTRY_METHOD = 10
 macdef ZIP_ENTRY_COMPRESSED = 20
@@ -224,7 +239,6 @@ macdef ZIP_ENTRY_NAME_LENGTH = 28
 macdef ZIP_ENTRY_EXTRA_LENGTH = 30
 macdef ZIP_ENTRY_COMMENT_LENGTH = 32
 macdef ZIP_ENTRY_LOCAL = 42
-stadef ZIP_LOCAL_SIZE = 30
 macdef ZIP_LOCAL_SIZE = 30
 macdef ZIP_LOCAL_NAME_LENGTH = 26
 macdef ZIP_LOCAL_EXTRA_LENGTH = 28
@@ -286,15 +300,15 @@ end
 (* The start of the leftmost `_<version>.bats` that ends the name store[at, upto), or upto *)
 fun version_from {l:agz}{at:nat}{upto:nat | at <= upto; upto <= TEXT_BYTES}{p:nat | at <= p; p <= upto} .<upto - p>.
   (store: !$A.arr(byte, l, TEXT_BYTES), at: int at, p: int p, upto: int upto): [q:nat | at <= q; q <= upto] int q =
-  if p + 7 > upto then upto
+  if p + VERSION_SUFFIX_LEAST > upto then upto
   else if byte_in(store, TEXT_BYTES, p) = BYTE_UNDERSCORE && is_digit(byte_in(store, TEXT_BYTES, p + 1))
-          && text_is(store, TEXT_BYTES, upto - 5, upto, ".bats") && version_rest(store, p + 2, upto - 5) then p
+          && text_is(store, TEXT_BYTES, upto - BATS_SUFFIX_BYTES, upto, ".bats") && version_rest(store, p + 2, upto - BATS_SUFFIX_BYTES) then p
   else version_from(store, at, p + 1, upto)
 
 (* The member named archive[name_at, name_upto), whose local header is at `header`, added to the sources with its
    label `<archive's name>:<member>`: false when it is not what a zip archive holds *)
 fn add_member {l,la:agz}{n:nat | n <= TEXT_BYTES}{name_at:nat}{name_upto:nat | name_at <= name_upto; name_upto <= n}{size,header:nat}
-  (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, path: span, archive: !$A.arr(byte, la, TEXT_BYTES), n: int n,
+  (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, path: span, archive: !$A.arr(byte, la, TEXT_BYTES), n: int n,
    name_at: int name_at, name_upto: int name_upto, method: int, size: int size, header: int header): bool =
   if header + ZIP_LOCAL_SIZE > n then false
   else if ~signature_at(archive, n, header, ZIP_LOCAL_THIRD, ZIP_LOCAL_FOURTH) then false
@@ -316,7 +330,7 @@ fn add_member {l,la:agz}{n:nat | n <= TEXT_BYTES}{name_at:nat}{name_upto:nat | n
         case+ after_name of
         | ~path_does_not_fit() => let
             val () = $A.free<byte>(made)
-            val () = refuse(store, path, "the label of a member is longer than 8191 bytes")
+            val () = refuse_over(store, path, "the label of a member is longer than ", PATH_ROOM, " bytes")
           in true end
         | ~path_fits(label_upto) => let
             val kept = keep_path(store, made, label_upto)
@@ -329,7 +343,7 @@ fn add_member {l,la:agz}{n:nat | n <= TEXT_BYTES}{name_at:nat}{name_upto:nat | n
                 val scope_upto = version_from(store, base_at, base_at, path_upto)
                 val names = @{label= label, scope= @(base_at, scope_upto), file= file}: source_names
                 val place = @{data= data, size= size, packing= packing}: member
-                val () = add_source(store, xs, node_member(names, path, place))
+                val () = add_source(store, sources, node_member(names, path, place))
               in true end
           end
       end
@@ -337,7 +351,7 @@ fn add_member {l,la:agz}{n:nat | n <= TEXT_BYTES}{name_at:nat}{name_upto:nat | n
 
 (* The entries of the central directory from p, `left` of them: false when one is not what a zip archive holds *)
 fun directory_loop {l,la:agz}{n:nat | n <= TEXT_BYTES}{p:nat}{left:nat} .<left>.
-  (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, path: span, archive: !$A.arr(byte, la, TEXT_BYTES), n: int n,
+  (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, path: span, archive: !$A.arr(byte, la, TEXT_BYTES), n: int n,
    p: int p, left: int left): bool =
   if left <= 0 then true
   else if p + ZIP_ENTRY_SIZE > n then false
@@ -348,8 +362,8 @@ fun directory_loop {l,la:agz}{n:nat | n <= TEXT_BYTES}{p:nat}{left:nat} .<left>.
     val next = name_upto + two_bytes(archive, n, p + ZIP_ENTRY_EXTRA_LENGTH) + two_bytes(archive, n, p + ZIP_ENTRY_COMMENT_LENGTH)
   in
     if name_upto > n then false
-    else if ~(name_upto - name_at >= 9 && text_at(archive, n, name_at, name_upto, "src/") && text_is(archive, n, name_upto - 5, name_upto, ".bats"))
-      then directory_loop(store, xs, path, archive, n, next, left - 1)
+    else if ~(name_upto - name_at >= MEMBER_NAME_LEAST && text_at(archive, n, name_at, name_upto, "src/") && text_is(archive, n, name_upto - BATS_SUFFIX_BYTES, name_upto, ".bats"))
+      then directory_loop(store, sources, path, archive, n, next, left - 1)
     else let
       val method = two_bytes(archive, n, p + ZIP_ENTRY_METHOD)
       val size = four_bytes(archive, n, p + ZIP_ENTRY_COMPRESSED)
@@ -363,8 +377,8 @@ fun directory_loop {l,la:agz}{n:nat | n <= TEXT_BYTES}{p:nat}{left:nat} .<left>.
         (case+ header of
          | ~field_too_large() => false
          | ~field_value(header) =>
-           if add_member(store, xs, path, archive, n, name_at, name_upto, method, size, header) then
-             directory_loop(store, xs, path, archive, n, next, left - 1)
+           if add_member(store, sources, path, archive, n, name_at, name_upto, method, size, header) then
+             directory_loop(store, sources, path, archive, n, next, left - 1)
            else false)
     end
   end
@@ -379,7 +393,7 @@ fn search_floor {last:nat} (last: int last): [lowest:nat | lowest <= last] int l
   if last > ZIP_COMMENT_MOST then last - ZIP_COMMENT_MOST else 0
 
 fn read_archive {l,la:agz}{n:nat | n <= TEXT_BYTES}
-  (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, path: span, archive: !$A.arr(byte, la, TEXT_BYTES), n: int n): archive_answer =
+  (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, path: span, archive: !$A.arr(byte, la, TEXT_BYTES), n: int n): archive_answer =
   if n < ZIP_END_SIZE then archive_not()
   else let
     val last = n - ZIP_END_SIZE
@@ -393,7 +407,7 @@ fn read_archive {l,la:agz}{n:nat | n <= TEXT_BYTES}
         case+ four_bytes(archive, n, at + ZIP_END_DIRECTORY) of
         | ~field_too_large() => archive_malformed()
         | ~field_value(directory) =>
-          if directory_loop(store, xs, path, archive, n, directory, entries) then archive_read() else archive_malformed()
+          if directory_loop(store, sources, path, archive, n, directory, entries) then archive_read() else archive_malformed()
       end
   end
 
@@ -433,8 +447,8 @@ implement read_member (store, path, place, chunk, archive, text) =
    ============================================================ *)
 
 fn ends_with_bats {l:agz}{k:nat | k < NAME_ARRAY} (name: !$A.arr(byte, l, NAME_ARRAY), k: int k): bool =
-  if k < 5 then false
-  else byte_in(name, k, k - 5) = BYTE_DOT && byte_in(name, k, k - 4) = char2int0('b') && byte_in(name, k, k - 3) = char2int0('a')
+  if k < BATS_SUFFIX_BYTES then false
+  else byte_in(name, k, k - BATS_SUFFIX_BYTES) = BYTE_DOT && byte_in(name, k, k - 4) = char2int0('b') && byte_in(name, k, k - 3) = char2int0('a')
     && byte_in(name, k, k - 2) = char2int0('t') && byte_in(name, k, k - 1) = char2int0('s')
 
 fn name_is {l:agz}{k:nat | k < NAME_ARRAY}{length:nat} (name: !$A.arr(byte, l, NAME_ARRAY), k: int k, text: string length): bool =
@@ -447,7 +461,7 @@ datatype walk_answer =
 
 (* The directory at the store's path, walked for its `.bats` files with `depth` directories more to go down *)
 fun walk {l:agz}{depth:nat} .<depth, 2, 0>.
-  (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, path: span, depth: int depth): walk_answer = let
+  (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, path: span, depth: int depth): walk_answer = let
   val made = new_path()
   val end_of_path = path_add_span(made, path_fits(0), store, path)
 in
@@ -461,27 +475,27 @@ in
      | ~$R.ok(entries) =>
        if depth <= 0 then let
          val () = $F.entries_free(entries)
-         val () = refuse(store, path, "a directory deeper than the walk goes (32 directories)")
+         val () = refuse_over(store, path, "a directory deeper than the walk goes (", WALK_DEPTH, " directories)")
        in walked() end
        else let
          val count = $F.entries_count(entries)
-         val () = walk_entries(store, xs, path, entries, count, 0, depth)
+         val () = walk_entries(store, sources, path, entries, count, 0, depth)
          val () = $F.entries_free(entries)
        in walked() end)
 end
 
 and walk_entries {l:agz}{count:nat}{i:nat | i <= count}{depth:pos} .<depth, 1, count - i>.
-  (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, path: span, entries: !$F.entries(count), count: int count,
+  (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, path: span, entries: !$F.entries(count), count: int count,
    i: int i, depth: int depth): void =
   if i >= count then ()
   else let
     val @(name, k) = entry_name(entries, i)
-    val () = walk_child(store, xs, path, name, k, depth)
+    val () = walk_child(store, sources, path, name, k, depth)
     val () = $A.free<byte>(name)
-  in walk_entries(store, xs, path, entries, count, i + 1, depth) end
+  in walk_entries(store, sources, path, entries, count, i + 1, depth) end
 
 and walk_child {l,ln:agz}{k:nat | k < NAME_ARRAY}{depth:pos} .<depth, 0, 0>.
-  (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, path: span, name: !$A.arr(byte, ln, NAME_ARRAY), k: int k,
+  (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, path: span, name: !$A.arr(byte, ln, NAME_ARRAY), k: int k,
    depth: int depth): void =
   if is_dot_name(name, k) || name_is(name, k, "build") || name_is(name, k, ".git") then ()
   else let
@@ -494,38 +508,38 @@ in
   case+ after_name of
   | ~path_does_not_fit() => let
       val () = $A.free<byte>(made)
-    in refuse(store, path, "it holds a path longer than 8191 bytes") end
+    in refuse_over(store, path, "it holds a path longer than ", PATH_ROOM, " bytes") end
   | ~path_fits(upto) =>
     (case+ keep_path(store, made, upto) of
      | ~kept_none() => $A.free<byte>(made)
      | ~kept_span(child) => let
          val () = $A.free<byte>(made)
        in
-         case+ walk(store, xs, child, depth - 1) of
+         case+ walk(store, sources, child, depth - 1) of
          | walked() => ()
          | not_a_directory() =>
-           if ends_with_bats(name, k) then add_plain_source(store, xs, child) else store_rewind(mark)
+           if ends_with_bats(name, k) then add_plain_source(store, sources, child) else store_rewind(mark)
        end)
 end
 
 (* The target at the store's path, its sources added: a directory, an archive or a file; nothing when there is
    nothing at the path (as the python) *)
-#pub fn add_target {l,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, path: span,
+#pub fn add_target {l,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, path: span,
   chunk: !$A.arr(byte, lc, CHUNK_BYTES), archive: !$A.arr(byte, la, TEXT_BYTES)): void
 
-implement add_target (store, xs, path, chunk, archive) =
-  case+ walk(store, xs, path, WALK_DEPTH) of
+implement add_target (store, sources, path, chunk, archive) =
+  case+ walk(store, sources, path, WALK_DEPTH) of
   | walked() => ()
   | not_a_directory() =>
     (case+ read_text(store, path, chunk, archive) of
      | ~read_absent() => ()
-     | ~read_too_large() => refuse(store, path, "it is larger than 1048576 bytes")
+     | ~read_too_large() => refuse_over(store, path, "it is larger than ", TEXT_BYTES, " bytes")
      | ~read_unreadable() => refuse(store, path, "it cannot be read")
      | ~read_done(n) =>
-       (case+ read_archive(store, xs, path, archive, n) of
+       (case+ read_archive(store, sources, path, archive, n) of
         | archive_read() => ()
         | archive_malformed() => refuse(store, path, "it is not an archive the audit reads (one disk, members stored or deflated, no ZIP64)")
-        | archive_not() => add_plain_source(store, xs, path)))
+        | archive_not() => add_plain_source(store, sources, path)))
 
 (* ============================================================
    The lock: its packages, found in the repository
@@ -571,22 +585,22 @@ datatype candidate =
   | candidate_namespace of ()  (* <repository>/<first>/<last>/<flat>_<version>.bats *)
   | candidate_last_flat of ()  (* <repository>/<last>/<flat>_<version>.bats *)
 
-fn candidate_path {l,ll,lp:agz} (store: !$A.arr(byte, l, TEXT_BYTES), repository: span, lock: !$A.arr(byte, ll, TEXT_BYTES), x: entry,
+fn candidate_path {l,ll,lp:agz} (store: !$A.arr(byte, l, TEXT_BYTES), repository: span, lock: !$A.arr(byte, ll, TEXT_BYTES), entry: entry,
   which: candidate, path: !$A.arr(byte, lp, PATH_ARRAY)): path_end = let
   val start = path_add_text(path, path_add_span(path, path_fits(0), store, repository), "/")
   val middle = (case+ which of
-    | candidate_flat() => path_add_flat(path, start, lock, TEXT_BYTES, x.name_at, x.name_upto)
+    | candidate_flat() => path_add_flat(path, start, lock, TEXT_BYTES, entry.name_at, entry.name_upto)
     | candidate_last() => let
-        val directory = path_add_text(path, path_add_range(path, start, lock, TEXT_BYTES, x.last_at, x.name_upto), "/")
-      in path_add_range(path, directory, lock, TEXT_BYTES, x.last_at, x.name_upto) end
+        val directory = path_add_text(path, path_add_range(path, start, lock, TEXT_BYTES, entry.last_at, entry.name_upto), "/")
+      in path_add_range(path, directory, lock, TEXT_BYTES, entry.last_at, entry.name_upto) end
     | candidate_namespace() => let
-        val first = path_add_text(path, path_add_range(path, start, lock, TEXT_BYTES, x.name_at, x.first_upto), "/")
-        val last = path_add_text(path, path_add_range(path, first, lock, TEXT_BYTES, x.last_at, x.name_upto), "/")
-      in path_add_flat(path, last, lock, TEXT_BYTES, x.name_at, x.name_upto) end
+        val first = path_add_text(path, path_add_range(path, start, lock, TEXT_BYTES, entry.name_at, entry.first_upto), "/")
+        val last = path_add_text(path, path_add_range(path, first, lock, TEXT_BYTES, entry.last_at, entry.name_upto), "/")
+      in path_add_flat(path, last, lock, TEXT_BYTES, entry.name_at, entry.name_upto) end
     | candidate_last_flat() => let
-        val directory = path_add_text(path, path_add_range(path, start, lock, TEXT_BYTES, x.last_at, x.name_upto), "/")
-      in path_add_flat(path, directory, lock, TEXT_BYTES, x.name_at, x.name_upto) end): path_end
-  val version = path_add_range(path, path_add_text(path, middle, "_"), lock, TEXT_BYTES, x.version_at, x.version_upto)
+        val directory = path_add_text(path, path_add_range(path, start, lock, TEXT_BYTES, entry.last_at, entry.name_upto), "/")
+      in path_add_flat(path, directory, lock, TEXT_BYTES, entry.name_at, entry.name_upto) end): path_end
+  val version = path_add_range(path, path_add_text(path, middle, "_"), lock, TEXT_BYTES, entry.version_at, entry.version_upto)
 in path_add_text(path, version, ".bats") end
 
 datatype candidate_answer =
@@ -596,11 +610,11 @@ datatype candidate_answer =
 
 (* The candidate, audited as a target when there is something at its path; a path longer than PATH_ROOM is absent
    (longer than any path the system opens, 4096 bytes) *)
-fn try_candidate {l,ll,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, repository: span,
-  lock: !$A.arr(byte, ll, TEXT_BYTES), x: entry, which: candidate, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
+fn try_candidate {l,ll,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, repository: span,
+  lock: !$A.arr(byte, ll, TEXT_BYTES), entry: entry, which: candidate, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
   archive: !$A.arr(byte, la, TEXT_BYTES)): candidate_answer = let
   val path = new_path()
-  val end_of_path = candidate_path(store, repository, lock, x, which, path)
+  val end_of_path = candidate_path(store, repository, lock, entry, which, path)
 in
   case+ end_of_path of
   | ~path_does_not_fit() => let
@@ -615,7 +629,7 @@ in
       | ~kept_none() => candidate_failed()
       | ~kept_span(candidate) =>
         if exists_span(store, candidate) then let
-          val () = add_target(store, xs, candidate, chunk, archive)
+          val () = add_target(store, sources, candidate, chunk, archive)
         in candidate_audited() end
         else let
           val () = store_rewind(mark)
@@ -623,20 +637,20 @@ in
     end
 end
 
-fn locate {l,ll,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, repository: span,
-  lock: !$A.arr(byte, ll, TEXT_BYTES), x: entry, chunk: !$A.arr(byte, lc, CHUNK_BYTES), archive: !$A.arr(byte, la, TEXT_BYTES)): void =
-  case+ try_candidate(store, xs, repository, lock, x, candidate_flat(), chunk, archive) of
+fn locate {l,ll,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, repository: span,
+  lock: !$A.arr(byte, ll, TEXT_BYTES), entry: entry, chunk: !$A.arr(byte, lc, CHUNK_BYTES), archive: !$A.arr(byte, la, TEXT_BYTES)): void =
+  case+ try_candidate(store, sources, repository, lock, entry, candidate_flat(), chunk, archive) of
   | candidate_absent() =>
-    (case+ try_candidate(store, xs, repository, lock, x, candidate_last(), chunk, archive) of
+    (case+ try_candidate(store, sources, repository, lock, entry, candidate_last(), chunk, archive) of
      | candidate_absent() =>
-       (case+ try_candidate(store, xs, repository, lock, x, candidate_namespace(), chunk, archive) of
+       (case+ try_candidate(store, sources, repository, lock, entry, candidate_namespace(), chunk, archive) of
         | candidate_absent() =>
-          (case+ try_candidate(store, xs, repository, lock, x, candidate_last_flat(), chunk, archive) of
+          (case+ try_candidate(store, sources, repository, lock, entry, candidate_last_flat(), chunk, archive) of
            | candidate_absent() => let
                val () = print! ("# not in the repository: ")
-               val () = print_span(lock, TEXT_BYTES, x.name_at, x.name_upto)
+               val () = print_span(lock, TEXT_BYTES, entry.name_at, entry.name_upto)
                val () = print! (" ")
-               val () = print_span(lock, TEXT_BYTES, x.version_at, x.version_upto)
+               val () = print_span(lock, TEXT_BYTES, entry.version_at, entry.version_upto)
              in println! () end
            | _ => ())
         | _ => ())
@@ -644,7 +658,7 @@ fn locate {l,ll,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >>
   | _ => ()
 
 fun lock_lines {l,ll,lc,la:agz}{n:nat | n <= TEXT_BYTES}{p:nat | p <= n} .<n - p>.
-  (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, repository: span, lock: !$A.arr(byte, ll, TEXT_BYTES), n: int n,
+  (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, repository: span, lock: !$A.arr(byte, ll, TEXT_BYTES), n: int n,
    p: int p, chunk: !$A.arr(byte, lc, CHUNK_BYTES), archive: !$A.arr(byte, la, TEXT_BYTES)): void = let
   val upto = line_end(lock, n, p)
   val name_at = skip_spaces(lock, n, p, upto)
@@ -654,12 +668,12 @@ fun lock_lines {l,ll,lc,la:agz}{n:nat | n <= TEXT_BYTES}{p:nat | p <= n} .<n - p
   val () = (if name_upto > name_at && version_upto > version_at then let
       val first_upto = find_byte(lock, n, name_at, name_upto, BYTE_SLASH)
       val last_at = after_last_byte(lock, n, name_at, name_upto, BYTE_SLASH)
-      val x = @{name_at= name_at, first_upto= first_upto, last_at= last_at, name_upto= name_upto,
+      val entry = @{name_at= name_at, first_upto= first_upto, last_at= last_at, name_upto= name_upto,
                 version_at= version_at, version_upto= version_upto}: entry
-    in locate(store, xs, repository, lock, x, chunk, archive) end
+    in locate(store, sources, repository, lock, entry, chunk, archive) end
     else ())
 in
-  if upto >= n then () else lock_lines(store, xs, repository, lock, n, upto + 1, chunk, archive)
+  if upto >= n then () else lock_lines(store, sources, repository, lock, n, upto + 1, chunk, archive)
 end
 
 (* The repository's path without the slashes that end it (the python's Path) *)
@@ -671,15 +685,15 @@ fun repository_upto {l:agz}{at:nat}{upto:nat | at <= upto; upto <= TEXT_BYTES} .
 
 (* The packages the lock at the store's path `lock_path` names, found in the repository at `repository`, audited as
    targets; `lock` holds the lock while they are *)
-#pub fn add_lock {l,ll,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, lock_path: span, repository: span,
+#pub fn add_lock {l,ll,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, lock_path: span, repository: span,
   lock: !$A.arr(byte, ll, TEXT_BYTES), chunk: !$A.arr(byte, lc, CHUNK_BYTES), archive: !$A.arr(byte, la, TEXT_BYTES)): void
 
-implement add_lock (store, xs, lock_path, repository, lock, chunk, archive) =
+implement add_lock (store, sources, lock_path, repository, lock, chunk, archive) =
   case+ read_text(store, lock_path, chunk, lock) of
   | ~read_done(n) => let
       val @(at, upto) = repository
       val trimmed = repository_upto(store, at, upto)
-    in lock_lines(store, xs, @(at, trimmed), lock, n, 0, chunk, archive) end
-  | ~read_too_large() => refuse(store, lock_path, "it is larger than 1048576 bytes")
+    in lock_lines(store, sources, @(at, trimmed), lock, n, 0, chunk, archive) end
+  | ~read_too_large() => refuse_over(store, lock_path, "it is larger than ", TEXT_BYTES, " bytes")
   | ~read_absent() => refuse(store, lock_path, "it is not there")
   | ~read_unreadable() => refuse(store, lock_path, "it cannot be read")

@@ -36,15 +36,34 @@ staload "proofs_rows.sats"
    the verdicts file at most VERDICTS_FILE_MOST, and the strings the run keeps at most TEXT_BYTES - STRINGS_FIRST
    bytes; each table is a list as long as its input. *)
 
-(* The word of an argument, and what the argument after an option is *)
-datatype option_word =
-  | word_fail_on of ()
-  | word_lock of ()
-  | word_repository of ()
-  | word_verdicts of ()
-  | word_fixtures of ()
+(* An option that names a path *)
+datatype path_option =
+  | path_lock of ()
+  | path_repository of ()
+  | path_verdicts of ()
+  | path_fixtures of ()
+
+(* An option, which takes the argument after it as its value *)
+datavtype command_option =
+  | option_fail_on of ()
+  | option_path of path_option
+
+(* What an argument that is not an option's value is *)
+datavtype argument_word =
+  | word_option of command_option
   | word_unknown of ()
   | word_target of ()
+
+(* What the next argument is: a word, or the value of an option *)
+datavtype awaiting =
+  | awaiting_word of ()
+  | awaiting_value of command_option
+
+(* An option the arguments end without a value for *)
+fn option_free (wanted: command_option): void =
+  case+ wanted of
+  | ~option_fail_on() => ()
+  | ~option_path(_) => ()
 
 (* A path an option gives, a string of the store *)
 typedef given = @{given= bool, path= span}
@@ -62,12 +81,12 @@ fn usage (): void = let
 in note_failure() end
 
 fn word_of {l:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{p:nat | p <= upto}
-  (args: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, upto: int upto): option_word =
-  if text_is(args, n, p, upto, "--fail-on") then word_fail_on()
-  else if text_is(args, n, p, upto, "--lock") then word_lock()
-  else if text_is(args, n, p, upto, "--repository") then word_repository()
-  else if text_is(args, n, p, upto, "--verdicts") then word_verdicts()
-  else if text_is(args, n, p, upto, "--fixtures") then word_fixtures()
+  (args: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, upto: int upto): argument_word =
+  if text_is(args, n, p, upto, "--fail-on") then word_option(option_fail_on())
+  else if text_is(args, n, p, upto, "--lock") then word_option(option_path(path_lock()))
+  else if text_is(args, n, p, upto, "--repository") then word_option(option_path(path_repository()))
+  else if text_is(args, n, p, upto, "--verdicts") then word_option(option_path(path_verdicts()))
+  else if text_is(args, n, p, upto, "--fixtures") then word_option(option_path(path_fixtures()))
   else if text_at(args, n, p, upto, "--") then word_unknown()
   else word_target()
 
@@ -82,66 +101,72 @@ fn set_fail_on {l:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{p:nat | p 
     val () = println! ()
   in note_failure() end
 
-(* The argument args[p, upto) as what `awaiting` says it is: a target, or the value of an option *)
-fn take_argument {l,ls,lc,la:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{p:nat | p <= upto}
-  (args: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, upto: int upto, awaiting: option_word,
-   store: !$A.arr(byte, ls, TEXT_BYTES), xs: &sources >> sources, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
-   archive: !$A.arr(byte, la, TEXT_BYTES)): void =
-  case+ awaiting of
-  | word_fail_on() => set_fail_on(args, n, p, upto)
-  | word_unknown() => ()
-  | _ =>
+(* The argument args[p, upto) as the value of the option *)
+fn take_value {l,ls:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{p:nat | p <= upto}
+  (args: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, upto: int upto, wanted: command_option,
+   store: !$A.arr(byte, ls, TEXT_BYTES)): void =
+  case+ wanted of
+  | ~option_fail_on() => set_fail_on(args, n, p, upto)
+  | ~option_path(which) =>
     (case+ keep_range(store, args, n, p, upto) of
      | ~kept_none() => ()
      | ~kept_span(path) =>
-       (case+ awaiting of
-        | word_lock() => !g_lock := @{given= true, path= path}
-        | word_repository() => !g_repository := @{given= true, path= path}
-        | word_verdicts() => !g_verdicts := @{given= true, path= path}
-        | word_fixtures() => !g_fixtures := @{given= true, path= path}
-        | _ => add_target(store, xs, path, chunk, archive)))
+       (case+ which of
+        | path_lock() => !g_lock := @{given= true, path= path}
+        | path_repository() => !g_repository := @{given= true, path= path}
+        | path_verdicts() => !g_verdicts := @{given= true, path= path}
+        | path_fixtures() => !g_fixtures := @{given= true, path= path}))
 
-(* The argument args[p, upto), when nothing awaits a value: an option (which then awaits its value) or a target *)
+(* The argument args[p, upto) as a target, kept in the store and added to the sources *)
+fn take_target {l,ls,lc,la:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{p:nat | p <= upto}
+  (args: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, upto: int upto,
+   store: !$A.arr(byte, ls, TEXT_BYTES), sources: &sources >> sources, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
+   archive: !$A.arr(byte, la, TEXT_BYTES)): void =
+  case+ keep_range(store, args, n, p, upto) of
+  | ~kept_none() => ()
+  | ~kept_span(path) => add_target(store, sources, path, chunk, archive)
+
+(* The argument args[p, upto), when it is not an option's value: an option (which then awaits its value) or a
+   target, added to the sources *)
 fn read_word {l,ls,lc,la:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{p:nat | p <= upto}
   (args: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, upto: int upto,
-   store: !$A.arr(byte, ls, TEXT_BYTES), xs: &sources >> sources, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
-   archive: !$A.arr(byte, la, TEXT_BYTES)): option_word =
+   store: !$A.arr(byte, ls, TEXT_BYTES), sources: &sources >> sources, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
+   archive: !$A.arr(byte, la, TEXT_BYTES)): awaiting =
   case+ word_of(args, n, p, upto) of
-  | word_target() => let
-      val () = take_argument(args, n, p, upto, word_target(), store, xs, chunk, archive)
-    in word_target() end
-  | word_unknown() => let
+  | ~word_option(wanted) => awaiting_value(wanted)
+  | ~word_target() => let
+      val () = take_target(args, n, p, upto, store, sources, chunk, archive)
+    in awaiting_word() end
+  | ~word_unknown() => let
       val () = print! ("an option that is not known: ")
       val () = print_span(args, n, p, upto)
       val () = println! ()
       val () = note_failure()
-    in word_target() end
-  | option => option
+    in awaiting_word() end
 
-(* The argument args[p, upto) as what `awaiting` says: an option's value, or (word_target) an option or a target; what
-   the argument after it is *)
+(* The argument args[p, upto) as what `awaiting` says it is; what the argument after it is *)
 fn take_next {l,ls,lc,la:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{p:nat | p <= upto}
-  (args: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, upto: int upto, awaiting: option_word,
-   store: !$A.arr(byte, ls, TEXT_BYTES), xs: &sources >> sources, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
-   archive: !$A.arr(byte, la, TEXT_BYTES)): option_word =
+  (args: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, upto: int upto, awaiting: awaiting,
+   store: !$A.arr(byte, ls, TEXT_BYTES), sources: &sources >> sources, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
+   archive: !$A.arr(byte, la, TEXT_BYTES)): awaiting =
   case+ awaiting of
-  | word_target() => read_word(args, n, p, upto, store, xs, chunk, archive)
-  | _ => let
-      val () = take_argument(args, n, p, upto, awaiting, store, xs, chunk, archive)
-    in word_target() end
+  | ~awaiting_word() => read_word(args, n, p, upto, store, sources, chunk, archive)
+  | ~awaiting_value(wanted) => let
+      val () = take_value(args, n, p, upto, wanted, store)
+    in awaiting_word() end
 
-(* The arguments from p; `awaiting` is the option whose value the one at p is, or word_target *)
+(* The arguments from p; `awaiting` is what the one at p is *)
 fun arguments_loop {l,ls,lc,la:agz}{n:nat | n <= TEXT_BYTES}{p:nat | p <= n} .<n - p>.
-  (args: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, awaiting: option_word,
-   store: !$A.arr(byte, ls, TEXT_BYTES), xs: &sources >> sources, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
+  (args: !$A.arr(byte, l, TEXT_BYTES), n: int n, p: int p, awaiting: awaiting,
+   store: !$A.arr(byte, ls, TEXT_BYTES), sources: &sources >> sources, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
    archive: !$A.arr(byte, la, TEXT_BYTES)): void =
-  if p >= n then (case+ awaiting of word_target() => () | _ => usage())
+  if p >= n then (case+ awaiting of ~awaiting_word() => () | ~awaiting_value(wanted) => (option_free(wanted); usage()))
   else let
     val upto = arg_end(args, n, p)
-    val next = take_next(args, n, p, upto, awaiting, store, xs, chunk, archive)
+    val next = take_next(args, n, p, upto, awaiting, store, sources, chunk, archive)
   in
-    if upto >= n then (case+ next of word_target() => () | _ => usage())
-    else arguments_loop(args, n, upto + 1, next, store, xs, chunk, archive)
+    if upto >= n then (case+ next of ~awaiting_word() => () | ~awaiting_value(wanted) => (option_free(wanted); usage()))
+    else arguments_loop(args, n, upto + 1, next, store, sources, chunk, archive)
   end
 
 fun copy_loop {l,lt:agz}{n:nat | n <= VERDICTS_FILE_MOST}{i:nat | i <= n} .<n - i>.
@@ -163,7 +188,7 @@ in
   else case+ read_text(store, file.path, chunk, text) of
   | ~read_done(n) =>
     if n > VERDICTS_FILE_MOST then let
-      val () = refuse(store, file.path, "the verdicts file is larger than 262144 bytes")
+      val () = refuse_over(store, file.path, "the verdicts file is larger than ", VERDICTS_FILE_MOST, " bytes")
     in bad_none() end
     else let
       val () = copy_loop(store, text, n, 0)
@@ -172,21 +197,21 @@ in
       val () = refuse(store, file.path, "the verdicts file is not there")
     in bad_none() end
   | ~read_too_large() => let
-      val () = refuse(store, file.path, "the verdicts file is larger than 262144 bytes")
+      val () = refuse_over(store, file.path, "the verdicts file is larger than ", VERDICTS_FILE_MOST, " bytes")
     in bad_none() end
   | ~read_unreadable() => let
       val () = refuse(store, file.path, "the verdicts file cannot be read")
     in bad_none() end
 end
 
-fn load_lock {l,lc,la,lt:agz} (store: !$A.arr(byte, l, TEXT_BYTES), xs: &sources >> sources, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
+fn load_lock {l,lc,la,lt:agz} (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, chunk: !$A.arr(byte, lc, CHUNK_BYTES),
   archive: !$A.arr(byte, la, TEXT_BYTES), text: !$A.arr(byte, lt, TEXT_BYTES)): void = let
   val lock = !g_lock
   val repository = !g_repository
 in
   if ~lock.given then ()
   else if ~repository.given then usage()
-  else add_lock(store, xs, lock.path, repository.path, text, chunk, archive)
+  else add_lock(store, sources, lock.path, repository.path, text, chunk, archive)
 end
 
 (* A source that cannot be read is said in the first pass, and counted once *)
@@ -198,6 +223,15 @@ fn cannot_read {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), label: span, pass: 
   in note_failure() end
   else ()
 
+(* cannot_read, for a source larger than the text array *)
+fn cannot_read_large {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), label: span, pass: severity): void =
+  if is_high(pass) then let
+    val () = print! ("# cannot audit ")
+    val () = print_text_span(store, label)
+    val () = println! (": it is larger than ", TEXT_BYTES, " bytes")
+  in note_failure() end
+  else ()
+
 fn audit_read {l,lt,lc:agz} (store: !$A.arr(byte, l, TEXT_BYTES), verdicts: &verdicts >> verdicts, missing: &keys >> keys,
   scopes: &scopes >> scopes, names: source_names, read: text_read, text: !$A.arr(byte, lt, TEXT_BYTES),
   clean: !$A.arr(byte, lc, TEXT_BYTES), pass: severity): void =
@@ -206,15 +240,15 @@ fn audit_read {l,lt,lc:agz} (store: !$A.arr(byte, l, TEXT_BYTES), verdicts: &ver
       val source = @{label= names.label, scope= names.scope, file= names.file}: source_label
     in audit_text(store, verdicts, missing, scopes, source, text, n, clean, pass) end
   | ~read_absent() => cannot_read(store, names.label, pass, "it is not there")
-  | ~read_too_large() => cannot_read(store, names.label, pass, "it is larger than 1048576 bytes")
+  | ~read_too_large() => cannot_read_large(store, names.label, pass)
   | ~read_unreadable() => cannot_read(store, names.label, pass, "it cannot be read")
 
 (* The rows of the pass's severity of every source, in the order of their labels *)
 fun sources_loop {l,lc,la,lt,lk:agz}{n:nat} .<n>.
-  (store: !$A.arr(byte, l, TEXT_BYTES), xs: !sources(n), verdicts: &verdicts >> verdicts, missing: &keys >> keys,
+  (store: !$A.arr(byte, l, TEXT_BYTES), sources: !sources(n), verdicts: &verdicts >> verdicts, missing: &keys >> keys,
    scopes: &scopes >> scopes, chunk: !$A.arr(byte, lc, CHUNK_BYTES), archive: !$A.arr(byte, la, TEXT_BYTES),
    text: !$A.arr(byte, lt, TEXT_BYTES), clean: !$A.arr(byte, lk, TEXT_BYTES), pass: severity): void =
-  case+ xs of
+  case+ sources of
   | sources_none() => ()
   | source_file(names, path, rest) => let
       val () = audit_read(store, verdicts, missing, scopes, names, read_text(store, path, chunk, text), text, clean, pass)
@@ -230,20 +264,20 @@ fn run {l:agz}{n:nat | n <= TEXT_BYTES} (args: !$A.arr(byte, l, TEXT_BYTES), n: 
   val archive = $A.alloc<byte>(TEXT_BYTES)
   val text = $A.alloc<byte>(TEXT_BYTES)
   val clean = $A.alloc<byte>(TEXT_BYTES)
-  var xs: sources = sources_none()
+  var sources: sources = sources_none()
   var verdicts: verdicts = verdicts_none()
   var missing: keys = keys_none()
   var scopes: scopes = scopes_none()
-  val () = arguments_loop(args, n, arg_start(args, n, 0, NEXT_ARGUMENT), word_target(), store, xs, chunk, archive)
+  val () = arguments_loop(args, n, arg_start(args, n, 0, NEXT_ARGUMENT), awaiting_word(), store, sources, chunk, archive)
   val bad = load_verdicts(store, verdicts, chunk, text)
-  val () = load_lock(store, xs, chunk, archive, text)
-  val () = sources_loop(store, xs, verdicts, missing, scopes, chunk, archive, text, clean, severity_high())
-  val () = sources_loop(store, xs, verdicts, missing, scopes, chunk, archive, text, clean, severity_medium())
-  val () = sources_loop(store, xs, verdicts, missing, scopes, chunk, archive, text, clean, severity_low())
+  val () = load_lock(store, sources, chunk, archive, text)
+  val () = sources_loop(store, sources, verdicts, missing, scopes, chunk, archive, text, clean, severity_high())
+  val () = sources_loop(store, sources, verdicts, missing, scopes, chunk, archive, text, clean, severity_medium())
+  val () = sources_loop(store, sources, verdicts, missing, scopes, chunk, archive, text, clean, severity_low())
   val file = !g_verdicts
   val passed = report(store, verdicts, missing, scopes, bad, file.path, !g_fail_on)
   val () = bad_free(bad)
-  val () = sources_free(xs)
+  val () = sources_free(sources)
   val () = verdicts_free(verdicts)
   val () = keys_free(missing)
   val () = scopes_free(scopes)

@@ -31,16 +31,16 @@ implement order_keys (store, first, second) =
     | other => other)
   | other => other
 
-#pub fn print_key {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), x: key): void
+#pub fn print_key {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), key: key): void
 
-implement print_key (store, x) = let
-  val () = print_text_span(store, x.scope)
+implement print_key (store, key) = let
+  val () = print_text_span(store, key.scope)
   val () = print! (" | ")
-  val () = print_text_span(store, x.file)
+  val () = print_text_span(store, key.file)
   val () = print! (" | ")
-  val () = print_text_span(store, x.proof)
+  val () = print_text_span(store, key.proof)
   val () = print! (" | ")
-in print_text_span(store, x.kind) end
+in print_text_span(store, key.kind) end
 
 (* The verdicts, each with its evidence (the fixtures field) and whether a row has used it *)
 #pub datavtype verdicts(int) =
@@ -49,14 +49,14 @@ in print_text_span(store, x.kind) end
 
 #pub vtypedef verdicts = [n:nat] verdicts(n)
 
-fun verdicts_free_loop {n:nat} .<n>. (xs: verdicts(n)): void =
-  case+ xs of
+fun verdicts_free_loop {n:nat} .<n>. (verdicts: verdicts(n)): void =
+  case+ verdicts of
   | ~verdicts_none() => ()
   | ~verdicts_more(_, _, _, rest) => verdicts_free_loop(rest)
 
-#pub fn verdicts_free (xs: verdicts): void
+#pub fn verdicts_free (verdicts: verdicts): void
 
-implement verdicts_free (xs) = verdicts_free_loop(xs)
+implement verdicts_free (verdicts) = verdicts_free_loop(verdicts)
 
 (* The bad verdicts, each with its line *)
 #pub datavtype bad_verdicts(int) =
@@ -68,35 +68,35 @@ implement verdicts_free (xs) = verdicts_free_loop(xs)
 
 #pub vtypedef bad_verdicts = [n:nat] bad_verdicts(n)
 
-fun bad_free_loop {n:nat} .<n>. (xs: bad_verdicts(n)): void =
-  case+ xs of
+fun bad_free_loop {n:nat} .<n>. (bad: bad_verdicts(n)): void =
+  case+ bad of
   | ~bad_none() => ()
   | ~bad_form(_, _, rest) => bad_free_loop(rest)
   | ~bad_second(_, _, rest) => bad_free_loop(rest)
   | ~bad_issue(_, _, rest) => bad_free_loop(rest)
   | ~bad_fixture(_, _, _, rest) => bad_free_loop(rest)
 
-#pub fn bad_free (xs: bad_verdicts): void
+#pub fn bad_free (bad: bad_verdicts): void
 
-implement bad_free (xs) = bad_free_loop(xs)
+implement bad_free (bad) = bad_free_loop(bad)
 
-fun bad_count_loop {n:nat} .<n>. (xs: !bad_verdicts(n)): int n =
-  case+ xs of
+fun bad_count_loop {n:nat} .<n>. (bad: !bad_verdicts(n)): int n =
+  case+ bad of
   | bad_none() => 0
   | bad_form(_, _, rest) => 1 + bad_count_loop(rest)
   | bad_second(_, _, rest) => 1 + bad_count_loop(rest)
   | bad_issue(_, _, rest) => 1 + bad_count_loop(rest)
   | bad_fixture(_, _, _, rest) => 1 + bad_count_loop(rest)
 
-#pub fn bad_count {n:nat} (xs: !bad_verdicts(n)): int n
+#pub fn bad_count {n:nat} (bad: !bad_verdicts(n)): int n
 
-implement bad_count (xs) = bad_count_loop(xs)
+implement bad_count (bad) = bad_count_loop(bad)
 
-fun bad_turn_loop {m,k:nat} .<m>. (xs: bad_verdicts(m), turned: bad_verdicts(k)): bad_verdicts(m + k) =
-  case+ xs of
+fun bad_turn_loop {m,k:nat} .<m>. (bad: bad_verdicts(m), turned: bad_verdicts(k)): bad_verdicts(m + k) =
+  case+ bad of
   | ~bad_none() => turned
   | ~bad_form(line, text, rest) => bad_turn_loop(rest, bad_form(line, text, turned))
-  | ~bad_second(line, x, rest) => bad_turn_loop(rest, bad_second(line, x, turned))
+  | ~bad_second(line, key, rest) => bad_turn_loop(rest, bad_second(line, key, turned))
   | ~bad_issue(line, item, rest) => bad_turn_loop(rest, bad_issue(line, item, turned))
   | ~bad_fixture(line, item, suffix, rest) => bad_turn_loop(rest, bad_fixture(line, item, suffix, turned))
 
@@ -105,38 +105,38 @@ fun bad_turn_loop {m,k:nat} .<m>. (xs: bad_verdicts(m), turned: bad_verdicts(k))
    ============================================================ *)
 
 (* The verdict put in its place by key, or the list as it was when the key has one already *)
-fun insert_loop {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), xs: verdicts(n), x: key, evidence: span)
+fun insert_loop {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), verdicts: verdicts(n), key: key, evidence: span)
   : [m:nat] @(bool, verdicts(m)) =
-  case+ xs of
-  | ~verdicts_none() => @(true, verdicts_more(x, evidence, false, verdicts_none()))
+  case+ verdicts of
+  | ~verdicts_none() => @(true, verdicts_more(key, evidence, false, verdicts_none()))
   | ~verdicts_more(other, other_evidence, used, rest) =>
-    (case+ order_keys(store, x, other) of
-     | order_before() => @(true, verdicts_more(x, evidence, false, verdicts_more(other, other_evidence, used, rest)))
+    (case+ order_keys(store, key, other) of
+     | order_before() => @(true, verdicts_more(key, evidence, false, verdicts_more(other, other_evidence, used, rest)))
      | order_same() => @(false, verdicts_more(other, other_evidence, used, rest))
      | order_after() => let
-         val @(inserted, more) = insert_loop(store, rest, x, evidence)
+         val @(inserted, more) = insert_loop(store, rest, key, evidence)
        in @(inserted, verdicts_more(other, other_evidence, used, more)) end)
 
 #pub datavtype verdict_found =
   | verdict_with of (span)  (* the verdict's evidence *)
   | verdict_without of ()
 
-fun use_loop {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), xs: verdicts(n), x: key): @(verdict_found, verdicts(n)) =
-  case+ xs of
+fun use_loop {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), verdicts: verdicts(n), key: key): @(verdict_found, verdicts(n)) =
+  case+ verdicts of
   | ~verdicts_none() => @(verdict_without(), verdicts_none())
   | ~verdicts_more(other, evidence, used, rest) =>
-    (case+ order_keys(store, x, other) of
+    (case+ order_keys(store, key, other) of
      | order_same() => @(verdict_with(evidence), verdicts_more(other, evidence, true, rest))
      | _ => let
-         val @(found, more) = use_loop(store, rest, x)
+         val @(found, more) = use_loop(store, rest, key)
        in @(found, verdicts_more(other, evidence, used, more)) end)
 
 (* The verdict of the key, marked as used *)
-#pub fn use_verdict {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), xs: &verdicts >> verdicts, x: key): verdict_found
+#pub fn use_verdict {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), verdicts: &verdicts >> verdicts, key: key): verdict_found
 
-implement use_verdict (store, xs, x) = let
-  val @(found, more) = use_loop(store, xs, x)
-in xs := more; found end
+implement use_verdict (store, verdicts, key) = let
+  val @(found, more) = use_loop(store, verdicts, key)
+in verdicts := more; found end
 
 (* ============================================================
    The evidence: items separated by commas
@@ -228,37 +228,37 @@ end end end end end end
 
 fn judge_line {l:agz}{n:nat | n <= TEXT_BYTES}{upto:nat | upto <= n}{p:nat | p <= upto}
   (store: !$A.arr(byte, l, TEXT_BYTES), n: int n, fixtures: span, line: int, p: int p, upto: int upto,
-   xs: &verdicts >> verdicts, bad: bad_verdicts): bad_verdicts = let
+   verdicts: &verdicts >> verdicts, bad: bad_verdicts): bad_verdicts = let
   val first = skip_spaces(store, n, p, upto)
 in
   if first >= upto then bad
   else if byte_in(store, n, first) = BYTE_HASH then bad
   else case+ fields_of(store, n, p, upto) of
   | ~not_six_fields() => bad_form(line, @(p, upto), bad)
-  | ~six_fields(x, evidence) => let
-      val @(inserted, more) = insert_loop(store, xs, x, evidence)
-      val () = xs := more
+  | ~six_fields(key, evidence) => let
+      val @(inserted, more) = insert_loop(store, verdicts, key, evidence)
+      val () = verdicts := more
     in
       if inserted then let
         val @(evidence_at, evidence_upto) = evidence
       in items_loop(store, TEXT_BYTES, fixtures, line, evidence_at, evidence_upto, bad) end
-      else bad_second(line, x, bad)
+      else bad_second(line, key, bad)
     end
 end
 
 fun lines_loop {l:agz}{n:nat | n <= TEXT_BYTES}{p:nat | p <= n} .<n - p>.
   (store: !$A.arr(byte, l, TEXT_BYTES), n: int n, fixtures: span, p: int p, line: int,
-   xs: &verdicts >> verdicts, bad: bad_verdicts): bad_verdicts = let
+   verdicts: &verdicts >> verdicts, bad: bad_verdicts): bad_verdicts = let
   val upto = line_end(store, n, p)
-  val judged = judge_line(store, n, fixtures, line, p, upto, xs, bad)
+  val judged = judge_line(store, n, fixtures, line, p, upto, verdicts, bad)
 in
-  if upto >= n then judged else lines_loop(store, n, fixtures, upto + 1, line + 1, xs, judged)
+  if upto >= n then judged else lines_loop(store, n, fixtures, upto + 1, line + 1, verdicts, judged)
 end
 
 (* The verdicts of store[0, n), the verdicts file, whose fixtures are files of the directory `fixtures`: the
-   verdicts are put in xs, and the bad verdicts are the answer, in the order of their lines *)
+   verdicts are put in `verdicts`, and the bad verdicts are the answer, in the order of their lines *)
 #pub fn read_verdicts {l:agz}{n:nat | n <= VERDICTS_FILE_MOST}
-  (store: !$A.arr(byte, l, TEXT_BYTES), n: int n, fixtures: span, xs: &verdicts >> verdicts): bad_verdicts
+  (store: !$A.arr(byte, l, TEXT_BYTES), n: int n, fixtures: span, verdicts: &verdicts >> verdicts): bad_verdicts
 
-implement read_verdicts (store, n, fixtures, xs) =
-  bad_turn_loop(lines_loop(store, n, fixtures, 0, 1, xs, bad_none()), bad_none())
+implement read_verdicts (store, n, fixtures, verdicts) =
+  bad_turn_loop(lines_loop(store, n, fixtures, 0, 1, verdicts, bad_none()), bad_none())
