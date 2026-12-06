@@ -437,7 +437,8 @@ def run_e2e(members, timings):
                             stdout=subprocess.PIPE, universal_newlines=True).stdout.splitlines()
     last = listed[-1] if listed else ''
     print(last)
-    if not last.endswith(f' in {len(specs_list)} files'):
+    # playwright says `in 1 file` for one spec and `in N files` for more (a group of one spec, perf, is the first)
+    if not last.endswith(f' in {len(specs_list)} file' + ('' if len(specs_list) == 1 else 's')):
         print(f"::error::the group's filters do not name exactly its {len(specs_list)} specs")
         return 1
     os.makedirs(timings, exist_ok=True)

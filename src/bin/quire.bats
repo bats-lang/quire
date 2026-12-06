@@ -2709,6 +2709,8 @@ fn _wire_toc {count:nat} (listeners: regs(count)): regs(count + 9) = let
   val listeners = RCons(listeners, OnEl("next-chapter"), "click", llam(_) => let val () = page_next() in 0 end)
   (* scrolled, the place follows the page, once it rests a moment *)
   val listeners = RCons(listeners, OnEl("page"), "scroll", llam(_) => let
+      (* whether the scroll is one of the page's own, read as it comes (keyword: reader-moved, quire#1347) *)
+      val () = reader_scroll_seen()
       val () = !_scroll_generation := !_scroll_generation + 1
       val generation = !_scroll_generation
       val () = $P.finish<Int>($P.vow($TM.timer_set(150)), llam(_) =>

@@ -650,7 +650,8 @@ class Table(unittest.TestCase):
                 self.assertEqual(picked.static, frozenset(['checkers']))
 
     def test_the_proofs_audit_selects_its_checker_and_the_fixtures_it_names(self):
-        for path in ('tests/static/proofs_audit.py', 'tests/static/proofs_audit_test.py',
+        for path in ('tests/static/lints/src/proofs_analyse.bats', 'tests/static/lints/src/bin/proofs_audit.bats',
+                     'tests/static/proofs-audit/accept/row-with-verdict/verdicts.txt',
                      'tests/static/proofs_audit_verdicts.txt', 'tests/static/proof_sources.py'):
             with self.subTest(path):
                 name, picked = af.classify(path, 'M', af.Tree(str(ROOT)))
