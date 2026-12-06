@@ -192,12 +192,15 @@ is (bats's `fixtures` accepts both forms and cannot refuse one).
 
 ### The solver fixtures written from the sources (keyword: solver fixtures, #837 to #841, pieces of #594)
 
-`tests/static/solver.py` runs the files of `tests/static/solver/{accept,reject}/` with the machine's
+`tests/static/solver/runner` (a bats program, `solver`, quire#1209; `tests/static/run.sh` builds and runs it) runs the files of `tests/static/solver/{accept,reject}/` with the machine's
 patsopt (CI's is the infinite-precision build). A reject fixture has a `.expect` beside it, one block for
 each error patsopt prints (`line`, `function`, the error with its variable numbers as `_`), and passes
-only when the errors are exactly those; one without it fails. `solver.py --record` writes the files to
+only when the errors are exactly those; one without it fails. `solver --record` writes the files to
 read and commit. patsopt reports the first unsolved constraint of a file only, so a fixture holds one
-false claim.
+false claim. Usage: `solver --ats-home DIR --dir DIR --work DIR [--known FILE] [--record] [--only TEXT]... [--quiet]`;
+`--work` is a directory that exists, where patsopt's stdout and stderr are kept in the file `solver-out` (the published
+`file` package has no temporary-directory call yet; `run.sh` gives its own `$TMP`). Its bounds: arguments 4096 bytes,
+patsopt's output and an expect text 524288 bytes (longer fails the fixture, never cut), a name 1023 bytes.
 
 * **Written from the text, not retyped.** `tests/static/proof_sources.py` reads the declarations of
   `src/*.bats` and of the locked packages' archives (array, arith, css: `PROVIDERS`) and writes a
@@ -232,8 +235,8 @@ false claim.
   variables, only where they are literals, so its fixtures call the guard at the literal word of the first constant
   (accept) and at the word one off (reject); the array `iarr_*` rows are the int range, with a `[1 == 2]` probe and the
   largest int plus one (#876).
-* Python, as the checkers they build on: they extend and import `mutation_check.py`
-  and `solver.py`, which read text and run patsopt.
+* Python, as the checkers they build on: they extend and import `mutation_check.py`,
+  which reads text and runs patsopt (the runner of the fixtures is bats, quire#1209).
 
 ### The merge queue (#586)
 
