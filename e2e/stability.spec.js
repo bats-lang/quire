@@ -93,11 +93,32 @@ for (const [name, apply] of Object.entries(changes)) {
     clock (installed before the page opens) runs that debounce now, once
     the page has had the resize */
 async function swapWindow(page, size) {
-  // listening before the window changes, so the resize is never missed
-  await page.evaluate(() => { window.resized = new Promise(done => window.addEventListener('resize', () => done(), { once: true })); });
+  await resizeWindow(page, size);
+  await page.clock.runFor(250);
+}
+
+/** Changes the window to size and waits for the page to have the resize
+    and the browser's own scroll that it makes (its scroll anchoring keeps
+    the screen's first line in its node, keyword: reader-moved,
+    quire#1347): that scroll comes with the next frame, not with the fake
+    clock, and its rest (150 ms) is to be set before the clock runs the
+    relayout's wait (200 ms). A window whose page did not move (its lines
+    kept their length) has no such scroll */
+async function resizeWindow(page, size) {
+  // listening before the window changes, so neither event is missed
+  await page.evaluate(() => {
+    const doc = document.getElementById('page');
+    window.resized = new Promise(done => window.addEventListener('resize', () => done(), { once: true }));
+    window.swapFrom = doc ? [doc.scrollTop, doc.scrollLeft] : null;
+    window.swapScrolled = doc ? new Promise(done => doc.addEventListener('scroll', () => done(), { once: true })) : null;
+  });
   await page.setViewportSize(size);
   await page.evaluate(() => window.resized);
-  await page.clock.runFor(250);
+  await page.evaluate(() => {
+    const doc = document.getElementById('page');
+    const moved = doc && window.swapFrom && (doc.scrollTop !== window.swapFrom[0] || doc.scrollLeft !== window.swapFrom[1]);
+    return moved ? window.swapScrolled : null;
+  });
 }
 
 /** Listens for the page's next scroll event, before the scroll is made */
@@ -309,6 +330,44 @@ test('scrolled, a hand scroll still resting when the window swaps is the reader\
   expect(top).not.toBe(was);
   await page.evaluate(() => { window.fontsHeld = true; });
   await swapWindow(page, { width: size.height, height: size.width });
+  await page.evaluate(() => window.fontsLet());
+  await rested(page);
+  await expect.poll(() => topParagraph(page)).toBe(top);
+});
+
+// scrolled, two changes of the window before the browser's first scroll has rested (a window dragged to a new size, a
+// rotation and the system bars' report close together) are both the page's own scrolls (keyword: reader-moved,
+// quire#1347): the browser anchors the page again at the second, and the place stays the paragraph kept. The clock is
+// held, so the second change comes before the first scroll's rest; the fonts' event is held as above
+test('scrolled, two window changes within a scroll\'s rest keep the paragraph', async ({ page }) => {
+  await page.addInitScript(holdFonts);
+  await page.clock.install();
+  await page.goto('/');
+  const size = page.viewportSize();
+  await importFiles(page, [epubFile(paged)], 1);
+  await openBook(page, paged.title);
+  await change(page, 'Page', sheet => group(sheet, 'Layout', 'Scroll'));
+  // a third of the way down, the top of the screen 8 px above the end of a paragraph: the next one is the place
+  await scrollListening(page);
+  await bookPage(page).evaluate(doc => {
+    const c = doc.getBoundingClientRect();
+    doc.scrollTop = doc.scrollHeight / 3;
+    const ps = [...doc.querySelectorAll('p')];
+    const at = ps.findIndex(e => e.getBoundingClientRect().top >= c.top);
+    const before = ps[at - 1].getBoundingClientRect();
+    doc.scrollTop += before.bottom - 8 - c.top;
+  });
+  await scrollRested(page);
+  await settled(page);
+  const top = await topParagraph(page);
+  expect(top).toBeTruthy();
+  // from here only runFor moves the app's timers
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await page.evaluate(() => { window.fontsHeld = true; });
+  await resizeWindow(page, { width: size.height, height: size.width });
+  // the second change, inside the first scroll's rest, to a width between the two, which lays the lines out anew
+  await resizeWindow(page, { width: Math.round(size.width * 1.3), height: size.width });
+  await page.clock.runFor(250);
   await page.evaluate(() => window.fontsLet());
   await rested(page);
   await expect.poll(() => topParagraph(page)).toBe(top);

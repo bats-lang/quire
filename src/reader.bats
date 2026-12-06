@@ -293,6 +293,10 @@ val _page_height = ref<int>(0)
    finds the page elsewhere is the reader's hand (#485) *)
 val _scroll_set = ref<int>(0)
 
+(* Whether a scroll of the reader's has come since the last scroll's rest: one that found the page elsewhere than
+   _scroll_set as it came (reader_scroll_seen), cleared by the rest (reader_scrolled; keyword: reader-moved, quire#1347) *)
+val _scroll_by_hand = ref<bool>(false)
+
 (* The way the book reads, from its spine (spine_rtl): taps, keys and
    drags take the next page of a book read right to left to be on the
    left, its pages go on to the left too (unless it is set vertically,
@@ -7369,7 +7373,9 @@ fn _scrolled_to_node (): void = if !_relayout_wait <> 0 then !_anchor_kept := _a
    takes): scrolled, the place follows the screenful now shown *)
 #pub fn reader_scrolled (): void
 
-implement reader_scrolled () =
+implement reader_scrolled () = let
+  val () = !_scroll_by_hand := false
+in
   if ~_scrolled() then ()
   else case+ reading_get() of
   | @(page, page_count, chapter, chapter_count) => let
@@ -7408,6 +7414,19 @@ implement reader_scrolled () =
         end
       end
     end
+end
+
+(* A scroll of the page has come (its rest is 150 ms on): scrolled, one that finds the page elsewhere than _scroll_set is
+   the reader's, which a change of the area before its rest must not take for the page's own (keyword: reader-moved,
+   quire#1347); the browser's scroll at a change (its anchoring) finds the page where reader_relayout_later read it *)
+#pub fn reader_scroll_seen (): void
+
+implement reader_scroll_seen () =
+  if ~_scrolled() then ()
+  else case+ reading_get() of
+  | @(page, _, _, _) => let
+      val top = _scroll_top(page)
+    in if top - !_scroll_set <= 2 && !_scroll_set - top <= 2 then () else !_scroll_by_hand := true end
 
 (* The reader turns the page on or back. Reading on from where a jump
    landed keeps that place: the positions jumped from are forgotten, and
@@ -8273,15 +8292,16 @@ implement reader_relayout () = _relayout()
 
 (* A relayout asked for after the area changed (bars: by the app's bars): its number, which the wait's end gives back
    (reader_relayout_due); a move of the reader's before the end does it at once (keyword: reader-moved) *)
-#pub fun reader_relayout_later (bars: bool, scrolling: bool): int
-implement reader_relayout_later (bars, scrolling) = let
+#pub fun reader_relayout_later (bars: bool): int
+implement reader_relayout_later (bars) = let
   val () = !_relayout_generation := !_relayout_generation + 1
   val () = !_relayout_wait := (if bars then 2 else 1)
   (* scrolled, where the page is now: the browser has kept the screen's first line in its node as the area changed (its
      scroll anchoring), a scroll of the page's own that reader_scrolled then takes for none of the reader's (keyword:
-     reader-moved, quire#1347). Not while the reader is scrolling (scrolling: a scroll's rest is still to come): the page
-     is then where the reader's scroll and the browser's together put it, and its rest takes it as the reader's move *)
-  val () = (if scrolling then () else if _scrolled() then (case+ reading_get() of @(page, _, _, _) => !_scroll_set := _scroll_top(page)) else ())
+     reader-moved, quire#1347). Not while a scroll of the reader's waits for its rest (_scroll_by_hand): the page is then
+     where the reader's scroll and the browser's together put it, and that rest takes it as the reader's move. A scroll
+     the browser made at an earlier change is the page's own, so a second change before its rest records the page again *)
+  val () = (if !_scroll_by_hand then () else if _scrolled() then (case+ reading_get() of @(page, _, _, _) => !_scroll_set := _scroll_top(page)) else ())
 in !_relayout_generation end
 
 (* The wait of relayout number generation is over: it is done (run: the reader is shown) unless a later ask or a move
