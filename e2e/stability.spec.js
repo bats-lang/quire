@@ -274,6 +274,46 @@ test('scrolled, the scroll a window swap makes itself is not the reader\'s move'
   await expect.poll(() => topParagraph(page)).toBe(top);
 });
 
+// scrolled, a hand scroll whose rest (150 ms) is still to come when the window swaps is the reader's move, though the
+// browser's scroll at the swap has moved the page too (keyword: reader-moved, quire#1347): the page is not where the
+// browser alone put it, and the swap keeps the paragraph the hand scroll brought to the top, not the place before it.
+// The clock is held from the hand scroll on, so the swap comes before its rest; the hand scroll ends at a paragraph's
+// start, so the browser's anchoring keeps that paragraph at the top; the fonts' event is held as above
+test('scrolled, a hand scroll still resting when the window swaps is the reader\'s move', async ({ page }) => {
+  await page.addInitScript(holdFonts);
+  await page.clock.install();
+  await page.goto('/');
+  const size = page.viewportSize();
+  await importFiles(page, [epubFile(paged)], 1);
+  await openBook(page, paged.title);
+  await change(page, 'Page', sheet => group(sheet, 'Layout', 'Scroll'));
+  await scrollListening(page);
+  await bookPage(page).evaluate(doc => { doc.scrollTop = doc.scrollHeight / 3; });
+  await scrollRested(page);
+  await settled(page);
+  const was = await topParagraph(page);
+  // from here only runFor moves the app's timers
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  // three paragraphs down by hand, the top of the screen at the start of a paragraph
+  await scrollListening(page);
+  await bookPage(page).evaluate(doc => {
+    const c = doc.getBoundingClientRect();
+    const ps = [...doc.querySelectorAll('p')];
+    const at = ps.findIndex(e => e.getBoundingClientRect().top >= c.top - 2);
+    doc.scrollTop += ps[at + 3].getBoundingClientRect().top - c.top;
+  });
+  // the app has the scroll; its rest is still to come
+  await page.evaluate(() => window.scrolled);
+  const top = await topParagraph(page);
+  expect(top).toBeTruthy();
+  expect(top).not.toBe(was);
+  await page.evaluate(() => { window.fontsHeld = true; });
+  await swapWindow(page, { width: size.height, height: size.width });
+  await page.evaluate(() => window.fontsLet());
+  await rested(page);
+  await expect.poll(() => topParagraph(page)).toBe(top);
+});
+
 /** A hand scroll of less than half a screen down the page, far enough
     that another paragraph is at the top, then the app rests */
 async function scrollByHand(page) {

@@ -8273,14 +8273,15 @@ implement reader_relayout () = _relayout()
 
 (* A relayout asked for after the area changed (bars: by the app's bars): its number, which the wait's end gives back
    (reader_relayout_due); a move of the reader's before the end does it at once (keyword: reader-moved) *)
-#pub fun reader_relayout_later (bars: bool): int
-implement reader_relayout_later (bars) = let
+#pub fun reader_relayout_later (bars: bool, scrolling: bool): int
+implement reader_relayout_later (bars, scrolling) = let
   val () = !_relayout_generation := !_relayout_generation + 1
   val () = !_relayout_wait := (if bars then 2 else 1)
   (* scrolled, where the page is now: the browser has kept the screen's first line in its node as the area changed (its
      scroll anchoring), a scroll of the page's own that reader_scrolled then takes for none of the reader's (keyword:
-     reader-moved, quire#1347) *)
-  val () = (if _scrolled() then (case+ reading_get() of @(page, _, _, _) => !_scroll_set := _scroll_top(page)) else ())
+     reader-moved, quire#1347). Not while the reader is scrolling (scrolling: a scroll's rest is still to come): the page
+     is then where the reader's scroll and the browser's together put it, and its rest takes it as the reader's move *)
+  val () = (if scrolling then () else if _scrolled() then (case+ reading_get() of @(page, _, _, _) => !_scroll_set := _scroll_top(page)) else ())
 in !_relayout_generation end
 
 (* The wait of relayout number generation is over: it is done (run: the reader is shown) unless a later ask or a move

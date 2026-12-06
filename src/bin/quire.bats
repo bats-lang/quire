@@ -1135,10 +1135,15 @@ fn _fonts_arrived (): void =
   end
   else ()
 
+(* The page's scrolls, numbered, so only the last one's rest counts, and the number of the last whose rest has come: a
+   scroll whose rest is still to come (the two differ) is one the reader is making (keyword: reader-moved, quire#1347) *)
+val _scroll_generation = ref<int>(0)
+val _scroll_rested = ref<int>(0)
+
 (* The chapter laid out again once the area has settled: a resize, or the app's bars shown or hidden (the latest asks, the
    earlier are dropped; a move of the reader's before the 200 ms are over does it first, keyword: reader-moved, quire#1318) *)
 fn _relayout_later (bars: bool): void = let
-  val generation = reader_relayout_later(bars)
+  val generation = reader_relayout_later(bars, !_scroll_generation <> !_scroll_rested)
 in
   $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) => reader_relayout_due(generation, _in_reader()))
 end
@@ -2632,9 +2637,6 @@ fn _gestures_start (): void = let
   val () = $GT.gestures_region(state, IMAGE_REGION, $GP.NoRegion(), image_zoom_axes(), true, false, $GT.DevTouch())
 in _gestures_put(GSome(state, $GS.gestures_source_new())) end
 
-(* The page's scrolls, numbered, so only the last one's rest counts *)
-val _scroll_generation = ref<int>(0)
-
 (* The catalogues: one opened, removed or added, or done (or a click
    outside); a catalogue browsed: a link followed, a book got, Back,
    Close, the next and previous pages, and its search (its button, or
@@ -2712,7 +2714,7 @@ fn _wire_toc {count:nat} (listeners: regs(count)): regs(count + 9) = let
       val () = !_scroll_generation := !_scroll_generation + 1
       val generation = !_scroll_generation
       val () = $P.finish<Int>($P.vow($TM.timer_set(150)), llam(_) =>
-          if !_scroll_generation = generation then reader_scrolled() else ())
+          if !_scroll_generation = generation then let val () = !_scroll_rested := generation in reader_scrolled() end else ())
     in 0 end)
   (* the scrubber: a drag shows where it would go, letting go goes there *)
   val listeners = RCons(listeners, OnEl("scrubber-track"), "pointerdown", llam(h) => let
