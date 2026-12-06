@@ -150,8 +150,21 @@ export async function heldTools(page) {
   // installed once; each hold pauses it, each release lets it run
   await page.clock.install();
   // (the page's own now: it is ahead of the machine's after the first hold)
-  const hold = async () => page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
-  const release = async () => { await page.clock.resume(); await settled(page); };
+  // scratch (quire#1333, never merged): the step held is the browser's decompression of the chapter (the bridge's
+  // decompress_outside builds a DecompressionStream for each chapter it loads), whose output waits for the release
+  await page.evaluate(() => {
+    const Real = window.DecompressionStream;
+    window.DecompressionStream = function (format) {
+      const real = new Real(format);
+      const gate = window.__decompressGate;
+      if (!gate) return real;
+      const reader = real.readable.getReader();
+      const readable = new ReadableStream({ async pull(controller) { await gate; const { done, value } = await reader.read(); if (done) controller.close(); else controller.enqueue(value); } });
+      return { writable: real.writable, readable };
+    };
+  });
+  const hold = async () => page.evaluate(() => { window.__decompressGate = new Promise((resolve) => { window.__decompressRelease = resolve; }); });
+  const release = async () => { await page.evaluate(() => { window.__decompressGate = null; window.__decompressRelease(); }); await settled(page); };
   const expectEnd = async (move, from, held) => {
     const want = move.ends(from);
     const last = (await where(page)).t;
