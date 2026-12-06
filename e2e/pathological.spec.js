@@ -881,57 +881,89 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
   // last word: the step lands where the move said, and the page stays
   for (const held of ['jump', 'search']) test(`every move made while a ${held === 'search' ? 'search result\'s jump' : held} is held is where the reader ends, and stays`, async ({ page }) => {
     test.setTimeout(sizedTo(page) < 0.5 ? 1500000 : 1200000);
+    // quire#1333: the time of each step, in the run's output (the machine's clock: the page's is held)
+    let mark = performance.now();
+    const steps = [];
+    const step = (name) => { const now = performance.now(); steps.push(`${name} ${Math.round(now - mark)}`); mark = now; };
+    const logSteps = (what) => { console.log(`quire#1333 ${held} ${test.info().project.name} ${what}: ${steps.join(', ')} ms`); steps.length = 0; };
     const errors = await start(page);
     await openTimed(page, unbrokenBook());
     await settled(page);
     await slow(bookPage(page)).toContainText('Unbroken chapter');
     const { moves, hold, release, expectEnd } = await heldTools(page);
+    step('open');
     // the page a jump with no move made returns to: on and back are by it (the chapter is one paragraph, whose node the position keeps)
     let returned = 0;
     if (held === 'jump') {
       await page.keyboard.press('Home');
       for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
       await settled(page);
+      step('walk');
       await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
+      step('search');
       await goToResult(page);
       await settled(page);
+      step('result');
       await closeSearch(page);
       await settled(page);
+      step('close');
       returned = (await where(page)).p;
+      logSteps('setup');
     }
     if (held === 'jump') for (const move of moves) {
       // from page 4, so that a move back or on has a page of its own
       await page.keyboard.press('Home');
       for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
       await settled(page);
+      step('walk');
       const from = returned;
       await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
+      step('search');
       await goToResult(page);
       await settled(page);
+      step('result');
       await hold();
+      step('hold');
       await closeSearch(page);
+      step('close');
       await move.make();
+      step('move');
       await release();
+      step('release');
       await expectEnd(move, from, 'the jump is held');
+      step('check');
+      logSteps(move.name);
     }
     // a jump to a result's node (the jump's page is 0 and the node it shows is on another): on and back are by the page of the node
     if (held === 'search') {
       await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
+      step('search');
       await goToResult(page);
       await settled(page);
+      step('result');
       const hit = (await where(page)).p;
       await closeSearch(page);
       await settled(page);
+      step('close');
+      logSteps('setup');
       const result = () => searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first();
       for (const move of moves.slice(2)) {
         await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
+        step('search');
         await hold();
+        step('hold');
         await result().click();
+        step('click');
         await move.make();
+        step('move');
         await release();
+        step('release');
         await expectEnd(move, hit, 'the search result\'s jump is held');
+        step('check');
         await closeSearch(page);
         await settled(page);
+        step('close');
+        logSteps(move.name);
       }
     }
     expect(errors).toEqual([]);
