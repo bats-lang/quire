@@ -433,6 +433,17 @@ def run_e2e(members, timings):
         print(f"::error::the group's filters do not name exactly its {len(specs_list)} specs")
         return 1
     os.makedirs(timings, exist_ok=True)
+    workers = os.environ.get('E2E_WORKERS')
+    if workers:
+        # bats-lang/pwa#364 measurement branch only: gen-pwa test's two runs (the @serial tests on one worker,
+        # then the others), each as the caller's run, the others on E2E_WORKERS workers, their reports named as gen-pwa names them
+        statuses = []
+        for name, chosen in (('serial', ['--grep', '@serial', '--workers=1']), ('parallel', ['--grep-invert', '@serial', f'--workers={workers}'])):
+            statuses.append(subprocess.run([os.path.join(ROOT, 'dist', 'debug', 'gen-pwa'), 'test', '--timings', timings, '--',
+                                            '--pass-with-no-tests'] + chosen + ['--reporter=list,html,json,./e2e/evidence-reporter.js'] + specs_list,
+                                           cwd=ROOT).returncode)
+            os.rename(os.path.join(timings, 'run.json'), os.path.join(timings, name + '.json'))
+        return max(statuses)
     return subprocess.run([os.path.join(ROOT, 'dist', 'debug', 'gen-pwa'), 'test', '--timings', timings, '--',
                            '--reporter=list,html,json,./e2e/evidence-reporter.js'] + specs_list, cwd=ROOT).returncode
 

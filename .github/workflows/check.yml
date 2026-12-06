@@ -23,6 +23,11 @@ on:
   # The relock workflow starts it on its relock/<date> branch: a pull
   # request opened with GITHUB_TOKEN starts no workflow by itself
   workflow_dispatch:
+    # bats-lang/pwa#364 measurement branch only: the sync group's parallel run on this many workers
+    inputs:
+      e2e_workers:
+        required: false
+        default: ''
   # A check of main from nothing every night: the pull requests' and the
   # queue's runs restore the compiler's cache, and a push to main builds cold,
   # so this is the check that does not depend on any cache, with the toolchain
@@ -42,7 +47,7 @@ on:
 # sha. A cancelled run's `check` belongs to a head or group that is gone; the
 # required status of the live one is its own run's.
 concurrency:
-  group: check-${{ github.event_name }}-${{ github.event.pull_request.draft && 'draft-' || '' }}${{ github.event.pull_request.number || (github.event_name == 'merge_group' && github.ref) || github.sha }}
+  group: check-${{ github.event_name }}-${{ github.event.pull_request.draft && 'draft-' || '' }}${{ github.event.pull_request.number || (github.event_name == 'merge_group' && github.ref) || github.sha }}${{ inputs.e2e_workers }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.event.action == 'destroyed') }}
 
 # The retry of the uploads the later jobs need (#1109, keyword: upload retry):
@@ -452,7 +457,7 @@ jobs:
   static:
     needs: [plan, queue, checked]
     # a draft runs plan, checked and build only (#978, keyword: draft)
-    if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.e2e_workers
     runs-on: ubuntu-24.04
     # the queue's memo is downloaded from its run on a push to main (keyword: memo transfer, #1113)
     permissions:
@@ -585,7 +590,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.plan.outputs.e2e_jobs) }}
+        group: ${{ inputs.e2e_workers && fromJSON('["sync"]') || fromJSON(needs.plan.outputs.e2e_jobs) }}
     name: e2e (${{ matrix.group }})
     # Whether the plan selected a spec of this group (#619); if not, the job
     # ends here: every step below is skipped and the job still passes, as the
@@ -669,6 +674,7 @@ jobs:
         run: scripts/ci-groups.py e2e ${{ matrix.group }} "$RUNNER_TEMP/e2e-timings"
         env:
           PLAYWRIGHT_HTML_OPEN: never
+          E2E_WORKERS: ${{ inputs.e2e_workers }}
 
       # A red whose evidence is missing is its own failure, named, and the one to fix first (#575): a test
       # that failed with EVIDENCE MISSING (the stall watch's check), or a timeout that left no kernel ring.
@@ -926,7 +932,7 @@ jobs:
   android:
     needs: [build, checked]
     # a draft runs plan, checked and build only (#978, keyword: draft); not if the app failed (#974)
-    if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.e2e_workers
     # Pinned by commit; the relock workflow moves it (#203)
     uses: bats-lang/pwa/.github/workflows/android.yml@c43c863289cd2e92d17333982270846c87286a3b # pwa main c43c863
     secrets: inherit
