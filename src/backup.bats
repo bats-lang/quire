@@ -660,14 +660,20 @@ in
       val @(name_frozen, name_bytes) = $A.freeze<byte>(file_name)
       val () = (if _shares_file() then let
           (* the sheet takes the bytes as it is called *)
-          val sharing = $SH.share_file(name_bytes, 17, file_bytes, total, mime_bytes, 16)
+          val sharing = $SH.share_file_answer(name_bytes, 17, file_bytes, total, mime_bytes, 16)
         in
-          $P.finish<$SH.file_share_outcome>(sharing, llam(outcome) =>
-            $P.resolve<export_outcome>(resolver, (case+ outcome of
-              | $SH.FileShared() => ExportedByShare()
-              | $SH.FileShareCancelled() => ExportCancelled()
-              | $SH.FileShareFailed() => ExportNotShared()
-              | $SH.FilesNotShareable() => ExportNotShared())))
+          $P.finish<$SH.file_share_answer>(sharing, llam(answer) =>
+            $P.resolve<export_outcome>(resolver, (case+ answer of
+              | ~$SH.FileAnswerShared() => ExportedByShare()
+              | ~$SH.FileAnswerCancelled() => ExportCancelled()
+              | ~$SH.FileAnswerNotShareable() => ExportNotShared()
+              | ~$SH.FileAnswerFailed(text) => let val () = notice_file_share_failed("FileAnswerFailed", text) in ExportNotShared() end
+              | ~$SH.FileAnswerRejected(text) => let val () = notice_file_share_failed("FileAnswerRejected", text) in ExportNotShared() end
+              | ~$SH.FileAnswerCacheRejected(text) => let val () = notice_file_share_failed("FileAnswerCacheRejected", text) in ExportNotShared() end
+              | ~$SH.FileAnswerThrown(text) => let val () = notice_file_share_failed("FileAnswerThrown", text) in ExportNotShared() end
+              | ~$SH.FileAnswerUnexpected(code) => let
+                  val () = notice_unexpected("sharing the backup", "share_file_answer", CaseNumbered("FileAnswerUnexpected", code), NoAnswer())
+                in ExportNotShared() end)))
         end else let
           val () = $BL.download_blob(file_bytes, total, mime_bytes, 16, name_bytes, 17)
         in $P.resolve<export_outcome>(resolver, ExportedByDownload()) end)
