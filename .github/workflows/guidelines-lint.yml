@@ -19,6 +19,9 @@ name: guidelines-lint
 # nothing of the PR and pass the text to the script in the event payload only, never through a
 # shell, so no code of the PR runs (the same reasoning as bridge's review gate).
 # It is not a required check: it reports.
+#
+# Queue flood (quire#1221, ci.md "Queue flood"): a comment on a ticket is skipped by the job's `if`, and
+# the group is the job's, by kind and number, so a skipped job never joins it.
 on:
   issue_comment:
     types: [created, edited]
@@ -27,14 +30,13 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: guidelines-lint-${{ github.event.issue.number }}
-  cancel-in-progress: true
-
 jobs:
   lint:
-    # a comment of the workflow's own bot is the lint's answer, not a text to lint
-    if: github.event.comment.user.type != 'Bot'
+    # a comment on a ticket is no text to lint, nor is the bot's own: the job is skipped, so it asks for no runner
+    if: github.event.comment.user.type != 'Bot' && (github.event_name == 'issues' || github.event.issue.pull_request)
+    concurrency:
+      group: guidelines-lint-${{ github.event_name == 'issues' && 'ticket' || 'pull' }}-${{ github.event.issue.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     permissions:
       contents: read

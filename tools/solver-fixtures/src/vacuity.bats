@@ -1,6 +1,6 @@
 (* vacuity: the fixtures that show a flagged context is not contradictory, solver_fixtures vacuity of quire#840 and #841.
 
-   proofs_audit.py flags the places where the solver's context can get contradictory, and every flagged place has a
+   lints/proofs_audit flags the places where the solver's context can get contradictory, and every flagged place has a
    verdict (tests/static/proofs_audit_verdicts.txt) naming the fixtures written here. A fixture is the proof that contains
    the flagged place, with what it uses, copied from the text of the module or of the locked package, and one change that
    makes a claim false inside the flagged context. A context that is contradictory proves any claim, so the solver would

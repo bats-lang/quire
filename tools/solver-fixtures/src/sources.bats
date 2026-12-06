@@ -1,9 +1,9 @@
-(* sources: the proofs of the modules and locked packages as standalone ATS (keyword: solver fixtures; proof_sources.py of quire#837).
+(* sources: the proofs of the modules and locked packages as standalone ATS (keyword: solver fixtures; quire#837).
 
    The fixtures of tests/static/solver are generated from the text of the proofs, not retyped: a
    fixture holds the declarations a proof uses (its closure), as the module states them, so a change
    to a lemma or a dataprop changes what the fixture says and the check fails until the fixture is
-   written again. A module's text is read into top-level declaration blocks (the heads proofs_audit.py
+   written again. A module's text is read into top-level declaration blocks (the heads lints/proofs_audit
    knows), the names a block mentions are followed, and the blocks are written as a .dats that needs
    only the prelude.
 
@@ -111,7 +111,7 @@ implement nmods () = !g_nmods
 implement b_is_declaration (b) = b_pub(b) && (b_kind(b) = 4 || b_kind(b) = 5)
 
 (* ------------------------------------------------------------------ *)
-(* strip: the text without comments (nested) and strings, line count kept (proofs_audit.py) *)
+(* strip: the text without comments (nested) and strings, line count kept (lints/proofs_audit) *)
 
 (* What a blanked byte leaves: a newline stays, the continuation bytes of a character leave nothing,
    anything else is a space; the position after it *)
@@ -155,7 +155,7 @@ fun strip_go {f:nat} .<f>. (fuel: int f, start: Int, len: Int, i: Int, w: Int, d
   end
 
 (* ------------------------------------------------------------------ *)
-(* The heads of the blocks (proofs_audit.py knows the same ones) *)
+(* The heads of the blocks (lints/proofs_audit knows the same ones) *)
 
 fun pool_lit {n:nat}{i:nat | i <= n} .<n - i>.
   (p: Int, lit: string n, n: int n, i: int i): bool =

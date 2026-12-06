@@ -29,8 +29,6 @@ staload "unreadable.sats"
 staload "mem.sats"
 staload "notice.sats"
 
-implement $P.dispose<$IDB.stored>(_) = ()
-
 (* A record longer than this is not one of the library's *)
 #define RECORD_MAX 65536
 
@@ -702,7 +700,7 @@ fun _read_entries {l:agz}{owner:addr}{n:nat}{at:nat | at <= n}{count,kept:nat | 
    every cause into one, this keeps the browser's reason (#374): the
    screen offers what fits it. *)
 #pub datavtype library_content =
-  | {arena_loc,piece_loc:agz}{content_size:pos} LibraryContent of (piece_owner(content_size, arena_loc), $A.arrx(byte, piece_loc, content_size, arena_loc), int content_size)
+  | {arena_loc:addr}{piece_loc:agz}{content_size:pos} LibraryContent of (piece_owner(content_size, arena_loc), $A.arrx(byte, piece_loc, content_size, arena_loc), int content_size)
   | LibraryNone of ()
   | LibraryFailed of (failure_found)
 
@@ -1527,10 +1525,10 @@ in free_each(batch) end
 implement batch_commit {count} (batch) = let
   val size = _batch_size(batch)
 in
-  if size <= 0 then let val () = batch_free(batch) in $P.ret<$IDB.stored>($IDB.Stored()) end
-  else if size > 268435456 then let val () = batch_free(batch) in $P.ret<$IDB.stored>($IDB.NotStored()) end
+  if size <= 0 then let val () = batch_free(batch) in stored_kept() end
+  else if size > 268435456 then let val () = batch_free(batch) in stored_refused() end
   else (case+ piece_new(size) of
-    | ~NoPiece() => let val () = batch_free(batch) in $P.ret<$IDB.stored>($IDB.NotStored()) end
+    | ~NoPiece() => let val () = batch_free(batch) in stored_refused() end
     | ~Piece(owner, out) => let
         val () = _batch_fill(out, size, 0, batch)
         val () = batch_free(batch)
