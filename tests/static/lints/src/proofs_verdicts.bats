@@ -27,9 +27,12 @@ implement order_keys (store, first, second) =
   | order_same() => (case+ order_spans(store, first.file, second.file) of
     | order_same() => (case+ order_spans(store, first.proof, second.proof) of
       | order_same() => order_spans(store, first.kind, second.kind)
-      | other => other)
-    | other => other)
-  | other => other
+      | order_before() => order_before()
+      | order_after() => order_after())
+    | order_before() => order_before()
+    | order_after() => order_after())
+  | order_before() => order_before()
+  | order_after() => order_after()
 
 #pub fn print_key {l:agz} (store: !$A.arr(byte, l, TEXT_BYTES), key: key): void
 

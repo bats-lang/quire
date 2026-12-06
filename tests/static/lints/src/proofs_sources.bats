@@ -221,8 +221,8 @@ in add_source(store, sources, node_file(@{label= path, scope= quire_scope(), fil
    ============================================================ *)
 
 (* The bytes of a zip archive's records that the audit reads, by name *)
-macdef ZIP_SIGNATURE_FIRST = 80   (* `P` *)
-macdef ZIP_SIGNATURE_SECOND = 75  (* `K` *)
+macdef ZIP_SIGNATURE_FIRST = char2int0('P')
+macdef ZIP_SIGNATURE_SECOND = char2int0('K')
 macdef ZIP_END_THIRD = 5          (* PK\5\6: the end of the central directory *)
 macdef ZIP_END_FOURTH = 6
 macdef ZIP_ENTRY_THIRD = 1        (* PK\1\2: an entry of the central directory *)
@@ -442,7 +442,9 @@ implement read_member (store, path, place, chunk, archive, text) =
           | ~inflated_bytes(length) => read_done(length)
           | ~inflated_malformed() => read_unreadable()
           | ~inflated_too_large() => read_too_large()))
-  | other => other
+  | ~read_absent() => read_absent()
+  | ~read_unreadable() => read_unreadable()
+  | ~read_too_large() => read_too_large()
 
 (* ============================================================
    A target: a directory, an archive or a file
