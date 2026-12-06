@@ -65,7 +65,10 @@ else
   base=${TMPDIR:-/tmp}
   for old in "$base"/quire-static.*; do
     [ -d "$old" ] || continue
-    kill -0 "${old##*.}" 2>/dev/null || rm -rf "$old"
+    pid=${old##*.}
+    # a killed shell whose parent does not reap it is a zombie: kill -0 succeeds, it is gone
+    if kill -0 "$pid" 2>/dev/null && ! grep -q '^State:[[:space:]]*Z' "/proc/$pid/status" 2>/dev/null; then continue; fi
+    rm -rf "$old"
   done
   TMP=$base/quire-static.$$
   rm -rf "$TMP"
