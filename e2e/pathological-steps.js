@@ -1,0 +1,165 @@
+// The steps the specs of the pathological books share (e2e/pathological-books.js): opening a book
+// timed, choosing an arrangement, where the reader is, waiting for the layout to hold still, a search,
+// and the tools of a test that holds a step open (quire#1318). The tests of these books that measure
+// nothing (the held ones and #522's Close) are in specs of their own, in groups other than perf
+// (quire#1332): tests/groups.json assigns whole specs, and every test of a perf spec runs in its job.
+
+import { expect } from './fixtures.js';
+import {
+  bookPage, cards, card, dialog, epubFile, framesPassed, importFiles, indicator, marks, openReadingSettings, place,
+  rawMouse, readingSettings,
+} from './helpers.js';
+import { timersDrained } from './quiet.js';
+
+export const slow = expect.configure({ timeout: 240000 });
+
+/** How much of a long book a window shows as many columns as the desktop's
+    1024 x 768 does: its area against that. Chrome's cost of drawing a page
+    of a paged chapter grows with its columns times its boxes (a second a
+    page at 1800 columns of 5 MB, measured in pathological.spec.js), and a phone fits
+    a third of the desktop's text on a page, so the same 5 MB has three
+    times the columns there and a turn takes seconds; the books are sized
+    to the window so that every project walks the same number of columns */
+export const sizedTo = (page) => {
+  const view = page.viewportSize();
+  return Math.min(1, (view.width * view.height) / (1024 * 768));
+};
+
+/** The reading arrangement: Pages (the default), Scroll, or Two columns */
+export async function arrange(page, mode) {
+  await openReadingSettings(page, 'Page');
+  const started = Date.now();
+  // one page a screen, whatever the window (a wide one shows a spread at Auto)
+  const [group, choice] = mode === 'pages' ? ['Pages on screen', 'One'] : mode === 'scrolled' ? ['Layout', 'Scroll'] : ['Pages on screen', 'Two'];
+  // the choice and the Escape are one script (#809): the choice lays the
+  // chapter out inside its handler (a megabyte of one word on a phone holds
+  // the main thread for 10 s), and the Escape sent by the harness after a
+  // separate click reached the page as a keyup with no keydown after such a
+  // block (run 39725356584: no keydown in the renderer's trace, the
+  // dialog's data-hide stayed 0 for 15 s with the main thread idle), so no
+  // input of the harness lies between them, as in #522's test (pathological-megabyte-held.spec.js)
+  await page.evaluate(([group, choice]) => {
+    const button = [...document.querySelectorAll(`#typography-panel [aria-label="${group}"] button`)].find(candidate => candidate.textContent === choice);
+    button.click();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  }, [group, choice]);
+  // the dialog is hidden at once (#522: its data-hide flips within a few
+  // milliseconds of the key, measured), but whether Playwright finds it
+  // hidden needs the page laid out, and the columns just chosen are laid
+  // out in the next frame: a megabyte of one word on a phone takes Chrome
+  // over 15 s of one task on a loaded runner, with the answer waiting
+  // behind it. So the app's part, the hide, is asserted by its attribute
+  // (no layout needed), and the dialog gone from the screen waits as long
+  // as the layout it follows
+  await expect(page.locator('#typography-panel')).toHaveAttribute('data-hide', '1');
+  await slow(readingSettings(page)).toBeHidden();
+  await expect.poll(() => indicator(page).textContent()).toMatch(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/);
+  return Date.now() - started;
+}
+
+/** Imports a book and opens it from its card: the time from the tap to
+    the chapter's indicator, in ms */
+export async function openTimed(page, opts) {
+  await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
+  const started = Date.now();
+  await card(page, opts.title).click();
+  await slow(bookPage(page)).toBeVisible();
+  await slow(indicator(page)).toContainText('in chapter');
+  return Date.now() - started;
+}
+
+/** Where the reader is, in one shape for every arrangement: the chapter,
+    how far into it as a fraction of 0 to 1, and whether it is at the end */
+export async function where(page) {
+  const text = (await indicator(page).textContent()).trim();
+  const percent = /(\d+)% of chapter$/.exec(text);
+  // scrolled, the percentage is whole: how far the page is scrolled is finer
+  if (percent) {
+    const fine = await bookPage(page).evaluate(doc => doc.scrollTop / Math.max(1, doc.scrollHeight - doc.clientHeight));
+    return { text, fraction: fine, percent: +percent[1], end: +percent[1] === 100 };
+  }
+  const here = await place(page);
+  return { text, ...here, fraction: here.t > 1 ? (here.p - 1) / (here.t - 1) : 1, end: here.p === here.t };
+}
+
+/** How many screens the chapter fills: its pages, or scrolled its height
+    in screenfuls */
+export const screens = async (page) => {
+  const here = await where(page);
+  if (here.t) return here.t;
+  return bookPage(page).evaluate(doc => Math.ceil(doc.scrollHeight / doc.clientHeight));
+};
+
+/** Waits for the page's layout to hold still: the app has no short timer left
+    (a chapter's pages are counted again as it is shown, by a chain of timers,
+    for 3 s, and each count is made once the one before has ended), and the
+    place and count are the same a frame later */
+export async function settled(page) {
+  await timersDrained(page, { timeout: 30000 });
+  await expect.poll(async () => {
+    const first = (await indicator(page).textContent()).trim();
+    await framesPassed(page);
+    return first === (await indicator(page).textContent()).trim();
+  }, { timeout: 30000 }).toBe(true);
+}
+
+export const searchPanel = page => dialog(page, 'Search in book');
+export const searchBar = page => page.getByRole('toolbar', { name: 'Search results' });
+
+/** Searches the book for word: the panel's summary, once it has one */
+export async function searchFor(page, word) {
+  await page.keyboard.press('/');
+  const box = searchPanel(page).getByRole('searchbox', { name: 'Search in book' });
+  await expect(box).toBeFocused();
+  await box.fill(word);
+  return searchPanel(page).getByRole('status');
+}
+
+/** Goes to the first result of the search just made, and waits for the
+    match to be marked on the page */
+export async function goToResult(page) {
+  await searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first().click();
+  await expect(searchPanel(page)).toBeHidden();
+  // the jump shows its chapter again (the megabyte laid out anew: 16 s on a hosted runner, quire#1314), and the mark is made after it
+  await slow.poll(async () => (await marks(page)).size).toBe(1);
+}
+
+/** Closes a search's result bar, back to reading */
+export async function closeSearch(page) {
+  await searchBar(page).getByRole('button', { name: 'Close search' }).click();
+  await expect(searchBar(page)).toBeHidden();
+}
+
+/** The tools of a spec that holds a step open (quire#1318): the moves a reader makes, a clock that is paused to hold the step
+    (the load's yields and the relayout's 200 ms are timers) and let go, and what a move must end on. The clock is installed
+    here, once; each hold pauses it, each release lets it run */
+export async function heldTools(page) {
+  const tap = async (fraction) => {
+    const box = await bookPage(page).boundingBox();
+    await rawMouse(page, 'click', box.x + box.width * fraction, box.y + box.height * 0.5);
+  };
+  // each move, and the page it ends on: the first, the last, or by from the page the held step lands on
+  const moves = [
+    { name: 'Home', make: () => page.keyboard.press('Home'), ends: () => 'first' },
+    { name: 'End', make: () => page.keyboard.press('End'), ends: () => 'last' },
+    { name: 'ArrowRight', make: () => page.keyboard.press('ArrowRight'), ends: (from) => from + 1 },
+    { name: 'ArrowLeft', make: () => page.keyboard.press('ArrowLeft'), ends: (from) => from - 1 },
+    { name: 'tap forward', make: () => tap(0.9), ends: (from) => from + 1 },
+    { name: 'tap back', make: () => tap(0.1), ends: (from) => from - 1 },
+  ];
+  // installed once; each hold pauses it, each release lets it run
+  await page.clock.install();
+  // (the page's own now: it is ahead of the machine's after the first hold)
+  const hold = async () => page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  const release = async () => { await page.clock.resume(); await settled(page); };
+  const expectEnd = async (move, from, held) => {
+    const want = move.ends(from);
+    const last = (await where(page)).t;
+    // a move past either end of the chapter stays on its first or last page
+    const target = want === 'first' ? 1 : want === 'last' ? last : Math.min(last, Math.max(1, want));
+    await expect.poll(async () => (await where(page)).p, { message: `${move.name} while ${held}: page ${target}`, timeout: 30000 }).toBe(target);
+    await settled(page);
+    expect((await where(page)).p, `${move.name} while ${held}: stays on page ${target}`).toBe(target);
+  };
+  return { moves, hold, release, expectEnd };
+}

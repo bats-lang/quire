@@ -328,15 +328,6 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
    had for it *)
 #pub fn take_decompressed (inflated: decompressed): content_bytes
 
-(* The content decompress resolved with, as UTF-8 (text_encoding): a
-   document in UTF-16 or in a single-byte encoding it declares is made
-   UTF-8 in a piece of its own, a byte order mark is dropped, and one that
-   is not UTF-8 (or is in an encoding Quire has no table for) is none, as
-   one that could not be decompressed. For the book's text documents: the
-   package, the container, the navigation document, a content document, an
-   overlay; not for an image, a font or audio *)
-#pub fn take_text (inflated: decompressed): content_bytes
-
 (* The CRC-32 an entry's central directory record states for its data
    (high and low 16 bits), or why none is known: the book is not open,
    or its record is not in the kept directory (quire#529) *)
@@ -347,13 +338,6 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
 (* The sum of the entry whose name is at name_offset in the file of the
    open book `serial` *)
 #pub fn book_entry_sum (serial: int, name_offset: int): entry_sum
-
-(* take_text, but only when the CRC-32 of the decompressed bytes, before
-   they are made UTF-8, is the sum the archive states for the entry: an
-   entry whose data is not what its sum says (ZIP's check; Python's
-   zipfile raises BadZipFile, libzip ZIP_ER_CRC) is none, as one that
-   could not be decompressed, and so is one whose sum is not known *)
-#pub fn take_text_sum (inflated: decompressed, sum: entry_sum): content_bytes
 
 (* What a read of storage found, as content (in a piece): it, nothing
    stored there, or a read that failed (or no piece could be had) *)
@@ -792,78 +776,6 @@ implement take_decompressed (inflated) =
   case+ inflated of
   | ~$BD.DecompressFailed() => NoContentBytes()
   | ~$BD.Decompressed(blob) => _blob_content(blob)
-
-fn _text_of_content {arena_loc:addr}{piece_loc:agz}{content_size:pos}
-  (owner: piece_owner(content_size, arena_loc), piece: $A.arrx(byte, piece_loc, content_size, arena_loc), size: int content_size): content_bytes = let
-      val @(frozen, bytes) = $A.freeze<byte>(piece)
-    in
-      case+ text_plan_of(bytes, size) of
-      | PlanAsIs() => let
-          val () = $A.drop<byte>(frozen, bytes)
-        in ContentBytes(owner, $A.thaw<byte>(frozen), size) end
-      | PlanRefused() => let
-          val () = $A.drop<byte>(frozen, bytes)
-          val () = piece_free(owner, $A.thaw<byte>(frozen))
-        in NoContentBytes() end
-      | PlanConvert() => let
-          val converted = text_converted_size(bytes, size)
-        in
-          if converted <= 0 then let
-              val () = $A.drop<byte>(frozen, bytes)
-              val () = piece_free(owner, $A.thaw<byte>(frozen))
-            in NoContentBytes() end
-          else if converted > 268435456 then let
-              val () = $A.drop<byte>(frozen, bytes)
-              val () = piece_free(owner, $A.thaw<byte>(frozen))
-            in NoContentBytes() end
-          else (case+ piece_new(converted) of
-            | ~NoPiece() => let
-                val () = $A.drop<byte>(frozen, bytes)
-                val () = piece_free(owner, $A.thaw<byte>(frozen))
-              in NoContentBytes() end
-            | ~Piece(converted_owner, converted_piece) => let
-                val () = text_convert_into(bytes, size, converted_piece, converted)
-                val () = $A.drop<byte>(frozen, bytes)
-                val () = piece_free(owner, $A.thaw<byte>(frozen))
-              in ContentBytes(converted_owner, converted_piece, converted) end)
-        end
-    end
-
-implement take_text (inflated) =
-  case+ take_decompressed(inflated) of
-  | ~NoContentBytes() => NoContentBytes()
-  | ~ContentBytes(owner, piece, size) => _text_of_content(owner, piece, size)
-
-fn _sum_free (sum: entry_sum): void =
-  case+ sum of
-  | ~SumUnknown() => ()
-  | ~SumKnown(_, _) => ()
-
-(* Whether the CRC-32 of bytes[0, n) is the sum, which it consumes. The
-   array is a barr borrowed with its cells in the type, so the CRC read is
-   crc_of_cborrow's proved one *)
-fn _sum_matches {lb:agz}{n:pos}{cs:$A.cells}
-  (cells_len: $A.CLEN(cs, n) | bytes: !$A.cborrow(lb, n, cs), n: int n, sum: entry_sum): bool =
-  case+ sum of
-  | ~SumUnknown() => false
-  | ~SumKnown(want_high, want_low) => let
-      val (_, _ | @(sum_high, sum_low)) = crc_of_cborrow(cells_len | bytes, n)
-    in sum_high = want_high && sum_low = want_low end
-
-implement take_text_sum (inflated, sum) =
-  case+ take_decompressed(inflated) of
-  | ~NoContentBytes() => let val () = _sum_free(sum) in NoContentBytes() end
-  | ~ContentBytes(owner, piece, size) => let
-      (* the piece is lent as a barr and given back to its arena below *)
-      val (cells_len, lent | lent_bytes) = $A.barr_of_arrx(piece)
-      val @(frozen, bytes) = $A.barr_freeze(lent_bytes)
-      val matches = _sum_matches(cells_len | bytes, size, sum)
-      val () = $A.cborrow_drop(frozen, bytes)
-      val piece = $A.barr_to_arrx(lent | $A.barr_thaw(frozen))
-    in
-      if matches then _text_of_content(owner, piece, size)
-      else let val () = piece_free(owner, piece) in NoContentBytes() end
-    end
 
 implement lookup_content (found) =
   case+ found of

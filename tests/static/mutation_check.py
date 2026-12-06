@@ -76,7 +76,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from proofs_audit import strip  # noqa: E402  (comments and strings blanked, lines kept)
+from proof_sources import strip  # noqa: E402  (comments and strings blanked, lines kept)
 
 INT_SORTS = {'int', 'nat', 'pos', 'intGte', 'intGt'}
 FRESH_NAME = 'mutant_fresh'
@@ -97,7 +97,7 @@ EVERYTHING_PREFIXES = ('tests/static/solver/',)
 # mutation_modules.txt), not every lemma: it is the scheduled run's to run the new checker on all
 CHECKER_PATHS = (
     'tests/static/mutation_check.py', 'tests/static/mutation_test.py', 'tests/static/mutation_modules.txt',
-    'tests/static/mutation_known.txt', 'tests/static/proofs_audit.py')
+    'tests/static/mutation_known.txt', 'tests/static/proof_sources.py')
 MODULES_FILE = 'tests/static/mutation_modules.txt'
 
 
