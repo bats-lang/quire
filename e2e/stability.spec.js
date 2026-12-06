@@ -92,13 +92,65 @@ for (const [name, apply] of Object.entries(changes)) {
     passes before the layout it is meant to check was made. The fake
     clock (installed before the page opens) runs that debounce now, once
     the page has had the resize */
-async function swapWindow(page, size) {
+async function swapWindow(page, size, probe = async () => {}) { // quire#1327-probe (the probe argument)
   // listening before the window changes, so the resize is never missed
   await page.evaluate(() => { window.resized = new Promise(done => window.addEventListener('resize', () => done(), { once: true })); });
   await page.setViewportSize(size);
   await page.evaluate(() => window.resized);
+  await probe('resized'); // quire#1327-probe
   await page.clock.runFor(250);
+  await probe('relaid'); // quire#1327-probe
 }
+
+// quire#1327-probe: temporary measurement of the scrolled window swap (quire#1327), removed in the fix commit. Every line of it
+// carries the marker; a snapshot is the page's scroll, the anchor nodes 67 and 69 and their neighbours, the content box, the
+// computed styles that set a line's height, every content node's height, the style elements and the fonts loaded
+async function probeInstall1327(page, top) { // quire#1327-probe
+  await page.evaluate(top => { // quire#1327-probe
+    const doc = document.getElementById('page'); // quire#1327-probe
+    const tenth = v => Math.round(v * 10) / 10; // quire#1327-probe
+    const q = window.__q1327 = { top, events: [], snaps: 0 }; // quire#1327-probe
+    q.snap = (step, full) => { // quire#1327-probe
+      const dr = doc.getBoundingClientRect(); // quire#1327-probe
+      const y = e => tenth(e.getBoundingClientRect().top - dr.top + doc.scrollTop); // quire#1327-probe
+      const id = n => 'c' + String(n).padStart(3, '0'); // quire#1327-probe
+      const node = n => { const e = document.getElementById(id(n)); return e ? [n, e.offsetTop, e.offsetHeight, y(e), tenth(e.getBoundingClientRect().height)] : [n, 'missing']; }; // quire#1327-probe
+      const c67 = document.getElementById('c067'); // quire#1327-probe
+      const box = c67 && c67.parentElement; // quire#1327-probe
+      const cs = c67 ? getComputedStyle(c67) : null; // quire#1327-probe
+      const ps = getComputedStyle(doc); // quire#1327-probe
+      const all = [...doc.querySelectorAll('[id]')].filter(e => /^c\d+$/.test(e.id)); // quire#1327-probe
+      const kept = [...doc.querySelectorAll('p')].find(e => e.textContent.startsWith(q.top || '\u0000')); // quire#1327-probe
+      const keptNode = kept && kept.closest('[id^="c"]'); // quire#1327-probe
+      const s = { step, now: tenth(performance.now()), win: [innerWidth, innerHeight], client: [doc.clientWidth, doc.clientHeight], scrollTop: doc.scrollTop, scrollHeight: doc.scrollHeight, // quire#1327-probe
+        nodes_n_offsetTop_offsetHeight_y_h: [64, 65, 66, 67, 68, 69, 70, 71, 72].map(node), // quire#1327-probe
+        kept: kept ? [keptNode && keptNode.id, y(kept), tenth(kept.getBoundingClientRect().height)] : null, // quire#1327-probe
+        box: box ? [box.id, box.className, box.offsetTop, box.offsetHeight, box.scrollHeight, getComputedStyle(box).paddingTop, getComputedStyle(box).marginTop] : null, // quire#1327-probe
+        c67style: cs ? [cs.fontFamily, cs.fontSize, cs.lineHeight, cs.marginTop, cs.marginBottom, cs.paddingTop, cs.overflowAnchor, cs.display] : null, // quire#1327-probe
+        pagestyle: [ps.fontFamily, ps.fontSize, ps.lineHeight, ps.paddingTop, ps.paddingBottom, ps.overflowAnchor, ps.columnCount, ps.columnWidth, ps.height], // quire#1327-probe
+        count: all.length, first: all.length ? [all[0].id, y(all[0])] : null, heights: all.map(e => tenth(e.getBoundingClientRect().height)) }; // quire#1327-probe
+      if (full) { // quire#1327-probe
+        s.styles = [...document.querySelectorAll('style')].map(e => `${e.id}:${e.sheet ? e.sheet.cssRules.length : -1}:${e.textContent.length}`); // quire#1327-probe
+        s.root = [...document.getElementById('bats-root').children].map(e => e.tagName.toLowerCase() + '#' + e.id); // quire#1327-probe
+        s.fonts = [...document.fonts].filter(f => f.status === 'loaded').map(f => `${f.family}/${f.weight}/${f.style}`); // quire#1327-probe
+        s.htmlstyle = [getComputedStyle(document.documentElement).fontSize, getComputedStyle(document.body).fontSize, getComputedStyle(document.body).lineHeight]; // quire#1327-probe
+      } // quire#1327-probe
+      return s; // quire#1327-probe
+    }; // quire#1327-probe
+    // the resize event reads no layout (a read would lay the page out before the browser does); a scroll event, sent after the layout, snaps it // quire#1327-probe
+    window.addEventListener('resize', e => q.events.push({ type: 'resize', now: tenth(performance.now()), stamp: tenth(e.timeStamp) })); // quire#1327-probe
+    doc.addEventListener('scroll', e => { // quire#1327-probe
+      q.events.push({ type: 'scroll', now: tenth(performance.now()), stamp: tenth(e.timeStamp), scrollTop: doc.scrollTop }); // quire#1327-probe
+      if (q.snaps < 6) { q.snaps += 1; q.events.push(q.snap('scroll-event', false)); } // quire#1327-probe
+    }); // quire#1327-probe
+  }, top); // quire#1327-probe
+} // quire#1327-probe
+
+async function probe1327(page, step) { // quire#1327-probe
+  const out = await page.evaluate(step => { const q = window.__q1327; const s = q.snap(step, step === 'before' || step === 'relaid'); const events = q.events.splice(0); return { s, events }; }, step); // quire#1327-probe
+  for (const e of out.events) console.log(`quire#1327-probe ${step} event ${JSON.stringify(e)}`); // quire#1327-probe
+  console.log(`quire#1327-probe ${step} snap ${JSON.stringify(out.s)}`); // quire#1327-probe
+} // quire#1327-probe
 
 /** Listens for the page's next scroll event, before the scroll is made */
 async function scrollListening(page) {
@@ -163,7 +215,9 @@ test('a window swap keeps the paragraph when scrolled, in two columns, and verti
   // the place follows a scroll once the page rests a moment
   await scrollRested(page);
   top = await middleParagraph(page);
-  await swapWindow(page, { width: size.height, height: size.width });
+  await probeInstall1327(page, top); // quire#1327-probe
+  await probe1327(page, 'before'); // quire#1327-probe
+  await swapWindow(page, { width: size.height, height: size.width }, step => probe1327(page, step)); // quire#1327-probe (was: no probe argument)
   await expect.poll(() => onScreen(page, top)).toBe(true);
   await swapWindow(page, size);
   await expect.poll(() => onScreen(page, top)).toBe(true);
