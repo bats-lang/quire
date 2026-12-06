@@ -1,0 +1,45 @@
+latinmodern-math.otf is Latin Modern Math 1.959 (5 IX 2014), shipped unmodified,
+the file of CTAN's fonts/lm-math/opentype/latinmodern-math.otf (a copy, byte for byte).
+Quire uses it as the default font of MathML (keyword: math font, quire#867).
+
+Copyright 2012--2014 for the Latin Modern math extensions by B. Jackowski,
+P. Strzelczyk and P. Pianowski (on behalf of TeX Users Groups).
+
+This work can be freely used and distributed under the GUST Font License (GFL),
+which is an instance of the LaTeX Project Public License (LPPL). Clause 1 of the
+GFL asks (it does not require) that a derived work be renamed; this file is not
+a derived work, so it keeps its name. Subsetting it or converting it (to WOFF2,
+say) would make a derived work: do not do either without renaming it.
+
+The GUST Font License follows, as published at
+https://www.gust.org.pl/projects/e-foundry/licenses/GUST-FONT-LICENSE.txt
+
+% This is version 1.0, dated 22 June 2009, of the GUST Font License.
+% (GUST is the Polish TeX Users Group, https://www.gust.org.pl)
+%
+% For the most recent version of this license see
+% https://www.gust.org.pl/fonts/licenses/GUST-FONT-LICENSE.txt
+% or
+% https://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt
+%
+% This work may be distributed and/or modified under the conditions
+% of the LaTeX Project Public License, either version 1.3c of this
+% license or (at your option) any later version.
+% 
+% Please also observe the following clause:
+% 1) it is requested, but not legally required, that derived works be
+%    distributed only after changing the names of the fonts comprising this
+%    work and given in an accompanying "manifest", and that the
+%    files comprising the Work, as listed in the manifest, also be given
+%    new names. Any exceptions to this request are also given in the
+%    manifest.
+%    
+%    We recommend the manifest be given in a separate file named
+%    MANIFEST-<fontid>.txt, where <fontid> is some unique identification
+%    of the font family. If a separate "readme" file accompanies the Work, 
+%    we recommend a name of the form README-<fontid>.txt.
+%
+% The latest version of the LaTeX Project Public License is in
+% https://www.latex-project.org/lppl.txt and version 1.3c or later
+% is part of all distributions of LaTeX version 2006/05/20 or later.
+
