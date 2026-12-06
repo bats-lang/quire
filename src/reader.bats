@@ -7390,6 +7390,7 @@ fn _scrolled_to_node (): void = if !_relayout_wait <> 0 then !_anchor_kept := _a
 #pub fn reader_scrolled (): void
 
 implement reader_scrolled () = let
+  val by_hand = !_scroll_by_hand
   val () = !_scroll_by_hand := false
 in
   if ~_scrolled() then ()
@@ -7401,6 +7402,19 @@ in
          first line in its node as the area changed (scroll anchoring; reader_relayout_later reads where it put the page,
          keyword: reader-moved, quire#1347) *)
       if top - !_scroll_set <= 2 && !_scroll_set - top <= 2 then ()
+      (* the area changed and its resize has not come yet (no relayout waits, the page is not laid out as shown; no other
+         state gives both while the reader is shown): a rest that runs before the frame that brings the resize finds the
+         page laid out at the new size, and its screen counted by the layout before is paragraphs away from where it is
+         (keyword: reader-moved, quire#1355). A scroll the browser made (its anchoring) is the page's own *)
+      else if !_relayout_wait = 0 && ~_laid_as_shown() then
+        (if ~by_hand then !_scroll_set := top
+        (* and a scroll of the reader's is a move, kept by the node now at the top of the screen for the relayout the
+           resize brings, as _scrolled_to_node keeps it while one waits *)
+        else let
+          val () = !_scroll_set := top
+          val () = _reader_moved(~1, 0)
+          val () = !_dating := true
+        in !_anchor_kept := _anchor_now() end)
       else let
         val () = _measure_literal("page")
         val bottom = $DR.get_measure_scroll_h() - $DR.get_measure_h()
