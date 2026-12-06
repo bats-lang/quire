@@ -154,6 +154,19 @@ implement app_style () = let
   val sheet = theme_swatch_rules(sheet)
   val sheet = reading_settings_rules(sheet)
   val sheet = switch_rules(sheet)
+  val+ ~Sheet(builder) = sheet
+  val @(bytes, length) = $B.to_arr(builder)
+in @(bytes, length) end
+
+(* The rules that follow the sheet's in the cascade (the spacing scale, the rules of a narrow or a short window and the
+   page turn's touch-action) are a style element of their own (style-adaptive, put right after style-sheet, so the order
+   of the cascade is the one it was), as the sizes', the ruler's and the book's are: the sheet's own bytes are proven to
+   fit under 65536, and this one keeps the main sheet's room for the rules before it *)
+#pub fn adaptive_style (): [l:agz][k:nat | k < 65536] @($A.arr(byte, l, $B.BUILDER_CAP), int k)
+
+implement adaptive_style () = let
+  val builder = $B.create()
+  val sheet: sheet(BUDGET, false, false) = Sheet(builder)
   val sheet = spacing_rules(sheet)
   val sheet = under_480px_rules(sheet)
   val sheet = under_600px_rules(sheet)
