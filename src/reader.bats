@@ -7401,6 +7401,11 @@ in
          first line in its node as the area changed (scroll anchoring; reader_relayout_later reads where it put the page,
          keyword: reader-moved, quire#1347) *)
       if top - !_scroll_set <= 2 && !_scroll_set - top <= 2 then ()
+      (* the area changed and its resize has not come yet (no relayout waits, the page is not laid out as shown): a rest
+         that runs before the frame that brings the resize finds the page where the browser anchored it at the new size,
+         and as a move it would drop the node kept, record nothing (_record_position) and leave the relayout the old
+         layout's screen number at the new size, paragraphs away (keyword: reader-moved, quire#1355). The page's own *)
+      else if !_relayout_wait = 0 && ~_laid_as_shown() then !_scroll_set := top
       else let
         val () = _measure_literal("page")
         val bottom = $DR.get_measure_scroll_h() - $DR.get_measure_h()

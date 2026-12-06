@@ -375,6 +375,65 @@ test('scrolled, two window changes within a scroll\'s rest keep the paragraph', 
   await expect.poll(() => topParagraph(page)).toBe(top);
 });
 
+/** Holds the window's resize events and the page's scroll events from the listeners the app adds (installed before the
+    page opens) while `window.frameHeld` is true; `window.frameLet()` ends the hold and sends what was held, the resizes
+    first, as the browser's frame runs them. The browser sends both with the next frame after the window changed size, and
+    a timer can run before it */
+function holdFrame() {
+  const held = { resize: [], scroll: [] };
+  window.frameHeld = false;
+  window.frameLet = () => { window.frameHeld = false; for (const send of [...held.resize.splice(0), ...held.scroll.splice(0)]) send(); };
+  const add = EventTarget.prototype.addEventListener;
+  EventTarget.prototype.addEventListener = function (type, listener, options) {
+    const kept = (type === 'resize' && this === window) || (type === 'scroll' && this instanceof Element && this.id === 'page');
+    if (!kept) return add.call(this, type, listener, options);
+    const call = event => (typeof listener === 'function' ? listener.call(this, event) : listener.handleEvent(event));
+    return add.call(this, type, event => { if (window.frameHeld) held[type].push(() => call(event)); else call(event); }, options);
+  };
+}
+
+// scrolled, a scroll's rest that comes after the window changed size and before the frame that brings its resize event
+// is no move of the reader's (keyword: reader-moved, quire#1355): the page is laid out for the new size, the browser has
+// anchored it, and no relayout waits yet. Taken as a move, the place kept by a node went, the place recorded was not
+// written (the page is not laid out as shown), and the relayout then showed the old layout's screen number at the new
+// size, paragraphs away (Para 1.1 for 1.4 on android, merge-group run 47668561201; 2208 for 1037 at 375x667, run
+// 47633017259). The rest is the one of the first swap's relayout scroll; the clock is held, so it runs in that gap; the
+// fonts' event is held as above (main's fonts relayout at a resize hides it where it comes in time)
+test('scrolled, a scroll\'s rest before a window change\'s resize event is no move of the reader\'s', async ({ page }) => {
+  await page.addInitScript(holdFonts);
+  await page.addInitScript(holdFrame);
+  await page.clock.install();
+  await page.goto('/');
+  const size = page.viewportSize();
+  await importFiles(page, [epubFile(paged)], 1);
+  await openBook(page, paged.title);
+  await change(page, 'Page', sheet => group(sheet, 'Layout', 'Scroll'));
+  await scrollListening(page);
+  await bookPage(page).evaluate(doc => { doc.scrollTop = doc.clientHeight; });
+  await scrollRested(page);
+  await settled(page);
+  await scrollByHand(page);
+  const top = await topParagraph(page);
+  expect(top).toBeTruthy();
+  // from here only runFor moves the app's timers
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await page.evaluate(() => { window.fontsHeld = true; });
+  await bookPage(page).evaluate(doc => { window.scrollSeenAt = doc.scrollTop; doc.addEventListener('scroll', () => { window.scrollSeenAt = doc.scrollTop; }); });
+  await swapWindow(page, { width: size.height, height: size.width });
+  // the relayout's own scroll, when it moved the page: its event comes with the next frame, and its rest is 150 ms on
+  await bookPage(page).evaluate(doc => (doc.scrollTop === window.scrollSeenAt ? null : new Promise(done => doc.addEventListener('scroll', () => done(), { once: true }))));
+  expect(await topParagraph(page)).toBe(top);
+  // the window changes back; the frame that brings the resize and the browser's scroll is held while the rest runs
+  await page.evaluate(() => { window.frameHeld = true; });
+  await page.setViewportSize(size);
+  await page.clock.runFor(150);
+  await page.evaluate(() => window.frameLet());
+  await page.clock.runFor(250);
+  await page.evaluate(() => window.fontsLet());
+  await rested(page);
+  expect(await topParagraph(page)).toBe(top);
+});
+
 /** A hand scroll of less than half a screen down the page, far enough
     that another paragraph is at the top, then the app rests */
 async function scrollByHand(page) {
