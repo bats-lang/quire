@@ -13,7 +13,7 @@
 # With members named, it runs only those (CI's static groups, in
 # tests/groups.json, each run by a job of its own): `check` (bats check of
 # the app itself), `checkers` (ids.py, case_plus.py, groups.py, with their
-# fixtures, the bats lints anchors, among and pre_push_test (tests/static/lints), affected_test.py, guidelines.py with its test, e2e_waits.py with its test, and page_state_no_value.py), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
+# fixtures, the bats lints anchors, among, pre_push_test and proofs_audit with its cases (tests/static/lints, tests/static/proofs-audit), affected_test.py, guidelines.py with its test, e2e_waits.py with its test, and page_state_no_value.py), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
 # it runs the checkers and every fixture (the mutation members, which take
 # minutes a module, only when named: mutation/<module>, see below).
 #
@@ -268,15 +268,29 @@ else echo "FAIL literals:"; cat "$TMP/literals.log"; fail=1; fi
 if python3 "$ROOT/tests/static/keys.py" "$ROOT/src" > "$TMP/keys.log" 2>&1; then echo "ok   keys: $(tail -1 "$TMP/keys.log")"
 else echo "FAIL keys:"; cat "$TMP/keys.log"; fail=1; fi
 
-# The HIGH rows of the proofs audit each have a verdict, and the verdict's fixtures are there (proofs_audit.py,
-# quire#840 over src/ and #841 over the locked packages); the audit's own cases, a row injected without a
-# verdict among them
-if python3 "$ROOT/tests/static/proofs_audit_test.py" > "$TMP/proofs_audit_test.log" 2>&1; then echo "ok   proofs_audit_test: $(tail -1 "$TMP/proofs_audit_test.log")"
-else echo "FAIL proofs_audit_test:"; cat "$TMP/proofs_audit_test.log"; fail=1; fi
-if python3 "$ROOT/tests/static/proofs_audit.py" --fail-on high "$ROOT/src" > "$TMP/proofs_audit.log" 2>&1; then echo "ok   proofs_audit src: $(tail -1 "$TMP/proofs_audit.log")"
-else echo "FAIL proofs_audit src:"; grep -E '^(NO|BAD) VERDICT' "$TMP/proofs_audit.log"; fail=1; fi
-if python3 "$ROOT/tests/static/proofs_audit.py" --fail-on high --lock "$ROOT/bats.lock" --repository "$repository" > "$TMP/proofs_audit_lock.log" 2>&1; then echo "ok   proofs_audit lock: $(tail -1 "$TMP/proofs_audit_lock.log")"
-else echo "FAIL proofs_audit lock:"; grep -E '^(NO|BAD) VERDICT' "$TMP/proofs_audit_lock.log"; fail=1; fi
+# The HIGH rows of the proofs audit each have a verdict, and the verdict's fixtures are there (lints/proofs_audit,
+# quire#1208; verdicts quire#840 over src/ and #841 over the locked packages); the audit's own cases, each a tree
+# that must pass it with the summary line its `expect` is (accept/) or fail it with its `expect` (reject/: a row
+# injected without a verdict, a missing fixture and a malformed line among them). It exits 1 when a run fails.
+audit_verdicts="$ROOT/tests/static/proofs_audit_verdicts.txt"
+audit_fixtures="$ROOT/tests/static/solver/reject"
+if "$lints/dist/debug/proofs_audit" --fail-on high --verdicts "$audit_verdicts" --fixtures "$audit_fixtures" "$ROOT/src" > "$TMP/proofs_audit.log" 2>&1; then echo "ok   proofs_audit src: $(tail -n 1 "$TMP/proofs_audit.log")"
+else echo "FAIL proofs_audit src:"; grep -E '^(NO VERDICT|BAD VERDICT|#|FAILED)' "$TMP/proofs_audit.log"; fail=1; fi
+if "$lints/dist/debug/proofs_audit" --fail-on high --lock "$ROOT/bats.lock" --repository "$repository" --verdicts "$audit_verdicts" --fixtures "$audit_fixtures" > "$TMP/proofs_audit_lock.log" 2>&1; then echo "ok   proofs_audit lock: $(tail -n 1 "$TMP/proofs_audit_lock.log")"
+else echo "FAIL proofs_audit lock:"; grep -E '^(NO VERDICT|BAD VERDICT|#|FAILED)' "$TMP/proofs_audit_lock.log"; fail=1; fi
+for d in "$ROOT"/tests/static/proofs-audit/accept/*/; do
+  [ -d "$d" ] || continue
+  n=$(basename "$d")
+  if "$lints/dist/debug/proofs_audit" --fail-on high --verdicts "${d}verdicts.txt" --fixtures "$audit_fixtures" "${d}src" > "$TMP/proofs_audit-$n.log" 2>&1 && grep -qxF -- "$(cat "${d}expect")" "$TMP/proofs_audit-$n.log"; then echo "ok   proofs_audit/accept/$n"
+  else echo "FAIL proofs_audit/accept/$n: should pass with the line: $(cat "${d}expect")"; cat "$TMP/proofs_audit-$n.log"; fail=1; fi
+done
+for d in "$ROOT"/tests/static/proofs-audit/reject/*/; do
+  [ -d "$d" ] || continue
+  n=$(basename "$d")
+  if "$lints/dist/debug/proofs_audit" --fail-on high --verdicts "${d}verdicts.txt" --fixtures "$audit_fixtures" "${d}src" > "$TMP/proofs_audit-$n.log" 2>&1; then echo "FAIL proofs_audit/reject/$n: should fail"; fail=1
+  elif grep -qF -- "$(cat "${d}expect")" "$TMP/proofs_audit-$n.log"; then echo "ok   proofs_audit/reject/$n"
+  else echo "FAIL proofs_audit/reject/$n: failed, but not with: $(cat "${d}expect")"; cat "$TMP/proofs_audit-$n.log"; fail=1; fi
+done
 
 # A group added to the records is "added", with the library of the table
 # before it (groups.py, quire#515): the app's own, and the checker's fixtures,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the fixtures that show a flagged context is not contradictory (quire#840 and #841, pieces of #594).
 
-proofs_audit.py flags the places where the solver's context can get contradictory, and every flagged
+the proofs audit (tests/static/lints/src/bin/proofs_audit.bats) flags the places where the solver's context can get contradictory, and every flagged
 place has a verdict (tests/static/proofs_audit_verdicts.txt) naming the fixtures written here. A
 fixture is the proof that contains the flagged place, with what it uses, copied from the text of the
 module or of the locked package (proof_sources.py), and one change that makes a claim false
