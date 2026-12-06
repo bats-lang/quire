@@ -2062,6 +2062,10 @@ fn _typography_chosen (control: typography_control): bool =
   | ThemeDark() => let val () = set_theme_set(Fixed(Dark())) in true end
   | ThemeNight() => let val () = set_theme_set(Fixed(Night())) in true end
   | ThemeGrey() => let val () = set_theme_set(Fixed(Grey())) in true end
+  (* the look: the device's, or one whatever the device (keyword: platform look) *)
+  | DesignDevice() => let val () = set_look_set(LookAsDevice()) in true end
+  | DesignMaterial() => let val () = set_look_set(LookAlwaysMaterial()) in true end
+  | DesignApple() => let val () = set_look_set(LookAlwaysHig()) in true end
   | LayoutPages() => let val () = set_flow_set(Paged()) in true end
   | LayoutScroll() => let val () = set_flow_set(Scrolled()) in true end
   | ColumnsAuto() => let val () = set_cols_set(AutoColumns()) in true end
@@ -3594,8 +3598,6 @@ implement main0 () = let
   val () = aloud_offer()
   val () = sharing_show()
   val () = platform_start()
-  (* the look the page wears, chosen once (quire#688, keyword: platform look) *)
-  val () = look_start()
   (* ignored: each load deals with its own value (a speed, the
      dictionaries and the catalogues not read start as none) *)
   val () = $P.finish<int>(reader_speed_load(), llam(_) => ())

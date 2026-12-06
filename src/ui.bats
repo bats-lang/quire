@@ -2507,6 +2507,9 @@ implement ui_sync_offer_control (bytes, n, at) = _sync_offer_control_from(bytes,
   | ThemeDark
   | ThemeNight
   | ThemeGrey
+  | DesignDevice
+  | DesignMaterial
+  | DesignApple
   | LayoutPages
   | LayoutScroll
   | ColumnsAuto
@@ -2552,6 +2555,9 @@ implement typography_control_id (control) =
   | ThemeDark() => "theme-dark"
   | ThemeNight() => "theme-night"
   | ThemeGrey() => "theme-grey"
+  | DesignDevice() => "design-device"
+  | DesignMaterial() => "design-material"
+  | DesignApple() => "design-apple"
   | LayoutPages() => "layout-pages"
   | LayoutScroll() => "layout-scroll"
   | ColumnsAuto() => "columns-auto"
@@ -2596,7 +2602,10 @@ fn _typography_control_after (control: typography_control): $R.option(typography
   | ThemeSepia() => $R.some(ThemeDark())
   | ThemeDark() => $R.some(ThemeNight())
   | ThemeNight() => $R.some(ThemeGrey())
-  | ThemeGrey() => $R.some(LayoutPages())
+  | ThemeGrey() => $R.some(DesignDevice())
+  | DesignDevice() => $R.some(DesignMaterial())
+  | DesignMaterial() => $R.some(DesignApple())
+  | DesignApple() => $R.some(LayoutPages())
   | LayoutPages() => $R.some(LayoutScroll())
   | LayoutScroll() => $R.some(ColumnsAuto())
   | ColumnsAuto() => $R.some(ColumnsOne())
