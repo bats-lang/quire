@@ -1,9 +1,5 @@
-# Nightly: every lemma of the proof modules has its false variant rejected
-# (tests/static/mutation_check.py, quire#594). A pull request runs only the
-# lemmas its change can have made vacuous (check.yml, the mutation-* groups);
-# what that cannot see (a locked package whose lemmas a proof calls, a
-# compiler or solver move that is not in the diff, a bug of the selection
-# itself) is found here within a day, on main, built from nothing.
+# Nightly: every lemma of the proof modules has its false variant rejected (mutation_check.py, #594),
+# on main, built from nothing: what the pull requests' selection cannot see is found here within a day.
 name: mutation
 
 on:

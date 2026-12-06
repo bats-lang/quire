@@ -18,8 +18,6 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      # The whole history: gen-pwa counts the commits for the Android version
-      # code and refuses a shallow clone (#989)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -27,17 +25,12 @@ jobs:
       - name: Set up bats
         uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
 
-      # The version is the date and short SHA of the commit deployed
-      # (#219): HEAD's, which bats writes as the commit's facts
-      # (src/version.bats words them)
       - name: Build the app and the PWA generator
         run: bats build
 
       - name: Generate PWA
         run: ./dist/debug/gen-pwa
 
-      # The OAuth clients it signs in with: public IDs, committed in
-      # scripts/sync-clients.env
       - name: Build the sync clients command
         working-directory: tools/sync-clients
         run: bats build
@@ -45,10 +38,7 @@ jobs:
       - name: Sync clients
         run: tools/sync-clients/dist/debug/sync_clients dist/pwa
 
-      # The home page, privacy policy and terms (#216), published beside
-      # the app at homepage/. They are not the app's: gen-pwa does not
-      # read them, the Android project does not hold them, and the
-      # service worker leaves them to the network
+      # beside the app at homepage/, not the app's (#216)
       - name: Add the home page
         run: cp -R homepage dist/pwa/homepage
 

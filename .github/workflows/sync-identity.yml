@@ -1,9 +1,3 @@
-# What the sync services need registered for Quire (bats-lang/quire#184):
-# a check of the Google clients, Play's signing SHA-1 and Dropbox's app
-# key committed in scripts/sync-clients.env (#200, #239). The upload key's
-# fingerprints are printed, and Play's SHA-1 refused if it is the upload
-# key's, by pwa's android.yml in check.yml's android job (pwa#96, quire#623).
-# Client IDs are public (they are in every page).
 name: sync identity
 
 on:
@@ -28,6 +22,5 @@ jobs:
         working-directory: tools/sync-clients
         run: bats build
 
-      # The command validates scripts/sync-clients.env and writes the summary (quire#1197)
       - name: Sync client IDs
         run: tools/sync-clients/dist/debug/sync_clients --check >> "$GITHUB_STEP_SUMMARY"
