@@ -18,6 +18,10 @@ staload "proofs_verdicts.sats"
    `results.sort` on (rank, label, line) made without a sort: the caller reads every source once for each
    severity. A HIGH row's key has a verdict, which it is said with, or is one of the rows without one. *)
 
+(* The bytes of a line a row shows, and of a line a malformed verdict shows (the python's line[:100] and text[:80]) *)
+macdef ROW_LINE_SHOWN = 100
+macdef BAD_LINE_SHOWN = 80
+
 val g_high_rows = ref<[count:nat] int count>(0)
 val g_medium_rows = ref<[count:nat] int count>(0)
 val g_low_rows = ref<[count:nat] int count>(0)
@@ -179,7 +183,7 @@ fn print_row {l,lc:agz} (store: !$A.arr(byte, l, TEXT_BYTES), verdicts: &verdict
   val () = print_detail(clean, kind, part)
   val () = print! ("   | ")
   val @(line_at, line_upto) = line
-  val () = print_chars(clean, TEXT_BYTES, line_at, line_upto, 100)
+  val () = print_chars(clean, TEXT_BYTES, line_at, line_upto, ROW_LINE_SHOWN)
   val () = (if is_high(severity) then judge_row(store, verdicts, missing, source, clean, proof, kind) else ())
 in println! () end
 
@@ -295,7 +299,7 @@ fun bad_report {l:agz}{n:nat} .<n>. (store: !$A.arr(byte, l, TEXT_BYTES), path: 
       val () = bad_lead(store, path, line)
       val () = print! ("not `scope | file | proof | kind | fixtures | reason`: ")
       val @(line_at, line_upto) = text
-      val () = print_chars(store, TEXT_BYTES, line_at, line_upto, 80)
+      val () = print_chars(store, TEXT_BYTES, line_at, line_upto, BAD_LINE_SHOWN)
       val () = println! ()
     in bad_report(store, path, rest) end
   | bad_second(line, x, rest) => let
