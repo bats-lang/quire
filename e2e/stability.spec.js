@@ -15,7 +15,7 @@ import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } fr
 // SCRATCH (quire#1327, never merged): the app's own steps at a window swap, read from the page: each resize and scroll
 // of #page, each scrollTop the app writes with the app's functions on the stack, and the fonts' loadingdone; printed for
 // every test of the scrolled swaps
-test.beforeEach(async ({ context }) => {
+test.beforeEach(async ({ context, page }) => {
   await context.addInitScript(() => {
     const log = window.swapLog = [];
     Error.stackTraceLimit = 60;
@@ -33,7 +33,7 @@ test.afterEach(async ({ context }, info) => {
   if (!/screenful|window swap/.test(info.title)) return;
   for (const p of context.pages()) {
     const lines = await p.evaluate(() => window.swapLog || []).catch(e => [String(e)]);
-    console.log(`SWAPLOG ${info.project.name} ${info.title} ${info.status}\n` + lines.map(l => 'SWAPLOG ' + l).join('\n'));
+    console.log(`SWAPLOG ${info.project.name} r${info.repeatEachIndex} ${info.title} ${info.status}\n` + lines.map(l => 'SWAPLOG ' + l).join('\n'));
   }
 });
 
@@ -596,4 +596,64 @@ for (let version = 1; version <= 6; version++) {
       await expect.poll(() => onScreen(page, top)).toBe(true);
     });
   }
+}
+
+// SCRATCH (quire#1327): the two tests again, ten times each, at 30x CPU throttle on every page of the context
+async function throttle1327(context, page) {
+  const slow = async p => { const s = await context.newCDPSession(p); await s.send('Emulation.setCPUThrottlingRate', { rate: 30 }); };
+  await slow(page);
+  context.on('page', p => { slow(p).catch(() => {}); });
+}
+for (let r = 0; r < 10; r++) {
+test(`zz1327 r${r} scrolled, a hand scroll within one screenful is the place a window swap keeps`, async ({ context, page }) => {
+  test.setTimeout(240000);
+  await throttle1327(context, page);
+  await page.clock.install();
+  await page.goto('/');
+  const size = page.viewportSize();
+  await importFiles(page, [epubFile(paged)], 1);
+  await openBook(page, paged.title);
+  await change(page, 'Page', sheet => group(sheet, 'Layout', 'Scroll'));
+  // one whole screenful down, so the screenful's first paragraph is known
+  await scrollListening(page);
+  await bookPage(page).evaluate(doc => { doc.scrollTop = doc.clientHeight; });
+  await scrollRested(page);
+  const first = await topParagraph(page);
+  // the layout's own records (counts, fonts) have ended, so only the hand scroll can record the place (#664)
+  await settled(page);
+  // a hand scroll of less than half a screen, so the screenful is the same,
+  // far enough that another paragraph is at the top
+  await scrollListening(page);
+  const moved = await bookPage(page).evaluate(doc => {
+    const start = doc.scrollTop;
+    const firstTop = () => { const c = doc.getBoundingClientRect(); for (const e of doc.querySelectorAll('p')) { const r = e.getClientRects()[0]; if (r && r.top >= c.top - 2 && r.top < c.bottom) return e; } return null; };
+    const was = firstTop();
+    while (doc.scrollTop - start < doc.clientHeight * 0.45 && firstTop() === was) doc.scrollTop += 10;
+    return doc.scrollTop - start;
+  });
+  expect(moved).toBeGreaterThan(0);
+  await scrollRested(page);
+  const top = await topParagraph(page);
+  expect(top).toBeTruthy();
+  // the scroll moved the paragraph at the top, or the test would prove nothing
+  expect(top).not.toBe(first);
+  await swapWindow(page, { width: size.height, height: size.width });
+  await expect.poll(() => topParagraph(page)).toBe(top);
+  await swapWindow(page, size);
+  await expect.poll(() => topParagraph(page)).toBe(top);
+});
+test(`zz1327 r${r} scrolled, a hand scroll within one screenful is the place each layout made while the app opens keeps`, async ({ context, page }) => {
+  test.setTimeout(240000);
+  await throttle1327(context, page);
+  const top = await handScrolledBook(context, page);
+  const size = page.viewportSize();
+  const next = await relaunch(page, 'quit');
+  await expect(bookPage(next)).toBeVisible();
+  await swapWindow(next, { width: size.width, height: size.height - 1 });
+  expect(await topParagraph(next)).toBe(top);
+  await swapWindow(next, { width: size.height, height: size.width });
+  expect(await topParagraph(next)).toBe(top);
+  await swapWindow(next, size);
+  expect(await topParagraph(next)).toBe(top);
+});
 }
