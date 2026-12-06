@@ -221,6 +221,59 @@ test('scrolled, a hand scroll within one screenful is the place a window swap ke
   await expect.poll(() => topParagraph(page)).toBe(top);
 });
 
+/** Holds the page's fonts' loadingdone events from the listeners the app adds (installed before the page opens, so the
+    bridge's listener is one of them) while `window.fontsHeld` is true; `window.fontsLet()` ends the hold and sends what
+    was held. A window that changes size can make the browser send one (its style is worked out again), and the app
+    lays the chapter out at once for it, whatever the place then is */
+function holdFonts() {
+  const held = [];
+  window.fontsHeld = false;
+  window.fontsLet = () => { window.fontsHeld = false; for (const send of held.splice(0)) send(); };
+  const add = FontFaceSet.prototype.addEventListener;
+  FontFaceSet.prototype.addEventListener = function (type, listener, options) {
+    if (type !== 'loadingdone') return add.call(this, type, listener, options);
+    return add.call(this, type, event => { if (window.fontsHeld) held.push(() => listener.call(this, event)); else listener.call(this, event); }, options);
+  };
+}
+
+// scrolled, the scroll the browser makes itself as the window changes size is no move of the reader's (keyword:
+// reader-moved, quire#1327): its scroll anchoring keeps the first line of the screen where it was in the node that line
+// is in, so with the top of the screen deep in a paragraph that the new width makes shorter (a portrait window turned
+// to landscape; where the paragraphs keep their height the test proves nothing and passes), the screen's top lands in
+// the paragraph the place is kept by. Taken as a move, the place would be the first node that starts below it, a
+// paragraph on. The fonts' event a resize can bring lays the chapter out at once, before the scroll rests, and hides
+// it; it is held until the relayout has run, so the scroll rests (150 ms) before the relayout's wait (200 ms) is over,
+// in that order on the fake clock
+test('scrolled, the scroll a window swap makes itself is not the reader\'s move', async ({ page }) => {
+  await page.addInitScript(holdFonts);
+  await page.clock.install();
+  await page.goto('/');
+  const size = page.viewportSize();
+  await importFiles(page, [epubFile(paged)], 1);
+  await openBook(page, paged.title);
+  await change(page, 'Page', sheet => group(sheet, 'Layout', 'Scroll'));
+  // a third of the way down, the top of the screen 8 px above the end of a paragraph: the next one is the place
+  await scrollListening(page);
+  await bookPage(page).evaluate(doc => {
+    const c = doc.getBoundingClientRect();
+    doc.scrollTop = doc.scrollHeight / 3;
+    const ps = [...doc.querySelectorAll('p')];
+    const at = ps.findIndex(e => e.getBoundingClientRect().top >= c.top);
+    const before = ps[at - 1].getBoundingClientRect();
+    doc.scrollTop += before.bottom - 8 - c.top;
+  });
+  await scrollRested(page);
+  // the layout's own re-counts (_settle) have ended, so only the swap's relayout lays the chapter out again
+  await settled(page);
+  const top = await topParagraph(page);
+  expect(top).toBeTruthy();
+  await page.evaluate(() => { window.fontsHeld = true; });
+  await swapWindow(page, { width: size.height, height: size.width });
+  await page.evaluate(() => window.fontsLet());
+  await rested(page);
+  await expect.poll(() => topParagraph(page)).toBe(top);
+});
+
 /** A hand scroll of less than half a screen down the page, far enough
     that another paragraph is at the top, then the app rests */
 async function scrollByHand(page) {
