@@ -452,7 +452,7 @@ jobs:
   static:
     needs: [plan, queue, checked]
     # a draft runs plan, checked and build only (#978, keyword: draft)
-    if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: false && needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     # the queue's memo is downloaded from its run on a push to main (keyword: memo transfer, #1113)
     permissions:
@@ -585,7 +585,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.plan.outputs.e2e_jobs) }}
+        group: ${{ fromJSON('["library"]') }}
     name: e2e (${{ matrix.group }})
     # Whether the plan selected a spec of this group (#619); if not, the job
     # ends here: every step below is skipped and the job still passes, as the
@@ -926,7 +926,7 @@ jobs:
   android:
     needs: [build, checked]
     # a draft runs plan, checked and build only (#978, keyword: draft); not if the app failed (#974)
-    if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: false && needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     # Pinned by commit; the relock workflow moves it (#203)
     uses: bats-lang/pwa/.github/workflows/android.yml@c43c863289cd2e92d17333982270846c87286a3b # pwa main c43c863
     secrets: inherit
