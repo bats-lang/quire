@@ -12,6 +12,31 @@ import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 
+// SCRATCH (quire#1327, never merged): the app's own steps at a window swap, read from the page: each resize and scroll
+// of #page, each scrollTop the app writes with the app's functions on the stack, and the fonts' loadingdone; printed for
+// every test of the scrolled swaps
+test.beforeEach(async ({ context }) => {
+  await context.addInitScript(() => {
+    const log = window.swapLog = [];
+    Error.stackTraceLimit = 60;
+    const t = () => `${Math.round(performance.now())}/${Date.now() % 1000000}`;
+    const frames = () => new Error().stack.split('\n').filter(x => x.includes('wasm')).map(x => x.trim().replace(/^at /, '').replace(/\s*\(.*$/, '').replace(/^.*?_bats_055_/, '').replace(/^quire\.wasm\./, '')).slice(0, 14).join(' < ');
+    const top = () => document.getElementById('page')?.scrollTop;
+    const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    Object.defineProperty(Element.prototype, 'scrollTop', { configurable: true, get() { return desc.get.call(this); }, set(v) { if (this.id === 'page') log.push(`set ${t()} ${desc.get.call(this)}->${v} ${frames()}`); desc.set.call(this, v); } });
+    window.addEventListener('resize', () => log.push(`resize ${t()} ${innerWidth}x${innerHeight} top=${top()}`), true);
+    document.addEventListener('scroll', e => { if (e.target.id === 'page') log.push(`scroll ${t()} ${e.target.scrollTop}`); }, true);
+    document.fonts.addEventListener('loadingdone', () => log.push(`fonts ${t()} top=${top()}`));
+  });
+});
+test.afterEach(async ({ context }, info) => {
+  if (!/screenful|window swap/.test(info.title)) return;
+  for (const p of context.pages()) {
+    const lines = await p.evaluate(() => window.swapLog || []).catch(e => [String(e)]);
+    console.log(`SWAPLOG ${info.project.name} ${info.title} ${info.status}\n` + lines.map(l => 'SWAPLOG ' + l).join('\n'));
+  }
+});
+
 const paged = { title: 'Stable', author: 'Stability', rawChapters: chapters(1, 90) };
 const vertical = { title: '縦書き', author: 'Stability', language: 'ja', rtl: true, rawChapters: japaneseChapters(1, 60) };
 
