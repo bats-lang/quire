@@ -5081,14 +5081,27 @@ fn _dropbox_page_open {l:agz}{url_len:pos | url_len <= REQUEST_URL_MAX} (url: $A
   val @(used, rest) = $A.borrow_split<byte>(url_frozen, url_bytes, url_len)
 in
   if _round_trip_available() then let
-    val opening = $BT.browser_tab_open(used, url_len)
+    val opening = $BT.browser_tab_open_answer(used, url_len)
     val url_bytes = $A.borrow_join<byte>(url_frozen, used, rest)
     val () = release_bytes(url_frozen, url_bytes)
   in
-    $P.finish<$BT.tab_opened>(opening, llam(opened) =>
-      case+ opened of
-      | $BT.TabOpened() => ()
-      | $BT.TabNotOpened() => _ask_failed(DropboxSignInRefused()))
+    (* each outcome its own (keyword: tab-open-answer): the tab open is
+       done; the others end the sign-in as refused, and the plugin's
+       rejection, a throw and an answer nobody gives are said besides *)
+    $P.finish<$BT.tab_open_answer>(opening, llam(answer) =>
+      case+ answer of
+      | ~$BT.TabOpenDone() => ()
+      | ~$BT.TabOpenNotHttps() => _ask_failed(DropboxSignInRefused())
+      | ~$BT.TabOpenNotHere() => _ask_failed(DropboxSignInRefused())
+      | ~$BT.TabOpenRejected(text) => let
+          val () = notice_tab_open_failed("TabOpenRejected", text)
+        in _ask_failed(DropboxSignInRefused()) end
+      | ~$BT.TabOpenThrown(text) => let
+          val () = notice_tab_open_failed("TabOpenThrown", text)
+        in _ask_failed(DropboxSignInRefused()) end
+      | ~$BT.TabOpenUnexpected(code) => let
+          val () = notice_unexpected("opening the sign-in page", "browser_tab_open_answer", CaseNumbered("TabOpenUnexpected", code), NoAnswer())
+        in _ask_failed(DropboxSignInRefused()) end)
   end
   else let
     val left = $NAV.navigate_away(used, url_len)
