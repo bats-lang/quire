@@ -6164,10 +6164,12 @@ in !_jump_token end
    or back); an earlier jump that a later one superseded neither reads nor ends it *)
 fn _jump_land (token: int): @(Int, Int) =
   if token = !_jump_token then let
+    val wish = !_jump_wish
+    val delta = !_jump_delta
     val () = !_jump_open := false
     val () = !_jump_wish := ~1
     val () = !_jump_delta := 0
-  in @(~1, 0) end
+  in @(wish, delta) end
   else @(~1, 0)
 
 (* A move of the reader's while a jump is under way is for the jump's landing: Home and End (page >= 0) name the page,
