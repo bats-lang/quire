@@ -255,9 +255,10 @@ RULES = [
     # The static tests
     Rule('a static fixture', ['tests/static/accept/*/**', 'tests/static/reject/*/**'], NONE, static_fixture),
     Rule('the solver fixtures', ['tests/static/solver.py', 'tests/static/solver/**'], NONE, only_solver),
-    # The proofs audit and its verdicts (the audit, a bats program, and its cases are `checkers`; the verdicts name the
-    # solver fixtures, and the fixtures are written from the same sources: proof_sources.py)
-    Rule('the proofs audit', ['tests/static/proofs-audit/**',
+    # The proofs audit and its verdicts (the audit, lints/proofs_audit, and its cases are `checkers`; the verdicts
+    # name the solver fixtures, and the fixtures are written from the same sources: proof_sources.py)
+    Rule('the proofs audit', ['tests/static/lints/src/proofs_*.bats', 'tests/static/lints/src/bin/proofs_audit.bats',
+                              'tests/static/proofs-audit/**',
                               'tests/static/proofs_audit_verdicts.txt', 'tests/static/proof_sources.py'],
          NONE, checkers_and_solver),
     Rule('the static checkers', ['tests/static/**'], NONE, only_checkers),
@@ -350,7 +351,7 @@ def plan(groups, changes, tree, mutation_runs):
         chosen = [member for member in members
                   if not member.startswith('mutation/') and (picked.static == ALL or member in picked.static)]
         # every member needs the compiler's setup: `checkers` reads the package repository
-        # (page_state_no_value.py and proofs_audit.py --lock take BATS_REPOSITORY, quire#1156)
+        # (page_state_no_value.py and lints/proofs_audit --lock read the package repository, quire#1156)
         result['static'][group] = {'members': ' '.join(chosen), 'bats': bool(chosen)}
     return result
 

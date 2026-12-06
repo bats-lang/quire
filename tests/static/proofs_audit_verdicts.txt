@@ -3,7 +3,7 @@
 # A context that is contradictory proves any claim; each fixture puts a false claim in the context of the row, and the
 # solver rejects it, with the error in its .expect. A row is keyed by scope (quire, or the package), file, the declaration
 # it is in, and its kind: a relock that moves a line changes nothing here, a new row needs a verdict, and
-# `proofs_audit --fail-on high` fails without one. The format is read by tests/static/proofs-audit/src/verdicts.bats.
+# `proofs_audit --fail-on high` fails without one. The format is read by tests/static/lints/src/proofs_verdicts.bats.
 #
 # The gestures row of the first audit (tracker.bats:414, `d * scale_one() / d0` of a pinch) is gone: it was arithmetic on plain
 # ints in a function body, flagged only because a prval stood in the same block; the audit now takes a proof construct to be

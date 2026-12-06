@@ -5,7 +5,7 @@ The fixtures of tests/static/solver/ are generated from the text of the proofs, 
 fixture holds the declarations a proof uses (`closure`), as the module states them, so a change
 to a lemma or a dataprop changes what the fixture says and the generator's --check fails until
 the fixture is written again. This file reads `.bats` text into top-level declaration blocks
-(the heads of tests/static/proofs-audit/src/scan.bats), follows the names a block mentions, and writes the blocks as
+(the heads of tests/static/lints/src/proofs_scan.bats), follows the names a block mentions, and writes the blocks as
 a `.dats` that needs only the prelude (`dats_text`).
 
 A name used as `$A.cells` (a package alias) is looked up in the package `PROVIDERS` names, so
