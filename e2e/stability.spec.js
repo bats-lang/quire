@@ -237,7 +237,7 @@ function holdFonts() {
 }
 
 // scrolled, the scroll the browser makes itself as the window changes size is no move of the reader's (keyword:
-// reader-moved, quire#1327): its scroll anchoring keeps the first line of the screen where it was in the node that line
+// reader-moved, quire#1347): its scroll anchoring keeps the first line of the screen where it was in the node that line
 // is in, so with the top of the screen deep in a paragraph that the new width makes shorter (a portrait window turned
 // to landscape; where the paragraphs keep their height the test proves nothing and passes), the screen's top lands in
 // the paragraph the place is kept by. Taken as a move, the place would be the first node that starts below it, a
