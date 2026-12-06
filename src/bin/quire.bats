@@ -586,6 +586,8 @@ fn _library_shown (save_view: bool): void = let
   val () = reader_timer_stop()
   (* the narration stops with the book *)
   val () = narration_close()
+  (* so do the audio and video of its chapters, and their files' URLs are revoked (quire#450) *)
+  val () = reader_media_close()
   val () = window_close()
   (* what sync brings for the book now goes to its stored record, and
      no place of another device's is offered *)
@@ -2965,6 +2967,13 @@ fn _wire_reader {count:nat} (listeners: regs(count)): regs(count + 22) = let
       else if _has_selection() then 0
       else if !_dragged then 0
       else if (if node >= 0 then let val () = ui_reference_set(y) in reader_link_at(node) end else false) then 0
+      (* a tap on an audio or video element is on its controls: it plays, and what else
+         plays (Read aloud, the narration) stops, one at a time (quire#450); it turns
+         no page and brings up no bars *)
+      else if (if node >= 0 then reader_media_node(node) else false) then let
+        val () = aloud_stop()
+        val () = narration_pause()
+      in 0 end
       (* a tap between the sides' zones on a highlight selects it, with
          the selection toolbar (quire#428) *)
       else if (if node >= 0 then (if _in_middle(x) then _highlight_tapped(node, x, y) else false) else false) then 0
