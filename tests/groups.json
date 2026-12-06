@@ -29,7 +29,8 @@
       "wide.spec.js",
       "back.spec.js",
       "sync-android.spec.js",
-      "vocabulary.spec.js"
+      "vocabulary.spec.js",
+      "page-turn.spec.js"
     ],
     "reading-tools": [
       "annotations.spec.js",
@@ -54,7 +55,7 @@
       "settings.spec.js",
       "stats.spec.js",
       "sync-android-hang.spec.js",
-      "stability.spec.js",
+      "dictionary.spec.js",
       "reader.spec.js"
     ],
     "sync": [
@@ -77,7 +78,7 @@
     "settings": [
       "a11y.spec.js",
       "about.spec.js",
-      "dictionary.spec.js",
+      "stability.spec.js",
       "fixed.spec.js",
       "fractional-window.spec.js",
       "inflate-responsive.spec.js",
@@ -120,8 +121,7 @@
       "book-css-body.spec.js"
     ],
     "perf": [
-      "pathological.spec.js",
-      "page-turn.spec.js"
+      "pathological.spec.js"
     ]
   },
   "static": {
