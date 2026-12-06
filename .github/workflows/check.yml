@@ -451,8 +451,8 @@ jobs:
   # build/ itself, so a groups' `check` member is a check of what it was given
   static:
     needs: [plan, queue, checked]
-    # a draft runs plan, checked and build only (#978, keyword: draft)
-    if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    # MEASUREMENT ONLY (bats-lang/pwa#364): not run
+    if: false
     runs-on: ubuntu-24.04
     # the queue's memo is downloaded from its run on a push to main (keyword: memo transfer, #1113)
     permissions:
@@ -585,8 +585,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.plan.outputs.e2e_jobs) }}
-    name: e2e (${{ matrix.group }})
+        # MEASUREMENT ONLY (bats-lang/pwa#364, never merged): the sync group on 2, 3 and 4 workers, three runs each
+        # in one workflow run (dispatches of one commit share a concurrency group, so a second pending one is cancelled)
+        group: [sync]
+        workers: [2, 3, 4]
+        repeat: [1, 2, 3]
+    name: e2e (${{ matrix.group }}, ${{ matrix.workers }} workers, run ${{ matrix.repeat }})
     # Whether the plan selected a spec of this group (#619); if not, the job
     # ends here: every step below is skipped and the job still passes, as the
     # change was shown not to reach any of the group's specs. Only the plan
@@ -669,6 +673,7 @@ jobs:
         run: scripts/ci-groups.py e2e ${{ matrix.group }} "$RUNNER_TEMP/e2e-timings"
         env:
           PLAYWRIGHT_HTML_OPEN: never
+          E2E_WORKERS: ${{ matrix.workers }}
 
       # A red whose evidence is missing is its own failure, named, and the one to fix first (#575): a test
       # that failed with EVIDENCE MISSING (the stall watch's check), or a timeout that left no kernel ring.
@@ -677,7 +682,7 @@ jobs:
       # tooling: the check and the summary move to gen-pwa test's evidence check with bats-lang/pwa#260
       - name: Evidence check
         if: always() && env.GROUP_RUN == 'yes'
-        run: tools/evidence-check/dist/debug/evidence_check "$RUNNER_TEMP/e2e-timings" --results test-results --require-report --require-capture --group "${{ matrix.group }}" --summary "e2e-screenshots-${{ matrix.group }},e2e-report-${{ matrix.group }},e2e-stall-captures-${{ matrix.group }}"
+        run: tools/evidence-check/dist/debug/evidence_check "$RUNNER_TEMP/e2e-timings" --results test-results --require-report --require-capture --group "${{ matrix.group }}" --summary "e2e-screenshots-${{ matrix.group }}-${{ matrix.workers }}-${{ matrix.repeat }},e2e-report-${{ matrix.group }}-${{ matrix.workers }}-${{ matrix.repeat }},e2e-stall-captures-${{ matrix.group }}-${{ matrix.workers }}-${{ matrix.repeat }}"
 
       # Chromium's public AddressSanitizer build (pinned by file and SHA-256; position 1625077, Chromium 149.0.7827.0, the
       # branch of the headless shell the suite runs; the server's md5 of the file was checked against the download), run on
@@ -746,7 +751,7 @@ jobs:
         if: always() && env.GROUP_RUN == 'yes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-timings-${{ matrix.group }}
+          name: e2e-timings-${{ matrix.group }}-${{ matrix.workers }}-${{ matrix.repeat }}
           path: ${{ runner.temp }}/e2e-timings/
           if-no-files-found: ignore
           retention-days: 30
@@ -755,7 +760,7 @@ jobs:
         if: failure() && env.GROUP_RUN == 'yes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-report-${{ matrix.group }}
+          name: e2e-report-${{ matrix.group }}-${{ matrix.workers }}-${{ matrix.repeat }}
           path: playwright-report/
           retention-days: 14
 
@@ -766,7 +771,7 @@ jobs:
         if: always() && env.GROUP_RUN == 'yes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-stall-captures-${{ matrix.group }}
+          name: e2e-stall-captures-${{ matrix.group }}-${{ matrix.workers }}-${{ matrix.repeat }}
           path: |
             test-results/**/stall-capture-*.json
             test-results/**/runner-load-*.json
@@ -786,7 +791,7 @@ jobs:
         if: always() && env.GROUP_RUN == 'yes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-stall-cores-${{ matrix.group }}
+          name: e2e-stall-cores-${{ matrix.group }}-${{ matrix.workers }}-${{ matrix.repeat }}
           path: test-results/**/stall-core-*.core.gz
           if-no-files-found: ignore
           retention-days: 7
@@ -795,7 +800,7 @@ jobs:
         if: always() && env.GROUP_RUN == 'yes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-screenshots-${{ matrix.group }}
+          name: e2e-screenshots-${{ matrix.group }}-${{ matrix.workers }}-${{ matrix.repeat }}
           path: |
             test-results/
             test-results-sanitizer/
@@ -925,8 +930,8 @@ jobs:
   # `check`, the required status, fails in the same run (keyword: checked app, #974)
   android:
     needs: [build, checked]
-    # a draft runs plan, checked and build only (#978, keyword: draft); not if the app failed (#974)
-    if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    # MEASUREMENT ONLY (bats-lang/pwa#364): not run
+    if: false
     # Pinned by commit; the relock workflow moves it (#203)
     uses: bats-lang/pwa/.github/workflows/android.yml@c43c863289cd2e92d17333982270846c87286a3b # pwa main c43c863
     secrets: inherit

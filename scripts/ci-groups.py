@@ -433,8 +433,19 @@ def run_e2e(members, timings):
         print(f"::error::the group's filters do not name exactly its {len(specs_list)} specs")
         return 1
     os.makedirs(timings, exist_ok=True)
-    return subprocess.run([os.path.join(ROOT, 'dist', 'debug', 'gen-pwa'), 'test', '--timings', timings, '--',
-                           '--reporter=list,html,json,./e2e/evidence-reporter.js'] + specs_list, cwd=ROOT).returncode
+    # MEASUREMENT ONLY (bats-lang/pwa#364, never merged): gen-pwa test's two runs (@serial on one worker,
+    # then the others) through its documented caller's --grep and --workers, the parallel one on
+    # E2E_WORKERS workers; gen-pwa's own code is unchanged. Each run's run.json is kept as gen-pwa names it.
+    status = 0
+    for kind, grep, workers in (('serial', '--grep', '1'), ('parallel', '--grep-invert', os.environ['E2E_WORKERS'])):
+        run_dir = os.path.join(timings, kind + '-run')
+        ended = subprocess.run([os.path.join(ROOT, 'dist', 'debug', 'gen-pwa'), 'test', '--timings', run_dir, '--',
+                                '--reporter=list,html,json,./e2e/evidence-reporter.js', '--pass-with-no-tests',
+                                grep, '@serial', '--workers=' + workers] + specs_list, cwd=ROOT).returncode
+        os.replace(os.path.join(run_dir, 'run.json'), os.path.join(timings, kind + '.json'))
+        os.rmdir(run_dir)
+        status = status or ended
+    return status
 
 
 def main(arguments):
