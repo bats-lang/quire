@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/cut.bats CUTC, copied: see gen_guards.py.
+(* quire src/cut.bats CUTC, copied: see solver_fixtures guards.
    False variant: the guard atom `back <= 65535` of CUTC_break shifted by 1: `back <= (65535) + 1` *)
 datasort cells =
   | cnil of ()

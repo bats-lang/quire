@@ -645,7 +645,7 @@ class Table(unittest.TestCase):
     def test_the_proofs_audit_selects_its_checker_and_the_fixtures_it_names(self):
         for path in ('tests/static/lints/src/proofs_analyse.bats', 'tests/static/lints/src/bin/proofs_audit.bats',
                      'tests/static/proofs-audit/accept/row-with-verdict/verdicts.txt',
-                     'tests/static/proofs_audit_verdicts.txt', 'tests/static/proof_sources.py'):
+                     'tests/static/proofs_audit_verdicts.txt', 'tools/solver-fixtures/src/sources.bats'):
             with self.subTest(path):
                 name, picked = af.classify(path, 'M', af.Tree(str(ROOT)))
                 self.assertEqual((picked.e2e, picked.static), (af.NONE, frozenset(['checkers', 'solver'])))
