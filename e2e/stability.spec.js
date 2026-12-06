@@ -109,14 +109,14 @@ async function resizeWindow(page, size) {
   await page.evaluate(() => {
     const doc = document.getElementById('page');
     window.resized = new Promise(done => window.addEventListener('resize', () => done(), { once: true }));
-    window.swapFrom = doc ? [doc.scrollTop, doc.scrollLeft] : null;
-    window.swapScrolled = doc ? new Promise(done => doc.addEventListener('scroll', () => done(), { once: true })) : null;
+    window.swapFrom = [doc.scrollTop, doc.scrollLeft];
+    window.swapScrolled = new Promise(done => doc.addEventListener('scroll', () => done(), { once: true }));
   });
   await page.setViewportSize(size);
   await page.evaluate(() => window.resized);
   await page.evaluate(() => {
     const doc = document.getElementById('page');
-    const moved = doc && window.swapFrom && (doc.scrollTop !== window.swapFrom[0] || doc.scrollLeft !== window.swapFrom[1]);
+    const moved = doc.scrollTop !== window.swapFrom[0] || doc.scrollLeft !== window.swapFrom[1];
     return moved ? window.swapScrolled : null;
   });
 }
@@ -288,6 +288,8 @@ test('scrolled, the scroll a window swap makes itself is not the reader\'s move'
   await settled(page);
   const top = await topParagraph(page);
   expect(top).toBeTruthy();
+  // from here only runFor moves the app's timers: the scroll's rest (150 ms) comes before the relayout's wait (200 ms)
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
   await page.evaluate(() => { window.fontsHeld = true; });
   await swapWindow(page, { width: size.height, height: size.width });
   await page.evaluate(() => window.fontsLet());

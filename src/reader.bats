@@ -7418,7 +7418,9 @@ end
 
 (* A scroll of the page has come (its rest is 150 ms on): scrolled, one that finds the page elsewhere than _scroll_set is
    the reader's, which a change of the area before its rest must not take for the page's own (keyword: reader-moved,
-   quire#1347); the browser's scroll at a change (its anchoring) finds the page where reader_relayout_later read it *)
+   quire#1347); the browser's scroll at a change (its anchoring) finds the page where reader_relayout_later read it. A
+   scroll of the reader's made in the very frame of the change has had no event yet, so the change reads the page with it
+   and that one frame's scroll is taken for the page's own; a scroll that goes on comes again a frame later, elsewhere *)
 #pub fn reader_scroll_seen (): void
 
 implement reader_scroll_seen () =
