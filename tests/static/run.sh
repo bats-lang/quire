@@ -74,6 +74,7 @@ else
     rm -rf "$old"
   done
   TMP=$base/quire-static.$$
+  # a stale directory of this very pid (the sweep keeps it: the pid is alive, it is ours)
   rm -rf "$TMP"
   mkdir -p "$TMP"
   trap 'rm -rf "$TMP"' EXIT
