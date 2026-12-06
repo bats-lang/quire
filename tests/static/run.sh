@@ -57,17 +57,20 @@ if [ -n "${QUIRE_STATIC_WORK:-}" ]; then
   TMP=$QUIRE_STATIC_WORK
   mkdir -p "$TMP"
 else
+  # STOPGAP (#1345): shell of ours (#646); the avenue exhausted is that this script is
+  # shell already and must clean up before any bats program is built. Moved into a bats
+  # program by #1352, and this block is deleted then.
   # The directory is quire-static.<pid> in TMPDIR, removed on every exit path of a
   # run: the EXIT trap, and a trap on TERM, INT and HUP that exits (timeout sends
   # TERM, and a shell killed by a signal runs no EXIT trap). SIGKILL cannot be
-  # trapped: the next run removes the directories of processes that are gone
-  # (#1345).
+  # trapped: the next start removes the directories of processes that are gone. A
+  # process is alive when /proc/<pid>/status exists and its State is not Z (a killed
+  # shell whose parent does not reap it is a zombie); /proc is read, not signalled,
+  # so a process of another user counts.
   base=${TMPDIR:-/tmp}
   for old in "$base"/quire-static.*; do
     [ -d "$old" ] || continue
-    pid=${old##*.}
-    # a killed shell whose parent does not reap it is a zombie: kill -0 succeeds, it is gone
-    if kill -0 "$pid" 2>/dev/null && ! grep -q '^State:[[:space:]]*Z' "/proc/$pid/status" 2>/dev/null; then continue; fi
+    if grep -q '^State:' "/proc/${old##*.}/status" 2>/dev/null && ! grep -q '^State:[[:space:]]*Z' "/proc/${old##*.}/status"; then continue; fi
     rm -rf "$old"
   done
   TMP=$base/quire-static.$$
