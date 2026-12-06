@@ -55,6 +55,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 # temporary one.
 if [ -n "${QUIRE_STATIC_WORK:-}" ]; then
   TMP=$QUIRE_STATIC_WORK
+  # a scratch left by a kept run that stopped inside pre_push_test (#1345, below)
+  rm -rf "$TMP/scratch"
   mkdir -p "$TMP"
 else
   # STOPGAP (#1345): shell of ours (#646); the avenue exhausted is that this script is
@@ -220,10 +222,10 @@ done
 # `git push` (lints/pre_push_test, quire#973, quire#1213); the program under test is lints/pre_push and the tree
 # it exports is the HEAD of $ROOT; it exits 1 when a case is refused and its last line is `<n> cases, <m> refused`
 # (run.sh exports GIT_DIR for bats; the repositories the cases make must not inherit it)
-# its scratch directory (mktemp -d, about 1 GB) is made inside $TMP/scratch, which
-# the run removes with $TMP, or at the start of the next run when the work
-# directory is kept (#1345)
-rm -rf "$TMP/scratch"
+# its scratch directory (mktemp -d, about 1 GB) is made inside $TMP/scratch, which is
+# removed after the step; a run that stops before that leaves it to the removal of $TMP,
+# or, when the work directory is kept (QUIRE_STATIC_WORK), to the start of the next
+# run (#1345)
 mkdir -p "$TMP/scratch"
 if env -u GIT_DIR TMPDIR="$TMP/scratch" "$lints/dist/debug/pre_push_test" "$lints/dist/debug/pre_push" "$ROOT" > "$TMP/pre_push_test.log" 2>&1; then echo "ok   pre_push_test: $(tail -n 1 "$TMP/pre_push_test.log")"
 else echo "FAIL pre_push_test:"; cat "$TMP/pre_push_test.log"; fail=1; fi
