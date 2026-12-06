@@ -481,10 +481,10 @@ test('scrolled, a hand scroll whose rest comes before a window change\'s resize 
   // three paragraphs down by hand, the top of the screen at the start of a paragraph
   await scrollListening(page);
   await bookPage(page).evaluate(doc => {
-    const c = doc.getBoundingClientRect();
-    const ps = [...doc.querySelectorAll('p')];
-    const at = ps.findIndex(e => e.getBoundingClientRect().top >= c.top - 2);
-    doc.scrollTop += ps[at + 3].getBoundingClientRect().top - c.top;
+    const area = doc.getBoundingClientRect();
+    const paragraphs = [...doc.querySelectorAll('p')];
+    const first = paragraphs.findIndex(paragraph => paragraph.getBoundingClientRect().top >= area.top - 2);
+    doc.scrollTop += paragraphs[first + 3].getBoundingClientRect().top - area.top;
   });
   // the app has the scroll; its rest is still to come
   await page.evaluate(() => window.scrolled);
