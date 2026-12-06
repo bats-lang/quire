@@ -524,8 +524,8 @@ in
        end)
 end
 
-(* The target at the store's path, its sources added: a directory, an archive or a file; nothing when there is
-   nothing at the path (as the python) *)
+(* The target at the store's path, its sources added: a directory, an archive or a file; a failure when there is
+   nothing at the path *)
 #pub fn add_target {l,lc,la:agz} (store: !$A.arr(byte, l, TEXT_BYTES), sources: &sources >> sources, path: span,
   chunk: !$A.arr(byte, lc, CHUNK_BYTES), archive: !$A.arr(byte, la, TEXT_BYTES)): void
 
@@ -534,7 +534,7 @@ implement add_target (store, sources, path, chunk, archive) =
   | walked() => ()
   | not_a_directory() =>
     (case+ read_text(store, path, chunk, archive) of
-     | ~read_absent() => ()
+     | ~read_absent() => refuse(store, path, "it is not there")
      | ~read_too_large() => refuse_over(store, path, "it is larger than ", TEXT_BYTES, " bytes")
      | ~read_unreadable() => refuse(store, path, "it cannot be read")
      | ~read_done(n) =>

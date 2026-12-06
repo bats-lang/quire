@@ -28,9 +28,9 @@ staload "proofs_rows.sats"
    `FAILED: <n> failing`, and that of a passing one `<n> verdicts used, <m> rows without one, <b> bad verdicts`.
    What differs from the python: --verdicts and --fixtures are required (a binary has no directory of its own to
    find them in); --summary, --keys and --work are gone (nobody called them; archive members are inflated in
-   memory); an option that is not known is an error, not a target; a target is printed as it is given (the python
-   printed it through Path, which drops a doubled slash); the FAILED line is new, and `# not in the repository` goes
-   to standard output, as the rest.
+   memory); an option that is not known is an error, not a target; a target that is not there is a failure (the
+   python left it out); a target is printed as it is given (the python printed it through Path, which drops a
+   doubled slash); the FAILED line is new, and `# not in the repository` goes to standard output, as the rest.
 
    Bounds: the arguments are at most TEXT_BYTES - 1 bytes; a source, a lock and an archive at most TEXT_BYTES bytes,
    the verdicts file at most VERDICTS_FILE_MOST, and the strings the run keeps at most TEXT_BYTES - STRINGS_FIRST
