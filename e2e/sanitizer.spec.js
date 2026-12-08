@@ -37,9 +37,7 @@ test('the app opens and answers under AddressSanitizer, and the sanitizer report
 // once (pwa#368's workers) took the 16 GB runner down. ASan refuses the first 256 MiB request over max_allocation_size_mb (Chromium
 // leaves allocator_may_return_null off) with an allocation-size-too-big report, before the renderer holds any of it; symbolize=0,
 // since that report has a stack and a symbolizer reads the 4 GB binary once for each renderer. The test waits for the renderer's
-// crash, after which its report, if it could write one, is written. Under the sandbox the report reached log_path in the spec's own
-// run with this build, and in one launch outside it ASan was refused the file ("ERROR: Can't open file: .../asan.1 (reason: 1)" on
-// the browser's stderr): both outcomes are recorded.
+// crash, after which its report is written; no report is a failure for both launches.
 const EXHAUST_REQUEST = '0x10000000';
 const EXHAUST_BOUND_MB = 128;
 const boundReport = new RegExp(`ERROR: AddressSanitizer: requested allocation size ${EXHAUST_REQUEST} .*exceeds maximum supported size of 0x${(EXHAUST_BOUND_MB * 1024 * 1024).toString(16)}\\b`);
@@ -56,7 +54,6 @@ function exhaustOutcome(sandboxed, summaries, directory) {
       + `${others.join(' | ')}; next step: an errno 12 report means the bound was not applied and the renderer took the machine's memory (check the launch's ASAN_OPTIONS), any other means a smaller allocation reached the bound (read the report's stack)` };
   }
   if (summaries.length > 0) return { note: `${launch}: the report reached log_path: ${summaries[0]}`, failure: null };
-  if (sandboxed) return { note: `${launch}: the renderer was ended and no report reached log_path (ASan was refused the file under the sandbox)`, failure: null };
   return { note: `${launch}: no report`, failure: `the renderer was ended and no report reached ${directory}; next step: run the launch with DEBUG=pw:browser and read the renderer's stderr for ASan's "Can't open file" or its report` };
 }
 
@@ -75,8 +72,7 @@ test('the exhaust check refuses a report of the machine\'s memory and takes only
     expect(exhaustOutcome(sandboxed, [bound, smaller], 'reports').failure).toContain('1 of 2 report(s)');
     expect(exhaustOutcome(sandboxed, [bound], 'reports')).toEqual({ note: `${sandboxed ? 'sandboxed' : 'no sandbox'}: the report reached log_path: ${bound}`, failure: null });
   }
-  expect(exhaustOutcome(false, [], 'reports').failure).toContain('no report reached reports; next step:');
-  expect(exhaustOutcome(true, [], 'reports')).toEqual({ note: 'sandboxed: the renderer was ended and no report reached log_path (ASan was refused the file under the sandbox)', failure: null });
+  for (const sandboxed of [false, true]) expect(exhaustOutcome(sandboxed, [], 'reports').failure).toContain('no report reached reports; next step:');
 });
 
 for (const sandboxed of [false, true]) {
