@@ -23,7 +23,7 @@
 // "shown as its fallback" case of the ticket does not arise.
 
 import { test, expect } from './fixtures.js';
-import { start, readBook, bookPage, control, toLibrary } from './helpers.js';
+import { start, readBook, bookPage, control, toLibrary, indicator } from './helpers.js';
 import { mediaBooks } from './media-books.js';
 
 test('pub-cmt-mp3, pub-cmt-mp4, pub-cmt-opus (must): an audio or video element has the browser\'s controls and the book\'s file, and nothing plays by itself', async ({ page }) => {
@@ -191,6 +191,7 @@ test('leaving the chapter stops what plays and revokes the URLs, and so does clo
   await barsUp(page);
   await control(page, 'Next chapter').click();
   await expect.poll(() => bookPage(page).evaluate(doc => doc.innerText)).toContain('The second chapter has no media.');
+  // the browser pauses an element that is taken out of the document by itself: that is all this asserts of leaving
   expect(await page.evaluate(() => window.leftAudio.isConnected)).toBe(false);
   expect(await page.evaluate(() => window.leftAudio.paused)).toBe(true);
   for (const url of urls) await expect.poll(() => revoked(url)).toBe(false);
@@ -202,9 +203,101 @@ test('leaving the chapter stops what plays and revokes the URLs, and so does clo
   expect(urls).not.toContain(again);
   expect(await readable(page, again)).toBe(true);
   await bookPage(page).locator('audio').first().evaluate(async a => { window.closedAudio = a; a.muted = true; a.loop = true; await a.play(); });
+  // closing the book pauses what plays, while its element is still on the page (a removed one is paused by the
+  // browser, which would hide a call that is not made): the pauses the app asks for are recorded
+  await page.evaluate(() => {
+    window.pauseCalls = [];
+    const pause = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.pause = function () { window.pauseCalls.push(this); return pause.call(this); };
+  });
   await toLibrary(page);
   await expect.poll(() => revoked(again)).toBe(false);
+  expect(await page.evaluate(() => window.pauseCalls.includes(window.closedAudio))).toBe(true);
   expect(await page.evaluate(() => window.closedAudio.paused)).toBe(true);
   expect(revokedProbes).toBe(4);
   expect(errors).toEqual(Array(revokedProbes).fill('console: Failed to load resource: net::ERR_FILE_NOT_FOUND'));
+});
+
+test('audio that cannot be read, and a poster the book lacks or cannot read, say so on the element (#450)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, mediaBooks.unplayable.opts);
+  // the files come in as the entries are read (a deflated one once it is found damaged)
+  await expect.poll(async () => (await players(page)).map(p => p.label)).toEqual([
+    'This file cannot be read from the book, so it cannot be played',
+    'The poster of this video is not in the book',
+    'The poster of this video cannot be read from the book',
+  ]);
+  const found = await players(page);
+  // the audio has no URL, and the videos' own file is the book's and plays
+  expect(found[0].source).toBe('');
+  expect(found[1].source).toMatch(/^blob:/);
+  expect(found[2].source).toMatch(/^blob:/);
+  expect(found[1].poster).toBe('');
+  expect(found[2].poster).toBe('');
+  expect(errors).toEqual([]);
+});
+
+/** A click made by script on the first element matched, at x (in the window) and at the middle of the element */
+const clickOn = (page, selector, x) => bookPage(page).locator(selector).first().evaluate((element, x) => {
+  const box = element.getBoundingClientRect();
+  element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: x, clientY: box.top + box.height / 2 }));
+}, x);
+
+test('a click on an audio element turns no page and brings up no bars (#450)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, mediaBooks.play.opts);
+  await expect(bookPage(page).locator('audio').first()).toHaveAttribute('src', /^blob:/);
+  if (await control(page, 'Previous page').isVisible()) await page.keyboard.press('t');
+  await expect(control(page, 'Previous page')).toBeHidden();
+  const place = await indicator(page).textContent();
+  const width = await page.evaluate(() => window.innerWidth);
+  // the side where a tap turns the page, and the middle where it brings up the bars: on the element, neither happens
+  await clickOn(page, 'audio', width - 4);
+  await clickOn(page, 'audio', width / 2);
+  // the same two clicks on text are the page's: the bars come up (the click on the text is made after those on the
+  // element, so what they did is done by then: a bar they had brought up would be put away by this one)
+  await clickOn(page, 'p', width / 2);
+  await expect(control(page, 'Previous page')).toBeVisible();
+  await expect(indicator(page)).toHaveText(place);
+  expect(errors).toEqual([]);
+});
+
+/** A speech engine that says nothing and keeps what it was asked to say (reader.spec.js's, as little of it as this needs) */
+async function fakeSpeech(page) {
+  await page.addInitScript(() => {
+    window.spoken = [];
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    const voices = [{ name: 'Reader', lang: 'en-US', voiceURI: 'reader-en', default: true }];
+    const synth = {
+      current: null,
+      getVoices: () => voices,
+      speak(u) { window.spoken.push(u.text); this.current = u; },
+      cancel() { const u = this.current; this.current = null; if (u && u.onerror) u.onerror({ error: 'interrupted' }); },
+      addEventListener() {},
+    };
+    Object.defineProperty(window, 'speechSynthesis', { value: synth });
+  });
+}
+
+test('Read aloud as speech and an audio element of the chapter play one at a time (#450)', async ({ page }) => {
+  await fakeSpeech(page);
+  const errors = await start(page);
+  await readBook(page, mediaBooks.play.opts);
+  const audio = bookPage(page).locator('audio').first();
+  await expect(audio).toHaveAttribute('src', /^blob:/);
+  const readAloud = control(page, 'Read aloud');
+  await barsUp(page);
+  await readAloud.click();
+  await expect(readAloud).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => window.spoken.length)).toBe(1);
+  // the element plays (muted: a test has no sound to make): Read aloud stops
+  await audio.evaluate(async a => { a.muted = true; a.loop = true; await a.play(); });
+  await expect(readAloud).toHaveAttribute('aria-pressed', 'false');
+  expect(await audio.evaluate(a => a.paused)).toBe(false);
+  // Read aloud again: the element stops, and the page is read from the top
+  await barsUp(page);
+  await readAloud.click();
+  await expect(readAloud).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => audio.evaluate(a => a.paused)).toBe(true);
+  expect(errors).toEqual([]);
 });

@@ -2768,6 +2768,13 @@ fn _svg_extent {l:agz}{n:pos}{name_offset:nat | name_offset + 3 <= n}
     else after
   end
 
+(* Which file of an audio or video element: its own src, a video's poster, or the src of a
+   <source> of it (quire#450) *)
+datatype media_file = MediaFileSrc | MediaFilePoster | MediaFileSource
+
+(* What a file a chapter names is for: an image, or a file of a media element *)
+datatype file_kind = FileImage | FileSrc | FilePoster | FileSource
+
 (* The <img> elements of a chapter being rendered, count of them: each one's
    content node and its src attribute, the span [src_start, src_start + src_len) of the
    chapter's n bytes *)
@@ -2787,10 +2794,10 @@ datavtype images(n:int, int) =
   | {count:nat}{node,body_start,body_end:nat | body_start <= body_end; body_end <= n}
     images_svg(n, count + 1) of (int node, int body_start, int body_end, bool, bool, images(n, count))
   (* The file of an audio or video element's, or of a <source>'s of it, src, or of a
-     video's poster: the media node, which of them (0 the element's src, 1 the poster,
-     2 a <source>'s src) and the span [src_start, src_start + src_len) (quire#450) *)
+     video's poster: the media node, which of them and the span
+     [src_start, src_start + src_len) (quire#450) *)
   | {count:nat}{node:nat}{src_start,src_len:nat | src_start + src_len <= n}
-    images_media(n, count + 1) of (int node, int, int src_start, int src_len, images(n, count))
+    images_media(n, count + 1) of (int node, media_file, int src_start, int src_len, images(n, count))
 
 (* The links of the chapter shown: the content nodes [first_node, end_node) each covers,
    the chapter (-1 for a link out of the book, which the browser opens)
@@ -3989,19 +3996,19 @@ and _render_node
          given its src after it is inserted is not looked at again *)
       val found = (if is_media then
           (case+ find_attr(data, attrs, _attr_src, 3) of
-           | ~xspan_at(src_start, src_len) => images_media(content_node, 0, src_start, src_len, found)
+           | ~xspan_at(src_start, src_len) => images_media(content_node, MediaFileSrc(), src_start, src_len, found)
            | ~xspan_none() => found)
         else if is_source then
           (if parent >= 0 then
             (case+ find_attr(data, attrs, _attr_src, 3) of
-             | ~xspan_at(src_start, src_len) => images_media(parent, 2, src_start, src_len, found)
+             | ~xspan_at(src_start, src_len) => images_media(parent, MediaFileSource(), src_start, src_len, found)
              | ~xspan_none() => found)
            else found)
         else found): [new_count:nat] images(n, new_count)
       (* a video's poster is the book's file too *)
       val found = (if is_video then
           (case+ find_attr(data, attrs, _attr_poster, 6) of
-           | ~xspan_at(poster_start, poster_len) => images_media(content_node, 1, poster_start, poster_len, found)
+           | ~xspan_at(poster_start, poster_len) => images_media(content_node, MediaFilePoster(), poster_start, poster_len, found)
            | ~xspan_none() => found)
         else found): [new_count:nat] images(n, new_count)
       val () = _size_mark(doc, content_node, publisher_sizes_step(name_offset))
@@ -4403,15 +4410,15 @@ implement reader_image_failed (failed) =
    ============================================================ *)
 
 (* The blob: URLs made of the book's files for the media elements of the
-   chapters shown: each one's content node, which URL of it (0 its src, 1
-   its poster), the rank of the file in its chapter (where its src starts: a
+   chapters shown: each one's content node, which URL of it (its src or its
+   poster), the rank of the file in its chapter (where its src starts: a
    file earlier in the chapter wins, as a source earlier in the element does)
    and the URL, which is revoked when the chapter is left or the book is
    closed (reader_media_close) *)
 datavtype media_urls(int) =
   | media_urls_nil(0) of ()
   | {count:nat}{node:nat}{l:agz}{url_len:pos | url_len < 2000}
-    media_urls_cons(count + 1) of (int node, int, int, $A.arr(byte, l, url_len), int url_len, media_urls(count))
+    media_urls_cons(count + 1) of (int node, media_url, int, $A.arr(byte, l, url_len), int url_len, media_urls(count))
 
 datavtype media_cell = {count:nat} MediaCell of media_urls(count)
 
@@ -4450,12 +4457,17 @@ datavtype media_found =
   | {l:agz}{url_len:pos | url_len < 2000} MediaFound of (int, $A.arr(byte, l, url_len), int url_len)
   | NoMedia of ()
 
-fun _media_pull {count:nat} .<count>. (entries: media_urls(count), node: int, kind: int): [rest:nat] @(media_found, media_urls(rest)) =
+fn _media_url_same (first: media_url, second: media_url): bool =
+  case+ first of
+  | MediaSrc() => (case+ second of MediaSrc() => true | MediaPoster() => false)
+  | MediaPoster() => (case+ second of MediaSrc() => false | MediaPoster() => true)
+
+fun _media_pull {count:nat} .<count>. (entries: media_urls(count), node: int, kind: media_url): [rest:nat] @(media_found, media_urls(rest)) =
   case+ entries of
   | ~media_urls_nil() => @(NoMedia(), media_urls_nil())
   | ~media_urls_cons(own_node, own_kind, rank, url, url_len, rest) =>
     if own_node = node then
-      (if own_kind = kind then @(MediaFound(rank, url, url_len), rest)
+      (if _media_url_same(own_kind, kind) then @(MediaFound(rank, url, url_len), rest)
        else let
          val @(found, others) = _media_pull(rest, node, kind)
        in @(found, media_urls_cons(own_node, own_kind, rank, url, url_len, others)) end)
@@ -4465,20 +4477,17 @@ fun _media_pull {count:nat} .<count>. (entries: media_urls(count), node: int, ki
 
 (* The URL given to the media element of content node node: its src, or its poster *)
 fn _media_give {node:nat}{l:agz}{url_len:pos | url_len < 2000}
-  (node: int node, kind: int, url: !$A.arr(byte, l, url_len), url_len: int url_len): void = let
+  (node: int node, kind: media_url, url: !$A.arr(byte, l, url_len), url_len: int url_len): void = let
   val @(id, id_len) = _number_id("c", node, 3)
   val copy = $A.alloc<byte>(url_len)
   val () = _fragment_duplicate(url, copy, url_len, 0)
-in
-  if kind = 1 then ui_media_url_n(id, id_len, MediaPoster(), copy, url_len)
-  else ui_media_url_n(id, id_len, MediaSrc(), copy, url_len)
-end
+in ui_media_url_n(id, id_len, kind, copy, url_len) end
 
 (* A file of a media element made a URL: given to the element, and kept to be
    revoked. A file of the same kind earlier in the chapter than another one
    kept stays; the later one's URL is revoked at once *)
 fn _media_set {node:nat}{l:agz}{url_len:pos | url_len < 2000}
-  (node: int node, kind: int, rank: int, url: $A.arr(byte, l, url_len), url_len: int url_len): void = let
+  (node: int node, kind: media_url, rank: int, url: $A.arr(byte, l, url_len), url_len: int url_len): void = let
   val+ ~MediaCell(entries) = _media_take()
   val @(older, others) = _media_pull(entries, node, kind)
 in
@@ -4514,11 +4523,13 @@ fun _media_pause {count:nat} .<count>. (entries: !media_urls(count)): void =
   case+ entries of
   | media_urls_nil() => ()
   | @media_urls_cons(own_node, own_kind, own_rank, own_url, own_len, rest) => let
-      val () = (if own_kind = 1 then () else let
-          val @(id, id_len) = _number_id("c", own_node, 3)
-          val @(id_frozen, id_bytes) = $A.freeze<byte>(id)
-          val () = $AU.audio_pause(id_bytes, id_len)
-        in release_bytes(id_frozen, id_bytes) end)
+      val () = (case+ own_kind of
+        | MediaPoster() => ()
+        | MediaSrc() => let
+            val @(id, id_len) = _number_id("c", own_node, 3)
+            val @(id_frozen, id_bytes) = $A.freeze<byte>(id)
+            val () = $AU.audio_pause(id_bytes, id_len)
+          in release_bytes(id_frozen, id_bytes) end)
       val () = _media_pause(rest)
       prval () = fold@(entries)
     in () end
@@ -4557,7 +4568,10 @@ implement reader_media_played (played) =
   | ~$MP.MediaPlayed(_, blob) => let
       val id_len = $MP.media_id_len(blob)
     in
-      if id_len > 16 then let val () = $BD.blob_free(blob) in false end
+      if id_len > 16 then let
+        val () = $BD.blob_free(blob)
+        val () = notice_unexpected("playing audio or video", "listen_media_play", CaseNumbered("MediaPlayedIdTooLong", id_len), NoAnswer())
+      in false end
       else let
         val id = $A.alloc<byte>(id_len)
         val () = $MP.media_id_read(blob, id, id_len)
@@ -4567,10 +4581,15 @@ implement reader_media_played (played) =
         val () = release_bytes(id_frozen, id_bytes)
       in if node >= 0 then reader_media_node(node) else false end
     end
-  | ~$MP.MediaPlayedNoId(_) => false
+  | ~$MP.MediaPlayedNoId(_) => let
+      val () = notice_unexpected("playing audio or video", "listen_media_play", CaseNamed("MediaPlayedNoId"), NoAnswer())
+    in false end
   | ~$MP.MediaPlayNothing() => false
   | ~$MP.MediaPlayNotMedia(blob) => let val () = $BD.blob_free(blob) in false end
-  | ~$MP.MediaPlayUnexpected(_, blob) => let val () = $BD.blob_free(blob) in false end
+  | ~$MP.MediaPlayUnexpected(code, blob) => let
+      val () = $BD.blob_free(blob)
+      val () = notice_unexpected("playing audio or video", "listen_media_play", CaseNumbered("MediaPlayUnexpected", code), NoAnswer())
+    in false end
 
 (* The book is closed: its media stop and their URLs are revoked *)
 #pub fn reader_media_close (): void
@@ -4580,19 +4599,34 @@ implement reader_media_close () = let
 in _media_forget() end
 
 (* A media element's file that the book does not hold (or cannot be read) is said so
-   in place: the element's name and a class its sheet shows it by *)
-fn _media_failed {node:nat} (node: int node, kind: int, missing: bool): void =
-  if kind = 0 then let
-    val @(id, id_len) = _number_id("c", node, 3)
-  in
-    if missing then ui_attr_n(id, id_len, ALabel, "This file is not in the book, so it cannot be played")
-    else ui_attr_n(id, id_len, ALabel, "This file cannot be read from the book, so it cannot be played")
-  end
-  else ()
+   in place: the element's accessible name, for its own file and, on the video, for its
+   poster; the file of a <source> is passed over, another may play *)
+fn _media_failed {node:nat} (node: int node, kind: media_file, missing: bool): void =
+  case+ kind of
+  | MediaFileSource() => ()
+  | MediaFileSrc() => let
+      val @(id, id_len) = _number_id("c", node, 3)
+    in
+      if missing then ui_attr_n(id, id_len, ALabel, "This file is not in the book, so it cannot be played")
+      else ui_attr_n(id, id_len, ALabel, "This file cannot be read from the book, so it cannot be played")
+    end
+  | MediaFilePoster() => let
+      val @(id, id_len) = _number_id("c", node, 3)
+    in
+      if missing then ui_attr_n(id, id_len, ALabel, "The poster of this video is not in the book")
+      else ui_attr_n(id, id_len, ALabel, "The poster of this video cannot be read from the book")
+    end
+
+(* Which URL a media file is: a source's file and the element's own are the element's src *)
+fn _media_url_of (kind: media_file): media_url =
+  case+ kind of
+  | MediaFileSrc() => MediaSrc()
+  | MediaFileSource() => MediaSrc()
+  | MediaFilePoster() => MediaPoster()
 
 (* A media element's file, the n bytes of data of type mime, made a URL and given to its element *)
 fn _media_blob {node:nat}{l:agz}{n:pos}{mime_len:pos | mime_len <= 24}
-  (node: int node, kind: int, rank: int, data: !$A.borrow(byte, l, n), n: int n, mime: string mime_len): void = let
+  (node: int node, kind: media_file, rank: int, data: !$A.borrow(byte, l, n), n: int n, mime: string mime_len): void = let
   val mime_len = g1u2i(string1_length(mime))
   val mime_buf = $A.alloc<byte>(mime_len)
   val _ = _put(mime_buf, 0, mime)
@@ -4612,7 +4646,7 @@ in
         val () = $BD.blob_read(blob, 0, url, url_len)
         val () = $BD.blob_free(blob)
       (* a source's file and the element's own are the element's src: one entry, the earlier file wins *)
-      in _media_set(node, (if kind = 2 then 0 else kind), rank, url, url_len) end
+      in _media_set(node, _media_url_of(kind), rank, url, url_len) end
     end
 end
 
@@ -4622,7 +4656,7 @@ end
    load generation is no longer the latest); a file the book has not is said so
    in the element (a <source>'s is passed over, another may play) *)
 fn _show_media {file_size:pos}{node:nat}{l:agz}{path_len:pos}
-  (serial: int, file_size: int file_size, node: int node, kind: int, rank: int, generation: int,
+  (serial: int, file_size: int file_size, node: int node, kind: media_file, rank: int, generation: int,
    path: !$A.borrow(byte, l, path_len), path_len: int path_len): void = let
   val mime = mime_of(path, path_len)
 in
@@ -4695,7 +4729,7 @@ fn _load_data_image {l:agz}{n:pos}{src_start,src_len:nat | src_start + src_len <
 
 fn _load_image_from {file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <= file_size; dir_len < 65536}{l:agz}{n:pos}{src_start,path_end:nat | src_start + path_end <= n}{node:nat}
   (serial: int, file_size: int file_size, name_offset: int name_offset, dir_len: int dir_len,
-   data: !$A.borrow(byte, l, n), n: int n, node: int node, kind: int, src_start: int src_start, path_end: int path_end, generation: int): void =
+   data: !$A.borrow(byte, l, n), n: int n, node: int node, kind: file_kind, src_start: int src_start, path_end: int path_end, generation: int): void =
   (* An src of 65536 bytes or more names no zip entry (a zip name is
      shorter): the book's data, checked here *)
   if path_end <= 0 then ()
@@ -4714,13 +4748,22 @@ fn _load_image_from {file_size:pos}{name_offset,dir_len:nat | name_offset + dir_
       val buf = $S.copy_arr_region(buf, 0, joined_len, exact, path_len, path_len)
       val () = $A.free<byte>(buf)
       val @(path_frozen, path_bytes) = $A.freeze<byte>(exact)
-      (* kind -1: an image, shown and kept so that it can be shown again in the viewer;
-         0, 1 and 2: a media element's src, its poster and a source's src (quire#450) *)
-      val () = (if kind >= 0 then _show_media(serial, file_size, node, kind, src_start, generation, path_bytes, path_len)
-        else _show_image(serial, file_size, node, false, generation, path_bytes, path_len))
+      (* an image is shown and kept so that it can be shown again in the viewer; a media
+         element's file is made a URL (quire#450) *)
+      val () = (case+ kind of
+        | FileImage() => _show_image(serial, file_size, node, false, generation, path_bytes, path_len)
+        | FileSrc() => _show_media(serial, file_size, node, MediaFileSrc(), src_start, generation, path_bytes, path_len)
+        | FilePoster() => _show_media(serial, file_size, node, MediaFilePoster(), src_start, generation, path_bytes, path_len)
+        | FileSource() => _show_media(serial, file_size, node, MediaFileSource(), src_start, generation, path_bytes, path_len))
       val () = $A.drop<byte>(path_frozen, path_bytes)
-    in if kind >= 0 then $A.free<byte>($A.thaw<byte>(path_frozen))
-      else if path_len < 65536 then _pictures_push(node, $A.thaw<byte>(path_frozen), path_len) else $A.free<byte>($A.thaw<byte>(path_frozen)) end
+    in
+      case+ kind of
+      | FileSrc() => $A.free<byte>($A.thaw<byte>(path_frozen))
+      | FilePoster() => $A.free<byte>($A.thaw<byte>(path_frozen))
+      | FileSource() => $A.free<byte>($A.thaw<byte>(path_frozen))
+      | FileImage() =>
+        if path_len < 65536 then _pictures_push(node, $A.thaw<byte>(path_frozen), path_len) else $A.free<byte>($A.thaw<byte>(path_frozen))
+    end
   end
 
 (* The image of a content node, whose src is data[src_start, src_start + src_len): the
@@ -4730,7 +4773,7 @@ fn _load_image_from {file_size:pos}{name_offset,dir_len:nat | name_offset + dir_
    URL is its own bytes (_load_data_image) *)
 fn _load_image {file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <= file_size; dir_len < 65536}{l:agz}{n:pos}{src_start,src_len:nat | src_start + src_len <= n}{node:nat}
   (serial: int, file_size: int file_size, name_offset: int name_offset, dir_len: int dir_len,
-   data: !$A.borrow(byte, l, n), n: int n, node: int node, kind: int, src_start: int src_start, src_len: int src_len, generation: int): void =
+   data: !$A.borrow(byte, l, n), n: int n, node: int node, kind: file_kind, src_start: int src_start, src_len: int src_len, generation: int): void =
   case+ data_url_kind(data, src_start, src_len) of
   | NoDataImage() => let
       val path_end = src_end(data, src_start, src_len)
@@ -4740,7 +4783,11 @@ fn _load_image {file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <
          else _load_image_from(serial, file_size, name_offset, 0, data, n, node, kind, src_start + 1, path_end - 1, generation))
       else _load_image_from(serial, file_size, name_offset, dir_len, data, n, node, kind, src_start, path_end, generation)
     end
-  | data_kind => (if kind >= 0 then () else _load_data_image(node, generation, data_kind, data, src_start, src_len))
+  | data_kind => (case+ kind of
+    | FileSrc() => ()
+    | FilePoster() => ()
+    | FileSource() => ()
+    | FileImage() => _load_data_image(node, generation, data_kind, data, src_start, src_len))
 
 (* The length of the fragment after the '#' at path_end of an href of href_len
    bytes: 0 when there is none, or it is over 200 bytes *)
@@ -4855,10 +4902,14 @@ fun _load_images {file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len
   case+ found of
   | ~images_nil() => ()
   | ~images_cons(node, src_start, src_len, rest) => let
-      val () = _load_image(serial, file_size, name_offset, dir_len, data, n, node, ~1, src_start, src_len, generation)
+      val () = _load_image(serial, file_size, name_offset, dir_len, data, n, node, FileImage(), src_start, src_len, generation)
     in _load_images(serial, file_size, name_offset, dir_len, data, n, rest, generation, current) end
   | ~images_media(node, kind, src_start, src_len, rest) => let
-      val () = _load_image(serial, file_size, name_offset, dir_len, data, n, node, kind, src_start, src_len, generation)
+      val file = (case+ kind of
+        | MediaFileSrc() => FileSrc()
+        | MediaFilePoster() => FilePoster()
+        | MediaFileSource() => FileSource()): file_kind
+      val () = _load_image(serial, file_size, name_offset, dir_len, data, n, node, file, src_start, src_len, generation)
     in _load_images(serial, file_size, name_offset, dir_len, data, n, rest, generation, current) end
   | ~images_svg(node, body_start, body_end, add_xmlns, add_xlink, rest) => let
       val () = _load_svg(node, data, n, body_start, body_end, add_xmlns, add_xlink)

@@ -64,4 +64,22 @@ export const mediaBooks = {
       '<audio controls="controls" src="audio/lost.mp3">Fallback words for the lost audio.</audio>\n' +
       '<audio controls="controls"><source src="audio/lost.mp3" type="audio/mpeg"/><source src="audio/clip.mp3" type="audio/mpeg"/></audio>\n' +
       '<p>After the audio.</p>' }] } },
+  /** Files the book has but the app cannot read, and a poster the book lacks: an audio whose deflated data cannot be
+      inflated, a video whose poster is a manifest item with no entry (invalid on purpose: RSC-001), and a video
+      whose poster's data cannot be inflated. (epubcheck was not run on the damaged entries.) */
+  unplayable: { valid: false, errors: ['RSC-001'], opts: {
+    title: 'Media unplayable', author: 'Media',
+    toc: [{ label: 'Unplayable', href: 'chapter1.xhtml' }],
+    extraFiles: [
+      { name: 'audio/broken.mp3', mediaType: 'audio/mpeg', data: clip, store: false, damaged: true },
+      { name: 'video/clip.webm', mediaType: 'video/webm', data: movie, store: true },
+      { name: 'video/poster-broken.png', mediaType: 'image/png', data: poster, store: false, damaged: true },
+    ],
+    manifestOnly: [{ name: 'video/poster-lost.png', mediaType: 'image/png' }],
+    rawChapters: [{ body:
+      '<h1>Unplayable</h1>\n' +
+      '<audio controls="controls" src="audio/broken.mp3">Fallback words for the broken audio.</audio>\n' +
+      '<video controls="controls" width="640" height="360" poster="video/poster-lost.png" src="video/clip.webm">Fallback words for the video with no poster.</video>\n' +
+      '<video controls="controls" width="640" height="360" poster="video/poster-broken.png" src="video/clip.webm">Fallback words for the video with a broken poster.</video>\n' +
+      '<p>After the media.</p>' }] } },
 };
