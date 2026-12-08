@@ -23,13 +23,13 @@ fun copy_bytes {l:agz}{n:pos}{from:nat}{count:nat | from + count <= n}{i:nat | i
     val () = pool_set(dst + i, byte2int0($A.get<byte>(buf, from + i)))
   in copy_bytes(buf, from, count, i + 1, dst) end
 
-fun read_go {fuel:nat}{l:agz} .<fuel>. (fuel: int fuel, descriptor: !$F.fd, chunk: !$A.arr(byte, l, 65536), cursor: Int): Int =
-  if fuel <= 0 then cursor
+fun read_go {fuel:nat}{l:agz} .<fuel>. (fuel: int fuel, descriptor: !$F.fd, chunk: !$A.arr(byte, l, 65536), cursor: Int): $R.result(Int, $F.io_error) =
+  if fuel <= 0 then $R.ok(cursor)
   else
     (case+ $F.file_read(descriptor, chunk, 65536) of
-    | ~$R.err(_) => cursor
+    | ~$R.err(why) => $R.err(why)
     | ~$R.ok(count) =>
-      if count <= 0 then cursor
+      if count <= 0 then $R.ok(cursor)
       else let
         val () = copy_bytes(chunk, 0, count, 0, cursor)
       in read_go(fuel - 1, descriptor, chunk, cursor + count) end)
@@ -54,11 +54,14 @@ in
     | ~$R.ok(descriptor) => let
         val chunk = $A.alloc<byte>(65536)
         val start = pool_top()
-        val cursor = read_go(4096, descriptor, chunk, start)
+        val read = read_go(4096, descriptor, chunk, start)
         val () = $A.free<byte>(chunk)
         val () = $R.discard<int><$F.io_error>($F.file_close(descriptor))
-        val () = pool_trim(cursor)
-      in $R.ok(text_new(start, cursor - start)) end
+      in
+        (case+ read of
+        | ~$R.err(why) => let val () = pool_trim(start) in $R.err(why) end
+        | ~$R.ok(cursor) => let val () = pool_trim(cursor) in $R.ok(text_new(start, cursor - start)) end)
+      end
   end
 end
 

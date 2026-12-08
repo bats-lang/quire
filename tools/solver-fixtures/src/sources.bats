@@ -153,16 +153,15 @@ fn alias_store (block: Int, alias: package_alias): void =
   small_set(g_block_alias, block, (case+ alias of
     | OwnModule() => 0 | ArrayAlias() => 1 | ArithAlias() => 2 | ContrastAlias() => 3 | HarmonyAlias() => 4 | UnknownAlias() => 5): Int)
 
-fn alias_get (block: Int): package_alias = let
-  val code = small_get(g_block_alias, block)
-in
-  if code = 1 then ArrayAlias()
-  else if code = 2 then ArithAlias()
-  else if code = 3 then ContrastAlias()
-  else if code = 4 then HarmonyAlias()
-  else if code = 5 then UnknownAlias()
-  else OwnModule()
-end
+fn alias_get (block: Int): $R.option(package_alias) =
+  (case+ small_get(g_block_alias, block) of
+  | 0 => $R.some(OwnModule())
+  | 1 => $R.some(ArrayAlias())
+  | 2 => $R.some(ArithAlias())
+  | 3 => $R.some(ContrastAlias())
+  | 4 => $R.some(HarmonyAlias())
+  | 5 => $R.some(UnknownAlias())
+  | _ => $R.none())
 
 fn alias_same (left: package_alias, right: package_alias): bool =
   (case+ left of
@@ -176,9 +175,12 @@ fn alias_same (left: package_alias, right: package_alias): bool =
 fn state_store (block: Int, state: visit_state): void =
   small_set(g_block_state, block, (case+ state of Unvisited() => 0 | Visiting() => 1 | Visited() => 2): Int)
 
-fn state_get (block: Int): visit_state = let
-  val code = small_get(g_block_state, block)
-in if code = 1 then Visiting() else if code = 2 then Visited() else Unvisited() end
+fn state_get (block: Int): $R.option(visit_state) =
+  (case+ small_get(g_block_state, block) of
+  | 0 => $R.some(Unvisited())
+  | 1 => $R.some(Visiting())
+  | 2 => $R.some(Visited())
+  | _ => $R.none())
 
 #pub fn block_count (): Int
 
@@ -525,7 +527,11 @@ fun chain_alias {fuel:nat} .<fuel>. (fuel: int fuel, current: $R.option(Int), bl
     (case+ current of
     | ~$R.none() => ()
     | ~$R.some(candidate) => let
-        val () = (if name_is(candidate, name_start, name_length) && alias_same(alias_get(candidate), alias) then push_use(block, candidate) else ())
+        val () = (if name_is(candidate, name_start, name_length) then
+          (case+ alias_get(candidate) of
+          | ~$R.none() => fatal("a block has no alias code")
+          | ~$R.some(found) => if alias_same(found, alias) then push_use(block, candidate) else ())
+        else ())
       in chain_alias(fuel - 1, next_get(candidate), block, name_start, name_length, alias) end)
 
 (* Blocks of this module with the name, pushed in order; whether there was one *)
@@ -682,9 +688,10 @@ and visit {fuel:nat} .<fuel, 0>. (fuel: int fuel, block: Int, order: ints): ints
   if fuel <= 0 then let val () = fatal("a closure is deeper than the fuel") in order end
   else
     (case+ state_get(block) of
-    | Visiting() => order
-    | Visited() => order
-    | Unvisited() => let
+    | ~$R.none() => let val () = fatal("a block has no visit state code") in order end
+    | ~$R.some(Visiting()) => order
+    | ~$R.some(Visited()) => order
+    | ~$R.some(Unvisited()) => let
         val () = state_store(block, Visiting())
         val () = ensure_uses(block)
         val after_uses = visit_uses(fuel - 1, block, 0, order)
