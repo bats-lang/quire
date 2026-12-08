@@ -317,15 +317,16 @@ test('an audio element of the chapter and the narration play one at a time (#450
   await press(page, 'Read aloud');
   await expect(readAloud(page)).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
-  // a press on the play button of the element's controls (the left end of the bar; the centre of the element is its
-  // timeline, which seeks and does not play) starts the clip, and the play event takes over from the narration,
-  // which pauses where it is
-  await embedded(page).click({ position: { x: 20, y: 27 } });
-  await expect.poll(() => embedded(page).evaluate(a => a.paused)).toBe(false);
+  // the narration is in chapter 1 with the element on the page (the narration lasts 60 s and this is a few calls after
+  // it started, so it cannot have read on: if it had, this is the step that says so)
+  await expect(embedded(page)).toHaveCount(1);
+  // the clip plays (muted: a test has no sound to make), by script: bridge's listener hears the play event of the
+  // whole document, whoever starts it, and the app takes over from the narration, which pauses where it is. A press
+  // on the browser's own controls is not made here: where its play button is differs by engine, bar and touch
+  await embedded(page).evaluate(async a => { a.muted = true; a.loop = true; await a.play(); });
   await expect(readAloud(page)).toHaveAttribute('aria-pressed', 'false');
   expect((await audio(page)).paused).toBe(true);
-  // the clip plays (muted: a test has no sound to make), and Read aloud takes over from it
-  await embedded(page).evaluate(async a => { a.muted = true; a.loop = true; await a.play(); });
+  // the clip is playing, and Read aloud takes over from it
   expect(await embedded(page).evaluate(a => a.paused)).toBe(false);
   await press(page, 'Read aloud');
   await expect(readAloud(page)).toHaveAttribute('aria-pressed', 'true');
