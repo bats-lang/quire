@@ -130,8 +130,11 @@ export async function closeSearch(page) {
   await expect(searchBar(page)).toBeHidden();
 }
 
-/** The tools of a spec that holds a step open (quire#1318): the moves a reader makes, a clock that is paused to hold the step
-    (the load's yields and the relayout's 200 ms are timers) and let go, and what a move must end on. The clock is installed
+/** The tools of a spec that holds a step open (quire#1318, #1333): the moves a reader makes, and what a move must end on.
+    Two steps are held, each by its own pair: `hold` and `release` pause the page's clock and let it run (the relayout's
+    200 ms and the load's yields are timers); `holdLoad` and `releaseLoad` hold the browser's decompression of the chapter,
+    which the app asks for at every size of chapter (decompress_outside of the bridge makes a DecompressionStream for each
+    load), so a jump is open until the release whatever the chapter's size and the machine's speed. The clock is installed
     here, once; each hold pauses it, each release lets it run */
 export async function heldTools(page) {
   const tap = async (fraction) => {
@@ -152,6 +155,20 @@ export async function heldTools(page) {
   // (the page's own now: it is ahead of the machine's after the first hold)
   const hold = async () => page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
   const release = async () => { await page.clock.resume(); await settled(page); };
+  // a load hold makes the output of each decompression made from then on wait for the release
+  await page.evaluate(() => {
+    const Real = window.DecompressionStream;
+    window.DecompressionStream = function (format) {
+      const real = new Real(format);
+      const gate = window.__decompressGate;
+      if (!gate) return real;
+      const reader = real.readable.getReader();
+      const readable = new ReadableStream({ async pull(controller) { await gate; const { done, value } = await reader.read(); if (done) controller.close(); else controller.enqueue(value); } });
+      return { writable: real.writable, readable };
+    };
+  });
+  const holdLoad = async () => page.evaluate(() => { window.__decompressGate = new Promise((resolve) => { window.__decompressRelease = resolve; }); });
+  const releaseLoad = async () => { await page.evaluate(() => { window.__decompressGate = null; window.__decompressRelease(); }); await settled(page); };
   const expectEnd = async (move, from, held) => {
     const want = move.ends(from);
     const last = (await where(page)).t;
@@ -161,5 +178,5 @@ export async function heldTools(page) {
     await settled(page);
     expect((await where(page)).p, `${move.name} while ${held}: stays on page ${target}`).toBe(target);
   };
-  return { moves, hold, release, expectEnd };
+  return { moves, hold, release, holdLoad, releaseLoad, expectEnd };
 }
