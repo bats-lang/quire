@@ -319,6 +319,7 @@ mutants, too long for the required `check` and for a merge queue window. So:
 * **A change to the solver, its pin (bats's setup action) or its fixtures
   selects everything**, sharded. **A change to the checker alone**
   (`mutation_check.py`, `mutation_test.py`, `mutation_modules.txt`,
+  `mutation_known.txt`, `proof_sources.py`) selects the modules marked `smoke`,
   whole. Groups, workflows and notes select nothing.
 * **Nightly, in full** (`.github/workflows/mutation.yml`, on main, from
   nothing, an issue opened when a group fails): it has what a diff cannot see
