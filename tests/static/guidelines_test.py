@@ -789,7 +789,8 @@ class GitHub(unittest.TestCase):
         text = read_root('.github', 'workflows', 'text-lint.yml')
         code = '\n'.join(line for line in text.split('\n') if not line.lstrip().startswith('#'))
         self.assertNotIn('draft', code.lower())
-        self.assertIn('pull_request_target', code)
+        self.assertIn('pull_request:', code)
+        self.assertNotIn('pull_request_target', code)
 
     def test_the_script_writes_the_status_guidelines_lint_and_never_text_lint(self):
         # quire#1047: the shared lint (text-lint.yml) alone writes `text-lint`, so two workflows never write one status
