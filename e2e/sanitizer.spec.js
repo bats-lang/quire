@@ -7,7 +7,7 @@
  */
 
 import { mkdirSync, readdirSync } from 'node:fs';
-import { chromium } from '@playwright/test';
+import { chromium, errors } from '@playwright/test';
 import { test, expect } from './fixtures.js';
 import { sanitizerReports } from './evidence.js';
 
@@ -30,7 +30,7 @@ test('the app opens and answers under AddressSanitizer, and the sanitizer report
 // The report path itself (#575): a renderer the sanitizer ends must leave its report in log_path, or "no report" proves nothing.
 // chrome://memory-exhaust makes a renderer allocate until the sanitizer ends it. Each launch has a directory of its own, so these
 // deliberate reports are not the first test's. The sandboxed launch is the question whether a sanitized renderer under Chromium's
-// sandbox still reaches log_path (the sandbox limits what the process may open): its outcome is recorded, whichever it is.
+// sandbox still reaches log_path (the sandbox limits what the process may open).
 // The renderer's memory is bounded where the sanitizer ends it (quire#1358, keyword: exhaust bound): Chromium's ExhaustMemory asks
 // malloc(0x10000000) in a loop; unbounded, each 256 MiB mapping costs the kernel memory until the process reaches vm.max_map_count
 // (262144 on the runner image) and an mmap fails with errno 12, measured at 4.5 GB of the machine per launch, so three projects at
@@ -40,14 +40,18 @@ test('the app opens and answers under AddressSanitizer, and the sanitizer report
 // crash, after which its report is written; no report is a failure for both launches.
 const EXHAUST_REQUEST = '0x10000000';
 const EXHAUST_BOUND_MB = 128;
+const EXHAUST_CRASH_MS = 120000; // the bound ends the renderer at its first malloc: 2.0 to 2.7 s on CI (run 48048129035)
 const boundReport = new RegExp(`ERROR: AddressSanitizer: requested allocation size ${EXHAUST_REQUEST} .*exceeds maximum supported size of 0x${(EXHAUST_BOUND_MB * 1024 * 1024).toString(16)}\\b`);
 
 /**
- * What the reports in log_path after the renderer's crash mean: `failure` (with its next step) when they are not what the bound
- * gives, else null, and `note`, the outcome recorded on the test.
+ * What a launch's end means: whether its renderer crashed within EXHAUST_CRASH_MS and the reports in log_path then; `failure`
+ * (with its next step) when it is not what the bound gives, else null, and `note`, the outcome recorded on the test.
  */
-function exhaustOutcome(sandboxed, summaries, directory) {
+function exhaustOutcome(sandboxed, crashed, summaries, directory) {
   const launch = sandboxed ? 'sandboxed' : 'no sandbox';
+  if (!crashed) {
+    return { note: `${launch}: the renderer did not end`, failure: `the renderer did not crash within ${EXHAUST_CRASH_MS / 1000} s of chrome://memory-exhaust; next step: check that ASAN_OPTIONS reached the renderer with max_allocation_size_mb=${EXHAUST_BOUND_MB} (the bound ends it at its first ${EXHAUST_REQUEST}-byte malloc), and read ${directory} for a report` };
+  }
   const others = summaries.filter((summary) => !boundReport.test(summary));
   if (others.length > 0) {
     return { note: `${launch}: ${others.length} report(s) not the bound's`, failure: `${others.length} of ${summaries.length} report(s) in ${directory} are not ASan refusing memory-exhaust's ${EXHAUST_REQUEST}-byte malloc over max_allocation_size_mb=${EXHAUST_BOUND_MB}: `
@@ -67,12 +71,15 @@ test('the exhaust check refuses a report of the machine\'s memory and takes only
   const bound = 'ERROR: AddressSanitizer: requested allocation size 0x10000000 (0x10001000 after adjustments for alignment, red zones etc.) exceeds maximum supported size of 0x8000000 (thread T0 (chrome))';
   const smaller = 'ERROR: AddressSanitizer: requested allocation size 0x9000000 (0x9001000 after adjustments for alignment, red zones etc.) exceeds maximum supported size of 0x8000000 (thread T0 (chrome))';
   for (const sandboxed of [false, true]) {
-    expect(exhaustOutcome(sandboxed, machine, 'reports').failure).toContain('2 of 2 report(s) in reports are not ASan refusing');
-    expect(exhaustOutcome(sandboxed, machine, 'reports').failure).toContain('next step: an errno 12 report means the bound was not applied');
-    expect(exhaustOutcome(sandboxed, [bound, smaller], 'reports').failure).toContain('1 of 2 report(s)');
-    expect(exhaustOutcome(sandboxed, [bound], 'reports')).toEqual({ note: `${sandboxed ? 'sandboxed' : 'no sandbox'}: the report reached log_path: ${bound}`, failure: null });
+    expect(exhaustOutcome(sandboxed, true, machine, 'reports').failure).toContain('2 of 2 report(s) in reports are not ASan refusing');
+    expect(exhaustOutcome(sandboxed, true, machine, 'reports').failure).toContain('next step: an errno 12 report means the bound was not applied');
+    expect(exhaustOutcome(sandboxed, true, [bound, smaller], 'reports').failure).toContain('1 of 2 report(s)');
+    expect(exhaustOutcome(sandboxed, true, [bound], 'reports')).toEqual({ note: `${sandboxed ? 'sandboxed' : 'no sandbox'}: the report reached log_path: ${bound}`, failure: null });
   }
-  for (const sandboxed of [false, true]) expect(exhaustOutcome(sandboxed, [], 'reports').failure).toContain('no report reached reports; next step:');
+  for (const sandboxed of [false, true]) {
+    expect(exhaustOutcome(sandboxed, true, [], 'reports').failure).toContain('no report reached reports; next step:');
+    expect(exhaustOutcome(sandboxed, false, [], 'reports').failure).toContain('did not crash within 120 s of chrome://memory-exhaust; next step: check that ASAN_OPTIONS reached the renderer with max_allocation_size_mb=128');
+  }
 });
 
 for (const sandboxed of [false, true]) {
@@ -96,10 +103,13 @@ for (const sandboxed of [false, true]) {
     }
     try {
       const page = await (await browser.newContext()).newPage();
-      const crashed = page.waitForEvent('crash', { timeout: 120000 });
+      const crash = page.waitForEvent('crash', { timeout: EXHAUST_CRASH_MS }).then(() => true, (error) => {
+        if (error instanceof errors.TimeoutError) return false;
+        throw error;
+      });
       page.goto('chrome://memory-exhaust').catch(() => {});
-      await crashed;
-      const outcome = exhaustOutcome(sandboxed, sanitizerReports(directory).map((each) => each.summary), directory);
+      const crashed = await crash;
+      const outcome = exhaustOutcome(sandboxed, crashed, sanitizerReports(directory).map((each) => each.summary), directory);
       testInfo.annotations.push({ type: 'sandbox', description: outcome.note });
       console.error(`[sanitizer] ${outcome.note}`);
       expect(outcome.failure).toBeNull();
