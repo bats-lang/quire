@@ -839,7 +839,7 @@ jobs:
       # this is the one failed job of the run (keyword: checked app, #974). The
       # aggregator reads a job's result, so the app's outcome is given to it as one
       - name: The app passed its check (the step 'Check the app' of job checked)
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@8a956f337f0903c1796c9220a1251a54a9c3ebf0 # repository-prototype main 8a956f3
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@1b2c7bf089994c79a968ae44759b062e06dd1f4e # repository-prototype main 1b2c7bf
         with:
           jobs: app
           results: ${{ toJSON(fromJSON(format('{{"app":{{"result":"{0}"}}}}', needs.checked.outputs.app))) }}
@@ -849,7 +849,7 @@ jobs:
       # `check` run that a reviewer can read
       - name: Plan and build passed (a draft; static, e2e and android are not run, marking the pull request ready runs the whole check on this head)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@8a956f337f0903c1796c9220a1251a54a9c3ebf0 # repository-prototype main 8a956f3
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@1b2c7bf089994c79a968ae44759b062e06dd1f4e # repository-prototype main 1b2c7bf
         with:
           jobs: plan checked build
           results: ${{ toJSON(needs) }}
@@ -859,7 +859,7 @@ jobs:
       # check-aggregate, #328, called by commit)
       - name: Every group passed (queue-passed skip=${{ needs.queue.outputs.skip }}, ${{ needs.queue.outputs.reason }}, ${{ needs.queue.outputs.run_url }})
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@8a956f337f0903c1796c9220a1251a54a9c3ebf0 # repository-prototype main 8a956f3
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@1b2c7bf089994c79a968ae44759b062e06dd1f4e # repository-prototype main 1b2c7bf
         with:
           jobs: plan queue checked build static e2e
           results: ${{ toJSON(needs) }}

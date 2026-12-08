@@ -23,8 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: groups
-        run: |
-          echo "groups=$(scripts/ci-groups.py matrix | sed -n 's/^static=//p' | python3 -c 'import json,sys; print(json.dumps([g for g in json.load(sys.stdin) if g.startswith("mutation-")]))')" >> "$GITHUB_OUTPUT"
+        run: scripts/ci-groups.py mutation-groups
 
   mutation:
     needs: plan
@@ -55,7 +54,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: Nightly mutation check failed (run ${{ github.run_id }})
         run: |
           gh issue create --repo "$GITHUB_REPOSITORY" --label p2 \
-            --title "Nightly mutation check failed ($(date -u +%F))" \
+            --title "$TITLE" \
             --body "A lemma's false variant was accepted, or the check broke: $RUN (quire#594). Read the ACCEPTED lines."

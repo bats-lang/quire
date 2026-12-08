@@ -72,6 +72,11 @@ async function openBook(page, title) {
     set by each test from its measure (layoutBudget), 15 s until then */
 const budget = { expectMs: 15000 };
 const following = () => expect.configure({ timeout: budget.expectMs });
+/** The layouts the test does, counted from the failing run of 2026-12-08: the
+    four rounds of highlightAll took 24 (6 each: the search, the go to, the
+    selection, the Highlight click, the mark, the close), and the rest of the
+    test, about 20 s unloaded, 20 more before the marks matter */
+const LAYOUTS = { markedLayouts: 24, layouts: 20 };
 const searchPanel = page => dialog(page, 'Search in book');
 const searchBar = page => page.getByRole('toolbar', { name: 'Search results' });
 
@@ -189,7 +194,7 @@ for (const mode of MODES) {
     await openBook(page, 'Giant Text');
     // measured before the arrangement is set: the Reading settings click
     // already follows the chapter's layout
-    Object.assign(budget, await layoutBudget(page, testInfo, startedAt));
+    Object.assign(budget, await layoutBudget(page, testInfo, startedAt, LAYOUTS));
     await arrange(page, mode);
     const cuts = await pieces(page);
     // three pieces or more, each under 64 KiB and cut where white space is
@@ -242,7 +247,7 @@ for (const mode of MODES) {
       await store.join(d, server);
     }
     await openBook(a.page, 'Giant Text');
-    Object.assign(budget, await layoutBudget(a.page, testInfo, startedAt));
+    Object.assign(budget, await layoutBudget(a.page, testInfo, startedAt, LAYOUTS));
     await arrange(a.page, mode);
     const cuts = await pieces(a.page);
     const quotes = await highlightAll(a.page, cuts);
