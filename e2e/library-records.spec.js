@@ -353,7 +353,7 @@ test('a series position of 2.5 is kept in a group of its own, and the whole numb
 });
 
 // A record written by a Quire before a group existed lacks it (#497): that is no loss and no damage. The
-// groups that were added to the format after records were first written (record_tables.py, "added").
+// groups that were added to the format after records were first written (tools/record-gen/tables.json, "added").
 const addedGroups = ['prog', 'snum', 'tdir'];
 const without = (record, tags) => {
   const cut = chunks(record).filter(g => tags.includes(g.tag));

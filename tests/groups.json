@@ -11,7 +11,9 @@
       "series.spec.js",
       "spreads.spec.js",
       "sync-fastmail.spec.js",
-      "sync-lost-groups.spec.js"
+      "sync-lost-groups.spec.js",
+      "sync-idempotent.spec.js",
+      "pathological-megabyte-held.spec.js"
     ],
     "reader": [
       "android-smoke-probes.spec.js",
@@ -27,7 +29,9 @@
       "w3c-epub-tests.spec.js",
       "wide.spec.js",
       "back.spec.js",
-      "sync-android.spec.js"
+      "sync-android.spec.js",
+      "vocabulary.spec.js",
+      "page-turn.spec.js"
     ],
     "reading-tools": [
       "annotations.spec.js",
@@ -36,7 +40,12 @@
       "places.spec.js",
       "toc-levels.spec.js",
       "stall-capture.spec.js",
-      "sanitizer.spec.js"
+      "sanitizer.spec.js",
+      "display-size.spec.js",
+      "epub2.spec.js",
+      "font-scale.spec.js",
+      "settings-screen.spec.js",
+      "pathological-paragraphs-held.spec.js"
     ],
     "reading-tools-2": [
       "giant-text-highlights.spec.js",
@@ -48,7 +57,8 @@
       "settings.spec.js",
       "stats.spec.js",
       "sync-android-hang.spec.js",
-      "stability.spec.js"
+      "dictionary.spec.js",
+      "reader.spec.js"
     ],
     "sync": [
       "evidence-real.spec.js",
@@ -65,15 +75,15 @@
       "touch-selection.spec.js",
       "containers.spec.js",
       "replace.spec.js",
-      "replace-corrected.spec.js",
-      "sync-idempotent.spec.js"
+      "replace-corrected.spec.js"
     ],
     "settings": [
       "a11y.spec.js",
       "about.spec.js",
-      "dictionary.spec.js",
+      "stability.spec.js",
       "fixed.spec.js",
       "fractional-window.spec.js",
+      "inflate-responsive.spec.js",
       "library-grouping.spec.js",
       "library-records.spec.js",
       "library.spec.js",
@@ -84,8 +94,7 @@
       "search.spec.js",
       "search-responsive.spec.js",
       "titles-redraw.spec.js",
-      "vertical.spec.js",
-      "vocabulary.spec.js"
+      "vertical.spec.js"
     ],
     "relaunch": [
       "drm.spec.js",
@@ -94,7 +103,6 @@
       "modal-panels.spec.js",
       "navigation.spec.js",
       "pagebreak.spec.js",
-      "reader.spec.js",
       "storage.spec.js",
       "sync-nextcloud.spec.js",
       "fonts.spec.js",
@@ -104,10 +112,6 @@
       "ruby.spec.js"
     ],
     "extras": [
-      "display-size.spec.js",
-      "epub2.spec.js",
-      "font-scale.spec.js",
-      "settings-screen.spec.js",
       "raw-mouse.spec.js",
       "evidence.spec.js",
       "stability-ruler.spec.js",
@@ -119,19 +123,16 @@
       "book-css-body.spec.js"
     ],
     "perf": [
-      "pathological.spec.js",
-      "page-turn.spec.js"
+      "pathological.spec.js"
     ]
   },
   "static": {
     "app": [
       "check",
       "checkers",
-      "accept/back-offer",
       "accept/chrome-hidden-with-act",
       "accept/codec-cut-is-a-loss",
       "accept/crc-shift-8",
-      "accept/fixed-box-fits",
       "accept/page-turn-fresh-copy",
       "accept/ruler-device-matched",
       "accept/ruler-drag-matched",
@@ -187,19 +188,16 @@
       "reject/text-textof-bom-holds-from-zero",
       "reject/text-textof-single-convert-of-valid-utf8",
       "reject/text-textof-utf8-invalid-of-a-valid-scan",
-      "reject/text-unit16-two-places"
+      "reject/text-unit16-two-places",
+      "accept/sheet-scrolls-most",
+      "accept/pieces-of-three-takes-equal",
+      "reject/book-style-from-app-bytes"
     ],
     "accepts": [
       "accept/cfi-spine-matched",
       "accept/crc-complemented",
-      "accept/cut-same-cells-same-count",
       "accept/page-height-whole",
-      "accept/pieces-of-three-takes-equal",
-      "accept/sheet-scrolls-most",
-      "accept/book-render-proved",
-      "reject/book-style-from-app-bytes",
       "reject/content-rule-unlayered",
-      "accept/text-proved-two-takes-one-text",
       "reject/aloud-placement-unmatched",
       "reject/back-forged-proof",
       "reject/bytes-from-other-cells",
@@ -213,7 +211,6 @@
       "reject/highlight-unmatched",
       "reject/lay-writes-padding",
       "reject/notice-without-details",
-      "reject/page-turn-held-lifted",
       "reject/pieces-two-counts-of-the-same-cells",
       "reject/theme-unmatched",
       "reject/text-alldiff-more-past-the-table",
@@ -310,7 +307,8 @@
       "reject/codec-cut-lost-another-cause",
       "reject/codec-drops-unknown-chunk",
       "reject/control-unmatched",
-      "reject/crc-table-entry-of-another-byte"
+      "reject/crc-table-entry-of-another-byte",
+      "reject/page-turn-held-lifted"
     ],
     "rejects-2": [
       "reject/cut-view-out-at-thaw",
@@ -351,7 +349,10 @@
       "reject/text-proved-functional-other-method",
       "reject/text-proved-held-other-octets",
       "reject/pieces-of-other-entry",
-      "reject/pieces-of-other-method"
+      "reject/pieces-of-other-method",
+      "accept/cut-same-cells-same-count",
+      "accept/book-render-proved",
+      "accept/fixed-box-fits"
     ],
     "accepts-data": [
       "accept/cfi-side-matched",
@@ -401,7 +402,8 @@
       "reject/text-textof-utf16-conv-of-a-table-source",
       "reject/text-unit16-little-as-big",
       "reject/text-utf8-scan-of-other-cells",
-      "reject/text-share-answer-unexpected-unmatched"
+      "reject/text-share-answer-unexpected-unmatched",
+      "accept/back-offer"
     ],
     "rest": [
       "accept/cfi-place-matched",
@@ -453,7 +455,9 @@
       "reject/text-textof-bom-dropped-of-three-bytes",
       "reject/text-textof-single-convert-of-utf16",
       "reject/text-textof-utf16-convert-of-a-table-conversion",
-      "reject/text-unit16-range-below-65535"
+      "reject/text-unit16-range-below-65535",
+      "accept/text-proved-two-takes-one-text",
+      "accept/text-step-driven-to-its-end"
     ],
     "mutation-crc-1": [
       "mutation/crc-part1of5"

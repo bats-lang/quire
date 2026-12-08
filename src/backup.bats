@@ -600,7 +600,7 @@ implement $P.dispose<export_outcome>(_) = ()
    same file Export makes): linear, so a restore that took one must
    hand it to its Undo offer or let it go (backup_snapshot_free) *)
 datavtype backup_snapshot =
-  | {owner,l:agz}{n:pos | n <= 268435456} Snapshot of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456} Snapshot of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
 
 fn backup_snapshot_free (snapshot: backup_snapshot): void =
   case+ snapshot of
@@ -643,7 +643,7 @@ fn _shares_file (): bool = $BAPP.is_native_platform() && $SH.share_file_availabl
 
 (* The whole file out[0, total): kept as a snapshot, or given to the
    reader as quire-backup.json *)
-fn _deliver {owner,l:agz}{n:pos | n <= 268435456}
+fn _deliver {owner:addr}{l:agz}{n:pos | n <= 268435456}
   (owner: piece_owner(n, owner), out: $A.arrx(byte, l, n, owner), total: int n, sink: export_sink): void = let
   val () = !_making := false
 in
@@ -660,14 +660,20 @@ in
       val @(name_frozen, name_bytes) = $A.freeze<byte>(file_name)
       val () = (if _shares_file() then let
           (* the sheet takes the bytes as it is called *)
-          val sharing = $SH.share_file(name_bytes, 17, file_bytes, total, mime_bytes, 16)
+          val sharing = $SH.share_file_answer(name_bytes, 17, file_bytes, total, mime_bytes, 16)
         in
-          $P.finish<$SH.file_share_outcome>(sharing, llam(outcome) =>
-            $P.resolve<export_outcome>(resolver, (case+ outcome of
-              | $SH.FileShared() => ExportedByShare()
-              | $SH.FileShareCancelled() => ExportCancelled()
-              | $SH.FileShareFailed() => ExportNotShared()
-              | $SH.FilesNotShareable() => ExportNotShared())))
+          $P.finish<$SH.file_share_answer>(sharing, llam(answer) =>
+            $P.resolve<export_outcome>(resolver, (case+ answer of
+              | ~$SH.FileAnswerShared() => ExportedByShare()
+              | ~$SH.FileAnswerCancelled() => ExportCancelled()
+              | ~$SH.FileAnswerNotShareable() => ExportNotShared()
+              | ~$SH.FileAnswerFailed(text) => let val () = notice_file_share_failed("FileAnswerFailed", text) in ExportNotShared() end
+              | ~$SH.FileAnswerRejected(text) => let val () = notice_file_share_failed("FileAnswerRejected", text) in ExportNotShared() end
+              | ~$SH.FileAnswerCacheRejected(text) => let val () = notice_file_share_failed("FileAnswerCacheRejected", text) in ExportNotShared() end
+              | ~$SH.FileAnswerThrown(text) => let val () = notice_file_share_failed("FileAnswerThrown", text) in ExportNotShared() end
+              | ~$SH.FileAnswerUnexpected(code) => let
+                  val () = notice_unexpected("sharing the backup", "share_file_answer", CaseNumbered("FileAnswerUnexpected", code), NoAnswer())
+                in ExportNotShared() end)))
         end else let
           val () = $BL.download_blob(file_bytes, total, mime_bytes, 16, name_bytes, 17)
         in $P.resolve<export_outcome>(resolver, ExportedByDownload()) end)
@@ -1687,7 +1693,7 @@ fn _put_back (snapshot: backup_snapshot): void =
    Undo offered that puts the snapshot back. When the snapshot cannot
    be made, nothing is restored: a restore that cannot be undone is
    not made. Frees the file piece *)
-fn _restore_offering {l,owner:agz}{n:pos | n <= 268435456}
+fn _restore_offering {l:agz}{owner:addr}{n:pos | n <= 268435456}
   (owner: piece_owner(n, owner), out: $A.arrx(byte, l, n, owner), n: int n): void = let
   val start = jr_ws(out, n, 0)
 in

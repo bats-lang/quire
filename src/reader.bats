@@ -294,6 +294,10 @@ val _page_height = ref<int>(0)
    finds the page elsewhere is the reader's hand (#485) *)
 val _scroll_set = ref<int>(0)
 
+(* Whether a scroll of the reader's has come since the last scroll's rest: one that found the page elsewhere than
+   _scroll_set as it came (reader_scroll_seen), cleared by the rest (reader_scrolled; keyword: reader-moved, quire#1347) *)
+val _scroll_by_hand = ref<bool>(false)
+
 (* The way the book reads, from its spine (spine_rtl): taps, keys and
    drags take the next page of a book read right to left to be on the
    left, its pages go on to the left too (unless it is set vertically,
@@ -2110,6 +2114,10 @@ fn _place_shown {page_count:pos}{page:nat | page < page_count}{chapter,chapter_c
   (page: int page, page_count: int page_count, chapter: int chapter, chapter_count: int chapter_count): void = let
   (* the reader moved: a jump or a layout keeps its node again after *)
   val () = !_anchor_kept := ~1
+  (* and the node last recorded is of the place left: _record_position gives the new one, but not while the area changed and
+     the relayout has not run (_laid_as_shown), and a relayout then took the old node for this page, a pressed End back at the
+     chapter's start (keyword: anchor-last, quire#1314) *)
+  val () = !_anchor_last := ~1
   val () = reading_set(@(page, page_count, chapter, chapter_count))
   val () = window_show(page, page_count)
   val () = _update_page_indicator()
@@ -3229,16 +3237,17 @@ end
    chapter is rendered, which finds the elements its clips' fragments
    name) and its clip table, matched up to cursor *)
 datavtype overlay_pending =
-  | {arena_loc,smil_loc:agz}{smil_size:pos}{count:pos | count <= CLIP_MAX}{cursor:nat | cursor <= count}
-    OverlayPending of (piece_owner(smil_size, arena_loc), $A.frozenx(byte, smil_loc, smil_size, 1, arena_loc),
-      $A.borrow(byte, smil_loc, smil_size), int smil_size, clip_table(count), int count, int cursor, int, int)
+  | {smil_loc:agz}{smil_size:pos}{smil_cells:$A.cells}{count:pos | count <= CLIP_MAX}{cursor:nat | cursor <= count}
+    OverlayPending of (text_owner(smil_loc, smil_size), $A.cfrozen(smil_loc, smil_size, 2, smil_cells),
+      $A.cborrow(smil_loc, smil_size, smil_cells), $A.borrow(byte, smil_loc, smil_size), int smil_size, clip_table(count), int count, int cursor, int, int)
   | NoOverlayPending of ()
 
 fn _overlay_pending_free (pending: overlay_pending): void =
   case+ pending of
-  | ~OverlayPending(owner, smil_frozen, smil_bytes, _, table, _, _, _, _) => let
-      val () = $A.drop<byte>(smil_frozen, smil_bytes)
-      val () = piece_free(owner, $A.thaw<byte>(smil_frozen))
+  | ~OverlayPending(owner, smil_frozen, smil_cells, smil_bytes, _, table, _, _, _, _) => let
+      val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
+      val () = $A.cborrow_drop(smil_frozen, smil_cells)
+      val () = text_give_back(owner, $A.barr_thaw(smil_frozen))
     in clip_table_free(table) end
   | ~NoOverlayPending() => ()
 
@@ -3357,7 +3366,7 @@ in
       val pending = _overlay_pending_take()
     in
       case+ pending of
-      | @OverlayPending(_, _, smil, smil_size, table, count, cursor, _, _) => let
+      | @OverlayPending(_, _, _, smil, smil_size, table, count, cursor, _, _) => let
           val () = _match_window(data, id_start, id_len, smil, smil_size, table, count, cursor, 8, first_node, end_node)
           val () = cursor := _cursor_after(table, count, cursor)
           prval () = fold@(pending)
@@ -3379,9 +3388,10 @@ fun _clips_unmatched {count:pos}{clip:nat | clip <= count} .<count - clip>.
    its clip table kept for the narration (or that it has none) *)
 fn _overlay_finish (chapter: int, generation: int): void =
   case+ _overlay_pending_take() of
-  | ~OverlayPending(owner, smil_frozen, smil_bytes, _, table, count, _, pending_chapter, pending_generation) => let
-      val () = $A.drop<byte>(smil_frozen, smil_bytes)
-      val () = piece_free(owner, $A.thaw<byte>(smil_frozen))
+  | ~OverlayPending(owner, smil_frozen, smil_cells, smil_bytes, _, table, count, _, pending_chapter, pending_generation) => let
+      val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
+      val () = $A.cborrow_drop(smil_frozen, smil_cells)
+      val () = text_give_back(owner, $A.barr_thaw(smil_frozen))
     in
       if (if pending_chapter = chapter then pending_generation = generation else false) then let
         val () = _clips_unmatched(table, count, 0)
@@ -3668,8 +3678,103 @@ fn _sheet_paths_put (held: sheet_paths_cell): void = let
   val () = ref_exch_elt<sheet_paths_cell>(_sheet_paths, previous)
 in (case+ previous of ~SheetPathsCell(xs) => _sheet_paths_free(xs)) end
 
+(* ---- The page's style that paints an svg (keyword: svg style, #1149, cnt-svg-css-inclusion) ----
+   An inline svg is drawn as a picture of its own bytes, so the page's <style> cannot reach it. The
+   page's style texts are read in the css package's SVG paint grammar (3) and written as the css
+   package's plain walk gives them (selectors as the sheet wrote them), up to 16384 bytes in all.
+   The budget is for a style text as a whole: a text whose pieces do not all fit is not kept (the
+   rules of it that did fit are dropped too), and a later text that fits is kept. An svg's own
+   <style> is not collected (the picture holds its own bytes). The picture's copy of the svg holds
+   them in a <style> after its opening tag. *)
+datavtype svg_style_cell =
+  | SvgStyleNone of ()
+  | {l:agz}{k:nat | k <= 16384} SvgStyleHeld of ($A.arr(byte, l, 16384), int k)
+
+val _svg_style = ref<svg_style_cell>(SvgStyleNone())
+
+fn _svg_style_take (): svg_style_cell = let
+  var held: svg_style_cell = SvgStyleNone()
+  val () = ref_exch_elt<svg_style_cell>(_svg_style, held)
+in held end
+
+(* Puts held away; what was there is freed *)
+fn _svg_style_put (held: svg_style_cell): void = let
+  var previous: svg_style_cell = held
+  val () = ref_exch_elt<svg_style_cell>(_svg_style, previous)
+in
+  case+ previous of
+  | ~SvgStyleHeld(buf, _) => $A.free<byte>(buf)
+  | ~SvgStyleNone() => ()
+end
+
+(* The pieces of a walk written at buf[at, ...) (a literal, or a span of the chapter's bytes): the end, or ~1 when they do not fit;
+   no number or container id is written: the SVG paint grammar has no font family *)
+fun _svg_pieces {l:agz}{n:pos}{cs:$A.cells}{lb:agz}{at:nat | at <= 16384}{t:nat} .<t>.
+  (data: !$A.borrow(byte, l, n), data_len: int n, buf: !$A.arr(byte, lb, 16384), at: int at, xs: $CB.book_pieces(cs, n, t))
+  : [e:int | ~1 <= e; e <= 16384] int e =
+  case+ xs of
+  | ~$CB.BPNil() => at
+  | ~$CB.BPLit(lit, rest) => let
+      val length = g1u2i(string1_length(lit))
+    in
+      if at + length > 16384 then let val () = $CB.book_pieces_free(rest) in ~1 end
+      else _svg_pieces(data, data_len, buf, _put(buf, at, lit), rest)
+    end
+  | ~$CB.BPNum(_, rest) => _svg_pieces(data, data_len, buf, at, rest)
+  | ~$CB.BPSpan(o, k, rest) =>
+    if at + k > 16384 then let val () = $CB.book_pieces_free(rest) in ~1 end
+    else let
+      val () = $S.copy_from_borrow(data, o, data_len, buf, at, 16384, k)
+    in _svg_pieces(data, data_len, buf, at + k, rest) end
+  | ~$CB.BPContainer(rest) => _svg_pieces(data, data_len, buf, at, rest)
+
+(* The style text data[off, off + len) of the page, kept for its svgs *)
+fn _svg_style_add {l:agz}{n:pos}{cs:$A.cells}{o,k:nat | o + k <= n}
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n, off: int o, len: int k): void =
+  let
+    val read = $CB.book_sheet_read_at(bytes, off, len, 3, @(250, 248, 245), @(240, 230, 210))
+    val pieces = $CB.book_sheet_pieces_plain(bytes, read)
+    val () = $CB.book_read_free(read)
+    val held = _svg_style_take()
+    val next = (case+ held of
+      | ~SvgStyleNone() => let
+          val buf = $A.alloc<byte>(16384)
+          val e = _svg_pieces(data, data_len, buf, 0, pieces)
+          val kept = (if e > 0 then e else 0): [kept_len:nat | kept_len <= 16384] int kept_len
+        in SvgStyleHeld(buf, kept) end
+      | ~SvgStyleHeld(buf, k) => let
+          val e = _svg_pieces(data, data_len, buf, k, pieces)
+          val kept = (if e >= k then e else k): [kept_len:nat | kept_len <= 16384] int kept_len
+        in SvgStyleHeld(buf, kept) end): svg_style_cell
+  in _svg_style_put(next) end
+
+(* The text nodes of a style element's children *)
+fun _svg_style_texts {l:agz}{n:pos}{cs:$A.cells}{sz:nat} .<sz>.
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n, nodes: !$X.xml_node_list(n, sz)): void =
+  case+ nodes of
+  | $X.xml_nodes_cons(node, rest) => let
+      val () = (case+ node of
+        | $X.xml_text(o, k) => _svg_style_add(data, bytes, data_len, o, k)
+        | $X.xml_element(_, _, _, _) => ())
+    in _svg_style_texts(data, bytes, data_len, rest) end
+  | $X.xml_nodes_nil() => ()
+
+(* The style elements among the nodes (the head's children) *)
+fun _svg_style_nodes {l:agz}{n:pos}{cs:$A.cells}{sz:nat} .<sz>.
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n, nodes: !$X.xml_node_list(n, sz)): void =
+  case+ nodes of
+  | $X.xml_nodes_cons(node, rest) => let
+      var _tag_style = @[char][5]('s', 't', 'y', 'l', 'e')
+      val () = (case+ node of
+        | $X.xml_element(name_offset, name_len, _, children) =>
+          if xml_name_eq(data, name_offset, name_len, _tag_style, 5) then _svg_style_texts(data, bytes, data_len, children) else ()
+        | $X.xml_text(_, _) => ())
+    in _svg_style_nodes(data, bytes, data_len, rest) end
+  | $X.xml_nodes_nil() => ()
+
 (* A chapter begins: no sheet is linked yet *)
 fn _sheets_reset (): void = let
+  val () = _svg_style_put(SvgStyleNone())
   val () = _sheet_paths_put(SheetPathsCell(SheetPathsNil()))
   val () = _font_jobs_put(FontJobsCell(FontJobsNil()))
   val () = !_font_total := 0
@@ -3763,11 +3868,16 @@ and _render_node
     if xml_name_eq(data, name_offset, name_len, _tag_head, 4) then let
       (* its links to sheets are kept for the sheets' load (keyword: book sheets) *)
       val () = _sheets_collect(data, data_len, children)
+      val () = (case+ set_book_styles_get() of BookStylesOn() => _svg_style_nodes(data, bytes, data_len, children) | BookStylesOff() => ())
     in found end
     else if xml_name_eq(data, name_offset, name_len, _tag_title, 5) then found
     else if xml_name_eq(data, name_offset, name_len, _tag_meta, 4) then found
     else if xml_name_eq(data, name_offset, name_len, _tag_link, 4) then found
-    else if xml_name_eq(data, name_offset, name_len, _tag_style, 5) then found
+    else if xml_name_eq(data, name_offset, name_len, _tag_style, 5) then let
+      val () = (case+ set_book_styles_get() of
+        | BookStylesOn() => (if !_svg_inside > 0 then () else _svg_style_texts(data, bytes, data_len, children))
+        | BookStylesOff() => ())
+    in found end
     else if xml_name_eq(data, name_offset, name_len, _tag_script, 6) then found
     (* Transparent: html, body (their children go to the same parent);
        their language is the page's *)
@@ -3938,6 +4048,26 @@ in dir_len end
 (* Counts chapter loads: an image whose bytes arrive after another
    chapter began loading is not shown (its element is gone) *)
 val _load_generation = ref<int>(0)
+
+(* The search's number: a new search makes the one before it stop *)
+val _search_generation = ref<int>(0)
+
+(* The number of the pass that counts the content nodes of the chapters that hold annotations (#525), so an annotation row says
+   where in the book its node is, as a search hit does. A new pass makes the one before it stop *)
+val _places_generation = ref<int>(0)
+
+(* The number of the latest script load (read aloud's): a newer load makes the one before it stop (quire#1302) *)
+val _script_generation = ref<int>(0)
+
+(* Whose generation a stepped take watches (quire#1301, #1302): the chapter loads', the search's, the places pass's or the script load's *)
+datatype text_watch = WatchLoad | WatchSearch | WatchPlaces | WatchScript
+
+fn _text_watch_current (watch: text_watch, generation: int): bool =
+  case+ watch of
+  | WatchLoad() => generation = !_load_generation
+  | WatchSearch() => generation = !_search_generation
+  | WatchPlaces() => generation = !_places_generation
+  | WatchScript() => generation = !_script_generation
 
 (* The image viewer's image's id, "image-full" *)
 fn _viewer_id (): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id_len), int id_len) = let
@@ -4614,10 +4744,18 @@ in
   if chapter >= 0 then _links_push(first_node, end_node, chapter, fragment, fragment_len, note) else $A.free<byte>(fragment)
 end
 
+(* The picture buf[0, total) of an inline svg, shown as an svg image *)
+fn _svg_shown {l:agz}{total:pos}{node:nat} (node: int node, buf: $A.arr(byte, l, total), total: int total): void = let
+  val @(frozen, bytes) = $A.freeze<byte>(buf)
+  val () = _set_src(node, false, bytes, total, "image/svg+xml")
+  val () = _copy_stale()
+  val () = $A.drop<byte>(frozen, bytes)
+in $A.free<byte>($A.thaw<byte>(frozen)) end
+
 (* A content node's picture, an inline svg: the bytes of opening then the
    body data[body_start, body_end) (what follows the element's "<svg"),
    shown as an svg image *)
-fn _load_svg_with {l:agz}{n:pos}{body_start,body_end:nat | body_start <= body_end; body_end <= n; body_end - body_start <= 524288}{prefix_len:pos | prefix_len <= 128}{node:nat}
+fn _svg_unstyled {l:agz}{n:pos}{body_start,body_end:nat | body_start <= body_end; body_end <= n; body_end - body_start <= 524288}{prefix_len:pos | prefix_len <= 128}{node:nat}
   (node: int node, data: !$A.borrow(byte, l, n), data_len: int n, body_start: int body_start, body_end: int body_end,
    opening: string prefix_len, prefix_len: int prefix_len): void = let
   val body_len = body_end - body_start
@@ -4625,11 +4763,48 @@ fn _load_svg_with {l:agz}{n:pos}{body_start,body_end:nat | body_start <= body_en
   val buf = $A.alloc<byte>(total)
   val _ = _put(buf, 0, opening)
   val () = $S.copy_from_borrow(data, body_start, data_len, buf, prefix_len, total, body_len)
-  val @(frozen, bytes) = $A.freeze<byte>(buf)
-  val () = _set_src(node, false, bytes, total, "image/svg+xml")
-  val () = _copy_stale()
-  val () = $A.drop<byte>(frozen, bytes)
-in $A.free<byte>($A.thaw<byte>(frozen)) end
+in _svg_shown(node, buf, total) end
+
+(* The same with the page's style text style[0, style_len) in a <style> after the opening tag, which ends at open_end
+   (keyword: svg style); the style is given back *)
+fn _svg_styled {ls:agz}{style_len:pos | style_len <= 16384}{l:agz}{n:pos}{body_start,open_end,body_end:nat | body_start <= open_end; open_end <= body_end; body_end <= n; body_end - body_start <= 524288}{prefix_len:pos | prefix_len <= 128}{node:nat}
+  (node: int node, data: !$A.borrow(byte, l, n), data_len: int n, body_start: int body_start, open_end: int open_end, body_end: int body_end,
+   opening: string prefix_len, prefix_len: int prefix_len, style: $A.arr(byte, ls, 16384), style_len: int style_len): $A.arr(byte, ls, 16384) = let
+  val head_len = open_end - body_start
+  val tail_len = body_end - open_end
+  val total = prefix_len + head_len + 7 + style_len + 8 + tail_len
+  val buf = $A.alloc<byte>(total)
+  val _ = _put(buf, 0, opening)
+  val () = $S.copy_from_borrow(data, body_start, data_len, buf, prefix_len, total, head_len)
+  val at_style = _put(buf, prefix_len + head_len, "<style>")
+  val @(frozen, text) = $A.freeze<byte>(style)
+  val () = $S.copy_from_borrow(text, 0, 16384, buf, at_style, total, style_len)
+  val () = $A.drop<byte>(frozen, text)
+  val at_close = _put(buf, at_style + style_len, "</style>")
+  val () = $S.copy_from_borrow(data, open_end, data_len, buf, at_close, total, tail_len)
+  val () = _svg_shown(node, buf, total)
+in $A.thaw<byte>(frozen) end
+
+(* An inline svg's picture, with the page's style that paints an svg in it when the page has one and the svg has children *)
+fn _load_svg_with {l:agz}{n:pos}{body_start,body_end:nat | body_start <= body_end; body_end <= n; body_end - body_start <= 524288}{prefix_len:pos | prefix_len <= 128}{node:nat}
+  (node: int node, data: !$A.borrow(byte, l, n), data_len: int n, body_start: int body_start, body_end: int body_end,
+   opening: string prefix_len, prefix_len: int prefix_len): void =
+  case+ _svg_style_take() of
+  | ~SvgStyleNone() => _svg_unstyled(node, data, data_len, body_start, body_end, opening, prefix_len)
+  | ~SvgStyleHeld(style, style_len) =>
+    if style_len <= 0 then let
+      val () = _svg_unstyled(node, data, data_len, body_start, body_end, opening, prefix_len)
+    in _svg_style_put(SvgStyleHeld(style, style_len)) end
+    else let
+      val open_end = (if body_start < data_len then _svg_tag_end(data, data_len, body_start, 0) else body_end): [e:int | body_start <= e; e <= n] int e
+    in
+      if open_end < body_end then let
+        val style = _svg_styled(node, data, data_len, body_start, open_end, body_end, opening, prefix_len, style, style_len)
+      in _svg_style_put(SvgStyleHeld(style, style_len)) end
+      else let
+        val () = _svg_unstyled(node, data, data_len, body_start, body_end, opening, prefix_len)
+      in _svg_style_put(SvgStyleHeld(style, style_len)) end
+    end
 
 (* An inline svg's picture: its own copy of the element, with the
    namespaces it was given by its page written in *)
@@ -4982,29 +5157,33 @@ in
   case+ encryption of
   | ~ZipMissing() => $P.ret<font_cipher>(FontNotListed())
   | ~ZipGot(encryption_owner, encryption_data, encryption_size, encryption_method, _, _, _) => let
-      val @(data_frozen, data_bytes) = $A.freeze<byte>(encryption_data)
-      val decompressing = decompress(data_bytes, encryption_size, zip_compression(encryption_method))
-      val () = $A.drop<byte>(data_frozen, data_bytes)
-      val () = piece_free(encryption_owner, $A.thaw<byte>(data_frozen))
+      (* the entry's bytes are lent as a barr and taken with its proofs (#1169, a piece of #850); an entry of
+         over 1048576 bytes is taken whole too (arena-text) *)
+      val taken_text = (let
+          val (data_length, data_lent | data_barr) = $A.barr_of_arrx(encryption_data)
+          val @(data_back, text) = take_text_proved(data_length | entry_method_of(encryption_method), data_barr, encryption_size)
+          val () = piece_free(encryption_owner, $A.barr_to_arrx(data_lent | data_back))
+        in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
     in
-      $P.and_then<decompressed><font_cipher>(decompressing, llam(inflated) =>
-        case+ take_text(inflated) of
-        (* an encryption.xml that cannot be read lists nothing *)
-        | ~NoContentBytes() => $P.ret<font_cipher>(FontNotListed())
-        | ~ContentBytes(xml_owner, xml_buffer, xml_size) => let
-            val @(xml_frozen, xml_bytes) = $A.freeze<byte>(xml_buffer)
-            val nodes = $X.parse_document(xml_bytes, xml_size)
-            val cipher = _font_cipher_among(serial, file_size, font_data_start, xml_bytes, xml_size, nodes, 0)
-            val () = $X.free_nodes(nodes)
-            val () = $A.drop<byte>(xml_frozen, xml_bytes)
-            val () = piece_free(xml_owner, $A.thaw<byte>(xml_frozen))
-          in $P.ret<font_cipher>(cipher) end)
+      case+ taken_text of
+      | ~TextTaken(_, _, _, _ | xml_owner, xml_buffer, xml_size) => let
+          val @(xml_frozen, xml_cells) = $A.barr_freeze(xml_buffer)
+          val xml_bytes = $A.cborrow_view(xml_frozen, xml_cells)
+          val nodes = $X.parse_document(xml_bytes, xml_size)
+          val cipher = _font_cipher_among(serial, file_size, font_data_start, xml_bytes, xml_size, nodes, 0)
+          val () = $X.free_nodes(nodes)
+          val () = $A.cborrow_view_drop(xml_frozen, xml_bytes)
+          val () = $A.cborrow_drop(xml_frozen, xml_cells)
+          val () = text_give_back(xml_owner, $A.barr_thaw(xml_frozen))
+        in $P.ret<font_cipher>(cipher) end
+      (* an encryption.xml that cannot be read lists nothing *)
+      | other => let val () = text_taken_free(other) in $P.ret<font_cipher>(FontNotListed()) end
     end
 end
 
 (* The font bytes font[0, font_len), unmasked as the mask says, made the book font: a
    blob URL named QuireBook in the style that the "Book" setting uses *)
-fn _font_blob {arena_loc,piece_loc:agz}{content_size:pos}
+fn _font_blob {arena_loc:addr}{piece_loc:agz}{content_size:pos}
   (font_owner: piece_owner(content_size, arena_loc), font: $A.arrx(byte, piece_loc, content_size, arena_loc), font_len: int content_size): void = let
   val usable = (case+ _font_mask_take() of
     | ~FontUnusable() => false
@@ -5168,16 +5347,18 @@ fn _spine_build (serial: int): $P.promise(spine_built, $P.Chained) =
      | ~NoPiece() => $P.ret<spine_built>(SpineNotBuilt())
      | ~Piece(compressed_owner, opf_compressed) => let
          val _ = book_read(serial, file_size, opf_data_start, opf_compressed, opf_compressed_size)
-         val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(opf_compressed)
-         val decompressing = decompress(compressed_bytes, opf_compressed_size, zip_compression(opf_method))
-         val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-         val () = piece_free(compressed_owner, $A.thaw<byte>(compressed_frozen))
+         (* the entry's bytes are lent as a barr and taken with its proofs (#1170, a piece of #850); an entry of
+            over 1048576 bytes is taken whole too (arena-text) *)
+         val taken_text = (let
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(opf_compressed)
+             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(opf_method), compressed_barr, opf_compressed_size)
+             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
+           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
        in
-         $P.and_then<decompressed><spine_built>(decompressing, llam(inflated) =>
-           case+ take_text(inflated) of
-           | ~NoContentBytes() => $P.ret<spine_built>(SpineNotBuilt())
-           | ~ContentBytes(opf_owner, opf_buf, opf_size) => let
-               val @(opf_frozen, opf_bytes) = $A.freeze<byte>(opf_buf)
+           case+ taken_text of
+           | ~TextTaken(_, _, _, _ | opf_owner, opf_buf, opf_size) => let
+               val @(opf_frozen, opf_cells) = $A.barr_freeze(opf_buf)
+               val opf_bytes = $A.cborrow_view(opf_frozen, opf_cells)
                val opf_nodes = $X.parse_document(opf_bytes, opf_size)
                val total = count_spine_items(opf_bytes, opf_nodes)
                (* The OPF's directory, e.g. "OEBPS/" of "OEBPS/content.opf",
@@ -5205,12 +5386,15 @@ fn _spine_build (serial: int): $P.promise(spine_built, $P.Chained) =
                val () = _lang_locate(opf_bytes, opf_nodes)
                val () = _font_locate(serial, file_size, opf_name_offset, prefix_len, opf_bytes, opf_size, opf_nodes)
                val () = $X.free_nodes(opf_nodes)
-               val () = $A.drop<byte>(opf_frozen, opf_bytes)
-               val () = piece_free(opf_owner, $A.thaw<byte>(opf_frozen))
+               val () = $A.cborrow_view_drop(opf_frozen, opf_bytes)
+               val () = $A.cborrow_drop(opf_frozen, opf_cells)
+               val () = text_give_back(opf_owner, $A.barr_thaw(opf_frozen))
              in
                (* the size most of the book's text is set in, measured before the first chapter is shown (quire#431) *)
                $P.and_then<measured><spine_built>(publisher_size_measure(serial, chapter_total), llam(_) => $P.ret<spine_built>(SpineBuilt()))
-             end)
+             end
+           (* an OPF that cannot be read builds no chapters *)
+           | other => let val () = text_taken_free(other) in $P.ret<spine_built>(SpineNotBuilt()) end
        end)
 
 (* Box which, a child of the page (styled as .caf.fixed>* is): a
@@ -5338,11 +5522,52 @@ implement load_shown (outcome) =
 implement $P.dispose<text_either>(text) = text_either_free(text)
 implement $P.dispose<outside_text>(text) = outside_text_free(text)
 
+(* How many inflate blocks one step of a chapter's text takes before the load yields to the timer (quire#1080, #1300) *)
+#define TEXT_STEP_BLOCKS 16
+
+(* The most steps of one chapter's text: a stream of 256 MiB of at least 3 bits a block is under 700 million blocks, 16 a step, under 44 million
+   steps; a step is at least one block, so the count ends the recursion, and a text that needs more is abandoned and answers none, which the callers read as an unreadable chapter *)
+#define TEXT_STEPS_MOST 100000000
+
+(* A step given up: its state is freed and the compressed entry given back *)
+fn _chapter_text_dropped {arena_loc:addr}{kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}
+  (lent: $A.arrx_lent(l, n, arena_loc) | owner: piece_owner(n, arena_loc), step: text_step(kind, cs, l, n)): $P.promise(text_either, $P.Chained) = let
+  val back = text_step_abandon(step)
+  val () = piece_free(owner, $A.barr_to_arrx(lent | back))
+in $P.ret<text_either>(TextEitherNone()) end
+
+(* The inflate of a chapter's text a few blocks at a time, the timer between the steps: a load superseded since (its generation is
+   no longer the last) frees the state and the compressed entry and answers none (keyword: text-step, #1300) *)
+fun _chapter_text_steps {arena_loc:addr}{kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}{fuel:nat} .<fuel>.
+  (lent: $A.arrx_lent(l, n, arena_loc) | fuel: int fuel, watch: text_watch, generation: int, owner: piece_owner(n, arena_loc), step: text_step(kind, cs, l, n))
+  : $P.promise(text_either, $P.Chained) =
+  case+ step of
+  | ~TextStepDone(back, taken) => let
+      val () = piece_free(owner, $A.barr_to_arrx(lent | back))
+    in $P.ret<text_either>(text_either_of_taken(taken)) end
+  | other =>
+    if fuel <= 0 then _chapter_text_dropped(lent | owner, other)
+    else if not(_text_watch_current(watch, generation)) then _chapter_text_dropped(lent | owner, other)
+    else let
+      val next = text_step_next(other, TEXT_STEP_BLOCKS)
+    in
+      (* a timer's status carries nothing *)
+      $P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => _chapter_text_steps(lent | fuel - 1, watch, generation, owner, next))
+    end
+
+(* An entry's text, not checked against a sum, taken in steps while the watched generation is current: the search's and the places pass's
+   take (quire#1301); the compressed entry is lent as a barr and given back with the owner, whatever the answer *)
+fn _text_stepped {arena_loc:addr}{l:agz}{n:pos}{cs:$A.cells}
+  (length: $A.CLEN(cs, n), lent: $A.arrx_lent(l, n, arena_loc) | watch: text_watch, generation: int, owner: piece_owner(n, arena_loc),
+   compressed: $A.barr(l, n, cs), n: int n, method: $Z.compression): $P.promise(text_either, $P.Chained) = let
+  val first = text_step_start(length | entry_method_of(method), compressed, n, false, 0, 0)
+in _chapter_text_steps(lent | TEXT_STEPS_MOST, watch, generation, owner, first) end
+
 (* The text of the chapter entry [data_offset, data_offset + data_size): read as outside cells of the book's outside copy when it
-   has one (the browser decompresses them), else taken in the app (zip's inflate) as before; the sum the archive states is
+   has one (the browser decompresses them), else taken in the app (zip's inflate, in steps) as before; the sum the archive states is
    checked on the inflated cells either way (quire#529, #849; keyword: outside-chain) *)
 fn _chapter_text {file_size:pos}{data_offset:nat}{data_size:pos | data_offset + data_size <= file_size; data_size <= 268435456}{name_offset:nat}
-  (serial: int, file_size: int file_size, data_offset: int data_offset, data_size: int data_size, method: $Z.compression, name_offset: int name_offset)
+  (serial: int, generation: int, file_size: int file_size, data_offset: int data_offset, data_size: int data_size, method: $Z.compression, name_offset: int name_offset)
   : $P.promise(text_either, $P.Chained) =
   case+ book_entry_sum(serial, name_offset) of
   | ~SumUnknown() => $P.ret<text_either>(TextEitherNone())
@@ -5356,9 +5581,8 @@ fn _chapter_text {file_size:pos}{data_offset:nat}{data_size:pos | data_offset + 
          | ~Piece(compressed_owner, compressed) => let
              val _ = book_read(serial, file_size, data_offset, compressed, data_size)
              val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
-             val @(compressed_back, text) = take_text_proved_sum(compressed_length | entry_method_of(method), compressed_barr, data_size, want_high, want_low)
-             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
-           in $P.ret<text_either>(text_either_of_taken(text)) end))
+             val first = text_step_start(compressed_length | entry_method_of(method), compressed_barr, data_size, true, want_high, want_low)
+           in _chapter_text_steps(compressed_lent | TEXT_STEPS_MOST, WatchLoad(), generation, compressed_owner, first) end))
 
 
 (* The entries the @import rules of a sheet name, in order: the paths are relative to the sheet's own directory *)
@@ -5521,7 +5745,7 @@ fun _font_jobs_chain {count:nat} .<count>.
   | ~FontJobsCons(fs, data_offset, data_size, method, name_offset, face, weight, style, rest) =>
     if generation <> !_load_generation then let val () = _font_jobs_free(rest) in $P.ret<int>(0) end
     else
-      $P.and_then<text_either><int>(_chapter_text(serial, fs, data_offset, data_size, method, name_offset), llam(either) =>
+      $P.and_then<text_either><int>(_chapter_text(serial, generation, fs, data_offset, data_size, method, name_offset), llam(either) =>
         $P.and_then<int><int>(_font_jobs_chain(serial, generation, rest), llam(more) =>
           $P.ret<int>(_font_added(generation, face, weight, style, either) + more)))
 
@@ -5612,11 +5836,11 @@ fun _sheet_named {g:int | g == 1 || g == 2}{file_size,name_offset,name_len:int}{
     case+ hit of
     | ~EntryMiss() => $P.ret<int>(0)
     | ~EntryHit(data_offset, data_size, method, found_offset, found_len) =>
-      $P.and_then<text_either><int>(_chapter_text(serial, file_size, data_offset, data_size, method, found_offset), llam(first) => let
+      $P.and_then<text_either><int>(_chapter_text(serial, generation, file_size, data_offset, data_size, method, found_offset), llam(first) => let
         val ~SheetNamesCell(names) = _sheet_imports_of(serial, file_size, found_offset, found_len, first)
       in
         $P.and_then<int><int>(_sheets_chain(layout, serial, file_size, names, depth + 1, generation), llam(_) =>
-          $P.and_then<text_either><int>(_chapter_text(serial, file_size, data_offset, data_size, method, found_offset), llam(second) =>
+          $P.and_then<text_either><int>(_chapter_text(serial, generation, file_size, data_offset, data_size, method, found_offset), llam(second) =>
             $P.ret<int>(_sheet_added(layout, serial, file_size, found_offset, found_len, generation, second))))
       end)
   end
@@ -5671,7 +5895,7 @@ fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index,
   | ~ChaptersUnknown() => $P.ret<load_outcome>(SpineNotRead())
   | ~ChapterNone(_) => $P.ret<load_outcome>(NoSuchChapter())
   | ~ChapterGot(file_size, chapter_start, compressed_size, method, chapter_name_offset, _, dir_len, _, _) =>
-    $P.and_then<text_either><load_outcome>(_chapter_text(serial, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
+    $P.and_then<text_either><load_outcome>(_chapter_text(serial, generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
       case+ either of
       | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) =>
              if generation <> !_load_generation then let
@@ -5689,6 +5913,7 @@ fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index,
                val doc = $D.open_document($A.text_lit("bats-root"), 9)
                val () = !_render_into := IntoFacingBox()
                val no_fragment = FragmentNone()
+               val () = _svg_style_put(SvgStyleNone())
                val found = _render_nodes(taken, OUTSIDE_OPT_no() | doc, xhtml_bytes, xhtml_cells, xhtml_size, false, ~1, nodes, images_nil(), no_fragment)
                val () = _fragment_free(no_fragment)
                val () = !_render_into := IntoPage()
@@ -5701,7 +5926,7 @@ fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index,
                val () = _fixed_fit()
              in $P.ret<load_outcome>(ChapterShown()) end
       | ~TextEitherNoRoom() => $P.ret<load_outcome>(NoRoomForChapter())
-      | ~TextEitherNone() => $P.ret<load_outcome>(ChapterNotRead()))
+      | ~TextEitherNone() => $P.ret<load_outcome>(if generation <> !_load_generation then ChapterSuperseded() else ChapterNotRead()))
 
 (* The document's queued operations are applied, and a new document is opened: what was written is there for what follows *)
 fn _document_again {doc_location:agz} (doc: $D.document(doc_location)): [fresh:agz] $D.document(fresh) = let
@@ -5724,9 +5949,14 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
       val () = (case+ reading_get() of
         | @(page, page_count, chapter, _) => reading_set(@(page, page_count, chapter, chapter_count)))
     in
-      $P.and_then<text_either><load_outcome>(_chapter_text(serial, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
+      $P.and_then<text_either><load_outcome>(_chapter_text(serial, generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
       case+ either of
-      | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) => let
+      | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) =>
+        (* a load superseded while its text was taken in steps shows nothing and leaves the newer load's pending overlay (#1300) *)
+        if generation <> !_load_generation then let
+          val () = text_give_back(text_array_owner, xhtml)
+        in $P.ret<load_outcome>(ChapterSuperseded()) end
+        else let
                   (* the text is the barr of the take, as the facing page's is (#568, #849) *)
                   val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
                   val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
@@ -5864,7 +6094,9 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
       | ~TextEitherNoRoom() => let
           val () = _overlay_pending_put(NoOverlayPending())
         in $P.ret<load_outcome>(NoRoomForChapter()) end
-      | ~TextEitherNone() => let
+      | ~TextEitherNone() =>
+        if generation <> !_load_generation then $P.ret<load_outcome>(ChapterSuperseded())
+        else let
           val () = _overlay_pending_put(NoOverlayPending())
         in $P.ret<load_outcome>(ChapterNotRead()) end)
     end
@@ -5945,46 +6177,51 @@ in
      | ~NoPiece() => $P.ret<int>(0)
      | ~Piece(compressed_owner, compressed) => let
          val _ = book_read(serial, file_size, data_start, compressed, compressed_size)
-         val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
-         val decompressing = decompress(compressed_bytes, compressed_size, zip_compression(method))
-         val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-         val () = piece_free(compressed_owner, $A.thaw<byte>(compressed_frozen))
+         (* the entry's bytes are lent as a barr and taken with its proofs (#1171, a piece of #850); an entry of
+            over 1048576 bytes is taken whole too (arena-text) *)
+         val taken_text = (let
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
+             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
+           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
        in
-         $P.and_then<decompressed><int>(decompressing, llam(inflated) =>
-           case+ take_text(inflated) of
-           | ~NoContentBytes() => $P.ret<int>(0)
-           | ~ContentBytes(smil_owner, smil, smil_size) => let
-               val @(smil_frozen, smil_bytes) = $A.freeze<byte>(smil)
-               val nodes = $X.parse_document(smil_bytes, smil_size)
-               val found = overlay_count(smil_bytes, nodes)
-               val count = (if found > 32768 then 32768 else found): [count:nat | count <= CLIP_MAX] int count
-             in
-               if count <= 0 then let
-                 val () = $X.free_nodes(nodes)
-                 val () = $A.drop<byte>(smil_frozen, smil_bytes)
-                 val () = piece_free(smil_owner, $A.thaw<byte>(smil_frozen))
-                 (* a SMIL with no audio has nothing to play: the text is read
-                    by speech, where the platform speaks (the suite's mol-tts_single
-                    and mol-tts_multi), as for a book with no narration *)
-                 val () = _narration_offered(false)
-               in $P.ret<int>(0) end
-               else (case+ clip_table_new(count) of
-                 | ~ClipTableNone() => let
-                     val () = $X.free_nodes(nodes)
-                     val () = $A.drop<byte>(smil_frozen, smil_bytes)
-                     val () = piece_free(smil_owner, $A.thaw<byte>(smil_frozen))
+         case+ taken_text of
+         | ~TextTaken(_, _, _, _ | smil_owner, smil, smil_size) => let
+             val @(smil_frozen, smil_cells) = $A.barr_freeze(smil)
+             val smil_bytes = $A.cborrow_view(smil_frozen, smil_cells)
+             val nodes = $X.parse_document(smil_bytes, smil_size)
+             val found = overlay_count(smil_bytes, nodes)
+             val count = (if found > 32768 then 32768 else found): [count:nat | count <= CLIP_MAX] int count
+           in
+             if count <= 0 then let
+               val () = $X.free_nodes(nodes)
+               val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
+               val () = $A.cborrow_drop(smil_frozen, smil_cells)
+               val () = text_give_back(smil_owner, $A.barr_thaw(smil_frozen))
+               (* a SMIL with no audio has nothing to play: the text is read
+                  by speech, where the platform speaks (the suite's mol-tts_single
+                  and mol-tts_multi), as for a book with no narration *)
+               val () = _narration_offered(false)
+             in $P.ret<int>(0) end
+             else (case+ clip_table_new(count) of
+               | ~ClipTableNone() => let
+                   val () = $X.free_nodes(nodes)
+                   val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
+                   val () = $A.cborrow_drop(smil_frozen, smil_cells)
+                   val () = text_give_back(smil_owner, $A.barr_thaw(smil_frozen))
+                 in $P.ret<int>(0) end
+               | ~ClipTableMade(table) => let
+                   val () = _narration_offered(true)
+                   val _ = overlay_fill(smil_bytes, nodes, table, count)
+                   val () = $X.free_nodes(nodes)
+                   val () = _audio_resolve(serial, file_size, name_offset, dir_len, smil_bytes, smil_size, table, count, 0, ~1, 0, 0, 0, $Z.Stored(), AudioOther())
+                 in
+                   let
+                     val () = _overlay_pending_put(OverlayPending(smil_owner, smil_frozen, smil_cells, smil_bytes, smil_size, table, count, 0, chapter_index, generation))
                    in $P.ret<int>(0) end
-                 | ~ClipTableMade(table) => let
-                     val () = _narration_offered(true)
-                     val _ = overlay_fill(smil_bytes, nodes, table, count)
-                     val () = $X.free_nodes(nodes)
-                     val () = _audio_resolve(serial, file_size, name_offset, dir_len, smil_bytes, smil_size, table, count, 0, ~1, 0, 0, 0, $Z.Stored(), AudioOther())
-                   in
-                     let
-                       val () = _overlay_pending_put(OverlayPending(smil_owner, smil_frozen, smil_bytes, smil_size, table, count, 0, chapter_index, generation))
-                     in $P.ret<int>(0) end
-                   end)
-             end)
+                 end)
+           end
+         | other => let val () = text_taken_free(other) in $P.ret<int>(0) end
        end)
 end
 
@@ -6161,20 +6398,82 @@ fn _settle_start (anchor: Int): void = let
   val () = !_settling := true
 in _settle(!_settle_generation, 12) end
 
+(* What the reader asked for while a jump's chapter was still loading (keyword: reader-moved, quire#1318): the jump lands
+   on it, in the layout the load made, not on the page it was going to. The page of a Home or an End (_jump_wish, -1
+   when none) and the pages on or back since (_jump_delta), made by _reader_moved, the one place every move of the page
+   goes through *)
+val _jump_open = ref<bool>(false)
+val _jump_token = ref<int>(0)
+val _jump_wish = ref<Int>(~1)
+val _jump_delta = ref<Int>(0)
+
+(* A jump begins: its token, which only the latest jump's landing holds *)
+fn _jump_begin (): int = let
+  val () = !_jump_token := !_jump_token + 1
+  val () = !_jump_open := true
+  val () = !_jump_wish := ~1
+  val () = !_jump_delta := 0
+in !_jump_token end
+
+(* The jump with this token lands, or ends without a page: what the reader asked for (the page, -1 when none; the pages on
+   or back); an earlier jump that a later one superseded neither reads nor ends it *)
+fn _jump_land (token: int): @(Int, Int) =
+  if token = !_jump_token then let
+    val wish = !_jump_wish
+    val delta = !_jump_delta
+    val () = !_jump_open := false
+    val () = !_jump_wish := ~1
+    val () = !_jump_delta := 0
+  in @(wish, delta) end
+  else @(~1, 0)
+
+(* A move of the reader's while a jump is under way is for the jump's landing: Home and End (page >= 0) name the page,
+   on and back (page = -1) are by pages from it *)
+fn _jump_note (page: Int, delta: Int): void =
+  if !_jump_open then let
+    val () = (if page >= 0 then let val () = !_jump_wish := page in !_jump_delta := 0 end else ())
+  in !_jump_delta := !_jump_delta + delta end
+  else ()
+
+(* The page a jump lands on, and the node it shows: the page of a Home or an End the reader asked for in the meantime
+   (and no node), else the jump's own target (page, anchor) *)
+fn _land_page (wish: Int, page: Int): Int = if wish >= 0 then wish else page
+fn _land_anchor (wish: Int, anchor: Int): Int = if wish >= 0 then ~1 else anchor
+
+(* The node the jump then keeps its place by: none once the reader moved (the page shown is the new place) *)
+fn _settle_anchor (wish: Int, delta: Int, anchor: Int): Int = if wish >= 0 || delta <> 0 then ~1 else anchor
+
+(* The pages on or back the reader asked for, from the page the landing showed (clamped to the chapter's) *)
+fn _land_delta (delta: Int): void =
+  if delta = 0 then ()
+  else case+ reading_get() of
+  | @(page, page_count, chapter, chapter_count) => let
+      val want = (page + delta): Int
+    in
+      if want < 0 then _show_page(0, page_count, chapter, chapter_count)
+      else if want >= page_count then _show_page(page_count - 1, page_count, chapter, chapter_count)
+      else _show_page(want, page_count, chapter, chapter_count)
+    end
+
 (* Loads a chapter (from 0) and shows its page, or the page of
    content node anchor (see _show_target); the promise resolves with how
    the load went *)
 fn _goto (chapter: Int, page: Int, anchor: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
+  val token = _jump_begin()
 in
-  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) =>
+  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
+    val @(wish, delta) = _jump_land(token)
+  in
     if ~load_shown(result) then $P.ret<load_outcome>(result)
     else let
       (* settling from the first page shown, which records its position *)
       val () = !_settling := true
-      val () = _show_target(page, anchor)
-      val () = _settle_start(anchor)
-    in $P.ret<load_outcome>(result) end)
+      val () = _show_target(_land_page(wish, page), _land_anchor(wish, anchor))
+      val () = _land_delta(delta)
+      val () = _settle_start(_settle_anchor(wish, delta, anchor))
+    in $P.ret<load_outcome>(result) end
+  end)
 end
 
 (* Loads a chapter and shows the page of its element whose id is
@@ -6187,16 +6486,19 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
     val () = _fragment_put(FragmentSome(fragment, fragment_len))
     val () = !_fragment_node := ~1
     val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
+    val token = _jump_begin()
   in
     $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
       val () = _fragment_put(FragmentNone())
+      val @(wish, delta) = _jump_land(token)
     in
       if ~load_shown(result) then $P.ret<load_outcome>(result)
       else let
         val anchor = !_fragment_node
         val () = !_settling := true
-        val () = _show_target(0, anchor)
-        val () = _settle_start(anchor)
+        val () = _show_target(_land_page(wish, 0), _land_anchor(wish, anchor))
+        val () = _land_delta(delta)
+        val () = _settle_start(_settle_anchor(wish, delta, anchor))
       in $P.ret<load_outcome>(result) end
     end)
   end
@@ -6366,13 +6668,18 @@ end
 (* Loads a chapter and shows its page at a thousandth of it *)
 fn _goto_part (chapter: Int, thousandth: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
+  val token = _jump_begin()
 in
-  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) =>
+  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
+    val @(wish, delta) = _jump_land(token)
+  in
     if ~load_shown(result) then $P.ret<load_outcome>(result)
     else let
       val () = (case+ reading_get() of
-        | @(_, page_count, _, _) => _show_target(thousandth * page_count / 1000, ~1))
-    in $P.ret<load_outcome>(result) end)
+        | @(_, page_count, _, _) => _show_target(_land_page(wish, thousandth * page_count / 1000), ~1))
+      val () = _land_delta(delta)
+    in $P.ret<load_outcome>(result) end
+  end)
 end
 
 (* The next page: in this chapter, else the next chapter's first *)
@@ -6437,9 +6744,12 @@ fn _relayout (): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
 in
+  (* no chapter shown yet (a reload, a first open): nothing is laid out, and the chapter measures itself as it is shown;
+     a layout now painted an empty place in the indicator (keyword: indicator-titled, quire#1227) *)
+  if (case+ reading_get() of @(_, _, chapter, _) => chapter = 0) then ()
   (* a fixed page whose spreads are now wanted, or no longer: shown
      again, alone or in its spread *)
-  if (if _is_fixed() then (if _spreads_wanted() then ~(!_spreads_shown) else !_spreads_shown) else false) then
+  else if (if _is_fixed() then (if _spreads_wanted() then ~(!_spreads_shown) else !_spreads_shown) else false) then
     (case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto(chapter - 1, 0, ~1)))
   else let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
@@ -6453,6 +6763,36 @@ in
     else _show_kept(page, anchor)
   end
 end
+
+(* Laid out anew because the app's bars were shown or hidden (the area's insets changed, quire#356): not a page turned, so
+   bars the system brought back are not hidden again by it *)
+fn _relayout_for_bars (): void = let
+  val () = !_bars_left_alone := true
+  val () = _relayout()
+in !_bars_left_alone := false end
+
+(* The relayout an area's change waits out (a resize, the app's bars shown or hidden: 200 ms, the latest asks and the
+   earlier are dropped): 0 when none waits, 1 for the area, 2 for the bars (keyword: reader-moved, quire#1314, #1318) *)
+val _relayout_wait = ref<int>(0)
+val _relayout_generation = ref<int>(0)
+
+(* The relayout that waits, done now, its wait over for good *)
+fn _relayout_now (): void = let
+  val kind = !_relayout_wait
+  val () = !_relayout_generation := !_relayout_generation + 1
+  val () = !_relayout_wait := 0
+in if kind = 1 then _relayout() else if kind = 2 then _relayout_for_bars() else () end
+
+(* The reader moves the page, by a key, a tap, a swipe, a hand scroll, any turn: the one place a move of the page begins
+   (keyword: reader-moved, quire#1318). The relayout that waits is done first, so the move acts on the layout the area has
+   now, not on the counts of the layout before (quire#1314), and by the place the layout kept (a node a jump or a search
+   hit put mid-page); then a restored place no longer holds, and the move is told to the jump under way, which lands on it
+   (a relayout may begin a jump of its own, whose landing the move is for, so the move is told last). page >= 0 is the page
+   of a Home or an End, -1 a move on or back by delta pages *)
+fn _reader_moved (page: Int, delta: Int): void = let
+  val () = _relayout_now()
+  val () = !_anchor_kept := ~1
+in _jump_note(page, delta) end
 
 (* ============================================================
    Search: every chapter's text, for the query
@@ -6508,7 +6848,6 @@ datavtype search_cell =
   | SearchNone of ()
 
 val _search = ref<search_cell>(SearchNone())
-val _search_generation = ref<int>(0)
 (* The hit shown, and whether a hit was jumped to since the search opened *)
 val _hit_current = ref<Int>(~1)
 val _hit_jumped = ref<bool>(false)
@@ -7149,19 +7488,16 @@ fun _search_chapters {chapter,chapter_count:nat} .<max(chapter_count - chapter, 
        | ~Piece(compressed_owner, compressed) => let
            val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
          in
-          (* one task for each chapter, as the platform's decompress gave one (#849, async-yield): the take,
-             TAKEN_of and the walk are all in the continuation, so the proof never crosses a task *)
-          $P.finish<Int>($P.vow($TM.timer_set(0)), llam(_) => let
-           (* the entry's bytes are lent as a barr and taken with the proofs the walks take (#849); an entry
-              of over 1048576 bytes is taken whole too (arena-text) *)
-           val taken_text = (let
-               val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
-               val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
-               val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
-             in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
-           val () = (case+ taken_text of
-             | ~TextTaken(inflates, text_of, held, length | text_array_owner, xhtml, xhtml_size) => let
-                 prval taken = TEXT_TAKEN_inflated(TAKEN_of(inflates, text_of, held))
+          (* one task for each chapter, as the platform's decompress gave one (#849, async-yield), then the inflate in steps of a few blocks
+             with the timer between them (#1301); the walk is in the continuation, so the proof never crosses a task. A search that a newer one
+             superseded frees the state and the entry and walks nothing *)
+          $P.finish<text_either>($P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => let
+              val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+            in _text_stepped(compressed_length, compressed_lent | WatchSearch(), generation, compressed_owner, compressed_barr, compressed_size, method) end),
+            llam(either) => let
+           (* the entry's bytes are taken with the proofs the walks take (#849); an entry of over 1048576 bytes is taken whole too (arena-text) *)
+           val () = (case+ either of
+             | ~TextEither(taken, _, _ | text_array_owner, xhtml, xhtml_size, _) => let
                  val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
                  val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
                  val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
@@ -7170,14 +7506,12 @@ fun _search_chapters {chapter,chapter_count:nat} .<max(chapter_count - chapter, 
                  val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
                  val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
                in text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen)) end
-             | other => text_taken_free(other))
+             | ~TextEitherNone() => ()
+             | ~TextEitherNoRoom() => ())
          in _search_chapters(serial, chapter + 1, chapter_count, generation) end)
          end))
 
-(* The pass that counts the content nodes of the chapters that hold
-   annotations (#525), so an annotation row says where in the book its
-   node is, as a search hit does. A new pass makes the one before it stop *)
-val _places_generation = ref<int>(0)
+(* The pass that counts the content nodes of the chapters that hold annotations (#525) is stopped by a newer pass (_places_generation, above) *)
 
 (* Counts the content nodes of the chapter data[0, n), as render and a search number them *)
 fn _count_nodes {data_location:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
@@ -7210,17 +7544,13 @@ fun _places_chapters {after:int | after >= ~1}{bound:nat} .<max(bound - after, 0
          | ~Piece(compressed_owner, compressed) => let
              val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
            in
-            (* one task for each chapter, as the search's is (#849, async-yield) *)
-            $P.finish<Int>($P.vow($TM.timer_set(0)), llam(_) => let
-             (* taken as the search's is (#849) *)
-             val taken_text = (let
-                 val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
-                 val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
-                 val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
-               in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
-             val () = (case+ taken_text of
-               | ~TextTaken(inflates, text_of, held, length | text_array_owner, xhtml, xhtml_size) => let
-                   prval taken = TEXT_TAKEN_inflated(TAKEN_of(inflates, text_of, held))
+            (* one task for each chapter, as the search's is (#849, async-yield), the inflate in steps as the search's (#1301) *)
+            $P.finish<text_either>($P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => let
+                val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+              in _text_stepped(compressed_length, compressed_lent | WatchPlaces(), generation, compressed_owner, compressed_barr, compressed_size, method) end),
+              llam(either) => let
+             val () = (case+ either of
+               | ~TextEither(taken, _, _ | text_array_owner, xhtml, xhtml_size, _) => let
                    val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
                    val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
                    val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
@@ -7230,7 +7560,8 @@ fun _places_chapters {after:int | after >= ~1}{bound:nat} .<max(bound - after, 0
                    val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
                    val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
                  in text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen)) end
-               | other => text_taken_free(other))
+               | ~TextEitherNone() => ()
+               | ~TextEitherNoRoom() => ())
            in _places_chapters(serial, chapter, bound, generation) end)
            end))
   end
@@ -7298,36 +7629,87 @@ implement reader_turn_settle() = let
   val () = _turn_settle()
 in _copy_drop() end
 
+(* The scroll is a move (keyword: reader-moved): it has moved the place already, in the layout drawn, so a relayout that
+   waits keeps the node now at the top of the screen (what _place_kept hands it as the place kept by a node), not the page and
+   node of the screen left. Only where the scroll is a move: a scroll the page made itself, or one a resize caused, is no move,
+   and the node kept stays (reader_scrolled finds it at _scroll_set and goes no further). _anchor_now measures the page
+   itself *)
+fn _scrolled_to_node (): void = if !_relayout_wait <> 0 then !_anchor_kept := _anchor_now() else ()
+
 (* The page was scrolled (by a finger, the wheel, or a key the browser
    takes): scrolled, the place follows the screenful now shown *)
 #pub fn reader_scrolled (): void
 
-implement reader_scrolled () =
+implement reader_scrolled () = let
+  val by_hand = !_scroll_by_hand
+  val () = !_scroll_by_hand := false
+in
   if ~_scrolled() then ()
   else case+ reading_get() of
   | @(page, page_count, chapter, chapter_count) => let
       val top = _scroll_top(page)
-      val () = _measure_literal("page")
-      val bottom = $DR.get_measure_scroll_h() - $DR.get_measure_h()
-      val screen = _screen_at(top, bottom, page_count)
     in
-      if screen = page then
-        (* a hand scroll within the screenful: the place is the node now at
-           the top of what is seen, not the screenful's first (#485); a
-           scroll the page itself made is where it put it *)
-        (if top - !_scroll_set <= 2 && !_scroll_set - top <= 2 then ()
+      (* a scroll the page itself made is where it put it, no move: a page shown, or the browser keeping the screen's
+         first line in its node as the area changed (scroll anchoring; reader_relayout_later reads where it put the page,
+         keyword: reader-moved, quire#1347) *)
+      if top - !_scroll_set <= 2 && !_scroll_set - top <= 2 then ()
+      (* the area changed and its resize has not come yet (no relayout waits, the page is not laid out as shown; no other
+         state gives both while the reader is shown): a rest that runs before the frame that brings the resize finds the
+         page laid out at the new size, and its screen counted by the layout before is paragraphs away from where it is
+         (keyword: reader-moved, quire#1355). A scroll the browser made (its anchoring) is the page's own *)
+      else if !_relayout_wait = 0 && ~_laid_as_shown() then
+        (if ~by_hand then !_scroll_set := top
+        (* and a scroll of the reader's is a move, kept by the node now at the top of the screen for the relayout the
+           resize brings, as _scrolled_to_node keeps it while one waits *)
         else let
           val () = !_scroll_set := top
-          val () = !_anchor_kept := ~1
-          val () = _record_position()
-        in ruler_page_shown(_ruler_view()) end)
-      (* the reader moved: a restored place no longer holds them *)
+          val () = _reader_moved(~1, 0)
+          val () = !_dating := true
+        in !_anchor_kept := _anchor_now() end)
       else let
-        val () = !_anchor_kept := ~1
-        val () = !_dating := true
-        val () = !_scroll_set := top
-      in _place_shown(screen, page_count, chapter, chapter_count) end
+        val () = _measure_literal("page")
+        val bottom = $DR.get_measure_scroll_h() - $DR.get_measure_h()
+        val screen = _screen_at(top, bottom, page_count)
+      in
+        if screen = page then let
+          (* a hand scroll within the screenful: the place is the node now at
+             the top of what is seen, not the screenful's first (#485) *)
+          val () = !_scroll_set := top
+          val () = _scrolled_to_node()
+          val () = _reader_moved(~1, 0)
+          val () = _record_position()
+        in ruler_page_shown(_ruler_view()) end
+        (* the reader moved (keyword: reader-moved): the place is the screen scrolled to, and a relayout that waits is done
+           by _reader_moved, which keeps it by the node at the top of that screen; its measures here are of the layout
+           before, so when one was done the screen is not shown by them *)
+        else let
+          val waiting = (!_relayout_wait <> 0): bool
+          val () = _scrolled_to_node()
+          val () = _reader_moved(~1, screen - page)
+          val () = !_dating := true
+        in
+          if waiting then ()
+          else let
+            val () = !_scroll_set := top
+          in _place_shown(screen, page_count, chapter, chapter_count) end
+        end
+      end
     end
+end
+
+(* A scroll of the page has come (its rest is 150 ms on): scrolled, one that finds the page elsewhere than _scroll_set is
+   the reader's, which a change of the area before its rest must not take for the page's own (keyword: reader-moved,
+   quire#1347); the browser's scroll at a change (its anchoring) finds the page where reader_relayout_later read it. A
+   scroll of the reader's made in the very frame of the change has had no event yet, so the change reads the page with it
+   and that one frame's scroll is taken for the page's own; a scroll that goes on comes again a frame later, elsewhere *)
+#pub fn reader_scroll_seen (): void
+
+implement reader_scroll_seen () =
+  if ~_scrolled() then ()
+  else case+ reading_get() of
+  | @(page, _, _, _) => let
+      val top = _scroll_top(page)
+    in if top - !_scroll_set <= 2 && !_scroll_set - top <= 2 then () else !_scroll_by_hand := true end
 
 (* The reader turns the page on or back. Reading on from where a jump
    landed keeps that place: the positions jumped from are forgotten, and
@@ -7336,12 +7718,14 @@ implement reader_scrolled () =
 implement page_next() = let
   val () = hint_hide(ActPageTurn())
   val () = reader_back_rest()
+  val () = _reader_moved(~1, 1)
 in _page_next() end
 
 #pub fun page_prev(): void
 implement page_prev() = let
   val () = hint_hide(ActPageTurn())
   val () = reader_back_rest()
+  val () = _reader_moved(~1, ~1)
 in _page_previous() end
 
 (* The chapter before (direction -1) or after (1) the one shown, from its
@@ -7897,20 +8281,24 @@ in
      | ~NoPiece() => _note_follow()
      | ~Piece(compressed_owner, compressed) => let
          val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
-         val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
-         val decompressing = decompress(compressed_bytes, compressed_size, zip_compression(method))
-         val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-         val () = piece_free(compressed_owner, $A.thaw<byte>(compressed_frozen))
+         (* the entry's bytes are lent as a barr and taken with its proofs (#1172, a piece of #850); an entry of
+            over 1048576 bytes is taken whole too (arena-text) *)
+         val taken_text = (let
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
+             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
+           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
        in
-         $P.finish<decompressed>(decompressing, llam(inflated) => let
-           val () = (case+ take_text(inflated) of
-             | ~NoContentBytes() => _note_follow()
-             | ~ContentBytes(xhtml_owner, xhtml, xhtml_size) => let
-                 val @(xhtml_frozen, xhtml_bytes) = $A.freeze<byte>(xhtml)
-                 val () = _note_found(xhtml_bytes, xhtml_size)
-                 val () = $A.drop<byte>(xhtml_frozen, xhtml_bytes)
-               in piece_free(xhtml_owner, $A.thaw<byte>(xhtml_frozen)) end)
-         in () end)
+         case+ taken_text of
+         | ~TextTaken(_, _, _, _ | xhtml_owner, xhtml, xhtml_size) => let
+             val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
+             val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
+             val () = _note_found(xhtml_bytes, xhtml_size)
+             val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
+             val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
+           in text_give_back(xhtml_owner, $A.barr_thaw(xhtml_frozen)) end
+         (* a note that cannot be read is followed as a link *)
+         | other => let val () = text_taken_free(other) in _note_follow() end
        end)
 end
 
@@ -8189,21 +8577,34 @@ end
 #pub fun reader_relayout (): void
 implement reader_relayout () = _relayout()
 
-(* Laid out anew because the app's bars were shown or hidden (the area's
-   insets changed, quire#356): not a page turned, so bars the system
-   brought back are not hidden again by it *)
-#pub fun reader_relayout_for_bars (): void
-implement reader_relayout_for_bars () = let
-  val () = !_bars_left_alone := true
-  val () = _relayout()
-in !_bars_left_alone := false end
+(* A relayout asked for after the area changed (bars: by the app's bars): its number, which the wait's end gives back
+   (reader_relayout_due); a move of the reader's before the end does it at once (keyword: reader-moved) *)
+#pub fun reader_relayout_later (bars: bool): int
+implement reader_relayout_later (bars) = let
+  val () = !_relayout_generation := !_relayout_generation + 1
+  val () = !_relayout_wait := (if bars then 2 else 1)
+  (* scrolled, where the page is now: the browser has kept the screen's first line in its node as the area changed (its
+     scroll anchoring), a scroll of the page's own that reader_scrolled then takes for none of the reader's (keyword:
+     reader-moved, quire#1347). Not while a scroll of the reader's waits for its rest (_scroll_by_hand): the page is then
+     where the reader's scroll and the browser's together put it, and that rest takes it as the reader's move. A scroll
+     the browser made at an earlier change is the page's own, so a second change before its rest records the page again *)
+  val () = (if !_scroll_by_hand then () else if _scrolled() then (case+ reading_get() of @(page, _, _, _) => !_scroll_set := _scroll_top(page)) else ())
+in !_relayout_generation end
+
+(* The wait of relayout number generation is over: it is done (run: the reader is shown) unless a later ask or a move
+   of the reader's has taken its place *)
+#pub fun reader_relayout_due (generation: int, run: bool): void
+implement reader_relayout_due (generation, run) =
+  if generation = !_relayout_generation then
+    (if run then _relayout_now() else !_relayout_wait := 0)
+  else ()
 
 (* Shows a page of the chapter shown (clamped to its pages) *)
 #pub fun reader_page (page: Int): void
 implement reader_page (page) = let
   val () = !_dating := true
-  (* the reader moved: a restored place no longer holds them *)
-  val () = !_anchor_kept := ~1
+  (* the reader moved (Home is a page below 0, End one past the last) *)
+  val () = _reader_moved((if page < 0 then 0 else page), 0)
   (* a jump within the chapter, not a turn: one under way ends *)
   val () = _turn_settle()
 in case+ reading_get() of
@@ -8237,7 +8638,7 @@ implement $P.dispose<turned>(_) = ()
 implement reader_turn_on () = let
   val () = hint_hide(ActPageTurn())
   val () = reader_back_rest()
-  val () = !_anchor_kept := ~1
+  val () = _reader_moved(~1, 1)
 in
   case+ reading_get() of
   | @(page, page_count, chapter, chapter_count) =>
@@ -8769,7 +9170,7 @@ fun _blocks_sentences {l,lang_loc:agz}{owner:addr}{size:nat}{runs_count,count:na
    while it is read), its sentences, how many, and the chapter's index
    (from 0); none when it has nothing to read *)
 #pub datavtype script =
-  | {arena_loc,piece_loc:agz}{size:pos}{count:pos}
+  | {arena_loc:addr}{piece_loc:agz}{size:pos}{count:pos}
     Script of (piece_owner(size, arena_loc), $A.arrx(byte, piece_loc, size, arena_loc), sentences_of(size, count), int count, Nat)
   | NoScript of ()
 
@@ -8821,6 +9222,8 @@ end
 
 implement reader_script_load (chapter) = let
   val serial = book_serial()
+  val () = !_script_generation := !_script_generation + 1
+  val generation = !_script_generation
 in
   case+ book_chapter_get(serial, chapter) of
   | ~ChaptersUnknown() => $P.ret<script>(NoScript())
@@ -8831,18 +9234,14 @@ in
      | ~Piece(compressed_owner, compressed) => let
          val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
        in
-        (* a task of its own, as the search's chapters are (#849, async-yield) *)
-        $P.and_then<Int><script>($P.vow($TM.timer_set(0)), llam(_) => let
-         (* taken as the search's is (#849) *)
-         val taken_text = (let
-             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
-             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
-             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
-           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
-       in
-         (case+ taken_text of
-           | ~TextTaken(inflates, text_of, held, length | text_array_owner, xhtml, xhtml_size) => let
-               prval taken = TEXT_TAKEN_inflated(TAKEN_of(inflates, text_of, held))
+        (* a task of its own, as the search's chapters are (#849, async-yield), then the inflate in steps with the timer between
+           them (#1302); a load that a newer one superseded frees the state and the entry and resolves with no script *)
+        $P.and_then<text_either><script>($P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => let
+            val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+          in _text_stepped(compressed_length, compressed_lent | WatchScript(), generation, compressed_owner, compressed_barr, compressed_size, method) end),
+          llam(either) =>
+         (case+ either of
+           | ~TextEither(taken, _, _ | text_array_owner, xhtml, xhtml_size, _) => let
                val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
                val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
                val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
@@ -8852,10 +9251,8 @@ in
                val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
                val () = text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen))
              in $P.ret<script>(script) end
-           | other => let
-               val () = text_taken_free(other)
-             in $P.ret<script>(NoScript()) end)
-         end)
+           | ~TextEitherNone() => $P.ret<script>(NoScript())
+           | ~TextEitherNoRoom() => $P.ret<script>(NoScript())))
        end)
 end
 
@@ -8926,7 +9323,7 @@ end
 (* Sentence index's text, in a piece of its own (book content), and its
    length; none when there is no such sentence or no memory for it *)
 #pub datavtype sentence_text =
-  | {arena_loc,piece_loc:agz}{length:pos}
+  | {arena_loc:addr}{piece_loc:agz}{length:pos}
     SentenceText of (piece_owner(length, arena_loc), $A.arrx(byte, piece_loc, length, arena_loc), int length)
   | NoSentenceText of ()
 
