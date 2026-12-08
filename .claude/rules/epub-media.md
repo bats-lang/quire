@@ -70,43 +70,17 @@ closed.
   the reset's Undo and the backup (`narrationSpeed` in hundredths,
   `narrationReadsNotes`) cover them.
 
-## Audio and video play (#424, #419, #450)
+## Audio and video play (#424, #419)
 
 An `audio` or `video` element of a chapter is made as such with the browser's own
-controls (dom's `Controls`), `preload="metadata"` (dom's `Preload`: the length and size, no
-more) and never autoplay. Its file is the book's entry, and so is a video's `poster`
-(dom's `Poster`), found from the chapter's directory like a picture's (`images_media`; kind
-0 the element's `src`, 1 the poster, 2 a `<source>`'s `src`). Unlike a picture (bridge's
-`set_image_src`, whose blob URLs bridge keeps), the app makes the blob URL itself
-(`create_blob_url`, in `_media_blob`), gives it to the element (`ui_media_url_n`, only a
-`blob:` URL) and keeps it in `_media` to revoke it: `_load_chapter` revokes the URLs of the
-chapter left, and `reader_media_close` (the book closed) pauses every element and revokes
-the rest. A stored entry is made at once, a deflated one once decompressed; both are read
-whole into wasm memory (heavy for a long video; a range blob on the JS side, as narration's
-audio is, is not done).
-
-* **Which source**: a `<source>`'s file is given to the media element itself, since a
-  `<source>` given its src after insertion is not looked at again. Of several, the one
-  earliest in the chapter whose entry the book has wins (`_media_set`'s rank is the
-  src's offset); a source with no entry is passed over, and `type` is not read (the app
-  cannot ask the engine `canPlayType`: bridge has no atom for it), so an earlier source
-  the engine cannot play is not passed over (a bridge atom is the ticket for that).
-* **A file the book lacks** (or cannot decompress) for an element's own `src` is said so
-  in the element's accessible name (`aria-label`, `ALabel`: "This file is not in the
-  book ..."); a `<source>`'s is not (another may play), and a poster's is not.
-* **One at a time**: Read aloud (`_begin` of read_aloud.bats) and the narration (`_begin`
-  of narration.bats) pause every element (`reader_media_pause`); a tap on an element of the
-  chapter (`reader_media_node`, in the page's click handler) is on its controls: it turns
-  no page and brings up no bars, and stops Read aloud and pauses the narration
-  (`narration_pause`). The engine's `play` event does not bubble and bridge's listeners
-  are not capturing and are 128 in number, so a play begun by a keyboard on the
-  controls is not seen: only the tap is.
-* Leaving the chapter removes the element, which pauses it (HTML's removal steps).
-
-`e2e/media.spec.js` plays a real mp3 (stored and deflated) and a real WebM with a poster, in
-a chapter of a folder, and checks the URLs revoked on leaving the chapter and the book;
-`e2e/narration.spec.js` the one-at-a-time rule. The fixtures pass epubcheck 5.2.1 (`play`
-and `media`), and `missing` gives only its RSC-001.
+controls (dom's `Controls`) and never autoplay; its `src`, or the first `<source>`'s,
+is the book's entry, given as a picture's bytes are (`images_cons`; bridge's
+`set_image_src` makes a blob and sets the element's `src`). A `<source>`'s file goes
+to the media element itself, since a `<source>` given its src after insertion is not
+looked at again (no `type` selection). The file passes through wasm memory (a piece of
+the chapter's arena), heavy for a long video (a range blob on the JS side, as
+narration's audio is, is not done). Leaving the chapter removes the element.
+`e2e/media.spec.js` plays a real mp3.
 
 ## Links out, scrolled books, fonts and speech for the W3C suite (#419)
 
