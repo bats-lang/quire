@@ -62,6 +62,7 @@ staload BL = "wasm.bats-packages.dev/bridge/src/blob.sats"
 staload AU = "wasm.bats-packages.dev/bridge/src/audio.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload IE = "wasm.bats-packages.dev/bridge/src/image_error.sats"
+staload MP = "wasm.bats-packages.dev/bridge/src/media_play.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload SP = "wasm.bats-packages.dev/bridge/src/speech.sats"
 staload MEDIA = "wasm.bats-packages.dev/bridge/src/media.sats"
@@ -4543,6 +4544,33 @@ implement reader_media_node (node) = let
   prval () = fold@(cell)
   val () = _media_put(cell)
 in found end
+
+(* An audio or video element began to play (bridge's media_play, which hears the play event
+   that does not bubble and that a press on native controls gives, bridge#292): whether it is
+   one of the chapter's, which the caller then makes the one that plays (Read aloud and the
+   narration stop, quire#450). The ids of the chapter's elements are "c" and the node's digits;
+   the narration's own audio element is none of them *)
+#pub fun reader_media_played (played: $MP.media_play): bool
+
+implement reader_media_played (played) =
+  case+ played of
+  | ~$MP.MediaPlayed(_, blob) => let
+      val id_len = $MP.media_id_len(blob)
+    in
+      if id_len > 16 then let val () = $BD.blob_free(blob) in false end
+      else let
+        val id = $A.alloc<byte>(id_len)
+        val () = $MP.media_id_read(blob, id, id_len)
+        val () = $BD.blob_free(blob)
+        val @(id_frozen, id_bytes) = $A.freeze<byte>(id)
+        val node = nid_parse(id_bytes, id_len, 0, "c")
+        val () = release_bytes(id_frozen, id_bytes)
+      in if node >= 0 then reader_media_node(node) else false end
+    end
+  | ~$MP.MediaPlayedNoId(_) => false
+  | ~$MP.MediaPlayNothing() => false
+  | ~$MP.MediaPlayNotMedia(blob) => let val () = $BD.blob_free(blob) in false end
+  | ~$MP.MediaPlayUnexpected(_, blob) => let val () = $BD.blob_free(blob) in false end
 
 (* The book is closed: its media stop and their URLs are revoked *)
 #pub fn reader_media_close (): void
