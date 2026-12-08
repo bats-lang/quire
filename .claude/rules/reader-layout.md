@@ -320,7 +320,6 @@ move it) and Moon+ Reader (6 styles); KOReader, Thorium, Apple Books and Play Bo
   `DIMS` the pair). The page turn's black shade (`VEILED`) was not reused: its proven strengths in the dark
   themes are 8% and none at night, which dims nothing there; a veil of the ground dims text toward the page in
   every theme and is proven the same way. Dimmed, not hidden: the reader may glance back.
-  `scripts/gen-harmony.py` writes the proofs; `solver_fixtures blend` (tools/solver-fixtures) the fixtures of `BLEND`.
 * **Where it sits** (`src/reading_ruler.bats`): over the text area (`#ruler`, inside the page's paddings, so
   the footer is never dimmed), on a line found from a point by the caret the browser gives there and the place
   of that character (`caret_position_from_point`, `measure_text_offset`); the band is the line's height around

@@ -80,8 +80,8 @@ in
 end
 
 fn ends_dats (name: Int): bool = let
-  val n = s_len(name)
-in n >= 5 && s_eq_lit(s_sub(name, n - 5, n), ".dats") end
+  val len = s_len(name)
+in len >= 5 && s_eq_lit(s_sub(name, len - 5, len), ".dats") end
 
 fun left_go {f:nat} .<f>. (fuel: int f, kind: Int, names: Int, lead: Int, skip: Int, message: Int): void =
   if fuel <= 0 then ()

@@ -41,29 +41,29 @@ val g_nulist = ref<Int>(0)
 val g_lstart = arrayref_make_elt<Int>(i2sz(262144), 0)
 val g_order = ref<Int>(0 - 1)
 
-fn g4 (a: arrayref(Int, 4096), i: Int): Int =
-  if i < 0 then 0 else if i >= 4096 then 0 else a[i]
+fn g4 (table: arrayref(Int, 4096), i: Int): Int =
+  if i < 0 then 0 else if i >= 4096 then 0 else table[i]
 
-fn s4 (a: arrayref(Int, 4096), i: Int, v: Int): void =
-  if i < 0 then () else if i >= 4096 then () else a[i] := v
+fn s4 (table: arrayref(Int, 4096), i: Int, value: Int): void =
+  if i < 0 then () else if i >= 4096 then () else table[i] := value
 
-fn g8 (a: arrayref(Int, 8192), i: Int): Int =
-  if i < 0 then 0 - 1 else if i >= 8192 then 0 - 1 else a[i]
+fn g8 (table: arrayref(Int, 8192), i: Int): Int =
+  if i < 0 then 0 - 1 else if i >= 8192 then 0 - 1 else table[i]
 
-fn s8 (a: arrayref(Int, 8192), i: Int, v: Int): void =
-  if i < 0 then () else if i >= 8192 then () else a[i] := v
+fn s8 (table: arrayref(Int, 8192), i: Int, value: Int): void =
+  if i < 0 then () else if i >= 8192 then () else table[i] := value
 
 fn gl (i: Int): Int =
   if i < 0 then 0 else if i >= 262144 then 0 else g_lstart[i]
 
-fn sl (i: Int, v: Int): void =
-  if i < 0 then () else if i >= 262144 then () else g_lstart[i] := v
+fn sl (i: Int, value: Int): void =
+  if i < 0 then () else if i >= 262144 then () else g_lstart[i] := value
 
 fn gu (i: Int): Int =
   if i < 0 then 0 else if i >= 262144 then 0 else g_ulist[i]
 
-fn su (i: Int, v: Int): void =
-  if i < 0 then () else if i >= 262144 then fatal("the list of uses is full") else g_ulist[i] := v
+fn su (i: Int, value: Int): void =
+  if i < 0 then () else if i >= 262144 then fatal("the list of uses is full") else g_ulist[i] := value
 
 #pub fn nblocks (): Int
 
@@ -71,54 +71,54 @@ implement nblocks () = !g_nblocks
 
 (* The kind code of a block: 0 datasort, 1 sortdef, 2 dataprop, 3 dataview, 4 prfun, 5 prfn,
    6 primplement, 7 praxi, 8 stadef, 9 propdef, 10 absprop *)
-#pub fn b_kind (b: Int): Int
+#pub fn b_kind (block: Int): Int
 
-implement b_kind (b) = g4(g_b_kind, b)
+implement b_kind (block) = g4(g_b_kind, block)
 
-#pub fn b_pub (b: Int): bool
+#pub fn b_pub (block: Int): bool
 
-implement b_pub (b) = g4(g_b_pub, b) = 1
+implement b_pub (block) = g4(g_b_pub, block) = 1
 
-#pub fn b_module (b: Int): Int
+#pub fn b_module (block: Int): Int
 
-implement b_module (b) = g4(g_b_mod, b)
+implement b_module (block) = g4(g_b_mod, block)
 
-#pub fn b_line (b: Int): Int
+#pub fn b_line (block: Int): Int
 
-implement b_line (b) = g4(g_b_line, b)
+implement b_line (block) = g4(g_b_line, block)
 
 (* The name and the text of a block, as texts *)
-#pub fn b_name (b: Int): Int
+#pub fn b_name (block: Int): Int
 
-implement b_name (b) = s_new(g4(g_b_ns, b), g4(g_b_nl, b))
+implement b_name (block) = s_new(g4(g_b_ns, block), g4(g_b_nl, block))
 
-#pub fn b_text (b: Int): Int
+#pub fn b_text (block: Int): Int
 
-implement b_text (b) = s_new(g4(g_b_ts, b), g4(g_b_tl, b))
+implement b_text (block) = s_new(g4(g_b_ts, block), g4(g_b_tl, block))
 
-#pub fn m_label (m: Int): Int
+#pub fn m_label (module: Int): Int
 
-implement m_label (m) =
-  if m < 0 then 0 else if m >= 256 then 0 else g_m_label[m]
+implement m_label (module) =
+  if module < 0 then 0 else if module >= 256 then 0 else g_m_label[module]
 
 #pub fn nmods (): Int
 
 implement nmods () = !g_nmods
 
 (* A declaration is a #pub prfun or prfn: its body is the primplement of the same name *)
-#pub fn b_is_declaration (b: Int): bool
+#pub fn b_is_declaration (block: Int): bool
 
-implement b_is_declaration (b) = b_pub(b) && (b_kind(b) = 4 || b_kind(b) = 5)
+implement b_is_declaration (block) = b_pub(block) && (b_kind(block) = 4 || b_kind(block) = 5)
 
 (* ------------------------------------------------------------------ *)
 (* strip: the text without comments (nested) and strings, line count kept (lints/proofs_audit) *)
 
 (* What a blanked byte leaves: a newline stays, the continuation bytes of a character leave nothing,
    anything else is a space; the position after it *)
-fn blank_one (start: Int, w: Int, c: int): Int =
-  if c = 10 then let val () = pset(start + w, 10) in w + 1 end
-  else if c >= 128 && c < 192 then w
-  else let val () = pset(start + w, 32) in w + 1 end
+fn blank_one (start: Int, written: Int, byte: int): Int =
+  if byte = 10 then let val () = pset(start + written, 10) in written + 1 end
+  else if byte >= 128 && byte < 192 then written
+  else let val () = pset(start + written, 32) in written + 1 end
 
 fun str_end {f:nat} .<f>. (fuel: int f, start: Int, len: Int, j: Int): Int =
   if fuel <= 0 then j
@@ -126,101 +126,101 @@ fun str_end {f:nat} .<f>. (fuel: int f, start: Int, len: Int, j: Int): Int =
   else if pget(start + j) = 34 then j
   else str_end(fuel - 1, start, len, j + ((if pget(start + j) = 92 then 2 else 1): Int))
 
-fun blank_run {f:nat} .<f>. (fuel: int f, start: Int, q: Int, stop: Int, w: Int): Int =
-  if fuel <= 0 then w
-  else if q >= stop then w
-  else blank_run(fuel - 1, start, q + 1, stop, blank_one(start, w, pget(start + q)))
+fun blank_run {f:nat} .<f>. (fuel: int f, start: Int, pos: Int, stop: Int, written: Int): Int =
+  if fuel <= 0 then written
+  else if pos >= stop then written
+  else blank_run(fuel - 1, start, pos + 1, stop, blank_one(start, written, pget(start + pos)))
 
-fun strip_go {f:nat} .<f>. (fuel: int f, start: Int, len: Int, i: Int, w: Int, depth: Int): Int =
-  if fuel <= 0 then w
-  else if i >= len then w
+fun strip_go {f:nat} .<f>. (fuel: int f, start: Int, len: Int, i: Int, written: Int, depth: Int): Int =
+  if fuel <= 0 then written
+  else if i >= len then written
   else let
-    val c = pget(start + i)
-    val d = pget(start + i + 1)
+    val byte = pget(start + i)
+    val next_byte = pget(start + i + 1)
   in
-    if c = 40 && d = 42 && ~(pget(start + i + 2) = 41 && i + 2 < len) then
-      strip_go(fuel - 1, start, len, i + 2, w, depth + 1)
-    else if c = 42 && d = 41 && depth > 0 then
-      strip_go(fuel - 1, start, len, i + 2, w, depth - 1)
+    if byte = 40 && next_byte = 42 && ~(pget(start + i + 2) = 41 && i + 2 < len) then
+      strip_go(fuel - 1, start, len, i + 2, written, depth + 1)
+    else if byte = 42 && next_byte = 41 && depth > 0 then
+      strip_go(fuel - 1, start, len, i + 2, written, depth - 1)
     else if depth > 0 then
-      strip_go(fuel - 1, start, len, i + 1, blank_one(start, w, c), depth)
-    else if c = 34 then let
+      strip_go(fuel - 1, start, len, i + 1, blank_one(start, written, byte), depth)
+    else if byte = 34 then let
       val j = str_end(16777216, start, len, i + 1)
       val stop = (if j + 1 > len then len else j + 1): Int
-      val w2 = blank_run(16777216, start, i, stop, w)
+      val w2 = blank_run(16777216, start, i, stop, written)
     in strip_go(fuel - 1, start, len, j + 1, w2, depth) end
     else let
-      val () = pset(start + w, c)
-    in strip_go(fuel - 1, start, len, i + 1, w + 1, depth) end
+      val () = pset(start + written, byte)
+    in strip_go(fuel - 1, start, len, i + 1, written + 1, depth) end
   end
 
 (* ------------------------------------------------------------------ *)
 (* The heads of the blocks (lints/proofs_audit knows the same ones) *)
 
 fun pool_lit {n:nat}{i:nat | i <= n} .<n - i>.
-  (p: Int, lit: string n, n: int n, i: int i): bool =
-  if i >= n then true
-  else if pget(p + i) = char2int0(string_get_at(lit, i)) then pool_lit(p, lit, n, i + 1)
+  (pos: Int, lit: string n, len: int n, i: int i): bool =
+  if i >= len then true
+  else if pget(pos + i) = char2int0(string_get_at(lit, i)) then pool_lit(pos, lit, len, i + 1)
   else false
 
 fn lit_size {n:nat} (lit: string n): int n = g1u2i(string1_length(lit))
 
-fn pool_starts {n:nat} (p: Int, le: Int, lit: string n): bool =
-  if p + lit_size(lit) > le then false else pool_lit(p, lit, lit_size(lit), 0)
+fn pool_starts {n:nat} (pos: Int, le: Int, lit: string n): bool =
+  if pos + lit_size(lit) > le then false else pool_lit(pos, lit, lit_size(lit), 0)
 
 val g_kind_len = ref<Int>(0)
 
-(* The code of the kind word at p, followed by a whitespace byte before le, or -1 *)
-fn kind_try {n:nat} (p: Int, le: Int, code: Int, lit: string n): Int =
-  if pool_starts(p, le, lit) then
-    (if p + lit_size(lit) < le then
-      (if is_space(pget(p + lit_size(lit))) then let val () = (!g_kind_len := lit_size(lit)) in code end
+(* The code of the kind word at pos, followed by a whitespace byte before le, or -1 *)
+fn kind_try {n:nat} (pos: Int, le: Int, code: Int, lit: string n): Int =
+  if pool_starts(pos, le, lit) then
+    (if pos + lit_size(lit) < le then
+      (if is_space(pget(pos + lit_size(lit))) then let val () = (!g_kind_len := lit_size(lit)) in code end
        else 0 - 1)
      else 0 - 1)
   else 0 - 1
 
-fn kind_at (p: Int, le: Int): Int = let
-  val k0 = kind_try(p, le, 0, "datasort")
-  val k1 = (if k0 >= 0 then k0 else kind_try(p, le, 1, "sortdef")): Int
-  val k2 = (if k1 >= 0 then k1 else kind_try(p, le, 2, "dataprop")): Int
-  val k3 = (if k2 >= 0 then k2 else kind_try(p, le, 3, "dataview")): Int
-  val k4 = (if k3 >= 0 then k3 else kind_try(p, le, 4, "prfun")): Int
-  val k5 = (if k4 >= 0 then k4 else kind_try(p, le, 5, "prfn")): Int
-  val k6 = (if k5 >= 0 then k5 else kind_try(p, le, 6, "primplement")): Int
-  val k7 = (if k6 >= 0 then k6 else kind_try(p, le, 7, "praxi")): Int
-  val k8 = (if k7 >= 0 then k7 else kind_try(p, le, 8, "stadef")): Int
-  val k9 = (if k8 >= 0 then k8 else kind_try(p, le, 9, "propdef")): Int
-in if k9 >= 0 then k9 else kind_try(p, le, 10, "absprop") end
+fn kind_at (pos: Int, le: Int): Int = let
+  val k0 = kind_try(pos, le, 0, "datasort")
+  val k1 = (if k0 >= 0 then k0 else kind_try(pos, le, 1, "sortdef")): Int
+  val k2 = (if k1 >= 0 then k1 else kind_try(pos, le, 2, "dataprop")): Int
+  val k3 = (if k2 >= 0 then k2 else kind_try(pos, le, 3, "dataview")): Int
+  val k4 = (if k3 >= 0 then k3 else kind_try(pos, le, 4, "prfun")): Int
+  val k5 = (if k4 >= 0 then k4 else kind_try(pos, le, 5, "prfn")): Int
+  val k6 = (if k5 >= 0 then k5 else kind_try(pos, le, 6, "primplement")): Int
+  val k7 = (if k6 >= 0 then k6 else kind_try(pos, le, 7, "praxi")): Int
+  val k8 = (if k7 >= 0 then k7 else kind_try(pos, le, 8, "stadef")): Int
+  val k9 = (if k8 >= 0 then k8 else kind_try(pos, le, 9, "propdef")): Int
+in if k9 >= 0 then k9 else kind_try(pos, le, 10, "absprop") end
 
-fun skip_ws {f:nat} .<f>. (fuel: int f, p: Int, le: Int): Int =
-  if fuel <= 0 then p
-  else if p >= le then p
-  else if is_space(pget(p)) then skip_ws(fuel - 1, p + 1, le)
-  else p
+fun skip_ws {f:nat} .<f>. (fuel: int f, pos: Int, le: Int): Int =
+  if fuel <= 0 then pos
+  else if pos >= le then pos
+  else if is_space(pget(pos)) then skip_ws(fuel - 1, pos + 1, le)
+  else pos
 
-fun brace_close {f:nat} .<f>. (fuel: int f, q: Int, le: Int): Int =
+fun brace_close {f:nat} .<f>. (fuel: int f, pos: Int, le: Int): Int =
   if fuel <= 0 then 0 - 1
-  else if q >= le then 0 - 1
-  else if pget(q) = 125 then q
-  else if pget(q) = 123 then 0 - 1
-  else brace_close(fuel - 1, q + 1, le)
+  else if pos >= le then 0 - 1
+  else if pget(pos) = 125 then pos
+  else if pget(pos) = 123 then 0 - 1
+  else brace_close(fuel - 1, pos + 1, le)
 
 (* The position after the groups {...} and the whitespace after each *)
-fun skip_groups {f:nat} .<f>. (fuel: int f, p: Int, le: Int): Int =
-  if fuel <= 0 then p
-  else if p >= le then p
-  else if pget(p) <> 123 then p
+fun skip_groups {f:nat} .<f>. (fuel: int f, pos: Int, le: Int): Int =
+  if fuel <= 0 then pos
+  else if pos >= le then pos
+  else if pget(pos) <> 123 then pos
   else let
-    val q = brace_close(1048576, p + 1, le)
+    val close = brace_close(1048576, pos + 1, le)
   in
-    if q < 0 then p else skip_groups(fuel - 1, skip_ws(1048576, q + 1, le), le)
+    if close < 0 then pos else skip_groups(fuel - 1, skip_ws(1048576, close + 1, le), le)
   end
 
-fun word_end {f:nat} .<f>. (fuel: int f, p: Int, le: Int): Int =
-  if fuel <= 0 then p
-  else if p >= le then p
-  else if is_word(pget(p)) || pget(p) = 39 then word_end(fuel - 1, p + 1, le)
-  else p
+fun word_end {f:nat} .<f>. (fuel: int f, pos: Int, le: Int): Int =
+  if fuel <= 0 then pos
+  else if pos >= le then pos
+  else if is_word(pget(pos)) || pget(pos) = 39 then word_end(fuel - 1, pos + 1, le)
+  else pos
 
 val g_hpub = ref<Int>(0)
 val g_hns = ref<Int>(0)
@@ -253,10 +253,10 @@ in
   end
 end
 
-fun blank_go {f:nat} .<f>. (fuel: int f, p: Int, le: Int): bool =
+fun blank_go {f:nat} .<f>. (fuel: int f, pos: Int, le: Int): bool =
   if fuel <= 0 then false
-  else if p >= le then true
-  else if is_space(pget(p)) then blank_go(fuel - 1, p + 1, le)
+  else if pos >= le then true
+  else if is_space(pget(pos)) then blank_go(fuel - 1, pos + 1, le)
   else false
 
 fn blank_range (ls: Int, le: Int): bool = blank_go(1048576, ls, le)
@@ -271,55 +271,55 @@ fn continuation (ls: Int, le: Int): bool =
   cont_try(ls, le, "in") || cont_try(ls, le, "end") || cont_try(ls, le, "and")
   || cont_try(ls, le, "then") || cont_try(ls, le, "else") || cont_try(ls, le, "with")
 
-fun hash_go {f:nat} .<f>. (fuel: int f, ns: Int, nl: Int, i: Int, h: Int): Int =
-  if fuel <= 0 then h
-  else if i >= nl then h
-  else hash_go(fuel - 1, ns, nl, i + 1, modi(h * 31 + pget(ns + i), 1000003))
+fun hash_go {f:nat} .<f>. (fuel: int f, ns: Int, nl: Int, i: Int, hash: Int): Int =
+  if fuel <= 0 then hash
+  else if i >= nl then hash
+  else hash_go(fuel - 1, ns, nl, i + 1, modi(hash * 31 + pget(ns + i), 1000003))
 
-fn add_block (m: Int, kind: Int, pub: Int, ns: Int, nl: Int, line: Int, ts: Int, tl: Int, alias: Int): void = let
-  val b = !g_nblocks
+fn add_block (module: Int, kind: Int, pub: Int, ns: Int, nl: Int, line: Int, ts: Int, tl: Int, alias: Int): void = let
+  val block = !g_nblocks
 in
-  if b < 0 then ()
-  else if b >= 4096 then fatal("more than 4096 blocks")
+  if block < 0 then ()
+  else if block >= 4096 then fatal("more than 4096 blocks")
   else let
-    val () = g_b_mod[b] := m
-    val () = g_b_kind[b] := kind
-    val () = g_b_pub[b] := pub
-    val () = g_b_ns[b] := ns
-    val () = g_b_nl[b] := nl
-    val () = g_b_line[b] := line
-    val () = g_b_ts[b] := ts
-    val () = g_b_tl[b] := tl
-    val () = g_b_alias[b] := alias
-    val () = g_b_next[b] := 0 - 1
-    val h = modi(hash_go(1048576, ns, nl, 0, 7), 8192)
-    val tail = g8(g_h_tail, h)
-    val () = (if tail < 0 then s8(g_h_head, h, b) else s4(g_b_next, tail, b))
-    val () = s8(g_h_tail, h, b)
-  in !g_nblocks := b + 1 end
+    val () = g_b_mod[block] := module
+    val () = g_b_kind[block] := kind
+    val () = g_b_pub[block] := pub
+    val () = g_b_ns[block] := ns
+    val () = g_b_nl[block] := nl
+    val () = g_b_line[block] := line
+    val () = g_b_ts[block] := ts
+    val () = g_b_tl[block] := tl
+    val () = g_b_alias[block] := alias
+    val () = g_b_next[block] := 0 - 1
+    val bucket_index = modi(hash_go(1048576, ns, nl, 0, 7), 8192)
+    val tail = g8(g_h_tail, bucket_index)
+    val () = (if tail < 0 then s8(g_h_head, bucket_index, block) else s4(g_b_next, tail, block))
+    val () = s8(g_h_tail, bucket_index, block)
+  in !g_nblocks := block + 1 end
 end
 
-fun lines_go {f:nat} .<f>. (fuel: int f, start: Int, len: Int, p: Int, nl: Int): Int =
+fun lines_go {f:nat} .<f>. (fuel: int f, start: Int, len: Int, pos: Int, nl: Int): Int =
   if fuel <= 0 then nl
-  else if p >= len then nl
-  else if pget(start + p) = 10 then
+  else if pos >= len then nl
+  else if pget(start + pos) = 10 then
     (if nl >= 262143 then let val () = fatal("a module has more than 262143 lines") in nl end
-     else let val () = sl(nl, start + p + 1) in lines_go(fuel - 1, start, len, p + 1, nl + 1) end)
-  else lines_go(fuel - 1, start, len, p + 1, nl)
+     else let val () = sl(nl, start + pos + 1) in lines_go(fuel - 1, start, len, pos + 1, nl + 1) end)
+  else lines_go(fuel - 1, start, len, pos + 1, nl)
 
-(* Whether the line e goes on the block above: blank, or begins with a space, a tab, a bar or a continuation word *)
-fn goes_on (e: Int): bool = let
-  val ls = gl(e)
-  val le = gl(e + 1) - 1
+(* Whether the line line_index goes on the block above: blank, or begins with a space, a tab, a bar or a continuation word *)
+fn goes_on (line_index: Int): bool = let
+  val ls = gl(line_index)
+  val le = gl(line_index + 1) - 1
 in
   blank_range(ls, le) || pget(ls) = 32 || pget(ls) = 9 || pget(ls) = 124 || continuation(ls, le)
 end
 
-fun scan_end {f:nat} .<f>. (fuel: int f, nl: Int, e: Int): Int =
-  if fuel <= 0 then e
-  else if e >= nl then e
-  else if goes_on(e) then scan_end(fuel - 1, nl, e + 1)
-  else e
+fun scan_end {f:nat} .<f>. (fuel: int f, nl: Int, line_index: Int): Int =
+  if fuel <= 0 then line_index
+  else if line_index >= nl then line_index
+  else if goes_on(line_index) then scan_end(fuel - 1, nl, line_index + 1)
+  else line_index
 
 fun scan_last {f:nat} .<f>. (fuel: int f, floor: Int, last: Int): Int =
   if fuel <= 0 then last
@@ -327,7 +327,7 @@ fun scan_last {f:nat} .<f>. (fuel: int f, floor: Int, last: Int): Int =
   else if blank_range(gl(last - 1), gl(last) - 1) then scan_last(fuel - 1, floor, last - 1)
   else last
 
-fun blocks_go {f:nat} .<f>. (fuel: int f, m: Int, nl: Int, index: Int, alias: Int): void =
+fun blocks_go {f:nat} .<f>. (fuel: int f, module: Int, nl: Int, index: Int, alias: Int): void =
   if fuel <= 0 then ()
   else if index >= nl then ()
   else let
@@ -335,16 +335,16 @@ fun blocks_go {f:nat} .<f>. (fuel: int f, m: Int, nl: Int, index: Int, alias: In
     val le = gl(index + 1) - 1
     val code = head_match(ls, le)
   in
-    if code < 0 then blocks_go(fuel - 1, m, nl, index + 1, alias)
+    if code < 0 then blocks_go(fuel - 1, module, nl, index + 1, alias)
     else let
       val pub = !g_hpub
       val ns = !g_hns
       val hl = !g_hnl
-      val e = scan_end(262144, nl, index + 1)
-      val last = scan_last(262144, index + 1, e)
+      val stop_line = scan_end(262144, nl, index + 1)
+      val last = scan_last(262144, index + 1, stop_line)
       val tend = gl(last) - 1
-      val () = add_block(m, code, pub, ns, hl, index + 1, ls, tend - ls, alias)
-    in blocks_go(fuel - 1, m, nl, e, alias) end
+      val () = add_block(module, code, pub, ns, hl, index + 1, ls, tend - ls, alias)
+    in blocks_go(fuel - 1, module, nl, stop_line, alias) end
   end
 
 (* The text, just read at the top of the pool, as a module of the label: its blocks are added.
@@ -352,30 +352,30 @@ fun blocks_go {f:nat} .<f>. (fuel: int f, m: Int, nl: Int, index: Int, alias: In
 #pub fn world_add (label: Int, text: Int, alias: Int): void
 
 implement world_add (label, text, alias) = let
-  val m = !g_nmods
+  val module = !g_nmods
 in
-  if m < 0 then ()
-  else if m >= 256 then fatal("more than 256 modules")
+  if module < 0 then ()
+  else if module >= 256 then fatal("more than 256 modules")
   else let
     val start = s_start(text)
     val len = strip_go(16777216, start, s_len(text), 0, 0, 0)
     val () = sl(0, start)
     val nl0 = lines_go(16777216, start, len, 0, 1)
     val () = sl(nl0, start + len + 1)
-    val () = g_m_label[m] := label
-    val () = g_m_alias[m] := alias
-    val () = (!g_nmods := m + 1)
-    val () = blocks_go(262145, m, nl0, 0, alias)
+    val () = g_m_label[module] := label
+    val () = g_m_alias[module] := alias
+    val () = (!g_nmods := module + 1)
+    val () = blocks_go(262145, module, nl0, 0, alias)
   in pool_trim(start + len) end
 end
 
 (* ------------------------------------------------------------------ *)
 (* Looking a name up, and what a block uses *)
 
-fun name_same {f:nat} .<f>. (fuel: int f, a: Int, b: Int, n: Int, i: Int): bool =
+fun name_same {f:nat} .<f>. (fuel: int f, left: Int, right: Int, len: Int, i: Int): bool =
   if fuel <= 0 then false
-  else if i >= n then true
-  else if pget(a + i) = pget(b + i) then name_same(fuel - 1, a, b, n, i + 1)
+  else if i >= len then true
+  else if pget(left + i) = pget(right + i) then name_same(fuel - 1, left, right, len, i + 1)
   else false
 
 fn name_is (j: Int, ns: Int, nl: Int): bool =
@@ -383,49 +383,49 @@ fn name_is (j: Int, ns: Int, nl: Int): bool =
 
 fn bucket (ns: Int, nl: Int): Int = modi(hash_go(1048576, ns, nl, 0, 7), 8192)
 
-(* Blocks of a name that the filter takes, appended to the uses of the block b; the second is the number found *)
+(* Blocks of a name that the filter takes, appended to the uses of the block block; the second is the number found *)
 val g_found = ref<Int>(0)
 val g_cur = ref<Int>(0 - 1)
 
-fn already (b: Int, j: Int): bool = let
-  val off = g4(g_b_uoff, b)
-  val cnt = g4(g_b_ucnt, b)
-  fun go {f:nat} .<f>. (fuel: int f, k: Int): bool =
+fn already (block: Int, j: Int): bool = let
+  val off = g4(g_b_uoff, block)
+  val cnt = g4(g_b_ucnt, block)
+  fun go {f:nat} .<f>. (fuel: int f, use_index: Int): bool =
     if fuel <= 0 then false
-    else if k >= cnt then false
-    else if gu(off + k) = j then true
-    else go(fuel - 1, k + 1)
+    else if use_index >= cnt then false
+    else if gu(off + use_index) = j then true
+    else go(fuel - 1, use_index + 1)
 in go(262144, 0) end
 
-fn push_use (b: Int, j: Int): void =
-  if j = b then ()
+fn push_use (block: Int, j: Int): void =
+  if j = block then ()
   else if g4(g_b_kind, j) = 6 then ()
-  else if already(b, j) then ()
+  else if already(block, j) then ()
   else let
-    val off = g4(g_b_uoff, b)
-    val cnt = g4(g_b_ucnt, b)
+    val off = g4(g_b_uoff, block)
+    val cnt = g4(g_b_ucnt, block)
     val () = su(off + cnt, j)
-    val () = s4(g_b_ucnt, b, cnt + 1)
+    val () = s4(g_b_ucnt, block, cnt + 1)
   in !g_nulist := off + cnt + 1 end
 
-(* The label of module m starts with the text home *)
-fn module_home (m: Int, home: Int): bool = s_starts(m_label(m), 0, home)
+(* The label of the module starts with the text home *)
+fn module_home (module: Int, home: Int): bool = s_starts(m_label(module), 0, home)
 
-fun chain_alias {f:nat} .<f>. (fuel: int f, j: Int, b: Int, ns: Int, nl: Int, alias: Int): void =
+fun chain_alias {f:nat} .<f>. (fuel: int f, j: Int, block: Int, ns: Int, nl: Int, alias: Int): void =
   if fuel <= 0 then ()
   else if j < 0 then ()
   else let
-    val () = (if name_is(j, ns, nl) && g4(g_b_alias, j) = alias then push_use(b, j) else ())
-  in chain_alias(fuel - 1, g4(g_b_next, j), b, ns, nl, alias) end
+    val () = (if name_is(j, ns, nl) && g4(g_b_alias, j) = alias then push_use(block, j) else ())
+  in chain_alias(fuel - 1, g4(g_b_next, j), block, ns, nl, alias) end
 
 (* Blocks of this module with the name, pushed in order; whether there was one *)
-fun chain_own {f:nat} .<f>. (fuel: int f, j: Int, b: Int, ns: Int, nl: Int, src: Int, any: bool): bool =
+fun chain_own {f:nat} .<f>. (fuel: int f, j: Int, block: Int, ns: Int, nl: Int, src: Int, any: bool): bool =
   if fuel <= 0 then any
   else if j < 0 then any
   else if name_is(j, ns, nl) && g4(g_b_mod, j) = src then let
-    val () = push_use(b, j)
-  in chain_own(fuel - 1, g4(g_b_next, j), b, ns, nl, src, true) end
-  else chain_own(fuel - 1, g4(g_b_next, j), b, ns, nl, src, any)
+    val () = push_use(block, j)
+  in chain_own(fuel - 1, g4(g_b_next, j), block, ns, nl, src, true) end
+  else chain_own(fuel - 1, g4(g_b_next, j), block, ns, nl, src, any)
 
 (* The modules, other than m0 (-1: none yet), of the blocks of this name in a module with the home; -2 for more than one *)
 fun chain_home {f:nat} .<f>. (fuel: int f, j: Int, ns: Int, nl: Int, home: Int, seen: Int): Int =
@@ -437,33 +437,33 @@ fun chain_home {f:nat} .<f>. (fuel: int f, j: Int, ns: Int, nl: Int, home: Int, 
      else 0 - 2)
   else chain_home(fuel - 1, g4(g_b_next, j), ns, nl, home, seen)
 
-fun chain_push_home {f:nat} .<f>. (fuel: int f, j: Int, b: Int, ns: Int, nl: Int, home: Int): void =
+fun chain_push_home {f:nat} .<f>. (fuel: int f, j: Int, block: Int, ns: Int, nl: Int, home: Int): void =
   if fuel <= 0 then ()
   else if j < 0 then ()
   else let
-    val () = (if name_is(j, ns, nl) && module_home(g4(g_b_mod, j), home) then push_use(b, j) else ())
-  in chain_push_home(fuel - 1, g4(g_b_next, j), b, ns, nl, home) end
+    val () = (if name_is(j, ns, nl) && module_home(g4(g_b_mod, j), home) then push_use(block, j) else ())
+  in chain_push_home(fuel - 1, g4(g_b_next, j), block, ns, nl, home) end
 
-(* The blocks the name ns[nl] means in block b: with an alias, those of that package; without, those of
-   b's own module, else those of its home (quire's modules, or the package's files), which must be one module *)
-fn lookup (b: Int, ns: Int, nl: Int, alias: Int, home: Int): void = let
-  val h = g8(g_h_head, bucket(ns, nl))
+(* The blocks the name ns[nl] means in the block: with an alias, those of that package; without, those of
+   the block's own module, else those of its home (quire's modules, or the package's files), which must be one module *)
+fn lookup (block: Int, ns: Int, nl: Int, alias: Int, home: Int): void = let
+  val chain = g8(g_h_head, bucket(ns, nl))
 in
-  if alias > 0 then chain_alias(4096, h, b, ns, nl, alias)
-  else if chain_own(4096, h, b, ns, nl, g4(g_b_mod, b), false) then ()
+  if alias > 0 then chain_alias(4096, chain, block, ns, nl, alias)
+  else if chain_own(4096, chain, block, ns, nl, g4(g_b_mod, block), false) then ()
   else let
-    val seen = chain_home(4096, h, ns, nl, home, 0 - 1)
+    val seen = chain_home(4096, chain, ns, nl, home, 0 - 1)
   in
     if seen = 0 - 2 then fatal("a name is declared in more than one module")
-    else chain_push_home(4096, h, b, ns, nl, home)
+    else chain_push_home(4096, chain, block, ns, nl, home)
   end
 end
 
-fun ident_end {f:nat} .<f>. (fuel: int f, p: Int, e: Int): Int =
-  if fuel <= 0 then p
-  else if p >= e then p
-  else if is_word(pget(p)) || pget(p) = 39 then ident_end(fuel - 1, p + 1, e)
-  else p
+fun ident_end {f:nat} .<f>. (fuel: int f, pos: Int, stop: Int): Int =
+  if fuel <= 0 then pos
+  else if pos >= stop then pos
+  else if is_word(pget(pos)) || pget(pos) = 39 then ident_end(fuel - 1, pos + 1, stop)
+  else pos
 
 fn alias_code (as0: Int, al: Int): Int =
   if al = 1 && pget(as0) = 65 then 1
@@ -472,88 +472,88 @@ fn alias_code (as0: Int, al: Int): Int =
   else if al = 1 && pget(as0) = 72 then 4
   else 99
 
-(* The tokens of the text [p, e) of block b, as the TOKEN pattern finds them: an optional $, a name,
+(* The tokens of the text [pos, stop) of the block, as the TOKEN pattern finds them: an optional $, a name,
    and an optional .name; not after a word byte, ' or $ *)
-fun tokens_go {f:nat} .<f>. (fuel: int f, b: Int, p: Int, ts: Int, e: Int, home: Int): void =
+fun tokens_go {f:nat} .<f>. (fuel: int f, block: Int, pos: Int, ts: Int, stop: Int, home: Int): void =
   if fuel <= 0 then ()
-  else if p >= e then ()
+  else if pos >= stop then ()
   else let
-    val prev = (if p > ts then pget(p - 1) else 0): Int
-    val blocked = (p > ts && (is_word(prev) || prev = 39 || prev = 36)): bool
-    val dollar = (pget(p) = 36): bool
-    val q = (if dollar then p + 1 else p): Int
+    val prev = (if pos > ts then pget(pos - 1) else 0): Int
+    val blocked = (pos > ts && (is_word(prev) || prev = 39 || prev = 36)): bool
+    val dollar = (pget(pos) = 36): bool
+    val name_pos = (if dollar then pos + 1 else pos): Int
   in
-    if blocked then tokens_go(fuel - 1, b, p + 1, ts, e, home)
-    else if q >= e then ()
-    else if ~(is_start(pget(q))) then tokens_go(fuel - 1, b, p + 1, ts, e, home)
+    if blocked then tokens_go(fuel - 1, block, pos + 1, ts, stop, home)
+    else if name_pos >= stop then ()
+    else if ~(is_start(pget(name_pos))) then tokens_go(fuel - 1, block, pos + 1, ts, stop, home)
     else let
-      val ie = ident_end(1048576, q, e)
-      val dotted = (ie + 1 < e && pget(ie) = 46 && is_start(pget(ie + 1))): bool
-      val ie2 = (if dotted then ident_end(1048576, ie + 1, e) else ie): Int
+      val ie = ident_end(1048576, name_pos, stop)
+      val dotted = (ie + 1 < stop && pget(ie) = 46 && is_start(pget(ie + 1))): bool
+      val ie2 = (if dotted then ident_end(1048576, ie + 1, stop) else ie): Int
       val () =
         (if dollar then
-          (if dotted then lookup(b, ie + 1, ie2 - (ie + 1), alias_code(q, ie - q), home) else ())
+          (if dotted then lookup(block, ie + 1, ie2 - (ie + 1), alias_code(name_pos, ie - name_pos), home) else ())
          else if dotted then ()
-         else lookup(b, q, ie - q, 0, home))
-    in tokens_go(fuel - 1, b, ie2, ts, e, home) end
+         else lookup(block, name_pos, ie - name_pos, 0, home))
+    in tokens_go(fuel - 1, block, ie2, ts, stop, home) end
   end
 
-fn home_of (b: Int): Int = let
-  val label = m_label(g4(g_b_mod, b))
+fn home_of (block: Int): Int = let
+  val label = m_label(g4(g_b_mod, block))
   val colon = s_find_lit(label, ":", 0)
 in if colon >= 0 then s_sub(label, 0, colon) else s_lit("src/") end
 
 (* A primplement's declaration is among its uses: the #pub declaration of the same name, in the same module *)
-fun decl_go {f:nat} .<f>. (fuel: int f, j: Int, b: Int): void =
+fun decl_go {f:nat} .<f>. (fuel: int f, j: Int, block: Int): void =
   if fuel <= 0 then ()
   else if j < 0 then ()
   else let
-    val () = (if name_is(j, g4(g_b_ns, b), g4(g_b_nl, b)) && b_is_declaration(j) && g4(g_b_mod, j) = g4(g_b_mod, b)
-      then push_use(b, j) else ())
-  in decl_go(fuel - 1, g4(g_b_next, j), b) end
+    val () = (if name_is(j, g4(g_b_ns, block), g4(g_b_nl, block)) && b_is_declaration(j) && g4(g_b_mod, j) = g4(g_b_mod, block)
+      then push_use(block, j) else ())
+  in decl_go(fuel - 1, g4(g_b_next, j), block) end
 
-fn compute_uses (b: Int): void = let
+fn compute_uses (block: Int): void = let
   val () = mark_push()
   val off = !g_nulist
-  val () = s4(g_b_uoff, b, off)
-  val () = s4(g_b_ucnt, b, 0)
-  val ts = g4(g_b_ts, b)
-  val () = tokens_go(1048576, b, ts, ts, ts + g4(g_b_tl, b), home_of(b))
-  val () = (if g4(g_b_kind, b) = 6 then
-    decl_go(4096, g8(g_h_head, bucket(g4(g_b_ns, b), g4(g_b_nl, b))), b) else ())
+  val () = s4(g_b_uoff, block, off)
+  val () = s4(g_b_ucnt, block, 0)
+  val ts = g4(g_b_ts, block)
+  val () = tokens_go(1048576, block, ts, ts, ts + g4(g_b_tl, block), home_of(block))
+  val () = (if g4(g_b_kind, block) = 6 then
+    decl_go(4096, g8(g_h_head, bucket(g4(g_b_ns, block), g4(g_b_nl, block))), block) else ())
 in mark_pop() end
 
-fn ensure_uses (b: Int): void = if g4(g_b_uoff, b) < 0 then compute_uses(b) else ()
+fn ensure_uses (block: Int): void = if g4(g_b_uoff, block) < 0 then compute_uses(block) else ()
 
 (* ------------------------------------------------------------------ *)
 (* The closure of some blocks: what they use, each after what it uses, a declaration's primplement a need *)
 
-fun visit_impls {f:nat} .<f, 1>. (fuel: int f, j: Int, b: Int): void =
+fun visit_impls {f:nat} .<f, 1>. (fuel: int f, j: Int, block: Int): void =
   if fuel <= 0 then ()
   else if j < 0 then ()
   else let
-    val () = (if g4(g_b_kind, j) = 6 && g4(g_b_mod, j) = g4(g_b_mod, b) && name_is(j, g4(g_b_ns, b), g4(g_b_nl, b))
+    val () = (if g4(g_b_kind, j) = 6 && g4(g_b_mod, j) = g4(g_b_mod, block) && name_is(j, g4(g_b_ns, block), g4(g_b_nl, block))
       then visit(fuel - 1, j) else ())
-  in visit_impls(fuel - 1, g4(g_b_next, j), b) end
+  in visit_impls(fuel - 1, g4(g_b_next, j), block) end
 
-and visit_uses {f:nat} .<f, 2>. (fuel: int f, b: Int, k: Int): void =
+and visit_uses {f:nat} .<f, 2>. (fuel: int f, block: Int, use_index: Int): void =
   if fuel <= 0 then ()
-  else if k >= g4(g_b_ucnt, b) then ()
+  else if use_index >= g4(g_b_ucnt, block) then ()
   else let
-    val () = visit(fuel - 1, gu(g4(g_b_uoff, b) + k))
-  in visit_uses(fuel - 1, b, k + 1) end
+    val () = visit(fuel - 1, gu(g4(g_b_uoff, block) + use_index))
+  in visit_uses(fuel - 1, block, use_index + 1) end
 
-and visit {f:nat} .<f, 0>. (fuel: int f, b: Int): void =
+and visit {f:nat} .<f, 0>. (fuel: int f, block: Int): void =
   if fuel <= 0 then fatal("a closure is deeper than the fuel")
-  else if g4(g_b_state, b) <> 0 then ()
+  else if g4(g_b_state, block) <> 0 then ()
   else let
-    val () = s4(g_b_state, b, 1)
-    val () = ensure_uses(b)
-    val () = visit_uses(fuel - 1, b, 0)
-    val () = (!g_order := l_cons(b, !g_order))
-    val () = s4(g_b_state, b, 2)
+    val () = s4(g_b_state, block, 1)
+    val () = ensure_uses(block)
+    val () = visit_uses(fuel - 1, block, 0)
+    val () = (!g_order := l_cons(block, !g_order))
+    val () = s4(g_b_state, block, 2)
   in
-    if b_is_declaration(b) then visit_impls(fuel - 1, g8(g_h_head, bucket(g4(g_b_ns, b), g4(g_b_nl, b))), b)
+    if b_is_declaration(block) then visit_impls(fuel - 1, g8(g_h_head, bucket(g4(g_b_ns, block), g4(g_b_nl, block))), block)
     else ()
   end
 
@@ -578,17 +578,17 @@ implement closure (roots) = let
   val () = visit_roots(262144, roots)
 in l_rev(!g_order) end
 
-fun named_go {f:nat} .<f>. (fuel: int f, j: Int, m: Int, name: Int, acc: Int): Int =
+fun named_go {f:nat} .<f>. (fuel: int f, j: Int, module: Int, name: Int, acc: Int): Int =
   if fuel <= 0 then acc
   else if j >= !g_nblocks then acc
-  else if g4(g_b_mod, j) = m && s_eq(b_name(j), name) then named_go(fuel - 1, j + 1, m, name, l_cons(j, acc))
-  else named_go(fuel - 1, j + 1, m, name, acc)
+  else if g4(g_b_mod, j) = module && s_eq(b_name(j), name) then named_go(fuel - 1, j + 1, module, name, l_cons(j, acc))
+  else named_go(fuel - 1, j + 1, module, name, acc)
 
-fun module_go {f:nat} .<f>. (fuel: int f, m: Int, label: Int): Int =
+fun module_go {f:nat} .<f>. (fuel: int f, module: Int, label: Int): Int =
   if fuel <= 0 then 0 - 1
-  else if m >= !g_nmods then 0 - 1
-  else if s_eq(m_label(m), label) then m
-  else module_go(fuel - 1, m + 1, label)
+  else if module >= !g_nmods then 0 - 1
+  else if s_eq(m_label(module), label) then module
+  else module_go(fuel - 1, module + 1, label)
 
 (* The module of the label, or -1 *)
 #pub fn find_module (label: Int): Int
@@ -599,51 +599,51 @@ implement find_module (label) = module_go(300, 0, label)
 #pub fn named (name: Int, label: Int): Int
 
 implement named (name, label) = let
-  val m = find_module(label)
+  val module = find_module(label)
 in
-  if m < 0 then let val () = fatal("a module is not read") in 0 - 1 end
-  else l_rev(named_go(5000, 0, m, name, 0 - 1))
+  if module < 0 then let val () = fatal("a module is not read") in 0 - 1 end
+  else l_rev(named_go(5000, 0, module, name, 0 - 1))
 end
 
 (* ------------------------------------------------------------------ *)
 (* The text of the fixtures *)
 
 (* The block as a line of a .dats: `#pub prfun f` is `extern prfun f`, a `$A.` alias is dropped *)
-fun upper_end {f:nat} .<f>. (fuel: int f, t: Int, j: Int): Int =
+fun upper_end {f:nat} .<f>. (fuel: int f, text: Int, j: Int): Int =
   if fuel <= 0 then j
-  else if at(t, j) >= 65 && at(t, j) <= 90 then upper_end(fuel - 1, t, j + 1)
+  else if at(text, j) >= 65 && at(text, j) <= 90 then upper_end(fuel - 1, text, j + 1)
   else j
 
-fun dats_go {f:nat} .<f>. (fuel: int f, t: Int, i: Int, n: Int, q: Int): Int =
-  if fuel <= 0 then q
-  else if i >= n then q
+fun dats_go {f:nat} .<f>. (fuel: int f, text: Int, i: Int, len: Int, cursor: Int): Int =
+  if fuel <= 0 then cursor
+  else if i >= len then cursor
   else let
-    val c = at(t, i)
+    val byte = at(text, i)
   in
-    if c = 36 then let
-      val j = upper_end(64, t, i + 1)
+    if byte = 36 then let
+      val j = upper_end(64, text, i + 1)
     in
-      if j > i + 1 && at(t, j) = 46 then dats_go(fuel - 1, t, j + 1, n, q)
-      else let val () = pset(q, c) in dats_go(fuel - 1, t, i + 1, n, q + 1) end
+      if j > i + 1 && at(text, j) = 46 then dats_go(fuel - 1, text, j + 1, len, cursor)
+      else let val () = pset(cursor, byte) in dats_go(fuel - 1, text, i + 1, len, cursor + 1) end
     end
-    else let val () = pset(q, c) in dats_go(fuel - 1, t, i + 1, n, q + 1) end
+    else let val () = pset(cursor, byte) in dats_go(fuel - 1, text, i + 1, len, cursor + 1) end
   end
 
-fun lit_go {n:nat}{i:nat | i <= n} .<n - i>. (lit: string n, n: int n, i: int i, q: Int): void =
-  if i >= n then ()
-  else let val () = pset(q + i, char2int0(string_get_at(lit, i))) in lit_go(lit, n, i + 1, q) end
+fun lit_go {n:nat}{i:nat | i <= n} .<n - i>. (lit: string n, len: int n, i: int i, cursor: Int): void =
+  if i >= len then ()
+  else let val () = pset(cursor + i, char2int0(string_get_at(lit, i))) in lit_go(lit, len, i + 1, cursor) end
 
 (* The text of a block as a .dats holds it *)
-fn dats_text (b: Int): Int = let
-  val t = b_text(b)
-  val n = s_len(t)
+fn dats_text (block: Int): Int = let
+  val text = b_text(block)
+  val len = s_len(text)
   val start = pool_top()
-  val pub = b_pub(b)
-  val skip = (if pub then skip_ws(1048576, s_start(t) + 4, s_start(t) + n) - s_start(t) else 0): Int
-  val q0 = (if pub && b_is_declaration(b) then let val () = lit_go("extern ", 7, 0, start) in start + 7 end else start): Int
-  val q = dats_go(16777216, t, skip, n, q0)
-  val () = pool_trim(q)
-in s_new(start, q - start) end
+  val pub = b_pub(block)
+  val skip = (if pub then skip_ws(1048576, s_start(text) + 4, s_start(text) + len) - s_start(text) else 0): Int
+  val q0 = (if pub && b_is_declaration(block) then let val () = lit_go("extern ", 7, 0, start) in start + 7 end else start): Int
+  val cursor = dats_go(16777216, text, skip, len, q0)
+  val () = pool_trim(cursor)
+in s_new(start, cursor - start) end
 
 (* skip_ws reads the pool; the block's own text is a window, so the skip is made on its bytes *)
 
@@ -652,10 +652,10 @@ in s_new(start, q - start) end
 
 implement fixture_body (roots) = let
   val order = closure(roots)
-  fun texts {f:nat} .<f>. (fuel: int f, l: Int, acc: Int): Int =
+  fun texts {f:nat} .<f>. (fuel: int f, items: Int, acc: Int): Int =
     if fuel <= 0 then acc
-    else if l < 0 then acc
-    else texts(fuel - 1, l_tail(l), l_cons(dats_text(l_head(l)), acc))
+    else if items < 0 then acc
+    else texts(fuel - 1, l_tail(items), l_cons(dats_text(l_head(items)), acc))
   val ts = l_rev(texts(262144, order, 0 - 1))
 in s_cat2(s_join(s_lit("\n\n"), ts), s_lit("\n")) end
 
@@ -682,9 +682,9 @@ fun load_src {f:nat} .<f>. (fuel: int f, root: Int, names: Int): void =
   else if names < 0 then ()
   else let
     val name = l_head(names)
-    val n = s_len(name)
+    val len = s_len(name)
     val () =
-      (if n >= 5 && s_eq_lit(s_sub(name, n - 5, n), ".bats") then let
+      (if len >= 5 && s_eq_lit(s_sub(name, len - 5, len), ".bats") then let
         val label = s_cat2(s_lit("src/"), name)
         val text = io_read(s_cat3(root, s_lit("/src/"), name))
       in
@@ -714,10 +714,10 @@ implement world_load (root, modules) = let
 in load_package(modules, s_lit("css"), s_lit("src/harmony.bats"), 4) end
 
 (* The text without each `$X.` of capitals (an alias of a package) *)
-#pub fn dollar_strip (t: Int): Int
+#pub fn dollar_strip (text: Int): Int
 
-implement dollar_strip (t) = let
+implement dollar_strip (text) = let
   val start = pool_top()
-  val q = dats_go(16777216, t, 0, s_len(t), start)
-  val () = pool_trim(q)
-in s_new(start, q - start) end
+  val cursor = dats_go(16777216, text, 0, s_len(text), start)
+  val () = pool_trim(cursor)
+in s_new(start, cursor - start) end

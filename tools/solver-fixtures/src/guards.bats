@@ -23,43 +23,43 @@ staload "text.sats"
 staload "emit.sats"
 staload "sources.sats"
 
-fn is_open (c: Int): bool = c = 40 || c = 123 || c = 91
+fn is_open (byte: Int): bool = byte = 40 || byte = 123 || byte = 91
 
-fn is_close (c: Int): bool = c = 41 || c = 125 || c = 93
+fn is_close (byte: Int): bool = byte = 41 || byte = 125 || byte = 93
 
 (* The index after the group that opens at start, or -1 when it is not closed *)
-fun balanced_go {f:nat} .<f>. (fuel: int f, t: Int, n: Int, i: Int, depth: Int): Int =
+fun balanced_go {f:nat} .<f>. (fuel: int f, text: Int, len: Int, i: Int, depth: Int): Int =
   if fuel <= 0 then 0 - 1
-  else if i >= n then 0 - 1
+  else if i >= len then 0 - 1
   else let
-    val c = at(t, i)
+    val byte = at(text, i)
   in
-    if is_open(c) then balanced_go(fuel - 1, t, n, i + 1, depth + 1)
-    else if is_close(c) then
-      (if depth - 1 = 0 then i + 1 else balanced_go(fuel - 1, t, n, i + 1, depth - 1))
-    else balanced_go(fuel - 1, t, n, i + 1, depth)
+    if is_open(byte) then balanced_go(fuel - 1, text, len, i + 1, depth + 1)
+    else if is_close(byte) then
+      (if depth - 1 = 0 then i + 1 else balanced_go(fuel - 1, text, len, i + 1, depth - 1))
+    else balanced_go(fuel - 1, text, len, i + 1, depth)
   end
 
-fn balanced (t: Int, start: Int): Int = let
-  val e = balanced_go(1048576, t, s_len(t), start, 0)
+fn balanced (text: Int, start: Int): Int = let
+  val stop = balanced_go(1048576, text, s_len(text), start, 0)
 in
-  if e < 0 then let val () = fatal("a group is not closed") in s_len(t) end else e
+  if stop < 0 then let val () = fatal("a group is not closed") in s_len(text) end else stop
 end
 
-(* The pieces of t at the separator outside any bracket (a doubled separator is not one), in order *)
-fun split_go {f:nat} .<f>. (fuel: int f, t: Int, n: Int, i: Int, depth: Int, from: Int, sep: Int, acc: Int): Int =
+(* The pieces of text at the separator outside any bracket (a doubled separator is not one), in order *)
+fun split_go {f:nat} .<f>. (fuel: int f, text: Int, len: Int, i: Int, depth: Int, from: Int, sep: Int, acc: Int): Int =
   if fuel <= 0 then acc
-  else if i >= n then l_cons(s_sub(t, from, n), acc)
+  else if i >= len then l_cons(s_sub(text, from, len), acc)
   else let
-    val c = at(t, i)
-    val d = (if is_open(c) then depth + 1 else if is_close(c) then depth - 1 else depth): Int
-    val doubled = (c = sep && (at(t, i + 1) = sep || (i > 0 && at(t, i - 1) = sep))): bool
+    val byte = at(text, i)
+    val depth_after = (if is_open(byte) then depth + 1 else if is_close(byte) then depth - 1 else depth): Int
+    val doubled = (byte = sep && (at(text, i + 1) = sep || (i > 0 && at(text, i - 1) = sep))): bool
   in
-    if c = sep && d = 0 && ~doubled then split_go(fuel - 1, t, n, i + 1, d, i + 1, sep, l_cons(s_sub(t, from, i), acc))
-    else split_go(fuel - 1, t, n, i + 1, d, from, sep, acc)
+    if byte = sep && depth_after = 0 && ~doubled then split_go(fuel - 1, text, len, i + 1, depth_after, i + 1, sep, l_cons(s_sub(text, from, i), acc))
+    else split_go(fuel - 1, text, len, i + 1, depth_after, from, sep, acc)
   end
 
-fn split_top (t: Int, sep: Int): Int = l_rev(split_go(1048576, t, s_len(t), 0, 0, 0, sep, 0 - 1))
+fn split_top (text: Int, sep: Int): Int = l_rev(split_go(1048576, text, s_len(text), 0, 0, 0, sep, 0 - 1))
 
 (* The trimmed pieces that are not empty *)
 fun nonempty_go {f:nat} .<f>. (fuel: int f, rest: Int, acc: Int): Int =
@@ -69,134 +69,134 @@ fun nonempty_go {f:nat} .<f>. (fuel: int f, rest: Int, acc: Int): Int =
     val piece = s_trim(l_head(rest))
   in nonempty_go(fuel - 1, l_tail(rest), (if s_len(piece) > 0 then l_cons(piece, acc) else acc)) end
 
-fn pieces (t: Int, sep: Int): Int = l_rev(nonempty_go(262144, split_top(t, sep), 0 - 1))
+fn pieces (text: Int, sep: Int): Int = l_rev(nonempty_go(262144, split_top(text, sep), 0 - 1))
 
 (* ------------------------------------------------------------------ *)
 (* The constructors of a family block: [(family, name, groups, indices, premises)] *)
 
-fn word_char (c: Int): bool = is_word(c)
+fn word_char (byte: Int): bool = is_word(byte)
 
-fun skip_space {f:nat} .<f>. (fuel: int f, t: Int, i: Int): Int =
+fun skip_space {f:nat} .<f>. (fuel: int f, text: Int, i: Int): Int =
   if fuel <= 0 then i
-  else if i >= s_len(t) then i
-  else if is_space(at(t, i)) then skip_space(fuel - 1, t, i + 1)
+  else if i >= s_len(text) then i
+  else if is_space(at(text, i)) then skip_space(fuel - 1, text, i + 1)
   else i
 
-fun word_run {f:nat} .<f>. (fuel: int f, t: Int, i: Int): Int =
+fun word_run {f:nat} .<f>. (fuel: int f, text: Int, i: Int): Int =
   if fuel <= 0 then i
-  else if word_char(at(t, i)) then word_run(fuel - 1, t, i + 1)
+  else if word_char(at(text, i)) then word_run(fuel - 1, text, i + 1)
   else i
 
-fun ident_run {f:nat} .<f>. (fuel: int f, t: Int, i: Int): Int =
+fun ident_run {f:nat} .<f>. (fuel: int f, text: Int, i: Int): Int =
   if fuel <= 0 then i
-  else if is_word(at(t, i)) || at(t, i) = 39 then ident_run(fuel - 1, t, i + 1)
+  else if is_word(at(text, i)) || at(text, i) = 39 then ident_run(fuel - 1, text, i + 1)
   else i
 
 (* The keyword at i followed by at least one space: the position after the spaces, else -1 *)
-fn word_then_space {n:nat} (t: Int, i: Int, lit: string n): Int =
-  if ~(s_starts_lit(t, i, lit)) then 0 - 1
+fn word_then_space {n:nat} (text: Int, i: Int, lit: string n): Int =
+  if ~(s_starts_lit(text, i, lit)) then 0 - 1
   else let
     val after = i + lit_size(lit)
-  in if is_space(at(t, after)) then skip_space(1048576, t, after) else 0 - 1 end
+  in if is_space(at(text, after)) then skip_space(1048576, text, after) else 0 - 1 end
 
 (* The position after `and\s+` when a line of a family continues with `and NAME(` there, else -1 *)
-fn and_at (t: Int, p: Int): Int =
-  if ~(p = 0 || at(t, p - 1) = 10) then 0 - 1
+fn and_at (text: Int, pos: Int): Int =
+  if ~(pos = 0 || at(text, pos - 1) = 10) then 0 - 1
   else let
-    val a = word_then_space(t, p, "and")
+    val after_and = word_then_space(text, pos, "and")
   in
-    if a < 0 then 0 - 1
+    if after_and < 0 then 0 - 1
     else let
-      val w = word_run(1048576, t, a)
+      val word_stop = word_run(1048576, text, after_and)
     in
-      if w = a then 0 - 1
-      else if at(t, skip_space(1048576, t, w)) = 40 then a
+      if word_stop = after_and then 0 - 1
+      else if at(text, skip_space(1048576, text, word_stop)) = 40 then after_and
       else 0 - 1
     end
   end
 
 (* The sections of a family block: the text split before each `and NAME(` line, the `and ` itself dropped *)
-fun sections_go {f:nat} .<f>. (fuel: int f, t: Int, n: Int, p: Int, from: Int, acc: Int): Int =
+fun sections_go {f:nat} .<f>. (fuel: int f, text: Int, len: Int, pos: Int, from: Int, acc: Int): Int =
   if fuel <= 0 then acc
-  else if p >= n then l_cons(s_sub(t, from, n), acc)
+  else if pos >= len then l_cons(s_sub(text, from, len), acc)
   else let
-    val a = and_at(t, p)
+    val after_and = and_at(text, pos)
   in
-    if a < 0 then sections_go(fuel - 1, t, n, p + 1, from, acc)
-    else sections_go(fuel - 1, t, n, a, a, l_cons(s_sub(t, from, p), acc))
+    if after_and < 0 then sections_go(fuel - 1, text, len, pos + 1, from, acc)
+    else sections_go(fuel - 1, text, len, after_and, after_and, l_cons(s_sub(text, from, pos), acc))
   end
 
 (* The head of a section, `[#pub ][family ]NAME[(args)] =`: the end of it after the `=`, and the name in g_name *)
 val g_name = ref<Int>(0)
 
-fn section_head (t: Int, first: bool): Int = let
-  val i0 = skip_space(1048576, t, 0)
-  val pub = word_then_space(t, i0, "#pub")
+fn section_head (text: Int, first: bool): Int = let
+  val i0 = skip_space(1048576, text, 0)
+  val pub = word_then_space(text, i0, "#pub")
   val i1 = (if pub >= 0 then pub else i0): Int
-  val kw = word_then_space(t, i1, "dataprop")
+  val kw = word_then_space(text, i1, "dataprop")
   val i2 = (if kw >= 0 then kw else i1): Int
 in
   if first && kw < 0 then 0 - 1
   else let
-    val w = word_run(1048576, t, i2)
+    val word_stop = word_run(1048576, text, i2)
   in
-    if w = i2 then 0 - 1
+    if word_stop = i2 then 0 - 1
     else let
-      val j0 = skip_space(1048576, t, w)
-      val j1 = (if at(t, j0) = 40 then let
-          val close = s_find_lit(t, ")", j0)
+      val j0 = skip_space(1048576, text, word_stop)
+      val j1 = (if at(text, j0) = 40 then let
+          val close = s_find_lit(text, ")", j0)
         in if close < 0 then 0 - 1 else close + 1 end
         else j0): Int
     in
       if j1 < 0 then 0 - 1
       else let
-        val j2 = skip_space(1048576, t, j1)
+        val j2 = skip_space(1048576, text, j1)
       in
-        if at(t, j2) = 61 then let val () = (!g_name := s_sub(t, i2, w)) in j2 + 1 end else 0 - 1
+        if at(text, j2) = 61 then let val () = (!g_name := s_sub(text, i2, word_stop)) in j2 + 1 end else 0 - 1
       end
     end
   end
 end
 
 (* A group `{variables | atoms}` of a constructor: (variables with the opening character, atoms, opening, closing) *)
-fn make_group (t: Int, i: Int, e: Int): Int = let
-  val inner = s_sub(t, i + 1, e - 1)
+fn make_group (text: Int, i: Int, stop: Int): Int = let
+  val inner = s_sub(text, i + 1, stop - 1)
   val parts = split_top(inner, 124)
-  val vs = s_cat2(s_sub(t, i, i + 1), s_trim(l_head(parts)))
+  val vs = s_cat2(s_sub(text, i, i + 1), s_trim(l_head(parts)))
   val atoms = (if l_tail(parts) < 0 then 0 - 1 else pieces(l_head(l_tail(parts)), 59)): Int
-in l_of4(vs, atoms, at(t, i), at(t, e - 1)) end
+in l_of4(vs, atoms, at(text, i), at(text, stop - 1)) end
 
-fun groups_go {f:nat} .<f>. (fuel: int f, t: Int, i: Int, acc: Int): Int =
+fun groups_go {f:nat} .<f>. (fuel: int f, text: Int, i: Int, acc: Int): Int =
   if fuel <= 0 then acc
-  else if at(t, i) = 123 || at(t, i) = 91 then let
-    val e = balanced(t, i)
-    val g = make_group(t, i, e)
-  in groups_go(fuel - 1, t, skip_space(1048576, t, e), l_cons(g, acc)) end
+  else if at(text, i) = 123 || at(text, i) = 91 then let
+    val stop = balanced(text, i)
+    val group = make_group(text, i, stop)
+  in groups_go(fuel - 1, text, skip_space(1048576, text, stop), l_cons(group, acc)) end
   else l_cons(i, acc)
 
 (* One constructor, from its text after the `|`: (family, name, groups, indices, premises) *)
 fn make_constructor (family: Int, piece: Int): Int = let
-  val t = s_trim(piece)
-  val gl = groups_go(64, t, 0, 0 - 1)
+  val text = s_trim(piece)
+  val gl = groups_go(64, text, 0, 0 - 1)
   val i = l_head(gl)
   val groups = l_rev(l_tail(gl))
 in
-  if ~(is_start(at(t, i))) then let val () = fatal("a constructor has no name") in 0 - 1 end
+  if ~(is_start(at(text, i))) then let val () = fatal("a constructor has no name") in 0 - 1 end
   else let
-    val ne = ident_run(1048576, t, i)
-    val name = s_sub(t, i, ne)
-    val has_indices = (at(t, ne) = 40): bool
-    val ie = (if has_indices then balanced(t, ne) else ne + 2): Int
-    val indices = (if has_indices then s_sub(t, ne, ie) else s_lit("()")): Int
-    val n = s_len(t)
-    val after = (if ie >= n then s_lit("") else s_sub(t, ie, n)): Int
+    val ne = ident_run(1048576, text, i)
+    val name = s_sub(text, i, ne)
+    val has_indices = (at(text, ne) = 40): bool
+    val ie = (if has_indices then balanced(text, ne) else ne + 2): Int
+    val indices = (if has_indices then s_sub(text, ne, ie) else s_lit("()")): Int
+    val len = s_len(text)
+    val after = (if ie >= len then s_lit("") else s_sub(text, ie, len)): Int
     val rest = s_trim(after)
     val premises =
       (if s_starts_lit(rest, 0, "of") then let
-        val r = s_trim(s_sub(rest, 2, s_len(rest)))
+        val listed = s_trim(s_sub(rest, 2, s_len(rest)))
       in
-        if at(r, 0) = 40 && balanced(r, 0) = s_len(r) then pieces(s_sub(r, 1, s_len(r) - 1), 44)
-        else l_of1(r)
+        if at(listed, 0) = 40 && balanced(listed, 0) = s_len(listed) then pieces(s_sub(listed, 1, s_len(listed) - 1), 44)
+        else l_of1(listed)
       end
       else 0 - 1): Int
   in l_of5(family, name, groups, indices, premises) end
@@ -212,12 +212,12 @@ fun section_go {f:nat} .<f>. (fuel: int f, secs: Int, first: bool, acc: Int): In
   else if secs < 0 then acc
   else let
     val sec = l_head(secs)
-    val e = section_head(sec, first)
+    val head_stop = section_head(sec, first)
   in
-    if e < 0 then let val () = fatal("a dataprop section has no head") in acc end
+    if head_stop < 0 then let val () = fatal("a dataprop section has no head") in acc end
     else let
       val family = !g_name
-      val body = s_sub(sec, e, s_len(sec))
+      val body = s_sub(sec, head_stop, s_len(sec))
       val pieces_ = l_tail(split_top(body, 124))
       val here = l_rev(cons_go(262144, family, pieces_, 0 - 1))
     in section_go(fuel - 1, l_tail(secs), false, l_append(acc, here)) end
@@ -235,10 +235,10 @@ fun op_go {n:nat} {f:nat} .<f>. (fuel: int f, atom: Int, lit: string n, len: int
   if fuel <= 0 then 0 - 1
   else if i >= s_len(atom) then 0 - 1
   else let
-    val c = at(atom, i)
+    val byte = at(atom, i)
   in
-    if is_open(c) then op_go(fuel - 1, atom, lit, len, i + 1, depth + 1)
-    else if is_close(c) then op_go(fuel - 1, atom, lit, len, i + 1, depth - 1)
+    if is_open(byte) then op_go(fuel - 1, atom, lit, len, i + 1, depth + 1)
+    else if is_close(byte) then op_go(fuel - 1, atom, lit, len, i + 1, depth - 1)
     else if depth = 0 && s_starts_lit(atom, i, lit) then
       (if len = 1 && at(atom, i + 1) = 61 then op_go(fuel - 1, atom, lit, len, i + 1, depth) else i)
     else op_go(fuel - 1, atom, lit, len, i + 1, depth)
@@ -267,29 +267,29 @@ end
 fn weaken (atom: Int, amount: Int): Int =
   if s_find_lit(atom, "||", 0) >= 0 || s_find_lit(atom, "&&", 0) >= 0 || s_find_lit(atom, "!=", 0) >= 0 then 0 - 1
   else let
-    val a = try_op(atom, "<=", amount)
-    val b = (if a >= 0 then a else try_op(atom, ">=", amount)): Int
-    val c = (if b >= 0 then b else try_op(atom, "==", amount)): Int
-    val d = (if c >= 0 then c else try_op(atom, "<", amount)): Int
-    val e = (if d >= 0 then d else try_op(atom, ">", amount)): Int
+    val le_form = try_op(atom, "<=", amount)
+    val ge_form = (if le_form >= 0 then le_form else try_op(atom, ">=", amount)): Int
+    val eq_form = (if ge_form >= 0 then ge_form else try_op(atom, "==", amount)): Int
+    val lt_form = (if eq_form >= 0 then eq_form else try_op(atom, "<", amount)): Int
+    val gt_form = (if lt_form >= 0 then lt_form else try_op(atom, ">", amount)): Int
   in
-    if e < 0 then let val () = fatal("an atom has no comparison") in 0 - 1 end else e
+    if gt_form < 0 then let val () = fatal("an atom has no comparison") in 0 - 1 end else gt_form
   end
 
-fn alnum (c: Int): bool = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+fn alnum (byte: Int): bool = (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
 
 (* The alphanumeric runs of the text in lower case, joined by one `-`, none at the ends *)
-fun slug_go {f:nat} .<f>. (fuel: int f, t: Int, i: Int, n: Int, q: Int, pending: bool, started: bool): Int =
-  if fuel <= 0 then q
-  else if i >= n then q
+fun slug_go {f:nat} .<f>. (fuel: int f, text: Int, i: Int, len: Int, cursor: Int, pending: bool, started: bool): Int =
+  if fuel <= 0 then cursor
+  else if i >= len then cursor
   else let
-    val c = at(t, i)
+    val byte = at(text, i)
   in
-    if alnum(c) then let
-      val q1 = (if pending && started then let val () = pset(q, 45) in q + 1 end else q): Int
-      val () = pset(q1, (if c >= 65 && c <= 90 then c + 32 else c): Int)
-    in slug_go(fuel - 1, t, i + 1, n, q1 + 1, false, true) end
-    else slug_go(fuel - 1, t, i + 1, n, q, true, started)
+    if alnum(byte) then let
+      val q1 = (if pending && started then let val () = pset(cursor, 45) in cursor + 1 end else cursor): Int
+      val () = pset(q1, (if byte >= 65 && byte <= 90 then byte + 32 else byte): Int)
+    in slug_go(fuel - 1, text, i + 1, len, q1 + 1, false, true) end
+    else slug_go(fuel - 1, text, i + 1, len, cursor, true, started)
   end
 
 fn slug (atom: Int): Int = let
@@ -302,16 +302,16 @@ fn slug (atom: Int): Int = let
   val w7 = s_replace(s_replace(s_replace(s_replace(w6, s_lit("||"), s_lit(" or ")), s_lit("+"), s_lit(" plus ")), s_lit("*"), s_lit(" times ")),
     s_lit("-"), s_lit(" minus "))
   val start = pool_top()
-  val q = slug_go(1048576, w7, 0, s_len(w7), start, false, false)
-  val () = pool_trim(q)
-in s_new(start, q - start) end
+  val cursor = slug_go(1048576, w7, 0, s_len(w7), start, false, false)
+  val () = pool_trim(cursor)
+in s_new(start, cursor - start) end
 
 (* ------------------------------------------------------------------ *)
 (* The fixtures *)
 
-fn char_text (c: Int): Int = let
+fn char_text (byte: Int): Int = let
   val start = pool_top()
-  val () = pset(start, c)
+  val () = pset(start, byte)
   val () = pool_trim(start + 1)
 in s_new(start, 1) end
 
@@ -320,21 +320,21 @@ fn group_with (vs: Int, atoms: Int, cl: Int): Int =
   s_cat3(vs, (if atoms < 0 then s_lit("") else s_cat2(s_lit(" | "), s_join(s_lit("; "), atoms))), char_text(cl))
 
 (* The atoms with atom number a replaced by weak (left out when weak is -1) *)
-fun replaced_go {f:nat} .<f>. (fuel: int f, rest: Int, i: Int, a: Int, weak: Int, acc: Int): Int =
+fun replaced_go {f:nat} .<f>. (fuel: int f, rest: Int, i: Int, atom_index: Int, weak: Int, acc: Int): Int =
   if fuel <= 0 then l_rev(acc)
   else if rest < 0 then l_rev(acc)
   else let
-    val item = (if i = a then weak else l_head(rest)): Int
-  in replaced_go(fuel - 1, l_tail(rest), i + 1, a, weak, (if item < 0 then acc else l_cons(item, acc))) end
+    val item = (if i = atom_index then weak else l_head(rest)): Int
+  in replaced_go(fuel - 1, l_tail(rest), i + 1, atom_index, weak, (if item < 0 then acc else l_cons(item, acc))) end
 
-fun shifted_go {f:nat} .<f>. (fuel: int f, rest: Int, h: Int, g: Int, a: Int, weak: Int, acc: Int): Int =
+fun shifted_go {f:nat} .<f>. (fuel: int f, rest: Int, current_group: Int, group_index: Int, atom_index: Int, weak: Int, acc: Int): Int =
   if fuel <= 0 then s_concat(l_rev(acc))
   else if rest < 0 then s_concat(l_rev(acc))
   else let
     val grp = l_head(rest)
-    val atoms = (if h = g then replaced_go(4096, l_nth(grp, 1), 0, a, weak, 0 - 1) else l_nth(grp, 1)): Int
+    val atoms = (if current_group = group_index then replaced_go(4096, l_nth(grp, 1), 0, atom_index, weak, 0 - 1) else l_nth(grp, 1)): Int
     val text = group_with(l_nth(grp, 0), atoms, l_nth(grp, 3))
-  in shifted_go(fuel - 1, l_tail(rest), h + 1, g, a, weak, l_cons(text, acc)) end
+  in shifted_go(fuel - 1, l_tail(rest), current_group + 1, group_index, atom_index, weak, l_cons(text, acc)) end
 
 fun plain_go {f:nat} .<f>. (fuel: int f, rest: Int, acc: Int): Int =
   if fuel <= 0 then s_concat(l_rev(acc))
@@ -360,10 +360,10 @@ fun arguments_go {f:nat} .<f>. (fuel: int f, rest: Int, i: Int, acc: Int): Int =
   else arguments_go(fuel - 1, l_tail(rest), i + 1,
     l_cons(s_cat4(s_lit("premise"), s_int(i), s_lit(": "), l_head(rest)), acc))
 
-fun names_go {f:nat} .<f>. (fuel: int f, n: Int, i: Int, acc: Int): Int =
+fun names_go {f:nat} .<f>. (fuel: int f, count: Int, i: Int, acc: Int): Int =
   if fuel <= 0 then s_join(s_lit(", "), l_rev(acc))
-  else if i > n then s_join(s_lit(", "), l_rev(acc))
-  else names_go(fuel - 1, n, i + 1, l_cons(s_cat2(s_lit("premise"), s_int(i)), acc))
+  else if i > count then s_join(s_lit(", "), l_rev(acc))
+  else names_go(fuel - 1, count, i + 1, l_cons(s_cat2(s_lit("premise"), s_int(i)), acc))
 
 (* The constructor being written: its block's text, and the family, name, groups, indices and premises *)
 val g_label = ref<Int>(0)
@@ -395,15 +395,15 @@ fn redundant (name: Int, atom: Int): Int =
     s_lit("65536 <= point and point == 262144 * top + 4096 * high + 64 * middle + low with high, middle, low <= 63 leave no top below 0")
   else 0 - 1
 
-fun count_seen {f:nat} .<f>. (fuel: int f, rest: Int, base: Int, n: Int): Int =
-  if fuel <= 0 then n
-  else if rest < 0 then n
-  else count_seen(fuel - 1, l_tail(rest), base, (if s_eq(l_head(rest), base) then n + 1 else n))
+fun count_seen {f:nat} .<f>. (fuel: int f, rest: Int, base: Int, count: Int): Int =
+  if fuel <= 0 then count
+  else if rest < 0 then count
+  else count_seen(fuel - 1, l_tail(rest), base, (if s_eq(l_head(rest), base) then count + 1 else count))
 
-fn dashed (s: Int): Int = s_replace(s, s_lit("_"), s_lit("-"))
+fn dashed (text: Int): Int = s_replace(text, s_lit("_"), s_lit("-"))
 
 (* One atom of one group: the probe, written to reject (to accept when the atom is redundant) *)
-fn probe (g: Int, a: Int, atom: Int): void = let
+fn probe (group_index: Int, atom_index: Int, atom: Int): void = let
   val name = !g_cname
   val sl = slug(atom)
   val base = s_cat4(s_lit("dataprop-guard-"), dashed(s_lower(name)), s_lit("-"), sl)
@@ -413,7 +413,7 @@ fn probe (g: Int, a: Int, atom: Int): void = let
   val () = mark_push()
   val amount = shift_by(name, atom)
   val weak = weaken(atom, amount)
-  val shifted = shifted_go(4096, !g_groups, 0, g, a, weak, 0 - 1)
+  val shifted = shifted_go(4096, !g_groups, 0, group_index, atom_index, weak, 0 - 1)
   val probe_name = s_cat2(s_lit("probe_"), s_replace(sl, s_lit("-"), s_lit("_")))
   val arguments = arguments_go(4096, !g_premises, 1, 0 - 1)
   val text = s_cat6(s_lit("prfn "), probe_name, s_lit(" "), shifted, s_lit(" ("), s_cat6(arguments, s_lit("): "), result_type(), s_lit(" = "), applied(), s_lit("")))
@@ -430,19 +430,19 @@ fn probe (g: Int, a: Int, atom: Int): void = let
   val () = emit((if why >= 0 then 0 else 1), fixture, file, s_lit("the modules"))
 in mark_pop() end
 
-fun atom_loop {f:nat} .<f>. (fuel: int f, rest: Int, g: Int, a: Int): void =
+fun atom_loop {f:nat} .<f>. (fuel: int f, rest: Int, group_index: Int, atom_index: Int): void =
   if fuel <= 0 then ()
   else if rest < 0 then ()
   else let
-    val () = probe(g, a, l_head(rest))
-  in atom_loop(fuel - 1, l_tail(rest), g, a + 1) end
+    val () = probe(group_index, atom_index, l_head(rest))
+  in atom_loop(fuel - 1, l_tail(rest), group_index, atom_index + 1) end
 
-fun group_loop {f:nat} .<f>. (fuel: int f, rest: Int, g: Int): void =
+fun group_loop {f:nat} .<f>. (fuel: int f, rest: Int, group_index: Int): void =
   if fuel <= 0 then ()
   else if rest < 0 then ()
   else let
-    val () = atom_loop(4096, l_nth(l_head(rest), 1), g, 0)
-  in group_loop(fuel - 1, l_tail(rest), g + 1) end
+    val () = atom_loop(4096, l_nth(l_head(rest), 1), group_index, 0)
+  in group_loop(fuel - 1, l_tail(rest), group_index + 1) end
 
 fun any_atoms {f:nat} .<f>. (fuel: int f, rest: Int): bool =
   if fuel <= 0 then false
@@ -450,15 +450,15 @@ fun any_atoms {f:nat} .<f>. (fuel: int f, rest: Int): bool =
   else if l_nth(l_head(rest), 1) >= 0 then true
   else any_atoms(fuel - 1, l_tail(rest))
 
-fn set_constructor (c: Int): void = let
-  val () = (!g_family := l_nth(c, 0))
-  val () = (!g_cname := l_nth(c, 1))
-  val () = (!g_groups := l_nth(c, 2))
-  val () = (!g_indices := l_nth(c, 3))
-in !g_premises := l_nth(c, 4) end
+fn set_constructor (constructor: Int): void = let
+  val () = (!g_family := l_nth(constructor, 0))
+  val () = (!g_cname := l_nth(constructor, 1))
+  val () = (!g_groups := l_nth(constructor, 2))
+  val () = (!g_indices := l_nth(constructor, 3))
+in !g_premises := l_nth(constructor, 4) end
 
 (* A constructor with a guard that another fixture does not cover *)
-fn counts (c: Int): bool = ~(s_eq_lit(l_nth(c, 1), "FALSEP_mk")) && any_atoms(4096, l_nth(c, 2))
+fn counts (constructor: Int): bool = ~(s_eq_lit(l_nth(constructor, 1), "FALSEP_mk")) && any_atoms(4096, l_nth(constructor, 2))
 
 fn control_text (): Int = let
   val name = !g_cname
@@ -472,10 +472,10 @@ fun constructor_loop {f:nat} .<f>. (fuel: int f, rest: Int): void =
   if fuel <= 0 then ()
   else if rest < 0 then ()
   else let
-    val c = l_head(rest)
+    val constructor = l_head(rest)
     val () =
-      (if counts(c) then let
-        val () = set_constructor(c)
+      (if counts(constructor) then let
+        val () = set_constructor(constructor)
         val () = (!g_seen := 0 - 1)
         val () = group_loop(4096, !g_groups, 0)
       in !g_controls := l_cons(control_text(), !g_controls) end
@@ -483,14 +483,14 @@ fun constructor_loop {f:nat} .<f>. (fuel: int f, rest: Int): void =
   in constructor_loop(fuel - 1, l_tail(rest)) end
 
 (* A dataprop block of a quire module: a fixture for each atom of each constructor, and the control of all of them *)
-fn guard_block (b: Int): void = let
+fn guard_block (block: Int): void = let
   val () = mark_push()
-  val label = m_label(b_module(b))
+  val label = m_label(b_module(block))
   val () = (!g_label := label)
-  val () = (!g_body := fixture_body(l_of1(b)))
+  val () = (!g_body := fixture_body(l_of1(block)))
   val () = (!g_controls := 0 - 1)
-  val () = constructor_loop(4096, constructors(b_text(b)))
-  val name = b_name(b)
+  val () = constructor_loop(4096, constructors(b_text(block)))
+  val name = b_name(block)
   val () =
     (if !g_controls >= 0 then let
       val header = s_cat6(s_lit("(* quire "), label, s_lit(" "), name, s_lit(", copied: see solver_fixtures guards.\n   "),
@@ -502,11 +502,11 @@ fn guard_block (b: Int): void = let
     else ())
 in mark_pop() end
 
-fn satisfiable_one (c: Int, label: Int, body: Int): void =
-  if ~(counts(c)) then ()
+fn satisfiable_one (constructor: Int, label: Int, body: Int): void =
+  if ~(counts(constructor)) then ()
   else let
     val () = mark_push()
-    val () = set_constructor(c)
+    val () = set_constructor(constructor)
     val name = !g_cname
     val text = s_cat6(s_lit("prfn satisfiable_"), s_lower(name), s_lit(" "), plain_go(4096, !g_groups, 0 - 1), s_lit(" (): [1 == 2] void = ()"), s_lit(""))
     val header = s_cat6(s_lit("(* "), label, s_lit(" "), !g_family, s_lit(", copied: see solver_fixtures guards.\n   Probe: every guard of "),
@@ -520,22 +520,22 @@ fun satisfiable_loop {f:nat} .<f>. (fuel: int f, rest: Int, label: Int, body: In
   else if rest < 0 then ()
   else let val () = satisfiable_one(l_head(rest), label, body) in satisfiable_loop(fuel - 1, l_tail(rest), label, body) end
 
-fn satisfiable_block (b: Int): void = let
+fn satisfiable_block (block: Int): void = let
   val () = mark_push()
-  val label = m_label(b_module(b))
-  val body = fixture_body(l_of1(b))
-  val () = satisfiable_loop(4096, constructors(b_text(b)), label, body)
+  val label = m_label(b_module(block))
+  val body = fixture_body(l_of1(block))
+  val () = satisfiable_loop(4096, constructors(b_text(block)), label, body)
 in mark_pop() end
 
 (* The dataprop blocks of the modules whose label starts with the prefix, in order, each given to the function *)
-fun blocks_go {f:nat} .<f>. (fuel: int f, b: Int, lead: Int, satisfiable: bool): void =
+fun blocks_go {f:nat} .<f>. (fuel: int f, block: Int, lead: Int, satisfiable: bool): void =
   if fuel <= 0 then ()
-  else if b >= nblocks() then ()
+  else if block >= nblocks() then ()
   else let
     val () =
-      (if b_kind(b) = 2 && s_starts(m_label(b_module(b)), 0, lead)
-       then (if satisfiable then satisfiable_block(b) else guard_block(b)) else ())
-  in blocks_go(fuel - 1, b + 1, lead, satisfiable) end
+      (if b_kind(block) = 2 && s_starts(m_label(b_module(block)), 0, lead)
+       then (if satisfiable then satisfiable_block(block) else guard_block(block)) else ())
+  in blocks_go(fuel - 1, block + 1, lead, satisfiable) end
 
 #pub fn gen_guards (): void
 

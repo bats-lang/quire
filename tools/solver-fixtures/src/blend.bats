@@ -24,33 +24,33 @@ fn blend_dataprop (): Int =
   nl(s_lit("       LIN(blended_r, srl, srh), LIN(blended_g, sgl, sgh), LIN(blended_b, sbl, sbh))"),
   s_lit("")))))))))))
 
-fn blend_stmt (c: Int, v: Int, s: Int, sc: Int): Int =
-  s_cat6(s_lit("prval _ : BLEND("), s_int(c), s_lit(", "), s_int(v), s_lit(", "),
-    s_cat6(s_int(s), s_lit(", "), s_int(sc), s_lit(") = BLENDc("),
-      s_cat5(lins3(c), s_lit(", "), lins3(v), s_lit(", "), lins3(sc)), s_lit(")")))
+fn blend_stmt (colour: Int, veil: Int, strength: Int, sc: Int): Int =
+  s_cat6(s_lit("prval _ : BLEND("), s_int(colour), s_lit(", "), s_int(veil), s_lit(", "),
+    s_cat6(s_int(strength), s_lit(", "), s_int(sc), s_lit(") = BLENDc("),
+      s_cat5(lins3(colour), s_lit(", "), lins3(veil), s_lit(", "), lins3(sc)), s_lit(")")))
 
-fn blended (x: Int, y: Int, s: Int): Int = (x * (100 - s) + y * s + 50) / 100
+fn blended (channel: Int, veil_channel: Int, strength: Int): Int = (channel * (100 - strength) + veil_channel * strength + 50) / 100
 
 fun blend_go {f:nat} .<f>. (fuel: int f, head: Int, accept: Int, rejected: Int): void =
   if fuel <= 0 then
     emit(0, s_lit("blend-boundaries"), s_cat3(head, s_join(s_lit("\n"), l_rev(accept)), s_lit("\n")), s_lit("the contrast table"))
   else let
-    val c = rand_below(16777216)
-    val v = rand_below(16777216)
-    val s = strength_pick(rand_below(8))
-    val sr = blended(red_of(c), red_of(v), s)
-    val sg = blended(green_of(c), green_of(v), s)
-    val sb = blended(blue_of(c), blue_of(v), s)
-    val accept2 = l_cons(blend_stmt(c, v, s, pack(sr, sg, sb)), accept)
+    val colour = rand_below(16777216)
+    val veil = rand_below(16777216)
+    val strength = strength_pick(rand_below(8))
+    val sr = blended(red_of(colour), red_of(veil), strength)
+    val sg = blended(green_of(colour), green_of(veil), strength)
+    val sb = blended(blue_of(colour), blue_of(veil), strength)
+    val accept2 = l_cons(blend_stmt(colour, veil, strength, pack(sr, sg, sb)), accept)
   in
     if rejected < 16 then let
-      val i = rand_below(3)
-      val br = (if i = 0 then bumped(sr) else sr): Int
-      val bg = (if i = 1 then bumped(sg) else sg): Int
-      val bb = (if i = 2 then bumped(sb) else sb): Int
-      val name = s_cat6(s_lit("blend-"), s_hex(c, 6), s_lit("-under-"), s_hex(v, 6), s_lit("-at-"),
-        s_cat4(s_int(s), s_lit("-channel"), s_int(i), s_lit("-off-by-one")))
-      val () = emit(1, name, s_cat3(head, blend_stmt(c, v, s, pack(br, bg, bb)), s_lit("\n")), s_lit("the contrast table"))
+      val channel_index = rand_below(3)
+      val br = (if channel_index = 0 then bumped(sr) else sr): Int
+      val bg = (if channel_index = 1 then bumped(sg) else sg): Int
+      val bb = (if channel_index = 2 then bumped(sb) else sb): Int
+      val name = s_cat6(s_lit("blend-"), s_hex(colour, 6), s_lit("-under-"), s_hex(veil, 6), s_lit("-at-"),
+        s_cat4(s_int(strength), s_lit("-channel"), s_int(channel_index), s_lit("-off-by-one")))
+      val () = emit(1, name, s_cat3(head, blend_stmt(colour, veil, strength, pack(br, bg, bb)), s_lit("\n")), s_lit("the contrast table"))
     in blend_go(fuel - 1, head, accept2, rejected + 1) end
     else blend_go(fuel - 1, head, accept2, rejected)
   end

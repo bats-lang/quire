@@ -23,11 +23,11 @@ fn shade_dataprop (): Int =
     l_cons(s_lit("       LIN(shaded_r, srl, srh), LIN(shaded_g, sgl, sgh), LIN(shaded_b, sbl, sbh))"),
     l_cons(s_lit(""), 0 - 1)))))))))))
 
-fn shade_stmt (c: Int, s: Int, sc: Int): Int =
-  s_cat6(s_lit("prval _ : SHADE("), s_int(c), s_lit(", "), s_int(s), s_lit(", "),
-    s_cat5(s_int(sc), s_lit(") = SHADEc("), s_cat3(lins3(c), s_lit(", "), lins3(sc)), s_lit(")"), s_lit("")))
+fn shade_stmt (colour: Int, strength: Int, sc: Int): Int =
+  s_cat6(s_lit("prval _ : SHADE("), s_int(colour), s_lit(", "), s_int(strength), s_lit(", "),
+    s_cat5(s_int(sc), s_lit(") = SHADEc("), s_cat3(lins3(colour), s_lit(", "), lins3(sc)), s_lit(")"), s_lit("")))
 
-fn shaded (x: Int, s: Int): Int = (x * (100 - s) + 50) / 100
+fn shaded (channel: Int, strength: Int): Int = (channel * (100 - strength) + 50) / 100
 
 (* One round: a colour and a strength, the accepted statement, and (the first 16) the rejected one *)
 fun shade_go {f:nat} .<f>. (fuel: int f, head: Int, accept: Int, rejected: Int): void =
@@ -35,25 +35,25 @@ fun shade_go {f:nat} .<f>. (fuel: int f, head: Int, accept: Int, rejected: Int):
     val lines = s_join(s_lit("\n"), l_rev(accept))
   in emit(0, s_lit("shade-boundaries"), s_cat3(head, lines, s_lit("\n")), s_lit("the contrast table")) end
   else let
-    val c = rand_below(16777216)
-    val s = strength_pick(rand_below(8))
-    val r = red_of(c)
-    val g = green_of(c)
-    val b = blue_of(c)
-    val sr = shaded(r, s)
-    val sg = shaded(g, s)
-    val sb = shaded(b, s)
+    val colour = rand_below(16777216)
+    val strength = strength_pick(rand_below(8))
+    val red = red_of(colour)
+    val green = green_of(colour)
+    val blue = blue_of(colour)
+    val sr = shaded(red, strength)
+    val sg = shaded(green, strength)
+    val sb = shaded(blue, strength)
     val sc = pack(sr, sg, sb)
-    val accept2 = l_cons(shade_stmt(c, s, sc), accept)
+    val accept2 = l_cons(shade_stmt(colour, strength, sc), accept)
   in
     if rejected < 16 then let
-      val i = rand_below(3)
-      val br = (if i = 0 then bumped(sr) else sr): Int
-      val bg = (if i = 1 then bumped(sg) else sg): Int
-      val bb = (if i = 2 then bumped(sb) else sb): Int
-      val name = s_cat6(s_lit("shade-"), s_hex(c, 6), s_lit("-at-"), s_int(s), s_lit("-channel"),
-        s_cat2(s_int(i), s_lit("-off-by-one")))
-      val () = emit(1, name, s_cat3(head, shade_stmt(c, s, pack(br, bg, bb)), s_lit("\n")), s_lit("the contrast table"))
+      val channel_index = rand_below(3)
+      val br = (if channel_index = 0 then bumped(sr) else sr): Int
+      val bg = (if channel_index = 1 then bumped(sg) else sg): Int
+      val bb = (if channel_index = 2 then bumped(sb) else sb): Int
+      val name = s_cat6(s_lit("shade-"), s_hex(colour, 6), s_lit("-at-"), s_int(strength), s_lit("-channel"),
+        s_cat2(s_int(channel_index), s_lit("-off-by-one")))
+      val () = emit(1, name, s_cat3(head, shade_stmt(colour, strength, pack(br, bg, bb)), s_lit("\n")), s_lit("the contrast table"))
     in shade_go(fuel - 1, head, accept2, rejected + 1) end
     else shade_go(fuel - 1, head, accept2, rejected)
   end

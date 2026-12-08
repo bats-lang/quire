@@ -18,11 +18,11 @@ staload "emit.sats"
 staload "colour.sats"
 staload "sources.sats"
 
-fn is_hex (c: Int): bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 102)
+fn is_hex (byte: Int): bool = (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102)
 
-fn hex_value (c: Int): Int = if c >= 97 then c - 87 else c - 48
+fn hex_value (byte: Int): Int = if byte >= 97 then byte - 87 else byte - 48
 
-fn hex_pair (s: Int, p: Int): Int = hex_value(at(s, p)) * 16 + hex_value(at(s, p + 1))
+fn hex_pair (text: Int, pos: Int): Int = hex_value(at(text, pos)) * 16 + hex_value(at(text, pos + 1))
 
 (* The line is `prval L_rrggbb = $CT.LUMc($CT.LIN_rr(), $CT.LIN_gg(), $CT.LIN_bb())` (the pattern of the old generator) *)
 fn is_constant (line: Int): bool =
@@ -35,16 +35,16 @@ fn is_constant (line: Int): bool =
   in s_eq(expected, line) end
 
 (* The constant lines of the text, in order: each a window of it *)
-fun lines_go {f:nat} .<f>. (fuel: int f, src: Int, p: Int, out: Int): Int =
+fun lines_go {f:nat} .<f>. (fuel: int f, src: Int, pos: Int, out: Int): Int =
   if fuel <= 0 then out
-  else if p > s_len(src) then out
+  else if pos > s_len(src) then out
   else let
-    val e0 = s_find_lit(src, "\n", p)
-    val e = (if e0 < 0 then s_len(src) else e0): Int
-    val line = s_sub(src, p, e)
+    val e0 = s_find_lit(src, "\n", pos)
+    val stop = (if e0 < 0 then s_len(src) else e0): Int
+    val line = s_sub(src, pos, stop)
     val out2 = (if is_constant(line) then l_cons(line, out) else out): Int
   in
-    if e0 < 0 then out2 else lines_go(fuel - 1, src, e + 1, out2)
+    if e0 < 0 then out2 else lines_go(fuel - 1, src, stop + 1, out2)
   end
 
 (* The colour a line names must be the channels it builds *)

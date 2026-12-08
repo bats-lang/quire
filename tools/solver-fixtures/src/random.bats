@@ -17,18 +17,18 @@ fn mt_get (i: Int): uint =
   else if i >= 624 then 0u
   else g_mt[i]
 
-fn mt_set (i: Int, v: uint): void =
+fn mt_set (i: Int, word: uint): void =
   if i < 0 then ()
   else if i >= 624 then ()
-  else g_mt[i] := v
+  else g_mt[i] := word
 
-fn w_xor (a: uint, b: uint): uint = a lxor b
-fn w_and (a: uint, b: uint): uint = a land b
-fn w_or (a: uint, b: uint): uint = a lor b
-fn w_shr (a: uint, n: Int): uint = if n < 0 then a else g0uint_lsr(a, n)
-fn w_shl (a: uint, n: Int): uint = if n < 0 then a else g0uint_lsl(a, n)
+fn w_xor (left: uint, right: uint): uint = left lxor right
+fn w_and (left: uint, right: uint): uint = left land right
+fn w_or (left: uint, right: uint): uint = left lor right
+fn w_shr (word: uint, shift: Int): uint = if shift < 0 then word else g0uint_lsr(word, shift)
+fn w_shl (word: uint, shift: Int): uint = if shift < 0 then word else g0uint_lsl(word, shift)
 
-fn mix (x: uint): uint = w_xor(x, w_shr(x, 30))
+fn mix (word: uint): uint = w_xor(word, w_shr(word, 30))
 
 fn wrap (i: Int): Int = if i >= 624 then i - 624 else i
 
@@ -69,14 +69,14 @@ implement rand_seed (seed) = let
   val () = mt_set(0, 2147483648u)
 in !g_mti := 624 end
 
-fun twist_go {f:nat} .<f>. (fuel: int f, k: Int): void =
+fun twist_go {f:nat} .<f>. (fuel: int f, slot: Int): void =
   if fuel <= 0 then ()
   else let
-    val y = w_or(w_and(mt_get(k), 2147483648u), w_and(mt_get(wrap(k + 1)), 2147483647u))
-    val half = w_shr(y, 1)
-    val mag = (if w_and(y, 1u) = 0u then 0u else 2567483615u): uint
-    val () = mt_set(k, w_xor(w_xor(mt_get(wrap(k + 397)), half), mag))
-  in twist_go(fuel - 1, k + 1) end
+    val mixed = w_or(w_and(mt_get(slot), 2147483648u), w_and(mt_get(wrap(slot + 1)), 2147483647u))
+    val half = w_shr(mixed, 1)
+    val mag = (if w_and(mixed, 1u) = 0u then 0u else 2567483615u): uint
+    val () = mt_set(slot, w_xor(w_xor(mt_get(wrap(slot + 397)), half), mag))
+  in twist_go(fuel - 1, slot + 1) end
 
 fn genrand (): uint = let
   val () = (if !g_mti >= 624 then (let val () = twist_go(624, 0) in !g_mti := 0 end) else ())
@@ -87,31 +87,31 @@ fn genrand (): uint = let
   val y3 = w_xor(y2, w_and(w_shl(y2, 15), 4022730752u))
 in w_xor(y3, w_shr(y3, 18)) end
 
-(* getrandbits(k) for k up to 31 *)
-fn rand_bits (k: Int): int = g0uint2int_uint_int(w_shr(genrand(), 32 - k))
+(* getrandbits(bits) for bits up to 31 *)
+fn rand_bits (bits: Int): int = g0uint2int_uint_int(w_shr(genrand(), 32 - bits))
 
-fun bits_go {f:nat} .<f>. (fuel: int f, m: int, k: Int): Int =
-  if fuel <= 0 then k
-  else if m <= 0 then k
-  else bits_go(fuel - 1, m / 2, k + 1)
+fun bits_go {f:nat} .<f>. (fuel: int f, number: int, bits: Int): Int =
+  if fuel <= 0 then bits
+  else if number <= 0 then bits
+  else bits_go(fuel - 1, number / 2, bits + 1)
 
-fun below_go {f:nat} .<f>. (fuel: int f, k: Int, n: int): int = let
-  val r = rand_bits(k)
+fun below_go {f:nat} .<f>. (fuel: int f, bits: Int, limit: int): int = let
+  val draw = rand_bits(bits)
 in
-  if r < n then r
-  else if fuel <= 0 then r
-  else below_go(fuel - 1, k, n)
+  if draw < limit then draw
+  else if fuel <= 0 then draw
+  else below_go(fuel - 1, bits, limit)
 end
 
-(* randrange(n) for n > 0, and choice over a sequence of n: k = bit_length(n) bits, drawn again while not under n *)
-#pub fn rand_below (n: Int): Int
+(* randrange(limit) for limit > 0, and choice over a sequence of limit: bits = bit_length(limit) bits, drawn again while not under limit *)
+#pub fn rand_below (limit: Int): Int
 
-implement rand_below (n) = int_of_g0(below_go(100000, bits_go(40, n, 0), n))
+implement rand_below (limit) = int_of_g0(below_go(100000, bits_go(40, limit, 0), limit))
 
 (* random() < 0.5: it draws two words, and the number is under a half when the first word's top bit is 0 *)
 #pub fn rand_low_half (): bool
 
 implement rand_low_half () = let
-  val a = genrand()
+  val first_word = genrand()
   val _ = genrand()
-in a < 2147483648u end
+in first_word < 2147483648u end

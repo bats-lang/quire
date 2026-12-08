@@ -152,11 +152,11 @@ fn step_context (kind: Int, upper: Int, bits: Int, span: Int, rest_span: Int, fa
   val high = (if s_eq_lit(kind, "rotr") then high_rotr else s_cat2(s_lit("h/"), sp)): Int
   val low0 = s_cat6(s_lit("l/"), sp, s_lit(" + "), rs, s_lit("*(h - "), s_cat4(sp, s_lit("*(h/"), sp, s_lit("))")))
   val low = (if false_variant then s_cat2(low0, s_lit(" + 1")) else low0): Int
-  val b = s_int(bits)
-  val l1 = s_cat5(s_lit("prfn "), kind, s_lit("_step_"), b, s_lit("_context \{h,l:nat | h < 65536; l < 65536\} ()\n  : "))
-  val l2 = s_cat6(upper, s_lit("("), b, s_lit(", h, l, "), high, s_lit(", "))
+  val bits_text = s_int(bits)
+  val l1 = s_cat5(s_lit("prfn "), kind, s_lit("_step_"), bits_text, s_lit("_context \{h,l:nat | h < 65536; l < 65536\} ()\n  : "))
+  val l2 = s_cat6(upper, s_lit("("), bits_text, s_lit(", h, l, "), high, s_lit(", "))
   val l3 = s_cat5(low, s_lit(") =\n  "), kind, s_lit("_cast("), kind)
-  val l4 = s_cat6(s_lit("_digits_"), b, s_lit("\{h/"), sp, s_lit(", l/"), sp)
+  val l4 = s_cat6(s_lit("_digits_"), bits_text, s_lit("\{h/"), sp, s_lit(", l/"), sp)
   val l5 = s_cat6(s_lit(", h - "), sp, s_lit("*(h/"), sp, s_lit("), l - "), sp)
 in s_cat6(l1, l2, l3, l4, l5, s_cat3(s_lit("*(l/"), sp, s_lit(")\}())\n"))) end
 

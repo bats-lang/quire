@@ -13,37 +13,37 @@ staload "random.sats"
 staload "emit.sats"
 staload "colour.sats"
 
-fn lum_low (c: Int): Int =
-  2126 * lin_low( red_of(c)) + 7152 * lin_low( green_of(c)) + 722 * lin_low( blue_of(c))
+fn lum_low (colour: Int): Int =
+  2126 * lin_low( red_of(colour)) + 7152 * lin_low( green_of(colour)) + 722 * lin_low( blue_of(colour))
 
-fn lum_high (c: Int): Int =
-  2126 * lin_high( red_of(c)) + 7152 * lin_high( green_of(c)) + 722 * lin_high( blue_of(c))
+fn lum_high (colour: Int): Int =
+  2126 * lin_high( red_of(colour)) + 7152 * lin_high( green_of(colour)) + 722 * lin_high( blue_of(colour))
 
-(* 10 * n // d, in 64 bits: n is a luminance bound plus 50000000, which times 10 is over 32 bits *)
-fn tenths (n: Int, d: Int): Int = let
-  val a = g0int2int_int_lint(n) * 10L
-  val b = g0int2int_int_lint(d)
+(* 10 * numerator // denominator, in 64 bits: numerator is a luminance bound plus 50000000, which times 10 is over 32 bits *)
+fn tenths (numerator: Int, denominator: Int): Int = let
+  val scaled = g0int2int_int_lint(numerator) * 10L
+  val divisor = g0int2int_int_lint(denominator)
 in
-  if d <= 0 then 0 else int_of_g0(g0int2int_lint_int(a / b))
+  if denominator <= 0 then 0 else int_of_g0(g0int2int_lint_int(scaled / divisor))
 end
 
 (* 0 when the first colour is the lighter in the best claim, 1 when the second; the ratio in tenths in g_ratio *)
 val g_ratio = ref<Int>(0)
 
-fn kmax (a: Int, b: Int): Int = let
-  val k1 = tenths(lum_low(a) + 50000000, lum_high(b) + 50000000)
-  val k2 = tenths(lum_low(b) + 50000000, lum_high(a) + 50000000)
+fn kmax (first: Int, second: Int): Int = let
+  val k1 = tenths(lum_low(first) + 50000000, lum_high(second) + 50000000)
+  val k2 = tenths(lum_low(second) + 50000000, lum_high(first) + 50000000)
 in
   if k1 >= k2 then let val () = (!g_ratio := k1) in 0 end
   else let val () = (!g_ratio := k2) in 1 end
 end
 
-fn term (c: Int): Int = s_cat3(s_lit("LUMc("), lins3(c), s_lit(")"))
+fn term (colour: Int): Int = s_cat3(s_lit("LUMc("), lins3(colour), s_lit(")"))
 
-fn contrast_stmt (a: Int, b: Int, k: Int, which: Int): Int =
-  s_cat6(s_lit("prval _ : CONTRAST("), s_int(a), s_lit(", "), s_int(b), s_lit(", "),
-    s_cat6(s_int(k), s_lit(") = CONTRAST_lighter_"), (if which = 0 then s_lit("first") else s_lit("second")),
-      s_lit("("), term(a), s_cat3(s_lit(", "), term(b), s_lit(")"))))
+fn contrast_stmt (first: Int, second: Int, ratio: Int, which: Int): Int =
+  s_cat6(s_lit("prval _ : CONTRAST("), s_int(first), s_lit(", "), s_int(second), s_lit(", "),
+    s_cat6(s_int(ratio), s_lit(") = CONTRAST_lighter_"), (if which = 0 then s_lit("first") else s_lit("second")),
+      s_lit("("), term(first), s_cat3(s_lit(", "), term(second), s_lit(")"))))
 
 fn lum_dataprops (): Int = let
   val t12 = s_lit("    CONTRAST_lighter_second(a, b, k) of (LUM(a, alo, ahi), LUM(b, blo, bhi))\n")
@@ -62,17 +62,17 @@ fn lum_dataprops (): Int = let
 in t0 end
 
 (* One pair: the claim at the best ratio is accepted, the claim one tenth more is rejected (the first 24) *)
-fn pair_step (head: Int, a: Int, b: Int, accept: Int, rejected: Int): Int = let
-  val which = kmax(a, b)
-  val k = !g_ratio
+fn pair_step (head: Int, first: Int, second: Int, accept: Int, rejected: Int): Int = let
+  val which = kmax(first, second)
+  val ratio = !g_ratio
 in
-  if k < 0 || k > 400 then l_cons(rejected, accept)
+  if ratio < 0 || ratio > 400 then l_cons(rejected, accept)
   else let
-    val kept = l_cons(contrast_stmt(a, b, k, which), 0 - 1)
+    val kept = l_cons(contrast_stmt(first, second, ratio, which), 0 - 1)
   in
     if rejected < 24 then let
-      val name = s_cat6(s_lit("contrast-"), s_hex(a, 6), s_lit("-on-"), s_hex(b, 6), s_lit("-claims-"), s_int(k + 1))
-      val () = emit(1, name, s_cat3(head, contrast_stmt(a, b, k + 1, which), s_lit("\n")), s_lit("css's table"))
+      val name = s_cat6(s_lit("contrast-"), s_hex(first, 6), s_lit("-on-"), s_hex(second, 6), s_lit("-claims-"), s_int(ratio + 1))
+      val () = emit(1, name, s_cat3(head, contrast_stmt(first, second, ratio + 1, which), s_lit("\n")), s_lit("css's table"))
     in l_cons(rejected + 1, l_append(kept, accept)) end
     else l_cons(rejected, l_append(kept, accept))
   end
@@ -92,11 +92,11 @@ fun pairs_go {f:nat} .<f>. (fuel: int f, head: Int, i: Int, state: Int): Int =
   if fuel <= 0 then state
   else if i >= 40 then state
   else let
-    val a = (if i < 8 then fixed_a(i) else rand_below(16777216)): Int
-    val b = (if i < 8 then fixed_b(i) else rand_below(16777216)): Int
+    val first = (if i < 8 then fixed_a(i) else rand_below(16777216)): Int
+    val second = (if i < 8 then fixed_b(i) else rand_below(16777216)): Int
     val rejected = l_head(state)
     val accept = l_tail(state)
-    val next = pair_step(head, a, b, accept, rejected)
+    val next = pair_step(head, first, second, accept, rejected)
   in pairs_go(fuel - 1, head, i + 1, next) end
 
 #pub fn gen_contrast (): void

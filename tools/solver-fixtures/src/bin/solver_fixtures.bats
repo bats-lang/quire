@@ -52,10 +52,10 @@ end
 
 (* The packages this tool reads are the ones quire locks: the same line in both locks, or the fixtures are of other text *)
 fn lock_matches (quire: Int, tool: Int, pkg: Int): void = let
-  val a = lock_line(quire, pkg)
-  val b = lock_line(tool, pkg)
+  val quire_line = lock_line(quire, pkg)
+  val tool_line = lock_line(tool, pkg)
 in
-  if a < 0 || b < 0 || ~(s_eq(a, b)) then
+  if quire_line < 0 || tool_line < 0 || ~(s_eq(quire_line, tool_line)) then
     fatal("the lock of this tool and the lock of quire differ for a package whose text the fixtures are written from: relock tools/solver-fixtures")
   else ()
 end
