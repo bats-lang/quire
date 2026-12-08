@@ -7,8 +7,13 @@
 
 #include "share/atspre_staload.hats"
 
+#use result as R
+
 staload "text.sats"
 staload "io.sats"
+
+(* The directory of a fixture: the ones that must be accepted, the ones that must be rejected *)
+#pub datatype fixture_dir = Accept | Reject
 
 val g_check = ref<bool>(false)
 val g_root = ref<Int>(0)
@@ -24,7 +29,7 @@ implement emit_init (check, root, modules) = let
   val () = (!g_root := root)
   val () = (!g_bad := 0)
   val () = (!g_files := 0)
-in reg_clear() end
+in registry_clear() end
 
 #pub fn modules_dir (): Int
 
@@ -46,53 +51,61 @@ implement emit_bad () = !g_bad
 
 implement emit_files () = !g_files
 
-fn kind_dir (kind: Int): Int = if kind = 0 then s_lit("accept") else s_lit("reject")
+fn dir_text (dir: fixture_dir): Int =
+  (case+ dir of
+  | Accept() => text_literal("accept")
+  | Reject() => text_literal("reject"))
 
-(* tests/static/solver/<kind>/<name>.dats, which the FAIL lines name *)
-fn relative (kind: Int, name: Int): Int =
-  s_cat5(s_lit("tests/static/solver/"), kind_dir(kind), s_lit("/"), name, s_lit(".dats"))
+(* tests/static/solver/<directory>/<name>.dats, which the FAIL lines name *)
+fn relative (dir: fixture_dir, name: Int): Int =
+  text_concat5(text_literal("tests/static/solver/"), dir_text(dir), text_literal("/"), name, text_literal(".dats"))
 
 fn fail_line (what: Int): void = let
   val () = print!("FAIL ")
-  val () = s_print(what)
+  val () = text_print(what)
   val () = println! ()
 in !g_bad := !g_bad + 1 end
 
-(* The fixture kind (0 accept, 1 reject) / name (no extension) with the text: written, or checked.
+(* The fixture's directory / name (no extension) with the text: written, or checked.
    `source` says what the fixture is made from, for the FAIL line (the modules, the constants, ...) *)
-#pub fn emit (kind: Int, name: Int, text: Int, source: Int): void
+#pub fn emit (dir: fixture_dir, name: Int, text: Int, source: Int): void
 
-implement emit (kind, name, text, source) = let
-  val rel = relative(kind, name)
-  val () = reg_add(rel)
+implement emit (dir, name, text, source) = let
+  val relative_path = relative(dir, name)
+  val () = registry_add(relative_path)
   val () = (!g_files := !g_files + 1)
-  val path = s_cat3(!g_root, s_lit("/"), rel)
+  val path = text_concat3(!g_root, text_literal("/"), relative_path)
 in
-  if !g_check then let
-    val have = io_read(path)
-  in
-    if have < 0 then fail_line(s_cat3(rel, s_lit(" is missing, it is made from "), source))
-    else if s_eq(have, text) then ()
-    else fail_line(s_cat4(rel, s_lit(" differs from what the generator writes from "), source, s_lit(": write the fixtures again (without --check)")))
-  end
+  if !g_check then
+    (case+ io_read(path) of
+    | ~$R.err(_) => fail_line(text_concat3(relative_path, text_literal(" is missing, it is made from "), source))
+    | ~$R.ok(have) =>
+      if text_eq(have, text) then ()
+      else fail_line(text_concat4(relative_path, text_literal(" differs from what the generator writes from "), source, text_literal(": write the fixtures again (without --check)"))))
   else if io_write(path, text) then ()
   else fatal("a fixture could not be written")
 end
 
 fn ends_dats (name: Int): bool = let
-  val len = s_len(name)
-in len >= 5 && s_eq_lit(s_sub(name, len - 5, len), ".dats") end
+  val len = text_length(name)
+in len >= 5 && text_eq_literal(text_sub(name, len - 5, len), ".dats") end
 
-fun left_go {f:nat} .<f>. (fuel: int f, kind: Int, names: Int, lead: Int, skip: Int, message: Int): void =
-  if fuel <= 0 then ()
-  else if names < 0 then ()
-  else let
-    val name = l_head(names)
-    val key = s_cat4(s_lit("tests/static/solver/"), kind_dir(kind), s_lit("/"), name)
-    val () =
-      (if s_starts(name, 0, lead) && ends_dats(name) && ~(s_len(skip) > 0 && s_starts(name, 0, skip)) && ~reg_has(key)
-       then fail_line(s_cat3(key, s_lit(" "), message)) else ())
-  in left_go(fuel - 1, kind, l_tail(names), lead, skip, message) end
+fun left_go {fuel:nat} .<fuel>. (fuel: int fuel, dir: fixture_dir, names: ints, lead: Int, skip: Int, message: Int): void =
+  if fuel <= 0 then list_vt_free<Int>(names)
+  else
+    (case+ names of
+    | ~list_vt_nil() => ()
+    | ~list_vt_cons(name, more) => let
+        val key = text_concat4(text_literal("tests/static/solver/"), dir_text(dir), text_literal("/"), name)
+        val () =
+          (if text_starts(name, 0, lead) && ends_dats(name) && ~(text_length(skip) > 0 && text_starts(name, 0, skip)) && ~registry_has(key)
+           then fail_line(text_concat3(key, text_literal(" "), message)) else ())
+      in left_go(fuel - 1, dir, more, lead, skip, message) end)
+
+fn leftovers_in (dir: fixture_dir, lead: Int, skip: Int, message: Int): void =
+  (case+ io_list(text_concat3(!g_root, text_literal("/tests/static/solver/"), dir_text(dir))) of
+  | ~$R.err(_) => fatal("a fixture directory cannot be listed")
+  | ~$R.ok(names) => left_go(262144, dir, names, lead, skip, message))
 
 (* With checking: the files of the lead (not those that start with skip, when it is not empty) in
    reject and accept that were not emitted *)
@@ -101,7 +114,5 @@ fun left_go {f:nat} .<f>. (fuel: int f, kind: Int, names: Int, lead: Int, skip: 
 implement emit_leftovers (lead, skip, message) =
   if ~(!g_check) then ()
   else let
-    val reject = io_list(s_cat2(!g_root, s_lit("/tests/static/solver/reject")))
-    val () = left_go(262144, 1, reject, lead, skip, message)
-    val accept = io_list(s_cat2(!g_root, s_lit("/tests/static/solver/accept")))
-  in left_go(262144, 0, accept, lead, skip, message) end
+    val () = leftovers_in(Reject(), lead, skip, message)
+  in leftovers_in(Accept(), lead, skip, message) end

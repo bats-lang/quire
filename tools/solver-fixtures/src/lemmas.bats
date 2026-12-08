@@ -11,94 +11,94 @@
 
 #include "share/atspre_staload.hats"
 
+#use result as R
+
 staload "text.sats"
 staload "emit.sats"
 staload "sources.sats"
 
-(* The changes are a flat list of triples: the old text, the new text, how many times the old text occurs (one digit) *)
-fun change_go {f:nat} .<f>. (fuel: int f, body: Int, rest: Int): Int =
-  if fuel <= 0 then body
-  else if rest < 0 then body
-  else let
-    val old = l_head(rest)
-    val new = l_head(l_tail(rest))
-    val count = l_head(l_tail(l_tail(rest)))
-    val body2 = rep(body, old, new, at(count, 0) - 48)
-  in change_go(fuel - 1, body2, l_tail(l_tail(l_tail(rest)))) end
+fun roots_go {fuel:nat} .<fuel>. (fuel: int fuel, label: Int, names: ints, roots: ints): ints =
+  if fuel <= 0 then let val () = list_vt_free<Int>(names) in roots end
+  else
+    (case+ names of
+    | ~list_vt_nil() => roots
+    | ~list_vt_cons(name, rest) => roots_go(fuel - 1, label, rest, list_vt_append<Int>(roots, named(name, label))))
 
-fun roots_go {f:nat} .<f>. (fuel: int f, label: Int, names: Int, acc: Int): Int =
-  if fuel <= 0 then acc
-  else if names < 0 then acc
-  else roots_go(fuel - 1, label, l_tail(names), l_append(acc, named(l_head(names), label)))
-
-fn build (name: Int, module: Int, lemmas: Int, changes: Int, why: Int, false_variant: bool): Int = let
-  val label = s_cat3(s_lit("src/"), module, s_lit(".bats"))
-  val roots = roots_go(64, label, lemmas, 0 - 1)
+(* The text of the fixture: the lemmas of the module with their closure, and the change when it is a false variant *)
+fn build (name: Int, module: Int, lemmas: !ints, old: Int, new: Int, count: Int, why: Int, false_variant: bool): Int = let
+  val label = text_concat3(text_literal("src/"), module, text_literal(".bats"))
+  val roots = roots_go(64, label, list_vt_copy<Int>(lemmas), list_vt_nil())
 in
-  if roots < 0 then let val () = fatal("a lemma is not in its module") in 0 end
+  if list_vt_length<Int>(roots) = 0 then let
+    val () = list_vt_free<Int>(roots)
+    val () = fatal("a lemma is not in its module")
+  in 0 end
   else let
-    val kind = (if false_variant then s_lit("False variant")
-      else s_cat3(s_lit("Control, the same text as reject/lemma-"), name, s_lit(".dats unchanged"))): Int
-    val header = s_cat6(s_lit("(* quire "), label, s_lit(" "), s_join(s_lit(", "), lemmas), s_lit(", copied: see solver_fixtures lemmas.\n   "),
-      s_cat4(kind, (if false_variant then s_cat2(s_lit(": "), why) else s_lit("")), s_lit(" *)\n"), s_lit("")))
-    val body0 = fixture_body(roots)
-    val body = (if false_variant then change_go(64, body0, changes) else body0): Int
+    val kind = (if false_variant then text_literal("False variant")
+      else text_concat3(text_literal("Control, the same text as reject/lemma-"), name, text_literal(".dats unchanged"))): Int
+    val header = text_concat6(text_literal("(* quire "), label, text_literal(" "), text_join(text_literal(", "), list_vt_copy<Int>(lemmas)), text_literal(", copied: see solver_fixtures lemmas.\n   "),
+      text_concat4(kind, (if false_variant then text_concat2(text_literal(": "), why) else text_literal("")), text_literal(" *)\n"), text_literal("")))
+    val original = fixture_body(roots)
+    val body = (if false_variant then replace_exactly(original, old, new, count) else original): Int
   in fixture_wrap(header, body) end
 end
 
-fn spec (name: Int, module: Int, lemmas: Int, changes: Int, why: Int): void = let
+fn spec (name: Int, module: Int, lemmas: ints, old: Int, new: Int, count: Int, why: Int): void = let
   val () = mark_push()
-  val fixture = s_cat2(s_lit("lemma-"), name)
-  val () = emit(0, fixture, build(name, module, lemmas, changes, why, false), s_lit("the modules"))
-  val () = emit(1, fixture, build(name, module, lemmas, changes, why, true), s_lit("the modules"))
+  val fixture = text_concat2(text_literal("lemma-"), name)
+  val () = emit(Accept(), fixture, build(name, module, lemmas, old, new, count, why, false), text_literal("the modules"))
+  val () = emit(Reject(), fixture, build(name, module, lemmas, old, new, count, why, true), text_literal("the modules"))
+  val () = list_vt_free<Int>(lemmas)
 in mark_pop() end
 
-fn tr (old: Int, new: Int, count: Int): Int = l_of3(old, new, count)
+fn one (name: Int): ints = list_vt_cons(name, list_vt_nil())
+
+fn two (first: Int, second: Int): ints = list_vt_cons(first, list_vt_cons(second, list_vt_nil()))
 
 #pub fn gen_lemmas (): void
 
 implement gen_lemmas () = let
   val () = world_load(emit_root(), modules_dir())
-  val falsep = tr(s_lit("impossible < 0; impossible > 0}"), s_lit("impossible < 2; impossible > 0}"), s_lit("1"))
 in
   if failed() then ()
   else let
-    val () = spec(s_lit("contradiction"), s_lit("bytes"), l_of1(s_lit("contradiction")),
-      tr(s_lit("impossible < 0; impossible > 0} (): FALSEP()"), s_lit("impossible < 0} (): FALSEP()"), s_lit("1")),
-      s_lit("a FALSEP made at a value only below zero: the guard that makes it unbuildable is dropped"))
-    val () = spec(s_lit("take-not-short"), s_lit("bytes"), l_of2(s_lit("take_not_short"), s_lit("_take_not_short")),
-      tr(s_lit("SHORT(count, octets)): FALSEP()"), s_lit("SHORT(count + 1, octets)): FALSEP()"), s_lit("2")),
-      s_lit("octets short of count + 1 bytes can have count bytes to take"))
-    val () = spec(s_lit("take-append"), s_lit("bytes"), l_of2(s_lit("take_append"), s_lit("_take_append")),
-      tr(s_lit("LEN(taken, count))"), s_lit("LEN(taken, count + 1))"), s_lit("2")),
-      s_lit("what is taken is count long, not one more"))
-    val () = spec(s_lit("append-assoc"), s_lit("bytes"), l_of2(s_lit("append_assoc"), s_lit("_append_assoc")),
-      tr(s_lit("APPEND(first, second_third, all))"), s_lit("APPEND(second_third, first, all))"), s_lit("2")),
-      s_lit("first is not after second_third in all"))
-    val () = spec(s_lit("append-assoc-rev"), s_lit("bytes"), l_of2(s_lit("append_assoc_rev"), s_lit("_append_assoc_rev")),
-      tr(s_lit("APPEND(first, second, first_second), APPEND(first_second, third, all))"),
-        s_lit("APPEND(second, first, first_second), APPEND(first_second, third, all))"), s_lit("2")),
-      s_lit("second is not after first in first_second"))
-    val () = spec(s_lit("lenok-not-big"), s_lit("chunk"), l_of1(s_lit("lenok_not_big")),
-      tr(s_lit("length_high >= 16}"), s_lit("length_high >= 15}"), s_lit("1")),
-      s_lit("a length with a third byte of 15 and no fourth is both small and big"))
-    val () = spec(s_lit("known-not-notknown"), s_lit("schema"), l_of2(s_lit("known_not_notknown"), s_lit("_known_not_notknown")),
-      tr(s_lit("left_fourth != right_fourth}"), s_lit("left_fourth != right_fourth || 0 == 0}"), s_lit("1")),
-      s_lit("two tags that TAGDIFF calls different can be equal"))
-    val () = spec(s_lit("anc-not-crit"), s_lit("schema"), l_of1(s_lit("anc_not_crit")),
-      tr(s_lit("97 <= first_letter"), s_lit("96 <= first_letter"), s_lit("1")),
-      s_lit("a tag with the first letter 96 is both ancillary and critical"))
-    val () = spec(s_lit("loses-not-added"), s_lit("schema"), l_of1(s_lit("_loses_not_added")),
-      tr(s_lit("needed: LOSES(m_added())"), s_lit("needed: LOSES(m_opt())"), s_lit("1")),
-      s_lit("an optional group can be lost"))
-    val () = spec(s_lit("allgood-bad-false"), s_lit("seq"), l_of1(s_lit("allgood_bad_false")),
-      tr(s_lit("ALLGOOD(chunk_count, pbad(tag, chunks))"), s_lit("ALLGOOD(chunk_count, pgood(tag, tag, chunks))"), s_lit("1")),
-      s_lit("a list that begins with a good chunk is all good"))
-    val () = spec(s_lit("falsep-eqfd"), s_lit("fields"), l_of1(s_lit("falsep_eqfd")), falsep,
-      s_lit("a FALSEP that can be built (guard shifted past zero) does not give any two results equal"))
-    val () = spec(s_lit("fdec-functional"), s_lit("fields"), l_of2(s_lit("fdec_functional"), s_lit("_fdec_functional")),
-      tr(s_lit("FDEC(kinds, octets, right_result)): EQFD(left_result, right_result)"),
-        s_lit("FDEC(kinds, octets, right_result)): EQFD(left_result, fd_bad())"), s_lit("2")),
-      s_lit("a reading that comes to fd_ok does not come to fd_bad"))
-  in emit_leftovers(s_lit("lemma-"), s_lit(""), s_lit("is no fixture of a spec")) end
+    val () = spec(text_literal("contradiction"), text_literal("bytes"), one(text_literal("contradiction")),
+      text_literal("impossible < 0; impossible > 0} (): FALSEP()"), text_literal("impossible < 0} (): FALSEP()"), 1,
+      text_literal("a FALSEP made at a value only below zero: the guard that makes it unbuildable is dropped"))
+    val () = spec(text_literal("take-not-short"), text_literal("bytes"), two(text_literal("take_not_short"), text_literal("_take_not_short")),
+      text_literal("SHORT(count, octets)): FALSEP()"), text_literal("SHORT(count + 1, octets)): FALSEP()"), 2,
+      text_literal("octets short of count + 1 bytes can have count bytes to take"))
+    val () = spec(text_literal("take-append"), text_literal("bytes"), two(text_literal("take_append"), text_literal("_take_append")),
+      text_literal("LEN(taken, count))"), text_literal("LEN(taken, count + 1))"), 2,
+      text_literal("what is taken is count long, not one more"))
+    val () = spec(text_literal("append-assoc"), text_literal("bytes"), two(text_literal("append_assoc"), text_literal("_append_assoc")),
+      text_literal("APPEND(first, second_third, all))"), text_literal("APPEND(second_third, first, all))"), 2,
+      text_literal("first is not after second_third in all"))
+    val () = spec(text_literal("append-assoc-rev"), text_literal("bytes"), two(text_literal("append_assoc_rev"), text_literal("_append_assoc_rev")),
+      text_literal("APPEND(first, second, first_second), APPEND(first_second, third, all))"),
+        text_literal("APPEND(second, first, first_second), APPEND(first_second, third, all))"), 2,
+      text_literal("second is not after first in first_second"))
+    val () = spec(text_literal("lenok-not-big"), text_literal("chunk"), one(text_literal("lenok_not_big")),
+      text_literal("length_high >= 16}"), text_literal("length_high >= 15}"), 1,
+      text_literal("a length with a third byte of 15 and no fourth is both small and big"))
+    val () = spec(text_literal("known-not-notknown"), text_literal("schema"), two(text_literal("known_not_notknown"), text_literal("_known_not_notknown")),
+      text_literal("left_fourth != right_fourth}"), text_literal("left_fourth != right_fourth || 0 == 0}"), 1,
+      text_literal("two tags that TAGDIFF calls different can be equal"))
+    val () = spec(text_literal("anc-not-crit"), text_literal("schema"), one(text_literal("anc_not_crit")),
+      text_literal("97 <= first_letter"), text_literal("96 <= first_letter"), 1,
+      text_literal("a tag with the first letter 96 is both ancillary and critical"))
+    val () = spec(text_literal("loses-not-added"), text_literal("schema"), one(text_literal("_loses_not_added")),
+      text_literal("needed: LOSES(m_added())"), text_literal("needed: LOSES(m_opt())"), 1,
+      text_literal("an optional group can be lost"))
+    val () = spec(text_literal("allgood-bad-false"), text_literal("seq"), one(text_literal("allgood_bad_false")),
+      text_literal("ALLGOOD(chunk_count, pbad(tag, chunks))"), text_literal("ALLGOOD(chunk_count, pgood(tag, tag, chunks))"), 1,
+      text_literal("a list that begins with a good chunk is all good"))
+    val () = spec(text_literal("falsep-eqfd"), text_literal("fields"), one(text_literal("falsep_eqfd")),
+      text_literal("impossible < 0; impossible > 0}"), text_literal("impossible < 2; impossible > 0}"), 1,
+      text_literal("a FALSEP that can be built (guard shifted past zero) does not give any two results equal"))
+    val () = spec(text_literal("fdec-functional"), text_literal("fields"), two(text_literal("fdec_functional"), text_literal("_fdec_functional")),
+      text_literal("FDEC(kinds, octets, right_result)): EQFD(left_result, right_result)"),
+        text_literal("FDEC(kinds, octets, right_result)): EQFD(left_result, fd_bad())"), 2,
+      text_literal("a reading that comes to fd_ok does not come to fd_bad"))
+  in emit_leftovers(text_literal("lemma-"), text_literal(""), text_literal("is no fixture of a spec")) end
 end

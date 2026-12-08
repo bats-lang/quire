@@ -12,6 +12,8 @@
 
 #include "share/atspre_staload.hats"
 
+#use result as R
+
 staload "text.sats"
 staload "io.sats"
 staload "emit.sats"
@@ -24,84 +26,94 @@ staload "lemmas.sats"
 staload "vacuity.sats"
 staload "guards.sats"
 
-fun flag_go {f:nat} .<f>. (fuel: int f, args: Int, name: Int): Int =
-  if fuel <= 0 then 0 - 1
-  else if args < 0 then 0 - 1
-  else if s_eq(l_head(args), name) then args
-  else flag_go(fuel - 1, l_tail(args), name)
+(* Whether the flag is among the arguments *)
+fun flag_present {fuel:nat} .<fuel>. (fuel: int fuel, args: ints, flag: Int): bool =
+  if fuel <= 0 then let val () = list_vt_free<Int>(args) in false end
+  else
+    (case+ args of
+    | ~list_vt_nil() => false
+    | ~list_vt_cons(arg, rest) =>
+      if text_eq(arg, flag) then let val () = list_vt_free<Int>(rest) in true end
+      else flag_present(fuel - 1, rest, flag))
 
 (* The argument after the flag, or the default *)
-fn value_of (args: Int, flag: Int, default: Int): Int = let
-  val at_flag = flag_go(64, args, flag)
+fun value_go {fuel:nat} .<fuel>. (fuel: int fuel, args: ints, flag: Int, default: Int): Int =
+  if fuel <= 0 then let val () = list_vt_free<Int>(args) in default end
+  else
+    (case+ args of
+    | ~list_vt_nil() => default
+    | ~list_vt_cons(arg, rest) =>
+      if text_eq(arg, flag) then
+        (case+ rest of
+        | ~list_vt_nil() => let val () = fatal("a flag has no value") in default end
+        | ~list_vt_cons(value, extra) => let val () = list_vt_free<Int>(extra) in value end)
+      else value_go(fuel - 1, rest, flag, default))
+
+(* The line of a package in a lock text: from its name to the end of the line *)
+fn lock_line (text: Int, pkg: Int): $R.option(Int) = let
+  val whole = text_concat2(text_literal("\n"), text)
 in
-  if at_flag < 0 then default
-  else if l_tail(at_flag) < 0 then let val () = fatal("a flag has no value") in default end
-  else l_head(l_tail(at_flag))
+  (case+ text_find(whole, text_concat3(text_literal("\n"), pkg, text_literal(" ")), 0) of
+  | ~$R.none() => $R.none()
+  | ~$R.some(found) =>
+    (case+ text_find_literal(whole, "\n", found + 1) of
+    | ~$R.none() => $R.some(text_sub(whole, found + 1, text_length(whole)))
+    | ~$R.some(stop) => $R.some(text_sub(whole, found + 1, stop))))
 end
 
-(* The line of a package in a lock text: from its name to the end of the line, or -1 *)
-fn lock_line (text: Int, pkg: Int): Int = let
-  val whole = s_cat2(s_lit("\n"), text)
-  val at = s_find(whole, s_cat3(s_lit("\n"), pkg, s_lit(" ")), 0)
-in
-  if at < 0 then 0 - 1
-  else let
-    val stop = s_find_lit(whole, "\n", at + 1)
-  in s_sub(whole, at + 1, (if stop < 0 then s_len(whole) else stop)) end
-end
+fn lock_differs (): void =
+  fatal("the lock of this tool and the lock of quire differ for a package whose text the fixtures are written from: relock tools/solver-fixtures")
 
 (* The packages this tool reads are the ones quire locks: the same line in both locks, or the fixtures are of other text *)
-fn lock_matches (quire: Int, tool: Int, pkg: Int): void = let
-  val quire_line = lock_line(quire, pkg)
-  val tool_line = lock_line(tool, pkg)
-in
-  if quire_line < 0 || tool_line < 0 || ~(s_eq(quire_line, tool_line)) then
-    fatal("the lock of this tool and the lock of quire differ for a package whose text the fixtures are written from: relock tools/solver-fixtures")
-  else ()
-end
+fn lock_matches (quire: Int, tool: Int, pkg: Int): void =
+  (case+ lock_line(quire, pkg) of
+  | ~$R.none() => lock_differs()
+  | ~$R.some(quire_line) =>
+    (case+ lock_line(tool, pkg) of
+    | ~$R.none() => lock_differs()
+    | ~$R.some(tool_line) => if text_eq(quire_line, tool_line) then () else lock_differs()))
 
-fn lock_check (root: Int, lock: Int): void = let
-  val quire = io_read(s_cat2(root, s_lit("/bats.lock")))
-  val tool = io_read(lock)
-in
-  if quire < 0 || tool < 0 then fatal("cannot read a bats.lock")
-  else let
-    val () = lock_matches(quire, tool, s_lit("array"))
-    val () = lock_matches(quire, tool, s_lit("arith"))
-  in lock_matches(quire, tool, s_lit("css")) end
-end
+fn lock_check (root: Int, lock: Int): void =
+  (case+ io_read(text_concat2(root, text_literal("/bats.lock"))) of
+  | ~$R.err(_) => fatal("cannot read a bats.lock")
+  | ~$R.ok(quire) =>
+    (case+ io_read(lock) of
+    | ~$R.err(_) => fatal("cannot read a bats.lock")
+    | ~$R.ok(tool) => let
+        val () = lock_matches(quire, tool, text_literal("array"))
+        val () = lock_matches(quire, tool, text_literal("arith"))
+      in lock_matches(quire, tool, text_literal("css")) end))
 
 fn run (name: Int): void =
-  if s_eq_lit(name, "shade") then gen_shade()
-  else if s_eq_lit(name, "blend") then gen_blend()
-  else if s_eq_lit(name, "contrast") then gen_contrast()
-  else if s_eq_lit(name, "harmony") then gen_harmony()
-  else if s_eq_lit(name, "luminance") then gen_luminance()
-  else if s_eq_lit(name, "lemmas") then gen_lemmas()
-  else if s_eq_lit(name, "vacuity") then gen_vacuity()
-  else if s_eq_lit(name, "guards") then gen_guards()
+  if text_eq_literal(name, "shade") then gen_shade()
+  else if text_eq_literal(name, "blend") then gen_blend()
+  else if text_eq_literal(name, "contrast") then gen_contrast()
+  else if text_eq_literal(name, "harmony") then gen_harmony()
+  else if text_eq_literal(name, "luminance") then gen_luminance()
+  else if text_eq_literal(name, "lemmas") then gen_lemmas()
+  else if text_eq_literal(name, "vacuity") then gen_vacuity()
+  else if text_eq_literal(name, "guards") then gen_guards()
   else fatal("no such generator")
 
 fn summary (name: Int, check: bool): void = let
-  val text = s_cat6(name, s_lit(": "), s_int(emit_files()), s_lit(if check then " fixtures checked, " else " fixtures written, "),
-    s_int(emit_bad()), s_lit(" differ\n"))
-in s_print(text) end
+  val text = text_concat6(name, text_literal(": "), text_of_int(emit_files()), text_literal(if check then " fixtures checked, " else " fixtures written, "),
+    text_of_int(emit_bad()), text_literal(" differ\n"))
+in text_print(text) end
 
-implement main0 () = let
-  val args = io_args()
+fn generate (name: Int, rest: ints): void = let
+  val check = flag_present(64, list_vt_copy<Int>(rest), text_literal("--check"))
+  val root = value_go(64, list_vt_copy<Int>(rest), text_literal("--root"), text_literal("."))
+  val modules = value_go(64, list_vt_copy<Int>(rest), text_literal("--modules"), text_literal("bats_modules"))
+  val lock = value_go(64, rest, text_literal("--lock"), text_literal("bats.lock"))
+  val () = lock_check(root, lock)
+  val () = emit_init(check, root, modules)
+  val () = (if failed() then () else run(name))
+  val () = (if failed() then () else summary(name, check))
 in
-  if args < 0 then fatal("usage: solver_fixtures GENERATOR [--check] [--root DIR] [--modules DIR] [--lock FILE]")
-  else let
-    val name = l_head(args)
-    val check = (flag_go(64, args, s_lit("--check")) >= 0): bool
-    val root = value_of(args, s_lit("--root"), s_lit("."))
-    val modules = value_of(args, s_lit("--modules"), s_lit("bats_modules"))
-    val lock = value_of(args, s_lit("--lock"), s_lit("bats.lock"))
-    val () = lock_check(root, lock)
-    val () = emit_init(check, root, modules)
-    val () = (if failed() then () else run(name))
-    val () = (if failed() then () else summary(name, check))
-  in
-    if failed() || emit_bad() > 0 then exit(1) else ()
-  end
+  if failed() || emit_bad() > 0 then exit(1) else ()
 end
+
+implement main0 () =
+  (case+ io_args() of
+  | ~list_vt_nil() => fatal("usage: solver_fixtures GENERATOR [--check] [--root DIR] [--modules DIR] [--lock FILE]")
+  | ~list_vt_cons(name, rest) => generate(name, rest))

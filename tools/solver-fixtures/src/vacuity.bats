@@ -18,171 +18,174 @@
 
 #include "share/atspre_staload.hats"
 
+#use result as R
+
 staload "text.sats"
 staload "emit.sats"
 staload "sources.sats"
 
-fn arith (): Int = s_lit("arith:src/lib.bats")
+fn arith (): Int = text_literal("arith:src/lib.bats")
 
-fn probe (term: Int): Int = s_cat5(s_lit("prval _ : ["), term, s_lit(" == "), term, s_lit(" + 1] void = ()"))
+fn probe (term: Int): Int = text_concat5(text_literal("prval _ : ["), term, text_literal(" == "), term, text_literal(" + 1] void = ()"))
 
 fn wrap (term: Int, expression: Int): Int =
-  s_cat4(s_lit("(let "), probe(term), s_lit(" in "), s_cat2(expression, s_lit(" end)")))
+  text_concat4(text_literal("(let "), probe(term), text_literal(" in "), text_concat2(expression, text_literal(" end)")))
 
-(* The changes are a flat list of triples: the old text, the new text, how many times the old text occurs (one digit) *)
-fun change_go {f:nat} .<f>. (fuel: int f, body: Int, rest: Int): Int =
-  if fuel <= 0 then body
-  else if rest < 0 then body
-  else let
-    val old = l_head(rest)
-    val new = l_head(l_tail(rest))
-    val count = l_head(l_tail(l_tail(rest)))
-    val body2 = rep(body, old, new, at(count, 0) - 48)
-  in change_go(fuel - 1, body2, l_tail(l_tail(l_tail(rest)))) end
+fun roots_go {fuel:nat} .<fuel>. (fuel: int fuel, label: Int, names: ints, roots: ints): ints =
+  if fuel <= 0 then let val () = list_vt_free<Int>(names) in roots end
+  else
+    (case+ names of
+    | ~list_vt_nil() => roots
+    | ~list_vt_cons(name, rest) => roots_go(fuel - 1, label, rest, list_vt_append<Int>(roots, named(name, label))))
 
-fun roots_go {f:nat} .<f>. (fuel: int f, label: Int, names: Int, acc: Int): Int =
-  if fuel <= 0 then acc
-  else if names < 0 then acc
-  else roots_go(fuel - 1, label, l_tail(names), l_append(acc, named(l_head(names), label)))
+fn one (name: Int): ints = list_vt_cons(name, list_vt_nil())
 
-fn build (module: Int, roots: Int, changes: Int, why: Int, false_variant: bool): Int = let
-  val blocks = roots_go(64, module, roots, 0 - 1)
+fn two (first: Int, second: Int): ints = list_vt_cons(first, list_vt_cons(second, list_vt_nil()))
+
+(* The text of the fixture: the roots of the module with their closure, and the change, once, when it is a false variant *)
+fn build (module: Int, roots: !ints, change: @(Int, Int), why: Int, false_variant: bool): Int = let
+  val blocks = roots_go(64, module, list_vt_copy<Int>(roots), list_vt_nil())
 in
-  if blocks < 0 then let val () = fatal("a root is not in its module") in 0 end
+  if list_vt_length<Int>(blocks) = 0 then let
+    val () = list_vt_free<Int>(blocks)
+    val () = fatal("a root is not in its module")
+  in 0 end
   else let
-    val kind = (if false_variant then s_lit("Change") else s_lit("Control, the same text unchanged")): Int
-    val header = s_cat6(s_lit("(* "), module, s_lit(" "), s_join(s_lit(", "), roots), s_lit(", copied: see solver_fixtures vacuity.\n   "),
-      s_cat4(kind, s_lit(": "), why, s_lit(" *)\n")))
-    val body0 = fixture_body(blocks)
-    val body = (if false_variant then change_go(64, body0, changes) else body0): Int
+    val kind = (if false_variant then text_literal("Change") else text_literal("Control, the same text unchanged")): Int
+    val header = text_concat6(text_literal("(* "), module, text_literal(" "), text_join(text_literal(", "), list_vt_copy<Int>(roots)), text_literal(", copied: see solver_fixtures vacuity.\n   "),
+      text_concat4(kind, text_literal(": "), why, text_literal(" *)\n")))
+    val original = fixture_body(blocks)
+    val @(old, new) = change
+    val body = (if false_variant then replace_exactly(original, old, new, 1) else original): Int
   in fixture_wrap(header, body) end
 end
 
-fn spec (fixture: Int, module: Int, roots: Int, changes: Int, why: Int): void = let
+fn spec (fixture: Int, module: Int, roots: ints, change: @(Int, Int), why: Int): void = let
   val () = mark_push()
-  val () = emit(0, fixture, build(module, roots, changes, why, false), s_lit("the sources"))
-  val () = emit(1, fixture, build(module, roots, changes, why, true), s_lit("the sources"))
+  val () = emit(Accept(), fixture, build(module, roots, change, why, false), text_literal("the sources"))
+  val () = emit(Reject(), fixture, build(module, roots, change, why, true), text_literal("the sources"))
+  val () = list_vt_free<Int>(roots)
 in mark_pop() end
 
 (* A change that wraps an expression in a probe of a term, once *)
-fn in_expression (term: Int, expression: Int): Int = l_of3(expression, wrap(term, expression), s_lit("1"))
+fn in_expression (term: Int, expression: Int): @(Int, Int) = @(expression, wrap(term, expression))
 
-fn crc (suffix: Int, root: Int, changes: Int, why: Int): void =
-  spec(s_cat2(s_lit("vacuity-crc-"), suffix), s_lit("src/crc.bats"), l_of1(root), changes, why)
+fn crc (suffix: Int, root: Int, change: @(Int, Int), why: Int): void =
+  spec(text_concat2(text_literal("vacuity-crc-"), suffix), text_literal("src/crc.bats"), one(root), change, why)
 
 fn crc_specs (): void = let
-  val xe = s_lit("xor_exists")
-  val () = crc(s_lit("xor-exists-even-even"), xe, in_expression(s_lit("left/2 + right/2"), s_lit("xor_double(xor_exists\{left/2,right/2\}())")),
-    s_lit("both numbers even, in xor_exists (src/crc.bats:333)"))
-  val () = crc(s_lit("xor-exists-even-odd"), xe, in_expression(s_lit("left/2 + right/2"), s_lit("XOR_01(xor_exists\{left/2,right/2\}())")),
-    s_lit("left even and right odd, in xor_exists (src/crc.bats:334)"))
-  val () = crc(s_lit("xor-exists-odd-even"), xe, in_expression(s_lit("left/2 + right/2"), s_lit("XOR_10(xor_exists\{left/2,right/2\}())")),
-    s_lit("left odd and right even, in xor_exists (src/crc.bats:336)"))
-  val () = crc(s_lit("xor-exists-odd-odd"), xe, in_expression(s_lit("left/2 + right/2"), s_lit("XOR_11(xor_exists\{left/2,right/2\}())")),
-    s_lit("both numbers odd, in xor_exists (src/crc.bats:337)"))
-  val s1 = s_lit("step1_exists")
-  val () = crc(s_lit("step1-exists-low-even"), s1,
-    in_expression(s_lit("high/2 + low/2"), s_lit("STEP1_even\{high/2, high - 2*(high/2), low/2\}()")),
-    s_lit("an even low half, in step1_exists (src/crc.bats:347)"))
-  val () = crc(s_lit("step1-exists-low-odd-xor"), s1,
-    l_of3(s_lit("prval [low_xored:int] low_proof"), s_cat2(probe(s_lit("low/2")), s_lit("\n    prval [low_xored:int] low_proof")), s_lit("1")),
-    s_lit("an odd low half, before the xor of the low half, in step1_exists (src/crc.bats:351)"))
-  val () = crc(s_lit("step1-exists-low-odd-result"), s1,
-    in_expression(s_lit("high/2 + low/2"), s_lit("STEP1_odd\{high/2, high - 2*(high/2), low/2, high_xored, low_xored\}(high_proof, low_proof)")),
-    s_lit("an odd low half, at the result, in step1_exists (src/crc.bats:353)"))
-  val s2 = s_lit("shift2")
-  val () = crc(s_lit("shift2-first"), s2, in_expression(s_lit("r/2"), s_lit("STEP1_even\{2*h + r/2, r - 2*(r/2), 2*l\}()")),
-    s_lit("the first step of shift2 (src/crc.bats:380)"))
-  val () = crc(s_lit("shift2-second"), s2, in_expression(s_lit("r/2"), s_lit("STEP1_even\{h, r/2, l + 16384*(r - 2*(r/2))\}()")),
-    s_lit("the second step of shift2 (src/crc.bats:381)"))
-  val s4 = s_lit("shift4")
-  val () = crc(s_lit("shift4-first"), s4, in_expression(s_lit("r/4"), s_lit("shift2\{4*h + r/4, r - 4*(r/4), 4*l\}()")),
-    s_lit("the first half of shift4 (src/crc.bats:386)"))
-  val () = crc(s_lit("shift4-second"), s4, in_expression(s_lit("r/4"), s_lit("shift2\{h, r/4, l + 4096*(r - 4*(r/4))\}()")),
-    s_lit("the second half of shift4 (src/crc.bats:386)"))
-  val s8 = s_lit("shift8")
-  val () = crc(s_lit("shift8-first"), s8, in_expression(s_lit("r/16"), s_lit("shift4\{16*h + r/16, r - 16*(r/16), 16*l\}()")),
-    s_lit("the first half of shift8 (src/crc.bats:391)"))
-in crc(s_lit("shift8-second"), s8, in_expression(s_lit("r/16"), s_lit("shift4\{h, r/16, l + 256*(r - 16*(r/16))\}()")),
-  s_lit("the second half of shift8 (src/crc.bats:391)")) end
+  val xor_exists_root = text_literal("xor_exists")
+  val () = crc(text_literal("xor-exists-even-even"), xor_exists_root, in_expression(text_literal("left/2 + right/2"), text_literal("xor_double(xor_exists\{left/2,right/2\}())")),
+    text_literal("both numbers even, in xor_exists (src/crc.bats:333)"))
+  val () = crc(text_literal("xor-exists-even-odd"), xor_exists_root, in_expression(text_literal("left/2 + right/2"), text_literal("XOR_01(xor_exists\{left/2,right/2\}())")),
+    text_literal("left even and right odd, in xor_exists (src/crc.bats:334)"))
+  val () = crc(text_literal("xor-exists-odd-even"), xor_exists_root, in_expression(text_literal("left/2 + right/2"), text_literal("XOR_10(xor_exists\{left/2,right/2\}())")),
+    text_literal("left odd and right even, in xor_exists (src/crc.bats:336)"))
+  val () = crc(text_literal("xor-exists-odd-odd"), xor_exists_root, in_expression(text_literal("left/2 + right/2"), text_literal("XOR_11(xor_exists\{left/2,right/2\}())")),
+    text_literal("both numbers odd, in xor_exists (src/crc.bats:337)"))
+  val step1_root = text_literal("step1_exists")
+  val () = crc(text_literal("step1-exists-low-even"), step1_root,
+    in_expression(text_literal("high/2 + low/2"), text_literal("STEP1_even\{high/2, high - 2*(high/2), low/2\}()")),
+    text_literal("an even low half, in step1_exists (src/crc.bats:347)"))
+  val () = crc(text_literal("step1-exists-low-odd-xor"), step1_root,
+    @(text_literal("prval [low_xored:int] low_proof"), text_concat2(probe(text_literal("low/2")), text_literal("\n    prval [low_xored:int] low_proof"))),
+    text_literal("an odd low half, before the xor of the low half, in step1_exists (src/crc.bats:351)"))
+  val () = crc(text_literal("step1-exists-low-odd-result"), step1_root,
+    in_expression(text_literal("high/2 + low/2"), text_literal("STEP1_odd\{high/2, high - 2*(high/2), low/2, high_xored, low_xored\}(high_proof, low_proof)")),
+    text_literal("an odd low half, at the result, in step1_exists (src/crc.bats:353)"))
+  val shift2_root = text_literal("shift2")
+  val () = crc(text_literal("shift2-first"), shift2_root, in_expression(text_literal("r/2"), text_literal("STEP1_even\{2*h + r/2, r - 2*(r/2), 2*l\}()")),
+    text_literal("the first step of shift2 (src/crc.bats:380)"))
+  val () = crc(text_literal("shift2-second"), shift2_root, in_expression(text_literal("r/2"), text_literal("STEP1_even\{h, r/2, l + 16384*(r - 2*(r/2))\}()")),
+    text_literal("the second step of shift2 (src/crc.bats:381)"))
+  val shift4_root = text_literal("shift4")
+  val () = crc(text_literal("shift4-first"), shift4_root, in_expression(text_literal("r/4"), text_literal("shift2\{4*h + r/4, r - 4*(r/4), 4*l\}()")),
+    text_literal("the first half of shift4 (src/crc.bats:386)"))
+  val () = crc(text_literal("shift4-second"), shift4_root, in_expression(text_literal("r/4"), text_literal("shift2\{h, r/4, l + 4096*(r - 4*(r/4))\}()")),
+    text_literal("the second half of shift4 (src/crc.bats:386)"))
+  val shift8_root = text_literal("shift8")
+  val () = crc(text_literal("shift8-first"), shift8_root, in_expression(text_literal("r/16"), text_literal("shift4\{16*h + r/16, r - 16*(r/16), 16*l\}()")),
+    text_literal("the first half of shift8 (src/crc.bats:391)"))
+in crc(text_literal("shift8-second"), shift8_root, in_expression(text_literal("r/16"), text_literal("shift4\{h, r/16, l + 256*(r - 16*(r/16))\}()")),
+  text_literal("the second half of shift8 (src/crc.bats:391)")) end
 
-fn dashed (name: Int): Int = s_replace(name, s_lit("_"), s_lit("-"))
+fn dashed (name: Int): Int = text_replace(name, text_literal("_"), text_literal("-"))
 
 (* the even case of go, in each of three lemmas of arith *)
 fn xor_zero_spec (lemma: Int): void =
-  spec(s_cat2(s_lit("vacuity-arith-"), dashed(lemma)), arith(), l_of1(lemma),
-    in_expression(s_lit("a/2"), s_lit("xor_double(go\{a/2\}())")),
-    s_cat3(s_lit("the even case of go, in "), lemma, s_lit(" (arith src/lib.bats)")))
+  spec(text_concat2(text_literal("vacuity-arith-"), dashed(lemma)), arith(), one(lemma),
+    in_expression(text_literal("a/2"), text_literal("xor_double(go\{a/2\}())")),
+    text_concat3(text_literal("the even case of go, in "), lemma, text_literal(" (arith src/lib.bats)")))
 
 fn xor_half_spec (branch: Int, lower: Int): void = let
-  val old = s_cat3(s_lit("| "), branch, s_lit("(p1) => p1"))
-  val new = s_cat3(s_lit("| "), branch, s_cat2(s_lit("(p1) => "), wrap(s_lit("a/2 + b/2 + c/2"), s_lit("p1"))))
+  val old = text_concat3(text_literal("| "), branch, text_literal("(p1) => p1"))
+  val new = text_concat3(text_literal("| "), branch, text_concat2(text_literal("(p1) => "), wrap(text_literal("a/2 + b/2 + c/2"), text_literal("p1"))))
 in
-  spec(s_cat2(s_lit("vacuity-arith-xor-half-"), lower), arith(), l_of1(s_lit("xor_half")), l_of3(old, new, s_lit("1")),
-    s_cat3(s_lit("the "), branch, s_lit(" case of xor_half (arith src/lib.bats:220)")))
+  spec(text_concat2(text_literal("vacuity-arith-xor-half-"), lower), arith(), one(text_literal("xor_half")), @(old, new),
+    text_concat3(text_literal("the "), branch, text_literal(" case of xor_half (arith src/lib.bats:220)")))
 end
 
 fn statement_spec (lemma: Int, old: Int, new: Int): void =
-  spec(s_cat2(s_lit("vacuity-arith-"), dashed(lemma)), arith(), l_of1(lemma), l_of3(old, new, s_lit("1")),
-    s_cat3(s_lit("the result of "), lemma, s_lit(" one more: its first and second steps are built with every division of the body (arith src/lib.bats)")))
+  spec(text_concat2(text_literal("vacuity-arith-"), dashed(lemma)), arith(), one(lemma), @(old, new),
+    text_concat3(text_literal("the result of "), lemma, text_literal(" one more: its first and second steps are built with every division of the body (arith src/lib.bats)")))
 
 fn arith_specs (): void = let
-  val () = xor_zero_spec(s_lit("xor_zero_right"))
-  val () = xor_zero_spec(s_lit("xor_zero_left"))
-  val () = xor_zero_spec(s_lit("xor_self"))
-  val () = xor_half_spec(s_lit("XOR_00"), s_lit("xor-00"))
-  val () = xor_half_spec(s_lit("XOR_01"), s_lit("xor-01"))
-  val () = xor_half_spec(s_lit("XOR_10"), s_lit("xor-10"))
-  val () = xor_half_spec(s_lit("XOR_11"), s_lit("xor-11"))
-  val () = statement_spec(s_lit("rotr_digits_2"), s_lit("ROTR(2, 4*a + r, 4*b + t, a + 16384*t, b + 16384*r)"), s_lit("ROTR(2, 4*a + r, 4*b + t, a + 16384*t + 1, b + 16384*r)"))
-  val () = statement_spec(s_lit("rotr_digits_4"), s_lit("ROTR(4, 16*a + r, 16*b + t, a + 4096*t, b + 4096*r)"), s_lit("ROTR(4, 16*a + r, 16*b + t, a + 4096*t + 1, b + 4096*r)"))
-  val () = statement_spec(s_lit("rotr_digits_8"), s_lit("ROTR(8, 256*a + r, 256*b + t, a + 256*t, b + 256*r)"), s_lit("ROTR(8, 256*a + r, 256*b + t, a + 256*t + 1, b + 256*r)"))
-  val () = statement_spec(s_lit("rotr_by_16"), s_lit("ROTR(16, h, l, l, h)"), s_lit("ROTR(16, h, l, l, h + 1)"))
-  val () = statement_spec(s_lit("shr_digits_2"), s_lit("SHR(2, 4*a + r, 4*b + t, a, b + 16384*r)"), s_lit("SHR(2, 4*a + r, 4*b + t, a, b + 16384*r + 1)"))
-  val () = statement_spec(s_lit("shr_digits_4"), s_lit("SHR(4, 16*a + r, 16*b + t, a, b + 4096*r)"), s_lit("SHR(4, 16*a + r, 16*b + t, a, b + 4096*r + 1)"))
-  val () = statement_spec(s_lit("shr_digits_8"), s_lit("SHR(8, 256*a + r, 256*b + t, a, b + 256*r)"), s_lit("SHR(8, 256*a + r, 256*b + t, a, b + 256*r + 1)"))
-in statement_spec(s_lit("shr_by_16"), s_lit("SHR(16, h, l, 0, h)"), s_lit("SHR(16, h, l, 0, h + 1)")) end
+  val () = xor_zero_spec(text_literal("xor_zero_right"))
+  val () = xor_zero_spec(text_literal("xor_zero_left"))
+  val () = xor_zero_spec(text_literal("xor_self"))
+  val () = xor_half_spec(text_literal("XOR_00"), text_literal("xor-00"))
+  val () = xor_half_spec(text_literal("XOR_01"), text_literal("xor-01"))
+  val () = xor_half_spec(text_literal("XOR_10"), text_literal("xor-10"))
+  val () = xor_half_spec(text_literal("XOR_11"), text_literal("xor-11"))
+  val () = statement_spec(text_literal("rotr_digits_2"), text_literal("ROTR(2, 4*a + r, 4*b + t, a + 16384*t, b + 16384*r)"), text_literal("ROTR(2, 4*a + r, 4*b + t, a + 16384*t + 1, b + 16384*r)"))
+  val () = statement_spec(text_literal("rotr_digits_4"), text_literal("ROTR(4, 16*a + r, 16*b + t, a + 4096*t, b + 4096*r)"), text_literal("ROTR(4, 16*a + r, 16*b + t, a + 4096*t + 1, b + 4096*r)"))
+  val () = statement_spec(text_literal("rotr_digits_8"), text_literal("ROTR(8, 256*a + r, 256*b + t, a + 256*t, b + 256*r)"), text_literal("ROTR(8, 256*a + r, 256*b + t, a + 256*t + 1, b + 256*r)"))
+  val () = statement_spec(text_literal("rotr_by_16"), text_literal("ROTR(16, h, l, l, h)"), text_literal("ROTR(16, h, l, l, h + 1)"))
+  val () = statement_spec(text_literal("shr_digits_2"), text_literal("SHR(2, 4*a + r, 4*b + t, a, b + 16384*r)"), text_literal("SHR(2, 4*a + r, 4*b + t, a, b + 16384*r + 1)"))
+  val () = statement_spec(text_literal("shr_digits_4"), text_literal("SHR(4, 16*a + r, 16*b + t, a, b + 4096*r)"), text_literal("SHR(4, 16*a + r, 16*b + t, a, b + 4096*r + 1)"))
+  val () = statement_spec(text_literal("shr_digits_8"), text_literal("SHR(8, 256*a + r, 256*b + t, a, b + 256*r)"), text_literal("SHR(8, 256*a + r, 256*b + t, a, b + 256*r + 1)"))
+in statement_spec(text_literal("shr_by_16"), text_literal("SHR(16, h, l, 0, h)"), text_literal("SHR(16, h, l, 0, h + 1)")) end
 
 (* The static content of rotr_step_<bits> or shr_step_<bits>: the lemma with the divisions by 2^bits, cast to the
    halves of the function, as a prfn (arith src/lib.bats) *)
 fn step_context (kind: Int, upper: Int, bits: Int, span: Int, rest_span: Int, false_variant: bool): Int = let
-  val sp = s_int(span)
-  val rs = s_int(rest_span)
-  val high_rotr = s_cat6(s_lit("h/"), sp, s_lit(" + "), rs, s_lit("*(l - "), s_cat4(sp, s_lit("*(l/"), sp, s_lit("))")))
-  val high = (if s_eq_lit(kind, "rotr") then high_rotr else s_cat2(s_lit("h/"), sp)): Int
-  val low0 = s_cat6(s_lit("l/"), sp, s_lit(" + "), rs, s_lit("*(h - "), s_cat4(sp, s_lit("*(h/"), sp, s_lit("))")))
-  val low = (if false_variant then s_cat2(low0, s_lit(" + 1")) else low0): Int
-  val bits_text = s_int(bits)
-  val l1 = s_cat5(s_lit("prfn "), kind, s_lit("_step_"), bits_text, s_lit("_context \{h,l:nat | h < 65536; l < 65536\} ()\n  : "))
-  val l2 = s_cat6(upper, s_lit("("), bits_text, s_lit(", h, l, "), high, s_lit(", "))
-  val l3 = s_cat5(low, s_lit(") =\n  "), kind, s_lit("_cast("), kind)
-  val l4 = s_cat6(s_lit("_digits_"), bits_text, s_lit("\{h/"), sp, s_lit(", l/"), sp)
-  val l5 = s_cat6(s_lit(", h - "), sp, s_lit("*(h/"), sp, s_lit("), l - "), sp)
-in s_cat6(l1, l2, l3, l4, l5, s_cat3(s_lit("*(l/"), sp, s_lit(")\}())\n"))) end
+  val span_text = text_of_int(span)
+  val rest_text = text_of_int(rest_span)
+  val high_rotr = text_concat6(text_literal("h/"), span_text, text_literal(" + "), rest_text, text_literal("*(l - "), text_concat4(span_text, text_literal("*(l/"), span_text, text_literal("))")))
+  val high = (if text_eq_literal(kind, "rotr") then high_rotr else text_concat2(text_literal("h/"), span_text)): Int
+  val low_plain = text_concat6(text_literal("l/"), span_text, text_literal(" + "), rest_text, text_literal("*(h - "), text_concat4(span_text, text_literal("*(h/"), span_text, text_literal("))")))
+  val low = (if false_variant then text_concat2(low_plain, text_literal(" + 1")) else low_plain): Int
+  val bits_text = text_of_int(bits)
+  val line_head = text_concat5(text_literal("prfn "), kind, text_literal("_step_"), bits_text, text_literal("_context \{h,l:nat | h < 65536; l < 65536\} ()\n  : "))
+  val line_high = text_concat6(upper, text_literal("("), bits_text, text_literal(", h, l, "), high, text_literal(", "))
+  val line_low = text_concat5(low, text_literal(") =\n  "), kind, text_literal("_cast("), kind)
+  val line_digits = text_concat6(text_literal("_digits_"), bits_text, text_literal("\{h/"), span_text, text_literal(", l/"), span_text)
+  val line_rest = text_concat6(text_literal(", h - "), span_text, text_literal("*(h/"), span_text, text_literal("), l - "), span_text)
+in text_concat6(line_head, line_high, line_low, line_digits, line_rest, text_concat3(text_literal("*(l/"), span_text, text_literal(")\}())\n"))) end
 
 fn context_spec (kind: Int, upper: Int, bits: Int, span: Int, rest_span: Int): void = let
   val () = mark_push()
-  val name = s_cat4(s_lit("vacuity-arith-"), kind, s_lit("-step-"), s_int(bits))
-  val roots = l_of2(s_cat3(kind, s_lit("_digits_"), s_int(bits)), s_cat2(kind, s_lit("_cast")))
-  val blocks = roots_go(64, arith(), roots, 0 - 1)
+  val name = text_concat4(text_literal("vacuity-arith-"), kind, text_literal("-step-"), text_of_int(bits))
+  val roots = two(text_concat3(kind, text_literal("_digits_"), text_of_int(bits)), text_concat2(kind, text_literal("_cast")))
+  val blocks = roots_go(64, arith(), roots, list_vt_nil())
   val body = fixture_body(blocks)
-  val ids = s_cat6(arith(), s_lit(" "), kind, s_lit("_digits_"), s_int(bits), s_cat3(s_lit(", "), kind, s_lit("_cast, copied: see solver_fixtures vacuity.\n   ")))
-  val tail = s_cat6(s_lit(": the static content of "), kind, s_lit("_step_"), s_int(bits), s_lit(", which has no copy (arith src/lib.bats) *)\n"), s_lit(""))
-  val accept_header = s_cat4(s_lit("(* "), ids, s_lit("Control, the same text unchanged"), tail)
-  val reject_header = s_cat4(s_lit("(* "), ids, s_lit("Change: the second half of the result one more"), tail)
-  val () = emit(0, name, s_cat3(fixture_wrap(accept_header, body), s_lit("\n"), step_context(kind, upper, bits, span, rest_span, false)), s_lit("the sources"))
-  val () = emit(1, name, s_cat3(fixture_wrap(reject_header, body), s_lit("\n"), step_context(kind, upper, bits, span, rest_span, true)), s_lit("the sources"))
+  val ids = text_concat6(arith(), text_literal(" "), kind, text_literal("_digits_"), text_of_int(bits), text_concat3(text_literal(", "), kind, text_literal("_cast, copied: see solver_fixtures vacuity.\n   ")))
+  val tail = text_concat6(text_literal(": the static content of "), kind, text_literal("_step_"), text_of_int(bits), text_literal(", which has no copy (arith src/lib.bats) *)\n"), text_literal(""))
+  val accept_header = text_concat4(text_literal("(* "), ids, text_literal("Control, the same text unchanged"), tail)
+  val reject_header = text_concat4(text_literal("(* "), ids, text_literal("Change: the second half of the result one more"), tail)
+  val () = emit(Accept(), name, text_concat3(fixture_wrap(accept_header, body), text_literal("\n"), step_context(kind, upper, bits, span, rest_span, false)), text_literal("the sources"))
+  val () = emit(Reject(), name, text_concat3(fixture_wrap(reject_header, body), text_literal("\n"), step_context(kind, upper, bits, span, rest_span, true)), text_literal("the sources"))
 in mark_pop() end
 
 fn contexts (): void = let
-  val () = context_spec(s_lit("rotr"), s_lit("ROTR"), 1, 2, 32768)
-  val () = context_spec(s_lit("rotr"), s_lit("ROTR"), 2, 4, 16384)
-  val () = context_spec(s_lit("rotr"), s_lit("ROTR"), 4, 16, 4096)
-  val () = context_spec(s_lit("rotr"), s_lit("ROTR"), 8, 256, 256)
-  val () = context_spec(s_lit("shr"), s_lit("SHR"), 1, 2, 32768)
-  val () = context_spec(s_lit("shr"), s_lit("SHR"), 2, 4, 16384)
-  val () = context_spec(s_lit("shr"), s_lit("SHR"), 4, 16, 4096)
-in context_spec(s_lit("shr"), s_lit("SHR"), 8, 256, 256) end
+  val () = context_spec(text_literal("rotr"), text_literal("ROTR"), 1, 2, 32768)
+  val () = context_spec(text_literal("rotr"), text_literal("ROTR"), 2, 4, 16384)
+  val () = context_spec(text_literal("rotr"), text_literal("ROTR"), 4, 16, 4096)
+  val () = context_spec(text_literal("rotr"), text_literal("ROTR"), 8, 256, 256)
+  val () = context_spec(text_literal("shr"), text_literal("SHR"), 1, 2, 32768)
+  val () = context_spec(text_literal("shr"), text_literal("SHR"), 2, 4, 16384)
+  val () = context_spec(text_literal("shr"), text_literal("SHR"), 4, 16, 4096)
+in context_spec(text_literal("shr"), text_literal("SHR"), 8, 256, 256) end
 
 #pub fn gen_vacuity (): void
 
@@ -194,5 +197,5 @@ in
     val () = crc_specs()
     val () = arith_specs()
     val () = contexts()
-  in emit_leftovers(s_lit("vacuity-"), s_lit("vacuity-by-hand-"), s_lit("is no fixture of a spec")) end
+  in emit_leftovers(text_literal("vacuity-"), text_literal("vacuity-by-hand-"), text_literal("is no fixture of a spec")) end
 end
