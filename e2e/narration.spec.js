@@ -317,8 +317,11 @@ test('an audio element of the chapter and the narration play one at a time (#450
   await press(page, 'Read aloud');
   await expect(readAloud(page)).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
-  // a tap on the element's controls takes over from the narration, which pauses where it is
-  await embedded(page).click();
+  // a press on the play button of the element's controls (the left end of the bar; the centre of the element is its
+  // timeline, which seeks and does not play) starts the clip, and the play event takes over from the narration,
+  // which pauses where it is
+  await embedded(page).click({ position: { x: 20, y: 27 } });
+  await expect.poll(() => embedded(page).evaluate(a => a.paused)).toBe(false);
   await expect(readAloud(page)).toHaveAttribute('aria-pressed', 'false');
   expect((await audio(page)).paused).toBe(true);
   // the clip plays (muted: a test has no sound to make), and Read aloud takes over from it
