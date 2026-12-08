@@ -242,6 +242,16 @@ test('scrolled, a hand scroll within one screenful is the place a window swap ke
   await expect.poll(() => topParagraph(page)).toBe(top);
 });
 
+// the font faces and the window-size rules are in one style element (keyword: fonts-with-media, quire#1328): the browser
+// sends the fonts' loadingdone as the window changes size only then, and the app lays the chapter out at once for it
+// (_fonts_arrived); with the rules in two elements a swap relies on its own relayout alone
+test('the font faces and the window-size rules are in one style element', async ({ page }) => {
+  await page.goto('/');
+  const together = await page.evaluate(() => [...document.querySelectorAll('style')]
+    .filter(style => style.textContent.includes('@font-face') && /@media[^{]*width/.test(style.textContent)).length);
+  expect(together).toBe(1);
+});
+
 /** Holds the page's fonts' loadingdone events from the listeners the app adds (installed before the page opens, so the
     bridge's listener is one of them) while `window.fontsHeld` is true; `window.fontsLet()` ends the hold and sends what
     was held. A window that changes size can make the browser send one (its style is worked out again), and the app
