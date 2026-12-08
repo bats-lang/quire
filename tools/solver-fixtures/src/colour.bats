@@ -53,7 +53,7 @@ implement lin_terms (colour) =
 
 implement lin_table () =
   (case+ io_read(text_concat2(emit_root(), text_literal("/tests/static/solver/accept/contrast-boundaries.dats"))) of
-  | ~$R.err(_) => let val () = fatal("accept/contrast-boundaries.dats is not there") in $R.none() end
+  | ~$R.err(why) => let val () = io_say(text_literal("the contrast table cannot be read"), text_literal("accept/contrast-boundaries.dats"), why) in $R.none() end
   | ~$R.ok(contrast) =>
     (case+ text_find_literal(contrast, "dataprop LIN", 0) of
     | ~$R.none() => let val () = fatal("accept/contrast-boundaries.dats has no LIN table") in $R.none() end
@@ -71,22 +71,22 @@ fn table_set (table: arrayref(Int, 256), i: Int, value: Int): void = if i < 0 th
 
 fn is_hex (byte: Int): bool = (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102)
 
-(* The end of the digits that start at pos (pos itself when there are none), and their value *)
-fun digits_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, pos: Int, number: Int): @(Int, Int) =
-  if fuel <= 0 then @(pos, number)
-  else if is_digit(at(text, pos)) then digits_go(fuel - 1, text, pos + 1, number * 10 + (at(text, pos) - 48))
-  else @(pos, number)
+(* The end of the digits that start at position (position itself when there are none), and their value *)
+fun digits_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, position: Int, number: Int): @(Int, Int) =
+  if fuel <= 0 then @(position, number)
+  else if is_digit(at(text, position)) then digits_go(fuel - 1, text, position + 1, number * 10 + (at(text, position) - 48))
+  else @(position, number)
 
-fn number_at (text: Int, pos: Int): @(Int, Int) = digits_go(10, text, pos, 0)
+fn number_at (text: Int, position: Int): @(Int, Int) = digits_go(10, text, position, 0)
 
-(* The end of `| LIN_xx(level, low, high)` at pos, which the pattern `\| LIN_([0-9a-f]{2})\((\d+), (\d+), (\d+)\)` would match, if there is one *)
-fn lin_entry (text: Int, pos: Int): $R.option(Int) =
-  if ~(text_starts_literal(text, pos, "| LIN_")) then $R.none()
-  else if ~(is_hex(at(text, pos + 6)) && is_hex(at(text, pos + 7)) && at(text, pos + 8) = 40) then $R.none()
+(* The end of `| LIN_xx(level, low, high)` at position, which the pattern `\| LIN_([0-9a-f]{2})\((\d+), (\d+), (\d+)\)` would match, if there is one *)
+fn lin_entry (text: Int, position: Int): $R.option(Int) =
+  if ~(text_starts_literal(text, position, "| LIN_")) then $R.none()
+  else if ~(is_hex(at(text, position + 6)) && is_hex(at(text, position + 7)) && at(text, position + 8) = 40) then $R.none()
   else let
-    val @(level_end, level) = number_at(text, pos + 9)
+    val @(level_end, level) = number_at(text, position + 9)
   in
-    if level_end = pos + 9 || ~(text_starts_literal(text, level_end, ", ")) then $R.none()
+    if level_end = position + 9 || ~(text_starts_literal(text, level_end, ", ")) then $R.none()
     else let
       val @(low_end, low) = number_at(text, level_end + 2)
     in
@@ -123,6 +123,6 @@ implement lin_low (level) = table_get(g_low, level)
 implement lin_high (level) = table_get(g_high, level)
 
 (* Reads the entries of the text into the table; the lines `  | LIN_xx(level, low, high)` of them in order (reversed) *)
-#pub fn lin_read (src: Int): ints
+#pub fn lin_read (module_text: Int): ints
 
-implement lin_read (src) = lin_scan(4096, src, 0, list_vt_nil())
+implement lin_read (module_text) = lin_scan(4096, module_text, 0, list_vt_nil())

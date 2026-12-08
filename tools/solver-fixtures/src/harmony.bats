@@ -96,8 +96,8 @@ fn satnear_stmt (first_colour: Int, second_colour: Int, nearness: Int): Int =
   text_concat6(text_literal("prval _ : SATNEAR("), text_of_int(first_colour), text_literal(", "), text_of_int(second_colour), text_literal(", "),
     text_concat5(text_of_int(nearness), text_literal(") = SATNEARc("), mxmn_term(first_colour), text_literal(", "), text_concat2(mxmn_term(second_colour), text_literal(")"))))
 
-fn claim (name: Int, stmt: Int): void =
-  emit(Reject(), name, text_concat3(!g_head, stmt, text_literal("\n")), text_literal("css's harmony.bats"))
+fn claim (name: Int, statement: Int): void =
+  emit(Reject(), name, text_concat3(!g_head, statement, text_literal("\n")), text_literal("css's harmony.bats"))
 
 (* The hue claim of a colour, and (the first 14) the claim of an interval past it *)
 fn hue_claims (colour: Int, red: Int, green: Int, blue: Int, claims: ints): ints =
@@ -112,7 +112,7 @@ fn hue_claims (colour: Int, red: Int, green: Int, blue: Int, claims: ints): ints
       val accepted = list_vt_cons(hue_stmt(colour, low, high, name, rgb), claims)
     in
       if !g_hue_rejected < 14 then let
-        val upward = rand_low_half()
+        val upward = random_low_half()
         val past_low = (if upward then high + 1 else low - 20): Int
         val past_high = (if upward then high + 20 else low - 1): Int
         val reject_name = text_replace(text_concat6(text_literal("harmony-hue-"), text_hex(colour, 6), text_literal("-claims-"), text_of_int(past_low), text_literal("-"), text_of_int(past_high)),
@@ -149,7 +149,7 @@ end
 
 fun colours_go {fuel:nat} .<fuel>. (fuel: int fuel, claims: ints): ints =
   if fuel <= 0 then claims
-  else colours_go(fuel - 1, colour_claims(rand_below(16777216), claims))
+  else colours_go(fuel - 1, colour_claims(random_below(16777216), claims))
 
 fn absolute (number: Int): Int = if number < 0 then 0 - number else number
 
@@ -177,40 +177,40 @@ end
 fun pairs_go {fuel:nat} .<fuel>. (fuel: int fuel, claims: ints): ints =
   if fuel <= 0 then claims
   else let
-    val first_colour = rand_below(16777216)
-    val second_colour = rand_below(16777216)
+    val first_colour = random_below(16777216)
+    val second_colour = random_below(16777216)
   in pairs_go(fuel - 1, satnear_pair(first_colour, second_colour, claims)) end
 
-(* text without every piece that starts with pat upward to the first blank line after pat (re.sub of `pat.*?\n\n`) *)
-fun cut_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, pat: Int, from: Int, pieces: ints): Int =
+(* text without every piece that starts with pattern upward to the first blank line after pattern (re.sub of `pattern.*?\n\n`) *)
+fun cut_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, pattern: Int, from: Int, pieces: ints): Int =
   if fuel <= 0 then text_concat_all(list_vt_reverse<Int>(pieces))
   else
-    (case+ text_find(text, pat, from) of
+    (case+ text_find(text, pattern, from) of
     | ~$R.none() => text_concat_all(list_vt_reverse<Int>(list_vt_cons(text_sub(text, from, text_length(text)), pieces)))
-    | ~$R.some(pos) =>
-      (case+ text_find_literal(text, "\n\n", pos + text_length(pat)) of
+    | ~$R.some(position) =>
+      (case+ text_find_literal(text, "\n\n", position + text_length(pattern)) of
       | ~$R.none() => text_concat_all(list_vt_reverse<Int>(list_vt_cons(text_sub(text, from, text_length(text)), pieces)))
-      | ~$R.some(stop) => cut_go(fuel - 1, text, pat, stop + 2, list_vt_cons(text_sub(text, from, pos), pieces))))
+      | ~$R.some(stop) => cut_go(fuel - 1, text, pattern, stop + 2, list_vt_cons(text_sub(text, from, position), pieces))))
 
-#pub fn gen_harmony (): void
+#pub fn generate_harmony (): void
 
-implement gen_harmony () =
-  (case+ io_read(text_concat2(modules_dir(), text_literal("/css/src/harmony.bats"))) of
-  | ~$R.err(_) => fatal("css's harmony.bats is not in the modules directory")
-  | ~$R.ok(src) =>
-    (case+ text_find_literal(src, "#pub dataprop RGB", 0) of
+implement generate_harmony () =
+  (case+ io_read(text_concat2(modules_directory(), text_literal("/css/src/harmony.bats"))) of
+  | ~$R.err(why) => io_say(text_literal("css's harmony.bats cannot be read"), text_literal("css/src/harmony.bats"), why)
+  | ~$R.ok(module_text) =>
+    (case+ text_find_literal(module_text, "#pub dataprop RGB", 0) of
     | ~$R.none() => fatal("css's harmony.bats has no dataprop RGB before FAMILIES")
     | ~$R.some(body_start) =>
-      (case+ text_find_literal(src, "(* FAMILIES(", 0) of
+      (case+ text_find_literal(module_text, "(* FAMILIES(", 0) of
       | ~$R.none() => fatal("css's harmony.bats has no dataprop RGB before FAMILIES")
       | ~$R.some(body_stop) =>
         if body_stop < body_start then fatal("css's harmony.bats has no dataprop RGB before FAMILIES")
         else let
-          val body0 = text_replace(text_sub(src, body_start, body_stop), text_literal("#pub "), text_literal(""))
+          val body0 = text_replace(text_sub(module_text, body_start, body_stop), text_literal("#pub "), text_literal(""))
           val body1 = cut_go(64, body0, text_literal("(* LIGHTER"), 0, list_vt_nil())
           val body2 = cut_go(64, body1, text_literal("dataprop LIGHTER"), 0, list_vt_nil())
           val () = (!g_head := text_concat4(text_literal("#include \"share/atspre_staload.hats\"\n(* css harmony (RGB .. HUE), copied: see solver_fixtures harmony *)\n"),
             body2, text_literal("\n"), text_literal("")))
-          val () = rand_seed(594)
+          val () = random_seed(594)
           val claims = pairs_go(40, colours_go(60, list_vt_nil()))
         in emit(Accept(), text_literal("harmony-boundaries"), text_concat3(!g_head, text_join(text_literal("\n"), list_vt_reverse<Int>(claims)), text_literal("\n")), text_literal("css's harmony.bats")) end)))

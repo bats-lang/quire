@@ -43,7 +43,7 @@ in
   in fixture_wrap(header, body) end
 end
 
-fn spec (name: Int, module: Int, lemmas: ints, old: Int, new: Int, count: Int, why: Int): void = let
+fn specification (name: Int, module: Int, lemmas: ints, old: Int, new: Int, count: Int, why: Int): void = let
   val () = mark_push()
   val fixture = text_concat2(text_literal("lemma-"), name)
   val () = emit(Accept(), fixture, build(name, module, lemmas, old, new, count, why, false), text_literal("the modules"))
@@ -55,48 +55,48 @@ fn one (name: Int): ints = list_vt_cons(name, list_vt_nil())
 
 fn two (first: Int, second: Int): ints = list_vt_cons(first, list_vt_cons(second, list_vt_nil()))
 
-#pub fn gen_lemmas (): void
+#pub fn generate_lemmas (): void
 
-implement gen_lemmas () = let
-  val () = world_load(emit_root(), modules_dir())
+implement generate_lemmas () = let
+  val () = world_load(emit_root(), modules_directory())
 in
   if failed() then ()
   else let
-    val () = spec(text_literal("contradiction"), text_literal("bytes"), one(text_literal("contradiction")),
+    val () = specification(text_literal("contradiction"), text_literal("bytes"), one(text_literal("contradiction")),
       text_literal("impossible < 0; impossible > 0} (): FALSEP()"), text_literal("impossible < 0} (): FALSEP()"), 1,
       text_literal("a FALSEP made at a value only below zero: the guard that makes it unbuildable is dropped"))
-    val () = spec(text_literal("take-not-short"), text_literal("bytes"), two(text_literal("take_not_short"), text_literal("_take_not_short")),
+    val () = specification(text_literal("take-not-short"), text_literal("bytes"), two(text_literal("take_not_short"), text_literal("_take_not_short")),
       text_literal("SHORT(count, octets)): FALSEP()"), text_literal("SHORT(count + 1, octets)): FALSEP()"), 2,
       text_literal("octets short of count + 1 bytes can have count bytes to take"))
-    val () = spec(text_literal("take-append"), text_literal("bytes"), two(text_literal("take_append"), text_literal("_take_append")),
+    val () = specification(text_literal("take-append"), text_literal("bytes"), two(text_literal("take_append"), text_literal("_take_append")),
       text_literal("LEN(taken, count))"), text_literal("LEN(taken, count + 1))"), 2,
       text_literal("what is taken is count long, not one more"))
-    val () = spec(text_literal("append-assoc"), text_literal("bytes"), two(text_literal("append_assoc"), text_literal("_append_assoc")),
+    val () = specification(text_literal("append-assoc"), text_literal("bytes"), two(text_literal("append_assoc"), text_literal("_append_assoc")),
       text_literal("APPEND(first, second_third, all))"), text_literal("APPEND(second_third, first, all))"), 2,
       text_literal("first is not after second_third in all"))
-    val () = spec(text_literal("append-assoc-rev"), text_literal("bytes"), two(text_literal("append_assoc_rev"), text_literal("_append_assoc_rev")),
+    val () = specification(text_literal("append-assoc-rev"), text_literal("bytes"), two(text_literal("append_assoc_rev"), text_literal("_append_assoc_rev")),
       text_literal("APPEND(first, second, first_second), APPEND(first_second, third, all))"),
         text_literal("APPEND(second, first, first_second), APPEND(first_second, third, all))"), 2,
       text_literal("second is not after first in first_second"))
-    val () = spec(text_literal("lenok-not-big"), text_literal("chunk"), one(text_literal("lenok_not_big")),
+    val () = specification(text_literal("lenok-not-big"), text_literal("chunk"), one(text_literal("lenok_not_big")),
       text_literal("length_high >= 16}"), text_literal("length_high >= 15}"), 1,
       text_literal("a length with a third byte of 15 and no fourth is both small and big"))
-    val () = spec(text_literal("known-not-notknown"), text_literal("schema"), two(text_literal("known_not_notknown"), text_literal("_known_not_notknown")),
+    val () = specification(text_literal("known-not-notknown"), text_literal("schema"), two(text_literal("known_not_notknown"), text_literal("_known_not_notknown")),
       text_literal("left_fourth != right_fourth}"), text_literal("left_fourth != right_fourth || 0 == 0}"), 1,
       text_literal("two tags that TAGDIFF calls different can be equal"))
-    val () = spec(text_literal("anc-not-crit"), text_literal("schema"), one(text_literal("anc_not_crit")),
+    val () = specification(text_literal("anc-not-crit"), text_literal("schema"), one(text_literal("anc_not_crit")),
       text_literal("97 <= first_letter"), text_literal("96 <= first_letter"), 1,
       text_literal("a tag with the first letter 96 is both ancillary and critical"))
-    val () = spec(text_literal("loses-not-added"), text_literal("schema"), one(text_literal("_loses_not_added")),
+    val () = specification(text_literal("loses-not-added"), text_literal("schema"), one(text_literal("_loses_not_added")),
       text_literal("needed: LOSES(m_added())"), text_literal("needed: LOSES(m_opt())"), 1,
       text_literal("an optional group can be lost"))
-    val () = spec(text_literal("allgood-bad-false"), text_literal("seq"), one(text_literal("allgood_bad_false")),
+    val () = specification(text_literal("allgood-bad-false"), text_literal("seq"), one(text_literal("allgood_bad_false")),
       text_literal("ALLGOOD(chunk_count, pbad(tag, chunks))"), text_literal("ALLGOOD(chunk_count, pgood(tag, tag, chunks))"), 1,
       text_literal("a list that begins with a good chunk is all good"))
-    val () = spec(text_literal("falsep-eqfd"), text_literal("fields"), one(text_literal("falsep_eqfd")),
+    val () = specification(text_literal("falsep-eqfd"), text_literal("fields"), one(text_literal("falsep_eqfd")),
       text_literal("impossible < 0; impossible > 0}"), text_literal("impossible < 2; impossible > 0}"), 1,
       text_literal("a FALSEP that can be built (guard shifted past zero) does not give any two results equal"))
-    val () = spec(text_literal("fdec-functional"), text_literal("fields"), two(text_literal("fdec_functional"), text_literal("_fdec_functional")),
+    val () = specification(text_literal("fdec-functional"), text_literal("fields"), two(text_literal("fdec_functional"), text_literal("_fdec_functional")),
       text_literal("FDEC(kinds, octets, right_result)): EQFD(left_result, right_result)"),
         text_literal("FDEC(kinds, octets, right_result)): EQFD(left_result, fd_bad())"), 2,
       text_literal("a reading that comes to fd_ok does not come to fd_bad"))

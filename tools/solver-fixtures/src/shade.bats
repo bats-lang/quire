@@ -37,8 +37,8 @@ fun shade_go {fuel:nat} .<fuel>. (fuel: int fuel, head: Int, accept: ints, rejec
     val lines = text_join(text_literal("\n"), list_vt_reverse<Int>(accept))
   in emit(Accept(), text_literal("shade-boundaries"), text_concat3(head, lines, text_literal("\n")), text_literal("the contrast table")) end
   else let
-    val colour = rand_below(16777216)
-    val strength = strength_pick(rand_below(8))
+    val colour = random_below(16777216)
+    val strength = strength_pick(random_below(8))
     val red = red_of(colour)
     val green = green_of(colour)
     val blue = blue_of(colour)
@@ -49,7 +49,7 @@ fun shade_go {fuel:nat} .<fuel>. (fuel: int fuel, head: Int, accept: ints, rejec
     val accepted = list_vt_cons(shade_stmt(colour, strength, shaded_colour), accept)
   in
     if rejected < 16 then let
-      val channel_index = rand_below(3)
+      val channel_index = random_below(3)
       val bumped_red = (if channel_index = 0 then bumped(shaded_red) else shaded_red): Int
       val bumped_green = (if channel_index = 1 then bumped(shaded_green) else shaded_green): Int
       val bumped_blue = (if channel_index = 2 then bumped(shaded_blue) else shaded_blue): Int
@@ -60,13 +60,13 @@ fun shade_go {fuel:nat} .<fuel>. (fuel: int fuel, head: Int, accept: ints, rejec
     else shade_go(fuel - 1, head, accepted, rejected)
   end
 
-#pub fn gen_shade (): void
+#pub fn generate_shade (): void
 
-implement gen_shade () =
+implement generate_shade () =
   (case+ lin_table() of
   | ~$R.none() => ()
   | ~$R.some(lin) => let
       val head = text_concat4(text_literal("#include \"share/atspre_staload.hats\"\n(* quire SHADE, copied: see solver_fixtures shade *)\n"),
         lin, shade_dataprop(), text_literal("\n"))
-      val () = rand_seed(594)
+      val () = random_seed(594)
     in shade_go(60, head, list_vt_nil(), 0) end)

@@ -19,7 +19,7 @@
 val g_pool = arrayref_make_elt<Int>(i2sz(16777216), 0)
 val g_top = ref<Int>(0)
 val g_start = arrayref_make_elt<Int>(i2sz(262144), 0)
-val g_len = arrayref_make_elt<Int>(i2sz(262144), 0)
+val g_length = arrayref_make_elt<Int>(i2sz(262144), 0)
 val g_text_count = ref<Int>(0)
 val g_marks = arrayref_make_elt<Int>(i2sz(512), 0)
 val g_mark_count = ref<Int>(0)
@@ -124,7 +124,7 @@ in
   else if slot >= 262144 then let val () = fatal("the table of texts is full") in 0 end
   else let
     val () = g_start[slot] := start
-    val () = g_len[slot] := len
+    val () = g_length[slot] := len
     val () = (!g_text_count := slot + 1)
   in slot end
 end
@@ -141,7 +141,7 @@ implement text_start (text) =
 implement text_length (text) =
   if text < 0 then 0
   else if text >= 262144 then 0
-  else let val len = g_len[text] in if len < 0 then 0 else len end
+  else let val len = g_length[text] in if len < 0 then 0 else len end
 
 (* The byte i of text, 0 outside it *)
 #pub fn at (text: Int, i: Int): Int
@@ -181,38 +181,38 @@ end
 (* ------------------------------------------------------------------ *)
 (* Making texts *)
 
-(* The bytes of source written at dst, the position after them *)
-fun put_go {n:nat}{i:nat | i <= n} .<n - i>. (dst: Int, source: Int, len: int n, i: int i): void =
+(* The bytes of source written at destination, the position after them *)
+fun put_go {n:nat}{i:nat | i <= n} .<n - i>. (destination: Int, source: Int, len: int n, i: int i): void =
   if i >= len then ()
   else let
-    val () = pool_set(dst + i, pool_get(source + i))
-  in put_go(dst, source, len, i + 1) end
+    val () = pool_set(destination + i, pool_get(source + i))
+  in put_go(destination, source, len, i + 1) end
 
-fn put_text (dst: Int, text: Int): Int = let
+fn put_text (destination: Int, text: Int): Int = let
   val len = text_length(text)
-  val () = put_go(dst, text_start(text), len, 0)
-in dst + len end
+  val () = put_go(destination, text_start(text), len, 0)
+in destination + len end
 
-fun put_lit {n:nat}{i:nat | i <= n} .<n - i>.
-  (lit: string n, len: int n, i: int i, dst: Int): void =
+fun put_literal {n:nat}{i:nat | i <= n} .<n - i>.
+  (literal: string n, len: int n, i: int i, destination: Int): void =
   if i >= len then ()
   else let
-    val () = pool_set(dst + i, char2int0(string_get_at(lit, i)))
-  in put_lit(lit, len, i + 1, dst) end
+    val () = pool_set(destination + i, char2int0(string_get_at(literal, i)))
+  in put_literal(literal, len, i + 1, destination) end
 
-fn lit_len {n:nat} (lit: string n): int n = g1u2i(string1_length(lit))
+fn literal_length {n:nat} (literal: string n): int n = g1u2i(string1_length(literal))
 
-#pub fn lit_size {n:nat} (lit: string n): int n
+#pub fn literal_size {n:nat} (literal: string n): int n
 
-implement lit_size (lit) = lit_len(lit)
+implement literal_size (literal) = literal_length(literal)
 
 (* A text of the bytes of the literal *)
-#pub fn text_literal {n:nat} (lit: string n): Int
+#pub fn text_literal {n:nat} (literal: string n): Int
 
-implement text_literal (lit) = let
-  val len = lit_len(lit)
+implement text_literal (literal) = let
+  val len = literal_length(literal)
   val start = !g_top
-  val () = put_lit(lit, len, 0, start)
+  val () = put_literal(literal, len, 0, start)
   val () = (!g_top := start + len)
 in text_new(start, len) end
 
@@ -329,90 +329,90 @@ in
   else same_go(left, right, len, 0)
 end
 
-fun starts_go {n:nat}{i:nat | i <= n} .<n - i>. (text: Int, pos: Int, pat: Int, len: int n, i: int i): bool =
+fun starts_go {n:nat}{i:nat | i <= n} .<n - i>. (text: Int, position: Int, pattern: Int, len: int n, i: int i): bool =
   if i >= len then true
-  else if pool_get(text_start(text) + pos + i) = pool_get(text_start(pat) + i) then starts_go(text, pos, pat, len, i + 1)
+  else if pool_get(text_start(text) + position + i) = pool_get(text_start(pattern) + i) then starts_go(text, position, pattern, len, i + 1)
   else false
 
-(* Whether text from the position pos starts with the text pat *)
-#pub fn text_starts (text: Int, pos: Int, pat: Int): bool
+(* Whether text from the position position starts with the text pattern *)
+#pub fn text_starts (text: Int, position: Int, pattern: Int): bool
 
-implement text_starts (text, pos, pat) = let
-  val len = text_length(pat)
+implement text_starts (text, position, pattern) = let
+  val len = text_length(pattern)
 in
-  if pos < 0 then false
-  else if pos + len > text_length(text) then false
-  else starts_go(text, pos, pat, len, 0)
+  if position < 0 then false
+  else if position + len > text_length(text) then false
+  else starts_go(text, position, pattern, len, 0)
 end
 
-fun lit_match {n:nat}{i:nat | i <= n} .<n - i>.
-  (text: Int, pos: Int, lit: string n, len: int n, i: int i): bool =
+fun literal_match {n:nat}{i:nat | i <= n} .<n - i>.
+  (text: Int, position: Int, literal: string n, len: int n, i: int i): bool =
   if i >= len then true
-  else if at(text, pos + i) = char2int0(string_get_at(lit, i)) then lit_match(text, pos, lit, len, i + 1)
+  else if at(text, position + i) = char2int0(string_get_at(literal, i)) then literal_match(text, position, literal, len, i + 1)
   else false
 
-(* Whether text from the position pos starts with the literal *)
-#pub fn text_starts_literal {n:nat} (text: Int, pos: Int, lit: string n): bool
+(* Whether text from the position position starts with the literal *)
+#pub fn text_starts_literal {n:nat} (text: Int, position: Int, literal: string n): bool
 
-implement text_starts_literal (text, pos, lit) =
-  if pos < 0 then false
-  else if pos + lit_len(lit) > text_length(text) then false
-  else lit_match(text, pos, lit, lit_len(lit), 0)
+implement text_starts_literal (text, position, literal) =
+  if position < 0 then false
+  else if position + literal_length(literal) > text_length(text) then false
+  else literal_match(text, position, literal, literal_length(literal), 0)
 
-#pub fn text_eq_literal {n:nat} (text: Int, lit: string n): bool
+#pub fn text_eq_literal {n:nat} (text: Int, literal: string n): bool
 
-implement text_eq_literal (text, lit) =
-  if text_length(text) <> lit_len(lit) then false else lit_match(text, 0, lit, lit_len(lit), 0)
+implement text_eq_literal (text, literal) =
+  if text_length(text) <> literal_length(literal) then false else literal_match(text, 0, literal, literal_length(literal), 0)
 
-fun find_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, pat: Int, pos: Int, last: Int): $R.option(Int) =
+fun find_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, pattern: Int, position: Int, last: Int): $R.option(Int) =
   if fuel <= 0 then $R.none()
-  else if pos > last then $R.none()
-  else if text_starts(text, pos, pat) then $R.some(pos)
-  else find_go(fuel - 1, text, pat, pos + 1, last)
+  else if position > last then $R.none()
+  else if text_starts(text, position, pattern) then $R.some(position)
+  else find_go(fuel - 1, text, pattern, position + 1, last)
 
-(* The first position at or after from where text has pat, if there is one *)
-#pub fn text_find (text: Int, pat: Int, from: Int): $R.option(Int)
+(* The first position at or after from where text has pattern, if there is one *)
+#pub fn text_find (text: Int, pattern: Int, from: Int): $R.option(Int)
 
-implement text_find (text, pat, from) = let
+implement text_find (text, pattern, from) = let
   val len = text_length(text)
   val first = (if from < 0 then 0 else from): Int
-in find_go(len + 1, text, pat, first, len - text_length(pat)) end
+in find_go(len + 1, text, pattern, first, len - text_length(pattern)) end
 
-fun find_lit_go {fuel:nat}{n:nat} .<fuel>. (fuel: int fuel, text: Int, lit: string n, pos: Int, last: Int): $R.option(Int) =
+fun find_literal_go {fuel:nat}{n:nat} .<fuel>. (fuel: int fuel, text: Int, literal: string n, position: Int, last: Int): $R.option(Int) =
   if fuel <= 0 then $R.none()
-  else if pos > last then $R.none()
-  else if text_starts_literal(text, pos, lit) then $R.some(pos)
-  else find_lit_go(fuel - 1, text, lit, pos + 1, last)
+  else if position > last then $R.none()
+  else if text_starts_literal(text, position, literal) then $R.some(position)
+  else find_literal_go(fuel - 1, text, literal, position + 1, last)
 
-#pub fn text_find_literal {n:nat} (text: Int, lit: string n, from: Int): $R.option(Int)
+#pub fn text_find_literal {n:nat} (text: Int, literal: string n, from: Int): $R.option(Int)
 
-implement text_find_literal (text, lit, from) = let
+implement text_find_literal (text, literal, from) = let
   val len = text_length(text)
   val first = (if from < 0 then 0 else from): Int
-in find_lit_go(len + 1, text, lit, first, len - lit_len(lit)) end
+in find_literal_go(len + 1, text, literal, first, len - literal_length(literal)) end
 
-fun count_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, pat: Int, len: Int, found: $R.option(Int), count: Int): Int =
+fun count_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, pattern: Int, len: Int, found: $R.option(Int), count: Int): Int =
   if fuel <= 0 then let val () = $R.option_discard<Int>(found) in count end
   else
     (case+ found of
     | ~$R.none() => count
-    | ~$R.some(pos) => count_go(fuel - 1, text, pat, len, text_find(text, pat, pos + len), count + 1))
+    | ~$R.some(position) => count_go(fuel - 1, text, pattern, len, text_find(text, pattern, position + len), count + 1))
 
-(* How many times pat occurs in text, not overlapping *)
-#pub fn text_count (text: Int, pat: Int): Int
+(* How many times pattern occurs in text, not overlapping *)
+#pub fn text_count (text: Int, pattern: Int): Int
 
-implement text_count (text, pat) = let
-  val len = text_length(pat)
-in if len <= 0 then 0 else count_go(text_length(text) + 1, text, pat, len, text_find(text, pat, 0), 0) end
+implement text_count (text, pattern) = let
+  val len = text_length(pattern)
+in if len <= 0 then 0 else count_go(text_length(text) + 1, text, pattern, len, text_find(text, pattern, 0), 0) end
 
 fun replace_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, old: Int, new: Int, len: Int, from: Int, found: $R.option(Int), cursor: Int): Int =
   if fuel <= 0 then let val () = $R.option_discard<Int>(found) in cursor end
   else
     (case+ found of
     | ~$R.none() => put_text(cursor, text_sub(text, from, text_length(text)))
-    | ~$R.some(pos) => let
-        val next = put_text(put_text(cursor, text_sub(text, from, pos)), new)
-      in replace_go(fuel - 1, text, old, new, len, pos + len, text_find(text, old, pos + len), next) end)
+    | ~$R.some(position) => let
+        val next = put_text(put_text(cursor, text_sub(text, from, position)), new)
+      in replace_go(fuel - 1, text, old, new, len, position + len, text_find(text, old, position + len), next) end)
 
 (* text with each occurrence of old, from the left and not overlapping, replaced by new *)
 #pub fn text_replace (text: Int, old: Int, new: Int): Int
@@ -508,6 +508,13 @@ fun print_go {n:nat}{i:nat | i <= n} .<n - i>. (text: Int, len: int n, i: int i)
 
 implement text_print (text) = print_go(text, text_length(text), 0)
 
+(* Says the message once, as fatal does a string, and fails *)
+#pub fn fatal_text (message: Int): void
+
+implement fatal_text (message) = let
+  val () = (if !g_failed then () else let val () = print!("error: ") val () = text_print(message) in println! () end)
+in !g_failed := true end
+
 (* ------------------------------------------------------------------ *)
 (* The names a generator has written, kept across the marks: one text, a name and a newline each *)
 
@@ -542,9 +549,9 @@ in
   in !g_registry_length := first + len + 1 end
 end
 
-fun registry_same {n:nat}{i:nat | i <= n} .<n - i>. (text: Int, len: int n, i: int i, pos: Int): bool =
+fun registry_same {n:nat}{i:nat | i <= n} .<n - i>. (text: Int, len: int n, i: int i, position: Int): bool =
   if i >= len then true
-  else if registry_get(pos + i) = at(text, i) then registry_same(text, len, i + 1, pos)
+  else if registry_get(position + i) = at(text, i) then registry_same(text, len, i + 1, position)
   else false
 
 fun registry_line_end {fuel:nat} .<fuel>. (fuel: int fuel, line_end: Int, total: Int): Int =
@@ -553,14 +560,14 @@ fun registry_line_end {fuel:nat} .<fuel>. (fuel: int fuel, line_end: Int, total:
   else if registry_get(line_end) = 10 then line_end
   else registry_line_end(fuel - 1, line_end + 1, total)
 
-fun registry_scan {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, len: Int, pos: Int, total: Int): bool =
+fun registry_scan {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, len: Int, position: Int, total: Int): bool =
   if fuel <= 0 then false
-  else if pos >= total then false
+  else if position >= total then false
   else let
-    val line_end = registry_line_end(1048576, pos, total)
+    val line_end = registry_line_end(1048576, position, total)
   in
-    if line_end - pos = len then
-      (if registry_same(text, text_length(text), 0, pos) then true else registry_scan(fuel - 1, text, len, line_end + 1, total))
+    if line_end - position = len then
+      (if registry_same(text, text_length(text), 0, position) then true else registry_scan(fuel - 1, text, len, line_end + 1, total))
     else registry_scan(fuel - 1, text, len, line_end + 1, total)
   end
 

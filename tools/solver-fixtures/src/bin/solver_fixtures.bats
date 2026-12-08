@@ -27,33 +27,33 @@ staload "vacuity.sats"
 staload "guards.sats"
 
 (* Whether the flag is among the arguments *)
-fun flag_present {fuel:nat} .<fuel>. (fuel: int fuel, args: ints, flag: Int): bool =
-  if fuel <= 0 then let val () = list_vt_free<Int>(args) in false end
+fun flag_present {fuel:nat} .<fuel>. (fuel: int fuel, arguments: ints, flag: Int): bool =
+  if fuel <= 0 then let val () = list_vt_free<Int>(arguments) in false end
   else
-    (case+ args of
+    (case+ arguments of
     | ~list_vt_nil() => false
-    | ~list_vt_cons(arg, rest) =>
-      if text_eq(arg, flag) then let val () = list_vt_free<Int>(rest) in true end
+    | ~list_vt_cons(argument, rest) =>
+      if text_eq(argument, flag) then let val () = list_vt_free<Int>(rest) in true end
       else flag_present(fuel - 1, rest, flag))
 
 (* The argument after the flag, or the default *)
-fun value_go {fuel:nat} .<fuel>. (fuel: int fuel, args: ints, flag: Int, default: Int): Int =
-  if fuel <= 0 then let val () = list_vt_free<Int>(args) in default end
+fun value_go {fuel:nat} .<fuel>. (fuel: int fuel, arguments: ints, flag: Int, default: Int): Int =
+  if fuel <= 0 then let val () = list_vt_free<Int>(arguments) in default end
   else
-    (case+ args of
+    (case+ arguments of
     | ~list_vt_nil() => default
-    | ~list_vt_cons(arg, rest) =>
-      if text_eq(arg, flag) then
+    | ~list_vt_cons(argument, rest) =>
+      if text_eq(argument, flag) then
         (case+ rest of
         | ~list_vt_nil() => let val () = fatal("a flag has no value") in default end
         | ~list_vt_cons(value, extra) => let val () = list_vt_free<Int>(extra) in value end)
       else value_go(fuel - 1, rest, flag, default))
 
 (* The line of a package in a lock text: from its name to the end of the line *)
-fn lock_line (text: Int, pkg: Int): $R.option(Int) = let
+fn lock_line (text: Int, package: Int): $R.option(Int) = let
   val whole = text_concat2(text_literal("\n"), text)
 in
-  (case+ text_find(whole, text_concat3(text_literal("\n"), pkg, text_literal(" ")), 0) of
+  (case+ text_find(whole, text_concat3(text_literal("\n"), package, text_literal(" ")), 0) of
   | ~$R.none() => $R.none()
   | ~$R.some(found) =>
     (case+ text_find_literal(whole, "\n", found + 1) of
@@ -65,34 +65,34 @@ fn lock_differs (): void =
   fatal("the lock of this tool and the lock of quire differ for a package whose text the fixtures are written from: relock tools/solver-fixtures")
 
 (* The packages this tool reads are the ones quire locks: the same line in both locks, or the fixtures are of other text *)
-fn lock_matches (quire: Int, tool: Int, pkg: Int): void =
-  (case+ lock_line(quire, pkg) of
+fn lock_matches (quire: Int, tool: Int, package: Int): void =
+  (case+ lock_line(quire, package) of
   | ~$R.none() => lock_differs()
   | ~$R.some(quire_line) =>
-    (case+ lock_line(tool, pkg) of
+    (case+ lock_line(tool, package) of
     | ~$R.none() => lock_differs()
     | ~$R.some(tool_line) => if text_eq(quire_line, tool_line) then () else lock_differs()))
 
 fn lock_check (root: Int, lock: Int): void =
   (case+ io_read(text_concat2(root, text_literal("/bats.lock"))) of
-  | ~$R.err(_) => fatal("cannot read a bats.lock")
+  | ~$R.err(why) => io_say(text_literal("cannot read the lock of quire"), text_concat2(root, text_literal("/bats.lock")), why)
   | ~$R.ok(quire) =>
     (case+ io_read(lock) of
-    | ~$R.err(_) => fatal("cannot read a bats.lock")
+    | ~$R.err(why) => io_say(text_literal("cannot read the lock of this tool"), lock, why)
     | ~$R.ok(tool) => let
         val () = lock_matches(quire, tool, text_literal("array"))
         val () = lock_matches(quire, tool, text_literal("arith"))
       in lock_matches(quire, tool, text_literal("css")) end))
 
 fn run (name: Int): void =
-  if text_eq_literal(name, "shade") then gen_shade()
-  else if text_eq_literal(name, "blend") then gen_blend()
-  else if text_eq_literal(name, "contrast") then gen_contrast()
-  else if text_eq_literal(name, "harmony") then gen_harmony()
-  else if text_eq_literal(name, "luminance") then gen_luminance()
-  else if text_eq_literal(name, "lemmas") then gen_lemmas()
-  else if text_eq_literal(name, "vacuity") then gen_vacuity()
-  else if text_eq_literal(name, "guards") then gen_guards()
+  if text_eq_literal(name, "shade") then generate_shade()
+  else if text_eq_literal(name, "blend") then generate_blend()
+  else if text_eq_literal(name, "contrast") then generate_contrast()
+  else if text_eq_literal(name, "harmony") then generate_harmony()
+  else if text_eq_literal(name, "luminance") then generate_luminance()
+  else if text_eq_literal(name, "lemmas") then generate_lemmas()
+  else if text_eq_literal(name, "vacuity") then generate_vacuity()
+  else if text_eq_literal(name, "guards") then generate_guards()
   else fatal("no such generator")
 
 fn summary (name: Int, check: bool): void = let
@@ -114,6 +114,6 @@ in
 end
 
 implement main0 () =
-  (case+ io_args() of
+  (case+ io_arguments() of
   | ~list_vt_nil() => fatal("usage: solver_fixtures GENERATOR [--check] [--root DIR] [--modules DIR] [--lock FILE]")
   | ~list_vt_cons(name, rest) => generate(name, rest))

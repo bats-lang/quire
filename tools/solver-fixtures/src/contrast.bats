@@ -98,18 +98,18 @@ fun pairs_go {fuel:nat} .<fuel>. (fuel: int fuel, head: Int, i: Int, state: pair
   if fuel <= 0 then state
   else if i >= 40 then state
   else let
-    val first = (if i < 8 then fixed_first(i) else rand_below(16777216)): Int
-    val second = (if i < 8 then fixed_second(i) else rand_below(16777216)): Int
+    val first = (if i < 8 then fixed_first(i) else random_below(16777216)): Int
+    val second = (if i < 8 then fixed_second(i) else random_below(16777216)): Int
     val ~PairState(rejected, accept) = state
   in pairs_go(fuel - 1, head, i + 1, pair_step(head, first, second, accept, rejected)) end
 
-#pub fn gen_contrast (): void
+#pub fn generate_contrast (): void
 
-implement gen_contrast () =
-  (case+ io_read(text_concat2(modules_dir(), text_literal("/css/src/contrast.bats"))) of
-  | ~$R.err(_) => fatal("css's contrast.bats is not in the modules directory")
-  | ~$R.ok(src) => let
-      val lines = list_vt_reverse<Int>(lin_read(src))
+implement generate_contrast () =
+  (case+ io_read(text_concat2(modules_directory(), text_literal("/css/src/contrast.bats"))) of
+  | ~$R.err(why) => io_say(text_literal("css's contrast.bats cannot be read"), text_literal("css/src/contrast.bats"), why)
+  | ~$R.ok(module_text) => let
+      val lines = list_vt_reverse<Int>(lin_read(module_text))
     in
       if list_vt_length<Int>(lines) <> 256 then let
         val () = list_vt_free<Int>(lines)
@@ -118,7 +118,7 @@ implement gen_contrast () =
         val hats = text_concat3(text_literal("dataprop LIN(int, int, int) =\n"), text_join(text_literal("\n"), lines), luminance_dataprops())
         val head = text_concat4(text_literal("#include \"share/atspre_staload.hats\"\n(* the sRGB table, luminance and contrast of css (css/src/contrast.bats, 2026.9.28.58088), copied so a fixture\n   needs the prelude only; solver_fixtures contrast writes the fixtures that use it *)\n"),
           hats, text_literal("\n"), text_literal(""))
-        val () = rand_seed(594)
+        val () = random_seed(594)
         val ~PairState(_, claims) = pairs_go(64, head, 0, PairState(0, list_vt_nil()))
       in emit(Accept(), text_literal("contrast-boundaries"), text_concat3(head, text_join(text_literal("\n"), list_vt_reverse<Int>(claims)), text_literal("\n")), text_literal("css's table")) end
     end)

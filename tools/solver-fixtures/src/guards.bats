@@ -48,19 +48,19 @@ fn balanced (text: Int, start: Int): Int =
   | ~$R.some(stop) => stop)
 
 (* The pieces of text at the separator outside any bracket (a doubled separator is not one), in reverse *)
-fun split_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, len: Int, i: Int, depth: Int, from: Int, sep: Int, pieces: ints): ints =
+fun split_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, len: Int, i: Int, depth: Int, from: Int, separator: Int, pieces: ints): ints =
   if fuel <= 0 then pieces
   else if i >= len then list_vt_cons(text_sub(text, from, len), pieces)
   else let
     val byte = at(text, i)
     val depth_after = (if is_open(byte) then depth + 1 else if is_close(byte) then depth - 1 else depth): Int
-    val doubled = (byte = sep && (at(text, i + 1) = sep || (i > 0 && at(text, i - 1) = sep))): bool
+    val doubled = (byte = separator && (at(text, i + 1) = separator || (i > 0 && at(text, i - 1) = separator))): bool
   in
-    if byte = sep && depth_after = 0 && ~doubled then split_go(fuel - 1, text, len, i + 1, depth_after, i + 1, sep, list_vt_cons(text_sub(text, from, i), pieces))
-    else split_go(fuel - 1, text, len, i + 1, depth_after, from, sep, pieces)
+    if byte = separator && depth_after = 0 && ~doubled then split_go(fuel - 1, text, len, i + 1, depth_after, i + 1, separator, list_vt_cons(text_sub(text, from, i), pieces))
+    else split_go(fuel - 1, text, len, i + 1, depth_after, from, separator, pieces)
   end
 
-fn split_top (text: Int, sep: Int): ints = list_vt_reverse<Int>(split_go(1048576, text, text_length(text), 0, 0, 0, sep, list_vt_nil()))
+fn split_top (text: Int, separator: Int): ints = list_vt_reverse<Int>(split_go(1048576, text, text_length(text), 0, 0, 0, separator, list_vt_nil()))
 
 (* The trimmed pieces that are not empty, in reverse *)
 fun nonempty_go {fuel:nat} .<fuel>. (fuel: int fuel, parts: ints, kept: ints): ints =
@@ -72,7 +72,7 @@ fun nonempty_go {fuel:nat} .<fuel>. (fuel: int fuel, parts: ints, kept: ints): i
         val piece = text_trim(part)
       in nonempty_go(fuel - 1, rest, (if text_length(piece) > 0 then list_vt_cons(piece, kept) else kept): ints) end)
 
-fn pieces (text: Int, sep: Int): ints = list_vt_reverse<Int>(nonempty_go(262144, split_top(text, sep), list_vt_nil()))
+fn pieces (text: Int, separator: Int): ints = list_vt_reverse<Int>(nonempty_go(262144, split_top(text, separator), list_vt_nil()))
 
 (* The parts without the first *)
 fn after_first (parts: ints): ints =
@@ -94,23 +94,23 @@ fun word_run {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, i: Int): Int =
   else if is_word(at(text, i)) then word_run(fuel - 1, text, i + 1)
   else i
 
-fun ident_run {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, i: Int): Int =
+fun identifier_run {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, i: Int): Int =
   if fuel <= 0 then i
-  else if is_word(at(text, i)) || at(text, i) = 39 then ident_run(fuel - 1, text, i + 1)
+  else if is_word(at(text, i)) || at(text, i) = 39 then identifier_run(fuel - 1, text, i + 1)
   else i
 
 (* The keyword at i followed by at least one space: the position after the spaces *)
-fn word_then_space {n:nat} (text: Int, i: Int, lit: string n): $R.option(Int) =
-  if ~(text_starts_literal(text, i, lit)) then $R.none()
+fn word_then_space {n:nat} (text: Int, i: Int, literal: string n): $R.option(Int) =
+  if ~(text_starts_literal(text, i, literal)) then $R.none()
   else let
-    val after = i + lit_size(lit)
+    val after = i + literal_size(literal)
   in if is_space(at(text, after)) then $R.some(skip_space(1048576, text, after)) else $R.none() end
 
 (* The position after `and\s+` when a line of a family continues with `and NAME(` there *)
-fn and_at (text: Int, pos: Int): $R.option(Int) =
-  if ~(pos = 0 || at(text, pos - 1) = 10) then $R.none()
+fn and_at (text: Int, position: Int): $R.option(Int) =
+  if ~(position = 0 || at(text, position - 1) = 10) then $R.none()
   else
-    (case+ word_then_space(text, pos, "and") of
+    (case+ word_then_space(text, position, "and") of
     | ~$R.none() => $R.none()
     | ~$R.some(after_and) => let
         val word_stop = word_run(1048576, text, after_and)
@@ -121,13 +121,13 @@ fn and_at (text: Int, pos: Int): $R.option(Int) =
       end)
 
 (* The sections of a family block, in reverse: the text split before each `and NAME(` line, the `and ` itself dropped *)
-fun sections_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, len: Int, pos: Int, from: Int, sections: ints): ints =
+fun sections_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, len: Int, position: Int, from: Int, sections: ints): ints =
   if fuel <= 0 then sections
-  else if pos >= len then list_vt_cons(text_sub(text, from, len), sections)
+  else if position >= len then list_vt_cons(text_sub(text, from, len), sections)
   else
-    (case+ and_at(text, pos) of
-    | ~$R.none() => sections_go(fuel - 1, text, len, pos + 1, from, sections)
-    | ~$R.some(after_and) => sections_go(fuel - 1, text, len, after_and, after_and, list_vt_cons(text_sub(text, from, pos), sections)))
+    (case+ and_at(text, position) of
+    | ~$R.none() => sections_go(fuel - 1, text, len, position + 1, from, sections)
+    | ~$R.some(after_and) => sections_go(fuel - 1, text, len, after_and, after_and, list_vt_cons(text_sub(text, from, position), sections)))
 
 (* A position and whether the keyword was found there; the position is otherwise the one given *)
 fn position_or (found: $R.option(Int), otherwise: Int): @(Int, bool) =
@@ -135,7 +135,7 @@ fn position_or (found: $R.option(Int), otherwise: Int): @(Int, bool) =
   | ~$R.none() => @(otherwise, false)
   | ~$R.some(position) => @(position, true))
 
-(* The head of a section, `[#pub ][family ]NAME[(args)] =`: the end of it after the `=`, and the name *)
+(* The head of a section, `[#pub ][family ]NAME[(arguments)] =`: the end of it after the `=`, and the name *)
 fn section_head (text: Int, first: bool): $R.option(@(Int, Int)) = let
   val first_char = skip_space(1048576, text, 0)
   val @(after_pub, _) = position_or(word_then_space(text, first_char, "#pub"), first_char)
@@ -220,7 +220,7 @@ fn make_constructor (family: Int, piece: Int): $R.option(constructor) = let
 in
   if ~(is_start(at(text, name_start))) then let val () = fatal("a constructor has no name") in $R.none() end
   else let
-    val name_end = ident_run(1048576, text, name_start)
+    val name_end = identifier_run(1048576, text, name_start)
     val has_indices = (at(text, name_end) = 40): bool
     val indices_end = (if has_indices then balanced(text, name_end) else name_end + 2): Int
     val indices = (if has_indices then text_sub(text, name_end, indices_end) else text_literal("()")): Int
@@ -286,37 +286,37 @@ in premises_of(rest) end
 (* Shifting an atom by one: weaken, and the names of the fixtures: slug *)
 
 (* The index of the operator in the atom outside any bracket (a `<` or `>` is not the start of `<=` or `>=`) *)
-fun op_go {n:nat} {fuel:nat} .<fuel>. (fuel: int fuel, atom: Int, lit: string n, len: int n, i: Int, depth: Int): $R.option(Int) =
+fun operator_go {n:nat} {fuel:nat} .<fuel>. (fuel: int fuel, atom: Int, literal: string n, len: int n, i: Int, depth: Int): $R.option(Int) =
   if fuel <= 0 then $R.none()
   else if i >= text_length(atom) then $R.none()
   else let
     val byte = at(atom, i)
   in
-    if is_open(byte) then op_go(fuel - 1, atom, lit, len, i + 1, depth + 1)
-    else if is_close(byte) then op_go(fuel - 1, atom, lit, len, i + 1, depth - 1)
-    else if depth = 0 && text_starts_literal(atom, i, lit) then
-      (if len = 1 && at(atom, i + 1) = 61 then op_go(fuel - 1, atom, lit, len, i + 1, depth) else $R.some(i))
-    else op_go(fuel - 1, atom, lit, len, i + 1, depth)
+    if is_open(byte) then operator_go(fuel - 1, atom, literal, len, i + 1, depth + 1)
+    else if is_close(byte) then operator_go(fuel - 1, atom, literal, len, i + 1, depth - 1)
+    else if depth = 0 && text_starts_literal(atom, i, literal) then
+      (if len = 1 && at(atom, i + 1) = 61 then operator_go(fuel - 1, atom, literal, len, i + 1, depth) else $R.some(i))
+    else operator_go(fuel - 1, atom, literal, len, i + 1, depth)
   end
 
 (* The atom shifted: `left <= (right) + amount` for the upper bounds and an equality, `(left) + amount > right` for the lower;
    none when the atom has no such operator *)
-fn try_op {n:nat} (atom: Int, lit: string n, amount: Int): $R.option(Int) =
-  (case+ op_go(1048576, atom, lit, lit_size(lit), 0, 0) of
+fn try_operator {n:nat} (atom: Int, literal: string n, amount: Int): $R.option(Int) =
+  (case+ operator_go(1048576, atom, literal, literal_size(literal), 0, 0) of
   | ~$R.none() => $R.none()
   | ~$R.some(at_op) => let
       val left = text_trim(text_sub(atom, 0, at_op))
-      val right = text_trim(text_sub(atom, at_op + lit_size(lit), text_length(atom)))
-      val upper = (text_eq_literal(text_literal(lit), "<") || text_eq_literal(text_literal(lit), "<=") || text_eq_literal(text_literal(lit), "=="))
+      val right = text_trim(text_sub(atom, at_op + literal_size(literal), text_length(atom)))
+      val upper = (text_eq_literal(text_literal(literal), "<") || text_eq_literal(text_literal(literal), "<=") || text_eq_literal(text_literal(literal), "=="))
     in
       if upper then let
-        val comparison = (if text_eq_literal(text_literal(lit), "==") then text_literal("<=") else text_literal(lit)): Int
+        val comparison = (if text_eq_literal(text_literal(literal), "==") then text_literal("<=") else text_literal(literal)): Int
       in $R.some(text_concat6(left, text_literal(" "), comparison, text_literal(" ("), right, text_concat2(text_literal(") + "), text_of_int(amount)))) end
-      else $R.some(text_concat6(text_literal("("), left, text_literal(") + "), text_of_int(amount), text_literal(" "), text_concat3(text_literal(lit), text_literal(" "), right)))
+      else $R.some(text_concat6(text_literal("("), left, text_literal(") + "), text_of_int(amount), text_literal(" "), text_concat3(text_literal(literal), text_literal(" "), right)))
     end)
 
-fn has_literal {n:nat} (atom: Int, lit: string n): bool =
-  (case+ text_find_literal(atom, lit, 0) of
+fn has_literal {n:nat} (atom: Int, literal: string n): bool =
+  (case+ text_find_literal(atom, literal, 0) of
   | ~$R.none() => false
   | ~$R.some(_) => true)
 
@@ -324,19 +324,19 @@ fn has_literal {n:nat} (atom: Int, lit: string n): bool =
 fn weaken (atom: Int, amount: Int): $R.option(Int) =
   if has_literal(atom, "||") || has_literal(atom, "&&") || has_literal(atom, "!=") then $R.none()
   else
-    (case+ try_op(atom, "<=", amount) of
+    (case+ try_operator(atom, "<=", amount) of
     | ~$R.some(form) => $R.some(form)
     | ~$R.none() =>
-      (case+ try_op(atom, ">=", amount) of
+      (case+ try_operator(atom, ">=", amount) of
       | ~$R.some(form) => $R.some(form)
       | ~$R.none() =>
-        (case+ try_op(atom, "==", amount) of
+        (case+ try_operator(atom, "==", amount) of
         | ~$R.some(form) => $R.some(form)
         | ~$R.none() =>
-          (case+ try_op(atom, "<", amount) of
+          (case+ try_operator(atom, "<", amount) of
           | ~$R.some(form) => $R.some(form)
           | ~$R.none() =>
-            (case+ try_op(atom, ">", amount) of
+            (case+ try_operator(atom, ">", amount) of
             | ~$R.some(form) => $R.some(form)
             | ~$R.none() => let val () = fatal("an atom has no comparison") in $R.none() end)))))
 
@@ -507,7 +507,7 @@ fn probe (label: Int, body: Int, made: constructor, group_index: Int, atom_index
   val arguments = arguments_go(4096, constructor_premises(made), 1, list_vt_nil())
   val text = text_concat6(text_literal("prfn "), probe_name, text_literal(" "), shifted, text_literal(" ("), text_concat6(arguments, text_literal("): "), result_type(made), text_literal(" = "), applied(made), text_literal("")))
   val head = text_concat6(text_literal("(* quire "), label, text_literal(" "), constructor_family(made), text_literal(", copied: see solver_fixtures guards.\n   "), text_literal(""))
-  val @(dir, note) =
+  val @(directory, note) =
     (case+ redundant(name, atom) of
     | ~$R.some(why) =>
       @(Accept(), text_concat6(text_literal("Redundant guard atom `"), atom, text_literal("` of "), name, text_literal(": the others imply it ("),
@@ -516,7 +516,7 @@ fn probe (label: Int, body: Int, made: constructor, group_index: Int, atom_index
       @(Reject(), text_concat6(text_literal("False variant: the guard atom `"), atom, text_literal("` of "), name, text_literal(" shifted by "),
         text_concat5(text_of_int(amount), text_literal(": `"), shifted_atom, text_literal("` *)\n"), text_literal(""))))): @(fixture_dir, Int)
   val file = text_concat6(fixture_wrap(text_concat2(head, note), body), text_literal("\n"), dollar_strip(text), text_literal("\n"), text_literal(""), text_literal(""))
-  val () = emit(dir, fixture, file, text_literal("the modules"))
+  val () = emit(directory, fixture, file, text_literal("the modules"))
   val () = mark_pop()
 in list_vt_cons(base, seen) end
 
@@ -630,10 +630,10 @@ fun blocks_go {fuel:nat} .<fuel>. (fuel: int fuel, block: Int, lead: Int, satisf
        then (if satisfiable then satisfiable_block(block) else guard_block(block)) else ())
   in blocks_go(fuel - 1, block + 1, lead, satisfiable) end
 
-#pub fn gen_guards (): void
+#pub fn generate_guards (): void
 
-implement gen_guards () = let
-  val () = world_load(emit_root(), modules_dir())
+implement generate_guards () = let
+  val () = world_load(emit_root(), modules_directory())
 in
   if failed() then ()
   else let

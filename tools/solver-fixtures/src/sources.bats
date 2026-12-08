@@ -54,7 +54,7 @@ datavtype home_modules =
   | HomeOne of (Int)
   | HomeMany
 
-(* The head of a block: its kind, whether it is #pub, bucket_index its name starts and how long it is *)
+(* The head of a block: its kind, whether it is #pub, where its name starts and how long it is *)
 typedef head = @(block_kind, bool, Int, Int)
 
 (* The tables of the blocks. Stored formats: a cell of g_block_kind and of g_block_state holds the code of a
@@ -246,16 +246,16 @@ fn blank_one (start: Int, written: Int, byte: int): Int =
   else if byte >= 128 && byte < 192 then written
   else let val () = pool_set(start + written, 32) in written + 1 end
 
-fun str_end {fuel:nat} .<fuel>. (fuel: int fuel, start: Int, len: Int, j: Int): Int =
+fun string_end {fuel:nat} .<fuel>. (fuel: int fuel, start: Int, len: Int, j: Int): Int =
   if fuel <= 0 then j
   else if j >= len then j
   else if pool_get(start + j) = 34 then j
-  else str_end(fuel - 1, start, len, j + ((if pool_get(start + j) = 92 then 2 else 1): Int))
+  else string_end(fuel - 1, start, len, j + ((if pool_get(start + j) = 92 then 2 else 1): Int))
 
-fun blank_run {fuel:nat} .<fuel>. (fuel: int fuel, start: Int, pos: Int, stop: Int, written: Int): Int =
+fun blank_run {fuel:nat} .<fuel>. (fuel: int fuel, start: Int, position: Int, stop: Int, written: Int): Int =
   if fuel <= 0 then written
-  else if pos >= stop then written
-  else blank_run(fuel - 1, start, pos + 1, stop, blank_one(start, written, pool_get(start + pos)))
+  else if position >= stop then written
+  else blank_run(fuel - 1, start, position + 1, stop, blank_one(start, written, pool_get(start + position)))
 
 fun strip_go {fuel:nat} .<fuel>. (fuel: int fuel, start: Int, len: Int, i: Int, written: Int, depth: Int): Int =
   if fuel <= 0 then written
@@ -271,10 +271,10 @@ fun strip_go {fuel:nat} .<fuel>. (fuel: int fuel, start: Int, len: Int, i: Int, 
     else if depth > 0 then
       strip_go(fuel - 1, start, len, i + 1, blank_one(start, written, byte), depth)
     else if byte = 34 then let
-      val j = str_end(16777216, start, len, i + 1)
-      val stop = (if j + 1 > len then len else j + 1): Int
+      val quote_index = string_end(16777216, start, len, i + 1)
+      val stop = (if quote_index + 1 > len then len else quote_index + 1): Int
       val blanked = blank_run(16777216, start, i, stop, written)
-    in strip_go(fuel - 1, start, len, j + 1, blanked, depth) end
+    in strip_go(fuel - 1, start, len, quote_index + 1, blanked, depth) end
     else let
       val () = pool_set(start + written, byte)
     in strip_go(fuel - 1, start, len, i + 1, written + 1, depth) end
@@ -283,70 +283,70 @@ fun strip_go {fuel:nat} .<fuel>. (fuel: int fuel, start: Int, len: Int, i: Int, 
 (* ------------------------------------------------------------------ *)
 (* The heads of the blocks (lints/proofs_audit knows the same ones) *)
 
-fun pool_lit {n:nat}{i:nat | i <= n} .<n - i>.
-  (pos: Int, lit: string n, len: int n, i: int i): bool =
+fun pool_literal {n:nat}{i:nat | i <= n} .<n - i>.
+  (position: Int, literal: string n, len: int n, i: int i): bool =
   if i >= len then true
-  else if pool_get(pos + i) = char2int0(string_get_at(lit, i)) then pool_lit(pos, lit, len, i + 1)
+  else if pool_get(position + i) = char2int0(string_get_at(literal, i)) then pool_literal(position, literal, len, i + 1)
   else false
 
-fn pool_starts {n:nat} (pos: Int, line_end: Int, lit: string n): bool =
-  if pos + lit_size(lit) > line_end then false else pool_lit(pos, lit, lit_size(lit), 0)
+fn pool_starts {n:nat} (position: Int, line_end: Int, literal: string n): bool =
+  if position + literal_size(literal) > line_end then false else pool_literal(position, literal, literal_size(literal), 0)
 
-(* The kind word at pos, followed by a whitespace byte before line_end, with its length *)
-fn kind_try {n:nat} (pos: Int, line_end: Int, kind: block_kind, lit: string n): $R.option(@(block_kind, Int)) =
-  if pool_starts(pos, line_end, lit) then
-    (if pos + lit_size(lit) < line_end then
-      (if is_space(pool_get(pos + lit_size(lit))) then $R.some(@(kind, lit_size(lit)))
+(* The kind word at position, followed by a whitespace byte before line_end, with its length *)
+fn kind_try {n:nat} (position: Int, line_end: Int, kind: block_kind, literal: string n): $R.option(@(block_kind, Int)) =
+  if pool_starts(position, line_end, literal) then
+    (if position + literal_size(literal) < line_end then
+      (if is_space(pool_get(position + literal_size(literal))) then $R.some(@(kind, literal_size(literal)))
        else $R.none())
      else $R.none())
   else $R.none()
 
-fn kind_after {n:nat} (before: $R.option(@(block_kind, Int)), pos: Int, line_end: Int, kind: block_kind, lit: string n): $R.option(@(block_kind, Int)) =
+fn kind_after {n:nat} (before: $R.option(@(block_kind, Int)), position: Int, line_end: Int, kind: block_kind, literal: string n): $R.option(@(block_kind, Int)) =
   (case+ before of
   | ~$R.some(found) => $R.some(found)
-  | ~$R.none() => kind_try(pos, line_end, kind, lit))
+  | ~$R.none() => kind_try(position, line_end, kind, literal))
 
-fn kind_at (pos: Int, line_end: Int): $R.option(@(block_kind, Int)) = let
-  val tried_datasort = kind_try(pos, line_end, Datasort(), "datasort")
-  val tried_sortdef = kind_after(tried_datasort, pos, line_end, Sortdef(), "sortdef")
-  val tried_dataprop = kind_after(tried_sortdef, pos, line_end, Dataprop(), "dataprop")
-  val tried_dataview = kind_after(tried_dataprop, pos, line_end, Dataview(), "dataview")
-  val tried_prfun = kind_after(tried_dataview, pos, line_end, Prfun(), "prfun")
-  val tried_prfn = kind_after(tried_prfun, pos, line_end, Prfn(), "prfn")
-  val tried_primplement = kind_after(tried_prfn, pos, line_end, Primplement(), "primplement")
-  val tried_praxi = kind_after(tried_primplement, pos, line_end, Praxi(), "praxi")
-  val tried_stadef = kind_after(tried_praxi, pos, line_end, Stadef(), "stadef")
-  val tried_propdef = kind_after(tried_stadef, pos, line_end, Propdef(), "propdef")
-in kind_after(tried_propdef, pos, line_end, Absprop(), "absprop") end
+fn kind_at (position: Int, line_end: Int): $R.option(@(block_kind, Int)) = let
+  val tried_datasort = kind_try(position, line_end, Datasort(), "datasort")
+  val tried_sortdef = kind_after(tried_datasort, position, line_end, Sortdef(), "sortdef")
+  val tried_dataprop = kind_after(tried_sortdef, position, line_end, Dataprop(), "dataprop")
+  val tried_dataview = kind_after(tried_dataprop, position, line_end, Dataview(), "dataview")
+  val tried_prfun = kind_after(tried_dataview, position, line_end, Prfun(), "prfun")
+  val tried_prfn = kind_after(tried_prfun, position, line_end, Prfn(), "prfn")
+  val tried_primplement = kind_after(tried_prfn, position, line_end, Primplement(), "primplement")
+  val tried_praxi = kind_after(tried_primplement, position, line_end, Praxi(), "praxi")
+  val tried_stadef = kind_after(tried_praxi, position, line_end, Stadef(), "stadef")
+  val tried_propdef = kind_after(tried_stadef, position, line_end, Propdef(), "propdef")
+in kind_after(tried_propdef, position, line_end, Absprop(), "absprop") end
 
-fun skip_ws {fuel:nat} .<fuel>. (fuel: int fuel, pos: Int, line_end: Int): Int =
-  if fuel <= 0 then pos
-  else if pos >= line_end then pos
-  else if is_space(pool_get(pos)) then skip_ws(fuel - 1, pos + 1, line_end)
-  else pos
+fun skip_whitespace {fuel:nat} .<fuel>. (fuel: int fuel, position: Int, line_end: Int): Int =
+  if fuel <= 0 then position
+  else if position >= line_end then position
+  else if is_space(pool_get(position)) then skip_whitespace(fuel - 1, position + 1, line_end)
+  else position
 
-fun brace_close {fuel:nat} .<fuel>. (fuel: int fuel, pos: Int, line_end: Int): $R.option(Int) =
+fun brace_close {fuel:nat} .<fuel>. (fuel: int fuel, position: Int, line_end: Int): $R.option(Int) =
   if fuel <= 0 then $R.none()
-  else if pos >= line_end then $R.none()
-  else if pool_get(pos) = 125 then $R.some(pos)
-  else if pool_get(pos) = 123 then $R.none()
-  else brace_close(fuel - 1, pos + 1, line_end)
+  else if position >= line_end then $R.none()
+  else if pool_get(position) = 125 then $R.some(position)
+  else if pool_get(position) = 123 then $R.none()
+  else brace_close(fuel - 1, position + 1, line_end)
 
 (* The position after the groups {...} and the whitespace after each *)
-fun skip_groups {fuel:nat} .<fuel>. (fuel: int fuel, pos: Int, line_end: Int): Int =
-  if fuel <= 0 then pos
-  else if pos >= line_end then pos
-  else if pool_get(pos) <> 123 then pos
+fun skip_groups {fuel:nat} .<fuel>. (fuel: int fuel, position: Int, line_end: Int): Int =
+  if fuel <= 0 then position
+  else if position >= line_end then position
+  else if pool_get(position) <> 123 then position
   else
-    (case+ brace_close(1048576, pos + 1, line_end) of
-    | ~$R.none() => pos
-    | ~$R.some(close) => skip_groups(fuel - 1, skip_ws(1048576, close + 1, line_end), line_end))
+    (case+ brace_close(1048576, position + 1, line_end) of
+    | ~$R.none() => position
+    | ~$R.some(close) => skip_groups(fuel - 1, skip_whitespace(1048576, close + 1, line_end), line_end))
 
-fun word_end {fuel:nat} .<fuel>. (fuel: int fuel, pos: Int, line_end: Int): Int =
-  if fuel <= 0 then pos
-  else if pos >= line_end then pos
-  else if is_word(pool_get(pos)) || pool_get(pos) = 39 then word_end(fuel - 1, pos + 1, line_end)
-  else pos
+fun word_end {fuel:nat} .<fuel>. (fuel: int fuel, position: Int, line_end: Int): Int =
+  if fuel <= 0 then position
+  else if position >= line_end then position
+  else if is_word(pool_get(position)) || pool_get(position) = 39 then word_end(fuel - 1, position + 1, line_end)
+  else position
 
 (* The head on the line [line_start, line_end) (comments and strings blanked), if it is one:
    a #pub word, then the kind word, then brace groups, then the name *)
@@ -356,12 +356,12 @@ fn head_match (line_start: Int, line_end: Int): $R.option(head) = let
 in
   if has_public && ~public_ok then $R.none()
   else let
-    val first = (if public_ok then skip_ws(1048576, line_start + 4, line_end) else line_start): Int
+    val first = (if public_ok then skip_whitespace(1048576, line_start + 4, line_end) else line_start): Int
   in
     case+ kind_at(first, line_end) of
     | ~$R.none() => $R.none()
     | ~$R.some(@(kind, kind_length)) => let
-        val after_kind = skip_ws(1048576, first + kind_length, line_end)
+        val after_kind = skip_whitespace(1048576, first + kind_length, line_end)
         val name_start = skip_groups(1048576, after_kind, line_end)
       in
         if name_start < line_end && is_start(pool_get(name_start)) then
@@ -371,23 +371,23 @@ in
   end
 end
 
-fun blank_go {fuel:nat} .<fuel>. (fuel: int fuel, pos: Int, line_end: Int): bool =
+fun blank_go {fuel:nat} .<fuel>. (fuel: int fuel, position: Int, line_end: Int): bool =
   if fuel <= 0 then false
-  else if pos >= line_end then true
-  else if is_space(pool_get(pos)) then blank_go(fuel - 1, pos + 1, line_end)
+  else if position >= line_end then true
+  else if is_space(pool_get(position)) then blank_go(fuel - 1, position + 1, line_end)
   else false
 
 fn blank_range (line_start: Int, line_end: Int): bool = blank_go(1048576, line_start, line_end)
 
-fn cont_try {n:nat} (line_start: Int, line_end: Int, lit: string n): bool =
-  if pool_starts(line_start, line_end, lit) then
-    (if line_start + lit_size(lit) >= line_end then true else ~(is_word(pool_get(line_start + lit_size(lit)))))
+fn continuation_try {n:nat} (line_start: Int, line_end: Int, literal: string n): bool =
+  if pool_starts(line_start, line_end, literal) then
+    (if line_start + literal_size(literal) >= line_end then true else ~(is_word(pool_get(line_start + literal_size(literal)))))
   else false
 
 (* Whether the line starts with in, end, and, then, else or with, as a word *)
 fn continuation (line_start: Int, line_end: Int): bool =
-  cont_try(line_start, line_end, "in") || cont_try(line_start, line_end, "end") || cont_try(line_start, line_end, "and")
-  || cont_try(line_start, line_end, "then") || cont_try(line_start, line_end, "else") || cont_try(line_start, line_end, "with")
+  continuation_try(line_start, line_end, "in") || continuation_try(line_start, line_end, "end") || continuation_try(line_start, line_end, "and")
+  || continuation_try(line_start, line_end, "then") || continuation_try(line_start, line_end, "else") || continuation_try(line_start, line_end, "with")
 
 fun hash_go {fuel:nat} .<fuel>. (fuel: int fuel, name_start: Int, name_length: Int, i: Int, hash: Int): Int =
   if fuel <= 0 then hash
@@ -420,13 +420,13 @@ in
   in !g_block_count := block + 1 end
 end
 
-fun lines_go {fuel:nat} .<fuel>. (fuel: int fuel, start: Int, len: Int, pos: Int, line_count: Int): Int =
+fun lines_go {fuel:nat} .<fuel>. (fuel: int fuel, start: Int, len: Int, position: Int, line_count: Int): Int =
   if fuel <= 0 then line_count
-  else if pos >= len then line_count
-  else if pool_get(start + pos) = 10 then
+  else if position >= len then line_count
+  else if pool_get(start + position) = 10 then
     (if line_count >= 262143 then let val () = fatal("a module has more than 262143 lines") in line_count end
-     else let val () = line_start_set(line_count, start + pos + 1) in lines_go(fuel - 1, start, len, pos + 1, line_count + 1) end)
-  else lines_go(fuel - 1, start, len, pos + 1, line_count)
+     else let val () = line_start_set(line_count, start + position + 1) in lines_go(fuel - 1, start, len, position + 1, line_count + 1) end)
+  else lines_go(fuel - 1, start, len, position + 1, line_count)
 
 (* Whether the line line_index goes on the block above: blank, or begins with a space, a tab, a bar or a continuation word *)
 fn goes_on (line_index: Int): bool = let
@@ -591,11 +591,11 @@ fn lookup (block: Int, name_start: Int, name_length: Int, alias: package_alias, 
   | HarmonyAlias() => chain_alias(4096, bucket_get(g_bucket_head, bucket(name_start, name_length)), block, name_start, name_length, alias)
   | UnknownAlias() => chain_alias(4096, bucket_get(g_bucket_head, bucket(name_start, name_length)), block, name_start, name_length, alias))
 
-fun ident_end {fuel:nat} .<fuel>. (fuel: int fuel, pos: Int, stop: Int): Int =
-  if fuel <= 0 then pos
-  else if pos >= stop then pos
-  else if is_word(pool_get(pos)) || pool_get(pos) = 39 then ident_end(fuel - 1, pos + 1, stop)
-  else pos
+fun identifier_end {fuel:nat} .<fuel>. (fuel: int fuel, position: Int, stop: Int): Int =
+  if fuel <= 0 then position
+  else if position >= stop then position
+  else if is_word(pool_get(position)) || pool_get(position) = 39 then identifier_end(fuel - 1, position + 1, stop)
+  else position
 
 (* The package a `$X.` of the given length names: A is array, AR arith, CT and H css *)
 fn alias_of (first: Int, len: Int): package_alias =
@@ -605,29 +605,29 @@ fn alias_of (first: Int, len: Int): package_alias =
   else if len = 1 && pool_get(first) = 72 then HarmonyAlias()
   else UnknownAlias()
 
-(* The tokens of the text [pos, stop) of the block, as the TOKEN pattern finds them: an optional $, a name,
+(* The tokens of the text [position, stop) of the block, as the TOKEN pattern finds them: an optional $, a name,
    and an optional .name; not after a word byte, ' or $ *)
-fun tokens_go {fuel:nat} .<fuel>. (fuel: int fuel, block: Int, pos: Int, text_start: Int, stop: Int, home: Int): void =
+fun tokens_go {fuel:nat} .<fuel>. (fuel: int fuel, block: Int, position: Int, text_start: Int, stop: Int, home: Int): void =
   if fuel <= 0 then ()
-  else if pos >= stop then ()
+  else if position >= stop then ()
   else let
-    val previous = (if pos > text_start then pool_get(pos - 1) else 0): Int
-    val blocked = (pos > text_start && (is_word(previous) || previous = 39 || previous = 36)): bool
-    val dollar = (pool_get(pos) = 36): bool
-    val name_pos = (if dollar then pos + 1 else pos): Int
+    val previous = (if position > text_start then pool_get(position - 1) else 0): Int
+    val blocked = (position > text_start && (is_word(previous) || previous = 39 || previous = 36)): bool
+    val dollar = (pool_get(position) = 36): bool
+    val name_position = (if dollar then position + 1 else position): Int
   in
-    if blocked then tokens_go(fuel - 1, block, pos + 1, text_start, stop, home)
-    else if name_pos >= stop then ()
-    else if ~(is_start(pool_get(name_pos))) then tokens_go(fuel - 1, block, pos + 1, text_start, stop, home)
+    if blocked then tokens_go(fuel - 1, block, position + 1, text_start, stop, home)
+    else if name_position >= stop then ()
+    else if ~(is_start(pool_get(name_position))) then tokens_go(fuel - 1, block, position + 1, text_start, stop, home)
     else let
-      val first_end = ident_end(1048576, name_pos, stop)
+      val first_end = identifier_end(1048576, name_position, stop)
       val dotted = (first_end + 1 < stop && pool_get(first_end) = 46 && is_start(pool_get(first_end + 1))): bool
-      val second_end = (if dotted then ident_end(1048576, first_end + 1, stop) else first_end): Int
+      val second_end = (if dotted then identifier_end(1048576, first_end + 1, stop) else first_end): Int
       val () =
         (if dollar then
-          (if dotted then lookup(block, first_end + 1, second_end - (first_end + 1), alias_of(name_pos, first_end - name_pos), home) else ())
+          (if dotted then lookup(block, first_end + 1, second_end - (first_end + 1), alias_of(name_position, first_end - name_position), home) else ())
          else if dotted then ()
-         else lookup(block, name_pos, first_end - name_pos, OwnModule(), home))
+         else lookup(block, name_position, first_end - name_position, OwnModule(), home))
     in tokens_go(fuel - 1, block, second_end, text_start, stop, home) end
   end
 
@@ -669,7 +669,7 @@ fn ensure_uses (block: Int): void =
 (* ------------------------------------------------------------------ *)
 (* The closure of some blocks: what they use, each after what it uses, a declaration's primplement a need *)
 
-fun visit_impls {fuel:nat} .<fuel, 1>. (fuel: int fuel, current: $R.option(Int), block: Int, order: ints): ints =
+fun visit_implementations {fuel:nat} .<fuel, 1>. (fuel: int fuel, current: $R.option(Int), block: Int, order: ints): ints =
   if fuel <= 0 then let val () = $R.option_discard<Int>(current) in order end
   else
     (case+ current of
@@ -677,7 +677,7 @@ fun visit_impls {fuel:nat} .<fuel, 1>. (fuel: int fuel, current: $R.option(Int),
     | ~$R.some(candidate) => let
         val visited = (if block_is_primplement(candidate) && small_get(g_block_module, candidate) = small_get(g_block_module, block) && name_is(candidate, small_get(g_block_name_start, block), small_get(g_block_name_length, block))
           then visit(fuel - 1, candidate, order) else order): ints
-      in visit_impls(fuel - 1, next_get(candidate), block, visited) end)
+      in visit_implementations(fuel - 1, next_get(candidate), block, visited) end)
 
 and visit_uses {fuel:nat} .<fuel, 2>. (fuel: int fuel, block: Int, use_index: Int, order: ints): ints =
   if fuel <= 0 then order
@@ -698,7 +698,7 @@ and visit {fuel:nat} .<fuel, 0>. (fuel: int fuel, block: Int, order: ints): ints
         val ordered = list_vt_cons(block, after_uses)
         val () = state_store(block, Visited())
       in
-        if block_is_declaration(block) then visit_impls(fuel - 1, bucket_get(g_bucket_head, bucket(small_get(g_block_name_start, block), small_get(g_block_name_length, block))), block, ordered)
+        if block_is_declaration(block) then visit_implementations(fuel - 1, bucket_get(g_bucket_head, bucket(small_get(g_block_name_start, block), small_get(g_block_name_length, block))), block, ordered)
         else ordered
       end)
 
@@ -758,17 +758,17 @@ fun dats_go {fuel:nat} .<fuel>. (fuel: int fuel, text: Int, i: Int, len: Int, cu
     val byte = at(text, i)
   in
     if byte = 36 then let
-      val j = upper_end(64, text, i + 1)
+      val upper_stop = upper_end(64, text, i + 1)
     in
-      if j > i + 1 && at(text, j) = 46 then dats_go(fuel - 1, text, j + 1, len, cursor)
+      if upper_stop > i + 1 && at(text, upper_stop) = 46 then dats_go(fuel - 1, text, upper_stop + 1, len, cursor)
       else let val () = pool_set(cursor, byte) in dats_go(fuel - 1, text, i + 1, len, cursor + 1) end
     end
     else let val () = pool_set(cursor, byte) in dats_go(fuel - 1, text, i + 1, len, cursor + 1) end
   end
 
-fun lit_go {n:nat}{i:nat | i <= n} .<n - i>. (lit: string n, len: int n, i: int i, cursor: Int): void =
+fun literal_go {n:nat}{i:nat | i <= n} .<n - i>. (literal: string n, len: int n, i: int i, cursor: Int): void =
   if i >= len then ()
-  else let val () = pool_set(cursor + i, char2int0(string_get_at(lit, i))) in lit_go(lit, len, i + 1, cursor) end
+  else let val () = pool_set(cursor + i, char2int0(string_get_at(literal, i))) in literal_go(literal, len, i + 1, cursor) end
 
 (* The text of a block as a .dats holds it *)
 fn dats_text (block: Int): Int = let
@@ -776,8 +776,8 @@ fn dats_text (block: Int): Int = let
   val len = text_length(text)
   val start = pool_top()
   val public = block_public(block)
-  val skip = (if public then skip_ws(1048576, text_start(text) + 4, text_start(text) + len) - text_start(text) else 0): Int
-  val after_extern = (if public && block_is_declaration(block) then let val () = lit_go("extern ", 7, 0, start) in start + 7 end else start): Int
+  val skip = (if public then skip_whitespace(1048576, text_start(text) + 4, text_start(text) + len) - text_start(text) else 0): Int
+  val after_extern = (if public && block_is_declaration(block) then let val () = literal_go("extern ", 7, 0, start) in start + 7 end else start): Int
   val cursor = dats_go(16777216, text, skip, len, after_extern)
   val () = pool_trim(cursor)
 in text_new(start, cursor - start) end
@@ -829,7 +829,7 @@ fun load_src {fuel:nat} .<fuel>. (fuel: int fuel, root: Int, names: ints): void 
             val label = text_concat2(text_literal("src/"), name)
           in
             case+ io_read(text_concat3(root, text_literal("/src/"), name)) of
-            | ~$R.err(_) => fatal("a module of src cannot be read")
+            | ~$R.err(why) => io_say(text_literal("a module of src cannot be read"), label, why)
             | ~$R.ok(text) => world_add(label, text, OwnModule())
           end
           else ())
@@ -839,7 +839,7 @@ fn load_package (modules: Int, package: Int, member: Int, alias: package_alias):
   val label = text_concat3(package, text_literal(":"), member)
 in
   case+ io_read(text_concat5(modules, text_literal("/"), package, text_literal("/"), member)) of
-  | ~$R.err(_) => fatal("a locked package file is not in the modules directory")
+  | ~$R.err(why) => io_say(text_literal("a locked package file cannot be read from the modules directory"), label, why)
   | ~$R.ok(text) => world_add(label, text, alias)
 end
 
@@ -848,7 +848,7 @@ end
 
 implement world_load (root, modules) =
   (case+ io_list(text_concat2(root, text_literal("/src"))) of
-  | ~$R.err(_) => fatal("the src directory cannot be listed")
+  | ~$R.err(why) => io_say(text_literal("the src directory cannot be listed"), text_concat2(root, text_literal("/src")), why)
   | ~$R.ok(names) => let
       val () = load_src(4096, root, names)
       val () = load_package(modules, text_literal("array"), text_literal("src/lib.bats"), ArrayAlias())

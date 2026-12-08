@@ -60,7 +60,7 @@ in
   in fixture_wrap(header, body) end
 end
 
-fn spec (fixture: Int, module: Int, roots: ints, change: @(Int, Int), why: Int): void = let
+fn specification (fixture: Int, module: Int, roots: ints, change: @(Int, Int), why: Int): void = let
   val () = mark_push()
   val () = emit(Accept(), fixture, build(module, roots, change, why, false), text_literal("the sources"))
   val () = emit(Reject(), fixture, build(module, roots, change, why, true), text_literal("the sources"))
@@ -71,9 +71,9 @@ in mark_pop() end
 fn in_expression (term: Int, expression: Int): @(Int, Int) = @(expression, wrap(term, expression))
 
 fn crc (suffix: Int, root: Int, change: @(Int, Int), why: Int): void =
-  spec(text_concat2(text_literal("vacuity-crc-"), suffix), text_literal("src/crc.bats"), one(root), change, why)
+  specification(text_concat2(text_literal("vacuity-crc-"), suffix), text_literal("src/crc.bats"), one(root), change, why)
 
-fn crc_specs (): void = let
+fn crc_specifications (): void = let
   val xor_exists_root = text_literal("xor_exists")
   val () = crc(text_literal("xor-exists-even-even"), xor_exists_root, in_expression(text_literal("left/2 + right/2"), text_literal("xor_double(xor_exists\{left/2,right/2\}())")),
     text_literal("both numbers even, in xor_exists (src/crc.bats:333)"))
@@ -112,39 +112,39 @@ in crc(text_literal("shift8-second"), shift8_root, in_expression(text_literal("r
 fn dashed (name: Int): Int = text_replace(name, text_literal("_"), text_literal("-"))
 
 (* the even case of go, in each of three lemmas of arith *)
-fn xor_zero_spec (lemma: Int): void =
-  spec(text_concat2(text_literal("vacuity-arith-"), dashed(lemma)), arith(), one(lemma),
+fn xor_zero_specification (lemma: Int): void =
+  specification(text_concat2(text_literal("vacuity-arith-"), dashed(lemma)), arith(), one(lemma),
     in_expression(text_literal("a/2"), text_literal("xor_double(go\{a/2\}())")),
     text_concat3(text_literal("the even case of go, in "), lemma, text_literal(" (arith src/lib.bats)")))
 
-fn xor_half_spec (branch: Int, lower: Int): void = let
+fn xor_half_specification (branch: Int, lower: Int): void = let
   val old = text_concat3(text_literal("| "), branch, text_literal("(p1) => p1"))
   val new = text_concat3(text_literal("| "), branch, text_concat2(text_literal("(p1) => "), wrap(text_literal("a/2 + b/2 + c/2"), text_literal("p1"))))
 in
-  spec(text_concat2(text_literal("vacuity-arith-xor-half-"), lower), arith(), one(text_literal("xor_half")), @(old, new),
+  specification(text_concat2(text_literal("vacuity-arith-xor-half-"), lower), arith(), one(text_literal("xor_half")), @(old, new),
     text_concat3(text_literal("the "), branch, text_literal(" case of xor_half (arith src/lib.bats:220)")))
 end
 
-fn statement_spec (lemma: Int, old: Int, new: Int): void =
-  spec(text_concat2(text_literal("vacuity-arith-"), dashed(lemma)), arith(), one(lemma), @(old, new),
+fn statement_specification (lemma: Int, old: Int, new: Int): void =
+  specification(text_concat2(text_literal("vacuity-arith-"), dashed(lemma)), arith(), one(lemma), @(old, new),
     text_concat3(text_literal("the result of "), lemma, text_literal(" one more: its first and second steps are built with every division of the body (arith src/lib.bats)")))
 
-fn arith_specs (): void = let
-  val () = xor_zero_spec(text_literal("xor_zero_right"))
-  val () = xor_zero_spec(text_literal("xor_zero_left"))
-  val () = xor_zero_spec(text_literal("xor_self"))
-  val () = xor_half_spec(text_literal("XOR_00"), text_literal("xor-00"))
-  val () = xor_half_spec(text_literal("XOR_01"), text_literal("xor-01"))
-  val () = xor_half_spec(text_literal("XOR_10"), text_literal("xor-10"))
-  val () = xor_half_spec(text_literal("XOR_11"), text_literal("xor-11"))
-  val () = statement_spec(text_literal("rotr_digits_2"), text_literal("ROTR(2, 4*a + r, 4*b + t, a + 16384*t, b + 16384*r)"), text_literal("ROTR(2, 4*a + r, 4*b + t, a + 16384*t + 1, b + 16384*r)"))
-  val () = statement_spec(text_literal("rotr_digits_4"), text_literal("ROTR(4, 16*a + r, 16*b + t, a + 4096*t, b + 4096*r)"), text_literal("ROTR(4, 16*a + r, 16*b + t, a + 4096*t + 1, b + 4096*r)"))
-  val () = statement_spec(text_literal("rotr_digits_8"), text_literal("ROTR(8, 256*a + r, 256*b + t, a + 256*t, b + 256*r)"), text_literal("ROTR(8, 256*a + r, 256*b + t, a + 256*t + 1, b + 256*r)"))
-  val () = statement_spec(text_literal("rotr_by_16"), text_literal("ROTR(16, h, l, l, h)"), text_literal("ROTR(16, h, l, l, h + 1)"))
-  val () = statement_spec(text_literal("shr_digits_2"), text_literal("SHR(2, 4*a + r, 4*b + t, a, b + 16384*r)"), text_literal("SHR(2, 4*a + r, 4*b + t, a, b + 16384*r + 1)"))
-  val () = statement_spec(text_literal("shr_digits_4"), text_literal("SHR(4, 16*a + r, 16*b + t, a, b + 4096*r)"), text_literal("SHR(4, 16*a + r, 16*b + t, a, b + 4096*r + 1)"))
-  val () = statement_spec(text_literal("shr_digits_8"), text_literal("SHR(8, 256*a + r, 256*b + t, a, b + 256*r)"), text_literal("SHR(8, 256*a + r, 256*b + t, a, b + 256*r + 1)"))
-in statement_spec(text_literal("shr_by_16"), text_literal("SHR(16, h, l, 0, h)"), text_literal("SHR(16, h, l, 0, h + 1)")) end
+fn arithmetic_specifications (): void = let
+  val () = xor_zero_specification(text_literal("xor_zero_right"))
+  val () = xor_zero_specification(text_literal("xor_zero_left"))
+  val () = xor_zero_specification(text_literal("xor_self"))
+  val () = xor_half_specification(text_literal("XOR_00"), text_literal("xor-00"))
+  val () = xor_half_specification(text_literal("XOR_01"), text_literal("xor-01"))
+  val () = xor_half_specification(text_literal("XOR_10"), text_literal("xor-10"))
+  val () = xor_half_specification(text_literal("XOR_11"), text_literal("xor-11"))
+  val () = statement_specification(text_literal("rotr_digits_2"), text_literal("ROTR(2, 4*a + r, 4*b + t, a + 16384*t, b + 16384*r)"), text_literal("ROTR(2, 4*a + r, 4*b + t, a + 16384*t + 1, b + 16384*r)"))
+  val () = statement_specification(text_literal("rotr_digits_4"), text_literal("ROTR(4, 16*a + r, 16*b + t, a + 4096*t, b + 4096*r)"), text_literal("ROTR(4, 16*a + r, 16*b + t, a + 4096*t + 1, b + 4096*r)"))
+  val () = statement_specification(text_literal("rotr_digits_8"), text_literal("ROTR(8, 256*a + r, 256*b + t, a + 256*t, b + 256*r)"), text_literal("ROTR(8, 256*a + r, 256*b + t, a + 256*t + 1, b + 256*r)"))
+  val () = statement_specification(text_literal("rotr_by_16"), text_literal("ROTR(16, h, l, l, h)"), text_literal("ROTR(16, h, l, l, h + 1)"))
+  val () = statement_specification(text_literal("shr_digits_2"), text_literal("SHR(2, 4*a + r, 4*b + t, a, b + 16384*r)"), text_literal("SHR(2, 4*a + r, 4*b + t, a, b + 16384*r + 1)"))
+  val () = statement_specification(text_literal("shr_digits_4"), text_literal("SHR(4, 16*a + r, 16*b + t, a, b + 4096*r)"), text_literal("SHR(4, 16*a + r, 16*b + t, a, b + 4096*r + 1)"))
+  val () = statement_specification(text_literal("shr_digits_8"), text_literal("SHR(8, 256*a + r, 256*b + t, a, b + 256*r)"), text_literal("SHR(8, 256*a + r, 256*b + t, a, b + 256*r + 1)"))
+in statement_specification(text_literal("shr_by_16"), text_literal("SHR(16, h, l, 0, h)"), text_literal("SHR(16, h, l, 0, h + 1)")) end
 
 (* The static content of rotr_step_<bits> or shr_step_<bits>: the lemma with the divisions by 2^bits, cast to the
    halves of the function, as a prfn (arith src/lib.bats) *)
@@ -163,39 +163,39 @@ fn step_context (kind: Int, upper: Int, bits: Int, span: Int, rest_span: Int, fa
   val line_rest = text_concat6(text_literal(", h - "), span_text, text_literal("*(h/"), span_text, text_literal("), l - "), span_text)
 in text_concat6(line_head, line_high, line_low, line_digits, line_rest, text_concat3(text_literal("*(l/"), span_text, text_literal(")\}())\n"))) end
 
-fn context_spec (kind: Int, upper: Int, bits: Int, span: Int, rest_span: Int): void = let
+fn context_specification (kind: Int, upper: Int, bits: Int, span: Int, rest_span: Int): void = let
   val () = mark_push()
   val name = text_concat4(text_literal("vacuity-arith-"), kind, text_literal("-step-"), text_of_int(bits))
   val roots = two(text_concat3(kind, text_literal("_digits_"), text_of_int(bits)), text_concat2(kind, text_literal("_cast")))
   val blocks = roots_go(64, arith(), roots, list_vt_nil())
   val body = fixture_body(blocks)
-  val ids = text_concat6(arith(), text_literal(" "), kind, text_literal("_digits_"), text_of_int(bits), text_concat3(text_literal(", "), kind, text_literal("_cast, copied: see solver_fixtures vacuity.\n   ")))
+  val identifiers = text_concat6(arith(), text_literal(" "), kind, text_literal("_digits_"), text_of_int(bits), text_concat3(text_literal(", "), kind, text_literal("_cast, copied: see solver_fixtures vacuity.\n   ")))
   val tail = text_concat6(text_literal(": the static content of "), kind, text_literal("_step_"), text_of_int(bits), text_literal(", which has no copy (arith src/lib.bats) *)\n"), text_literal(""))
-  val accept_header = text_concat4(text_literal("(* "), ids, text_literal("Control, the same text unchanged"), tail)
-  val reject_header = text_concat4(text_literal("(* "), ids, text_literal("Change: the second half of the result one more"), tail)
+  val accept_header = text_concat4(text_literal("(* "), identifiers, text_literal("Control, the same text unchanged"), tail)
+  val reject_header = text_concat4(text_literal("(* "), identifiers, text_literal("Change: the second half of the result one more"), tail)
   val () = emit(Accept(), name, text_concat3(fixture_wrap(accept_header, body), text_literal("\n"), step_context(kind, upper, bits, span, rest_span, false)), text_literal("the sources"))
   val () = emit(Reject(), name, text_concat3(fixture_wrap(reject_header, body), text_literal("\n"), step_context(kind, upper, bits, span, rest_span, true)), text_literal("the sources"))
 in mark_pop() end
 
 fn contexts (): void = let
-  val () = context_spec(text_literal("rotr"), text_literal("ROTR"), 1, 2, 32768)
-  val () = context_spec(text_literal("rotr"), text_literal("ROTR"), 2, 4, 16384)
-  val () = context_spec(text_literal("rotr"), text_literal("ROTR"), 4, 16, 4096)
-  val () = context_spec(text_literal("rotr"), text_literal("ROTR"), 8, 256, 256)
-  val () = context_spec(text_literal("shr"), text_literal("SHR"), 1, 2, 32768)
-  val () = context_spec(text_literal("shr"), text_literal("SHR"), 2, 4, 16384)
-  val () = context_spec(text_literal("shr"), text_literal("SHR"), 4, 16, 4096)
-in context_spec(text_literal("shr"), text_literal("SHR"), 8, 256, 256) end
+  val () = context_specification(text_literal("rotr"), text_literal("ROTR"), 1, 2, 32768)
+  val () = context_specification(text_literal("rotr"), text_literal("ROTR"), 2, 4, 16384)
+  val () = context_specification(text_literal("rotr"), text_literal("ROTR"), 4, 16, 4096)
+  val () = context_specification(text_literal("rotr"), text_literal("ROTR"), 8, 256, 256)
+  val () = context_specification(text_literal("shr"), text_literal("SHR"), 1, 2, 32768)
+  val () = context_specification(text_literal("shr"), text_literal("SHR"), 2, 4, 16384)
+  val () = context_specification(text_literal("shr"), text_literal("SHR"), 4, 16, 4096)
+in context_specification(text_literal("shr"), text_literal("SHR"), 8, 256, 256) end
 
-#pub fn gen_vacuity (): void
+#pub fn generate_vacuity (): void
 
-implement gen_vacuity () = let
-  val () = world_load(emit_root(), modules_dir())
+implement generate_vacuity () = let
+  val () = world_load(emit_root(), modules_directory())
 in
   if failed() then ()
   else let
-    val () = crc_specs()
-    val () = arith_specs()
+    val () = crc_specifications()
+    val () = arithmetic_specifications()
     val () = contexts()
   in emit_leftovers(text_literal("vacuity-"), text_literal("vacuity-by-hand-"), text_literal("is no fixture of a spec")) end
 end

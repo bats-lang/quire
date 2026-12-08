@@ -38,16 +38,16 @@ fun blend_go {fuel:nat} .<fuel>. (fuel: int fuel, head: Int, accept: ints, rejec
   if fuel <= 0 then
     emit(Accept(), text_literal("blend-boundaries"), text_concat3(head, text_join(text_literal("\n"), list_vt_reverse<Int>(accept)), text_literal("\n")), text_literal("the contrast table"))
   else let
-    val colour = rand_below(16777216)
-    val veil = rand_below(16777216)
-    val strength = strength_pick(rand_below(8))
+    val colour = random_below(16777216)
+    val veil = random_below(16777216)
+    val strength = strength_pick(random_below(8))
     val blended_red = blended(red_of(colour), red_of(veil), strength)
     val blended_green = blended(green_of(colour), green_of(veil), strength)
     val blended_blue = blended(blue_of(colour), blue_of(veil), strength)
     val accepted = list_vt_cons(blend_stmt(colour, veil, strength, pack(blended_red, blended_green, blended_blue)), accept)
   in
     if rejected < 16 then let
-      val channel_index = rand_below(3)
+      val channel_index = random_below(3)
       val bumped_red = (if channel_index = 0 then bumped(blended_red) else blended_red): Int
       val bumped_green = (if channel_index = 1 then bumped(blended_green) else blended_green): Int
       val bumped_blue = (if channel_index = 2 then bumped(blended_blue) else blended_blue): Int
@@ -58,13 +58,13 @@ fun blend_go {fuel:nat} .<fuel>. (fuel: int fuel, head: Int, accept: ints, rejec
     else blend_go(fuel - 1, head, accepted, rejected)
   end
 
-#pub fn gen_blend (): void
+#pub fn generate_blend (): void
 
-implement gen_blend () =
+implement generate_blend () =
   (case+ lin_table() of
   | ~$R.none() => ()
   | ~$R.some(lin) => let
       val head = text_concat4(text_literal("#include \"share/atspre_staload.hats\"\n(* quire BLEND, copied: see solver_fixtures blend *)\n"),
         lin, blend_dataprop(), text_literal("\n"))
-      val () = rand_seed(566)
+      val () = random_seed(566)
     in blend_go(60, head, list_vt_nil(), 0) end)

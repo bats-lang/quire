@@ -34,11 +34,11 @@ fn wrap (i: Int): Int = if i >= 624 then i - 624 else i
 
 fn word_of_int (i: Int): uint = g0int2uint_int_uint(i)
 
-fun init_go {fuel:nat} .<fuel>. (fuel: int fuel, i: Int): void =
+fun initialise_go {fuel:nat} .<fuel>. (fuel: int fuel, i: Int): void =
   if fuel <= 0 then ()
   else let
     val () = twister_set(i, 1812433253u * mix(twister_get(i - 1)) + word_of_int(i))
-  in init_go(fuel - 1, i + 1) end
+  in initialise_go(fuel - 1, i + 1) end
 
 (* Python's init_by_array, the key being one word: the first pass over 624 steps, the second over 623 *)
 fun array_go {fuel:nat} .<fuel>. (fuel: int fuel, i: Int, j: Int, key: uint): Int =
@@ -59,11 +59,11 @@ fun array_back {fuel:nat} .<fuel>. (fuel: int fuel, i: Int): void =
   in array_back(fuel - 1, wrapped_slot) end
 
 (* random.Random(seed) *)
-#pub fn rand_seed (seed: int): void
+#pub fn random_seed (seed: int): void
 
-implement rand_seed (seed) = let
+implement random_seed (seed) = let
   val () = twister_set(0, 19650218u)
-  val () = init_go(623, 1)
+  val () = initialise_go(623, 1)
   val i = array_go(624, 1, 0, g0int2uint_int_uint(seed))
   val () = array_back(623, i)
   val () = twister_set(0, 2147483648u)
@@ -88,7 +88,7 @@ fn next_word (): uint = let
 in word_xor(word3, word_shift_right(word3, 18)) end
 
 (* getrandbits(bits) for bits up to 31 *)
-fn rand_bits (bits: Int): int = g0uint2int_uint_int(word_shift_right(next_word(), 32 - bits))
+fn random_bits (bits: Int): int = g0uint2int_uint_int(word_shift_right(next_word(), 32 - bits))
 
 fun bits_go {fuel:nat} .<fuel>. (fuel: int fuel, number: int, bits: Int): Int =
   if fuel <= 0 then bits
@@ -96,7 +96,7 @@ fun bits_go {fuel:nat} .<fuel>. (fuel: int fuel, number: int, bits: Int): Int =
   else bits_go(fuel - 1, number / 2, bits + 1)
 
 fun below_go {fuel:nat} .<fuel>. (fuel: int fuel, bits: Int, limit: int): int = let
-  val draw = rand_bits(bits)
+  val draw = random_bits(bits)
 in
   if draw < limit then draw
   else if fuel <= 0 then draw
@@ -104,14 +104,14 @@ in
 end
 
 (* randrange(limit) for limit > 0, and choice over a sequence of limit: bits = bit_length(limit) bits, drawn again while not under limit *)
-#pub fn rand_below (limit: Int): Int
+#pub fn random_below (limit: Int): Int
 
-implement rand_below (limit) = int_of_ats_int(below_go(100000, bits_go(40, limit, 0), limit))
+implement random_below (limit) = int_of_ats_int(below_go(100000, bits_go(40, limit, 0), limit))
 
 (* random() < 0.5: it draws two words, and the number is under a half when the first word's top bit is 0 *)
-#pub fn rand_low_half (): bool
+#pub fn random_low_half (): bool
 
-implement rand_low_half () = let
+implement random_low_half () = let
   val first_word = next_word()
   val _ = next_word()
 in first_word < 2147483648u end

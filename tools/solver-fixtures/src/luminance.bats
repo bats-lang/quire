@@ -24,7 +24,7 @@ fn is_hex (byte: Int): bool = (byte >= 48 && byte <= 57) || (byte >= 97 && byte 
 
 fn hex_value (byte: Int): Int = if byte >= 97 then byte - 87 else byte - 48
 
-fn hex_pair (text: Int, pos: Int): Int = hex_value(at(text, pos)) * 16 + hex_value(at(text, pos + 1))
+fn hex_pair (text: Int, position: Int): Int = hex_value(at(text, position)) * 16 + hex_value(at(text, position + 1))
 
 (* The line is `prval L_rrggbb = $CT.LUMc($CT.LIN_rr(), $CT.LIN_gg(), $CT.LIN_bb())` (the pattern of the old generator) *)
 fn is_constant (line: Int): bool =
@@ -40,13 +40,13 @@ fn is_constant (line: Int): bool =
 fn collect (lines: ints, line: Int): ints = if is_constant(line) then list_vt_cons(line, lines) else lines
 
 (* The constant lines of the text, reversed: each a window of it *)
-fun lines_go {fuel:nat} .<fuel>. (fuel: int fuel, src: Int, pos: Int, lines: ints): ints =
+fun lines_go {fuel:nat} .<fuel>. (fuel: int fuel, module_text: Int, position: Int, lines: ints): ints =
   if fuel <= 0 then lines
-  else if pos > text_length(src) then lines
+  else if position > text_length(module_text) then lines
   else
-    (case+ text_find_literal(src, "\n", pos) of
-    | ~$R.none() => collect(lines, text_sub(src, pos, text_length(src)))
-    | ~$R.some(stop) => lines_go(fuel - 1, src, stop + 1, collect(lines, text_sub(src, pos, stop))))
+    (case+ text_find_literal(module_text, "\n", position) of
+    | ~$R.none() => collect(lines, text_sub(module_text, position, text_length(module_text)))
+    | ~$R.some(stop) => lines_go(fuel - 1, module_text, stop + 1, collect(lines, text_sub(module_text, position, stop))))
 
 (* The colour a line names must be the channels it builds *)
 fn check_name (line: Int): void =
@@ -105,10 +105,10 @@ fun constants_go {fuel:nat} .<fuel>. (fuel: int fuel, lines: ints, body: Int, st
         val statement = text_concat4(text_literal("prval _ : "), luminance_claim(colour_value(line), low_of(line), high_of(line)), text_literal(" = "), term_of(line))
       in constants_go(fuel - 1, rest, body, list_vt_cons(statement, statements)) end)
 
-#pub fn gen_luminance (): void
+#pub fn generate_luminance (): void
 
-implement gen_luminance () = let
-  val () = world_load(emit_root(), modules_dir())
+implement generate_luminance () = let
+  val () = world_load(emit_root(), modules_directory())
   val css = text_literal("css:src/contrast.bats")
   val roots = list_vt_append<Int>(named(text_literal("LIN"), css), named(text_literal("LUM"), css))
   val body = fixture_body(roots)
@@ -120,9 +120,9 @@ in
   else if entry_count <> 256 then fatal("css does not give 256 LIN witnesses")
   else
     (case+ io_read(text_concat2(emit_root(), text_literal("/src/palette_proofs.bats"))) of
-    | ~$R.err(_) => fatal("src/palette_proofs.bats is not there")
-    | ~$R.ok(src) => let
-        val lines = list_vt_reverse<Int>(lines_go(262144, src, 0, list_vt_nil()))
+    | ~$R.err(why) => io_say(text_literal("the constants cannot be read"), text_literal("src/palette_proofs.bats"), why)
+    | ~$R.ok(module_text) => let
+        val lines = list_vt_reverse<Int>(lines_go(262144, module_text, 0, list_vt_nil()))
         val true_lines = list_vt_reverse<Int>(constants_go(262144, lines, body, list_vt_nil()))
         val header = text_literal("(* css LIN and LUM, copied: see solver_fixtures luminance. The true bounds of every L_ constant of src/palette_proofs.bats *)\n")
         val text = text_concat4(fixture_wrap(header, body), text_literal("\n"), text_join(text_literal("\n"), true_lines), text_literal("\n"))
