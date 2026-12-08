@@ -6,7 +6,7 @@
 
 import { test, expect } from './fixtures.js';
 import {
-  epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
+  start, epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
 } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
@@ -240,6 +240,15 @@ test('scrolled, a hand scroll within one screenful is the place a window swap ke
   await expect.poll(() => topParagraph(page)).toBe(top);
   await swapWindow(page, size);
   await expect.poll(() => topParagraph(page)).toBe(top);
+});
+
+// the font faces and the window-size rules are in one style element (keyword: fonts-with-media, quire#1328), as the main
+// sheet held them: the arrangement of main, which the cover of _fonts_arrived rests on, quire#1363 has the mechanism
+// still to find. The style elements are added as the app is built, so the count is polled
+test('the font faces and the window-size rules are in one style element', async ({ page }) => {
+  await start(page);
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('style')]
+    .filter(style => style.textContent.includes('@font-face') && /@media[^{]*width/.test(style.textContent)).length)).toBe(1);
 });
 
 /** Holds the page's fonts' loadingdone events from the listeners the app adds (installed before the page opens, so the
