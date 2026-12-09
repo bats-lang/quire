@@ -116,7 +116,7 @@ assert.equal(testBudgetMs({ currentMs: 0, elapsedMs: 0, layoutMs: 60000, layouts
     ];
     let left = { layouts: 20, markedLayouts: 24 };
     for (const [name, layouts, cost] of steps) {
-      if (budget.follow) await budget.follow(page, left);
+      await budget.follow(page, left);
       clock += layouts * cost;
       if (name.startsWith('highlight')) left = { ...left, markedLayouts: left.markedLayouts - 6 };
       assert.ok(clock <= info.timeout, `${name} ends at ${clock} ms, past the test's timeout of ${info.timeout} ms`);
