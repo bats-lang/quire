@@ -1278,21 +1278,21 @@ CLEAR = 'runner pressure: Clear: nothing waits for a runner'
 class QsweepPressureIsPitboss(unittest.TestCase):
     """quire#1353: `qsweep pressure` and `qsweep push` take pitboss's reading of the runners, and go only on its Clear line for every repository."""
 
-    REPOSITORIES = ['bats-lang/quire'] + [f'bats-lang/{r}' for r in ('arith', 'array', 'sha256', 'zip', 'dom', 'bridge', 'gestures', 'bats', 'builder', 'process', 'pwa', 'capacitor-plugins', 'repository-prototype')]
+    REPOSITORIES = ['bats-lang/quire'] + [f'bats-lang/{repository}' for repository in ('arith', 'array', 'sha256', 'zip', 'dom', 'bridge', 'gestures', 'bats', 'builder', 'process', 'pwa', 'capacitor-plugins', 'repository-prototype')]
 
     def run_qsweep(self, says, status, *words):
         import subprocess
-        with tempfile.TemporaryDirectory() as tmp:
-            os.mkdir(os.path.join(tmp, 'bin'))
+        with tempfile.TemporaryDirectory() as scratch:
+            os.mkdir(os.path.join(scratch, 'bin'))
             for name, text in (('pitboss', FAKE_PITBOSS), ('git', FAKE_GIT)):
-                with open(os.path.join(tmp, 'bin', name), 'w', encoding='utf-8') as handle:
+                with open(os.path.join(scratch, 'bin', name), 'w', encoding='utf-8') as handle:
                     handle.write(text)
-                os.chmod(os.path.join(tmp, 'bin', name), 0o755)
-            with open(os.path.join(tmp, 'says'), 'w', encoding='utf-8') as handle:
+                os.chmod(os.path.join(scratch, 'bin', name), 0o755)
+            with open(os.path.join(scratch, 'says'), 'w', encoding='utf-8') as handle:
                 handle.write(says)
-            files = {key: os.path.join(tmp, key.lower()) for key in ('QSWEEP_ASKED', 'QSWEEP_PUSHED')}
-            env = dict(os.environ, PATH=os.path.join(tmp, 'bin') + os.pathsep + os.environ['PATH'], QSWEEP_SAYS=os.path.join(tmp, 'says'),
-                       QSWEEP_STATUS=str(status), QUIRE_ENV=os.path.join(tmp, 'no-env-file'), **files)
+            files = {key: os.path.join(scratch, key.lower()) for key in ('QSWEEP_ASKED', 'QSWEEP_PUSHED')}
+            env = dict(os.environ, PATH=os.path.join(scratch, 'bin') + os.pathsep + os.environ['PATH'], QSWEEP_SAYS=os.path.join(scratch, 'says'),
+                       QSWEEP_STATUS=str(status), QUIRE_ENV=os.path.join(scratch, 'no-env-file'), **files)
             done = subprocess.run(['bash', os.path.join(gl.ROOT, '.claude', 'skills', 'sweep', 'qsweep'), *words], capture_output=True, text=True, env=env)
             read = {key: None for key in files}
             for key, path in files.items():
@@ -1302,7 +1302,7 @@ class QsweepPressureIsPitboss(unittest.TestCase):
         return done.returncode, done.stdout, read['QSWEEP_ASKED'], read['QSWEEP_PUSHED']
 
     def clear(self, repositories):
-        return ''.join(f'{r}: {CLEAR}\n' for r in repositories)
+        return ''.join(f'{repository}: {CLEAR}\n' for repository in repositories)
 
     def test_clear_for_every_repository_is_the_only_go(self):
         code, out, asked, pushed = self.run_qsweep(self.clear(self.REPOSITORIES), 0, 'pressure')
@@ -1314,10 +1314,10 @@ class QsweepPressureIsPitboss(unittest.TestCase):
     def test_each_reading_that_is_not_clear_holds_and_pushes_nothing(self):
         backlog = 'bats-lang/zip: WAIT: runner pressure: Backlog(1, 0, 0h01m): push, PR, merge and re-run are held'
         unparseable = 'bats-lang/zip: FILE_BUG: #0: fix the parsing of the runs'
-        others = self.clear(r for r in self.REPOSITORIES if r != 'bats-lang/zip')
+        others = self.clear(repository for repository in self.REPOSITORIES if repository != 'bats-lang/zip')
         # quire#1353's own evidence: a Backlog of repository-prototype alone, which pressure reads though the sweep does not
         prototype = 'bats-lang/repository-prototype: WAIT: runner pressure: Backlog(1, 0, 0h01m): push, PR, merge and re-run are held'
-        before_prototype = self.clear(r for r in self.REPOSITORIES if r != 'bats-lang/repository-prototype')
+        before_prototype = self.clear(repository for repository in self.REPOSITORIES if repository != 'bats-lang/repository-prototype')
         for name, says, status, shown in (
                 ('a backlog in a library repository', others + backlog + '\n', 1, backlog),
                 ('a backlog in repository-prototype alone', before_prototype + prototype + '\n', 1, prototype),
@@ -1339,7 +1339,7 @@ class QsweepPressureIsPitboss(unittest.TestCase):
         # the queue runs the sweep cancels are read later, by event and not by status; the jobs of a run and its queued status were the copy of the reading
         self.assertNotIn('/jobs', text)
         self.assertNotIn('status=queued', text)
-        self.assertEqual(text.count('pitboss pressure $repos'), 1)
+        self.assertEqual(text.count('pitboss pressure $repositories'), 1)
 
 
 class PersistentCheckout(unittest.TestCase):

@@ -572,7 +572,7 @@ fn qsweep_case {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lr:agz}{mr:pos
   val @(da, dn) = standin
   (* qsweep push reads pitboss's runner pressure (quire#1353): the stand-in says pitboss's Clear line for each repository after the word `pressure` *)
   val pitboss = sub(da, dn, "pitboss")
-  val @(ga, gn) = pitboss
+  val @(pitboss_path, pitboss_length) = pitboss
   val envfile = sub(scratch, s, "quire.env")
   val @(ea, en) = envfile
   val qsweep = sub(root, rn, ".claude/skills/sweep/qsweep")
@@ -584,9 +584,9 @@ fn qsweep_case {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lr:agz}{mr:pos
   val () = put_a(content, real, n0)
   val () = put_s(content, "\nBATS_PATSOPT_MEM_MB=4096\n")
   val @(ca, cn) = txt_of(content)
-  val prepared = mkdir_of(da, dn) && write_text(ga, gn, "#!/bin/sh\nshift\nfor r; do echo \"$r: runner pressure: Clear: nothing waits for a runner\"; done\n", 493) && (if en > 0 then write_file(ea, en, ca, cn, 420) else false) && (if tn > 0 then chdir_at(ta, tn) else false)
+  val prepared = mkdir_of(da, dn) && write_text(pitboss_path, pitboss_length, "#!/bin/sh\nshift\nfor repository; do echo \"$repository: runner pressure: Clear: nothing waits for a runner\"; done\n", 493) && (if en > 0 then write_file(ea, en, ca, cn, 420) else false) && (if tn > 0 then chdir_at(ta, tn) else false)
   val () = (if made && prepared then let
-      val () = refused("a push with none of the env file is refused", qs_push(da, dn, ea, en, ra, rn2, ga, 0), ra, rn2,
+      val () = refused("a push with none of the env file is refused", qs_push(da, dn, ea, en, ra, rn2, pitboss_path, 0), ra, rn2,
         "pre-push: check 2 (locks)", "BATS_REPOSITORY is not set", "clone bats-lang/repository-prototype", "")
     in accepted("qsweep push passes the env file",
       qs_push(da, dn, ea, en, ra, rn2, qa, qn), ra, rn2, "work") end
@@ -594,7 +594,7 @@ fn qsweep_case {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lr:agz}{mr:pos
   val () = $A.free<byte>(qa)
   val () = $A.free<byte>(ca)
   val () = $A.free<byte>(ea)
-  val () = $A.free<byte>(ga)
+  val () = $A.free<byte>(pitboss_path)
   val () = $A.free<byte>(da)
   val () = $A.free<byte>(ra)
   val () = $A.free<byte>(ta)

@@ -13,13 +13,13 @@ _repositories="arith array sha256 zip dom bridge gestures bats builder process p
 # so any other line, a missing line or a non-zero exit is a hold, never the exit status alone.
 _pressure_also="repository-prototype"
 _pressure(){
-  local repos="bats-lang/quire" r out st want said
-  for r in $_repositories $_pressure_also; do repos="$repos bats-lang/$r"; done
-  out=$(pitboss pressure $repos); st=$?
-  want=$(for r in $repos; do echo "$r: runner pressure: Clear: nothing waits for a runner"; done)
-  if [ "$st" -eq 0 ] && [ "$out" = "$want" ]; then echo "runner pressure: none"; return; fi
-  said=$(printf '%s\n' "$out" | grep -v '^$' | grep -vxF -f <(printf '%s\n' "$want") | paste -sd ';')
-  echo "RUNNER PRESSURE: pitboss pressure (exit $st) did not say Clear for every repository: ${said:-a repository has no Clear line}: HOLD pushes and merges (quire and other repos)"
+  local repositories="bats-lang/quire" repository printed status clear held
+  for repository in $_repositories $_pressure_also; do repositories="$repositories bats-lang/$repository"; done
+  printed=$(pitboss pressure $repositories); status=$?
+  clear=$(for repository in $repositories; do echo "$repository: runner pressure: Clear: nothing waits for a runner"; done)
+  if [ "$status" -eq 0 ] && [ "$printed" = "$clear" ]; then echo "runner pressure: none"; return; fi
+  held=$(printf '%s\n' "$printed" | grep -v '^$' | grep -vxF -f <(printf '%s\n' "$clear") | paste -sd ';')
+  echo "RUNNER PRESSURE: pitboss pressure (exit $status) did not say Clear for every repository: ${held:-a repository has no Clear line}: HOLD pushes and merges (quire and other repos)"
 }
 # `qsweep pressure` prints only that line (and exits 1 under pressure), so no caller pipes qsweep through grep
 if [ "$1" = pressure ]; then r=$(_pressure); echo "$r"; case "$r" in "runner pressure: none") exit 0;; *) exit 1;; esac; fi
