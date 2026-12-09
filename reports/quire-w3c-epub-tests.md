@@ -5,11 +5,11 @@ The suite is w3c/epub-tests at commit `54092b4233253e9aac80e93ec4782b380b4b3403`
 and in the `android` project (412 by 915, touch, the WebView's user agent, the safe-area insets and the app's Capacitor, as `e2e/fixtures.js` plays them), and opened, by `scripts/w3c-epub-tests-survey.mjs` (what the reader shows), `scripts/w3c-epub-tests-probe.mjs`
 (the contents panel, a link followed, two books in one library, the reading direction, bookmarks) and
 `scripts/w3c-epub-tests-narration.mjs` (Read aloud on each Media Overlays book). The verdicts are in
-`scripts/w3c-epub-tests-report.py`, which writes this file and `reports/quire.json`. A test is `true` when it passes in both
+`w3c-epub-tests report` (`src/bin/w3c-epub-tests.bats`), which reads `reports/w3c-epub-tests-verdicts.tsv` and writes this file and `reports/quire.json`. A test is `true` when it passes in both
 projects, or in the one where its question can be asked (a synthetic spread is drawn only where the window is wide: on the 412 px
 android window `auto` and `landscape` spreads show one page at a time, which those values allow, and `both` draws the spread). The
 Android app itself (the APK on a device) was not run; the android project plays its Capacitor in the page.
-`scripts/w3c-epub-tests-compare.py` lists where the two projects' surveys differ: 33 tests, all of them a spread shown as one place on desktop and as two on android (and one page count).
+`w3c-epub-tests compare` (`src/bin/w3c-epub-tests.bats`) lists where the two projects' surveys differ: 33 tests, all of them a spread shown as one place on desktop and as two on android (and one page count).
 
 Built other than `generateEpubs.sh` builds them: the nine Media Overlays books whose audio is MP4 (Playwright's Chromium has no
 AAC decoder) carry the same recording as MP3 under the same name, and `ocf-zip-comp` (bzip2 entries) and `ocf-zip-mult`
