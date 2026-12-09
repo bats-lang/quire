@@ -39,7 +39,7 @@ jobs:
         with:
           fetch-depth: 2
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
+        uses: bats-lang/bats/.github/actions/setup@a30cf2f09114d2c886479d5cad172e1e6d00f305 # bats main a30cf2f
       - name: Mutation check
         env:
           QUIRE_STATIC_WORK: ${{ runner.temp }}/quire-static

@@ -85,7 +85,7 @@ jobs:
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
         if: steps.queue.outputs.skip != 'true'
-        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
+        uses: bats-lang/bats/.github/actions/setup@a30cf2f09114d2c886479d5cad172e1e6d00f305 # bats main a30cf2f
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -134,7 +134,7 @@ jobs:
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
+        uses: bats-lang/bats/.github/actions/setup@a30cf2f09114d2c886479d5cad172e1e6d00f305 # bats main a30cf2f
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -173,7 +173,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
+        uses: bats-lang/bats/.github/actions/setup@a30cf2f09114d2c886479d5cad172e1e6d00f305 # bats main a30cf2f
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -250,7 +250,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
+        uses: bats-lang/bats/.github/actions/setup@a30cf2f09114d2c886479d5cad172e1e6d00f305 # bats main a30cf2f
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -498,7 +498,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_BATS == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
+        uses: bats-lang/bats/.github/actions/setup@a30cf2f09114d2c886479d5cad172e1e6d00f305 # bats main a30cf2f
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -606,7 +606,7 @@ jobs:
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
+        uses: bats-lang/bats/.github/actions/setup@a30cf2f09114d2c886479d5cad172e1e6d00f305 # bats main a30cf2f
 
       - name: Build the job clock command
         if: env.GROUP_RUN == 'yes'
@@ -653,7 +653,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
+        uses: bats-lang/bats/.github/actions/setup@a30cf2f09114d2c886479d5cad172e1e6d00f305 # bats main a30cf2f
 
       # the evidence check is a bats program (quire#1193, bats-lang/repository-prototype#753)
       - name: Build the evidence check
@@ -824,7 +824,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
+        uses: bats-lang/bats/.github/actions/setup@a30cf2f09114d2c886479d5cad172e1e6d00f305 # bats main a30cf2f
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -839,7 +839,7 @@ jobs:
       # this is the one failed job of the run (keyword: checked app, #974). The
       # aggregator reads a job's result, so the app's outcome is given to it as one
       - name: The app passed its check (the step 'Check the app' of job checked)
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@fcd2d71de617bf8f85bd6850b432d6215277db79 # repository-prototype main fcd2d71
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@5d2a5e52b0e01476ecfb8041a8c4ca6c01a1fcb4 # repository-prototype main 5d2a5e5
         with:
           jobs: app
           results: ${{ toJSON(fromJSON(format('{{"app":{{"result":"{0}"}}}}', needs.checked.outputs.app))) }}
@@ -849,7 +849,7 @@ jobs:
       # `check` run that a reviewer can read
       - name: Plan and build passed (a draft; static, e2e and android are not run, marking the pull request ready runs the whole check on this head)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@fcd2d71de617bf8f85bd6850b432d6215277db79 # repository-prototype main fcd2d71
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@5d2a5e52b0e01476ecfb8041a8c4ca6c01a1fcb4 # repository-prototype main 5d2a5e5
         with:
           jobs: plan checked build
           results: ${{ toJSON(needs) }}
@@ -859,7 +859,7 @@ jobs:
       # check-aggregate, #328, called by commit)
       - name: Every group passed (queue-passed skip=${{ needs.queue.outputs.skip }}, ${{ needs.queue.outputs.reason }}, ${{ needs.queue.outputs.run_url }})
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@fcd2d71de617bf8f85bd6850b432d6215277db79 # repository-prototype main fcd2d71
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@5d2a5e52b0e01476ecfb8041a8c4ca6c01a1fcb4 # repository-prototype main 5d2a5e5
         with:
           jobs: plan queue checked build static e2e
           results: ${{ toJSON(needs) }}
@@ -894,7 +894,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
+        uses: bats-lang/bats/.github/actions/setup@a30cf2f09114d2c886479d5cad172e1e6d00f305 # bats main a30cf2f
 
       - name: Build the job clock command
         working-directory: tools/job-clock
