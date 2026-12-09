@@ -2,9 +2,9 @@
 // Reader (@guidepup/virtual-screen-reader, an exact version in package.json)
 // walks an element of the page the way a screen reader walks the
 // accessibility tree and writes down each phrase it speaks. Keyword:
-// virtual-screen-reader. It sees the accessibility tree only: not NVDA's,
-// VoiceOver's or JAWS's own output, nor live-region announcements, and TalkBack
-// on a device is device-only.
+// virtual-screen-reader. What it cannot say, and what is left to a device, is
+// NOT_SIMULATED below: data, which each test of the spec carries in its report
+// and the spec checks.
 
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -35,6 +35,25 @@ export function virtualScreenReaderScript() {
     + `globalThis.__virtualScreenReader={${names.map(([local, exported]) => `${exported || local}:${local}`).join(',')}};`
     + source.slice(end + 1);
 }
+
+/** What the simulation cannot say (#925): each reader whose own output is
+    not the Virtual Screen Reader's phrases, what is missed, and where it can
+    be heard. TalkBack is device-only: it runs on Android, on a real device.
+    This list is in code, not in a note under .claude, by the owner's rule
+    that no line is added to a .md or .rst file (#925's Done-when, its third
+    line). */
+export const NOT_SIMULATED = Object.freeze([
+  Object.freeze({ reader: 'TalkBack', where: 'device-only: Android, on real hardware',
+    missed: 'its own speech, gestures and focus order in the Android WebView' }),
+  Object.freeze({ reader: 'NVDA', where: 'Windows, with a browser',
+    missed: 'its own output: its phrasing, browse mode and verbosity' }),
+  Object.freeze({ reader: 'VoiceOver', where: 'macOS and iOS, with Safari',
+    missed: 'its own output: its phrasing, the rotor and Safari\'s list semantics' }),
+  Object.freeze({ reader: 'JAWS', where: 'Windows, with a browser',
+    missed: 'its own output: its phrasing and virtual cursor' }),
+  Object.freeze({ reader: 'any screen reader', where: 'a real reader, the page running',
+    missed: 'live-region announcements: the walk reads the tree, it hears no change announced' }),
+]);
 
 const MOST_STEPS = 400;
 
