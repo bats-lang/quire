@@ -5,11 +5,11 @@ The suite is w3c/epub-tests at commit `54092b4233253e9aac80e93ec4782b380b4b3403`
 and in the `android` project (412 by 915, touch, the WebView's user agent, the safe-area insets and the app's Capacitor, as `e2e/fixtures.js` plays them), and opened, by `scripts/w3c-epub-tests-survey.mjs` (what the reader shows), `scripts/w3c-epub-tests-probe.mjs`
 (the contents panel, a link followed, two books in one library, the reading direction, bookmarks) and
 `scripts/w3c-epub-tests-narration.mjs` (Read aloud on each Media Overlays book). The verdicts are in
-`scripts/w3c-epub-tests-report.py`, which writes this file and `reports/quire.json`. A test is `true` when it passes in both
+`w3c-epub-tests report` (`src/bin/w3c-epub-tests.bats`), which reads `reports/w3c-epub-tests-verdicts.tsv` and writes this file and `reports/quire.json`. A test is `true` when it passes in both
 projects, or in the one where its question can be asked (a synthetic spread is drawn only where the window is wide: on the 412 px
 android window `auto` and `landscape` spreads show one page at a time, which those values allow, and `both` draws the spread). The
 Android app itself (the APK on a device) was not run; the android project plays its Capacitor in the page.
-`scripts/w3c-epub-tests-compare.py` lists where the two projects' surveys differ: 33 tests, all of them a spread shown as one place on desktop and as two on android (and one page count).
+`w3c-epub-tests compare` (`src/bin/w3c-epub-tests.bats`) lists where the two projects' surveys differ: 33 tests, all of them a spread shown as one place on desktop and as two on android (and one page count).
 
 Built other than `generateEpubs.sh` builds them: the nine Media Overlays books whose audio is MP4 (Playwright's Chromium has no
 AAC decoder) carry the same recording as MP3 under the same name, and `ocf-zip-comp` (bzip2 entries) and `ocf-zip-mult`
@@ -20,11 +20,11 @@ Deflate archive that cannot show the case.
 
 | level | pass | fail | n/a | total |
 | --- | ---: | ---: | ---: | ---: |
-| must | 122 | 2 | 16 | 140 |
+| must | 123 | 1 | 16 | 140 |
 | should | 19 | 14 | 5 | 38 |
 | may | 1 | 0 | 0 | 1 |
 | deprecated | 17 | 9 | 1 | 27 |
-| all | 159 | 25 | 22 | 206 |
+| all | 160 | 24 | 22 | 206 |
 
 The suite lists `deprecated` tests (the `fxl-*` and `lay-fxl-*` ones, which the `lay-pp-*` ones replace); they are in
 the table too, and in `reports/quire.json`, as the suite's own template has them.
@@ -37,7 +37,6 @@ decision of Quire's (the book's CSS is dropped; no scripts), not a bug: whether 
 
 | test | level | why | others | e2e |
 | --- | --- | --- | ---: | --- |
-| `cnt-svg-css-inclusion` | must | the svg is drawn, but the page's own <style> does not reach it: the css package's walk (bats-lang/css) scopes every selector to the book's elements, so it has no grammar for the plain selectors of a style that paints an svg (quire#1149 names the change, blocked on bats-lang/css#104) | 12/18 | next |
 | `pkg-lang_but_not_content` | must | the OPF's dc:language is the page's language where the chapter names none, so a q gets French quotation marks in a French book (by decision: browsers hyphenate and pick quotation marks only for text whose language is known, and the package's language is the only one a book declares; the earlier test in reader.spec.js holds it, and a book that names none is 'und', not English). 11 of the 15 reading systems that answered show a content document with no language in their own, the suite's criterion | 11/15 | policy |
 | `css-epub-hyphens` | should | the book's own CSS is dropped by design (the reader's Hyphenation setting is the reader's). Decided not to be followed (quire#829): the reader's Hyphenation setting is the only hyphenation, and it applies to every book (#411); of the reading systems 7 pass (Apple Books iOS and macOS, Kobo iOS, Tolino, ACCESS, VitalSource iOS and Mac) and 11 do not (Thorium, Colibrio, Google Play, VOYAGER, Kobo eReader and web) | 7/18 | decision |
 | `css-epub-line-break` | should | the book's own CSS is dropped by design. Decided not to be followed (quire#829): the book's CSS is not applied (#411); 3 pass (Apple Books iOS, Kobo iOS, Thorium), 12 do not (ACCESS, Colibrio, Kobo eReader and web, Tolino, VitalSource, VOYAGER) | 3/15 | decision |
@@ -104,6 +103,7 @@ Caveats of a pass, where there is one:
 * `cnt-css-fonts_woff2`: the font the package carries is loaded and used when the Font setting is Book; the book's own CSS, which says what uses it, is dropped by design
 * `cnt-mathml-support`: a math element is made element for element in the MathML namespace (dom's add_math_element, bridge's math: tag), so the browser sets the equation; maction, annotation-xml and colours are refused
 * `cnt-svg-css`: an svg (in a page or a content document) is drawn as a picture of its own bytes: an image whose source is a blob, so its own style applies, no script runs and nothing reaches in or out; its text stays in the page for search but is not seen
+* `cnt-svg-css-inclusion`: the page's own <style> that paints an svg applies to it: the css package's plain walk (SVG paint grammar, selectors as written) writes the style into the svg's own picture, after its opening tag (quire#1149)
 * `cnt-svg-css-reference`: an SVG referenced by img is shown, and the page's CSS does not change it
 * `cnt-svg-embedded`: an svg (in a page or a content document) is drawn as a picture of its own bytes: an image whose source is a blob, so its own style applies, no script runs and nothing reaches in or out; its text stays in the page for search but is not seen
 * `cnt-svg-support`: an svg (in a page or a content document) is drawn as a picture of its own bytes: an image whose source is a blob, so its own style applies, no script runs and nothing reaches in or out; its text stays in the page for search but is not seen

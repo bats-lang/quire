@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* arith:src/lib.bats rotr_digits_4, rotr_cast, copied: see gen_vacuity.py.
+(* arith:src/lib.bats rotr_digits_4, rotr_cast, copied: see solver_fixtures vacuity.
    Change: the second half of the result one more: the static content of rotr_step_4, which has no copy (arith src/lib.bats) *)
 dataprop ROTR1(int, int, int, int) =
   | {a,b:nat | a < 32768; b < 32768}{s,t:nat | s < 2; t < 2}

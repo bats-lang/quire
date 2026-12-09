@@ -31,8 +31,8 @@ staload "archive_member.sats"
 
    usage: page_state_no_value <cases> --source <file>
           page_state_no_value <cases> --lock <bats.lock> <package repository>
-   The last line is `<n> cases, <m> refused`; the verdict is m = 0 (a bats program has no exit status to set, so run.sh
-   reads the line, as for among and anchors). Sizes are in the types: a source file or archive at most 1048575 bytes, a
+   The last line is `<n> cases, <m> refused`, and the exit status is 1 when m > 0 or the arguments are wrong (the
+   prelude's exit_void, as among's and anchors'). Sizes are in the types: a source file or archive at most 1048575 bytes, a
    reply, an expect and a script at most 65536, what python3 prints at most 65536 of each stream (the rest is read and
    dropped, so the child never blocks on a full pipe).
 
@@ -43,6 +43,12 @@ staload "archive_member.sats"
 
 val g_cases = ref<int>(0)
 val g_refused = ref<int>(0)
+
+(* The byte at i of the n bytes, or 0 outside them (lint_text's byte_in takes only an index below n) *)
+fn byte_or_zero {l:agz}{m:pos}{n:nat | n <= m}{i:int} (bytes: !$A.arr(byte, l, m), n: int n, i: int i): int =
+  if i < 0 then 0
+  else if i >= n then 0
+  else byte_in(bytes, n, i)
 
 fn is_word (c: int): bool = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c = 95
 
@@ -67,17 +73,17 @@ fn put_text {l:agz}{o:nat | o <= 65536}{sl:nat} (a: !$A.arr(byte, l, 65536), o: 
 fun put_bytes_loop {l:agz}{ls:agz}{m:pos}{n:nat | n <= m}{o:nat | o <= 65536}{i:nat | i <= n} .<n - i>.
   (a: !$A.arr(byte, l, 65536), o: int o, src: !$A.arr(byte, ls, m), n: int n, i: int i): [q:nat | q <= 65536] int q =
   if i >= n then o
-  else put_bytes_loop(a, put_char(a, o, byte_in(src, n, i)), src, n, i + 1)
+  else put_bytes_loop(a, put_char(a, o, byte_or_zero(src, n, i)), src, n, i + 1)
 
 fn at_text {l:agz}{m:pos}{n:nat | n <= m}{p:int}{sl:nat} (a: !$A.arr(byte, l, m), n: int n, p: int p, s: string sl): bool =
-  has_text_at(a, n, p, s, g1u2i(string1_length(s)), 0)
+  if p < 0 then false else text_is_here(has_text_at(a, n, p, s))
 
 (* The position of the line `fn <name>` (the name ends there) from p, or -1 *)
 fun find_fn_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{sl:nat} .<n - p>.
   (src: !$A.arr(byte, l, m), n: int n, p: int p, name: string sl): [q:int | ~1 <= q; q <= n] int q =
   if p >= n then ~1
   else if at_text(src, n, p, "fn ") && at_text(src, n, p + 3, name)
-          && ~is_word(byte_in(src, n, p + 3 + g1u2i(string1_length(name)))) then p
+          && ~is_word(byte_or_zero(src, n, p + 3 + g1u2i(string1_length(name)))) then p
   else let
     val e = line_end(src, n, p)
   in
@@ -98,8 +104,8 @@ end
 fun string_end_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
   (src: !$A.arr(byte, l, m), n: int n, p: int p): [q:int | q >= ~1; q < 0 || q >= p] int q =
   if p >= n then ~1
-  else if byte_in(src, n, p) = 92 then (if p + 2 <= n then string_end_loop(src, n, p + 2) else ~1)
-  else if byte_in(src, n, p) = 34 then (if byte_in(src, n, p + 1) = 41 then p else ~1)
+  else if byte_or_zero(src, n, p) = 92 then (if p + 2 <= n then string_end_loop(src, n, p + 2) else ~1)
+  else if byte_or_zero(src, n, p) = 34 then (if byte_or_zero(src, n, p + 1) = 41 then p else ~1)
   else string_end_loop(src, n, p + 1)
 
 (* src[p, e) with the escapes \n \t \" \\ resolved and any other kept as it is *)
@@ -108,13 +114,13 @@ fun unescape_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{lo:agz}{o:nat |
   if p >= n then o
   else if p >= e then o
   else let
-    val c = byte_in(src, n, p)
+    val c = byte_or_zero(src, n, p)
   in
     if c != 92 then unescape_loop(src, n, p + 1, e, out, put_char(out, o, c))
     else if p + 1 >= e then unescape_loop(src, n, p + 1, e, out, put_char(out, o, c))
     else if p + 1 >= n then o
     else let
-      val d = byte_in(src, n, p + 1)
+      val d = byte_or_zero(src, n, p + 1)
     in
       if d = 110 then unescape_loop(src, n, p + 2, e, out, put_char(out, o, 10))
       else if d = 116 then unescape_loop(src, n, p + 2, e, out, put_char(out, o, 9))
@@ -231,7 +237,7 @@ fun same_loop {l:agz}{m:pos}{n:nat | n <= m}{p:int}{le:agz}{me:pos}{w:nat | w <=
   (hay: !$A.arr(byte, l, m), n: int n, p: int p, needle: !$A.arr(byte, le, me), w: int w, i: int i): bool =
   if i >= w then true
   else if p + i >= n then false
-  else if byte_in(hay, n, p + i) = byte_in(needle, w, i) then same_loop(hay, n, p, needle, w, i + 1)
+  else if byte_or_zero(hay, n, p + i) = byte_or_zero(needle, w, i) then same_loop(hay, n, p, needle, w, i + 1)
   else false
 
 (* hay[0, n) holds the bytes needle[0, w) *)
@@ -246,15 +252,15 @@ fun contains_loop {l:agz}{m:pos}{n:nat | n <= m}{le:agz}{me:pos}{w:nat | w <= me
 fn case_file {lc:agz}{cn:nat | cn <= 4096}{ln:agz}{k:nat | k < 1024}{gl:nat}{fl:nat}
   (cases: !$A.arr(byte, lc, 4096), cn: int cn, group: string gl, name: !$A.arr(byte, ln, 1024), k: int k, leaf: string fl): small_text = let
   val path = new_path()
-  val q1 = path_join_bytes(path, 0, cases, cn, group)
-  val q2 = path_add_text(path, q1, "/")
-  val q3 = path_add_bytes(path, q2, name, k)
-  val q4 = path_add_text(path, q3, leaf)
+  val after_group = path_join_bytes(path, path_fits(0), cases, cn, group)
+  val after_slash = path_add_text(path, after_group, "/")
+  val after_name = path_add_bytes(path, after_slash, name, k)
 in
-  if q4 >= 8192 then let
-    val () = $A.free<byte>(path)
-  in small_unreadable($F.InvalidFilename()) end
-  else read_small(path)
+  case+ path_add_text(path, after_name, leaf) of
+  | ~path_does_not_fit() => let
+      val () = $A.free<byte>(path)
+    in small_unreadable($F.InvalidFilename()) end
+  | ~path_fits(_) => read_small(path)
 end
 
 fn say_case {ln:agz}{k:nat | k < 1024} (group: string, name: !$A.arr(byte, ln, 1024), k: int k): void = let
@@ -274,13 +280,15 @@ fn fail_text (why: string): void = let
   val () = !g_refused := !g_refused + 1
 in println! ("FAIL ", why) end
 
+fn head_end {a:nat} (a: int a): [u:nat | u <= a] int u = if a > 300 then 300 else a
+
 fn tail_start {b:nat} (b: int b): [i:nat | i <= b] int i = if b > 300 then b - 300 else 0
 
 fn say_streams {lo,le:agz}{a:nat | a <= 65536}{b:nat | b <= 65536}
   (code: int, out: !$A.arr(byte, lo, 65536), a: int a, err: !$A.arr(byte, le, 65536), b: int b): void = let
   val () = println! ("  exit ", code)
   val () = print! ("  stdout: ")
-  val () = print_span(out, a, 0, (if a > 300 then 300 else a))
+  val () = print_span(out, a, 0, head_end(a))
   val () = println! ()
   val () = print! ("  stderr: ")
   val () = print_span(err, b, tail_start(b), b)
@@ -352,7 +360,10 @@ fn judge_pair {ls:agz}{sn:nat | sn <= 65536}{ln:agz}{k:nat | k < 1024}
         in fail_case(group, name, k, "the expect is larger than 65536 bytes: it is not read") end
       | ~small_unreadable(_) => let
           val () = $A.free<byte>(ra)
-        in fail_case(group, name, k, "the expect cannot be read") end)
+        in fail_case(group, name, k, "the expect cannot be read") end
+      | ~small_changed() => let
+          val () = $A.free<byte>(ra)
+        in fail_case(group, name, k, "the expect changed while it was read") end)
   | ~small_absent() => let
       val () = small_text_free(x)
     in fail_case(group, name, k, "no reply file") end
@@ -362,6 +373,9 @@ fn judge_pair {ls:agz}{sn:nat | sn <= 65536}{ln:agz}{k:nat | k < 1024}
   | ~small_unreadable(_) => let
       val () = small_text_free(x)
     in fail_case(group, name, k, "the reply cannot be read") end
+  | ~small_changed() => let
+      val () = small_text_free(x)
+    in fail_case(group, name, k, "the reply changed while it was read") end
 
 fn judge_entry {gl:nat}{lc:agz}{cn:nat | cn <= 4096}{ls:agz}{sn:nat | sn <= 65536}{ln:agz}{k:nat | k < 1024}
   (named: bool, group: string gl, cases: !$A.arr(byte, lc, 4096), cn: int cn, script: !$A.arr(byte, ls, 65536), sn: int sn,
@@ -383,12 +397,12 @@ fun judge_all {gl:nat}{lc:agz}{cn:nat | cn <= 4096}{ls:agz}{sn:nat | sn <= 65536
 fn judge_group {gl:nat}{lc:agz}{cn:nat | cn <= 4096}{ls:agz}{sn:nat | sn <= 65536}
   (named: bool, group: string gl, cases: !$A.arr(byte, lc, 4096), cn: int cn, script: !$A.arr(byte, ls, 65536), sn: int sn): void = let
   val path = new_path()
-  val p = path_join_bytes(path, 0, cases, cn, group)
 in
-  if p >= 8192 then let
-    val () = $A.free<byte>(path)
-  in fail_text("the path of the cases does not fit in 8191 bytes") end
-  else
+  case+ path_join_bytes(path, path_fits(0), cases, cn, group) of
+  | ~path_does_not_fit() => let
+      val () = $A.free<byte>(path)
+    in fail_text("the path of the cases does not fit in 8191 bytes") end
+  | ~path_fits(_) =>
     case+ read_directory(path) of
     | ~$R.err(e) => fail_text("cannot list the cases of one form")
     | ~$R.ok(es) => let
@@ -421,22 +435,11 @@ in run_form(false, "old", "_smoke_head_a2_old_answer", cases, cn, src, n) end
    The source
    ============================================================ *)
 
-fn path_put {l:agz}{p:nat | p <= 8192} (path: !$A.arr(byte, l, 8192), p: int p, c: int): [q:nat | q <= 8192] int q =
-  if p >= 8191 then 8192
-  else let
-    val () = $A.set<byte>(path, p, $A.int2byte($AR.low_byte(c)))
-  in p + 1 end
-
-fun path_range_loop {l:agz}{ls:agz}{ms:pos}{ns:nat | ns <= ms}{p:nat | p <= 8192}{from:int}{k:nat} .<k>.
-  (path: !$A.arr(byte, l, 8192), p: int p, src: !$A.arr(byte, ls, ms), ns: int ns, from: int from, k: int k): [q:nat | q <= 8192] int q =
-  if k <= 0 then p
-  else path_range_loop(path, path_put(path, p, byte_in(src, ns, from)), src, ns, from + 1, k - 1)
-
 (* The end of the field of src[0, n) that starts at p: its space or newline, or n *)
 fun field_end_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
   (src: !$A.arr(byte, l, m), n: int n, p: int p): [q:nat | p <= q; q <= n] int q =
   if p >= n then p
-  else if is_space(byte_in(src, n, p)) then p
+  else if is_space(byte_or_zero(src, n, p)) then p
   else field_end_loop(src, n, p + 1)
 
 fn clamp_to {x:int}{n:nat} (x: int x, n: int n): [q:nat | q <= n] int q = if x < 0 then 0 else if x > n then n else x
@@ -454,7 +457,7 @@ fun find_line_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
 fun same_digest_loop {l:agz}{m:pos}{n:nat | n <= m}{at:int}{lh:agz}{i:nat | i <= 64} .<64 - i>.
   (lock: !$A.arr(byte, l, m), n: int n, at: int at, hex: !$A.arr(byte, lh, 64), i: int i): bool =
   if i >= 64 then true
-  else if byte_in(lock, n, at + i) = byte_in(hex, 64, i) then same_digest_loop(lock, n, at, hex, i + 1)
+  else if byte_or_zero(lock, n, at + i) = byte_or_zero(hex, 64, i) then same_digest_loop(lock, n, at, hex, i + 1)
   else false
 
 (* The archive arc[0, an) is the one whose sha256 is the lock's digest lock[ds, de) *)
@@ -492,15 +495,15 @@ in
     val ds = clamp_to(ve + 1, n)
     val de = field_end_loop(lock, n, ds)
     val path = new_path()
-    val p1 = path_join_bytes(path, 0, repo, rn, "pwa")
-    val p2 = path_add_text(path, p1, "/pwa_")
-    val p3 = path_range_loop(path, p2, lock, n, vs, ve - vs)
-    val p4 = path_add_text(path, p3, ".bats")
+    val after_directory = path_join_bytes(path, path_fits(0), repo, rn, "pwa")
+    val after_prefix = path_add_text(path, after_directory, "/pwa_")
+    val after_version = path_add_range(path, after_prefix, lock, n, vs, ve)
   in
-    if p4 >= 8192 then let
+    case+ path_add_text(path, after_version, ".bats") of
+    | ~path_does_not_fit() => let
       val () = $A.free<byte>(path)
     in fail_text("the path of the archive does not fit in 8191 bytes") end
-    else let
+    | ~path_fits(_) => let
       val () = print! ("pwa ")
       val () = print_span(lock, n, vs, ve)
       val () = println! ()
@@ -516,6 +519,7 @@ in
       | ~small_absent() => fail_text("the archive the lock names is not in the repository")
       | ~small_too_large() => fail_text("the archive is larger than 1048575 bytes: it is not read")
       | ~small_unreadable(_) => fail_text("the archive cannot be read")
+      | ~small_changed() => fail_text("the archive changed while it was read")
     end
   end
 end
@@ -543,52 +547,65 @@ end
 
 fn usage (): void = println! ("usage: page_state_no_value <cases> --source <file> | <cases> --lock <bats.lock> <package repository>")
 
-fn run_args {l:agz}{n:nat | n <= 4096} (args: !$A.arr(byte, l, 4096), n: int n): void =
-  if n >= 4096 then println! ("the arguments are longer than 4095 bytes")
+(* The run on the arguments: true when it ran and refused nothing *)
+fn run_args {l:agz}{n:nat | n <= 4096} (args: !$A.arr(byte, l, 4096), n: int n): bool =
+  if n >= 4096 then let
+    val () = println! ("the arguments are longer than 4095 bytes")
+  in false end
   else if arg_is(args, n, 2, "--source") then let
     val @(cases, cn) = path_of_arg(args, n, 1)
     val @(file, fn1) = path_of_arg(args, n, 3)
     val path = new_path()
-    val p = path_add_bytes(path, 0, file, fn1)
-    val () = (if p >= 8192 then let
+    val () = (case+ path_add_bytes(path, path_fits(0), file, fn1) of
+      | ~path_does_not_fit() => let
         val () = $A.free<byte>(path)
       in fail_text("the path of the source does not fit in 8191 bytes") end
-      else case+ read_large(path) of
+      | ~path_fits(_) => (case+ read_large(path) of
         | ~small_ok(src, sn) => let
             val () = run_source(cases, cn, src, sn)
           in $A.free<byte>(src) end
         | ~small_absent() => fail_text("the source file is not there")
         | ~small_too_large() => fail_text("the source is larger than 1048575 bytes: it is not read")
-        | ~small_unreadable(_) => fail_text("the source cannot be read"))
+        | ~small_unreadable(_) => fail_text("the source cannot be read")
+        | ~small_changed() => fail_text("the source changed while it was read")))
     val () = $A.free<byte>(file)
     val () = $A.free<byte>(cases)
-  in println! (!g_cases, " cases, ", !g_refused, " refused") end
+    val () = println! (!g_cases, " cases, ", !g_refused, " refused")
+  in !g_refused = 0 end
   else if arg_is(args, n, 2, "--lock") then let
     val @(cases, cn) = path_of_arg(args, n, 1)
     val @(lockp, ln) = path_of_arg(args, n, 3)
     val @(repo, rn) = path_of_arg(args, n, 4)
     val path = new_path()
-    val p = path_add_bytes(path, 0, lockp, ln)
-    val () = (if p >= 8192 then let
+    val () = (case+ path_add_bytes(path, path_fits(0), lockp, ln) of
+      | ~path_does_not_fit() => let
         val () = $A.free<byte>(path)
       in fail_text("the path of bats.lock does not fit in 8191 bytes") end
-      else case+ read_small(path) of
+      | ~path_fits(_) => (case+ read_small(path) of
         | ~small_ok(lock, lkn) => let
             val () = run_lock(cases, cn, lock, lkn, repo, rn)
           in $A.free<byte>(lock) end
         | ~small_absent() => fail_text("bats.lock is not there")
         | ~small_too_large() => fail_text("bats.lock is larger than 65536 bytes: it is not read")
-        | ~small_unreadable(_) => fail_text("bats.lock cannot be read"))
+        | ~small_unreadable(_) => fail_text("bats.lock cannot be read")
+        | ~small_changed() => fail_text("bats.lock changed while it was read")))
     val () = $A.free<byte>(repo)
     val () = $A.free<byte>(lockp)
     val () = $A.free<byte>(cases)
-  in println! (!g_cases, " cases, ", !g_refused, " refused") end
-  else usage()
+    val () = println! (!g_cases, " cases, ", !g_refused, " refused")
+  in !g_refused = 0 end
+  else let
+    val () = usage()
+  in false end
 
-fn run_main {l:agz} (args: $A.arr(byte, l, 4096)): void = let
-  val () = (case+ $E.args_read(args, 4096) of
-    | ~$R.none() => usage()
-    | ~$R.some(n) => run_args(args, n))
-in $A.free<byte>(args) end
+fn run_main {l:agz} (args: $A.arr(byte, l, 4096)): bool = let
+  val passed = (case+ $E.args_read(args, 4096) of
+    | ~$R.none() => let
+        val () = usage()
+      in false end
+    | ~$R.some(n) => run_args(args, n)): bool
+  val () = $A.free<byte>(args)
+in passed end
 
-implement main0 () = run_main($A.alloc<byte>(4096))
+(* The exit status is 1 when a case was refused or the arguments were wrong *)
+implement main0 () = if run_main($A.alloc<byte>(4096)) then () else exit_void(1)

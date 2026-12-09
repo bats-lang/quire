@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/schema.bats anc_not_crit, copied: see gen_lemmas.py.
+(* quire src/schema.bats anc_not_crit, copied: see solver_fixtures lemmas.
    False variant: a tag with the first letter 96 is both ancillary and critical *)
 datasort bytes =
   | bnil of ()

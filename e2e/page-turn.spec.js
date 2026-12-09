@@ -8,8 +8,9 @@
 // turns: so while it turns, the page's text is there twice (the copy is
 // hidden from assistive technology, and found here by its text alone).
 //
-// The turn on a long chapter is timed: it is tagged @serial, which
-// `gen-pwa test` runs alone on one worker before the rest (#499).
+// The turn on a long chapter is timed: the test, not its describe, is
+// tagged @serial (quire#1332), which `gen-pwa test` runs alone on one
+// worker before the rest (#499).
 
 import { test, expect } from './fixtures.js';
 import { styledLong } from './book-css-books.js';
@@ -183,14 +184,14 @@ const watchFirstFrame = (page) => page.evaluate(() => {
 });
 const firstFrame = (page) => page.evaluate(() => window.firstFrame);
 
-test.describe('a page turn on a long chapter', { tag: '@serial' }, () => {
+test.describe('a page turn on a long chapter', () => {
   // The copy is kept between turns, so a turn only scrolls it and shows
   // it: its first frame comes about as soon as an instant turn's (with
   // less motion: no copy at all). The two are measured in the same page,
   // so a slower machine slows both: on a chapter of about 300 KB, here,
   // making the copy at the turn took 110 to 200 ms, the kept copy 20 to
   // 30, and an instant turn 11 to 24
-  test('starts within 30 ms of an instant turn\'s first frame', async ({ page }) => {
+  test('starts within 30 ms of an instant turn\'s first frame', { tag: '@serial' }, async ({ page }) => {
     await start(page);
     await readBook(page, { title: 'A Long Chapter', author: 'Turn Tests', rawChapters: chapters(2, 900) });
     // the copy, made a moment after the chapter is shown, kept hidden
@@ -225,8 +226,8 @@ test.describe('a page turn on a long chapter', { tag: '@serial' }, () => {
 // The same timing with a book whose sheet styles every paragraph (quire#1131, keyword: book css):
 // the rules of the book are in the restyle each time the kept copy is shown (a pseudo-element
 // selector in an always-on rule cost 24 to 31 ms there, #1128)
-test.describe('a page turn on a long chapter of a styled book', { tag: '@serial' }, () => {
-  test('a styled book starts within 30 ms of an instant turn\'s first frame', async ({ page }) => {
+test.describe('a page turn on a long chapter of a styled book', () => {
+  test('a styled book starts within 30 ms of an instant turn\'s first frame', { tag: '@serial' }, async ({ page }) => {
     await start(page);
     const opts = styledLong('A Long Styled Chapter', 2, 900);
     await readBook(page, { ...opts, author: 'Turn Tests' });

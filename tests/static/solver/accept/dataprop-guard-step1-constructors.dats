@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/crc.bats STEP1, copied: see gen_guards.py.
+(* quire src/crc.bats STEP1, copied: see solver_fixtures guards.
    Control: the constructors with a guard, stated with the guards as they are (reject/dataprop-guard-* shift one atom each) *)
 dataprop XOR(int, int, int) =
   | XOR_nil(0, 0, 0)

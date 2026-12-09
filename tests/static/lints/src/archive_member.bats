@@ -30,8 +30,11 @@ implement member_text_free (t) =
   | ~member_malformed() => ()
   | ~member_too_large() => ()
 
+(* The byte at p, or 0 outside the archive's n bytes (a field past the end is then refused by its own check) *)
 fn u8 {l:agz}{m:pos}{n:nat | n <= m} (a: !$A.arr(byte, l, m), n: int n, p: Int): [v:nat | v < 256] int v =
-  $AR.low_byte(byte_in(a, n, p))
+  if p < 0 then 0
+  else if p >= n then 0
+  else $AR.low_byte(byte_in(a, n, p))
 
 fn u16 {l:agz}{m:pos}{n:nat | n <= m} (a: !$A.arr(byte, l, m), n: int n, p: Int): [v:nat | v < 65536] int v = u8(a, n, p) + 256 * u8(a, n, p + 1)
 
@@ -59,7 +62,7 @@ fun find_loop {l:agz}{m:pos}{n:nat | n <= m}{left:nat}{sl:nat} .<left>.
     val name_len = u16(a, n, p + 28)
     val next = p + 46 + name_len + u16(a, n, p + 30) + u16(a, n, p + 32)
   in
-    if name_len = slen && has_text_at(a, n, p + 46, name, slen, 0) then p
+    if name_len = slen && text_is_here(has_text_at(a, n, p + 46, name)) then p
     else find_loop(a, n, next, left - 1, name, slen)
   end
 
