@@ -1278,7 +1278,7 @@ CLEAR = 'runner pressure: Clear: nothing waits for a runner'
 class QsweepPressureIsPitboss(unittest.TestCase):
     """quire#1353: `qsweep pressure` and `qsweep push` take pitboss's reading of the runners, and go only on its Clear line for every repository."""
 
-    REPOSITORIES = ['bats-lang/quire'] + [f'bats-lang/{r}' for r in ('arith', 'array', 'sha256', 'zip', 'dom', 'bridge', 'gestures', 'bats', 'builder', 'process', 'pwa', 'capacitor-plugins')]
+    REPOSITORIES = ['bats-lang/quire'] + [f'bats-lang/{r}' for r in ('arith', 'array', 'sha256', 'zip', 'dom', 'bridge', 'gestures', 'bats', 'builder', 'process', 'pwa', 'capacitor-plugins', 'repository-prototype')]
 
     def run_qsweep(self, says, status, *words):
         import subprocess
@@ -1315,8 +1315,12 @@ class QsweepPressureIsPitboss(unittest.TestCase):
         backlog = 'bats-lang/zip: WAIT: runner pressure: Backlog(1, 0, 0h01m): push, PR, merge and re-run are held'
         unparseable = 'bats-lang/zip: FILE_BUG: #0: fix the parsing of the runs'
         others = self.clear(r for r in self.REPOSITORIES if r != 'bats-lang/zip')
+        # quire#1353's own evidence: a Backlog of repository-prototype alone, which pressure reads though the sweep does not
+        prototype = 'bats-lang/repository-prototype: WAIT: runner pressure: Backlog(1, 0, 0h01m): push, PR, merge and re-run are held'
+        before_prototype = self.clear(r for r in self.REPOSITORIES if r != 'bats-lang/repository-prototype')
         for name, says, status, shown in (
                 ('a backlog in a library repository', others + backlog + '\n', 1, backlog),
+                ('a backlog in repository-prototype alone', before_prototype + prototype + '\n', 1, prototype),
                 ('a reading pitboss could not parse, which it exits 0 on', others + unparseable + '\n', 0, unparseable),
                 ('a repository with no line', others, 0, 'a repository has no Clear line'),
                 ('pitboss failed', '', 2, 'exit 2'),

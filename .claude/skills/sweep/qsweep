@@ -6,12 +6,15 @@
 # Install on a machine: install -m 755 qsweep slots /usr/local/bin/ (the copy that runs is a copy of these files).
 _t0=$(date +%s); _lap(){ echo "[qsweep $(( $(date +%s)-_t0 ))s] $1" >&2; }
 _repositories="arith array sha256 zip dom bridge gestures bats builder process pwa capacitor-plugins"
-# runner pressure (keyword: runner-pressure, quire#1353): the reading is pitboss's, `pitboss pressure` of quire and of each repository the sweep reads (their
-# pushes and merges start CI on the same runners), never one of ours. Only its Clear line, one for each repository, means go: it exits 0 on a reading it could
-# not parse too (a FILE_BUG line, which holds nothing in pitboss), so any other line, a missing line or a non-zero exit is a hold, never the exit status alone.
+# runner pressure (keyword: runner-pressure, quire#1353): the reading is pitboss's, `pitboss pressure` of quire, of each repository the sweep reads and of
+# `_pressure_also` (their pushes and merges start CI on the same runners), never one of ours. `_pressure_also` names what pressure reads besides the sweep's list
+# without adding it to the sweep: repository-prototype, whose Backlog pitboss held a push on while quire's own reading said none (quire#1353's evidence).
+# Only its Clear line, one for each repository, means go: it exits 0 on a reading it could not parse too (a FILE_BUG line, which holds nothing in pitboss),
+# so any other line, a missing line or a non-zero exit is a hold, never the exit status alone.
+_pressure_also="repository-prototype"
 _pressure(){
   local repos="bats-lang/quire" r out st want said
-  for r in $_repositories; do repos="$repos bats-lang/$r"; done
+  for r in $_repositories $_pressure_also; do repos="$repos bats-lang/$r"; done
   out=$(pitboss pressure $repos); st=$?
   want=$(for r in $repos; do echo "$r: runner pressure: Clear: nothing waits for a runner"; done)
   if [ "$st" -eq 0 ] && [ "$out" = "$want" ]; then echo "runner pressure: none"; return; fi
