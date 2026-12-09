@@ -1,9 +1,9 @@
 (* w3c_commit: the commit a clone of w3c/epub-tests is at, read from the files of its .git as git writes them,
    for `w3c-epub-tests report` (src/bin/w3c-epub-tests.bats, quire#924; keyword: w3c report commit). The report
    names only the commit its clone is at: the commit argument must be the one .git/HEAD names, directly (a
-   detached HEAD) or through a branch, whose commit is in .git/<branch> or in a line of .git/packed-refs. *)
-
-#target native begin
+   detached HEAD) or through a branch, whose commit is in .git/<branch> or in a line of .git/packed-refs.
+   No #target: it reads bytes only, so the app's wasm check compiles it and its tests (a test in a blanked
+   #target native block is still called there, bats#699), and the wasm app, which calls none of it, links none *)
 
 #include "share/atspre_staload.hats"
 
@@ -116,8 +116,6 @@ and _packed_after {l,ln:agz}{n,nn:pos}{k:nat | k <= n}{at:nat | at <= k}{line_st
   : [r:int | r < 0 || r + 40 <= k] int r
 
 implement packed_ref (packed, k, name, i, stop) = _packed_from(packed, k, 0, name, i, stop)
-
-end
 
 $UNITTEST.run begin
 
