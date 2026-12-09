@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/text_relation.bats ISENCODING, copied: see gen_guards.py.
+(* src/text_relation.bats ISENCODING, copied: see solver_fixtures guards.
    Probe: every guard of ISENCODING_no holds of some values, so `[1 == 2] void` under them is false and rejected *)
 datasort cells =
   | cnil of ()

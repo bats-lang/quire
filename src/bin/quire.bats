@@ -84,9 +84,8 @@ fn _rtl (): bool = case+ reader_direction() of RightToLeft() => true | LeftToRig
 val _menu_index = ref<Int>(~1)
 (* reader acts: whether the reader's bars are shown *)
 val _chrome = ref<bool>(true)
-(* A wheel turn waiting out its pause; the latest resize's number *)
+(* A wheel turn waiting out its pause *)
 val _wheel_busy = ref<bool>(false)
-val _resize_generation = ref<int>(0)
 (* The content node of the link within the book that has the focus, or -1 *)
 val _focus_link = ref<int>(~1)
 (* Whether the scrubber's thumb is being dragged *)
@@ -587,6 +586,8 @@ fn _library_shown (save_view: bool): void = let
   val () = reader_timer_stop()
   (* the narration stops with the book *)
   val () = narration_close()
+  (* so do the audio and video of its chapters, and their files' URLs are revoked (quire#450) *)
+  val () = reader_media_close()
   val () = window_close()
   (* what sync brings for the book now goes to its stored record, and
      no place of another device's is offered *)
@@ -1136,25 +1137,12 @@ fn _fonts_arrived (): void =
   end
   else ()
 
-(* The chapter laid out again once the area has settled: a resize, or
-   the app's bars shown or hidden (the latest asks, the earlier are
-   dropped) *)
-fn _relayout_settled (): void = let
-  val () = !_resize_generation := !_resize_generation + 1
-  val generation = !_resize_generation
+(* The chapter laid out again once the area has settled: a resize, or the app's bars shown or hidden (the latest asks, the
+   earlier are dropped; a move of the reader's before the 200 ms are over does it first, keyword: reader-moved, quire#1318) *)
+fn _relayout_later (bars: bool): void = let
+  val generation = reader_relayout_later(bars)
 in
-  $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) =>
-    if !_resize_generation = generation then (if _in_reader() then reader_relayout() else ()) else ())
-end
-
-(* The same, for the app's bars shown or hidden: bars the system brought
-   back stay until a page is turned *)
-fn _relayout_for_bars (): void = let
-  val () = !_resize_generation := !_resize_generation + 1
-  val generation = !_resize_generation
-in
-  $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) =>
-    if !_resize_generation = generation then (if _in_reader() then reader_relayout_for_bars() else ()) else ())
+  $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) => reader_relayout_due(generation, _in_reader()))
 end
 
 fn _settings_changed (): void = let
@@ -2723,6 +2711,8 @@ fn _wire_toc {count:nat} (listeners: regs(count)): regs(count + 9) = let
   val listeners = RCons(listeners, OnEl("next-chapter"), "click", llam(_) => let val () = page_next() in 0 end)
   (* scrolled, the place follows the page, once it rests a moment *)
   val listeners = RCons(listeners, OnEl("page"), "scroll", llam(_) => let
+      (* whether the scroll is one of the page's own, read as it comes (keyword: reader-moved, quire#1347) *)
+      val () = reader_scroll_seen()
       val () = !_scroll_generation := !_scroll_generation + 1
       val generation = !_scroll_generation
       val () = $P.finish<Int>($P.vow($TM.timer_set(150)), llam(_) =>
@@ -2977,6 +2967,9 @@ fn _wire_reader {count:nat} (listeners: regs(count)): regs(count + 22) = let
       else if _has_selection() then 0
       else if !_dragged then 0
       else if (if node >= 0 then let val () = ui_reference_set(y) in reader_link_at(node) end else false) then 0
+      (* a tap on an audio or video element is on its controls: it turns no page and brings
+         up no bars; what else plays stops when it starts to play (the play event below) *)
+      else if (if node >= 0 then reader_media_node(node) else false) then 0
       (* a tap between the sides' zones on a highlight selects it, with
          the selection toolbar (quire#428) *)
       else if (if node >= 0 then (if _in_middle(x) then _highlight_tapped(node, x, y) else false) else false) then 0
@@ -3121,7 +3114,7 @@ fn _wire_reader {count:nat} (listeners: regs(count)): regs(count + 22) = let
   (* a resize lays the chapter out again, once it settles *)
   val listeners = RCons(listeners, OnWindow(), "resize", llam(_) => let
       val () = viewer_resized()
-      val () = _relayout_settled()
+      val () = _relayout_later(false)
     in 0 end)
   (* the browser's Back: it took the guard back.bats pushes once there
      is something to go back from, so the app goes one step back, and
@@ -3143,7 +3136,7 @@ in listeners end
    screen's controls (the brightness, and full screen entered or left),
    the browser's offer to install the app, and the addresses the app is
    opened at (Dropbox's sign-in coming back) *)
-fn _wire_platform {count:nat} (listeners: regs(count)): regs(count + 13) = let
+fn _wire_platform {count:nat} (listeners: regs(count)): regs(count + 14) = let
   val listeners = RCons(listeners, OnEl("read-aloud"), "click", llam(_) => let
       val () = aloud_toggle()
     in 0 end)
@@ -3166,7 +3159,7 @@ fn _wire_platform {count:nat} (listeners: regs(count)): regs(count + 13) = let
      reading area's insets and no resize comes: the chapter is laid out
      again, keeping its place (quire#356) *)
   val listeners = RSystemBars(listeners, llam(bars) =>
-    if screen_system_bars_changed(bars) then _relayout_for_bars() else ())
+    if screen_system_bars_changed(bars) then _relayout_later(true) else ())
   val listeners = RInstallOffer(listeners, llam(offer) => platform_install_show(offer))
   val listeners = RAppLink(listeners, llam(link) => sync_app_link(link))
   (* Android's Back in the app: one step back, and at the library with
@@ -3188,6 +3181,14 @@ fn _wire_platform {count:nat} (listeners: regs(count)): regs(count + 13) = let
      corrupt file) is shown as its manifest fallback, when it has one
      (quire#1061) *)
   val listeners = RImageError(listeners, llam(failed) => reader_image_failed(failed))
+  (* an audio or video element of the chapter starts to play, by its controls: what else
+     plays (Read aloud, the narration) stops, one at a time (quire#450); a press on the
+     controls never reaches the page, so the play event is the trigger *)
+  val listeners = RMediaPlay(listeners, llam(played) =>
+    if reader_media_played(played) then let
+      val () = aloud_stop()
+    in narration_pause() end
+    else ())
 in listeners end
 
 (* ============================================================

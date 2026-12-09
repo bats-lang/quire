@@ -5,11 +5,21 @@
 # as the replacement: that is not bats, so it is not the move (CLAUDE.md, "Pipeline and tooling improvements belong in bats or pwa").
 # Install on a machine: install -m 755 qsweep slots /usr/local/bin/ (the copy that runs is a copy of these files).
 _t0=$(date +%s); _lap(){ echo "[qsweep $(( $(date +%s)-_t0 ))s] $1" >&2; }
-# runner pressure: merge_group runs with jobs still queued (no runner) mean: do not push or merge anything that starts CI
+_repositories="arith array sha256 zip dom bridge gestures bats builder process pwa capacitor-plugins"
+# runner pressure (keyword: runner-pressure, quire#1353): the reading is pitboss's, `pitboss pressure` of quire, of each repository the sweep reads and of
+# `_pressure_also` (their pushes and merges start CI on the same runners), never one of ours. `_pressure_also` names what pressure reads besides the sweep's list
+# without adding it to the sweep: repository-prototype, whose Backlog pitboss held a push on while quire's own reading said none (quire#1353's evidence).
+# Only its Clear line, one for each repository, means go: it exits 0 on a reading it could not parse too (a FILE_BUG line, which holds nothing in pitboss),
+# so any other line, a missing line or a non-zero exit is a hold, never the exit status alone.
+_pressure_also="repository-prototype"
 _pressure(){
-  local n=0 id
-  for id in $(gh api 'repos/bats-lang/quire/actions/runs?event=merge_group&status=queued&per_page=10' --jq '.workflow_runs[].id') $(gh api 'repos/bats-lang/quire/actions/runs?event=merge_group&status=in_progress&per_page=10' --jq '.workflow_runs[].id'); do n=$((n+$(gh api repos/bats-lang/quire/actions/runs/$id/jobs --jq '[.jobs[]|select(.status=="queued")]|length'))); done
-  if [ "$n" -gt 0 ]; then echo "RUNNER PRESSURE: $n queue-run jobs waiting for a runner: HOLD pushes and merges (quire and other repos)"; else echo "runner pressure: none"; fi
+  local repositories="bats-lang/quire" repository printed status clear held
+  for repository in $_repositories $_pressure_also; do repositories="$repositories bats-lang/$repository"; done
+  printed=$(pitboss pressure $repositories); status=$?
+  clear=$(for repository in $repositories; do echo "$repository: runner pressure: Clear: nothing waits for a runner"; done)
+  if [ "$status" -eq 0 ] && [ "$printed" = "$clear" ]; then echo "runner pressure: none"; return; fi
+  held=$(printf '%s\n' "$printed" | grep -v '^$' | grep -vxF -f <(printf '%s\n' "$clear") | paste -sd ';')
+  echo "RUNNER PRESSURE: pitboss pressure (exit $status) did not say Clear for every repository: ${held:-a repository has no Clear line}: HOLD pushes and merges (quire and other repos)"
 }
 # `qsweep pressure` prints only that line (and exits 1 under pressure), so no caller pipes qsweep through grep
 if [ "$1" = pressure ]; then r=$(_pressure); echo "$r"; case "$r" in "runner pressure: none") exit 0;; *) exit 1;; esac; fi
@@ -30,7 +40,6 @@ if [ "$1" = push ]; then shift; r=$(_pressure); echo "$r"; case "$r" in "runner 
 # passes only because the aggregate `check` is green: a job `check` needs cannot be skipped under a green `check`.
 # A gh call that fails is not dropped: the repository prints its own ERROR line and the NEXT line says it is incomplete (row 19: every repository is read).
 _errfile=/tmp/qsweep-err.$$; _unread=""
-_repositories="arith array sha256 zip dom bridge gestures bats builder process pwa capacitor-plugins"
 # `qsweep repositories` prints the repositories besides quire that the sweep reads (SKILL.md names this command, not a copy of the list)
 if [ "$1" = repositories ]; then echo "$_repositories"; exit 0; fi
 _gh(){ gh api "$@" 2>"$_errfile"; }   # gh's own message of a failed call stays in $_errfile; _why prints it
@@ -47,15 +56,11 @@ _read_pr(){  # $1 repository, $2 PR number: sets _st _sha _ref _t _am _created _
   _checkok=$(echo "$cr" | jq '[.check_runs[]|select(.name=="check" and .status=="completed" and .conclusion=="success")]|length')
   # commit statuses (text-lint, guidelines-lint, adversarial-review): one that failed or errored is a fix
   _badstatus=$(_gh "repos/bats-lang/$r/commits/$_sha/status" --jq '[.statuses[]|select(.state=="failure" or .state=="error")|.context]|join(",")') || return 1
-  # the newest review comment of a trusted author, by its FIRST line only (reviewer.md, "The comment"); both forms, in every repository:
-  #   Independent review (a separate reviewer agent, not the author) of head <40 hex>: approved|changes needed     (ungated repositories)
-  #   ## Adversarial review, with one Verdict: line and one Reviewed: line                                           (gated ones)
+  # the newest review comment of a trusted author in the gate's form: ## Adversarial review, with one Verdict: line and one Reviewed: line
   _rv=$(_gh "repos/bats-lang/$r/issues/$n/comments?per_page=100" --jq '
     def lines: (.body|split("\n")|map(select(length>0)));
     def info: (lines|.[0]) as $f
-      | if ($f|test("^Independent review \\(a separate reviewer agent, not the author\\) of head [0-9a-f]{40}: (approved|changes needed)$"))
-        then {v:($f|capture(": (?<v>approved|changes needed)$").v), h:($f|capture("head (?<h>[0-9a-f]{40}):").h)}
-        elif $f=="## Adversarial review"
+      | if $f=="## Adversarial review"
         then {v:((lines|map(select(test("^Verdict: (approved|changes needed)$")))|.[0]//"Verdict: none")|sub("^Verdict: ";"")), h:((lines|map(select(test("^Reviewed: [0-9a-f]{40}$")))|.[0]//"Reviewed: ")|sub("^Reviewed: ";""))}
         else empty end;
     [.[]|select(.author_association=="OWNER" or .author_association=="MEMBER" or .author_association=="COLLABORATOR")|info]|last
@@ -81,8 +86,8 @@ for n in $_quire_numbers; do
 done
 
 _lap "quire PRs done"
-# every library repo quire's agents change: each open PR read by the same _read_pr and _judge_pr as quire's, so the same checks, the same two review forms
-# (gated `## Adversarial review` and ungated `Independent review ... of head <sha>`) and the same states.
+# every library repo quire's agents change: each open PR read by the same _read_pr and _judge_pr as quire's, so the same checks, the same review form
+# (gated `## Adversarial review`) and the same states.
 # READY-TO-MERGE = REVIEWED-approved and mergeable_state clean: merge it now (do not wait for an event: none arrives).
 # The same one order as the quire PRs above (quire#751, row 19): a library PR with a red check, a conflict or a changes-needed review for its head
 # is a fix; one with every check finished and green and no review of its head is a review. They are added to the NEXT line printed after this loop.
@@ -136,7 +141,7 @@ for _r in quire bats pwa bridge dom gestures arith array zip sha256 capacitor-pl
   if [ "$_b" != main ] || [ -n "$(git -C "$_d" status --porcelain | head -1)" ]; then echo "STRAY-WORK $_d (the orchestrator's checkout) [${_b:-detached}] dirty=$(git -C "$_d" status --porcelain | wc -l): no worker works here; move the work to its own worktree, then fast-forward to main"; fi
 done
 # the pre-push hook (.githooks/pre-push, quire#973): a checkout that has it and whose core.hooksPath is not .githooks pushes with none of its checks
-# (QSWEEP_CHECKOUTS and QSWEEP_TRANSCRIPTS name other places for the test, tests/static/pre_push_test.py)
+# (QSWEEP_CHECKOUTS and QSWEEP_TRANSCRIPTS name other places for the test, tests/static/lints/src/bin/pre_push_test.bats)
 for d in ${QSWEEP_CHECKOUTS:-/home/user/*} ; do
   [ -e "$d/.githooks/pre-push" ] || continue
   # workers make their checkouts with `git worktree add` (a pitboss brief, not a quire script), so the setting is made here, in the repository's own config, which every worktree inherits

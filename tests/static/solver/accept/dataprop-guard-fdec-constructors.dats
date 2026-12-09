@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/fields.bats FDEC, copied: see gen_guards.py.
+(* quire src/fields.bats FDEC, copied: see solver_fixtures guards.
    Control: the constructors with a guard, stated with the guards as they are (reject/dataprop-guard-* shift one atom each) *)
 datasort layout =
   | lo_nil of ()

@@ -1154,8 +1154,12 @@ fn _settings (): void = let
   val () = ui_text_btn("narration-skip-choice", "narration-read", "sbtn", "Read")
   val () = _hide("narration-skip-row")
   (* reset, away from Close and asked first: every tab's settings *)
-  val () = ui_el("typography-panel", "typography-foot", TDiv, "srow sfoot")
+  val () = ui_el("typography-panel", "typography-foot", TDiv, "srow sfoot sfoot-after")
   val () = ui_text_btn("typography-foot", "typography-reset", "link", "Reset reading settings")
+  (* the foot above ends the body; this empty held strip (the .sfoot rules: sticky, the inset and
+     the least space of the sheet's ground) keeps the sheet's bottom clear of the system bar as the
+     held foot did (#1184, #341; no stylesheet bytes: the sheet's budget is full) *)
+  val () = ui_el("typography-panel", "typography-guard", TDiv, "sfoot")
 in _hide("typography-panel") end
 
 (* The search panel *)
@@ -1264,6 +1268,9 @@ implement app_build () = let
   val () = ui_add("bats-root", "style-sheet", TStyle)
   val @(css, css_len) = app_style()
   val () = ui_text_buf("style-sheet", css, css_len)
+  val () = ui_add("bats-root", "style-adaptive", TStyle)
+  val @(adaptive_css, adaptive_css_len) = adaptive_style()
+  val () = ui_text_buf("style-adaptive", adaptive_css, adaptive_css_len)
   val () = ui_add("bats-root", "style-sizes", TStyle)
   val @(sizes_css, sizes_css_len) = size_style()
   val () = ui_text_buf("style-sizes", sizes_css, sizes_css_len)

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats TEXTOF, copied: see gen_guards.py.
+(* quire src/text_relation.bats TEXTOF, copied: see solver_fixtures guards.
    Control: the constructors with a guard, stated with the guards as they are (reject/dataprop-guard-* shift one atom each) *)
 datasort cells =
   | cnil of ()
