@@ -13,7 +13,7 @@
 # With members named, it runs only those (CI's static groups, in
 # tests/groups.json, each run by a job of its own): `check` (bats check of
 # the app itself), `checkers` (ids.py, case_plus.py, groups.py, with their
-# fixtures, the bats lints anchors, among, pre_push_test, proofs_audit and e2e_waits with their cases (tests/static/lints, tests/static/proofs-audit, tests/static/e2e_waits), affected_test.py, guidelines.py with its test, and page_state_no_value.py), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
+# fixtures, the bats lints anchors, among, pre_push_test, proofs_audit and e2e_waits with their cases (tests/static/lints, tests/static/proofs-audit, tests/static/e2e_waits), affected_test.py, guidelines.py with its test, page_state_no_value.py, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
 # it runs the checkers and every fixture (the mutation members, which take
 # minutes a module, only when named: mutation/<module>, see below).
 #
@@ -385,6 +385,15 @@ for d in "$ROOT"/tests/static/notice/reject/*/; do
   elif grep -qF -- "$(cat "$d/expect")" "$TMP/notice-$n.log"; then echo "ok   notice/reject/$n"
   else echo "FAIL notice/reject/$n: rejected, but not with: $(cat "$d/expect")"; cat "$TMP/notice-$n.log"; fail=1; fi
 done
+
+# The app's native tests (`bats test --only native`; keyword: w3c report commit, #924): the commit check of
+# w3c-epub-tests report (src/w3c_commit.bats), forty zeros among the commits it refuses. Run in a copy kept in
+# the work directory, as the lints are; one call of bats, which has no driver the groups could name instead
+native="$TMP/native"
+mkdir -p "$native"
+cp -R "$ROOT/src" "$ROOT/bats.toml" "$ROOT/bats.lock" "$native/"
+if (cd "$native" && bats test --only native --repository "$repository") > "$TMP/native-tests.log" 2>&1; then echo "ok   native tests: $(grep -c '^  PASS' "$TMP/native-tests.log") passed"
+else echo "FAIL native tests:"; cat "$TMP/native-tests.log"; fail=1; fi
 fi
 
 # The solver's own fixtures (solver.py, quire#594): true and false statements
