@@ -1,0 +1,23 @@
+# A pull request that is red on canonical-files is checked again after the allowlist or a template of
+# repository-prototype changes (bats-lang/repository-prototype#669, #967). The work is the shared
+# canonical-files-recheck.yml, called by commit, which posts the status on the head with this repository's
+# own token (no token of repository-prototype can post one here, #967); tools-ref is the same commit (a
+# reusable workflow cannot read its own).
+name: canonical-files-recheck
+
+on:
+  schedule:
+    - cron: '41 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  statuses: write
+  pull-requests: read
+  checks: read
+
+jobs:
+  recheck:
+    uses: bats-lang/repository-prototype/.github/workflows/canonical-files-recheck.yml@c85711e4ec3036a976f02e460373eaffb759c781 # repository-prototype main c85711e
+    with:
+      tools-ref: c85711e4ec3036a976f02e460373eaffb759c781
