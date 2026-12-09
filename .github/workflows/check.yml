@@ -426,6 +426,12 @@ jobs:
         working-directory: tools/record-gen
         run: bats test --repository $BATS_REPOSITORY
 
+      # The commit check of `w3c-epub-tests report` (src/w3c_commit.bats, #924, keyword: w3c report commit):
+      # a commit other than the one the clone's .git names, forty zeros among them, is refused.
+      # bats test builds the app's native tests in build/_bats_test, beside the app's build
+      - name: W3C report commit tests
+        run: bats test --only native --repository $BATS_REPOSITORY
+
       # The capped layout waits of the e2e helpers, in node with a fake page
       # (tests/layout-cap/check.mjs, #600): node is set up above by e2e-setup
       - name: Layout cap tests
