@@ -5,11 +5,21 @@
 # as the replacement: that is not bats, so it is not the move (CLAUDE.md, "Pipeline and tooling improvements belong in bats or pwa").
 # Install on a machine: install -m 755 qsweep slots /usr/local/bin/ (the copy that runs is a copy of these files).
 _t0=$(date +%s); _lap(){ echo "[qsweep $(( $(date +%s)-_t0 ))s] $1" >&2; }
-# runner pressure: merge_group runs with jobs still queued (no runner) mean: do not push or merge anything that starts CI
+_repositories="arith array sha256 zip dom bridge gestures bats builder process pwa capacitor-plugins"
+# runner pressure (keyword: runner-pressure, quire#1353): the reading is pitboss's, `pitboss pressure` of quire, of each repository the sweep reads and of
+# `_pressure_also` (their pushes and merges start CI on the same runners), never one of ours. `_pressure_also` names what pressure reads besides the sweep's list
+# without adding it to the sweep: repository-prototype, whose Backlog pitboss held a push on while quire's own reading said none (quire#1353's evidence).
+# Only its Clear line, one for each repository, means go: it exits 0 on a reading it could not parse too (a FILE_BUG line, which holds nothing in pitboss),
+# so any other line, a missing line or a non-zero exit is a hold, never the exit status alone.
+_pressure_also="repository-prototype"
 _pressure(){
-  local n=0 id
-  for id in $(gh api 'repos/bats-lang/quire/actions/runs?event=merge_group&status=queued&per_page=10' --jq '.workflow_runs[].id') $(gh api 'repos/bats-lang/quire/actions/runs?event=merge_group&status=in_progress&per_page=10' --jq '.workflow_runs[].id'); do n=$((n+$(gh api repos/bats-lang/quire/actions/runs/$id/jobs --jq '[.jobs[]|select(.status=="queued")]|length'))); done
-  if [ "$n" -gt 0 ]; then echo "RUNNER PRESSURE: $n queue-run jobs waiting for a runner: HOLD pushes and merges (quire and other repos)"; else echo "runner pressure: none"; fi
+  local repositories="bats-lang/quire" repository printed status clear held
+  for repository in $_repositories $_pressure_also; do repositories="$repositories bats-lang/$repository"; done
+  printed=$(pitboss pressure $repositories); status=$?
+  clear=$(for repository in $repositories; do echo "$repository: runner pressure: Clear: nothing waits for a runner"; done)
+  if [ "$status" -eq 0 ] && [ "$printed" = "$clear" ]; then echo "runner pressure: none"; return; fi
+  held=$(printf '%s\n' "$printed" | grep -v '^$' | grep -vxF -f <(printf '%s\n' "$clear") | paste -sd ';')
+  echo "RUNNER PRESSURE: pitboss pressure (exit $status) did not say Clear for every repository: ${held:-a repository has no Clear line}: HOLD pushes and merges (quire and other repos)"
 }
 # `qsweep pressure` prints only that line (and exits 1 under pressure), so no caller pipes qsweep through grep
 if [ "$1" = pressure ]; then r=$(_pressure); echo "$r"; case "$r" in "runner pressure: none") exit 0;; *) exit 1;; esac; fi
@@ -30,7 +40,6 @@ if [ "$1" = push ]; then shift; r=$(_pressure); echo "$r"; case "$r" in "runner 
 # passes only because the aggregate `check` is green: a job `check` needs cannot be skipped under a green `check`.
 # A gh call that fails is not dropped: the repository prints its own ERROR line and the NEXT line says it is incomplete (row 19: every repository is read).
 _errfile=/tmp/qsweep-err.$$; _unread=""
-_repositories="arith array sha256 zip dom bridge gestures bats builder process pwa capacitor-plugins"
 # `qsweep repositories` prints the repositories besides quire that the sweep reads (SKILL.md names this command, not a copy of the list)
 if [ "$1" = repositories ]; then echo "$_repositories"; exit 0; fi
 _gh(){ gh api "$@" 2>"$_errfile"; }   # gh's own message of a failed call stays in $_errfile; _why prints it

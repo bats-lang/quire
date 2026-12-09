@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/bytesarr.bats HOLDS, copied: see gen_guards.py.
+(* quire src/bytesarr.bats HOLDS, copied: see solver_fixtures guards.
    False variant: the guard atom `i <= n` of HOLDS_nil shifted by 1: `i <= (n) + 1` *)
 datasort cells =
   | cnil of ()

@@ -256,10 +256,10 @@ RULES = [
     Rule('a static fixture', ['tests/static/accept/*/**', 'tests/static/reject/*/**'], NONE, static_fixture),
     Rule('the solver fixtures', ['tests/static/solver.py', 'tests/static/solver/**'], NONE, only_solver),
     # The proofs audit and its verdicts (the audit, lints/proofs_audit, and its cases are `checkers`; the verdicts
-    # name the solver fixtures, and the fixtures are written from the same sources: proof_sources.py)
+    # name the solver fixtures, and the fixtures are written from the same sources: tools/solver-fixtures)
     Rule('the proofs audit', ['tests/static/lints/src/proofs_*.bats', 'tests/static/lints/src/bin/proofs_audit.bats',
                               'tests/static/proofs-audit/**',
-                              'tests/static/proofs_audit_verdicts.txt', 'tests/static/proof_sources.py'],
+                              'tests/static/proofs_audit_verdicts.txt', 'tools/solver-fixtures/**'],
          NONE, checkers_and_solver),
     Rule('the static checkers', ['tests/static/**'], NONE, only_checkers),
 ]

@@ -278,6 +278,23 @@ class PullRequestBody(unittest.TestCase):
     def test_the_first_line_is_fixes(self):
         self.assertTrue(self.findings(GOOD_BODY.replace('Fixes #751', 'Refs #751')))
 
+    def sized(self, length):
+        pad = length - len(GOOD_BODY)
+        return GOOD_BODY.replace('ok: 33 phrases\n', 'ok: 33 phrases\n' + 'a' * (pad - 1) + '\n')
+
+    def test_a_body_of_exactly_the_limit_passes(self):
+        body = self.sized(65536)
+        self.assertEqual(len(body), 65536)
+        self.assertEqual(self.findings(body), [])
+
+    def test_a_body_one_over_the_limit_fails_naming_length_and_limit(self):
+        body = self.sized(65537)
+        self.assertEqual(len(body), 65537)
+        found = self.findings(body)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('65537', found[0])
+        self.assertIn('65536', found[0])
+
     def test_one_ticket_one_pr(self):
         found = self.findings(GOOD_BODY.replace('Fixes #751', 'Fixes #751\n\nFixes #752'))
         self.assertTrue(any('one ticket, one PR' in line for line in found), found)
@@ -789,7 +806,8 @@ class GitHub(unittest.TestCase):
         text = read_root('.github', 'workflows', 'text-lint.yml')
         code = '\n'.join(line for line in text.split('\n') if not line.lstrip().startswith('#'))
         self.assertNotIn('draft', code.lower())
-        self.assertIn('pull_request_target', code)
+        self.assertIn('pull_request:', code)
+        self.assertNotIn('pull_request_target', code)
 
     def test_the_script_writes_the_status_guidelines_lint_and_never_text_lint(self):
         # quire#1047: the shared lint (text-lint.yml) alone writes `text-lint`, so two workflows never write one status
@@ -1256,6 +1274,89 @@ class QsweepLibraries(unittest.TestCase):
         self.assertIn('fixture failure', self.line_of(lines, 'zip ERROR reading the open pull requests'))
         self.assertIn('fixture failure', self.line_of(lines, 'gestures #10 ERROR reading the pull request'))
         self.assertEqual(self.line_of(lines, 'UNREAD'), 'UNREAD (the NEXT line is incomplete; look at these by hand): zip gestures#10')
+
+
+# A pitboss that prints what the test gives it, and a git that writes down that it ran: qsweep's own words are what is tested, pitboss's reading is pitboss's.
+FAKE_PITBOSS = r'''#!/usr/bin/env python3
+import os, sys
+with open(os.environ['QSWEEP_ASKED'], 'w') as asked, open(os.environ['QSWEEP_SAYS']) as says:
+    asked.write(' '.join(sys.argv[1:]))
+    sys.stdout.write(says.read())
+sys.exit(int(os.environ['QSWEEP_STATUS']))
+'''
+FAKE_GIT = r'''#!/usr/bin/env python3
+import os, sys
+with open(os.environ['QSWEEP_PUSHED'], 'w') as pushed:
+    pushed.write(' '.join(sys.argv[1:]))
+'''
+CLEAR = 'runner pressure: Clear: nothing waits for a runner'
+
+
+class QsweepPressureIsPitboss(unittest.TestCase):
+    """quire#1353: `qsweep pressure` and `qsweep push` take pitboss's reading of the runners, and go only on its Clear line for every repository."""
+
+    REPOSITORIES = ['bats-lang/quire'] + [f'bats-lang/{repository}' for repository in ('arith', 'array', 'sha256', 'zip', 'dom', 'bridge', 'gestures', 'bats', 'builder', 'process', 'pwa', 'capacitor-plugins', 'repository-prototype')]
+
+    def run_qsweep(self, says, status, *words):
+        import subprocess
+        with tempfile.TemporaryDirectory() as scratch:
+            os.mkdir(os.path.join(scratch, 'bin'))
+            for name, text in (('pitboss', FAKE_PITBOSS), ('git', FAKE_GIT)):
+                with open(os.path.join(scratch, 'bin', name), 'w', encoding='utf-8') as handle:
+                    handle.write(text)
+                os.chmod(os.path.join(scratch, 'bin', name), 0o755)
+            with open(os.path.join(scratch, 'says'), 'w', encoding='utf-8') as handle:
+                handle.write(says)
+            files = {key: os.path.join(scratch, key.lower()) for key in ('QSWEEP_ASKED', 'QSWEEP_PUSHED')}
+            env = dict(os.environ, PATH=os.path.join(scratch, 'bin') + os.pathsep + os.environ['PATH'], QSWEEP_SAYS=os.path.join(scratch, 'says'),
+                       QSWEEP_STATUS=str(status), QUIRE_ENV=os.path.join(scratch, 'no-env-file'), **files)
+            done = subprocess.run(['bash', os.path.join(gl.ROOT, '.claude', 'skills', 'sweep', 'qsweep'), *words], capture_output=True, text=True, env=env)
+            read = {key: None for key in files}
+            for key, path in files.items():
+                if os.path.exists(path):
+                    with open(path, encoding='utf-8') as handle:
+                        read[key] = handle.read()
+        return done.returncode, done.stdout, read['QSWEEP_ASKED'], read['QSWEEP_PUSHED']
+
+    def clear(self, repositories):
+        return ''.join(f'{repository}: {CLEAR}\n' for repository in repositories)
+
+    def test_clear_for_every_repository_is_the_only_go(self):
+        code, out, asked, pushed = self.run_qsweep(self.clear(self.REPOSITORIES), 0, 'pressure')
+        self.assertEqual((code, out), (0, 'runner pressure: none\n'))
+        self.assertEqual(asked, 'pressure ' + ' '.join(self.REPOSITORIES))
+        code, out, asked, pushed = self.run_qsweep(self.clear(self.REPOSITORIES), 0, 'push', 'origin', 'HEAD')
+        self.assertEqual((code, out, pushed), (0, 'runner pressure: none\n', 'push origin HEAD'))
+
+    def test_each_reading_that_is_not_clear_holds_and_pushes_nothing(self):
+        backlog = 'bats-lang/zip: WAIT: runner pressure: Backlog(1, 0, 0h01m): push, PR, merge and re-run are held'
+        unparseable = 'bats-lang/zip: FILE_BUG: #0: fix the parsing of the runs'
+        others = self.clear(repository for repository in self.REPOSITORIES if repository != 'bats-lang/zip')
+        # quire#1353's own evidence: a Backlog of repository-prototype alone, which pressure reads though the sweep does not
+        prototype = 'bats-lang/repository-prototype: WAIT: runner pressure: Backlog(1, 0, 0h01m): push, PR, merge and re-run are held'
+        before_prototype = self.clear(repository for repository in self.REPOSITORIES if repository != 'bats-lang/repository-prototype')
+        for name, says, status, shown in (
+                ('a backlog in a library repository', others + backlog + '\n', 1, backlog),
+                ('a backlog in repository-prototype alone', before_prototype + prototype + '\n', 1, prototype),
+                ('a reading pitboss could not parse, which it exits 0 on', others + unparseable + '\n', 0, unparseable),
+                ('a repository with no line', others, 0, 'a repository has no Clear line'),
+                ('pitboss failed', '', 2, 'exit 2'),
+                ('every line clear but a non-zero exit', self.clear(self.REPOSITORIES), 1, 'exit 1')):
+            with self.subTest(name):
+                for words in (('pressure',), ('push', 'origin', 'HEAD')):
+                    code, out, asked, pushed = self.run_qsweep(says, status, *words)
+                    self.assertEqual(code, 1, (words, out))
+                    self.assertTrue(out.startswith('RUNNER PRESSURE: pitboss pressure'), out)
+                    self.assertIn(shown, out)
+                    self.assertEqual(out.count('\n'), 1, out)
+                    self.assertIsNone(pushed, words)
+
+    def test_qsweep_has_no_reading_of_the_runs_of_its_own(self):
+        text = read_root('.claude', 'skills', 'sweep', 'qsweep')
+        # the queue runs the sweep cancels are read later, by event and not by status; the jobs of a run and its queued status were the copy of the reading
+        self.assertNotIn('/jobs', text)
+        self.assertNotIn('status=queued', text)
+        self.assertEqual(text.count('pitboss pressure $repositories'), 1)
 
 
 class PersistentCheckout(unittest.TestCase):

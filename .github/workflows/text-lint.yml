@@ -3,10 +3,13 @@
 # that is the head, one generated-by footer. The result is the commit status text-lint on the
 # head, set again on every edit of the body. The work is the shared text-lint-check.yml,
 # called by commit; tools-ref is the same commit (a reusable workflow cannot read its own).
+# It runs on pull_request, not pull_request_target, which GitHub blocks in public repositories since
+# 2026-12-02 (bats-lang/repository-prototype#879). The token of a fork's pull request and of a Dependabot
+# pull request is read-only there: how a Dependabot pull request gets the status is #895.
 name: text-lint
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
@@ -15,6 +18,6 @@ permissions:
 
 jobs:
   text-lint:
-    uses: bats-lang/repository-prototype/.github/workflows/text-lint-check.yml@1b2c7bf089994c79a968ae44759b062e06dd1f4e # repository-prototype main 1b2c7bf
+    uses: bats-lang/repository-prototype/.github/workflows/text-lint-check.yml@fcd2d71de617bf8f85bd6850b432d6215277db79 # repository-prototype main fcd2d71
     with:
-      tools-ref: 1b2c7bf089994c79a968ae44759b062e06dd1f4e
+      tools-ref: fcd2d71de617bf8f85bd6850b432d6215277db79
