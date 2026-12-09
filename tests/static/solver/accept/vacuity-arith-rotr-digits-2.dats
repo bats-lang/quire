@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* arith:src/lib.bats rotr_digits_2, copied: see gen_vacuity.py.
+(* arith:src/lib.bats rotr_digits_2, copied: see solver_fixtures vacuity.
    Control, the same text unchanged: the result of rotr_digits_2 one more: its first and second steps are built with every division of the body (arith src/lib.bats) *)
 dataprop ROTR1(int, int, int, int) =
   | {a,b:nat | a < 32768; b < 32768}{s,t:nat | s < 2; t < 2}

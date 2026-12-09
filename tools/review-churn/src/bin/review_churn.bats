@@ -19,11 +19,11 @@ val g_with_new = ref<int>(0)
 val LIMIT = 20
 
 datavtype whole_file =
-  | {la,l:agz}{m:pos}{n:nat | n < m}
-    whole_ok of ($A.arena(byte, la, m, m, 1), $A.arrx(byte, l, m, la), int m, int n)
+  | {la,l:agz}{mx,m:pos | m <= mx}{n:nat | n < m}
+    whole_ok of ($A.arena(byte, la, mx, m, 1), $A.arrx(byte, l, m, la), int m, int n)
   | whole_err of $F.io_error
 
-(* The file just opened, read whole in an arena of its own; a file of any size (review churn) *)
+(* The file just opened, read whole in an arena of its own; a file of at most 16 MiB (ARENA_MOST, array's largest arena class: a file over it is FileTooLarge, quire#1277) (review churn) *)
 fn whole_of_open (opened: $R.result($F.fd, $F.io_error)): whole_file =
   case+ opened of
   | ~$R.err(e) => whole_err(e)
@@ -33,33 +33,35 @@ fn whole_of_open (opened: $R.result($F.fd, $F.io_error)): whole_file =
         val () = $R.discard<int><$F.io_error>($F.file_close(fd))
       in whole_err(e) end
     | ~$R.ok(z) =>
-      if z >= 268435455 then let
-        val () = $R.discard<int><$F.io_error>($F.file_close(fd))
-      in whole_err($F.FileTooLarge()) end
-      else (case+ $A.arena_create<byte>(z + 1) of
-      | ~$A.arena_none() => let
+      (case+ $A.arena_class_of(z + 1) of
+      | ~$A.arena_too_large() => let
           val () = $R.discard<int><$F.io_error>($F.file_close(fd))
-        in whole_err($F.OutOfMemory()) end
-      | ~$A.arena_some(ar) => let
-          val p = $A.arena_alloc<byte>(ar, z + 1)
-          val read_result = $F.file_read(fd, p, z + 1)
-          val () = $R.discard<int><$F.io_error>($F.file_close(fd))
-        in
-          case+ read_result of
-          | ~$R.ok(k) =>
-            if k = z then whole_ok(ar, p, z + 1, z)
-            else let
-              val () = $A.arena_return<byte>(ar, p)
-              val () = $A.arena_destroy<byte>(ar)
-            in whole_err($F.DeviceError()) end
-          | ~$R.err(e) => let
-              val () = $A.arena_return<byte>(ar, p)
-              val () = $A.arena_destroy<byte>(ar)
-            in whole_err(e) end
-        end))
+        in whole_err($F.FileTooLarge()) end
+      | ~$A.arena_fits(class | max) =>
+        (case+ $A.arena_create_class<byte>(class | max) of
+        | ~$A.arena_none() => let
+            val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+          in whole_err($F.OutOfMemory()) end
+        | ~$A.arena_some(ar) => let
+            val p = $A.arena_alloc<byte>(ar, z + 1)
+            val read_result = $F.file_read(fd, p, z + 1)
+            val () = $R.discard<int><$F.io_error>($F.file_close(fd))
+          in
+            case+ read_result of
+            | ~$R.ok(k) =>
+              if k = z then whole_ok(ar, p, z + 1, z)
+              else let
+                val () = $A.arena_return<byte>(ar, p)
+                val () = $A.arena_destroy<byte>(ar)
+              in whole_err($F.DeviceError()) end
+            | ~$R.err(e) => let
+                val () = $A.arena_return<byte>(ar, p)
+                val () = $A.arena_destroy<byte>(ar)
+              in whole_err(e) end
+          end)))
 
-fn whole_free {la,l:agz}{m:pos}
-  (ar: $A.arena(byte, la, m, m, 1), p: $A.arrx(byte, l, m, la)): void = let
+fn whole_free {la,l:agz}{mx,m:pos | m <= mx}
+  (ar: $A.arena(byte, la, mx, m, 1), p: $A.arrx(byte, l, m, la)): void = let
   val () = $A.arena_return<byte>(ar, p)
 in $A.arena_destroy<byte>(ar) end
 

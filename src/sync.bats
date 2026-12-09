@@ -1481,7 +1481,7 @@ in cross end
 (* What a read gives: the file (its bytes in a piece, its version kept
    for the write), none yet, or how it failed (and the server's status) *)
 datavtype read_answer =
-  | {owner,l:agz}{n:pos | n <= 268435456} ReadFile of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456} ReadFile of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
   | ReadNothing of ()
   | ReadBackupNone of ()   (* the backup file is not there (bridge's BackupReadNone) *)
   | ReadBackupEmpty of ()  (* the backup file is there and holds nothing (bridge's BackupReadEmpty) *)
@@ -2554,7 +2554,7 @@ datavtype spans(int, int) =
    (-1 none), and its books and devices *)
 datavtype held =
   | NoHeld of ()
-  | {owner,l:agz}{n:pos | n <= 268435456}{names_at:int | ~1 <= names_at; names_at <= n}{books_count,devices_count:nat}
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456}{names_at:int | ~1 <= names_at; names_at <= n}{books_count,devices_count:nat}
     Held of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n, int names_at, spans(n, books_count), spans(n, devices_count))
 
 fun _spans_free {n:int}{count:nat} .<count>. (spans: spans(n, count)): void =
@@ -2667,7 +2667,7 @@ end
 
 (* A sync file in a piece, read (its bytes checked here, once): held,
    or none when it is not one *)
-fn _hold {owner,l:agz}{n:pos | n <= 268435456} (owner: piece_owner(n, owner), file: $A.arrx(byte, l, n, owner), n: int n): held = let
+fn _hold {owner:addr}{l:agz}{n:pos | n <= 268435456} (owner: piece_owner(n, owner), file: $A.arrx(byte, l, n, owner), n: int n): held = let
   val start = jr_ws(file, n, 0)
 in
   if start >= n then let val () = piece_free(owner, file) in NoHeld() end
@@ -4499,6 +4499,19 @@ fn _google_revoke {l:agz}{account_len:nat | account_len <= ACCOUNT_MAX}
       in $P.finish<int>(pending, llam(_) => ()) end
   end
 
+(* Signing out of Google Identity Services is best effort (the token is forgotten here either way): each outcome of
+   bridge's sign_out_answer is matched, none is acted on, and the text bridge kept is freed (keyword: sign-out-answer) *)
+fn _sign_out_settled (answer: $GOOGLE.sign_out_answer): void =
+  case+ answer of
+  | ~$GOOGLE.SignOutDone() => ()
+  | ~$GOOGLE.SignOutNotHere() => ()
+  | ~$GOOGLE.SignOutRevokeFailed(text) => _backup_text_free(text)
+  | ~$GOOGLE.SignOutLoadFailed(text) => _backup_text_free(text)
+  | ~$GOOGLE.SignOutThrown(text) => _backup_text_free(text)
+  | ~$GOOGLE.SignOutAnswerOdd(text) => _backup_text_free(text)
+  | ~$GOOGLE.SignOutAnswerUnread(text) => _backup_text_free(text)
+  | ~$GOOGLE.SignOutUnexpected(_) => ()
+
 (* Turn off (the screen's button): the folder, user name and password
    forgotten at once (they are kept only for the Undo offered) *)
 #pub fn sync_off (): void
@@ -4520,7 +4533,7 @@ in
       val held = _token_swap(NoToken())
       val held = (if app then held else let
           val () = _token_free(held)
-          val () = $P.finish<$GOOGLE.google_signed_out>($GOOGLE.google_sign_out(), llam(_) => ())
+          val () = $P.finish<$GOOGLE.sign_out_answer>($GOOGLE.google_sign_out_answer(), llam(answer) => _sign_out_settled(answer))
         in NoToken() end): token_cell
       val () = _fields_show()
       val () = _status_show()
@@ -5068,14 +5081,27 @@ fn _dropbox_page_open {l:agz}{url_len:pos | url_len <= REQUEST_URL_MAX} (url: $A
   val @(used, rest) = $A.borrow_split<byte>(url_frozen, url_bytes, url_len)
 in
   if _round_trip_available() then let
-    val opening = $BT.browser_tab_open(used, url_len)
+    val opening = $BT.browser_tab_open_answer(used, url_len)
     val url_bytes = $A.borrow_join<byte>(url_frozen, used, rest)
     val () = release_bytes(url_frozen, url_bytes)
   in
-    $P.finish<$BT.tab_opened>(opening, llam(opened) =>
-      case+ opened of
-      | $BT.TabOpened() => ()
-      | $BT.TabNotOpened() => _ask_failed(DropboxSignInRefused()))
+    (* each outcome its own (keyword: tab-open-answer): the tab open is
+       done; the others end the sign-in as refused, and the plugin's
+       rejection, a throw and an answer nobody gives are said besides *)
+    $P.finish<$BT.tab_open_answer>(opening, llam(answer) =>
+      case+ answer of
+      | ~$BT.TabOpenDone() => ()
+      | ~$BT.TabOpenNotHttps() => _ask_failed(DropboxSignInRefused())
+      | ~$BT.TabOpenNotHere() => _ask_failed(DropboxSignInRefused())
+      | ~$BT.TabOpenRejected(text) => let
+          val () = notice_tab_open_failed("TabOpenRejected", text)
+        in _ask_failed(DropboxSignInRefused()) end
+      | ~$BT.TabOpenThrown(text) => let
+          val () = notice_tab_open_failed("TabOpenThrown", text)
+        in _ask_failed(DropboxSignInRefused()) end
+      | ~$BT.TabOpenUnexpected(code) => let
+          val () = notice_unexpected("opening the sign-in page", "browser_tab_open_answer", CaseNumbered("TabOpenUnexpected", code), NoAnswer())
+        in _ask_failed(DropboxSignInRefused()) end)
   end
   else let
     val left = $NAV.navigate_away(used, url_len)

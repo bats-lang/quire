@@ -445,6 +445,8 @@ fn _from_point (run: int, node: Int, offset: Int): void =
 
 (* A run starts: Read aloud pressed, and the screen kept awake *)
 fn _begin (): int = let
+  (* an audio or video element of the chapter stops: one plays at a time (quire#450) *)
+  val () = reader_media_pause()
   val run = _run_next()
   val () = _pressed(true)
   val () = $WN.keep_awake(true)
