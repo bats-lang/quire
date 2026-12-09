@@ -7,13 +7,12 @@
 #use builder as B
 #use env as E
 #use file as F
-#use list as L
-#use process as P
 #use result as R
 #use sha256 as SH
 
 staload "lint_text.sats"
 staload "archive_member.sats"
+staload "procs.sats"
 
 (* The page-state script of the locked pwa package names a DevTools answer with no value (quire#1141, pwa#335,
    quire#1215; keyword: page-state, android-smoke; the lint that was a script of python).
@@ -33,8 +32,10 @@ staload "archive_member.sats"
           page_state_no_value <cases> --lock <bats.lock> <package repository>
    The last line is `<n> cases, <m> refused`, and the exit status is 1 when m > 0 or the arguments are wrong (the
    prelude's exit_void, as among's and anchors'). Sizes are in the types: a source file or archive at most 1048575 bytes, a
-   reply, an expect and a script at most 65536, what python3 prints at most 65536 of each stream (the rest is read and
-   dropped, so the child never blocks on a full pipe).
+   reply, an expect and a script at most 65536. python3 runs by procs' run_out (the named form: its standard output is
+   read to its end, the first 524288 bytes kept, and its standard error is this program's own) or run_err (the old form:
+   its standard error is read so, and its standard output is /dev/null): one pipe a case, read to its end, so the child
+   never blocks on a pipe nobody reads.
 
    What differs from the Python: the stand-in DevTools (an HTTP listing and a WebSocket server) is gone, because no bats
    package has sockets, so the script is not run whole: only the lines that read the answer are (the frame and
@@ -70,11 +71,6 @@ fun put_text_loop {l:agz}{o:nat | o <= 65536}{sl:nat}{i:nat | i <= sl} .<sl - i>
 
 fn put_text {l:agz}{o:nat | o <= 65536}{sl:nat} (a: !$A.arr(byte, l, 65536), o: int o, s: string sl): [q:nat | q <= 65536] int q =
   put_text_loop(a, o, s, g1u2i(string1_length(s)), 0)
-
-fun put_bytes_loop {l:agz}{ls:agz}{m:pos}{n:nat | n <= m}{o:nat | o <= 65536}{i:nat | i <= n} .<n - i>.
-  (a: !$A.arr(byte, l, 65536), o: int o, src: !$A.arr(byte, ls, m), n: int n, i: int i): [q:nat | q <= 65536] int q =
-  if i >= n then o
-  else put_bytes_loop(a, put_char(a, o, byte_or_zero(src, n, i)), src, n, i + 1)
 
 fn at_text {l:agz}{m:pos}{n:nat | n <= m}{p:int}{sl:nat} (a: !$A.arr(byte, l, m), n: int n, p: int p, s: string sl): bool =
   if p < 0 then false else text_is_here(has_text_at(a, n, p, s))
@@ -166,79 +162,32 @@ end
    Running python3
    ============================================================ *)
 
-fn arg_of {sn:nat | sn <= 1024} (s: string sn): $P.arg_entry = let
-  var b = $B.create()
-  val () = $B.bput(b, s)
-  val @(arr, len) = $B.into_arr(b)
-in @(arr, len) end
-
-fn arg_of_array {l:agz}{n:nat | n <= 65536} (a: $A.arr(byte, l, 65536), n: int n): $P.arg_entry = @(a, n)
-
-fun copy_chunk_loop {lc:agz}{lo:agz}{k:nat | k <= 4096}{o:nat | o <= 65536}{i:nat | i <= k} .<k - i>.
-  (chunk: !$A.arr(byte, lc, 4096), k: int k, out: !$A.arr(byte, lo, 65536), o: int o, i: int i): [q:nat | q <= 65536] int q =
-  if i >= k then o
-  else copy_chunk_loop(chunk, k, out, put_char(out, o, byte2int0($A.get<byte>(chunk, i))), i + 1)
-
-(* Reads the descriptor to its end: the first 65536 bytes are kept, the rest read and dropped *)
-fun drain_loop {lc:agz}{lo:agz}{o:nat | o <= 65536}{fuel:nat} .<fuel>.
-  (f: !$F.fd, chunk: !$A.arr(byte, lc, 4096), out: !$A.arr(byte, lo, 65536), o: int o, fuel: int fuel): [q:nat | q <= 65536] int q =
-  if fuel <= 0 then o
-  else
-    case+ $F.file_read(f, chunk, 4096) of
-    | ~$R.err(_) => o
-    | ~$R.ok(k) =>
-      if k <= 0 then o
-      else drain_loop(f, chunk, out, copy_chunk_loop(chunk, k, out, o, 0), fuel - 1)
-
-fn drain {lo:agz} (p: $P.pipe_end(true), out: !$A.arr(byte, lo, 65536)): [q:nat | q <= 65536] int q =
-  case+ p of
-  | ~$P.pipe_fd(f) => let
-      val chunk = $A.alloc<byte>(4096)
-      val n = drain_loop(f, chunk, out, 0, 1048576)
-      val () = $A.free<byte>(chunk)
-      val () = $R.discard<int><$F.io_error>($F.file_close(f))
-    in n end
-
-(* The exit status n as n, a signal n as 1000 + n, a wait that failed as -2 and an unexpected status as -3 *)
-fn outcome_code (o: $P.child_outcome): int =
-  case+ o of
-  | ~$P.child_exited(n) => n
-  | ~$P.child_signaled(n) => 1000 + n
-  | ~$P.child_wait_failed(_) => ~2
-  | ~$P.child_wait_unexpected(_) => ~3
-
-(* python3 -B -I -c <script> <reply>: its exit code (-1 when it could not start), and what it wrote to stdout and stderr *)
-fn run_python {lo,le:agz}
-  (script: $P.arg_entry, reply: $P.arg_entry, out: !$A.arr(byte, lo, 65536), err: !$A.arr(byte, le, 65536))
-  : @(int, [a:nat | a <= 65536] int a, [b:nat | b <= 65536] int b) = let
-  val (nul | pa) = $P.path_of_string_proved("python3")
-  val @(fp, bp) = $A.barr_freeze(pa)
-  val argv = $L.list_vt_cons(arg_of("python3"), $L.list_vt_cons(arg_of("-B"), $L.list_vt_cons(arg_of("-I"),
-    $L.list_vt_cons(arg_of("-c"), $L.list_vt_cons(script, $L.list_vt_cons(reply, $L.list_vt_nil()))))))
-  val r = $P.spawn_inherit_env_proved(nul | bp, argv, $P.dev_null(), $P.pipe_new(), $P.pipe_new())
-  val () = $A.cborrow_drop(fp, bp)
-  val () = $A.barr_free($A.barr_thaw(fp))
-in
-  case+ r of
-  | ~$R.ok(sp) => let
-      val+ ~$P.spawn_pipes_mk(c, i, o, e) = sp
-      val () = $P.pipe_end_close(i)
-      val outn = drain(o, out)
-      val errn = drain(e, err)
-      val code = outcome_code($P.child_wait_outcome(c))
-    in @(code, outn, errn) end
-  | ~$R.err(_) => @(~1, 0, 0)
-end
+(* python3 -B -I -c <script> <reply>, by procs' runners: the named form's standard output read to its end (its standard
+   error is the lint's own), or the old form's standard error read to its end (its standard output /dev/null). Each verdict
+   needs one stream, and a child writing only to a stream that is read, or to one that is not a pipe, never blocks *)
+fn run_python {ls:agz}{sn:nat | sn <= 65536}{lr:agz}{mr:pos}{rn:nat | rn <= mr}
+  (named: bool, script: !$A.arr(byte, ls, 65536), sn: int sn, reply: !$A.arr(byte, lr, mr), rn: int rn): ran = let
+  var command : $B.builder_v = $B.create()
+  val () = arg_s(command, "python3")
+  val () = arg_s(command, "-B")
+  val () = arg_s(command, "-I")
+  val () = arg_s(command, "-c")
+  val () = arg_a(command, script, sn)
+  val () = arg_a(command, reply, rn)
+  val @(arguments, length) = txt_of(command)
+  val answer = (if named then run_out("python3", arguments, length) else run_err("python3", arguments, length)): ran
+  val () = $A.free<byte>(arguments)
+in answer end
 
 (* ============================================================
    The cases
    ============================================================ *)
 
-fun same_loop {l:agz}{m:pos}{n:nat | n <= m}{p:int}{le:agz}{me:pos}{w:nat | w <= me}{i:nat | i <= w} .<w - i>.
+fun same_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat}{le:agz}{me:pos}{w:nat | w <= me}{i:nat | i <= w} .<w - i>.
   (hay: !$A.arr(byte, l, m), n: int n, p: int p, needle: !$A.arr(byte, le, me), w: int w, i: int i): bool =
   if i >= w then true
   else if p + i >= n then false
-  else if byte_or_zero(hay, n, p + i) = byte_or_zero(needle, w, i) then same_loop(hay, n, p, needle, w, i + 1)
+  else if byte_in(hay, n, p + i) = byte_in(needle, w, i) then same_loop(hay, n, p, needle, w, i + 1)
   else false
 
 (* hay[0, n) holds the bytes needle[0, w) *)
@@ -285,24 +234,28 @@ fn head_end {a:nat} (a: int a): [u:nat | u <= a] int u = if a > 300 then 300 els
 
 fn tail_start {b:nat} (b: int b): [i:nat | i <= b] int i = if b > 300 then b - 300 else 0
 
-fn say_streams {lo,le:agz}{a:nat | a <= 65536}{b:nat | b <= 65536}
-  (code: int, out: !$A.arr(byte, lo, 65536), a: int a, err: !$A.arr(byte, le, 65536), b: int b): void = let
+(* The head of what the named form printed, or the tail of what the old form wrote to standard error *)
+fn say_stream {l:agz}{m:pos}{a:nat | a <= m} (named: bool, code: int, text: !$A.arr(byte, l, m), a: int a): void = let
   val () = println! ("  exit ", code)
-  val () = print! ("  stdout: ")
-  val () = print_span(out, a, 0, head_end(a))
-  val () = println! ()
-  val () = print! ("  stderr: ")
-  val () = print_span(err, b, tail_start(b), b)
-in println! () end
+in
+  if named then let
+    val () = print! ("  stdout: ")
+    val () = print_span(text, a, 0, head_end(a))
+  in println! () end
+  else let
+    val () = print! ("  stderr: ")
+    val () = print_span(text, a, tail_start(a), a)
+  in println! () end
+end
 
 fn say_ok {ln:agz}{k:nat | k < 1024} (group: string, name: !$A.arr(byte, ln, 1024), k: int k, code: int): void = let
   val () = print! ("ok   ")
   val () = say_case(group, name, k)
 in println! ("exit ", code) end
 
-fn bad_case {ln:agz}{k:nat | k < 1024}{le:agz}{me:pos}{want:nat | want < me}{lo:agz}{lr:agz}{a:nat | a <= 65536}{b:nat | b <= 65536}
+fn bad_case {ln:agz}{k:nat | k < 1024}{le:agz}{me:pos}{want:nat | want < me}{l:agz}{m:pos}{a:nat | a <= m}
   (named: bool, group: string, name: !$A.arr(byte, ln, 1024), k: int k, expect: !$A.arr(byte, le, me), want: int want,
-   code: int, out: !$A.arr(byte, lo, 65536), a: int a, err: !$A.arr(byte, lr, 65536), b: int b): void = let
+   code: int, text: !$A.arr(byte, l, m), a: int a): void = let
   val () = !g_refused := !g_refused + 1
   val () = print! ("FAIL ")
   val () = say_case(group, name, k)
@@ -310,39 +263,28 @@ fn bad_case {ln:agz}{k:nat | k < 1024}{le:agz}{me:pos}{want:nat | want < me}{lo:
   val () = print! ("  expected: ")
   val () = print_span(expect, want, 0, want)
   val () = println! ()
-in say_streams(code, out, a, err, b) end
+in say_stream(named, code, text, a) end
 
-(* The named form must exit 0 and print the expected text; the old form must die with it on standard error *)
-fn verdict {lo:agz}{lr:agz}{le:agz}{me:pos}{want:nat | want <= me}{a:nat | a <= 65536}{b:nat | b <= 65536}
-  (named: bool, code: int, out: !$A.arr(byte, lo, 65536), a: int a, err: !$A.arr(byte, lr, 65536), b: int b,
-   expect: !$A.arr(byte, le, me), want: int want): bool =
-  if named then (if code = 0 then contains_loop(out, a, 0, expect, want) else false)
-  else (if code != 0 then contains_loop(err, b, 0, expect, want) else false)
-
-(* The verdict of a case said, and the two streams freed *)
-fn finish_case {ln:agz}{k:nat | k < 1024}{le:agz}{me:pos}{want:nat | want < me}{lo:agz}{lr:agz}{a:nat | a <= 65536}{b:nat | b <= 65536}
-  (ok: bool, named: bool, group: string, name: !$A.arr(byte, ln, 1024), k: int k, expect: !$A.arr(byte, le, me), want: int want,
-   code: int, out: $A.arr(byte, lo, 65536), a: int a, err: $A.arr(byte, lr, 65536), b: int b): void = let
-  val () = (if ok then say_ok(group, name, k, code)
-    else bad_case(named, group, name, k, expect, want, code, out, a, err, b))
-  val () = $A.free<byte>(out)
-in $A.free<byte>(err) end
-
-(* One case: the script run with the reply; `named` says the form must succeed *)
+(* One case: the script run with the reply; the named form must exit 0 and print the expected text, the old form must
+   die with it on standard error *)
 fn judge_case {ls:agz}{sn:nat | sn <= 65536}{ln:agz}{k:nat | k < 1024}{lr:agz}{rn:nat}{mr:pos | rn < mr}{le:agz}{en:nat}{me:pos | en < me}
   (named: bool, group: string, script: !$A.arr(byte, ls, 65536), sn: int sn, name: !$A.arr(byte, ln, 1024), k: int k,
    reply: !$A.arr(byte, lr, mr), rn: int rn, expect: !$A.arr(byte, le, me), en: int en): void = let
   val () = !g_cases := !g_cases + 1
-  val sent = $A.alloc<byte>(65536)
-  val so = put_bytes_loop(sent, 0, script, sn, 0)
-  val rep = $A.alloc<byte>(65536)
-  val ro = put_bytes_loop(rep, 0, reply, rn, 0)
-  val out = $A.alloc<byte>(65536)
-  val err = $A.alloc<byte>(65536)
-  val @(code, a, b) = run_python(arg_of_array(sent, so), arg_of_array(rep, ro), out, err)
   val want = trim_newlines(expect, en)
-  val ok = verdict(named, code, out, a, err, b, expect, want)
-in finish_case(ok, named, group, name, k, expect, want, code, out, a, err, b) end
+in
+  case+ run_python(named, script, sn, reply, rn) of
+  | ~ran_not_started(errno) => let
+      val () = !g_refused := !g_refused + 1
+      val () = print! ("FAIL ")
+      val () = say_case(group, name, k)
+    in println! ("python3 could not be started (errno ", errno, ")") end
+  | ~ran_end(code, text, a) => let
+      val ok = (if named then code = 0 && contains_loop(text, a, 0, expect, want)
+        else code != 0 && contains_loop(text, a, 0, expect, want)): bool
+      val () = (if ok then say_ok(group, name, k, code) else bad_case(named, group, name, k, expect, want, code, text, a))
+    in $A.free<byte>(text) end
+end
 
 fn judge_pair {ls:agz}{sn:nat | sn <= 65536}{ln:agz}{k:nat | k < 1024}
   (named: bool, group: string, script: !$A.arr(byte, ls, 65536), sn: int sn, name: !$A.arr(byte, ln, 1024), k: int k,
