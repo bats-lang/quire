@@ -58,6 +58,11 @@ implement commit_agreement (argument, i, head, j) =
   | {i,stop:nat | i < stop; stop <= k} HeadNamesRef(k) of (int i, int stop) (* "ref: " and the ref's name at [i, stop) *)
   | HeadUnknown(k)                                                (* neither *)
 
+(* A place found in some bytes, between lo and hi, or none *)
+#pub datavtype place(lo:int, hi:int) =
+  | {r:int | lo <= r; r <= hi} PlaceAt(lo, hi) of (int r)
+  | PlaceNone(lo, hi)
+
 fn _is_line_end (c: int): bool = c = char2int0('\n') || c = char2int0('\r')
 
 (* The end of the line that starts at i *)
@@ -87,17 +92,17 @@ in
 end
 
 (* The place of the commit of the line "<commit> <name>" of a .git/packed-refs of k bytes, the name being
-   name[i, stop); ~1 when no line is (a line that starts with # or ^ is no ref's) *)
+   name[i, stop), or none when no line is (a line that starts with # or ^ is no ref's) *)
 fun _packed_from {l,ln:agz}{n,nn:pos}{k:nat | k <= n}{at:nat | at <= k}{i,stop:nat | i <= stop; stop <= nn} .<k - at, 1>.
   (packed: !$A.borrow(byte, l, n), k: int k, at: int at, name: !$A.borrow(byte, ln, nn), i: int i, stop: int stop)
-  : [r:int | r < 0 || r + 40 <= k] int r = let
+  : place(0, k - 40) = let
   val line_stop = _line_end(packed, k, at)
 in
   if at + COMMIT_DIGITS < line_stop then
     (if at + COMMIT_DIGITS + 1 + (stop - i) = line_stop then
        (if _byte_at(packed, at + COMMIT_DIGITS) = char2int0(' ') then
           (if _same_from(name, i, stop, packed, at + COMMIT_DIGITS + 1) then
-             (if is_commit_text(packed, at) then at else _packed_after(packed, k, at, line_stop, name, i, stop))
+             (if is_commit_text(packed, at) then PlaceAt(at) else _packed_after(packed, k, at, line_stop, name, i, stop))
            else _packed_after(packed, k, at, line_stop, name, i, stop))
         else _packed_after(packed, k, at, line_stop, name, i, stop))
      else _packed_after(packed, k, at, line_stop, name, i, stop))
@@ -108,32 +113,27 @@ end
 and _packed_after {l,ln:agz}{n,nn:pos}{k:nat | k <= n}{at:nat | at <= k}{line_stop:nat | at <= line_stop; line_stop <= k}
   {i,stop:nat | i <= stop; stop <= nn} .<k - at, 0>.
   (packed: !$A.borrow(byte, l, n), k: int k, at: int at, line_stop: int line_stop, name: !$A.borrow(byte, ln, nn), i: int i, stop: int stop)
-  : [r:int | r < 0 || r + 40 <= k] int r =
-  if line_stop >= k then ~1 else _packed_from(packed, k, line_stop + 1, name, i, stop)
+  : place(0, k - 40) =
+  if line_stop >= k then PlaceNone() else _packed_from(packed, k, line_stop + 1, name, i, stop)
 
 #pub fn packed_ref {l,ln:agz}{n,nn:pos}{k:nat | k <= n}{i,stop:nat | i <= stop; stop <= nn}
   (packed: !$A.borrow(byte, l, n), k: int k, name: !$A.borrow(byte, ln, nn), i: int i, stop: int stop)
-  : [r:int | r < 0 || r + 40 <= k] int r
+  : place(0, k - 40)
 
 implement packed_ref (packed, k, name, i, stop) = _packed_from(packed, k, 0, name, i, stop)
 
 $UNITTEST.run begin
 
-(* What head_of says of the text: 1000 + the place of a commit, 2000 + the start of a ref's name * 100 + its
-   end, or 0 when it is neither *)
-fn _head_answer {s:nat | s < 4096} (text: string s): int = let
+(* What head_of says of the text *)
+fn _head_of_text {s:nat | s < 4096} (text: string s): [k:nat] head_says(k) = let
   var b = $B.create()
   val () = $B.bput(b, text)
   val @(bytes, length) = $B.to_arr(b)
   val @(frozen, view) = $A.freeze<byte>(bytes)
-  val answer =
-    (case+ head_of(view, length) of
-     | ~HeadIsCommit(i) => 1000 + i
-     | ~HeadNamesRef(i, stop) => 2000 + i * 100 + stop
-     | ~HeadUnknown() => 0): int
+  val says = head_of(view, length)
   val () = $A.drop<byte>(frozen, view)
   val () = $A.free<byte>($A.thaw<byte>(frozen))
-in answer end
+in says end
 
 (* The agreement of a commit argument with the commit of a detached HEAD's text; CommitNotText when either is
    shorter than a commit or the HEAD names no commit *)
@@ -159,8 +159,8 @@ fn _agreement {sa,sh:nat | sa < 4096; sh < 4096} (argument: string sa, head: str
   val () = $A.free<byte>($A.thaw<byte>(argument_frozen))
 in answer end
 
-(* Where packed_ref finds the commit of the ref named name in the text, or ~1 *)
-fn _packed_answer {sp,sn:nat | sp < 4096; sn < 4096} (packed: string sp, name: string sn): int = let
+(* Where packed_ref finds the commit of the ref named name in the text, or none *)
+fn _packed_answer {sp,sn:nat | sp < 4096; sn < 4096} (packed: string sp, name: string sn): [hi:int] place(0, hi) = let
   var packed_builder = $B.create()
   val () = $B.bput(packed_builder, packed)
   val @(packed_bytes, packed_length) = $B.to_arr(packed_builder)
@@ -194,19 +194,39 @@ fn test_upper_case_is_not_a_commit (): bool =
   | CommitAgrees() => false
   | CommitDiffers() => false
 
-fn test_a_head_on_a_branch_names_it (): bool = _head_answer("ref: refs/heads/main\n") = 2000 + 5 * 100 + 20
+fn test_a_head_on_a_branch_names_it (): bool =
+  case+ _head_of_text("ref: refs/heads/main\n") of
+  | ~HeadNamesRef(start, stop) => start = 5 && stop = 20
+  | ~HeadIsCommit(_) => false
+  | ~HeadUnknown() => false
 
-fn test_a_detached_head_is_its_commit (): bool = _head_answer("54092b4233253e9aac80e93ec4782b380b4b3403\n") = 1000
+fn test_a_detached_head_is_its_commit (): bool =
+  case+ _head_of_text("54092b4233253e9aac80e93ec4782b380b4b3403\n") of
+  | ~HeadIsCommit(at) => at = 0
+  | ~HeadNamesRef(_, _) => false
+  | ~HeadUnknown() => false
 
-fn test_a_head_of_neither_is_unknown (): bool = _head_answer("54092b42\n") = 0
+fn test_a_head_of_neither_is_unknown (): bool =
+  case+ _head_of_text("54092b42\n") of
+  | ~HeadUnknown() => true
+  | ~HeadIsCommit(_) => false
+  | ~HeadNamesRef(_, _) => false
 
-fn test_an_empty_ref_is_unknown (): bool = _head_answer("ref: \n") = 0
+fn test_an_empty_ref_is_unknown (): bool =
+  case+ _head_of_text("ref: \n") of
+  | ~HeadUnknown() => true
+  | ~HeadIsCommit(_) => false
+  | ~HeadNamesRef(_, _) => false
 
 fn test_packed_refs_give_the_branchs_commit (): bool =
-  _packed_answer("# pack-refs with: peeled fully-peeled sorted\n54092b4233253e9aac80e93ec4782b380b4b3403 refs/heads/main\n",
-    "refs/heads/main") = 45
+  case+ _packed_answer("# pack-refs with: peeled fully-peeled sorted\n54092b4233253e9aac80e93ec4782b380b4b3403 refs/heads/main\n",
+    "refs/heads/main") of
+  | ~PlaceAt(at) => at = 45
+  | ~PlaceNone() => false
 
 fn test_packed_refs_without_the_branch_give_none (): bool =
-  _packed_answer("54092b4233253e9aac80e93ec4782b380b4b3403 refs/heads/mainline\n", "refs/heads/main") = ~1
+  case+ _packed_answer("54092b4233253e9aac80e93ec4782b380b4b3403 refs/heads/mainline\n", "refs/heads/main") of
+  | ~PlaceNone() => true
+  | ~PlaceAt(_) => false
 
 end

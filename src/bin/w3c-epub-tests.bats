@@ -610,16 +610,16 @@ in
   if a >= 0 then (if a <= b then (if b <= 524288 then @(a, b) else @(0, 0)) else @(0, 0)) else @(0, 0)
 end
 
-(* The index of the test named b[i, k), or ~1 *)
+(* The index of the test named b[i, k), or none *)
 fun _find_test {lt,ln,lb:agz}{nb:pos}{c:nat | c <= 1024}{j:nat | j <= c}{i,k:nat | i <= k; k <= nb} .<c - j>.
   (table: !$A.arr(Int, lt, 9216), names: !$A.borrow(byte, ln, 524288), count: int c, j: int j,
-   b: !$A.borrow(byte, lb, nb), i: int i, k: int k): [r:int | r < c] int r =
-  if j >= count then ~1
+   b: !$A.borrow(byte, lb, nb), i: int i, k: int k): place(0, c - 1) =
+  if j >= count then PlaceNone()
   else let
     val @(name_start, name_stop) = _range(table, j, FIELD_NAME_START)
   in
     if name_stop - name_start = k - i then
-      (if _range_eq(names, name_start, name_stop, b, i) then j else _find_test(table, names, count, j + 1, b, i, k))
+      (if _range_eq(names, name_start, name_stop, b, i) then PlaceAt(j) else _find_test(table, names, count, j + 1, b, i, k))
     else _find_test(table, names, count, j + 1, b, i, k)
   end
 
@@ -888,34 +888,35 @@ fun _levels {lt,ld,ln:agz}{c:nat | c <= 1024}{i:nat | i <= c}{directory_length:n
    The verdicts and the decisions (the data file)
    ============================================================ *)
 
-(* The place after the literal when b[i, k) begins with it, else ~1 *)
+(* The place after the literal when b[i, k) begins with it, or none *)
 fn _literal_step {l:agz}{n:pos}{k:nat | k <= n}{i:nat | i <= k}{literal_len:nat}
   (b: !$A.borrow(byte, l, n), k: int k, i: int i, literal: string literal_len)
-  : [after:int | after < 0 || (after == i + literal_len && after <= k)] int after = let
+  : place(i + literal_len, k) = let
   val literal_len = g1u2i(string1_length(literal))
 in
-  if i + literal_len <= k then (if _literal_from(b, k, i, literal, literal_len, 0) then i + literal_len else ~1) else ~1
+  if i + literal_len <= k then (if _literal_from(b, k, i, literal, literal_len, 0) then PlaceAt(i + literal_len) else PlaceNone())
+  else PlaceNone()
 end
 
 (* The first line of data that begins with the leading text and then the name names[name_start, name_stop) and a
-   tab: the place after that tab and where the line ends; the place is ~1 when no line does *)
+   tab: the place after that tab and where the line ends; the place is none when no line does *)
 fun _entry_find {ld,ln:agz}{data_length:nat | data_length <= 524288}{name_start,name_stop:nat | name_start <= name_stop; name_stop <= 524288}
   {leading_len:nat}{at:nat | at <= data_length} .<data_length - at, 1>.
   (data: !$A.borrow(byte, ld, 524288), data_length: int data_length, names: !$A.borrow(byte, ln, 524288),
    name_start: int name_start, name_stop: int name_stop, leading: string leading_len, at: int at)
-  : [r:int][e:nat | r <= e; e <= data_length] @(int r, int e) = let
+  : [e:nat | e <= data_length] @(place(0, e), int e) = let
   val line_end = _find_byte(data, data_length, at, char2int0('\n'))
-  val after = _literal_step(data, line_end, at, leading)
   val name_length = name_stop - name_start
 in
-  if after >= 0 then
+  case+ _literal_step(data, line_end, at, leading) of
+  | ~PlaceAt(after) =>
     (if after + name_length < line_end then
       (if _range_eq(names, name_start, name_stop, data, after) then
-        (if _byte(data, after + name_length) = char2int0('\t') then @(after + name_length + 1, line_end)
+        (if _byte(data, after + name_length) = char2int0('\t') then @(PlaceAt(after + name_length + 1), line_end)
          else _entry_after(data, data_length, names, name_start, name_stop, leading, at, line_end))
        else _entry_after(data, data_length, names, name_start, name_stop, leading, at, line_end))
      else _entry_after(data, data_length, names, name_start, name_stop, leading, at, line_end))
-  else _entry_after(data, data_length, names, name_start, name_stop, leading, at, line_end)
+  | ~PlaceNone() => _entry_after(data, data_length, names, name_start, name_stop, leading, at, line_end)
 end
 
 (* The search goes on at the next line, when there is one *)
@@ -923,8 +924,8 @@ and _entry_after {ld,ln:agz}{data_length:nat | data_length <= 524288}{name_start
   {leading_len:nat}{at:nat | at <= data_length}{line_end:nat | at <= line_end; line_end <= data_length} .<data_length - at, 0>.
   (data: !$A.borrow(byte, ld, 524288), data_length: int data_length, names: !$A.borrow(byte, ln, 524288),
    name_start: int name_start, name_stop: int name_stop, leading: string leading_len, at: int at, line_end: int line_end)
-  : [r:int][e:nat | r <= e; e <= data_length] @(int r, int e) =
-  if line_end >= data_length then @(~1, 0)
+  : [e:nat | e <= data_length] @(place(0, e), int e) =
+  if line_end >= data_length then @(PlaceNone(), 0)
   else _entry_find(data, data_length, names, name_start, name_stop, leading, line_end + 1)
 
 (* The verdict a code names *)
@@ -941,9 +942,10 @@ fun _verdicts {lt,ld,ln:agz}{c:nat | c <= 1024}{j:nat | j <= c}{data_length:nat 
   if j >= count then ()
   else let
     val @(name_start, name_stop) = _range(table, j, FIELD_NAME_START)
-    val @(rest, line_end) = _entry_find(data, data_length, names, name_start, name_stop, "verdict\t", 0)
+    val @(verdict_place, line_end) = _entry_find(data, data_length, names, name_start, name_stop, "verdict\t", 0)
   in
-    if rest >= 0 then
+    case+ verdict_place of
+    | ~PlaceAt(rest) =>
       (if rest + 2 <= line_end then let
           val verdict = _verdict_of_code(_byte(data, rest))
           val () = (case+ verdict of
@@ -954,7 +956,7 @@ fun _verdicts {lt,ld,ln:agz}{c:nat | c <= 1024}{j:nat | j <= c}{data_length:nat 
           val () = _set_field(table, j, FIELD_WHY_STOP, line_end)
         in _verdicts(table, data, data_length, names, count, j + 1) end
        else _stop_naming(VerdictLineShort(), names, name_start, name_stop))
-    else _stop_naming(TestWithoutVerdict(), names, name_start, name_stop)
+    | ~PlaceNone() => _stop_naming(TestWithoutVerdict(), names, name_start, name_stop)
   end
 
 (* Each verdict line of data names a test of the clone, else the run stops *)
@@ -962,13 +964,15 @@ fun _verdicts_for_tests {lt,ld,ln:agz}{c:nat | c <= 1024}{data_length:nat | data
   (table: !$A.arr(Int, lt, 9216), data: !$A.borrow(byte, ld, 524288), data_length: int data_length,
    names: !$A.borrow(byte, ln, 524288), count: int c, at: int at): void = let
   val line_end = _find_byte(data, data_length, at, char2int0('\n'))
-  val after = _literal_step(data, line_end, at, "verdict\t")
-  val () = (if after >= 0 then let
-      val tab = _find_byte(data, line_end, after, char2int0('\t'))
-      val index = _find_test(table, names, count, 0, data, after, tab)
-    in
-      if index >= 0 then () else _stop_naming(VerdictForNoTest(), data, after, tab)
-    end else ())
+  val () = (case+ _literal_step(data, line_end, at, "verdict\t") of
+    | ~PlaceAt(after) => let
+        val tab = _find_byte(data, line_end, after, char2int0('\t'))
+      in
+        case+ _find_test(table, names, count, 0, data, after, tab) of
+        | ~PlaceAt(_) => ()
+        | ~PlaceNone() => _stop_naming(VerdictForNoTest(), data, after, tab)
+      end
+    | ~PlaceNone() => ())
 in
   if line_end >= data_length then () else _verdicts_for_tests(table, data, data_length, names, count, line_end + 1)
 end
@@ -1009,10 +1013,12 @@ fun _count_members {lt,ln:agz}{c:nat | c <= 1024}{size:nat} .<size>.
   | ~$J.json_entries_nil() => ()
   | ~$J.json_entries_cons(key, key_len, value, rest) => let
       val @(key_frozen, key_view) = $A.freeze<byte>(key)
-      val index = _find_test(table, names, count, 0, key_view, 0, key_len)
+      val found = _find_test(table, names, count, 0, key_view, 0, key_len)
       val () = $A.drop<byte>(key_frozen, key_view)
       val () = $A.free<byte>($A.thaw<byte>(key_frozen))
-      val () = (if index >= 0 then _count_value(table, index, value) else $J.json_free(value))
+      val () = (case+ found of
+        | ~PlaceAt(index) => _count_value(table, index, value)
+        | ~PlaceNone() => $J.json_free(value))
     in _count_members(table, names, count, rest) end
 
 (* The members of a report: the one named tests, when it is an object *)
@@ -1121,48 +1127,60 @@ fn _count_directory {lt,ld,ln:agz}{directory_length:nat | directory_length < 500
 fun _id_end {l:agz}{p:nat | p <= 524288}{i:nat | i <= p} .<p - i>.
   (spec: !$A.borrow(byte, l, 524288), p: int p, i: int i): [j:nat | i <= j; j <= p] int j =
   if i >= p then i
-  else if _literal_step(spec, p, i, ", ") >= 0 then i
-  else _id_end(spec, p, i + 1)
+  else
+    (case+ _literal_step(spec, p, i, ", ") of
+     | ~PlaceAt(_) => i
+     | ~PlaceNone() => _id_end(spec, p, i + 1))
 
 (* The ids spec[at, p) lists, each a test of the clone that the spec covers *)
 fun _mark_ids {lt,ls,ln:agz}{c:nat | c <= 1024}{p:nat | p <= 524288}{at:nat | at <= p} .<p - at>.
   (table: !$A.arr(Int, lt, 9216), names: !$A.borrow(byte, ln, 524288), count: int c,
    spec: !$A.borrow(byte, ls, 524288), p: int p, at: int at): void = let
   val stop = _id_end(spec, p, at)
-  val index = _find_test(table, names, count, 0, spec, at, stop)
-  val () = (if index >= 0 then _set_field(table, index, FIELD_COVERED, _coverage_cell(Covered())) else ())
-  val after = _literal_step(spec, p, stop, ", ")
+  val () = (case+ _find_test(table, names, count, 0, spec, at, stop) of
+    | ~PlaceAt(index) => _set_field(table, index, FIELD_COVERED, _coverage_cell(Covered()))
+    | ~PlaceNone() => ())
 in
-  if after >= 0 then _mark_ids(table, names, count, spec, p, after) else ()
+  case+ _literal_step(spec, p, stop, ", ") of
+  | ~PlaceAt(after) => _mark_ids(table, names, count, spec, p, after)
+  | ~PlaceNone() => ()
 end
 
-(* Where the title spec[title_start, q) says " (must): ", " (should): " or " (may): " on its first line, or ~1 *)
+(* Where the title spec[title_start, q) says " (must): ", " (should): " or " (may): " on its first line, or none *)
 fun _level_marker {l:agz}{q:nat | q <= 524288}{title_start:nat | title_start <= q}{p:nat | title_start <= p; p <= q} .<q - p>.
   (spec: !$A.borrow(byte, l, 524288), q: int q, title_start: int title_start, p: int p)
-  : [r:int | r < 0 || (title_start <= r && r <= q)] int r =
-  if p >= q then ~1
-  else if _byte(spec, p) = char2int0('\n') then ~1
-  else if _literal_step(spec, q, p, " (must): ") >= 0 then p
-  else if _literal_step(spec, q, p, " (should): ") >= 0 then p
-  else if _literal_step(spec, q, p, " (may): ") >= 0 then p
-  else _level_marker(spec, q, title_start, p + 1)
+  : place(title_start, q) =
+  if p >= q then PlaceNone()
+  else if _byte(spec, p) = char2int0('\n') then PlaceNone()
+  else
+    (case+ _literal_step(spec, q, p, " (must): ") of
+     | ~PlaceAt(_) => PlaceAt(p)
+     | ~PlaceNone() =>
+       (case+ _literal_step(spec, q, p, " (should): ") of
+        | ~PlaceAt(_) => PlaceAt(p)
+        | ~PlaceNone() =>
+          (case+ _literal_step(spec, q, p, " (may): ") of
+           | ~PlaceAt(_) => PlaceAt(p)
+           | ~PlaceNone() => _level_marker(spec, q, title_start, p + 1))))
 
 (* Each line of the spec that begins test(' and a title up to the next quote: the ids before the level of the title *)
 fun _spec_scan {lt,ls,ln:agz}{c:nat | c <= 1024}{spec_length:nat | spec_length <= 524288}{at:nat | at <= spec_length} .<spec_length - at>.
   (table: !$A.arr(Int, lt, 9216), names: !$A.borrow(byte, ln, 524288), count: int c,
    spec: !$A.borrow(byte, ls, 524288), spec_length: int spec_length, at: int at): void = let
   val line_end = _find_byte(spec, spec_length, at, char2int0('\n'))
-  val title_start = _literal_step(spec, line_end, at, "test('")
-  val () = (if title_start >= 0 then let
-      val quote = _find_byte(spec, spec_length, title_start, char2int0('\''))
-    in
-      if quote < spec_length then
-        (if quote > title_start then let
-            val marker = _level_marker(spec, quote, title_start, title_start)
-          in if marker >= 0 then _mark_ids(table, names, count, spec, marker, title_start) else () end
-         else ())
-      else ()
-    end else ())
+  val () = (case+ _literal_step(spec, line_end, at, "test('") of
+    | ~PlaceAt(title_start) => let
+        val quote = _find_byte(spec, spec_length, title_start, char2int0('\''))
+      in
+        if quote < spec_length then
+          (if quote > title_start then
+             (case+ _level_marker(spec, quote, title_start, title_start) of
+              | ~PlaceAt(marker) => _mark_ids(table, names, count, spec, marker, title_start)
+              | ~PlaceNone() => ())
+           else ())
+        else ()
+      end
+    | ~PlaceNone() => ())
 in
   if line_end >= spec_length then () else _spec_scan(table, names, count, spec, spec_length, line_end + 1)
 end
@@ -1279,22 +1297,25 @@ fn _failure_row {lt,ln,ld:agz}{i:nat | i < 1024}{data_length:nat | data_length <
    data: !$A.borrow(byte, ld, 524288), data_length: int data_length, i: int i, level: level): void = let
   val @(name_start, name_stop) = _range(table, i, FIELD_NAME_START)
   val @(why_start, why_stop) = _range(table, i, FIELD_WHY_START)
-  val @(decision, decision_end) = _entry_find(data, data_length, names, name_start, name_stop, "decision\t", 0)
+  val @(decision_place, decision_end) = _entry_find(data, data_length, names, name_start, name_stop, "decision\t", 0)
   val () = _say(out, "| `")
   val () = _say_range(out, names, name_start, name_stop)
   val () = _say(out, "` | ")
   val () = _say(out, _level_name(level))
   val () = _say(out, " | ")
   val () = _say_range(out, data, why_start, why_stop)
-  val () = (if decision >= 0 then let
-      val () = _say(out, ". Decided not to be followed (quire#829): ")
-    in _say_range(out, data, decision, decision_end) end else ())
+  val decided = (case+ decision_place of
+    | ~PlaceAt(decision) => let
+        val () = _say(out, ". Decided not to be followed (quire#829): ")
+        val () = _say_range(out, data, decision, decision_end)
+      in true end
+    | ~PlaceNone() => false): bool
   val () = _say(out, " | ")
   val () = _say_int(out, _field(table, i, FIELD_PASSED))
   val () = _say(out, "/")
   val () = _say_int(out, _field(table, i, FIELD_ANSWERED))
   val () = _say(out, " | ")
-  val () = _say(out, _e2e_column(table, i, data, why_start, why_stop, decision >= 0))
+  val () = _say(out, _e2e_column(table, i, data, why_start, why_stop, decided))
 in _say(out, " |\n") end
 
 fun _failure_rows {lt,ln,ld:agz}{c:nat | c <= 1024}{i:nat | i <= c}{data_length:nat | data_length <= 524288} .<c - i>.
@@ -1535,9 +1556,9 @@ fn _check_branch {la,lg,lh:agz}{n:pos | n <= 4097}{commit_start:nat | commit_sta
             val @(packed_path_frozen, packed_path_view) = $A.freeze<byte>(packed_path)
             val @(packed, packed_length) = _need_path(ClonePackedRefs(), packed_path_view, packed_path_length)
             val @(packed_frozen, packed_view) = $A.freeze<byte>(packed)
-            val place = packed_ref(packed_view, packed_length, head, branch_start, branch_stop)
-            val () = (if place >= 0 then _check_commit(args, commit_start, packed_view, place)
-              else _stop_naming(BranchNotFound(), head, branch_start, branch_stop))
+            val () = (case+ packed_ref(packed_view, packed_length, head, branch_start, branch_stop) of
+              | ~PlaceAt(place) => _check_commit(args, commit_start, packed_view, place)
+              | ~PlaceNone() => _stop_naming(BranchNotFound(), head, branch_start, branch_stop))
             val () = $A.drop<byte>(packed_frozen, packed_view)
             val () = $A.free<byte>($A.thaw<byte>(packed_frozen))
             val () = $A.drop<byte>(packed_path_frozen, packed_path_view)
