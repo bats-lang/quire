@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/schema.bats ANC, copied: see gen_guards.py.
+(* quire src/schema.bats ANC, copied: see solver_fixtures guards.
    False variant: the guard atom `first_letter < 256` of ANC_mk shifted by 1: `first_letter < (256) + 1` *)
 datasort bytes =
   | bnil of ()

@@ -25,7 +25,7 @@ it does not hang on the machine's fonts.
 
 ## No flaky waits
 
-* **Time-measuring tests are `@serial`** (the describes of `pathological.spec.js`
+* **Time-measuring tests are `@serial`** (the tests of `pathological.spec.js`
   and `page-turn.spec.js` with a budget): `gen-pwa test` runs them alone on one
   worker, then the rest on half the cores (#499). They stay the `perf` group
   alone and no spec that loads the machine joins it (`stall-capture.spec.js`
@@ -417,7 +417,7 @@ only for a red. The design, with the research and what each means cannot find, i
   measurable time, and the watchdog works with the stall watch off, so a freeze leaves a record without the debugger enabled, the DevTools probe or the page's session. (2) Memory
   corruption in Chromium: the `sanitizer` step of the `reading-tools` job runs the app's first screen on Chromium's public AddressSanitizer build (position 1625077,
   Chromium 149.0.7827.0, the branch of the suite's headless shell 149.0.7827.55; file and SHA-256 pinned), and any report fails it; two more
-  tests there make a renderer exhaust memory (`chrome://memory-exhaust`), sandboxed and not, and require the report in `log_path`, so
+  tests there make a renderer exhaust memory (`chrome://memory-exhaust`, its first 256 MiB request refused under `max_allocation_size_mb`, so it never takes the runner's memory, quire#1358), sandboxed and not, and require the report in `log_path`, so
   "no report" means something; Chrome for Testing has no sanitizer build, and building one is hours. (3) The ordering of a race that rr would replay: impossible on a hosted runner (measured on
   ubuntu-24.04, image 20261018.339.1: no PMU, `perf stat -e cycles` fails as root, rr 5.7.0 dies on the CPU model; `rr.soft` needs Ubuntu 24.10 and does not instrument V8's
   JIT); every job probes this again (`capabilities.json`: whether `perf stat -e cycles` works, and whether the symbol files exist) and notes a change, so the proof is not one old run; the substitute is the ring, which orders every futex wait and wake, wakeup and switch with CLOCK_MONOTONIC timestamps. (4) The hypervisor's own reasons for a stall:

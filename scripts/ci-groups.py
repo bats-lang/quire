@@ -41,6 +41,10 @@ usage:
                                        static=[...] (the matrices' group
                                        names, as JSON) to $GITHUB_OUTPUT,
                                        or to standard output
+  scripts/ci-groups.py mutation-groups
+                                       write groups=[...] (the static groups named mutation-*,
+                                       as JSON) to $GITHUB_OUTPUT, or to standard output: the
+                                       matrix of mutation.yml (#1203)
   scripts/ci-groups.py plan <base> [full]
                                        what every group runs for a change since the git
                                        revision <base> (`none`: no change to go by, a push,
@@ -130,6 +134,11 @@ def mutation_members():
     import mutation_check
     return [mutation_check.member_name(file, shards, index)
             for file, shards, _ in mutation_check.read_modules(ROOT) for index in range(1, shards + 1)]
+
+
+def mutation_groups(groups):
+    """The static groups whose name starts with mutation- (mutation.yml's matrix, #1203), sorted."""
+    return sorted(group for group in groups['static'] if group.startswith('mutation-'))
 
 
 def static_members():
@@ -428,7 +437,8 @@ def run_e2e(members, timings):
                             stdout=subprocess.PIPE, universal_newlines=True).stdout.splitlines()
     last = listed[-1] if listed else ''
     print(last)
-    if not last.endswith(f' in {len(specs_list)} files'):
+    # playwright says `in 1 file` for one spec and `in N files` for more (a group of one spec, perf, is the first)
+    if not last.endswith(f' in {len(specs_list)} file' + ('' if len(specs_list) == 1 else 's')):
         print(f"::error::the group's filters do not name exactly its {len(specs_list)} specs")
         return 1
     os.makedirs(timings, exist_ok=True)
@@ -454,6 +464,14 @@ def main(arguments):
         total = len(specs()), len(static_members())
         print(f'{total[0]} specs and {total[1]} static members, each in exactly one group',
               file=sys.stderr)
+        return 0
+    if arguments == ['mutation-groups']:
+        line = 'groups=' + json.dumps(mutation_groups(groups))
+        output = os.environ.get('GITHUB_OUTPUT')
+        if output:
+            with open(output, 'a') as output_file:
+                output_file.write(line + '\n')
+        print(line)
         return 0
     if arguments[:1] == ['plan'] and len(arguments) in (2, 3) and arguments[2:] in ([], ['full']):
         return write_plan(groups, arguments[1], len(arguments) == 3)

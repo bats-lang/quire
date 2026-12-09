@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire SHADE, copied: see gen_shade.py *)
+(* quire SHADE, copied: see solver_fixtures shade *)
 dataprop LIN(int, int, int) =
   | LIN_00(0, 0, 0)
   | LIN_01(1, 30, 31)
