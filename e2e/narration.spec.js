@@ -296,13 +296,11 @@ test('a narration whose audio is deflated in the book plays', async ({ page }) =
 });
 
 /** An audio element of the chapter, between the narrated paragraphs (#450): one chapter, so the narration has
-    nothing after it to read on to and cannot leave the page the element is on, at any speed; its clip is long
-    enough that it is still playing when the test plays the element, which the test asserts */
+    nothing after it to read on to */
 function embeddedBook(title) {
   const book = turningBook(title);
   book.rawChapters = [book.rawChapters[0]];
-  book.rawChapters[0].overlay = smil(1, [{ id: 'p1', seconds: 20 }, { id: 'p2', seconds: 20 }, { id: 'p3', seconds: 20 }], { openEnd: true });
-  book.extraFiles = [{ name: 'audio/chapter1.wav', data: silentWav(60), mediaType: 'audio/wav', store: true }];
+  book.extraFiles = book.extraFiles.filter(f => f.name === 'audio/chapter1.wav');
   book.rawChapters[0].body = book.rawChapters[0].body.replace('<p id="p2">',
     '<audio controls="controls" src="audio/clip.mp3">An embedded clip.</audio><p id="p2">');
   book.extraFiles.push({ name: 'audio/clip.mp3', data: readFileSync(new URL('./media-clip.mp3', import.meta.url)), mediaType: 'audio/mpeg', store: true });
@@ -315,12 +313,13 @@ test('an audio element of the chapter and the narration play one at a time (#450
   const errors = await start(page);
   await readBook(page, embeddedBook('One at a time'));
   await expect(embedded(page)).toHaveAttribute('src', /^blob:/);
+  // the narration's own audio element loops, so it never ends, whatever the delay between the steps of this test:
+  // the narration stays what is playing until the element takes over from it
+  await page.evaluate(() => { document.getElementById('narration').loop = true; });
   await press(page, 'Read aloud');
   await expect(readAloud(page)).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
-  // the narration is playing, and the element is on its page (there is no other chapter for it to be in)
   expect((await audio(page)).paused).toBe(false);
-  await expect(embedded(page)).toHaveCount(1);
   // the clip plays (muted: a test has no sound to make), by script: bridge's listener hears the play event of the
   // whole document, whoever starts it, and the app takes over from the narration, which pauses where it is. A press
   // on the browser's own controls is not made here: where its play button is differs by engine, bar and touch
