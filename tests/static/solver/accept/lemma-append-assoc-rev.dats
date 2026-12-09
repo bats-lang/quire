@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/bytes.bats append_assoc_rev, _append_assoc_rev, copied: see gen_lemmas.py.
+(* quire src/bytes.bats append_assoc_rev, _append_assoc_rev, copied: see solver_fixtures lemmas.
    Control, the same text as reject/lemma-append-assoc-rev.dats unchanged *)
 datasort bytes =
   | bnil of ()

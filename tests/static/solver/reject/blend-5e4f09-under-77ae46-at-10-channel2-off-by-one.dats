@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire BLEND, copied: see gen_blend.py *)
+(* quire BLEND, copied: see solver_fixtures blend *)
 dataprop LIN(int, int, int) =
   | LIN_00(0, 0, 0)
   | LIN_01(1, 30, 31)

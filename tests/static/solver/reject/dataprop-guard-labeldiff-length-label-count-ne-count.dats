@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats LABELDIFF, copied: see gen_guards.py.
+(* quire src/text_relation.bats LABELDIFF, copied: see solver_fixtures guards.
    False variant: the guard atom `label_count != count` of LABELDIFF_length shifted by 1: `dropped` *)
 datasort cells =
   | cnil of ()

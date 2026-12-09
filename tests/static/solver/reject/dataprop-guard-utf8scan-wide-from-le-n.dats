@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats UTF8SCAN, copied: see gen_guards.py.
+(* quire src/text_relation.bats UTF8SCAN, copied: see solver_fixtures guards.
    False variant: the guard atom `from <= n` of UTF8SCAN_wide shifted by 1: `from <= (n) + 1` *)
 datasort cells =
   | cnil of ()
