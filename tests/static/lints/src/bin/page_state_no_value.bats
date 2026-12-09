@@ -38,8 +38,9 @@ staload "archive_member.sats"
 
    What differs from the Python: the stand-in DevTools (an HTTP listing and a WebSocket server) is gone, because no bats
    package has sockets, so the script is not run whole: only the lines that read the answer are (the frame and
-   handshake code of the heredoc is not exercised here). The server is the avenue exhausted: a socket package is
-   a ticket the coordinator files in the package that would own it (the PR body says so). *)
+   handshake code of the heredoc is not exercised here). The server is the avenue exhausted: the whole script, frames
+   and handshake, is run against a stand-in DevTools by pwa, which owns it (case 11 of pwa's
+   tests/android-smoke-dom/check.sh, pwa#335), and pwa#212 moves that harness to bats. *)
 
 val g_cases = ref<int>(0)
 val g_refused = ref<int>(0)
@@ -479,8 +480,8 @@ fn run_archive {lc:agz}{cn:nat | cn <= 4096}{la:agz}{ma:pos}{an:nat | an <= ma}
   | ~member_ok(src, n) => let
       val () = run_source(cases, cn, src, n)
     in $A.free<byte>(src) end
-  | ~member_missing() => fail_text("the archive has no member src/lib.bats")
-  | ~member_malformed() => fail_text("the archive is not one this reads (one disk, no ZIP64, stored or deflated)")
+  | ~member_missing() => fail_text("the archive has no member src/lib.bats that is stored or deflated with its header inside the archive")
+  | ~member_malformed() => fail_text("the archive has no central directory, src/lib.bats has no local header or data inside it, or its deflate is malformed")
   | ~member_too_large() => fail_text("src/lib.bats is larger than 1048575 bytes: it is not read")
 
 (* The pwa archive the lock text names, in the repository repo[0, rn) *)
