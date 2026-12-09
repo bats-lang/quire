@@ -218,6 +218,35 @@ test('leaving the chapter stops what plays and revokes the URLs, and so does clo
   expect(errors).toEqual(Array(revokedProbes).fill('console: Failed to load resource: net::ERR_FILE_NOT_FOUND'));
 });
 
+// The URLs of a chapter left are revoked only once its elements have left the page: an element still on the page
+// whose URL is revoked loads it again (a looping audio's next read, a video's metadata or poster) and the browser logs
+// net::ERR_FILE_NOT_FOUND for it, which is what a slow runner showed (#863's CI, e2e (library), mobile-portrait). The
+// order is read where it is made: every revoke is recorded with whether an element of the page (#page) still uses the URL, so
+// the check does not depend on when the browser happens to read
+test('a chapter\'s media URLs are revoked only after its elements have left the page (#450)', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.revokedInUse = [];
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = url => {
+      // the chapter's own elements, in the page (the page turn's inert copy is a picture of it, cleared when the turn ends)
+      const chapter = document.getElementById('page');
+      const users = chapter ? [...chapter.querySelectorAll('audio, video, source')].filter(element => element.getAttribute('src') === url || element.getAttribute('poster') === url) : [];
+      if (users.length > 0) window.revokedInUse.push(users.map(element => element.localName).join(','));
+      return revoke(url);
+    };
+  });
+  const errors = await start(page);
+  await readBook(page, mediaBooks.play.opts);
+  const audio = bookPage(page).locator('audio').first();
+  await expect(audio).toHaveAttribute('src', /^blob:/);
+  await expect(bookPage(page).locator('video')).toHaveAttribute('poster', /^blob:/);
+  await barsUp(page);
+  await control(page, 'Next chapter').click();
+  await expect.poll(() => bookPage(page).evaluate(doc => doc.innerText)).toContain('The second chapter has no media.');
+  expect(await page.evaluate(() => window.revokedInUse), 'URLs revoked while an element on the page still used them').toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test('audio that cannot be read, and a poster the book lacks or cannot read, say so on the element (#450)', async ({ page }) => {
   const errors = await start(page);
   await readBook(page, mediaBooks.unplayable.opts);
