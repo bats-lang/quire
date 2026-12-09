@@ -49,7 +49,7 @@ NAMERS = {name: (0,) for name in (
     'ui_text', 'ui_text_buf', 'ui_text_long', 'ui_tone', 'ui_role',
     'ui_named', 'ui_measure', 'ui_focus', 'ui_harm_button', 'OnEl', 'OnPointer',
     'ui_pointer_capture',
-    'ui_option', 'ui_src_empty', 'ui_inert',
+    'ui_option', 'ui_src_empty', 'ui_inert', 'ui_stop_media', 'ui_clear_media_stopped',
 )}
 NAMERS['ui_labelled'] = (0, 2)
 NAMERS['_is'] = (1,)
