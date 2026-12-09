@@ -218,20 +218,19 @@ test('leaving the chapter stops what plays and revokes the URLs, and so does clo
   expect(errors).toEqual(Array(revokedProbes).fill('console: Failed to load resource: net::ERR_FILE_NOT_FOUND'));
 });
 
-// The URLs of a chapter left are revoked only once its elements have left the page: an element still on the page
-// whose URL is revoked loads it again (a looping audio's next read, a video's metadata or poster) and the browser logs
+// The URLs of a chapter left are revoked only once no element of the document uses them: an element still in it whose
+// URL is revoked loads it again (a looping audio's next read, a video's metadata or poster) and the browser logs
 // net::ERR_FILE_NOT_FOUND for it, which is what a slow runner showed (#863's CI, e2e (library), mobile-portrait). The
-// order is read where it is made: every revoke is recorded with whether an element of the page (#page) still uses the URL, so
-// the check does not depend on when the browser happens to read
-test('a chapter\'s media URLs are revoked only after its elements have left the page (#450)', async ({ page }) => {
+// elements are the page's own and their clones in the page turn's copy of the page (#turn-sheet), which a
+// clone of the chapter left keeps until it is cleared. The order is read where it is made: every revoke is recorded with
+// the elements that still use the URL and where they are, so the check does not depend on when the browser happens to read
+test('a chapter\'s media URLs are revoked only after its elements have left the document (#450)', async ({ page }) => {
   await page.addInitScript(() => {
     window.revokedInUse = [];
     const revoke = URL.revokeObjectURL.bind(URL);
     URL.revokeObjectURL = url => {
-      // the chapter's own elements, in the page (the page turn's inert copy is a picture of it, cleared when the turn ends)
-      const chapter = document.getElementById('page');
-      const users = chapter ? [...chapter.querySelectorAll('audio, video, source')].filter(element => element.getAttribute('src') === url || element.getAttribute('poster') === url) : [];
-      if (users.length > 0) window.revokedInUse.push(users.map(element => element.localName).join(','));
+      const users = [...document.querySelectorAll('audio, video, source')].filter(element => element.getAttribute('src') === url || element.getAttribute('poster') === url);
+      if (users.length > 0) window.revokedInUse.push(users.map(element => `${element.localName} in #${element.closest('[id]')?.id}`).join(','));
       return revoke(url);
     };
   });
@@ -243,7 +242,7 @@ test('a chapter\'s media URLs are revoked only after its elements have left the 
   await barsUp(page);
   await control(page, 'Next chapter').click();
   await expect.poll(() => bookPage(page).evaluate(doc => doc.innerText)).toContain('The second chapter has no media.');
-  expect(await page.evaluate(() => window.revokedInUse), 'URLs revoked while an element on the page still used them').toEqual([]);
+  expect(await page.evaluate(() => window.revokedInUse), 'URLs revoked while an element of the document still used them').toEqual([]);
   expect(errors).toEqual([]);
 });
 

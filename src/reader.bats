@@ -1296,6 +1296,30 @@ fn _place_scroll (): scrolled =
 (* Whether the sheet is over the page (a turn going on) *)
 val _sheet_laid = ref<bool>(false)
 
+(* The blob: URLs of a chapter's media whose elements have left the page while the page's copy in the sheet, a clone of
+   the page with the same audio and video, may still hold them: revoked when that copy is cleared (_copy_make,
+   _copy_drop, _copy_clear_left), so no element of the document loads a URL after its revoke (quire#450, #863) *)
+datavtype left_urls =
+  | left_nil of ()
+  | {l:agz}{url_len:pos | url_len < 2000} left_cons of ($A.arr(byte, l, url_len), int url_len, left_urls)
+
+val _media_left = ref<left_urls>(left_nil())
+
+fun _left_revoke (urls: left_urls): void =
+  case+ urls of
+  | ~left_nil() => ()
+  | ~left_cons(url, url_len, rest) => let
+      val @(url_frozen, url_bytes) = $A.freeze<byte>(url)
+      val () = $BL.revoke_blob_url(url_bytes, url_len)
+      val () = release_bytes(url_frozen, url_bytes)
+    in _left_revoke(rest) end
+
+(* The sheet's copy is cleared: the URLs only it could still hold are revoked *)
+fn _media_left_revoke (): void = let
+  var urls: left_urls = left_nil()
+  val () = ref_exch_elt<left_urls>(_media_left, urls)
+in _left_revoke(urls) end
+
 (* The number of the last refresh asked for: only the last one, a
    moment after the changes stop, makes the copy again *)
 val _copy_asked = ref<int>(0)
@@ -1319,6 +1343,7 @@ val _copy = ref<copy_state>(CopyMissing)
    the place's scroll), in one flush, in place of any copy before it *)
 fn _copy_make (): void = let
   val () = ui_clear("turn-sheet")
+  val () = _media_left_revoke()
   val () = ui_copy_inert("page", "turn-sheet", "turn-copy", _place_scroll())
 in !_copy := CopyKept() end
 
@@ -1380,7 +1405,20 @@ fn _copy_after_turn (): void =
 fn _copy_drop (): void = let
   val () = !_copy_asked := !_copy_asked + 1
   val () = ui_clear("turn-sheet")
+  val () = _media_left_revoke()
 in !_copy := CopyMissing() end
+
+(* The page's chapter left it while no turn shows the copy: the copy, a clone of what left, is cleared with the URLs of
+   its audio and video, and made again as a stale one is (a turn, or the settle after the page changes) *)
+fn _copy_clear_left (): void = let
+  val () = ui_clear("turn-sheet")
+  val () = _media_left_revoke()
+in
+  case+ !_copy of
+  | CopyKept() => !_copy := CopyStale()
+  | CopyStale() => ()
+  | CopyMissing() => ()
+end
 end
 
 (* The page being left, laid over the page: the fresh copy, at rest,
@@ -4453,6 +4491,24 @@ in _media_urls_free(old) end
    is closed) *)
 fn _media_forget (): void = _media_put(MediaCell(media_urls_nil()))
 
+fun _media_urls_leave {count:nat} .<count>. (entries: media_urls(count), left: left_urls): left_urls =
+  case+ entries of
+  | ~media_urls_nil() => left
+  | ~media_urls_cons(_, _, _, url, url_len, rest) => _media_urls_leave(rest, left_cons(url, url_len, left))
+
+(* The chapter's elements have left the page: their URLs are left to the sheet's copy, which may hold clones of them,
+   and revoked with it. A copy no turn is showing no longer shows the page, so it is cleared now (a turn makes one
+   again, and so does the settle after the page changes); one a turn is showing is cleared when it is made again or
+   dropped *)
+fn _media_leave (): void = let
+  val+ ~MediaCell(entries) = _media_take()
+  var left: left_urls = left_nil()
+  val () = ref_exch_elt<left_urls>(_media_left, left)
+  var joined: left_urls = _media_urls_leave(entries, left)
+  val () = ref_exch_elt<left_urls>(_media_left, joined)
+  val+ ~left_nil() = joined
+in if !_sheet_laid then () else _copy_clear_left() end
+
 (* The URL a node's kind had, taken out of the list *)
 datavtype media_found =
   | {l:agz}{url_len:pos | url_len < 2000} MediaFound of (int, $A.arr(byte, l, url_len), int url_len)
@@ -4598,6 +4654,7 @@ implement reader_media_played (played) =
 
 implement reader_media_close () = let
   val () = reader_media_pause()
+  val () = _media_left_revoke()
 in _media_forget() end
 
 (* A media element's file that the book does not hold (or cannot be read) is said so
@@ -6068,10 +6125,10 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   (* the page is empty before the book's container is made in it (keyword: book container) *)
                   val () = $D.destroy(doc)
                   (* the chapter left is gone from the page with its audio and video once the removal is sent (the destroy
-                     above flushes it), so their URLs are revoked now, not when the load began: an element still on the page
-                     reads its URL again (a looping audio, a video's metadata or poster), and a revoked one is a failed load
-                     (quire#450, #863) *)
-                  val () = _media_forget()
+                     above flushes it), so their URLs are revoked from now, not when the load began: an element still in
+                     the document reads its URL again (a looping audio, a video's metadata or poster, or their clones in the
+                     sheet's copy of the page), and a revoked one is a failed load (quire#450, #863) *)
+                  val () = _media_leave()
                   val doc = $D.open_document($A.text_lit("bats-root"), 9)
                   val _ = (case+ layout of
                     | PrePaginated() => false
