@@ -838,7 +838,9 @@ export async function clickControl(page, name, { layoutMs = 0 } = {}) {
   // library shown; a retry would meet the inert control until the tries end
   const clickMs = clickAllowanceMs(layoutMs);
   const button = control(page, name);
-  const inert = () => button.evaluate(element => element.closest('[inert]') !== null);
+  // bounded as the click is: a control that is missing or hidden fails the try
+  // with the locator's own call log, and the try reaches the attempt log
+  const inert = () => button.evaluate(element => element.closest('[inert]') !== null, undefined, { timeout: clickMs });
   let clickable = false;
   let attempt = 0;
   await expect(async () => {

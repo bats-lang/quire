@@ -121,7 +121,9 @@ for (const panel of panels) {
 // before the app's makes a synchronous request that the test answers only once clickControl has noted the click
 // failed), so the panel opens after the click timed out; the button is then inert behind it, and clickControl takes
 // the panel as its click's, never clicking again. No time is waited on but the click's own allowance. A route never sees
-// a request the app's service worker answers, so the worker is blocked (as reader.spec.js's late face)
+// a request the app's service worker answers, so the worker is blocked (as reader.spec.js's late face). The held page
+// answers no evaluate for over 5 s, so every passing run prints a `[stall-capture] page did not answer an evaluate within
+// 5 s` and writes a pwa-evidence file named for this test: the hold, not a stall
 test.describe('a click answered late', () => {
   test.use({ serviceWorkers: 'block' });
 
@@ -157,6 +159,15 @@ test.describe('a click answered late', () => {
     await expect(sheet).toBeHidden();
     expect(errors).toEqual([]);
   });
+});
+
+// a control that is not there fails clickControl with the locator's own call log, not a bare timeout of the tries
+test('a click on a control that is not there fails naming the control (quire#1380)', async ({ page }) => {
+  const errors = await reading(page, 'Modal Missing');
+  const failure = await clickControl(page, 'No such control').then(() => null, (error) => error);
+  expect(failure, 'the click on a control that is not there fails').not.toBeNull();
+  expect(failure.message).toContain("getByRole('button', { name: 'No such control', exact: true })");
+  expect(errors).toEqual([]);
 });
 
 test('Tab keeps to an open panel, round from its last element to its first and back', async ({ page }) => {
