@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/seq.bats TAGNOT, copied: see gen_guards.py.
+(* quire src/seq.bats TAGNOT, copied: see solver_fixtures guards.
    False variant: the guard atom `0 <= tag_first_byte` of TAGNOT_mk shifted by 1: `0 <= (tag_first_byte) + 1` *)
 datasort bytes =
   | bnil of ()

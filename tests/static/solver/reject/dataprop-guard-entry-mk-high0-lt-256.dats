@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/crc.bats ENTRY, copied: see gen_guards.py.
+(* quire src/crc.bats ENTRY, copied: see solver_fixtures guards.
    False variant: the guard atom `high0 < 256` of ENTRY_mk shifted by 1: `high0 < (256) + 1` *)
 datasort cells =
   | cnil of ()

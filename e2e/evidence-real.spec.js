@@ -725,7 +725,7 @@ test('two reds and a third in one run (a crash, a freeze, a plain failure): each
   expect(check.code, check.text).toBe(0);
 });
 
-test('a red in a test tagged @serial, alone in the serial run, has the preflight, the monitor and both rings like any other', async ({}, testInfo) => {
+test('a red in a test tagged serial, alone in the serial run, has the preflight, the monitor and both rings like any other', async ({}, testInfo) => {
   desktopOnly(testInfo);
   needRecorder();
   const run = nested(testInfo, 'serial', { QUIRE_NO_COST: '' }, ['--grep', '@serial']);

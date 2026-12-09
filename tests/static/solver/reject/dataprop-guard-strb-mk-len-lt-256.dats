@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/fields.bats STRB, copied: see gen_guards.py.
+(* quire src/fields.bats STRB, copied: see solver_fixtures guards.
    False variant: the guard atom `len < 256` of STRB_mk shifted by 1: `len < (256) + 1` *)
 datasort bytes =
   | bnil of ()

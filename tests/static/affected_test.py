@@ -383,6 +383,13 @@ class Workflow(unittest.TestCase):
         self.assertNotIn('rev-parse HEAD^1', text)
         self.assertIn('scripts/ci-groups.py base-event ${{ github.event_name }}', text)
 
+    def test_mutation_groups_are_the_static_groups_named_mutation(self):
+        spec = importlib.util.spec_from_file_location('ci_groups_mutation', ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        groups = {'static': {'check': [], 'mutation-b': [], 'accepts': [], 'mutation-a': []}}
+        self.assertEqual(module.mutation_groups(groups), ['mutation-a', 'mutation-b'])
+
     def test_the_whole_plan_ignores_the_base(self):
         spec = importlib.util.spec_from_file_location('ci_groups', ROOT / 'scripts' / 'ci-groups.py')
         module = importlib.util.module_from_spec(spec)
@@ -643,8 +650,9 @@ class Table(unittest.TestCase):
                 self.assertEqual(picked.static, frozenset(['checkers']))
 
     def test_the_proofs_audit_selects_its_checker_and_the_fixtures_it_names(self):
-        for path in ('tests/static/proofs_audit.py', 'tests/static/proofs_audit_test.py',
-                     'tests/static/proofs_audit_verdicts.txt', 'tests/static/proof_sources.py'):
+        for path in ('tests/static/lints/src/proofs_analyse.bats', 'tests/static/lints/src/bin/proofs_audit.bats',
+                     'tests/static/proofs-audit/accept/row-with-verdict/verdicts.txt',
+                     'tests/static/proofs_audit_verdicts.txt', 'tools/solver-fixtures/src/sources.bats'):
             with self.subTest(path):
                 name, picked = af.classify(path, 'M', af.Tree(str(ROOT)))
                 self.assertEqual((picked.e2e, picked.static), (af.NONE, frozenset(['checkers', 'solver'])))

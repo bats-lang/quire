@@ -22,6 +22,7 @@ staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload AL = "wasm.bats-packages.dev/bridge/src/app_link.sats"
 staload BB = "wasm.bats-packages.dev/bridge/src/back_button.sats"
 staload IE = "wasm.bats-packages.dev/bridge/src/image_error.sats"
+staload MP = "wasm.bats-packages.dev/bridge/src/media_play.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload ME = "wasm.bats-packages.dev/bridge/src/media.sats"
 #use result as R
@@ -353,7 +354,7 @@ in release_bytes(id_frozen, id_bytes) end
    so nothing can set a colour or anything else the stylesheet proves *)
 #pub datatype attr = AClass | ASelected | APressed | AValue | AControls
   | ATabindex | AValueNow | ACurrent | AGestureRegion | AHidden | ADescribedBy
-  | AChecked | ADir | ASheetSide | AExpanded
+  | AChecked | ADir | ASheetSide | AExpanded | ALabel
 
 fn _attr_name (attribute: attr): $D.attribute =
   case+ attribute of
@@ -363,7 +364,7 @@ fn _attr_name (attribute: attr): $D.attribute =
   | ACurrent() => $D.Aria("current") | AGestureRegion() => $D.Data("gesture-region")
   | AHidden() => $D.Aria("hidden") | ADescribedBy() => $D.Aria("describedby")
   | AChecked() => $D.Aria("checked") | ADir() => $D.Dir | ASheetSide() => $D.Data("side")
-  | AExpanded() => $D.Aria("expanded")
+  | AExpanded() => $D.Aria("expanded") | ALabel() => $D.Aria("label")
 
 (* The attribute of element id: the literal value (non-empty) *)
 #pub fn ui_attr {id_len:pos | id_len < 256}{value_len:pos | value_len < 256}
@@ -1304,6 +1305,27 @@ implement ui_audio_src (id, url, url_len) =
   else if _starts_with(url, "blob:", 5, 0) then _set_url_buf(id, $D.Src, url, url_len)
   else $A.free<byte>(url)
 
+(* What a media element of a chapter is given a blob: URL for (quire#450) *)
+#pub datatype media_url = MediaSrc | MediaPoster
+
+(* The source or the poster of the media element whose id is id[0, id_len):
+   url[0, url_len), only when it is a blob: URL (one the app made of a
+   book's bytes); otherwise it is left as it was *)
+#pub fn ui_media_url_n {id_loc:agz}{id_len:pos | id_len < 256}{l:agz}{n:pos}{url_len:pos | url_len <= n; url_len < 65536}
+  (id: $A.arr(byte, id_loc, id_len), id_len: int id_len, kind: media_url, url: $A.arr(byte, l, n), url_len: int url_len): void
+
+implement ui_media_url_n (id, id_len, kind, url, url_len) =
+  if url_len < 6 then let
+    val () = $A.free<byte>(id)
+  in $A.free<byte>(url) end
+  else if _starts_with(url, "blob:", 5, 0) then
+    (case+ kind of
+     | MediaSrc() => _set_url_n_buf(id, id_len, $D.Src, url, url_len)
+     | MediaPoster() => _set_url_n_buf(id, id_len, $D.Poster, url, url_len))
+  else let
+    val () = $A.free<byte>(id)
+  in $A.free<byte>(url) end
+
 (* A text field named name, which is also what it shows while empty.
    Search (type=search) or a multi-line text area. *)
 (* A search field, a text area, or one line of text (a name) *)
@@ -1504,7 +1526,8 @@ in _set_attr(id, $D.Aria("labelledby"), by) end
    native side reports them (RSystemBars: a swipe from the screen's edge
    brings hidden ones back), and Android's Back in the native app
    (RBackButton), and an image the engine failed to draw (RImageError:
-   bridge tells which <img> by its id; quire#1061). *)
+   bridge tells which <img> by its id; quire#1061), and an audio or video element
+   starting to play (RMediaPlay: bridge tells which by its id; quire#450). *)
 #pub datavtype regs(int) =
   | RNil(0)
   | {count:nat}{event_len:pos | event_len < 256} RCons(count + 1) of
@@ -1517,6 +1540,7 @@ in _set_attr(id, $D.Aria("labelledby"), by) end
   | {count:nat} RSystemBars(count + 1) of (regs(count), ($SCR.system_bars) -<lincloptr1> void)
   | {count:nat} RBackButton(count + 1) of (regs(count), () -<lincloptr1> void)
   | {count:nat} RImageError(count + 1) of (regs(count), ($IE.image_error) -<lincloptr1> void)
+  | {count:nat} RMediaPlay(count + 1) of (regs(count), ($MP.media_play) -<lincloptr1> void)
 
 fn _listen_one {event_len:pos | event_len < 256}
   (target: on, event: string event_len, listener: $EV.listener_id, callback: ($EV.event_payload) -<lincloptr1> int): void = let
@@ -1577,6 +1601,10 @@ fun _listen_all {count:nat | count <= 127} .<count>. (listeners: regs(count)): i
   | ~RImageError(rest, callback) => let
       val position = _listen_all(rest)
       val () = $IE.listen_image_error(position, callback)
+    in position + 1 end
+  | ~RMediaPlay(rest, callback) => let
+      val position = _listen_all(rest)
+      val () = $MP.listen_media_play(position, callback)
     in position + 1 end
 
 (* The media query listener's slot (settings' system dark mode): the
