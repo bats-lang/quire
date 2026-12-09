@@ -1299,13 +1299,16 @@ val _sheet_laid = ref<bool>(false)
 (* The blob: URLs of a chapter's media whose elements have left the page while the page's copy in the sheet, a clone of
    the page with the same audio and video, may still hold them: revoked when that copy is cleared (_copy_make,
    _copy_drop, _copy_clear_left), so no element of the document loads a URL after its revoke (quire#450, #863) *)
-datavtype left_urls =
-  | left_nil of ()
-  | {l:agz}{url_len:pos | url_len < 2000} left_cons of ($A.arr(byte, l, url_len), int url_len, left_urls)
+datavtype left_urls(int) =
+  | left_nil(0) of ()
+  | {count:nat}{l:agz}{url_len:pos | url_len < 2000}
+    left_cons(count + 1) of ($A.arr(byte, l, url_len), int url_len, left_urls(count))
 
-val _media_left = ref<left_urls>(left_nil())
+datavtype left_cell = {count:nat} LeftCell of left_urls(count)
 
-fun _left_revoke (urls: left_urls): void =
+val _media_left = ref<left_cell>(LeftCell(left_nil()))
+
+fun _left_revoke {count:nat} .<count>. (urls: left_urls(count)): void =
   case+ urls of
   | ~left_nil() => ()
   | ~left_cons(url, url_len, rest) => let
@@ -1316,8 +1319,9 @@ fun _left_revoke (urls: left_urls): void =
 
 (* The sheet's copy is cleared: the URLs only it could still hold are revoked *)
 fn _media_left_revoke (): void = let
-  var urls: left_urls = left_nil()
-  val () = ref_exch_elt<left_urls>(_media_left, urls)
+  var cell: left_cell = LeftCell(left_nil())
+  val () = ref_exch_elt<left_cell>(_media_left, cell)
+  val+ ~LeftCell(urls) = cell
 in _left_revoke(urls) end
 
 (* The number of the last refresh asked for: only the last one, a
@@ -4491,7 +4495,7 @@ in _media_urls_free(old) end
    is closed) *)
 fn _media_forget (): void = _media_put(MediaCell(media_urls_nil()))
 
-fun _media_urls_leave {count:nat} .<count>. (entries: media_urls(count), left: left_urls): left_urls =
+fun _media_urls_leave {count,kept:nat} .<count>. (entries: media_urls(count), left: left_urls(kept)): left_urls(count + kept) =
   case+ entries of
   | ~media_urls_nil() => left
   | ~media_urls_cons(_, _, _, url, url_len, rest) => _media_urls_leave(rest, left_cons(url, url_len, left))
@@ -4502,11 +4506,14 @@ fun _media_urls_leave {count:nat} .<count>. (entries: media_urls(count), left: l
    dropped *)
 fn _media_leave (): void = let
   val+ ~MediaCell(entries) = _media_take()
-  var left: left_urls = left_nil()
-  val () = ref_exch_elt<left_urls>(_media_left, left)
-  var joined: left_urls = _media_urls_leave(entries, left)
-  val () = ref_exch_elt<left_urls>(_media_left, joined)
-  val+ ~left_nil() = joined
+  var cell: left_cell = LeftCell(left_nil())
+  val () = ref_exch_elt<left_cell>(_media_left, cell)
+  val+ ~LeftCell(left) = cell
+  var joined: left_cell = LeftCell(_media_urls_leave(entries, left))
+  val () = ref_exch_elt<left_cell>(_media_left, joined)
+  (* the cell taken out above left an empty one in its place *)
+  val+ ~LeftCell(emptied) = joined
+  val () = _left_revoke(emptied)
 in if !_sheet_laid then () else _copy_clear_left() end
 
 (* The URL a node's kind had, taken out of the list *)
