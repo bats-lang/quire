@@ -6065,12 +6065,13 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val @(page_id_frozen, page_id_bytes) = $A.freeze<byte>(page_id)
                   val () = $D.remove_children(doc, page_id_bytes, page_id_len)
                   val () = release_bytes(page_id_frozen, page_id_bytes)
-                  (* the chapter left is gone from the page with its audio and video, so their URLs are revoked now, not when
-                     the load began: an element still on the page reads its URL again (a looping audio, a video's metadata or
-                     poster) and a revoked one is a failed load (quire#450, #863) *)
-                  val () = _media_forget()
                   (* the page is empty before the book's container is made in it (keyword: book container) *)
                   val () = $D.destroy(doc)
+                  (* the chapter left is gone from the page with its audio and video once the removal is sent (the destroy
+                     above flushes it), so their URLs are revoked now, not when the load began: an element still on the page
+                     reads its URL again (a looping audio, a video's metadata or poster), and a revoked one is a failed load
+                     (quire#450, #863) *)
+                  val () = _media_forget()
                   val doc = $D.open_document($A.text_lit("bats-root"), 9)
                   val _ = (case+ layout of
                     | PrePaginated() => false
