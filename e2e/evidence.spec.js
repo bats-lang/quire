@@ -790,10 +790,10 @@ test('a ring lock that is empty, is not a time, or is older than the stale limit
 // process (a parallel worker removing its files), repeating the replacement alternated between two of them and never returned (1000 replacements in each of 100 of 100
 // rounds with 5 lower inodes free). So while the first lock still holds its inode, probe files are made and kept until one is above it (every lower free inode is then
 // taken), from the start and once more at `at` for an inode freed meanwhile; then, if the path still holds the first lock, it is replaced: by a sibling (another inode, at
-// the path for one create), then by the next probe, which gets the first lock's inode. The waiter reads every 2 ms, so it rarely sees the sibling, and on #844's identity
+// the path for one create), then by the next probe, which gets the first lock's inode. The tests' waiter never reads between these steps (they are played in its pause, #1373), so it never sees the sibling, and on #844's identity
 // (inode and content) the first lock's timer runs on. A probe that misses (an inode freed between the two creates) is kept and another is made, until one gets the first
-// lock's inode or one is above it (another process took it). No step has a clock limit: each loop ends on what the filesystem answers, and a late holder is told apart
-// (`late`: the first lock was no longer there to replace). The probes are removed at the end.
+// lock's inode or one is above it (another process took it). No step has a clock limit: each loop ends on what the filesystem answers; `late` (the first lock was no longer there to
+// replace) cannot come in the tests, where no waiter reads while the re-creation runs. The probes are removed at the end.
 const recreateSource = `
 function recreate(path, gap, at) {
   const before = statSync(path).ino; // the inode ext4 gives again once it is the lowest free one (tmpfs never does: it numbers new inodes in order)
@@ -821,25 +821,6 @@ function recreate(path, gap, at) {
   return { outcome, probes: probes.length, misses };
 }
 `;
-// A live holder as another process plays it: `steps` is [[ms, 'write' | 'unlink', content]], from the moment the script starts, on the lock `path`; an `ms` of '+N' is N ms
-// after the step before it ended, and 'give back' unlinks the lock after writing the time it does so to `.given`.
-const holderScript = `
-const { writeFileSync, unlinkSync, renameSync, statSync, readFileSync } = require('node:fs');
-${recreateSource}
-const [path, steps] = [process.argv[1], JSON.parse(process.argv[2])];
-const begun = Date.now();
-let ended = begun;
-for (const [ms, action, content] of steps) {
-  const due = typeof ms === 'string' ? ended + Number(ms.slice(1)) : begun + ms;
-  while (Date.now() < due) { /* wait */ }
-  if (action === 'write') writeFileSync(path, content.replace('NOW', new Date().toISOString() + ' ' + process.pid + '\\n'), content.startsWith('NEW') ? { flag: 'wx' } : {});
-  else if (action === 'swap') { writeFileSync(path + '.next', content); renameSync(path + '.next', path); } // another holder's lock in the first one's place, at one instant
-  else if (action === 'recreate') { const made = recreate(path, () => {}, begun + Number(content)); writeFileSync(path + '.reused', made.outcome); writeFileSync(path + '.probes', made.probes + ' probes kept, ' + made.misses + ' of them after the lock was replaced'); }
-  else if (action === 'give back') { writeFileSync(path + '.given', String(Date.now())); unlinkSync(path); }
-  else unlinkSync(path);
-  ended = Date.now();
-}
-`;
 const recreateWithin = new Function('require', `const { writeFileSync, unlinkSync, renameSync, statSync, readFileSync } = require('node:fs'); ${recreateSource} return recreate;`)(createRequire(import.meta.url));
 const productionRecreate = (path, gap) => recreateWithin(path, gap, Date.now());
 // The step the holder had before (ring lock): the lock removed, then made again with an exclusive create, so the path is free between the two.
@@ -854,42 +835,56 @@ const UNREADABLE_BRIEF_MS = 40; // a live holder's lock is empty this long: less
 const REPLACED_AT_MS = LOCK_UNREADABLE_MS - 50; // the first lock has been seen unreadable almost for the whole window when another holder's takes its place
 const REPLACEMENT_VALID_AT_MS = REPLACED_AT_MS + 100; // the replacement is unreadable for this long, past the window of the first lock's timer but within its own
 const REPLACEMENT_GIVEN_BACK_AT_MS = REPLACEMENT_VALID_AT_MS + 300;
-// The re-created lock (#1224): made in the middle of the first lock's window, so a holder late by up to half the window still replaces a lock the waiter has not taken;
-// valid a fixed time after it was made, measured from the replacement itself, which is past the first lock's window and inside its own on any lateness of the holder.
+// The re-created lock (#1224): made in the middle of the first lock's window, and valid a fixed time after it was made: past the first lock's window, inside its own.
 const RECREATED_AT_MS = LOCK_UNREADABLE_MS / 2;
 const RECREATED_VALID_AFTER_MS = LOCK_UNREADABLE_MS - 200;
 const RECREATED_GIVEN_BACK_AFTER_MS = 300;
+const RECREATED_GIVEN_BACK_AT_MS = RECREATED_AT_MS + RECREATED_VALID_AFTER_MS + RECREATED_GIVEN_BACK_AFTER_MS;
 
-const playHolder = (dir, steps) => {
+// Another holder's steps, played between the waiter's reads (ring lock, #1373). The waiter reads the test's clock, which moves only in the waiter's pause
+// between two reads, and the steps due by then are played there: each step has a fixed place among the reads, however late this process is scheduled. (A
+// holder in a process of its own, on its own clock, was in a disk wait for 306 ms after it re-created the lock in CI, and the waiter rightly took a lock
+// unreadable past its window.) `steps` is [[ms, action, content]], `ms` on the test's clock from the start; the steps at 0 are played before the first read.
+// 'write' writes `content` ('NEW' with an exclusive create; 'NOW' becomes the test's time and this process), 'swap' puts another holder's lock in the first
+// one's place at one instant, 'recreate' makes the lock again with the first one's inode and content (`reused` is its outcome), and 'unlink' gives it back.
+// Answers the test's time at which the waiter had the lock (`elapsed`) and the records of a lock not had.
+const playAgainstWaiter = (dir, steps, limits) => {
   const path = join(dir, LOCK_NAME);
-  const child = spawn(process.execPath, ['-e', holderScript, path, JSON.stringify(steps)], { stdio: 'inherit' });
-  const closed = new Promise((resolve) => child.on('close', resolve));
-  const waitUntil = Date.now() + 5000;
-  while (!existsSync(path) && Date.now() < waitUntil) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
-  return { began: Date.now(), closed };
+  const begun = Date.now();
+  let clock = begun;
+  const played = { reused: null, probes: '' };
+  const play = () => {
+    while (steps.length > 0 && begun + steps[0][0] <= clock) {
+      const [, action, content] = steps.shift();
+      if (action === 'write') writeFileSync(path, content.replace('NOW', `${new Date(clock).toISOString()} ${process.pid}\n`), content.startsWith('NEW') ? { flag: 'wx' } : {});
+      else if (action === 'swap') { writeFileSync(path + '.next', content); renameSync(path + '.next', path); }
+      else if (action === 'recreate') { const made = productionRecreate(path, () => {}); played.reused = made.outcome; played.probes = `${made.probes} probes kept, ${made.misses} of them after the lock was replaced`; }
+      else unlinkSync(path);
+    }
+  };
+  play();
+  const ran = withRingLock(dir, () => ({ elapsed: clock - begun }), { ...limits, now: () => clock, pause: (ms) => { clock += ms; play(); } });
+  return { ...ran, ...played, records: lockFailuresIn(dir) };
 };
 
 test('a ring lock that is unreadable only briefly, or that another holder replaced while its timer ran, is not taken (ring lock, unreadable lock)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   const limits = { most: 3000, stale: 60000 };
-  const outcome = async (name, steps) => {
+  const outcome = (name, steps) => {
     const dir = testInfo.outputPath(name);
     mkdirSync(dir, { recursive: true });
-    const holder = playHolder(dir, steps);
-    const ran = withRingLock(dir, () => ({ elapsed: Date.now() - holder.began, lockThere: existsSync(join(dir, LOCK_NAME)) }), limits);
-    await holder.closed;
-    return { ...ran, records: lockFailuresIn(dir) };
+    return playAgainstWaiter(dir, steps, limits);
   };
   // a live holder that has made its lock and has not written it yet (empty for 40 ms): the waiter waits for its release
-  const brief = await outcome('brief', [[0, 'write', 'NEW'], [UNREADABLE_BRIEF_MS, 'write', 'NOW'], [REPLACEMENT_GIVEN_BACK_AT_MS, 'unlink']]);
-  expect.soft(brief.elapsed, 'a lock unreadable for less than the window is waited for, not taken').toBeGreaterThanOrEqual(REPLACEMENT_GIVEN_BACK_AT_MS - 50);
+  const brief = outcome('brief', [[0, 'write', 'NEW'], [UNREADABLE_BRIEF_MS, 'write', 'NOW'], [REPLACEMENT_GIVEN_BACK_AT_MS, 'unlink']]);
+  expect.soft(brief.elapsed, 'a lock unreadable for less than the window is waited for, not taken').toBeGreaterThanOrEqual(REPLACEMENT_GIVEN_BACK_AT_MS);
   expect.soft(brief.records, 'and no record').toEqual([]);
   // one unreadable lock is seen, given back, and another holder's lock begins unreadable: that is a new lock, its timer starts again
-  const replaced = await outcome('replaced', [
+  const replaced = outcome('replaced', [
     [0, 'write', 'NEW'],
     [REPLACED_AT_MS, 'swap', 'partial'], [REPLACEMENT_VALID_AT_MS, 'write', 'NOW'], [REPLACEMENT_GIVEN_BACK_AT_MS, 'unlink'],
   ]);
-  expect.soft(replaced.elapsed, 'the other holder\'s lock is not taken down while it is live').toBeGreaterThanOrEqual(REPLACEMENT_GIVEN_BACK_AT_MS - 50);
+  expect.soft(replaced.elapsed, 'the other holder\'s lock is not taken down while it is live').toBeGreaterThanOrEqual(REPLACEMENT_GIVEN_BACK_AT_MS);
   expect.soft(replaced.records, 'and no record').toEqual([]);
 });
 
@@ -917,15 +912,13 @@ test('a ring lock re-created with the same inode and still unreadable when the f
   mkdirSync(dir, { recursive: true });
   // the first holder's lock is unreadable and stays so; another holder removes it and makes its own at once (the same inode and content), which is unreadable
   // until its write: past the first lock's window, within its own
-  const holder = playHolder(dir, [
-    [0, 'write', 'NEW'], [0, 'recreate', String(RECREATED_AT_MS)],
-    [`+${RECREATED_VALID_AFTER_MS}`, 'write', 'NOW'], [`+${RECREATED_GIVEN_BACK_AFTER_MS}`, 'give back'],
-  ]);
-  const ran = withRingLock(dir, () => ({ at: Date.now() }), { most: 3000, stale: 60000 });
-  await holder.closed;
-  expect(readFileSync(join(dir, `${LOCK_NAME}.reused`), 'utf8'), `the lock was made again with the inode of the first (${readFileSync(join(dir, `${LOCK_NAME}.probes`), 'utf8')})`).toBe('reused');
-  expect.soft(ran.at, 'the re-created lock is not taken down while its holder is live: the waiter has it only once it is given back').toBeGreaterThanOrEqual(Number(readFileSync(join(dir, `${LOCK_NAME}.given`), 'utf8')));
-  expect.soft(lockFailuresIn(dir), 'and no record').toEqual([]);
+  const ran = playAgainstWaiter(dir, [
+    [0, 'write', 'NEW'], [RECREATED_AT_MS, 'recreate'],
+    [RECREATED_AT_MS + RECREATED_VALID_AFTER_MS, 'write', 'NOW'], [RECREATED_GIVEN_BACK_AT_MS, 'unlink'],
+  ], { most: 3000, stale: 60000 });
+  expect(ran.reused, `the lock was made again with the inode of the first (${ran.probes})`).toBe('reused');
+  expect.soft(ran.elapsed, 'the re-created lock is not taken down while its holder is live: the waiter has it only once it is given back').toBeGreaterThanOrEqual(RECREATED_GIVEN_BACK_AT_MS);
+  expect.soft(ran.records, 'and no record').toEqual([]);
 });
 
 test('a capture leaves the ring recording on every outcome, and a ring a fault stopped is not the record of the next red (ring snapshot)', async ({}, testInfo) => {
