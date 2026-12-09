@@ -765,6 +765,9 @@ datavtype control =
   | {class_len:pos | class_len < 256} CNamedByContent of (string class_len)
   (* a button that is a colour and no words, named by name (aria-label) *)
   | {class_len,name_len:pos | class_len < 256; name_len < 256} CSwatch of (string class_len, string name_len)
+  (* a swatch with its word shown under it, named by name, which holds
+     the word and says what the swatch chooses (#863) *)
+  | {class_len,word_len,name_len:pos | class_len < 256; word_len < 256; name_len < 256} CWordedSwatch of (string class_len, string word_len, string name_len)
   | {label_len:pos | label_len < 256} CMenuItem of (string label_len)
   | {label_len:pos | label_len < 256} CMenuChoice of (string label_len)
   (* a menu choice named by what is put in it (a collection's name) *)
@@ -801,8 +804,11 @@ fn _control {document_loc,parent_loc,id_loc:agz}{parent_len,id_len:pos | parent_
   | ~CNamedByContent(class_name) => _document_button(document, parent_bytes, parent_len, id_bytes, id_len, class_name)
   | ~CSwatch(class_name, name) => let
       val () = _document_button(document, parent_bytes, parent_len, id_bytes, id_len, class_name)
+    in _document_attr(document, id_bytes, id_len, $D.Aria("label"), name) end
+  | ~CWordedSwatch(class_name, word, name) => let
+      val () = _document_button(document, parent_bytes, parent_len, id_bytes, id_len, class_name)
       val () = _document_attr(document, id_bytes, id_len, $D.Aria("label"), name)
-    in _document_text(document, id_bytes, id_len, name) end
+    in _document_text(document, id_bytes, id_len, word) end
   | ~CLinkOut(class_name, label) => let
       val () = $D.add_element(document, parent_bytes, parent_len, id_bytes, id_len, $D.A)
       val () = _document_attr(document, id_bytes, id_len, $D.Class, class_name)
@@ -1007,6 +1013,14 @@ in ui_text(summary_id, summary) end
   (parent: string parent_len, id: string id_len, class_name: string class_len, name: string name_len): void
 
 implement ui_swatch_btn(parent, id, class_name, name) = _control_literal(parent, id, CSwatch(class_name, name))
+
+(* A swatch that shows its word under the colour, named name: the word and
+   what it chooses ("Sepia" and "Sepia theme"), so the name is not only a
+   colour and holds the visible word (WCAG 2.5.3) (#863) *)
+#pub fn ui_worded_swatch_btn {parent_len,id_len:pos | parent_len < 256; id_len < 256}{class_len:pos | class_len < 256}{word_len,name_len:pos | word_len < 256; name_len < 256}
+  (parent: string parent_len, id: string id_len, class_name: string class_len, word: string word_len, name: string name_len): void
+
+implement ui_worded_swatch_btn(parent, id, class_name, word, name) = _control_literal(parent, id, CWordedSwatch(class_name, word, name))
 
 (* The error banner sits under a pushed screen's top bar while the screen
    is open (quire#502), so it never covers the bar's Back: its Dismiss,

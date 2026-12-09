@@ -37,7 +37,7 @@ test('every theme passes the audit', async ({ page }) => {
   await expect(bookPage(page)).toBeVisible();
   await clickControl(page, 'Reading settings');
   for (const name of ['Light', 'Sepia', 'Dark', 'Night', 'Grey']) {
-    const button = page.getByRole('button', { name, exact: true });
+    const button = page.getByRole('button', { name: `${name} theme`, exact: true });
     await button.click();
     await expect(button).toHaveAttribute('aria-pressed', 'true');
     expect(await audit(page), name).toEqual([]);

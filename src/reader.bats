@@ -5139,13 +5139,14 @@ fun _copy_at {source_location,target_location:agz}{source_size,target_size:pos}{
   in _copy_at(source, target, at, source_len, j + 1) end
 
 (* The style that names the font at the blob URL url[0, url_len) QuireBook, the
-   family the "Book" setting asks for *)
+   family the "Book" setting asks for, on the page and on the font choice's
+   Book button, which is shown in it (.seg, #863) *)
 fn _font_style {url_len:pos | url_len < 2000}{l:agz}{url_size:pos | url_len <= url_size} (url: !$A.arr(byte, l, url_size), url_len: int url_len): void = let
   val style_len = url_len + 80
   val style = $A.alloc<byte>(style_len)
   val offset = _put(style, 0, "@font-face{font-family:QuireBook;src:url(")
   val () = _copy_at(url, style, offset, url_len, 0)
-  val offset = _put(style, offset + url_len, ")}.caf{--bookfont:QuireBook}")
+  val offset = _put(style, offset + url_len, ")}.caf,.seg{--bookfont:QuireBook}")
 in ui_text_buf("style-fonts", style, offset) end
 
 (* How the font is unmasked, once it is read: not at all (a plain font), by a key

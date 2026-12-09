@@ -16,7 +16,7 @@ staload "palette_proofs.sats"
 staload "sheet.sats"
 staload "declarations.sats"
 
-#pub fn theme_swatch_rules {left:nat | left >= 717} (sheet: sheet(left, false, false)): [after:nat | after >= left - 717] sheet(after, false, false)
+#pub fn theme_swatch_rules {left:nat | left >= 803} (sheet: sheet(left, false, false)): [after:nat | after >= left - 803] sheet(after, false, false)
 
 implement theme_swatch_rules (sheet) = let
   prval _ = E_accent_card
@@ -32,13 +32,18 @@ implement theme_swatch_rules (sheet) = let
   val sheet = lay(sheet, GridTemplate(), "none/1fr 1fr")
   val sheet = close(sheet)
   (* each font's name is set in that font, the reader's own stacks (the
-     interface's own is Inter, so Inter's button needs no rule; Book is
-     the book's own, which the sheet cannot show) *)
-  val sheet = rule(sheet, ".seg button.ff-literata")
+     interface's own is Inter, so Inter's button needs no rule). Book is
+     the stack the page takes for Book (settings.bats's _put_font): the
+     book's own face where it has one (its style puts --bookfont on .seg
+     too, reader.bats's _font_style), else the fallback the page shows *)
+  val sheet = rule(sheet, ".seg button.own-font-literata")
   val sheet = lay(sheet, FontFamily(), "Literata,serif")
   val sheet = close(sheet)
-  val sheet = rule(sheet, ".seg button.ff-atkinson")
+  val sheet = rule(sheet, ".seg button.own-font-atkinson")
   val sheet = lay(sheet, FontFamily(), "'Atkinson Hyperlegible',sans-serif")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, ".seg button.own-font-book")
+  val sheet = lay(sheet, FontFamily(), "var(--bookfont,Georgia),serif")
   val sheet = close(sheet)
   (* a swatch is the sample of the theme over its name, the name in the
      button's own size (it follows the system's font scale); its text and
