@@ -278,6 +278,23 @@ class PullRequestBody(unittest.TestCase):
     def test_the_first_line_is_fixes(self):
         self.assertTrue(self.findings(GOOD_BODY.replace('Fixes #751', 'Refs #751')))
 
+    def sized(self, length):
+        pad = length - len(GOOD_BODY)
+        return GOOD_BODY.replace('ok: 33 phrases\n', 'ok: 33 phrases\n' + 'a' * (pad - 1) + '\n')
+
+    def test_a_body_of_exactly_the_limit_passes(self):
+        body = self.sized(65536)
+        self.assertEqual(len(body), 65536)
+        self.assertEqual(self.findings(body), [])
+
+    def test_a_body_one_over_the_limit_fails_naming_length_and_limit(self):
+        body = self.sized(65537)
+        self.assertEqual(len(body), 65537)
+        found = self.findings(body)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('65537', found[0])
+        self.assertIn('65536', found[0])
+
     def test_one_ticket_one_pr(self):
         found = self.findings(GOOD_BODY.replace('Fixes #751', 'Fixes #751\n\nFixes #752'))
         self.assertTrue(any('one ticket, one PR' in line for line in found), found)
