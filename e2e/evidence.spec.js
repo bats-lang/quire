@@ -790,10 +790,10 @@ test('a ring lock that is empty, is not a time, or is older than the stale limit
 // process (a parallel worker removing its files), repeating the replacement alternated between two of them and never returned (1000 replacements in each of 100 of 100
 // rounds with 5 lower inodes free). So while the first lock still holds its inode, probe files are made and kept until one is above it (every lower free inode is then
 // taken), from the start and once more at `at` for an inode freed meanwhile; then, if the path still holds the first lock, it is replaced: by a sibling (another inode, at
-// the path for one create), then by the next probe, which gets the first lock's inode. The waiter reads every 2 ms, so it rarely sees the sibling, and on #844's identity
+// the path for one create), then by the next probe, which gets the first lock's inode. The tests' waiter never reads between these steps (they are played in its pause, #1373), so it never sees the sibling, and on #844's identity
 // (inode and content) the first lock's timer runs on. A probe that misses (an inode freed between the two creates) is kept and another is made, until one gets the first
-// lock's inode or one is above it (another process took it). No step has a clock limit: each loop ends on what the filesystem answers, and a late holder is told apart
-// (`late`: the first lock was no longer there to replace). The probes are removed at the end.
+// lock's inode or one is above it (another process took it). No step has a clock limit: each loop ends on what the filesystem answers; `late` (the first lock was no longer there to
+// replace) cannot come in the tests, where no waiter reads while the re-creation runs. The probes are removed at the end.
 const recreateSource = `
 function recreate(path, gap, at) {
   const before = statSync(path).ino; // the inode ext4 gives again once it is the lowest free one (tmpfs never does: it numbers new inodes in order)
