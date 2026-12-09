@@ -91,6 +91,7 @@
       "old-library.spec.js",
       "publisher-sizes.spec.js",
       "reading-ruler.spec.js",
+      "screen-reader.spec.js",
       "search.spec.js",
       "search-responsive.spec.js",
       "titles-redraw.spec.js",
