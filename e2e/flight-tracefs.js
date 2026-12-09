@@ -101,8 +101,8 @@ export function lockFailuresIn(dir) {
  * directory is gone: nothing to take turns over). `state` is the waiter's memory across tries: the text of the lock it saw last (`holder`) and
  * the unreadable lock whose window is running.
  */
-function tryLock(path, state, stale) {
-  try { writeFileSync(path, `${new Date().toISOString()} ${process.pid}\n`, { flag: 'wx' }); return 'taken'; } catch (error) {
+function tryLock(path, state, stale, write) {
+  try { write(path, `${new Date().toISOString()} ${process.pid}\n`, { flag: 'wx' }); return 'taken'; } catch (error) {
     if (!error || error.code !== 'EEXIST') return 'gone';
     let at = Number.NaN;
     let seen = null; // which lock this read was of (lockIdentity); null when the lock is gone
@@ -131,15 +131,16 @@ function lockFailed(dir, begun, most, state) {
  * Runs `action` while holding the ring's lock in `dir` (no lock without a directory), and answers what it answers. `most` and `stale` (ms) are
  * the limits, the constants above unless a test shortens them. A lock not had within `most` leaves a record (see above) and the action runs.
  * The action is synchronous; a capture, which waits for the processes that read the ring, uses `withRingLockAsync`.
+ * `write` puts a lock's text into a file (`writeFileSync`); a test's stand-in stops half way, where a stalled disk holds the real one (#1386).
  */
-export function withRingLock(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS } = {}) {
+export function withRingLock(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS, write = writeFileSync } = {}) {
   if (!dir) return action();
   const path = `${dir}/${LOCK_NAME}`;
   const begun = Date.now();
   const state = freshState();
   let locked = false;
   while (!locked && Date.now() - begun < most) {
-    const step = tryLock(path, state, stale);
+    const step = tryLock(path, state, stale, write);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
     else if (step === 'wait') nap(2);
@@ -153,21 +154,21 @@ export function withRingLock(dir, action, { most = LOCK_MOST_MS, stale = LOCK_ST
  * own) keeps running, and the holder renews the lock's time every LOCK_RENEW_MS while the action runs, so a read of seconds is not a dead holder's.
  * The renewal writes only a lock that is still its own (the pid it holds is in the text).
  */
-export async function withRingLockAsync(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS } = {}) {
+export async function withRingLockAsync(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS, write = writeFileSync } = {}) {
   if (!dir) return action();
   const path = `${dir}/${LOCK_NAME}`;
   const begun = Date.now();
   const state = freshState();
   let locked = false;
   while (!locked && Date.now() - begun < most) {
-    const step = tryLock(path, state, stale);
+    const step = tryLock(path, state, stale, write);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
     else if (step === 'wait') await sleep(2);
   }
   if (!locked) lockFailed(dir, begun, most, state);
   const renewing = locked ? setInterval(() => attempt('renew', () => {
-    if (readFileSync(path, 'utf8').trim().endsWith(` ${process.pid}`)) writeFileSync(path, `${new Date().toISOString()} ${process.pid}\n`);
+    if (readFileSync(path, 'utf8').trim().endsWith(` ${process.pid}`)) write(path, `${new Date().toISOString()} ${process.pid}\n`);
   }), LOCK_RENEW_MS) : null;
   try { return await action(); } finally {
     if (renewing) clearInterval(renewing);

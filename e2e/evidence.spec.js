@@ -28,7 +28,7 @@ import { RING_LINES, Watchdog } from './flight-watchdog.js';
 import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } from './preflight.js';
 import { startBlockedProcess } from './blocked-process.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
-import { LINES_KEPT, LOCK_NAME, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, LOCK_FAILED_PREFIX, lockFailuresIn, segmentsIn, withRingLock } from './flight-tracefs.js';
+import { LINES_KEPT, LOCK_NAME, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, LOCK_FAILED_PREFIX, lockFailuresIn, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
 
 /**
@@ -783,6 +783,45 @@ test('a ring lock that is empty, is not a time, or is older than the stale limit
   expect(refused.records, 'a live lock is not taken: a record says it was not had').toHaveLength(1);
   expect(refused.records[0].text).toMatch(/did not get the ring lock .*4242\)/);
   expect(refused.left, 'and the live holder\'s lock stays').toBe(true);
+});
+
+// CI's run 48404368280 (#1386): the watchdog held the lock for its capture and its loop stood still for 669 ms with the disk stalled (host-stalls: io full 739 ms); the
+// holder's renewal is a write in place, which empties the lock until its text is written, and a capture that was waiting read the lock empty for LOCK_UNREADABLE_MS and took
+// it down: two captures at once, both with the same segment number, so both wrote `ring-segment-2.tmp` (the ENOENT of the second one's rename, and a segment that is the two
+// writes mixed, the "incorrect header check" of the next capture's read). The write that stalls is held here at the point the disk holds it: the file is made and its text is not
+// in it yet, and what another process reads of the lock is read there: no waiter, no clock, nothing to wait for.
+test('a ring lock is never read empty while its holder lives: not as it is made, not as it is renewed (ring lock, #1386)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const stalledAt = async (call) => {
+    const dir = testInfo.outputPath(`stalled-at-${call}`);
+    mkdirSync(dir, { recursive: true });
+    const lock = join(dir, LOCK_NAME);
+    const read = () => { try { return readFileSync(lock, 'utf8'); } catch (gone) { return null; } };
+    const seen = [];
+    let writes = 0;
+    let release;
+    const stalled = new Promise((resolve) => { release = resolve; });
+    const write = (path, text, options) => {
+      writes += 1;
+      if (writes !== call) return writeFileSync(path, text, options);
+      writeFileSync(path, '', options); // the write the disk holds: made, not yet written
+      seen.push(read());
+      release();
+      return writeFileSync(path, text);
+    };
+    await withRingLockAsync(dir, () => stalled, { write });
+    return { seen, left: existsSync(lock), stray: readdirSync(dir) };
+  };
+  const made = await stalledAt(1);
+  expect.soft(made.seen, 'the lock as its holder makes it: absent or whole, never an empty file').toHaveLength(1);
+  expect.soft(made.seen[0], 'the lock as its holder makes it').not.toBe('');
+  expect.soft(made.left, 'and given back').toBe(false);
+  expect.soft(made.stray, 'and nothing of the holder is left in the directory').toEqual([]);
+  const renewed = await stalledAt(2);
+  expect.soft(renewed.seen, 'the lock as its holder renews it: whole, never an empty file').toHaveLength(1);
+  expect.soft(renewed.seen[0], 'the lock as its holder renews it').toMatch(/^\S+ \d+\n$/);
+  expect.soft(renewed.left, 'and given back').toBe(false);
+  expect.soft(renewed.stray, 'and nothing of the holder is left in the directory').toEqual([]);
 });
 
 // The re-creation of the lock (ring lock): a file with the same content replaces it at one instant, so no instant has no lock; `gap` is called after the sibling is written and before the rename.
