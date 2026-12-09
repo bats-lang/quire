@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/chunk.bats lenok_not_big, copied: see gen_lemmas.py.
+(* quire src/chunk.bats lenok_not_big, copied: see solver_fixtures lemmas.
    False variant: a length with a third byte of 15 and no fourth is both small and big *)
 datasort bytes =
   | bnil of ()

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/text_relation.bats DIFFFROM, copied: see gen_guards.py.
+(* src/text_relation.bats DIFFFROM, copied: see solver_fixtures guards.
    Probe: every guard of DIFFFROM_head holds of some values, so `[1 == 2] void` under them is false and rejected *)
 datasort cells =
   | cnil of ()

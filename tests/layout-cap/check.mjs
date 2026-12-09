@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {
   LAYOUT_CAP_MS, layoutCapped, stepExpectMs, clickAllowanceMs, triesAllowanceMs,
 } from '../../e2e/helpers.js';
-import { layoutBudget } from '../../e2e/layout-budget.js';
+import { layoutBudget, testBudgetMs, MARKED_TIMES, FIXED_MS } from '../../e2e/layout-budget.js';
 
 // bareFrameMs asks the page once per read, and the readings come in order
 const pageReading = (...readings) => ({ evaluate: async () => readings.shift() });
@@ -47,21 +47,21 @@ assert.equal(triesAllowanceMs(0), 20000);
 // layoutBudget: a reading of 3 s gives the uncapped test budget
 {
   const info = testInfoAt(90000);
-  const { layoutMs, expectMs } = await layoutBudget(pageReading(3000, 3000), info, Date.now());
+  const { layoutMs, expectMs } = await layoutBudget(pageReading(3000, 3000), info, Date.now(), { layouts: 30 });
   assert.equal(layoutMs, 3000);
   assert.equal(expectMs, 20000);
   assert.equal(info.attached.layoutCappedMs, 3000);
-  assert.equal(info.timeout, info.attached.elapsedMs + 20 * 3000 + 40000, 'the test: elapsed + 20 x 3 s + 40 s');
+  assert.equal(info.timeout, info.attached.elapsedMs + FIXED_MS + 30 * 3000, 'the test: elapsed + 20 s + 30 layouts of 3 s');
 }
 
 // layoutBudget: a reading of 60 s gives the capped budgets
 {
   const info = testInfoAt(90000);
-  const { layoutMs, expectMs } = await layoutBudget(pageReading(60000, 60000), info, Date.now());
+  const { layoutMs, expectMs } = await layoutBudget(pageReading(60000, 60000), info, Date.now(), { layouts: 30 });
   assert.equal(layoutMs, 60000, 'the reading itself is kept, for the record');
   assert.equal(info.attached.layoutCappedMs, LAYOUT_CAP_MS);
   assert.equal(expectMs, 155000);
-  assert.equal(info.timeout, info.attached.elapsedMs + 20 * LAYOUT_CAP_MS + 40000, 'the test: elapsed + 20 x 30 s + 40 s');
+  assert.equal(info.timeout, info.attached.elapsedMs + FIXED_MS + 30 * LAYOUT_CAP_MS, 'the test: elapsed + 20 s + 30 layouts of 30 s');
 }
 
 // layoutBudget: the first read (warming up) is the larger, and is the one taken
@@ -70,5 +70,21 @@ assert.equal(triesAllowanceMs(0), 20000);
   const { layoutMs } = await layoutBudget(pageReading(3500, 1750), info, Date.now());
   assert.equal(layoutMs, 3500);
 }
+
+// quire#600, 2026-12-08: the failing run read a layout of 1846 ms after 6339 ms
+// and then did 24 layouts of 2.3 to 3.2 s with marks (four rounds, 61 s) and
+// 20 more besides; the test took 98.5 s and the first model gave it 90 s
+{
+  const info = testInfoAt(90000);
+  const { layoutMs } = await layoutBudget(pageReading(1846, 1001), info, Date.now() - 6339, { layouts: 20, markedLayouts: 24 });
+  assert.equal(layoutMs, 1846);
+  assert.ok(info.timeout >= 98500, `a test that took 98.5 s is given ${info.timeout} ms`);
+  const rounds = 24 * 3200; // the slowest layout measured, 24 times
+  assert.ok(info.timeout >= info.attached.elapsedMs + rounds + 20 * 1846 + FIXED_MS, 'the rounds at 3.2 s a layout and the rest are inside it');
+}
+// the budget follows the layouts counted, at the reading and its marked cost
+assert.equal(testBudgetMs({ currentMs: 0, elapsedMs: 1000, layoutMs: 2000, layouts: 10, markedLayouts: 5 }), 1000 + FIXED_MS + 10 * 2000 + 5 * MARKED_TIMES * 2000);
+assert.equal(testBudgetMs({ currentMs: 90000, elapsedMs: 1000, layoutMs: 100, layouts: 10, markedLayouts: 5 }), 90000, 'never below the config');
+assert.equal(testBudgetMs({ currentMs: 0, elapsedMs: 0, layoutMs: 60000, layouts: 1, markedLayouts: 0 }), FIXED_MS + LAYOUT_CAP_MS, 'a layout is taken as the cap bounds it');
 
 console.log(`layout-cap: ok (cap ${LAYOUT_CAP_MS} ms)`);

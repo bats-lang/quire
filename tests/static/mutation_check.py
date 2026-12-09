@@ -75,8 +75,35 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from proofs_audit import strip  # noqa: E402  (comments and strings blanked, lines kept)
+
+def strip(text):
+    """The text without comments (nested) and strings, line count kept."""
+    out = []
+    depth = 0
+    i = 0
+    while i < len(text):
+        two = text[i:i + 2]
+        if two == '(*' and not text.startswith('(*)', i):
+            depth += 1
+            i += 2
+        elif two == '*)' and depth:
+            depth -= 1
+            i += 2
+        elif depth:
+            out.append('\n' if text[i] == '\n' else ' ')
+            i += 1
+        elif text[i] == '"':
+            j = i + 1
+            while j < len(text) and text[j] != '"':
+                j += 2 if text[j] == '\\' else 1
+            seg = text[i:j + 1]
+            out.append(''.join(c if c == '\n' else ' ' for c in seg))
+            i = j + 1
+        else:
+            out.append(text[i])
+            i += 1
+    return ''.join(out)
+
 
 INT_SORTS = {'int', 'nat', 'pos', 'intGte', 'intGt'}
 FRESH_NAME = 'mutant_fresh'
@@ -97,7 +124,7 @@ EVERYTHING_PREFIXES = ('tests/static/solver/',)
 # mutation_modules.txt), not every lemma: it is the scheduled run's to run the new checker on all
 CHECKER_PATHS = (
     'tests/static/mutation_check.py', 'tests/static/mutation_test.py', 'tests/static/mutation_modules.txt',
-    'tests/static/mutation_known.txt', 'tests/static/proofs_audit.py')
+    'tests/static/mutation_known.txt')
 MODULES_FILE = 'tests/static/mutation_modules.txt'
 
 

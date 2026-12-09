@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/record.bats DECODES, copied: see gen_guards.py.
+(* src/record.bats DECODES, copied: see solver_fixtures guards.
    Probe: every guard of DECODES_newer holds of some values, so `[1 == 2] void` under them is false and rejected *)
 datasort bytes =
   | bnil of ()

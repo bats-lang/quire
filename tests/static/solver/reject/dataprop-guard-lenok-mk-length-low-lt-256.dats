@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/chunk.bats LENOK, copied: see gen_guards.py.
+(* quire src/chunk.bats LENOK, copied: see solver_fixtures guards.
    False variant: the guard atom `length_low < 256` of LENOK_mk shifted by 1: `length_low < (256) + 1` *)
 datasort bytes =
   | bnil of ()
