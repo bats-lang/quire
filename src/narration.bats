@@ -686,6 +686,8 @@ and _inflated_then {rounds:nat} .<rounds>. (generation: int, data_offset: int, d
 and _begin {rounds:nat} .<rounds>. (generation: int, from: start, rounds: int rounds): void =
   if rounds <= 0 then _start_free(from)
   else let
+    (* an audio or video element of the chapter stops: one plays at a time (quire#450) *)
+    val () = reader_media_pause()
     val held = _take()
   in
     case+ held of
@@ -864,6 +866,26 @@ in
       val () = _put(held)
     in _play_here() end
 end
+
+(* Whether the narration plays *)
+fn _narration_plays (): bool = let
+  val held = _take()
+  val playing = (case+ held of
+    | @Narrated(_, _, _, state) => let
+        val now = (case+ state of
+          | Playing(_, _) => true
+          | _ => false): bool
+        prval () = fold@(held)
+      in now end
+    | Unnarrated() => false): bool
+  val () = _put(held)
+in playing end
+
+(* The narration pauses where it is, when it plays (a media element of the
+   chapter is played instead: one plays at a time, quire#450) *)
+#pub fn narration_pause (): void
+
+implement narration_pause () = if _narration_plays() then _toggle() else ()
 
 (* Previous phrase, or next: playing, it plays; else the narration is
    paused there *)
