@@ -9,6 +9,18 @@ a `MATH` table in its table directory, and `src/bin/gen-pwa.bats` must copy
 that file next to the page. Prints each missing piece and fails when there is
 one.
 
+Why Latin Modern Math and not STIX Two Math (OFL), the research of the
+choice: the GUST Font License (assets/fonts/GUST-LatinModernMath.txt) is an
+instance of the LPPL, and shipping the file unmodified needs nothing more
+than its text beside it; the font is also the one the issue's control book
+embeds, so the layout with and without a book's own copy is the same; STIX
+Two Math is larger. The file is not subset or converted to WOFF2: that is a
+derived work, and clause 1 asks it to be renamed. A book's own math font is
+the css package's to keep (a MathML type selector, quire#1178): the default
+is `:where(math)`, zero specificity, in `@layer reader-base`, under the
+book's layer, and e2e/math-font.spec.js plays both the default and a book
+that embeds its own.
+
 usage: math_font.py <root>   (the repository, or a fixture with the same layout)
 """
 import os

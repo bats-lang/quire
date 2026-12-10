@@ -5,9 +5,10 @@
 // The book is the real calculus book of e2e/calculus101-mathml-test.epub
 // (made by Typst's exporter, which embeds no font).
 
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from './fixtures.js';
-import { start, importFiles, openBook, cards, bookPage } from './helpers.js';
+import { start, importFiles, epubFile, openBook, cards, bookPage } from './helpers.js';
 
 const calculus = fileURLToPath(new URL('./calculus101-mathml-test.epub', import.meta.url));
 const FAMILY = 'Quire Math Default';
@@ -88,5 +89,41 @@ test('the accent of the hat is over its letter, not to its left', async ({ page 
   const middle = (found.accent.left + found.accent.right) / 2;
   expect(middle, JSON.stringify(found)).toBeGreaterThanOrEqual(found.letter.left);
   expect(middle, JSON.stringify(found)).toBeLessThanOrEqual(found.letter.right);
+  expect(errors).toEqual([]);
+});
+
+// Done-when 5: a book that embeds a math font and names it for math keeps it. The book's face is the
+// bundled font's own file, embedded in a book of its own (its sheet is a rule for math and the face),
+// so the layout is that of the control book. The css package writes a MathML type selector as its name
+// (quire#1178), so the book's rule reaches dom's math element, in the layer over the default's.
+const mathFile = readFileSync(new URL('../assets/fonts/latinmodern-math.otf', import.meta.url));
+const embeddedMathBook = {
+  title: 'Embedded Math Font', author: 'Math Font Tests',
+  toc: [{ label: 'Math', href: 'chapter1.xhtml' }],
+  extraFiles: [
+    { name: 'math-face.otf', data: mathFile, mediaType: 'font/otf', store: true },
+    { name: 'math-face.css', mediaType: 'text/css', data:
+      '@font-face{font-family:"Latin Modern Math";src:url(math-face.otf)}\nmath{font-family:"Latin Modern Math",math}' },
+  ],
+  rawChapters: [{
+    head: '<link rel="stylesheet" type="text/css" href="math-face.css"/>',
+    body: '<h1>Math</h1>\n<p>The sum <math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>x</mi><mo>=</mo><mn>1</mn></mrow></math> is one.</p>',
+  }],
+};
+
+test('a book that embeds its own math font keeps it over the default', async ({ page }) => {
+  const errors = await start(page);
+  await importFiles(page, [epubFile(embeddedMathBook)], 1);
+  await openBook(page, embeddedMathBook.title);
+  await expect(bookPage(page).locator('math')).toBeVisible();
+  const used = await bookPage(page).evaluate(root => getComputedStyle(root.querySelector('math')).fontFamily);
+  const first = used.replace(/["']/g, '').split(',')[0].trim();
+  expect(first, used).not.toBe(FAMILY);
+  // the face the rule names is the book's: a face of the page with that family, loaded from the book's file
+  const status = await page.evaluate(async family => {
+    await document.fonts.load(`16px "${family}"`);
+    return [...document.fonts].filter(face => face.family.replace(/["']/g, '') === family).map(face => face.status);
+  }, first);
+  expect(status, used).toEqual(['loaded']);
   expect(errors).toEqual([]);
 });
