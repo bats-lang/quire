@@ -5,6 +5,7 @@
 // opened it, and Escape closes it.
 
 import { test, expect } from './fixtures.js';
+import { attemptsOf } from './attempt-log.js';
 import { start, readBook, chapters, bookPage, dialog, place, clickControl, control, showChrome, rawMouse, framesPassed, touchPath, straight } from './helpers.js';
 
 // Each panel the bars open: its button (the bottom bar's, or the top
@@ -115,6 +116,59 @@ for (const panel of panels) {
     expect(errors).toEqual([]);
   });
 }
+
+// quire#1380: a click answered after its allowance was made all the same. The page's answer is held open (a listener
+// before the app's makes a synchronous request that the test answers only once clickControl has noted the click
+// failed), so the panel opens after the click timed out; the button is then inert behind it, and clickControl takes
+// the panel as its click's, never clicking again. No time is waited on but the click's own allowance. A route never sees
+// a request the app's service worker answers, so the worker is blocked (as reader.spec.js's late face). The held page
+// answers no evaluate for over 5 s, so every passing run prints a `[stall-capture] page did not answer an evaluate within
+// 5 s` and writes a pwa-evidence file named for this test: the hold, not a stall
+test.describe('a click answered late', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('a panel button whose click is answered after the click allowance opens its panel once (quire#1380)', async ({ page }) => {
+    const errors = await reading(page, 'Modal Held');
+    const log = attemptsOf(page);
+    expect(log, 'the stall watch keeps the attempts of the page').not.toBeNull();
+    const failed = () => log.entries.some(entry => entry.step === 'clickControl' && entry.outcome === 'failed');
+    let asked = 0;
+    await page.route('**/held-click-answer', async (route) => {
+      asked += 1;
+      await expect.poll(failed, { message: 'the click held open times out (its answer waits for that)', timeout: 60000 }).toBe(true);
+      await route.fulfill({ body: 'answered' });
+    });
+    await page.evaluate(() => {
+      window.heldClicks = 0;
+      window.addEventListener('click', (event) => {
+        if (!event.target.closest('#typography-button')) return;
+        window.heldClicks += 1;
+        if (window.heldClicks > 1) return;
+        const request = new XMLHttpRequest();
+        request.open('GET', '/held-click-answer', false);
+        request.send();
+      }, true);
+    });
+    await clickControl(page, panels[0].button);
+    const sheet = dialog(page, panels[0].name);
+    await expect(sheet).toBeVisible();
+    expect(failed(), 'the first click timed out while its answer was held').toBe(true);
+    expect(asked, 'the answer was asked for once').toBe(1);
+    expect(await page.evaluate(() => window.heldClicks), 'the button was clicked once').toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+});
+
+// a control that is not there fails clickControl with the locator's own call log, not a bare timeout of the tries
+test('a click on a control that is not there fails naming the control (quire#1380)', async ({ page }) => {
+  const errors = await reading(page, 'Modal Missing');
+  const failure = await clickControl(page, 'No such control').then(() => null, (error) => error);
+  expect(failure, 'the click on a control that is not there fails').not.toBeNull();
+  expect(failure.message).toContain("getByRole('button', { name: 'No such control', exact: true })");
+  expect(errors).toEqual([]);
+});
 
 test('Tab keeps to an open panel, round from its last element to its first and back', async ({ page }) => {
   const errors = await reading(page, 'Modal Tab');
