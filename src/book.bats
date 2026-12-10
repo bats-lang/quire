@@ -14,7 +14,6 @@ staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 
 staload "epub_xml.sats"
-staload "text_encoding.sats"
 staload "pages.sats"
 staload "paths.sats"
 staload "zipcheck.sats"

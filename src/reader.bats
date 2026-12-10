@@ -1379,6 +1379,8 @@ fn _copy_after_turn (): void =
 (* The book closed: no copy kept, and none to be made *)
 fn _copy_drop (): void = let
   val () = !_copy_asked := !_copy_asked + 1
+  (* the copy's clones of the page's audio and video stop before they leave the sheet: a detached clone keeps its
+     load, and the book's close revokes their URLs in this task (keyword: stop-media) *)
   val () = ui_clear_media_stopped("turn-sheet")
 in !_copy := CopyMissing() end
 end
@@ -4449,9 +4451,15 @@ fn _media_put (new_cell: media_cell): void = let
 in _media_urls_free(old) end
 
 (* Every URL of the chapters left is revoked (the elements they were given to
-   are gone: called once the page's children are removed, and when the book
-   is closed) *)
-fn _media_forget (): void = _media_put(MediaCell(media_urls_nil()))
+   are gone), after the audio and video of the page and of the turn sheet's
+   copy of it stop loading, in this task: a load under way, or one whose
+   resource selection is still to run, would read a revoked URL (the one
+   place a chapter left and a book closed revoke through; keyword: stop-media,
+   quire#1398) *)
+fn _media_forget (): void = let
+  val () = ui_stop_media("page")
+  val () = ui_stop_media("turn-sheet")
+in _media_put(MediaCell(media_urls_nil())) end
 
 (* The URL a node's kind had, taken out of the list *)
 datavtype media_found =
@@ -4498,9 +4506,8 @@ in
       val () = _media_put(MediaCell(media_urls_cons(node, kind, older_rank, older_url, older_len, others)))
     in _media_revoke(url, url_len) end
     else let
-      (* the element is given the new URL before the one it had is revoked: a URL is revoked once nothing uses it *)
-      val () = _media_give(node, kind, url, url_len)
       val () = _media_revoke(older_url, older_len)
+      val () = _media_give(node, kind, url, url_len)
     in _media_put(MediaCell(media_urls_cons(node, kind, rank, url, url_len, others))) end
   | ~NoMedia() => let
       val () = _media_give(node, kind, url, url_len)
@@ -4598,9 +4605,6 @@ implement reader_media_played (played) =
 
 implement reader_media_close () = let
   val () = reader_media_pause()
-  (* the audio and video of the page stop loading before their URLs are revoked: a load under way, or one
-     about to begin, would read a revoked URL (keyword: stop-media) *)
-  val () = ui_stop_media("page")
 in _media_forget() end
 
 (* A media element's file that the book does not hold (or cannot be read) is said so
@@ -6066,19 +6070,10 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val doc = $D.open_document($A.text_lit("bats-root"), 9)
                   val @(page_id, page_id_len) = _node_id(~1)
                   val @(page_id_frozen, page_id_bytes) = $A.freeze<byte>(page_id)
-                  (* the chapter's audio and video stop loading before they leave the page: a detached element
-                     keeps its load (keyword: stop-media) *)
-                  val () = $D.stop_media(doc, page_id_bytes, page_id_len)
                   val () = $D.remove_children(doc, page_id_bytes, page_id_len)
                   val () = release_bytes(page_id_frozen, page_id_bytes)
                   (* the page is empty before the book's container is made in it (keyword: book container) *)
                   val () = $D.destroy(doc)
-                  (* so do their clones in the sheet's copy of the page, which is stale now; then the URLs are revoked,
-                     in the same task, after the removal is sent (the destroy above flushes it) and not when the load
-                     began: an element still in the document, or one still loading, reads its URL again, and a revoked
-                     one is a failed load (quire#450, #863, bats-lang/bridge#315) *)
-                  val () = ui_stop_media("turn-sheet")
-                  val () = _media_forget()
                   val doc = $D.open_document($A.text_lit("bats-root"), 9)
                   val _ = (case+ layout of
                     | PrePaginated() => false
@@ -6361,6 +6356,8 @@ fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.prom
   val generation = !_load_generation
   (* the images of the chapter left, whose fallbacks were kept for the engine's failure *)
   val () = _image_retries_put(ImageRetriesCell(image_retries_nil()))
+  (* its audio and video are gone with its elements: their URLs are revoked (quire#450) *)
+  val () = _media_forget()
 in
   case+ book_chapter_get(serial, chapter_index) of
   | ~ChaptersUnknown() =>

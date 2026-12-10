@@ -966,7 +966,6 @@ SLOT_STEPS = [
     '(1) a fix, by an author (any author, not necessarily the one who wrote the PR), for a review that asked for changes, a red CI, or a merge conflict',
     '(2) a review of a PR green on its exact head',
     '(3) the oldest ticket of the highest priority (pitboss rules.md, Tickets)',
-    'Never a new ticket while a changes-needed review, a red CI or a merge conflict waits for its fix, or a green PR waits for its reviewer',
 ]
 
 
@@ -1092,17 +1091,10 @@ class GhRetry(unittest.TestCase):
 class FreeSlotOrder(unittest.TestCase):
     """quire#751, row 14 and finding 3: the order a free slot is filled in is the same words in every file that states it."""
 
-    def test_orchestration_qsweep_and_slots_state_the_same_order(self):
-        for name, text, steps in (('qsweep', read_root('.claude', 'skills', 'sweep', 'qsweep'), SLOT_STEPS),
-                                  ('slots', read_root('.claude', 'skills', 'sweep', 'slots'), SLOT_STEPS[:3])):
-            for step in steps:
-                self.assertIn(step, text, f'{name} does not state: {step}')
-
-    def test_the_sweep_reminder_is_the_order_and_nothing_else(self):
-        reminder = [line for line in read_root('.claude', 'skills', 'sweep', 'qsweep').split('\n') if 'order for a free slot' in line]
-        self.assertEqual(len(reminder), 1, reminder)
-        for step in SLOT_STEPS[:3]:
-            self.assertIn(step, reminder[0])
+    def test_slots_states_the_order(self):
+        text = read_root('.claude', 'skills', 'sweep', 'slots')
+        for step in SLOT_STEPS:
+            self.assertIn(step, text, f'slots does not state: {step}')
 
     def test_the_hourly_trigger_reads_the_section_that_states_the_order(self):
         text = read_root('.claude', 'orchestration.md')
@@ -1113,20 +1105,15 @@ class FreeSlotOrder(unittest.TestCase):
 
 
 class NextReadsEveryRepository(unittest.TestCase):
-    """quire#751, row 19: the NEXT FOR A FREE SLOT line reads the library PRs as it reads quire's, in the one order."""
+    """quire#751, row 19: the sweep reads the library PRs as it reads quire's (quire#1374: the NEXT lines are pitboss next of the same repositories)."""
 
-    def test_qsweep_reads_the_library_repositories_before_it_prints_the_next_line(self):
+    def test_qsweep_reads_the_library_repositories(self):
         text = read_root('.claude', 'skills', 'sweep', 'qsweep')
-        loop = re.search(r'^for r in \$_repositories; do$', text, re.M)
-        self.assertIsNotNone(loop)
+        self.assertIsNotNone(re.search(r'^for r in \$_repositories; do$', text, re.M))
         listed = re.search(r'^_repositories="([a-z0-9 -]+)"$', text, re.M)
         self.assertIsNotNone(listed)
         for repository in ('arith', 'array', 'sha256', 'zip', 'dom', 'bridge', 'gestures', 'bats', 'builder', 'process', 'pwa', 'capacitor-plugins'):
             self.assertIn(repository, listed.group(1).split(), repository)
-        self.assertEqual(text.count('NEXT FOR A FREE SLOT: a fix'), 1)
-        self.assertGreater(text.index('NEXT FOR A FREE SLOT: a fix'), loop.end())
-        self.assertIn('$(_order "$_cand_fix")', text)
-        self.assertIn('$(_order "$_cand_review")', text)
 
     def test_the_installed_qsweep_is_this_file(self):
         installed = '/usr/local/bin/qsweep'
@@ -1157,19 +1144,28 @@ else:
 class QsweepLibraries(unittest.TestCase):
     """quire#751, rows 15 and 19: a library PR is judged by the rule of a quire PR, in both review forms, and a failing call prints its own line."""
 
-    def run_qsweep(self, fixture):
+    def run_qsweep(self, fixture, says='', status=0):
         import json
         import subprocess
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             os.mkdir(os.path.join(tmp, 'bin'))
-            with open(os.path.join(tmp, 'bin', 'gh'), 'w', encoding='utf-8') as handle:
-                handle.write(FAKE_GH)
-            os.chmod(os.path.join(tmp, 'bin', 'gh'), 0o755)
+            # uvx is pitboss's runner (quire#1374): the fake prints what the test says pitboss next printed and writes down what it was asked
+            for name, text in (('gh', FAKE_GH), ('uvx', FAKE_PITBOSS)):
+                with open(os.path.join(tmp, 'bin', name), 'w', encoding='utf-8') as handle:
+                    handle.write(text)
+                os.chmod(os.path.join(tmp, 'bin', name), 0o755)
             with open(os.path.join(tmp, 'fixture.json'), 'w', encoding='utf-8') as handle:
                 json.dump(fixture, handle)
-            env = dict(os.environ, PATH=os.path.join(tmp, 'bin') + os.pathsep + os.environ['PATH'], QSWEEP_FIXTURE=os.path.join(tmp, 'fixture.json'))
+            with open(os.path.join(tmp, 'says'), 'w', encoding='utf-8') as handle:
+                handle.write(says)
+            env = dict(os.environ, PATH=os.path.join(tmp, 'bin') + os.pathsep + os.environ['PATH'], QSWEEP_FIXTURE=os.path.join(tmp, 'fixture.json'),
+                       QSWEEP_SAYS=os.path.join(tmp, 'says'), QSWEEP_STATUS=str(status), QSWEEP_ASKED=os.path.join(tmp, 'asked'))
             done = subprocess.run(['bash', os.path.join(gl.ROOT, '.claude', 'skills', 'sweep', 'qsweep'), 'prs'], capture_output=True, text=True, env=env, check=True)
+            self.asked = None
+            if os.path.exists(os.path.join(tmp, 'asked')):
+                with open(os.path.join(tmp, 'asked'), encoding='utf-8') as handle:
+                    self.asked = handle.read()
         return done.stdout.strip().split('\n')
 
     @staticmethod
@@ -1232,32 +1228,29 @@ class QsweepLibraries(unittest.TestCase):
         self.assertIn('REVIEWED-approved READY-TO-MERGE', self.line_of(lines, 'bridge #11 '))
         self.assertIn('FIX-NEEDED', self.line_of(lines, 'bridge #12 '))
 
-    def test_the_next_line_lists_only_what_is_ready_and_in_the_one_order(self):
-        lines = self.run_qsweep(self.fixture())
-        self.assertEqual(lines[-1], 'NEXT FOR A FREE SLOT: a fix (an author; any author) for sha256#8 dom#9 bridge#12')
-        without_fixes = self.fixture()
-        for number, repository in ((8, 'sha256'), (9, 'dom'), (12, 'bridge')):
-            without_fixes[f'repos/bats-lang/{repository}/pulls'] = [p for p in without_fixes[f'repos/bats-lang/{repository}/pulls'] if p['number'] != number]
-        lines = self.run_qsweep(without_fixes)
-        self.assertEqual(lines[-1], 'NEXT FOR A FREE SLOT: a review (not by the author) of array#3 array#5 sha256#7')
+    PITBOSS = '--from git+https://github.com/dev-skill-up/pitboss@main pitboss next'
 
-    def test_the_next_line_is_oldest_first_across_all_repositories(self):
-        # quire#751, row 19: the order inside each category is the PR's creation date, oldest first, not the API's order (newest first) or the repository's place in the list
+    def test_the_next_lines_are_pitboss_next_in_its_order_not_the_age_of_the_prs(self):
+        # quire#1374: two fixes, the older one of a p2 ticket and the newer one of a p1 ticket; pitboss's one order (pitboss#654) puts the p1 one first, and qsweep
+        # prints pitboss next as it is, of quire and every repository the sweep reads
         fixture = {}
-        self.pr(fixture, 'bats', 433, 'blocked', self.GREEN, created='2026-10-21T05:36:39Z')
-        self.pr(fixture, 'bats', 429, 'blocked', self.GREEN, created='2026-10-20T19:03:08Z')
-        self.pr(fixture, 'bats', 423, 'blocked', self.GREEN, created='2026-10-20T17:54:44Z')
-        self.pr(fixture, 'arith', 5, 'blocked', self.GREEN, created='2026-10-21T01:00:00Z')
-        self.pr(fixture, 'sha256', 60, 'blocked', self.GREEN, created='2026-10-20T14:30:35Z')
-        self.pr(fixture, 'quire', 752, 'blocked', self.GREEN, created='2026-10-21T05:04:31Z')
-        lines = self.run_qsweep(fixture)
-        self.assertEqual(lines[-1], 'NEXT FOR A FREE SLOT: a review (not by the author) of sha256#60 bats#423 bats#429 arith#5 quire#752 bats#433')
-        fixes = {}
-        self.pr(fixes, 'quire', 700, 'dirty', self.GREEN, created='2026-10-21T03:00:00Z')
-        self.pr(fixes, 'zip', 9, 'dirty', self.GREEN, created='2026-10-19T03:00:00Z')
-        self.pr(fixes, 'bridge', 8, 'dirty', self.GREEN, created='2026-10-20T03:00:00Z')
-        self.pr(fixes, 'arith', 7, 'dirty', self.GREEN, created='2026-10-22T03:00:00Z')
-        self.assertEqual(self.run_qsweep(fixes)[-1], 'NEXT FOR A FREE SLOT: a fix (an author; any author) for zip#9 bridge#8 quire#700 arith#7')
+        self.pr(fixture, 'quire', 700, 'dirty', self.GREEN, created='2026-10-19T03:00:00Z')
+        self.pr(fixture, 'arith', 7, 'dirty', self.GREEN, created='2026-10-22T03:00:00Z')
+        says = 'p1 bats-lang/arith PUSH: PR #7: resolve the conflict on worker/7\np2 bats-lang/quire PUSH: PR #700: resolve the conflict on worker/700\n'
+        lines = self.run_qsweep(fixture, says)
+        self.assertEqual(lines[-3:], ['NEXT FOR A FREE SLOT (pitboss next, first line first):', *says.splitlines()])
+        repositories = ['quire', 'arith', 'array', 'sha256', 'zip', 'dom', 'bridge', 'gestures', 'bats', 'builder', 'process', 'pwa', 'capacitor-plugins']
+        self.assertEqual(self.asked, ' '.join([self.PITBOSS, *(f'--repo bats-lang/{repository}' for repository in repositories)]))
+
+    def test_a_pitboss_next_that_fails_says_so(self):
+        lines = self.run_qsweep(self.fixture(), 'Traceback\n', 2)
+        self.assertEqual(lines[-1], 'NEXT FOR A FREE SLOT: pitboss next failed (exit 2): no order was read')
+
+    def test_qsweep_has_no_order_of_its_own(self):
+        text = read_root('.claude', 'skills', 'sweep', 'qsweep')
+        for word in ('created_at', 'oldest first', 'sort |', '_order'):
+            self.assertNotIn(word, text.split('# stale queue runs')[0], word)
+        self.assertNotIn('order for a free slot', text)
 
     def test_the_repositories_are_listed_once_and_skill_md_points_to_the_list(self):
         import subprocess
@@ -1273,7 +1266,7 @@ class QsweepLibraries(unittest.TestCase):
         lines = self.run_qsweep(self.fixture())
         self.assertIn('fixture failure', self.line_of(lines, 'zip ERROR reading the open pull requests'))
         self.assertIn('fixture failure', self.line_of(lines, 'gestures #10 ERROR reading the pull request'))
-        self.assertEqual(self.line_of(lines, 'UNREAD'), 'UNREAD (the NEXT line is incomplete; look at these by hand): zip gestures#10')
+        self.assertEqual(self.line_of(lines, 'UNREAD'), 'UNREAD (look at these by hand): zip gestures#10')
 
 
 # A pitboss that prints what the test gives it, and a git that writes down that it ran: qsweep's own words are what is tested, pitboss's reading is pitboss's.
@@ -1563,10 +1556,35 @@ class NoBackgroundNoSleep(unittest.TestCase):
         self.assertNotIn('about 10 minutes', read_root('CLAUDE.md'))
 
 
+class StepConditions(unittest.TestCase):
+    """quire#1370: an `if:` names only the steps of its own job (a step id is local to its job)."""
+    DIR = os.path.join(HERE, 'guidelines')
+
+    def fixture(self, *parts):
+        with open(os.path.join(self.DIR, *parts), encoding='utf-8') as handle:
+            return handle.read()
+
+    def test_the_committed_workflow_passes(self):
+        self.assertEqual(gl.lint_step_conditions(read_root('.github', 'workflows', 'check.yml'), 'check.yml'), [])
+
+    def test_the_accept_fixture_passes(self):
+        self.assertEqual(gl.lint_step_conditions(self.fixture('accept', 'step-conditions', 'check.yml'), 'check.yml'), [])
+
+    def test_the_reject_fixture_is_refused_exactly_as_its_expect_says(self):
+        found = '\n'.join(gl.lint_step_conditions(self.fixture('reject', 'step-condition-other-job', 'check.yml'), 'check.yml')) + '\n'
+        self.assertEqual(found, self.fixture('reject', 'step-condition-other-job', 'expect'))
+
+    def test_a_job_level_condition_naming_a_step_is_refused(self):
+        text = 'jobs:\n  one:\n    if: steps.app.outcome == \'success\'\n    steps:\n      - run: x\n'
+        self.assertEqual(len(gl.lint_step_conditions(text, 'check.yml')), 1)
+
+
 class UploadRetry(unittest.TestCase):
-    """quire#1109: each upload the later jobs need is retried once after a wait, the attempts and the wait written once."""
+    """quire#1109, quire#1397: each upload the later jobs need is repository-prototype's artifact-upload action, the wait
+    written once, and the jobs that need the files take the name the action gives from a job output."""
     DIR = os.path.join(HERE, 'guidelines')
     NAMES = {'android': 'quire-android', 'gen-pwa': 'quire-gen-pwa', 'checked-app': 'quire-app-checked'}
+    REJECTS = ['upload-retry-lacks-' + key for key in NAMES] + ['upload-retry-same-name', 'upload-retry-literal-name']
 
     def committed(self):
         return read_root('.github', 'workflows', 'check.yml')
@@ -1579,41 +1597,59 @@ class UploadRetry(unittest.TestCase):
         return gl.lint_upload_retry(text, 'check.yml')
 
     def test_the_committed_workflow_passes(self):
-        self.assertEqual(gl.lint_upload_retry(self.committed(), 'check.yml'), [])
+        self.assertEqual(self.found(self.committed()), [])
 
     def test_the_minimal_accept_passes(self):
         self.assertEqual(self.found(self.fixture('accept', 'upload-retry', 'check.yml')), [])
 
     def test_each_reject_fixture_is_refused_exactly_as_its_expect_says(self):
-        for key, artifact in self.NAMES.items():
-            with self.subTest(artifact=artifact):
-                directory = 'upload-retry-lacks-' + key
+        for directory in self.REJECTS:
+            with self.subTest(fixture=directory):
                 found = '\n'.join(self.found(self.fixture('reject', directory, 'check.yml'))) + '\n'
                 self.assertEqual(found, self.fixture('reject', directory, 'expect'))
-                self.assertIn(artifact, found)
 
-    def test_the_committed_workflow_without_a_second_step_is_refused_for_each_artifact(self):
-        text = self.committed()
+    def test_a_missing_upload_names_its_artifact(self):
+        for key, artifact in self.NAMES.items():
+            with self.subTest(artifact=artifact):
+                self.assertIn(artifact, self.fixture('reject', 'upload-retry-lacks-' + key, 'expect'))
+
+    def test_the_retry_of_1109_that_uploads_the_same_name_again_is_refused(self):
+        # main's form before quire#1397: a second actions/upload-artifact of the same name, which gets 409
+        found = self.fixture('reject', 'upload-retry-same-name', 'expect')
         for artifact in self.NAMES.values():
-            steps = [step for step in gl.upload_steps(text) if f'          name: {artifact}' in step and any('overwrite: true' in line for line in step)]
-            self.assertEqual(len(steps), 1, artifact)
-            without = text.replace('\n'.join(steps[0]) + '\n', '')
-            self.assertTrue(any(artifact in finding for finding in self.found(without)), artifact)
+            self.assertIn(f'{artifact} is uploaded by actions/upload-artifact itself', found)
 
-    def test_two_steps_with_different_waits_are_refused(self):
+    def test_the_committed_workflow_with_an_upload_of_its_own_is_refused(self):
+        text = self.committed().replace('uses: bats-lang/repository-prototype/.github/actions/artifact-upload@', 'uses: actions/upload-artifact@', 1)
+        self.assertTrue(any('uploaded by actions/upload-artifact itself' in finding for finding in self.found(text)))
+
+    def test_a_wait_of_its_own_is_refused(self):
         text = self.committed()
-        self.assertTrue(self.found(text.replace('run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"', 'run: sleep 5', 1)))
-        self.assertTrue(self.found(text.replace('        run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"', '        env:\n          UPLOAD_RETRY_WAIT_SECONDS: 5\n        run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"', 1)))
+        self.assertTrue(self.found(text.replace('wait-seconds: ${{ env.UPLOAD_RETRY_WAIT_SECONDS }}', 'wait-seconds: 5', 1)))
+        self.assertTrue(self.found(text.replace('        with:\n          name: quire-gen-pwa', '        env:\n          UPLOAD_RETRY_WAIT_SECONDS: 5\n        with:\n          name: quire-gen-pwa', 1)))
 
-    def test_a_first_upload_that_fails_the_job_is_refused(self):
-        self.assertTrue(self.found(self.committed().replace('        continue-on-error: true\n        uses: actions/upload-artifact', '        uses: actions/upload-artifact', 1)))
+    def test_an_upload_without_its_job_output_is_refused(self):
+        text = self.committed()
+        for output in ('app_artifact', 'android_artifact', 'gen_pwa_artifact'):
+            with self.subTest(output=output):
+                line = [line for line in text.split('\n') if line.startswith(f'      {output}: ')]
+                self.assertEqual(len(line), 1, output)
+                self.assertTrue(self.found(text.replace(line[0] + '\n', '')))
 
-    def test_a_second_upload_that_runs_always_is_refused(self):
-        self.assertTrue(self.found(self.committed().replace("        if: steps.upload-android.outcome == 'failure'\n        uses", '        uses', 1)))
+    def test_a_consumer_that_names_the_artifact_itself_is_refused(self):
+        text = self.committed()
+        for output, artifact in (('checked.outputs.app_artifact', 'quire-app-checked'), ('build.outputs.android_artifact', 'quire-android'), ('build.outputs.gen_pwa_artifact', 'quire-gen-pwa')):
+            with self.subTest(artifact=artifact):
+                found = self.found(text.replace('${{ needs.' + output + ' }}', artifact, 1))
+                self.assertTrue(any('names the artifact itself' in finding and artifact in finding for finding in found))
 
-    def test_a_count_that_differs_from_the_steps_is_refused(self):
-        self.assertTrue(self.found(self.committed().replace('UPLOAD_ATTEMPTS: 2', 'UPLOAD_ATTEMPTS: 3')))
+    def test_a_consumer_that_does_not_need_the_producer_is_refused(self):
+        text = self.committed().replace('    needs: [build, checked]', '    needs: [checked]', 1)
+        self.assertTrue(any('does not need `build`' in finding for finding in self.found(text)))
 
+    def test_an_action_pinned_by_a_branch_is_refused(self):
+        text = re.sub(r'artifact-upload@[0-9a-f]{40}', 'artifact-upload@main', self.committed(), count=1)
+        self.assertTrue(self.found(text))
 
 if __name__ == '__main__':
     unittest.main(argv=[sys.argv[0], '-q'])

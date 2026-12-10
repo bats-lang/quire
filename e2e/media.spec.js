@@ -218,41 +218,14 @@ test('leaving the chapter stops what plays and revokes the URLs, and so does clo
   expect(errors).toEqual(Array(revokedProbes).fill('console: Failed to load resource: net::ERR_FILE_NOT_FOUND'));
 });
 
-// The URLs of a chapter left are revoked only once no element of the document uses them: an element still in it whose
-// URL is revoked loads it again (a looping audio's next read, a video's metadata or poster) and the browser logs
-// net::ERR_FILE_NOT_FOUND for it, which is what a slow runner showed (#863's CI, e2e (library), mobile-portrait). The
-// elements are the page's own and their clones in the page turn's copy of the page (#turn-sheet), which a
-// clone of the chapter left keeps until it is cleared. The order is read where it is made: every revoke is recorded with
-// the elements that still use the URL and where they are, so the check does not depend on when the browser happens to read
-test('a chapter\'s media URLs are revoked only after its elements have left the document (#450)', async ({ page }) => {
-  await page.addInitScript(() => {
-    window.revokedInUse = [];
-    const revoke = URL.revokeObjectURL.bind(URL);
-    URL.revokeObjectURL = url => {
-      const users = [...document.querySelectorAll('audio, video, source')].filter(element => element.getAttribute('src') === url || element.getAttribute('poster') === url);
-      if (users.length > 0) window.revokedInUse.push(users.map(element => `${element.localName} in #${element.closest('[id]')?.id}`).join(','));
-      return revoke(url);
-    };
-  });
-  const errors = await start(page);
-  await readBook(page, mediaBooks.play.opts);
-  const audio = bookPage(page).locator('audio').first();
-  await expect(audio).toHaveAttribute('src', /^blob:/);
-  await expect(bookPage(page).locator('video')).toHaveAttribute('poster', /^blob:/);
-  await barsUp(page);
-  await control(page, 'Next chapter').click();
-  await expect.poll(() => bookPage(page).evaluate(doc => doc.innerText)).toContain('The second chapter has no media.');
-  expect(await page.evaluate(() => window.revokedInUse), 'URLs revoked while an element of the document still used them').toEqual([]);
-  expect(errors).toEqual([]);
-});
-
 // The turn sheet's copy of the page clones the chapter's audio and video with their URLs, and each clone schedules its
-// load as a task of its own. A book closed in the task that inserts the copy clears the copy and revokes the URLs before
-// those tasks run, so each clone that was not stopped fetches a revoked URL (net::ERR_FILE_NOT_FOUND; quire#1383, a
-// duplicate of bats-lang/bridge#315). The close is made in that task: a MutationObserver's callback runs as a microtask
-// of the insertion, before any load task. A control element given a URL that is already revoked is made after it, and
-// the browser runs media tasks in order, so its error comes after any of the clones'
-test('a book closed as the turn copy is made fetches no revoked URL (bats-lang/bridge#315)', async ({ page }) => {
+// resource selection as a task of its own. A book closed in the task that inserts the copy clears the copy and revokes
+// the URLs before those tasks run, so each clone that was not stopped fetches a revoked URL (net::ERR_FILE_NOT_FOUND;
+// quire#1398, bats-lang/bridge#315, keyword: stop-media). The close is made in that task: a MutationObserver's callback
+// runs as a microtask of the insertion, before any media task, so no clone's loadstart has fired. A control element
+// given a URL that is already revoked is made after it, and the browser runs media tasks in order, so its error comes
+// after any of the clones'
+test('a book closed as the turn copy is made fetches no revoked URL (#1398)', async ({ page }) => {
   const errors = await start(page);
   await readBook(page, mediaBooks.play.opts);
   await expect(bookPage(page).locator('audio').first()).toHaveAttribute('src', /^blob:/);
