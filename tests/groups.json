@@ -22,6 +22,7 @@
       "image-viewer.spec.js",
       "landmarks.spec.js",
       "math-fallbacks.spec.js",
+      "math-font.spec.js",
       "math-native.spec.js",
       "relaunch-sync.spec.js",
       "smoke.spec.js",
