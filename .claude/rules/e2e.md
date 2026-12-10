@@ -75,7 +75,7 @@ each blocked an unrelated PR while their p0 tickets were open. Three rules:
   (or the fix worker's first commit): the test becomes `test.fixme('#N what fails', ...)`, or
   `test.fixme(true, '#N ...')` as the first line of its body, with no condition but `true`, so it
   holds on every project (desktop, mobile-portrait and the rest of `playwright.config.js`).
-  `e2e_waits` (a bats program, `tests/static/lints/src/bin/e2e_waits.bats`, quire#1205) refuses a `.fixme(` that names no ticket or holds a project
+  `tests/static/e2e_waits.py` refuses a `.fixme(` that names no ticket or holds a project
   condition. The ticket's close requires the mark's removal: the fix PR deletes the mark, and
   `guidelines.py --pr-body` (the guidelines-lint workflow reads the PR's files) refuses a body that says
   `Fixes #N` while a mark citing #N is left. The fix PR's body has a line `Quarantine: ...` listing
@@ -95,9 +95,9 @@ each blocked an unrelated PR while their p0 tickets were open. Three rules:
   that names a race and lacks its `Race:` (`Race check:`) line.
 * **No fixed wait for a step whose duration depends on the runner** (`45 s for gdb`). A wait is for
   an event (the capture's native step ended), with a limit that is the test's budget, not its
-  expectation. `e2e_waits` refuses `waitForTimeout` and a sleep (`setTimeout(resolve, ms)`)
-  in `e2e/`, and has no allowance list (#985 migrated the 126 that existed when the lint was added, so the list
-  `e2e_waits_allowed.tsv` was empty and went with the Python in #1205; a new wait fails). A zero delay
+  expectation. `e2e_waits.py` refuses `waitForTimeout` and a sleep (`setTimeout(resolve, ms)`)
+  in `e2e/`, and `tests/static/e2e_waits_allowed.tsv` is empty (#985 migrated the 126 that existed
+  when the lint was added; the count of a line stays exact, so a new wait fails). A zero delay
   (`setTimeout(spin, 0)`) is a yield, not a wait. A helper that wraps a sleep
   (`const wait = (t) => new Promise((r) => setTimeout(r, t))`) is counted where it is defined.
   What replaced them (keyword: event-wait), the kinds:
