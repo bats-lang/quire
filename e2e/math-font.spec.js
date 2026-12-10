@@ -119,11 +119,12 @@ test('a book that embeds its own math font keeps it over the default', async ({ 
   const used = await bookPage(page).evaluate(root => getComputedStyle(root.querySelector('math')).fontFamily);
   const first = used.replace(/["']/g, '').split(',')[0].trim();
   expect(first, used).not.toBe(FAMILY);
-  // the face the rule names is the book's: a face of the page with that family, loaded from the book's file
-  const status = await page.evaluate(async family => {
+  // the face the rule names is the book's: a face of the page with that family, loaded from the book's file.
+  // The reader adds a book's faces when it has read the sheet and the font (after the chapter is shown), so
+  // the face is waited for, and asked to load once it is there (math uses it, so it loads)
+  await expect.poll(() => page.evaluate(async family => {
     await document.fonts.load(`16px "${family}"`);
     return [...document.fonts].filter(face => face.family.replace(/["']/g, '') === family).map(face => face.status);
-  }, first);
-  expect(status, used).toEqual(['loaded']);
+  }, first), { message: used }).toEqual(['loaded']);
   expect(errors).toEqual([]);
 });
