@@ -866,6 +866,24 @@ class LocalCommand(unittest.TestCase):
         self.assertEqual((status, lines), (1, []))
         self.assertIn('error: bats is not on PATH', err)
 
+    def test_a_change_too_long_for_bats_is_the_whole_population_and_says_why(self):
+        """quire#1401: listed_fixtures gave no command (bats was not asked): local says the bound and lists every fixture."""
+        every = self.module.selection.fixture_members(self.module.selection.Tree(str(ROOT)))
+        self.asked = []
+        def stand_in(paths, repository, environment, run=None):
+            self.asked.append((paths, repository))
+            return None, list(every)
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(self.module.selection, 'git_changes', return_value=[('M', 'src/bookimage.bats')]), \
+                patch.object(self.module, 'listed_fixtures', side_effect=stand_in), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = self.module.local(GROUPS, ['origin/main'])
+        lines = out.getvalue().split('\n')[:-1]
+        self.assertEqual(status, 0)
+        self.assertEqual([line for line in lines if not line.startswith('e2e/')], sorted(every + ['check', 'checkers']))
+        self.assertIn(f'every fixture ({len(every)}), the static population whole', err.getvalue())
+        self.assertIn('65536 bytes', err.getvalue())
+
     def test_no_change_asks_bats_nothing(self):
         self.run_local([])
         self.assertEqual(self.asked, [])
@@ -998,6 +1016,48 @@ class ListedFixtures(unittest.TestCase):
         with self.assertRaises(RuntimeError) as raised:
             self.module().listed_fixtures(['a'], '/r', {}, run)
         self.assertIn('not on PATH', str(raised.exception))
+
+    @staticmethod
+    def line_bytes(command):
+        """What bats fixtures reads of its command line (env's args_read: every word of argv, argv[0] too, and a NUL after each)."""
+        return sum(len(word.encode()) + 1 for word in command)
+
+    def bats_at_its_bound(self):
+        """A stand-in for bats that refuses a line it cannot read, as bats#671 does (status 2, the bound named)."""
+        calls = []
+        def run(command, **options):
+            calls.append(command)
+            if self.line_bytes(command) >= 65536:
+                return subprocess.CompletedProcess(command, 2, '', 'error: bats fixtures: the command line is 65536 bytes or longer, '
+                                                   'the most bats fixtures reads; name fewer --only members\n')
+            return subprocess.CompletedProcess(command, 0, 'accept/x\n', '')
+        run.calls = calls
+        return run
+
+    def paths_making(self, total):
+        """Changed paths that make the --list-affected line exactly `total` bytes long."""
+        module = self.module()
+        command, _ = module.listed_fixtures(['p'], '/r', {'QUIRE_STATIC_WORK': '/w'}, self.bats(''))
+        rest = total - self.line_bytes(command) + 2
+        paths = [f'src/module{index:05}.bats' for index in range(rest // 21 - 1)]
+        rest -= self.line_bytes(paths)
+        return paths + ['s' * (rest - 1)]
+
+    def test_a_line_bats_fixtures_cannot_read_lists_every_fixture_and_asks_bats_nothing(self):
+        """quire#1401: a diff whose paths make a line of 65536 bytes or more (bats#659's bound) is the population whole."""
+        module, run = self.module(), self.bats_at_its_bound()
+        paths = self.paths_making(65536)
+        command, found = module.listed_fixtures(paths, '/r', {'QUIRE_STATIC_WORK': '/w'}, run)
+        self.assertEqual((command, run.calls), (None, []))
+        self.assertEqual(found, module.selection.fixture_members(module.selection.Tree(str(ROOT))))
+        self.assertGreater(len(found), 300)
+
+    def test_a_line_one_byte_under_the_bound_is_listed_by_bats(self):
+        run = self.bats_at_its_bound()
+        paths = self.paths_making(65535)
+        command, found = self.module().listed_fixtures(paths, '/r', {'QUIRE_STATIC_WORK': '/w'}, run)
+        self.assertEqual(self.line_bytes(command), 65535)
+        self.assertEqual((run.calls, found), ([command], ['accept/x']))
 
     def test_a_line_that_is_no_fixture_is_refused(self):
         for line in ('check', 'accept/', 'e2e/x.spec.js', 'accept/a/b'):
