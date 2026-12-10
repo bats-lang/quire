@@ -6,7 +6,8 @@
  * Every op returns plain data and never throws.
  */
 
-import { constants, chmodSync, closeSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { constants, chmodSync, closeSync, createReadStream, createWriteStream, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -96,13 +97,20 @@ export function lockFailuresIn(dir) {
   } catch (error) { return []; }
 }
 
+// The lock is a file that holds its text at every instant it is there (#1386): the text is written to a file of the holder's own, which is then linked to the
+// lock's path (`link` fails with EEXIST while another holds it, as `wx` did) or renamed over it (a renewal); a write made at the lock's own path is an empty file
+// until the text is in, and a disk that stalls the write for LOCK_UNREADABLE_MS makes a live holder's lock a dead one's. The holder's file is removed after.
+const privateLock = (path) => `${path}.${randomUUID()}`; // a name of its own: a process may hold several threads, which make their locks at once
+const lockText = () => `${new Date().toISOString()} ${process.pid}\n`;
+
 /**
  * One try at the lock: 'taken', 'again' (a dead holder's lock was taken down: try at once), 'wait' (a live holder has it) or 'gone' (the
  * directory is gone: nothing to take turns over). `state` is the waiter's memory across tries: the text of the lock it saw last (`holder`) and
  * the unreadable lock whose window is running.
  */
-function tryLock(path, state, stale, now) {
-  try { writeFileSync(path, `${new Date().toISOString()} ${process.pid}\n`, { flag: 'wx' }); return 'taken'; } catch (error) {
+function tryLock(path, state, stale, now, write) {
+  const mine = privateLock(path);
+  try { write(mine, lockText()); linkSync(mine, path); return 'taken'; } catch (error) {
     if (!error || error.code !== 'EEXIST') return 'gone';
     let at = Number.NaN;
     let seen = null; // which lock this read was of (lockIdentity); null when the lock is gone
@@ -115,7 +123,7 @@ function tryLock(path, state, stale, now) {
     if (dead) { try { dead = lockIdentity(path) === seen; } catch (gone) { dead = false; } }
     if (dead) { attempt('unlock', () => unlinkSync(path)); return 'again'; }
     return 'wait';
-  }
+  } finally { attempt('private', () => unlinkSync(mine)); }
 }
 
 const freshState = () => ({ holder: '', unreadableSince: 0, unreadableSeen: null });
@@ -133,15 +141,16 @@ function lockFailed(dir, begun, most, state, now = Date.now) {
  * The action is synchronous; a capture, which waits for the processes that read the ring, uses `withRingLockAsync`.
  * `now` is the clock the limits and the unreadable lock's window are read on, and `pause(ms)` the wait between two tries: a test gives both, so
  * another holder's steps run between the waiter's reads at the times it names, whenever its process is scheduled (ring lock, #1373).
+ * `write` puts a lock's text into a file (`writeFileSync`); a test's stand-in stops half way, where a stalled disk holds the real one (#1386).
  */
-export function withRingLock(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS, now = Date.now, pause = nap } = {}) {
+export function withRingLock(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS, now = Date.now, pause = nap, write = writeFileSync } = {}) {
   if (!dir) return action();
   const path = `${dir}/${LOCK_NAME}`;
   const begun = now();
   const state = freshState();
   let locked = false;
   while (!locked && now() - begun < most) {
-    const step = tryLock(path, state, stale, now);
+    const step = tryLock(path, state, stale, now, write);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
     else if (step === 'wait') pause(2);
@@ -155,21 +164,23 @@ export function withRingLock(dir, action, { most = LOCK_MOST_MS, stale = LOCK_ST
  * own) keeps running, and the holder renews the lock's time every LOCK_RENEW_MS while the action runs, so a read of seconds is not a dead holder's.
  * The renewal writes only a lock that is still its own (the pid it holds is in the text).
  */
-export async function withRingLockAsync(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS } = {}) {
+export async function withRingLockAsync(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS, write = writeFileSync } = {}) {
   if (!dir) return action();
   const path = `${dir}/${LOCK_NAME}`;
   const begun = Date.now();
   const state = freshState();
   let locked = false;
   while (!locked && Date.now() - begun < most) {
-    const step = tryLock(path, state, stale, Date.now);
+    const step = tryLock(path, state, stale, Date.now, write);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
     else if (step === 'wait') await sleep(2);
   }
   if (!locked) lockFailed(dir, begun, most, state);
   const renewing = locked ? setInterval(() => attempt('renew', () => {
-    if (readFileSync(path, 'utf8').trim().endsWith(` ${process.pid}`)) writeFileSync(path, `${new Date().toISOString()} ${process.pid}\n`);
+    if (!readFileSync(path, 'utf8').trim().endsWith(` ${process.pid}`)) return;
+    const mine = privateLock(path);
+    try { write(mine, lockText()); renameSync(mine, path); } finally { attempt('private', () => unlinkSync(mine)); }
   }), LOCK_RENEW_MS) : null;
   try { return await action(); } finally {
     if (renewing) clearInterval(renewing);
