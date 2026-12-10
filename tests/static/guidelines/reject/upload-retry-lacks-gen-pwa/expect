@@ -1,1 +1,1 @@
-check.yml: quire-gen-pwa is uploaded 1 times, UPLOAD_ATTEMPTS says 2: each upload the later jobs need has a second one that runs only when the first failed (quire#1109)
+check.yml: quire-gen-pwa is uploaded by 0 steps of repository-prototype's artifact-upload action, pinned by commit; each upload the later jobs need is one such step (quire#1397)

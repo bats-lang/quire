@@ -334,7 +334,8 @@ export async function pageShown(page) {
 /** Waits until the indicator names a chapter: the reader is up before its
     chapter has rendered, and an early relayout paints the placeholder
     " · page 1 of 1 in chapter" with an empty title, which `place` cannot
-    read (quire#1131, keyword: indicator-titled). A title is the text before
+    read (quire#1131, keyword: indicator-titled; since quire#1227 a layout
+    before the first chapter is shown paints nothing). A title is the text before
     the " · page" */
 export async function indicatorTitled(page) {
   await expect(indicator(page)).toHaveText(/\S.*\s· pages? \d+(–\d+)? of \d+ in chapter\s*$/);
@@ -828,17 +829,30 @@ export async function expectChapter(page, title, { timeout = 10000 } = {}) {
 export async function clickControl(page, name, { layoutMs = 0 } = {}) {
   // a click waits as long as the layout the page is in (#600, as toLibrary's
   // does): a click made behind a columns layout is answered when the layout
-  // ends, and one that timed out was made all the same, so a retry of it is
-  // covered by the sheet it opened and never clicks. With no layout given the
-  // click waits 2 s and the tries 20 s, as before. The bars' wait is the
-  // layout's too (showChrome's own, #600).
+  // ends. With no layout given the click waits 2 s and the tries 20 s, as
+  // before. The bars' wait is the layout's too (showChrome's own, #600).
+  // A click that timed out was made all the same (quire#1380: the button's
+  // own handler, 1.5 s on a loaded runner, answered it past its 2 s): when the
+  // control took clicks as the try clicked it and is inert now, the panel it
+  // opened covers it, and the click is taken as made, as toLibrary takes the
+  // library shown; a retry would meet the inert control until the tries end
   const clickMs = clickAllowanceMs(layoutMs);
+  const button = control(page, name);
+  // bounded as the click is: a control that is missing or hidden fails the try
+  // with the locator's own call log, and the try reaches the attempt log
+  const inert = () => button.evaluate(element => element.closest('[inert]') !== null, undefined, { timeout: clickMs });
+  let clickable = false;
   let attempt = 0;
   await expect(async () => {
     attempt += 1;
+    if (clickable && await inert()) {
+      noted(page, 'clickControl', attempt, { control: name, why: 'the click failed but its control is now inert behind what it opened: the click was made all the same' });
+      return;
+    }
     await attempted(page, 'clickControl', attempt, async () => {
       await showChrome(page, { layoutMs });
-      await control(page, name).click({ timeout: clickMs });
+      clickable = !(await inert());
+      await button.click({ timeout: clickMs });
     }, { control: name, clickAllowanceMs: clickMs, layoutMs });
   }).toPass({ timeout: triesAllowanceMs(layoutMs) });
 }

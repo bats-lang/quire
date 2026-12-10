@@ -220,12 +220,12 @@ RULES = [
         'bats.toml', 'bats.lock', 'package.json', 'package-lock.json', 'playwright.config.js',
     ], ALL, ALL),
     # What the app is built from
-    Rule('the app', ['src/**', 'assets/**', 'scripts/sync-clients.*'], ALL, ALL),
+    Rule('the app', ['src/**', 'assets/**', 'scripts/sync-clients.env', 'tools/sync-clients/**'], ALL, ALL),
     # The agents' guidelines (CLAUDE.md and `.claude/`: rules, orchestration notes, agents,
     # skills and settings) are read by one static checker, guidelines.py (#751), which refuses
     # the phrases that made the agents' mistakes come back (#680 first had them read by none);
     # text-lint.yml and guidelines-lint.yml are read by the test of the lint (no draft condition, #943; #1047)
-    Rule('the agents\' guidelines', ['CLAUDE.md', '.claude/**', '.github/workflows/text-lint.yml', '.github/workflows/guidelines-lint.yml'], NONE, only_checkers),
+    Rule('the agents\' guidelines', ['CLAUDE.md', '.claude/**', '.github/workflows/text-lint.yml', '.github/workflows/guidelines-lint.yml', '.github/workflows/plan-gate.yml'], NONE, only_checkers),
     # Notes nothing reads, and the workflows that are runs of their own
     Rule('docs and other workflows', [
         'README.md', 'ANDROID.md', 'implementation-plan.md', 'plan.txt',
@@ -240,21 +240,26 @@ RULES = [
     Rule('the build job\'s tests', [
         'test/*.js', 'vitest.config.js', 'tests/codec/**', 'tests/css-size/**',
         'tests/layout-cap/**', 'tests/version/**', 'tools/review-churn/**',
+        'tools/job-clock/**',
+        'tools/run-id/**',
     ], NONE, NONE),
+    # The record generator (quire#920): its tests are the build job's; its tables are read by groups.py
+    Rule('the record generator', ['tools/record-gen/**'], NONE, only_checkers),
     Rule('test books', ['test/fixtures/**'], e2e_by_name, NONE),
     Rule('home page', ['homepage/**'], ALL, NONE),
     # The e2e suite: the specs it reaches; the static checkers that read e2e/
     Rule('e2e modules', ['e2e/*.js', 'e2e/**/*.js'], e2e_modules, only_checkers),
     Rule('e2e files', ['e2e/**'], e2e_assets, only_checkers),
-    # The pre-push hook (#973): read by its test, a checker, and by no spec
-    Rule('the pre-push hook', ['.githooks/**', 'scripts/pre-push.py'], NONE, only_checkers),
+    # The pre-push hook (#973): read by its test (tests/static/lints, a checker), and by no spec
+    Rule('the pre-push hook', ['.githooks/**'], NONE, only_checkers),
     # The static tests
     Rule('a static fixture', ['tests/static/accept/*/**', 'tests/static/reject/*/**'], NONE, static_fixture),
     Rule('the solver fixtures', ['tests/static/solver.py', 'tests/static/solver/**'], NONE, only_solver),
-    # The proofs audit and its verdicts (the audit and its test are `checkers`; the verdicts name the
-    # solver fixtures, and the fixtures are written from the same sources: proof_sources.py)
-    Rule('the proofs audit', ['tests/static/proofs_audit.py', 'tests/static/proofs_audit_test.py',
-                              'tests/static/proofs_audit_verdicts.txt', 'tests/static/proof_sources.py'],
+    # The proofs audit and its verdicts (the audit, lints/proofs_audit, and its cases are `checkers`; the verdicts
+    # name the solver fixtures, and the fixtures are written from the same sources: tools/solver-fixtures)
+    Rule('the proofs audit', ['tests/static/lints/src/proofs_*.bats', 'tests/static/lints/src/bin/proofs_audit.bats',
+                              'tests/static/proofs-audit/**',
+                              'tests/static/proofs_audit_verdicts.txt', 'tools/solver-fixtures/**'],
          NONE, checkers_and_solver),
     Rule('the static checkers', ['tests/static/**'], NONE, only_checkers),
 ]
@@ -345,8 +350,9 @@ def plan(groups, changes, tree, mutation_runs):
             continue
         chosen = [member for member in members
                   if not member.startswith('mutation/') and (picked.static == ALL or member in picked.static)]
-        needs_bats = any(member != CHECKERS for member in chosen)
-        result['static'][group] = {'members': ' '.join(chosen), 'bats': needs_bats}
+        # every member needs the compiler's setup: `checkers` reads the package repository
+        # (lints/page_state_no_value and lints/proofs_audit --lock read the package repository, quire#1156)
+        result['static'][group] = {'members': ' '.join(chosen), 'bats': bool(chosen)}
     return result
 
 

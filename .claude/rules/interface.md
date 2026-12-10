@@ -116,8 +116,7 @@ it (bats-lang/bats#243).
   Up/Down/Home/End/type-ahead and open/close, none of which a list of
   buttons that always shows all has) and no `aria-level` (MDN, from the ARIA
   spec: redundant when the nesting says it, and a risk of misinformation).
-  `e2e/toc-levels.spec.js` checks the tree with `toMatchAriaSnapshot`; what a
-  screen reader says is for quire#692 (Guidepup).
+  `e2e/toc-levels.spec.js` checks the tree with `toMatchAriaSnapshot`.
 * Listeners are registered only as one table (`regs` in `src/ui.bats`), each
   with its position as its id, and the table's length, in its type, is at most
   127: the bridge's last slot (of 128) is the media query listener's

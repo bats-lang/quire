@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/record.bats DECODES, copied: see gen_guards.py.
+(* quire src/record.bats DECODES, copied: see solver_fixtures guards.
    Control: the constructors with a guard, stated with the guards as they are (reject/dataprop-guard-* shift one atom each) *)
 datasort bytes =
   | bnil of ()
