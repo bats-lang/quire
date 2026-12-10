@@ -239,8 +239,6 @@ jobs:
 
       - name: Set up Node.js and Playwright
         uses: bats-lang/pwa/.github/actions/e2e-setup@a6cfef20d6513c0d5d86c8e99637fa8437a24bb5 # pwa main a6cfef2
-        with:
-          playwright-minimum: "1.58"
 
       - name: Run WASM smoke tests
         run: npm test
@@ -444,7 +442,6 @@ jobs:
         if: env.GROUP_RUN == 'yes'
         uses: bats-lang/pwa/.github/actions/e2e-setup@a6cfef20d6513c0d5d86c8e99637fa8437a24bb5 # pwa main a6cfef2
         with:
-          playwright-minimum: "1.58"
           stall-tools: "true"
           japanese-font: "true"
 
