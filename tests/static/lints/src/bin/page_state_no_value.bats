@@ -8,10 +8,10 @@
 #use env as E
 #use file as F
 #use result as R
-#use sha256 as SH
 
 staload "lint_text.sats"
 staload "archive_member.sats"
+staload "lock_archive.sats"
 staload "procs.sats"
 
 (* The page-state script of the locked pwa package names a DevTools answer with no value (quire#1141, pwa#335,
@@ -378,15 +378,6 @@ in run_form(false, "old", "_smoke_head_a2_old_answer", cases, cn, src, n) end
    The source
    ============================================================ *)
 
-(* The end of the field of src[0, n) that starts at p: its space or newline, or n *)
-fun field_end_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
-  (src: !$A.arr(byte, l, m), n: int n, p: int p): [q:nat | p <= q; q <= n] int q =
-  if p >= n then p
-  else if is_space(byte_or_zero(src, n, p)) then p
-  else field_end_loop(src, n, p + 1)
-
-fn clamp_to {x:int}{n:nat} (x: int x, n: int n): [q:nat | q <= n] int q = if x < 0 then 0 else if x > n then n else x
-
 fun find_line_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
   (src: !$A.arr(byte, l, m), n: int n, p: int p): [q:int | ~1 <= q; q <= n] int q =
   if p >= n then ~1
@@ -396,25 +387,6 @@ fun find_line_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
   in
     if e >= n then ~1 else find_line_loop(src, n, e + 1)
   end
-
-fun same_digest_loop {l:agz}{m:pos}{n:nat | n <= m}{at:int}{lh:agz}{i:nat | i <= 64} .<64 - i>.
-  (lock: !$A.arr(byte, l, m), n: int n, at: int at, hex: !$A.arr(byte, lh, 64), i: int i): bool =
-  if i >= 64 then true
-  else if byte_or_zero(lock, n, at + i) = byte_or_zero(hex, 64, i) then same_digest_loop(lock, n, at, hex, i + 1)
-  else false
-
-(* The archive arc[0, an) is the one whose sha256 is the lock's digest lock[ds, de) *)
-fn digest_matches {la:agz}{ma:pos}{an:nat | an <= ma}{l:agz}{m:pos}{n:nat | n <= m}{ds:int}
-  (arc: !$A.arr(byte, la, ma), an: int an, lock: !$A.arr(byte, l, m), n: int n, ds: int ds, de: int): bool =
-  if de - ds != 64 then false
-  else let
-    val c = $SH.init()
-    val () = $SH.update(c, arc, an)
-    val hex = $A.alloc<byte>(64)
-    val () = $SH.finish(c, hex)
-    val same = same_digest_loop(lock, n, ds, hex, 0)
-    val () = $A.free<byte>(hex)
-  in same end
 
 fn run_archive {lc:agz}{cn:nat | cn <= 4096}{la:agz}{ma:pos}{an:nat | an <= ma}
   (cases: !$A.arr(byte, lc, 4096), cn: int cn, arc: !$A.arr(byte, la, ma), an: int an): void =
@@ -426,45 +398,42 @@ fn run_archive {lc:agz}{cn:nat | cn <= 4096}{la:agz}{ma:pos}{an:nat | an <= ma}
   | ~member_malformed() => fail_text("the archive has no central directory, src/lib.bats has no local header or data inside it, or its deflate is malformed")
   | ~member_too_large() => fail_text("src/lib.bats is larger than 1048575 bytes: it is not read")
 
-(* The pwa archive the lock text names, in the repository repo[0, rn) *)
+(* The pwa archive the lock text names, in the repository repo[0, rn): lock_archive's path (the repository's layout)
+   and its sha256 checked *)
 fn run_lock {lc:agz}{cn:nat | cn <= 4096}{l:agz}{m:pos}{n:nat | n <= m}{lr:agz}{rn:nat | rn <= 4096}
   (cases: !$A.arr(byte, lc, 4096), cn: int cn, lock: !$A.arr(byte, l, m), n: int n, repo: !$A.arr(byte, lr, 4096), rn: int rn): void = let
   val at = find_line_loop(lock, n, 0)
 in
   if at < 0 then fail_text("bats.lock names no pwa")
-  else let
-    val vs = clamp_to(at + 4, n)
-    val ve = field_end_loop(lock, n, vs)
-    val ds = clamp_to(ve + 1, n)
-    val de = field_end_loop(lock, n, ds)
-    val path = new_path()
-    val after_directory = path_join_bytes(path, path_fits(0), repo, rn, "pwa")
-    val after_prefix = path_add_text(path, after_directory, "/pwa_")
-    val after_version = path_add_range(path, after_prefix, lock, n, vs, ve)
-  in
-    case+ path_add_text(path, after_version, ".bats") of
-    | ~path_does_not_fit() => let
-      val () = $A.free<byte>(path)
-    in fail_text("the path of the archive does not fit in 8191 bytes") end
-    | ~path_fits(_) => let
-      val () = print! ("pwa ")
-      val () = print_span(lock, n, vs, ve)
-      val () = println! ()
+  else case+ lock_line_at(lock, n, at, line_end(lock, n, at)) of
+  | ~lock_line_none() => fail_text("bats.lock names no version of pwa")
+  | ~lock_line_entry(entry) => let
+      val path = new_path()
+      val start = path_join_bytes(path, path_fits(0), repo, rn, "")
     in
-      case+ read_large(path) of
-      | ~small_ok(arc, an) =>
-        if digest_matches(arc, an, lock, n, ds, de) then let
-          val () = run_archive(cases, cn, arc, an)
-        in $A.free<byte>(arc) end
-        else let
-          val () = $A.free<byte>(arc)
-        in fail_text("the archive does not hash to the sha256 bats.lock names") end
-      | ~small_absent() => fail_text("the archive the lock names is not in the repository")
-      | ~small_too_large() => fail_text("the archive is larger than 1048575 bytes: it is not read")
-      | ~small_unreadable(_) => fail_text("the archive cannot be read")
-      | ~small_changed() => fail_text("the archive changed while it was read")
+      case+ lock_archive_path(path, start, lock, n, entry, layout_last()) of
+      | ~path_does_not_fit() => let
+        val () = $A.free<byte>(path)
+      in fail_text("the path of the archive does not fit in 8191 bytes") end
+      | ~path_fits(_) => let
+        val () = print! ("pwa ")
+        val () = print_span(lock, n, entry.version_at, entry.version_upto)
+        val () = println! ()
+      in
+        case+ read_large(path) of
+        | ~small_ok(arc, an) =>
+          if lock_digest_matches(arc, an, lock, n, entry) then let
+            val () = run_archive(cases, cn, arc, an)
+          in $A.free<byte>(arc) end
+          else let
+            val () = $A.free<byte>(arc)
+          in fail_text("the archive does not hash to the sha256 bats.lock names") end
+        | ~small_absent() => fail_text("the archive the lock names is not in the repository")
+        | ~small_too_large() => fail_text("the archive is larger than 1048575 bytes: it is not read")
+        | ~small_unreadable(_) => fail_text("the archive cannot be read")
+        | ~small_changed() => fail_text("the archive changed while it was read")
+      end
     end
-  end
 end
 
 (* ============================================================
