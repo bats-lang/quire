@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/schema.bats known_not_notknown, _known_not_notknown, copied: see gen_lemmas.py.
+(* quire src/schema.bats known_not_notknown, _known_not_notknown, copied: see solver_fixtures lemmas.
    Control, the same text as reject/lemma-known-not-notknown.dats unchanged *)
 datasort bytes =
   | bnil of ()

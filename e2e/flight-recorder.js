@@ -225,6 +225,28 @@ export function ringReach({ ringStart, ringCompleteFrom, waitBegan }) {
 }
 
 /**
+ * The lines of a gzipped ring file, a line at a time, for every reader of a ring (#1387). One pipeline from the file into the gunzip holds the errors of both: a
+ * Gunzip ends what it gives at zero bytes after a member (zlib's padding), while the file goes on into it, and a later byte that begins no member is an error
+ * that comes after readline has closed and let go of its listener (CI run 48404368280: the watchdog ended on `incorrect header check`). After the last line the
+ * pipeline's end is awaited, so a ring that is not valid gzip rejects with zlib's error; a reader that stops early ends the streams it no longer reads.
+ */
+async function* ringLines(file) {
+  const gunzip = createGunzip();
+  const ended = pipeline(createReadStream(file), gunzip).then(() => null, (error) => error);
+  const reader = createInterface({ input: gunzip, crlfDelay: Infinity });
+  let whole = false;
+  try {
+    for await (const line of reader) yield line;
+    whole = true;
+  } finally {
+    reader.close();
+    if (!whole) gunzip.destroy();
+  }
+  const error = await ended;
+  if (error) throw error;
+}
+
+/**
  * What the kernel ring says of one futex word and the thread that waits on it (#575): the waiter's last wait
  * (its op and whether it has a timeout), every wait and wake on the address, who woke the waiter last and when, and
  * how long the ring has been silent about it. `address` is hex (no 0x), `tid` the waiter's. Streams the gzipped
@@ -245,8 +267,7 @@ export async function futexAnalysis(ringFile, { address, tid }) {
   let lastWait = null, wokenLast = null, switchedOut = null, ringStart = null, ringEnd = 0, cpuStarts = new Map(), lines = 0, onAddress = 0;
   const segments = [];
   let counted = { entries: null, written: null }, segment = null;
-  const reader = createInterface({ input: createReadStream(ringFile).pipe(createGunzip()), crlfDelay: Infinity });
-  for await (const line of reader) {
+  for await (const line of ringLines(ringFile)) {
     if (line.startsWith('#')) {
       const counts = SEGMENT_COUNTS.exec(line);
       if (counts) counted = { entries: Number(counts[1]), written: Number(counts[2]) };
@@ -313,24 +334,21 @@ export async function futexAnalysis(ringFile, { address, tid }) {
  */
 export async function ringSeen(file, patterns) {
   const seen = Object.fromEntries(Object.keys(patterns).map((name) => [name, null]));
-  const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
   let open = Object.keys(patterns).length;
-  for await (const line of reader) {
+  for await (const line of ringLines(file)) {
     for (const [name, pattern] of Object.entries(patterns)) {
       if (seen[name] === null && pattern.test(line)) { seen[name] = line; open -= 1; }
     }
     if (open === 0) break;
   }
-  reader.close();
   return seen;
 }
 
 export async function ringContent(file) {
   if (!existsSync(file)) return { ok: false, why: `unreadable: ${file} is not there` };
   try {
-    const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
     let header = false, lines = 0;
-    for await (const line of reader) { if (line.includes('entries-in-buffer')) header = true; else if (!line.startsWith('#') && line.trim()) lines += 1; if (lines > 0 && header) break; }
+    for await (const line of ringLines(file)) { if (line.includes('entries-in-buffer')) header = true; else if (!line.startsWith('#') && line.trim()) lines += 1; if (lines > 0 && header) break; }
     return lines > 0 && header ? { ok: true, lines } : { ok: false, why: `the ring file holds ${lines} events${header ? '' : ' and no header'}` };
   } catch (error) { return { ok: false, why: `unreadable: ${String((error && error.message) || error).slice(0, 200)}` }; }
 }

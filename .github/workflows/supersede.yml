@@ -8,38 +8,12 @@ permissions: {}
 
 jobs:
   cancel-superseded:
-    runs-on: ubuntu-24.04
     permissions:
       actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      REPO: ${{ github.repository }}
-      QUEUE_REF: ${{ github.event.merge_group.head_ref }}
-      GROUP_SHA: ${{ github.event.merge_group.head_sha }}
-    steps:
-      - name: Cancel the queue runs this group supersedes
-        run: |
-          pr=${QUEUE_REF##*/pr-}
-          pr=${pr%%-*}
-          runs=$(for status in queued in_progress; do gh run list --repo "$REPO" --workflow check.yml --event merge_group --status "$status" --limit 100 --json databaseId,headBranch,headSha,status; done | jq -s 'add')
-          trigger=$(jq -r --arg sha "$GROUP_SHA" '[.[] | select(.headSha == $sha) | .databaseId] | max // empty' <<< "$runs")
-          if [ -z "$trigger" ]; then
-            echo "No check.yml run for the requested group $GROUP_SHA: nothing is cancelled"
-            exit 0
-          fi
-          ids=$(jq -r --arg pr "$pr" --arg sha "$GROUP_SHA" --argjson trigger "$trigger" '
-            .[]
-            | select(.status == "queued" or .status == "in_progress")
-            | select(.headBranch | test("/pr-" + $pr + "-"))
-            | select(.headSha != $sha and .databaseId < $trigger)
-            | .databaseId' <<< "$runs")
-          if [ -z "$ids" ]; then
-            echo "No superseded run of pull request #$pr (requested group run $trigger)"
-          fi
-          for id in $ids; do
-            if gh run cancel "$id" --repo "$REPO"; then
-              echo "Cancelled superseded run $id of pull request #$pr (requested group run $trigger)"
-            else
-              echo "Could not cancel run $id (already finished?)"
-            fi
-          done
+      contents: read
+    uses: bats-lang/repository-prototype/.github/workflows/supersede-check.yml@daecb24d44a73857c9f9fa19308bdd7a02ae0819 # repository-prototype main daecb24
+    with:
+      tools-ref: daecb24d44a73857c9f9fa19308bdd7a02ae0819
+      workflow: check.yml
+      queue-ref: ${{ github.event.merge_group.head_ref }}
+      group-sha: ${{ github.event.merge_group.head_sha }}

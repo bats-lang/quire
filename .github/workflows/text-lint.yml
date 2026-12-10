@@ -6,7 +6,7 @@
 name: text-lint
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
@@ -15,6 +15,6 @@ permissions:
 
 jobs:
   text-lint:
-    uses: bats-lang/repository-prototype/.github/workflows/text-lint-check.yml@8a956f337f0903c1796c9220a1251a54a9c3ebf0 # repository-prototype main 8a956f3
+    uses: bats-lang/repository-prototype/.github/workflows/text-lint-check.yml@fcd2d71de617bf8f85bd6850b432d6215277db79 # repository-prototype main fcd2d71
     with:
-      tools-ref: 8a956f337f0903c1796c9220a1251a54a9c3ebf0
+      tools-ref: fcd2d71de617bf8f85bd6850b432d6215277db79

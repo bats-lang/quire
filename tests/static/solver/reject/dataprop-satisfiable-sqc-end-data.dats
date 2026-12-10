@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/seq.bats SQC, copied: see gen_guards.py.
+(* src/seq.bats SQC, copied: see solver_fixtures guards.
    Probe: every guard of SQC_end_data holds of some values, so `[1 == 2] void` under them is false and rejected *)
 datasort bytes =
   | bnil of ()

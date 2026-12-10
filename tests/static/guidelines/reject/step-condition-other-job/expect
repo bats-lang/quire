@@ -1,0 +1,1 @@
+check.yml:23: in the job `build`, `if: steps.app.outcome == 'success'` names the step `app`, which is no step id of that job (a step id is local to its job, so the condition is always false, quire#1370)

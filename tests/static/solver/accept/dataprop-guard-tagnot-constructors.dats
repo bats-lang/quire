@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/seq.bats TAGNOT, copied: see gen_guards.py.
+(* quire src/seq.bats TAGNOT, copied: see solver_fixtures guards.
    Control: the constructors with a guard, stated with the guards as they are (reject/dataprop-guard-* shift one atom each) *)
 datasort bytes =
   | bnil of ()
