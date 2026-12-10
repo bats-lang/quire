@@ -13,7 +13,7 @@
 # With members named, it runs only those (CI's static groups, in
 # tests/groups.json, each run by a job of its own): `check` (bats check of
 # the app itself), `checkers` (ids.py, case_plus.py, groups.py, with their
-# fixtures, the bats lints anchors, among, pre_push_test, page_state_no_value and proofs_audit with its cases (tests/static/lints, tests/static/proofs-audit), affected_test.py, guidelines.py with its test, e2e_waits.py with its test, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
+# fixtures, the bats lints anchors, among, ci_groups, pre_push_test, page_state_no_value and proofs_audit with its cases (tests/static/lints, tests/static/proofs-audit), affected_test.py, guidelines.py with its test, e2e_waits.py with its test, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
 # it runs the checkers and every fixture (the mutation members, which take
 # minutes a module, only when named: mutation/<module>, see below).
 #
@@ -245,6 +245,11 @@ else echo "FAIL e2e_waits_test:"; cat "$TMP/e2e_waits_test.log"; fail=1; fi
 # case is refused and its last line is `<n> cases, <m> refused`
 if "$lints/dist/debug/page_state_no_value" "$ROOT/tests/static/page_state_no_value" --lock "$ROOT/bats.lock" "$repository" > "$TMP/page_state_no_value.log" 2>&1; then echo "ok   page_state_no_value: $(tail -n 1 "$TMP/page_state_no_value.log")"
 else echo "FAIL page_state_no_value:"; cat "$TMP/page_state_no_value.log"; fail=1; fi
+
+# Every spec and static member is in exactly one group of tests/groups.json and the android project runs every spec
+# (lints/ci_groups, the bats form of scripts/ci-groups.py's check and matrix, quire#919; keyword: static groups)
+if GITHUB_OUTPUT= "$lints/dist/debug/ci_groups" "$ROOT" matrix > "$TMP/ci_groups.out" 2> "$TMP/ci_groups.log"; then echo "ok   ci_groups: $(tail -n 1 "$TMP/ci_groups.log")"
+else echo "FAIL ci_groups:"; cat "$TMP/ci_groups.out" "$TMP/ci_groups.log"; fail=1; fi
 
 # A reject fixture's expect names the one constructor it is about (lints/among, quire#984, quire#1212): the
 # fixtures here, and the checker's own, each a tree of expects that must pass it (accept/) or fail it with its
