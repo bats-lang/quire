@@ -1580,9 +1580,11 @@ class StepConditions(unittest.TestCase):
 
 
 class UploadRetry(unittest.TestCase):
-    """quire#1109: each upload the later jobs need is retried once after a wait, the attempts and the wait written once."""
+    """quire#1109, quire#1397: each upload the later jobs need is repository-prototype's artifact-upload action, the wait
+    written once, and the jobs that need the files take the name the action gives from a job output."""
     DIR = os.path.join(HERE, 'guidelines')
     NAMES = {'android': 'quire-android', 'gen-pwa': 'quire-gen-pwa', 'checked-app': 'quire-app-checked'}
+    REJECTS = ['upload-retry-lacks-' + key for key in NAMES] + ['upload-retry-same-name', 'upload-retry-literal-name']
 
     def committed(self):
         return read_root('.github', 'workflows', 'check.yml')
@@ -1595,41 +1597,59 @@ class UploadRetry(unittest.TestCase):
         return gl.lint_upload_retry(text, 'check.yml')
 
     def test_the_committed_workflow_passes(self):
-        self.assertEqual(gl.lint_upload_retry(self.committed(), 'check.yml'), [])
+        self.assertEqual(self.found(self.committed()), [])
 
     def test_the_minimal_accept_passes(self):
         self.assertEqual(self.found(self.fixture('accept', 'upload-retry', 'check.yml')), [])
 
     def test_each_reject_fixture_is_refused_exactly_as_its_expect_says(self):
-        for key, artifact in self.NAMES.items():
-            with self.subTest(artifact=artifact):
-                directory = 'upload-retry-lacks-' + key
+        for directory in self.REJECTS:
+            with self.subTest(fixture=directory):
                 found = '\n'.join(self.found(self.fixture('reject', directory, 'check.yml'))) + '\n'
                 self.assertEqual(found, self.fixture('reject', directory, 'expect'))
-                self.assertIn(artifact, found)
 
-    def test_the_committed_workflow_without_a_second_step_is_refused_for_each_artifact(self):
-        text = self.committed()
+    def test_a_missing_upload_names_its_artifact(self):
+        for key, artifact in self.NAMES.items():
+            with self.subTest(artifact=artifact):
+                self.assertIn(artifact, self.fixture('reject', 'upload-retry-lacks-' + key, 'expect'))
+
+    def test_the_retry_of_1109_that_uploads_the_same_name_again_is_refused(self):
+        # main's form before quire#1397: a second actions/upload-artifact of the same name, which gets 409
+        found = self.fixture('reject', 'upload-retry-same-name', 'expect')
         for artifact in self.NAMES.values():
-            steps = [step for step in gl.upload_steps(text) if f'          name: {artifact}' in step and any('overwrite: true' in line for line in step)]
-            self.assertEqual(len(steps), 1, artifact)
-            without = text.replace('\n'.join(steps[0]) + '\n', '')
-            self.assertTrue(any(artifact in finding for finding in self.found(without)), artifact)
+            self.assertIn(f'{artifact} is uploaded by actions/upload-artifact itself', found)
 
-    def test_two_steps_with_different_waits_are_refused(self):
+    def test_the_committed_workflow_with_an_upload_of_its_own_is_refused(self):
+        text = self.committed().replace('uses: bats-lang/repository-prototype/.github/actions/artifact-upload@', 'uses: actions/upload-artifact@', 1)
+        self.assertTrue(any('uploaded by actions/upload-artifact itself' in finding for finding in self.found(text)))
+
+    def test_a_wait_of_its_own_is_refused(self):
         text = self.committed()
-        self.assertTrue(self.found(text.replace('run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"', 'run: sleep 5', 1)))
-        self.assertTrue(self.found(text.replace('        run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"', '        env:\n          UPLOAD_RETRY_WAIT_SECONDS: 5\n        run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"', 1)))
+        self.assertTrue(self.found(text.replace('wait-seconds: ${{ env.UPLOAD_RETRY_WAIT_SECONDS }}', 'wait-seconds: 5', 1)))
+        self.assertTrue(self.found(text.replace('        with:\n          name: quire-gen-pwa', '        env:\n          UPLOAD_RETRY_WAIT_SECONDS: 5\n        with:\n          name: quire-gen-pwa', 1)))
 
-    def test_a_first_upload_that_fails_the_job_is_refused(self):
-        self.assertTrue(self.found(self.committed().replace('        continue-on-error: true\n        uses: actions/upload-artifact', '        uses: actions/upload-artifact', 1)))
+    def test_an_upload_without_its_job_output_is_refused(self):
+        text = self.committed()
+        for output in ('app_artifact', 'android_artifact', 'gen_pwa_artifact'):
+            with self.subTest(output=output):
+                line = [line for line in text.split('\n') if line.startswith(f'      {output}: ')]
+                self.assertEqual(len(line), 1, output)
+                self.assertTrue(self.found(text.replace(line[0] + '\n', '')))
 
-    def test_a_second_upload_that_runs_always_is_refused(self):
-        self.assertTrue(self.found(self.committed().replace("        if: steps.upload-android.outcome == 'failure'\n        uses", '        uses', 1)))
+    def test_a_consumer_that_names_the_artifact_itself_is_refused(self):
+        text = self.committed()
+        for output, artifact in (('checked.outputs.app_artifact', 'quire-app-checked'), ('build.outputs.android_artifact', 'quire-android'), ('build.outputs.gen_pwa_artifact', 'quire-gen-pwa')):
+            with self.subTest(artifact=artifact):
+                found = self.found(text.replace('${{ needs.' + output + ' }}', artifact, 1))
+                self.assertTrue(any('names the artifact itself' in finding and artifact in finding for finding in found))
 
-    def test_a_count_that_differs_from_the_steps_is_refused(self):
-        self.assertTrue(self.found(self.committed().replace('UPLOAD_ATTEMPTS: 2', 'UPLOAD_ATTEMPTS: 3')))
+    def test_a_consumer_that_does_not_need_the_producer_is_refused(self):
+        text = self.committed().replace('    needs: [build, checked]', '    needs: [checked]', 1)
+        self.assertTrue(any('does not need `build`' in finding for finding in self.found(text)))
 
+    def test_an_action_pinned_by_a_branch_is_refused(self):
+        text = re.sub(r'artifact-upload@[0-9a-f]{40}', 'artifact-upload@main', self.committed(), count=1)
+        self.assertTrue(self.found(text))
 
 if __name__ == '__main__':
     unittest.main(argv=[sys.argv[0], '-q'])
