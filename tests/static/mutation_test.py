@@ -261,6 +261,62 @@ sys.exit(1 if failed else 0)
         self.assertNotIn('le_trans', out)
 
 
+class Bounds(unittest.TestCase):
+    """A run of the compiler past its time or its output is killed, and the module is reported with an outcome
+    of its own that fails the check (keyword: mutation check bounds, quire#1361)."""
+
+    def run_with(self, script, extra):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / 'src').mkdir()
+            (work / 'src' / 'm.bats').write_text(MODULE)
+            fake = work / 'fake-check'
+            fake.write_text(script)
+            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+            os.environ['BATS_CHECK'] = str(fake)
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = mc.main(['--run', str(work), '--root', str(work), *extra, 'src/m.bats'])
+            restored = (work / 'src' / 'm.bats').read_text() == MODULE
+        return code, out.getvalue(), restored
+
+    def test_a_check_past_its_time_is_timeout(self):
+        started = mc.time.monotonic()
+        code, out, restored = self.run_with('#!/bin/sh\necho started\nsleep 60\n', ['--check-seconds', '1'])
+        self.assertLess(mc.time.monotonic() - started, 30, out)
+        self.assertEqual(code, 1, out)
+        self.assertIn('TIMEOUT   src/m.bats: a check ran past 1 s and was killed', out)
+        self.assertIn('its last line: started', out)
+        self.assertIn('1 checks stopped', out)
+        self.assertTrue(restored)
+
+    def test_a_check_that_writes_too_much_is_flood(self):
+        script = '#!/usr/bin/env python3\nimport sys, time\nsys.stdout.write("x" * 300000 + "\\n")\nsys.stdout.flush()\ntime.sleep(60)\n'
+        code, out, restored = self.run_with(script, ['--output-bytes', '100000'])
+        self.assertEqual(code, 1, out)
+        self.assertIn('FLOOD     src/m.bats: a check wrote 300001 bytes, over 100000 and was killed', out)
+        self.assertTrue(restored)
+
+    def test_the_kill_reaches_what_the_check_started(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / 'child.pid'
+            with self.assertRaises(mc.CheckStopped) as stopped:
+                mc.run_bounded(f'sleep 60 & echo $! > {marker}; wait', tmp, 1, 1000)
+            self.assertEqual(stopped.exception.kind, 'TIMEOUT')
+            child = int(marker.read_text())
+            for _ in range(50):
+                state = Path(f'/proc/{child}/stat')
+                if not state.exists() or state.read_text().split(')')[-1].split()[0] == 'Z':
+                    break
+                mc.time.sleep(0.1)
+            else:
+                self.fail('the check\'s child still runs')
+
+    def test_a_check_within_its_bounds_answers_its_status_and_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(mc.run_bounded('echo out; echo err >&2; exit 3', tmp, 10, 1000), (3, 'out\nerr\n'))
+
+
 class Memo(unittest.TestCase):
     """#1113 (keyword: mutation memo): the compiler's answer is kept under everything it
     is a function of and served only for the same key. The stand-in counts its calls."""
