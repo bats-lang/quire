@@ -398,31 +398,26 @@ jobs:
 
       # The review churn command (tools/review-churn, #884): the kind of a review and its findings
       - name: Review churn tests
-        if: steps.app.outcome == 'success'
         working-directory: tools/review-churn
         run: bats test --repository $BATS_REPOSITORY
 
       # The run id command (tools/run-id, #1200): the run number at the end of a run's URL
       - name: Run id tests
-        if: steps.app.outcome == 'success'
         working-directory: tools/run-id
         run: bats test --repository $BATS_REPOSITORY
 
       # The job clock command (tools/job-clock, #1195): the seconds between two modification times
       - name: Job clock tests
-        if: steps.app.outcome == 'success'
         working-directory: tools/job-clock
         run: bats test --repository $BATS_REPOSITORY
 
       # The OAuth clients command (tools/sync-clients, #923): the form of each client ID and the line of the env file that holds it
       - name: Sync clients tests
-        if: steps.app.outcome == 'success'
         working-directory: tools/sync-clients
         run: bats test --repository $BATS_REPOSITORY
 
       # The record generator (tools/record-gen, #920): the modules in src/ are what tools/record-gen/tables.json makes
       - name: Record generator tests
-        if: steps.app.outcome == 'success'
         working-directory: tools/record-gen
         run: bats test --repository $BATS_REPOSITORY
 

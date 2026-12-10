@@ -323,12 +323,41 @@ def lint_upload_retry(text, name):
     return findings
 
 
+STEP_CONDITION_USES = re.compile(r'\bsteps\.([A-Za-z0-9_-]+)\.')
+
+
+def lint_step_conditions(text, name):
+    """An `if:` of a job names only the steps that job has: a step id is local to its job, so `steps.app`
+    in another job is empty and the condition is always false (quire#1370, the five tool test steps of `build`)."""
+    findings = []
+    job, ids, conditions = None, {}, []
+    inside_jobs = False
+    for number, line in enumerate(text.split('\n'), 1):
+        if line == 'jobs:':
+            inside_jobs = True
+        elif inside_jobs and re.match(r'^  [A-Za-z0-9_-]+:\s*$', line):
+            job = line.strip()[:-1]
+            ids.setdefault(job, set())
+        elif inside_jobs and job:
+            found = re.match(r'^\s+(?:- )?id: (\S+)\s*$', line)
+            if found:
+                ids[job].add(found.group(1))
+            if re.match(r'^\s+(?:- )?if: ', line):
+                conditions.append((number, job, line.strip()))
+    for number, owner, condition in conditions:
+        for used in STEP_CONDITION_USES.findall(condition):
+            if used not in ids[owner]:
+                findings.append(f'{name}:{number}: in the job `{owner}`, `{condition}` names the step `{used}`, which is no step id of that job (a step id is local to its job, so the condition is always false, quire#1370)')
+    return findings
+
+
 def lint_guidelines(root, phrases):
     findings = lint_version_code(root) + lint_raw_mouse(root)
     workflow = os.path.join(root, '.github', 'workflows', 'check.yml')
     if os.path.exists(workflow):
         with open(workflow, encoding='utf-8') as handle:
-            findings += lint_upload_retry(handle.read(), '.github/workflows/check.yml')
+            workflow_text = handle.read()
+        findings += lint_upload_retry(workflow_text, '.github/workflows/check.yml') + lint_step_conditions(workflow_text, '.github/workflows/check.yml')
     else:
         findings.append('.github/workflows/check.yml: missing (quire#1109)')
     texts = {}

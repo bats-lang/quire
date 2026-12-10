@@ -1556,6 +1556,29 @@ class NoBackgroundNoSleep(unittest.TestCase):
         self.assertNotIn('about 10 minutes', read_root('CLAUDE.md'))
 
 
+class StepConditions(unittest.TestCase):
+    """quire#1370: an `if:` names only the steps of its own job (a step id is local to its job)."""
+    DIR = os.path.join(HERE, 'guidelines')
+
+    def fixture(self, *parts):
+        with open(os.path.join(self.DIR, *parts), encoding='utf-8') as handle:
+            return handle.read()
+
+    def test_the_committed_workflow_passes(self):
+        self.assertEqual(gl.lint_step_conditions(read_root('.github', 'workflows', 'check.yml'), 'check.yml'), [])
+
+    def test_the_accept_fixture_passes(self):
+        self.assertEqual(gl.lint_step_conditions(self.fixture('accept', 'step-conditions', 'check.yml'), 'check.yml'), [])
+
+    def test_the_reject_fixture_is_refused_exactly_as_its_expect_says(self):
+        found = '\n'.join(gl.lint_step_conditions(self.fixture('reject', 'step-condition-other-job', 'check.yml'), 'check.yml')) + '\n'
+        self.assertEqual(found, self.fixture('reject', 'step-condition-other-job', 'expect'))
+
+    def test_a_job_level_condition_naming_a_step_is_refused(self):
+        text = 'jobs:\n  one:\n    if: steps.app.outcome == \'success\'\n    steps:\n      - run: x\n'
+        self.assertEqual(len(gl.lint_step_conditions(text, 'check.yml')), 1)
+
+
 class UploadRetry(unittest.TestCase):
     """quire#1109: each upload the later jobs need is retried once after a wait, the attempts and the wait written once."""
     DIR = os.path.join(HERE, 'guidelines')
