@@ -41,6 +41,8 @@ test('the display sum is a larger variant than the same sum inline', async ({ pa
   const errors = await start(page);
   await readCalculus(page);
   await mathFontLoaded(page);
+  // Done-when 2 of quire#867 reads so since its correction (a display sum is not taller than a line of body text even in the control font:
+  // 25px against a 28.8px line, the same sum inline 19px, and 16px and 16px with no MATH table).
   // Only a font with a MATH table has a larger variant of a sum for a display equation (math-style: normal);
   // without one, the display sum and a sum in a line of text are the same glyph at the same size.
   // The inline sum is made in the page, in the first paragraph, so it has the text's font size and the font of math.
@@ -86,9 +88,10 @@ test('the accent of the hat is over its letter, not to its left', async ({ page 
     const accent = over.querySelector('mo').getBoundingClientRect();
     return { letter: { left: letter.left, right: letter.right }, accent: { left: accent.left, right: accent.right } };
   });
-  const middle = (found.accent.left + found.accent.right) / 2;
-  expect(middle, JSON.stringify(found)).toBeGreaterThanOrEqual(found.letter.left);
-  expect(middle, JSON.stringify(found)).toBeLessThanOrEqual(found.letter.right);
+  // the whole box of the accent is within the box of its letter, not to its left (Done-when 4); a combining accent is a zero-width mark
+  // over its letter, so its edges are the letter's own where the font places it, and the browser's rounding is half a pixel
+  expect(found.accent.left, JSON.stringify(found)).toBeGreaterThanOrEqual(found.letter.left - 0.5);
+  expect(found.accent.right, JSON.stringify(found)).toBeLessThanOrEqual(found.letter.right + 0.5);
   expect(errors).toEqual([]);
 });
 
