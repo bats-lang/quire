@@ -13,7 +13,7 @@
 # With members named, it runs only those (CI's static groups, in
 # tests/groups.json, each run by a job of its own): `check` (bats check of
 # the app itself), `checkers` (ids.py, case_plus.py, groups.py, with their
-# fixtures, the bats lints anchors, among, pre_push_test, page_state_no_value and proofs_audit with its cases (tests/static/lints, tests/static/proofs-audit), affected_test.py, guidelines.py with its test, e2e_waits.py with its test, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
+# fixtures, the bats lints anchors, among, pre_push_test, page_state_no_value, proofs_audit and e2e_waits with their cases (tests/static/lints, tests/static/proofs-audit, tests/static/e2e_waits), affected_test.py, guidelines.py with its test, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
 # it runs the checkers and every fixture (the mutation members, which take
 # minutes a module, only when named: mutation/<module>, see below).
 #
@@ -231,12 +231,30 @@ if env -u GIT_DIR TMPDIR="$TMP/scratch" "$lints/dist/debug/pre_push_test" "$lint
 else echo "FAIL pre_push_test:"; cat "$TMP/pre_push_test.log"; fail=1; fi
 rm -rf "$TMP/scratch"
 
-# The fixed waits of the e2e specs and the quarantine marks (e2e_waits.py, quire#976): no new
-# waitForTimeout or sleep, every old one listed with its ticket; the lint's own cases
-if python3 "$ROOT/tests/static/e2e_waits.py" "$ROOT" > "$TMP/e2e_waits.log" 2>&1; then echo "ok   e2e_waits: $(tail -1 "$TMP/e2e_waits.log")"
+# The fixed waits of the e2e specs and the quarantine marks (lints/e2e_waits, quire#976, quire#1205): no new
+# waitForTimeout or sleep and every mark names its ticket; the lint's own cases are trees under
+# tests/static/e2e_waits/ (accept/ must pass, and say its `expect` if it has one; reject/ must fail with its
+# `expect`, and with `count` findings (default 1)); the last line is `<n> fixed waits in <k> files of e2e/, <m> refused`, and
+# it exits 1 when m > 0
+if "$lints/dist/debug/e2e_waits" "$ROOT" > "$TMP/e2e_waits.log" 2>&1; then echo "ok   e2e_waits: $(tail -n 1 "$TMP/e2e_waits.log")"
 else echo "FAIL e2e_waits:"; cat "$TMP/e2e_waits.log"; fail=1; fi
-if python3 "$ROOT/tests/static/e2e_waits_test.py" > "$TMP/e2e_waits_test.log" 2>&1; then echo "ok   e2e_waits_test: $(tail -1 "$TMP/e2e_waits_test.log")"
-else echo "FAIL e2e_waits_test:"; cat "$TMP/e2e_waits_test.log"; fail=1; fi
+for d in "$ROOT"/tests/static/e2e_waits/accept/*/; do
+  [ -d "$d" ] || continue
+  n=$(basename "$d")
+  if "$lints/dist/debug/e2e_waits" "$d" > "$TMP/e2e_waits-$n.log" 2>&1 \
+     && { [ ! -f "$d/expect" ] || grep -qF -- "$(cat "$d/expect")" "$TMP/e2e_waits-$n.log"; }; then echo "ok   e2e_waits/accept/$n"
+  else echo "FAIL e2e_waits/accept/$n: should pass"; cat "$TMP/e2e_waits-$n.log"; fail=1; fi
+done
+for d in "$ROOT"/tests/static/e2e_waits/reject/*/; do
+  [ -d "$d" ] || continue
+  n=$(basename "$d")
+  count=1
+  [ ! -f "$d/count" ] || count=$(cat "$d/count")
+  if "$lints/dist/debug/e2e_waits" "$d" > "$TMP/e2e_waits-$n.log" 2>&1; then echo "FAIL e2e_waits/reject/$n: should be rejected"; fail=1
+  elif ! tail -n 1 "$TMP/e2e_waits-$n.log" | grep -q ", $count refused$"; then echo "FAIL e2e_waits/reject/$n: not $count refused"; cat "$TMP/e2e_waits-$n.log"; fail=1
+  elif grep -qF -- "$(cat "$d/expect")" "$TMP/e2e_waits-$n.log"; then echo "ok   e2e_waits/reject/$n"
+  else echo "FAIL e2e_waits/reject/$n: rejected, but not with: $(cat "$d/expect")"; cat "$TMP/e2e_waits-$n.log"; fail=1; fi
+done
 
 # The page-state script of the locked pwa package names a DevTools answer with no value
 # (lints/page_state_no_value, quire#1141, pwa#335, quire#1215; keyword: android-smoke): the cases of
