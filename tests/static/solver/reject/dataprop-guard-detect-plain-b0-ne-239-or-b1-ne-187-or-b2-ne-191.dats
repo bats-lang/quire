@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats DETECT, copied: see gen_guards.py.
+(* quire src/text_relation.bats DETECT, copied: see solver_fixtures guards.
    False variant: the guard atom `b0 != 239 || b1 != 187 || b2 != 191` of DETECT_plain shifted by 1: `dropped` *)
 datasort cells =
   | cnil of ()

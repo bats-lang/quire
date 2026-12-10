@@ -406,7 +406,7 @@ test('with neither CI nor QUIRE_FLIGHT, or with QUIRE_NO_RECORDER, nothing is re
   expect(startBrowserTrace(browser, {})).toBeNull();
 });
 
-test('the run of the @serial tests is told from the other by its command line, as gen-pwa passes it (#575)', async ({}, testInfo) => {
+test('the run of the serial tests is told from the other by its command line, as gen-pwa passes it (#575)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   expect(serialRun(['node', 'playwright', 'test', '--project=x', '--grep', '@serial', 'e2e/a.spec.js'])).toBe(true);
   expect(serialRun(['test', '--grep=@serial'])).toBe(true);

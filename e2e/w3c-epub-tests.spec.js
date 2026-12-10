@@ -11,6 +11,7 @@ import { w3cBooks, W3C_TEXT } from './w3c-books.js';
 import {
   start, rawFile, importFiles, importInput, openBook, bookPage, cards, visibleText, expectBannerSaysWhatToDo, clickControl, dialog, openReadingSettings, readingSettings, card, quiet, place, indicator,
 } from './helpers.js';
+import { chooseTheme } from './book-css-books.js';
 
 /** Imports the book of that name from w3c-books.js (what makes it the
     library's one more card) and opens it by its title */
@@ -27,6 +28,16 @@ async function readW3cFixed(page, name, title) {
   await card(page, title).click();
   await expect(bookPage(page)).toBeVisible();
   await expect(indicator(page)).toContainText('in book');
+  // Auto is Night from 22:00 to 07:00 by the host's clock, and a night page's sheet hides the grid's cells (quire#1219): the theme is chosen
+  await chooseTheme(page, 'Light');
+  await expect.poll(() => page.evaluate(() => document.getElementById('bats-root').className)).toContain('th-light');
+}
+
+/** Starts the app at 23:00 by the host's clock, when Auto is Night (quire#1219), and checks it is: the grid's tests hold at night */
+async function startAtNight(page) {
+  await page.clock.install({ time: new Date('2026-06-01T23:00:00') });
+  await start(page);
+  expect(await page.evaluate(() => document.getElementById('bats-root').className), 'Auto is Night at 23:00').toContain('th-night');
 }
 
 /** Imports the book, and goes as far into it as the reader lets: the
@@ -261,13 +272,13 @@ async function expectGrid(page, width, height, label) {
 }
 
 test('lay-pp-xhtml-icb (must): a pre-paginated page is its viewport\'s size and its sheet draws the grid on it (quire#1066)', async ({ page }) => {
-  await start(page);
+  await startAtNight(page);
   await readW3cFixed(page, 'grid-icb', 'Grid page');
   await expectGrid(page, 900, 600, 'the page');
 });
 
 test('lay-pp-xhtml-icb_multi (must): each pre-paginated page has the size of its own viewport and its own sheet (quire#1066)', async ({ page }) => {
-  await start(page);
+  await startAtNight(page);
   await readW3cFixed(page, 'grid-icb-multi', 'Grid pages of two sizes');
   await expectGrid(page, 900, 600, 'the first page');
   await page.keyboard.press('ArrowRight');
@@ -276,19 +287,19 @@ test('lay-pp-xhtml-icb_multi (must): each pre-paginated page has the size of its
 });
 
 test('lay-pp-xhtml-icb_multi_declarations (must): of two viewport metas the first is the page\'s size (quire#1066)', async ({ page }) => {
-  await start(page);
+  await startAtNight(page);
   await readW3cFixed(page, 'grid-icb-declarations', 'Grid page with two viewport metas');
   await expectGrid(page, 900, 600, 'the page');
 });
 
 test('lay-pp-xhtml-icb_repeated-in-meta (must): of a width and a height repeated in one meta the first are the page\'s size (quire#1066)', async ({ page }) => {
-  await start(page);
+  await startAtNight(page);
   await readW3cFixed(page, 'grid-icb-repeated', 'Grid page with a repeated width');
   await expectGrid(page, 900, 600, 'the page');
 });
 
 test('lay-pp-xhtml-icb_units (must): a viewport in pixels with their unit is the page\'s size (quire#1066)', async ({ page }) => {
-  await start(page);
+  await startAtNight(page);
   await readW3cFixed(page, 'grid-icb-units', 'Grid page in units');
   await expectGrid(page, 900, 600, 'the page');
 });
@@ -476,9 +487,10 @@ test('ocf-zip-mult (must): an archive split into segments is refused', async ({ 
 
 // ---- SVG ----
 
-/** The red of the picture drawn in the page's first image: the colour of its centre pixel, once it is loaded */
-async function pictureColour(page) {
-  const image = bookPage(page).locator('img').first();
+/** The colour of the picture drawn in the page's image number `index` (the first by default): its centre pixel, once it is loaded */
+async function pictureColour(page, index = 0) {
+  const image = bookPage(page).locator('img').nth(index);
+  await image.scrollIntoViewIfNeeded();
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate(i => i.complete && i.naturalWidth > 0)).toBe(true);
   return image.evaluate(i => {
@@ -516,6 +528,38 @@ test('cnt-svg-css (must): the svg is a picture of its own, its style neither rea
   // and it is a picture: an image whose source is a blob of its own
   const source = await bookPage(page).locator('img').first().getAttribute('src');
   expect(source).toMatch(/^blob:/);
+});
+
+test('cnt-svg-css-inclusion (must): the page\'s own style that paints an svg applies to it (quire#1149)', async ({ page }) => {
+  await start(page);
+  await readW3cBookScrolled(page, 'svg-page-style', 'Inline SVG painted by the page');
+  const [red, green, blue] = await pictureColour(page);
+  expect([red, green, blue]).toEqual([255, 0, 0]);
+});
+
+test('svg page style: the style inside an svg is not held for the next svg of the chapter (quire#1149)', async ({ page }) => {
+  await start(page);
+  await readW3cBookScrolled(page, 'svg-style-not-shared', 'Two inline SVGs, one with its own style');
+  await expect(bookPage(page).locator('img')).toHaveCount(2);
+  // the first picture holds its own style, red
+  const [red, green, blue] = await pictureColour(page, 0);
+  expect([red, green, blue]).toEqual([255, 0, 0]);
+  // the second says class fil0 and has no style of its own, and the page has none: black (red if the first's rule were shared)
+  expect(await pictureColour(page, 1)).toEqual([0, 0, 0, 255]);
+});
+
+test('svg page style budget: a style text that does not fit whole is not kept (quire#1149)', async ({ page }) => {
+  await start(page);
+  await readW3cBookScrolled(page, 'svg-page-style-over', 'Inline SVG with a page style over the budget');
+  // the red rule came first in its text, and the text is over 16384 bytes: none of it is kept, the svg is black
+  expect(await pictureColour(page)).toEqual([0, 0, 0, 255]);
+});
+
+test('svg page style budget: a later style text that fits is kept after one that did not (quire#1149)', async ({ page }) => {
+  await start(page);
+  await readW3cBookScrolled(page, 'svg-page-style-later', 'Inline SVG with a later page style that fits');
+  const [red, green, blue] = await pictureColour(page);
+  expect([red, green, blue]).toEqual([255, 0, 0]);
 });
 
 // ---- MathML ----

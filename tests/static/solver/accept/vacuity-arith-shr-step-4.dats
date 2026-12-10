@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* arith:src/lib.bats shr_digits_4, shr_cast, copied: see gen_vacuity.py.
+(* arith:src/lib.bats shr_digits_4, shr_cast, copied: see solver_fixtures vacuity.
    Control, the same text unchanged: the static content of shr_step_4, which has no copy (arith src/lib.bats) *)
 dataprop SHR1(int, int, int, int) =
   | {a,b:nat | a < 32768; b < 32768}{s,t:nat | s < 2; t < 2}
