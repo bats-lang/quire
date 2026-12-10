@@ -125,6 +125,7 @@ jobs:
       # the groups that get a job: a pull request's and a merge group's have only the groups with something to run (#1274)
       e2e_jobs: ${{ steps.scope.outputs.e2e_jobs }}
       static_jobs: ${{ steps.scope.outputs.static_jobs }}
+      base: ${{ steps.base.outputs.base }}
     steps:
       # Two commits deep: a pull request's checkout is the merge, and its
       # first parent is the base the change is compared with
@@ -140,12 +141,23 @@ jobs:
         working-directory: tools/job-clock
         run: bats build
 
+      # The groups' commands are a bats program of the lints (tests/static/lints, quire#919; keyword: static groups)
+      - name: Build the groups command
+        working-directory: tests/static/lints
+        run: bats build --only debug
+
       - name: Every test in exactly one group
         id: groups
-        run: scripts/ci-groups.py matrix
+        run: tests/static/lints/dist/debug/ci_groups . matrix
+
+      # The base a static group's mutation members compare with (#594): HEAD^1 for a pull request and the
+      # merge group, none for any other event; the groups' checkouts are this commit
+      - name: What the groups compare with
+        id: base
+        run: tests/static/lints/dist/debug/ci_groups . base-event ${{ github.event_name }}
 
       # A pull request runs the groups its change can affect and shows the
-      # rest unaffected (scripts/affected.py: a path it does not know selects
+      # rest unaffected (the table of ci_groups, keyword: affected: a path it does not know selects
       # everything). Every other run is whole: a push to main and the nightly
       # run are the cold check, and the merge queue's group, which has a base
       # too, runs every group (the mutation groups keep their own rule, which
@@ -154,7 +166,7 @@ jobs:
       # request's diff (keyword: merge queue, #656)
       - name: What this run has to run
         id: scope
-        run: scripts/ci-groups.py plan-event ${{ github.event_name }}
+        run: tests/static/lints/dist/debug/ci_groups . plan-event ${{ github.event_name }}
 
       - name: How long the job took
         if: always()
@@ -439,15 +451,6 @@ jobs:
         with:
           fetch-depth: 2
 
-      # The groups of mutation members (#594) run only the lemmas the pull
-      # request's change can have made vacuous, and nothing when it touches
-      # no proof (the plan selects no member then); the other groups run what
-      # the plan selected. The scheduled run (mutation.yml) has all of them.
-      - name: What this group compares with
-        id: scope
-        if: env.GROUP_MEMBERS != ''
-        run: scripts/ci-groups.py base-event ${{ github.event_name }}
-
       - name: Set up bats
         if: env.GROUP_BATS == 'yes'
         uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
@@ -489,7 +492,10 @@ jobs:
           # a run that restores nothing (a push to main, the nightly run, a
           # dispatch) audits the fixtures' memo instead of serving it (#622)
           FIXTURES_COLD: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && '--cold' || '' }}
-          QUIRE_MUTATION_BASE: ${{ steps.scope.outputs.base != 'none' && steps.scope.outputs.base || '' }}
+          # The groups of mutation members (#594) run only the lemmas the pull request's change can have made
+          # vacuous, from the plan's base, and nothing when it touches no proof (the plan selects no member then);
+          # the other groups run what the plan selected. The scheduled run (mutation.yml) has all of them.
+          QUIRE_MUTATION_BASE: ${{ needs.plan.outputs.base != 'none' && needs.plan.outputs.base || '' }}
         run: tests/static/run.sh $FIXTURES_COLD "${BATS_REPOSITORY:-none}" $GROUP_MEMBERS
 
       # Memo transfer (keyword: memo transfer, #1113): the group's memo reaches main by artifact
@@ -612,12 +618,18 @@ jobs:
         working-directory: tools/evidence-check
         run: bats build
 
+      # The groups' commands are a bats program of the lints (tests/static/lints, quire#919; keyword: static groups)
+      - name: Build the groups command
+        if: env.GROUP_RUN == 'yes'
+        working-directory: tests/static/lints
+        run: bats build --only debug
+
       # Each spec of the group, and only those: the filters must name
       # exactly as many files as the group lists
       - name: Run e2e tests
         id: tests
         if: env.GROUP_RUN == 'yes'
-        run: scripts/ci-groups.py e2e ${{ matrix.group }} "$RUNNER_TEMP/e2e-timings"
+        run: tests/static/lints/dist/debug/ci_groups . e2e ${{ matrix.group }} "$RUNNER_TEMP/e2e-timings"
         env:
           PLAYWRIGHT_HTML_OPEN: never
 
@@ -782,7 +794,7 @@ jobs:
         run: bats build
 
       # No shell in this job's summary (quire#1201, we write bats, not shell): the plan job
-      # prints what it selected (`scripts/ci-groups.py plan`, its summary), and the two
+      # prints what it selected (`ci_groups plan`, its summary), and the two
       # facts only this job has are in step names, which take expressions (the queue's
       # reason and run: queue-passed, #882; a draft's scope: #978, keyword: draft)
 

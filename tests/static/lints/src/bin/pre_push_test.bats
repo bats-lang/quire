@@ -791,7 +791,7 @@ fn make_all {ls:agz}{ms:pos | ms <= 524288}{sn:nat | sn <= ms}{lr:agz}{mr:pos | 
   val @(tla, tln) = tools_path
   val tools = mkdir_of(tla, tln) && link_tool(tla, tln, "env") && link_tool(tla, tln, "git") && link_tool(tla, tln, "mktemp")
     && link_tool(tla, tln, "realpath") && link_tool(tla, tln, "mkdir") && link_tool(tla, tln, "rm") && link_tool(tla, tln, "tar")
-    && link_tool(tla, tln, "false") && link_tool(tla, tln, "python3")
+    && link_tool(tla, tln, "false")
   val () = $A.free<byte>(tla)
   val compilers = make_compiler(scratch, s, "bin", ca, cn, ok_script) && make_compiler(scratch, s, "bin-other", oa, on, ok_script)
     && make_compiler(scratch, s, "bin-changed", ca, cn, ok_script) && make_compiler(scratch, s, "bin-norecord", ca, cn, ok_script)

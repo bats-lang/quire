@@ -21,7 +21,8 @@ staload "procs.sats"
    each ref being pushed. For each commit that is not a deletion, in this order, stopping at the first failure:
 
     1. groups    every spec and every static fixture of the pushed commit is in exactly one group of
-                 tests/groups.json (`scripts/ci-groups.py matrix`, CI's `plan` job)
+                 tests/groups.json (`ci_groups <tree> matrix`, CI's `plan` job: the bin beside this one, which
+                 `bats run` built and runs in this directory)
     2. locks     every bats.lock of the pushed commit names only (package, version, sha256) the package
                  repository holds at the commit of .github/repository-version (the clone at $BATS_REPOSITORY is read
                  at that commit, whatever it has checked out)
@@ -133,14 +134,12 @@ end
    Check 1: groups
    ============================================================ *)
 
-fn check_groups {l:agz}{m:pos}{n:nat | n <= m} (tree: !$A.arr(byte, l, m), tn: int n): verdict = let
+fn check_groups {l:agz}{m:pos}{n:nat | n <= m}{lg:agz}{mg:pos}{gn:nat | gn <= mg} (tree: !$A.arr(byte, l, m), tn: int n, tool: !$A.arr(byte, lg, mg), tooln: int gn): verdict = let
   var c : $B.builder_v = $B.create()
   val () = arg_s(c, "env")
   val () = arg_s(c, "GITHUB_OUTPUT=")
-  val () = arg_s(c, "python3")
-  val () = arg_s(c, "-I")
-  val () = put_a(c, tree, tn)
-  val () = arg_s(c, "/scripts/ci-groups.py")
+  val () = arg_a(c, tool, tooln)
+  val () = arg_a(c, tree, tn)
   val () = arg_s(c, "matrix")
 in
   case+ out_of("env", c) of
@@ -694,9 +693,9 @@ fn after_pins {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}{
         end)
   | v => v
 
-fn checks {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}
-  (tree: !$A.arr(byte, l, m), tn: int n, commit: !$A.arr(byte, lc, mc), cn: int cn): verdict =
-  case+ check_groups(tree, tn) of
+fn checks {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}{lg:agz}{mg:pos}{gn:nat | gn <= mg}
+  (tree: !$A.arr(byte, l, m), tn: int n, commit: !$A.arr(byte, lc, mc), cn: int cn, tool: !$A.arr(byte, lg, mg), tooln: int gn): verdict =
+  case+ check_groups(tree, tn, tool, tooln) of
   | ~passed() => (case+ read_pin(tree, tn, "repository-version") of
       | ~pin_bad(v) => v
       | ~pin_ok(pa, pnn) => let
@@ -711,8 +710,8 @@ fn export_failed {sn:nat}{lc:agz}{mc:pos}{cn:nat | cn <= mc} (what: string sn, c
   val () = put_a(b, commit, cn)
 in not_run_of(b) end
 
-fn in_tree {lt:agz}{mt:pos}{tn:nat | tn <= mt}{lc:agz}{mc:pos}{cn:nat | cn <= mc}
-  (tmp: !$A.arr(byte, lt, mt), tmpn: int tn, commit: !$A.arr(byte, lc, mc), cn: int cn): verdict = let
+fn in_tree {lt:agz}{mt:pos}{tn:nat | tn <= mt}{lc:agz}{mc:pos}{cn:nat | cn <= mc}{lg:agz}{mg:pos}{gn:nat | gn <= mg}
+  (tmp: !$A.arr(byte, lt, mt), tmpn: int tn, commit: !$A.arr(byte, lc, mc), cn: int cn, tool: !$A.arr(byte, lg, mg), tooln: int gn): verdict = let
   val @(ta, tnn) = txt_cat_s(tmp, tmpn, "/tree")
   var mk : $B.builder_v = $B.create()
   val () = arg_s(mk, "mkdir")
@@ -750,14 +749,14 @@ in
         val () = $A.free<byte>(ta)
       in export_failed("tar of the archive of ", commit, cn) end
       else let
-        val v = checks(ta, tnn, commit, cn)
+        val v = checks(ta, tnn, commit, cn, tool, tooln)
         val () = $A.free<byte>(ta)
       in v end
     end
   end
 end
 
-fn run_commit {lc:agz}{mc:pos}{cn:nat | cn <= mc} (commit: !$A.arr(byte, lc, mc), cn: int cn): verdict = let
+fn run_commit {lc:agz}{mc:pos}{cn:nat | cn <= mc}{lg:agz}{mg:pos}{gn:nat | gn <= mg} (commit: !$A.arr(byte, lc, mc), cn: int cn, tool: !$A.arr(byte, lg, mg), tooln: int gn): verdict = let
   var mt : $B.builder_v = $B.create()
   val () = arg_s(mt, "mktemp")
   val () = arg_s(mt, "-d")
@@ -776,7 +775,7 @@ in
     else let
       val @(ta, tn) = txt_strip(oa, on)
       val () = $A.free<byte>(oa)
-      val v = in_tree(ta, tn, commit, cn)
+      val v = in_tree(ta, tn, commit, cn, tool, tooln)
       var rm : $B.builder_v = $B.create()
       val () = arg_s(rm, "rm")
       val () = arg_s(rm, "-rf")
@@ -859,18 +858,18 @@ in
 end
 
 (* Each commit of the lines of c[p, n), the first failure said; the number of commits checked *)
-fun run_each {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
-  (c: !$A.arr(byte, l, m), n: int n, p: int p): bool = let
+fun run_each {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{lg:agz}{mg:pos}{gn:nat | gn <= mg} .<n - p>.
+  (c: !$A.arr(byte, l, m), n: int n, p: int p, tool: !$A.arr(byte, lg, mg), tooln: int gn): bool = let
   val e = line_end(c, n, p)
 in
-  if e <= p then (if e >= n then true else run_each(c, n, e + 1))
+  if e <= p then (if e >= n then true else run_each(c, n, e + 1, tool, tooln))
   else let
     val @(ca, cn) = txt_sub(c, n, p, e)
-    val v = run_commit(ca, cn)
+    val v = run_commit(ca, cn, tool, tooln)
     val () = $A.free<byte>(ca)
   in
     case+ v of
-    | ~passed() => (if e >= n then true else run_each(c, n, e + 1))
+    | ~passed() => (if e >= n then true else run_each(c, n, e + 1, tool, tooln))
     | v2 => let
         val () = say(v2)
       in false end
@@ -901,18 +900,55 @@ fn enter_tree {l:agz}{n:nat | n <= 4096} (args: !$A.arr(byte, l, 4096), n: int n
     in $A.free<byte>(root) end
   end
 
-fn enter_main {l:agz} (args: $A.arr(byte, l, 4096)): void = let
-  val () = (case+ $E.args_read(args, 4096) of
-    | ~$R.none() => ()
-    | ~$R.some(n) => enter_tree(args, n))
-in $A.free<byte>(args) end
+(* The last slash of a[0, p), or -1 *)
+fun last_slash {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<p>. (a: !$A.arr(byte, l, m), n: int n, p: int p): [s:int | ~1 <= s; s < p] int s =
+  if p <= 0 then ~1 else if byte_in(a, n, p - 1) = 47 then p - 1 else last_slash(a, n, p - 1)
+
+(* The groups command (check 1) is the bin beside this program in its package (quire#919): the directory of argv[0] as realpath
+   gives it, read before the program enters the tree; `ci_groups` on PATH when realpath cannot say *)
+fn tool_of {l:agz}{n:nat | n <= 4096} (args: !$A.arr(byte, l, 4096), n: int n): txt = let
+  val e = arg_end(args, n, 0)
+  var c : $B.builder_v = $B.create()
+  val () = arg_s(c, "realpath")
+  val () = put_r(c, args, n, 0, e)
+  val () = put_c(c, 0)
+in
+  case+ out_of("realpath", c) of
+  | ~ran_not_started(_) => txt_of_s("ci_groups")
+  | ~ran_end(status, oa, on) =>
+    if status <> 0 then let val () = $A.free<byte>(oa) in txt_of_s("ci_groups") end
+    else let
+      val @(ra, rn) = txt_strip(oa, on)
+      val () = $A.free<byte>(oa)
+      val k = last_slash(ra, rn, rn)
+    in
+      if k < 0 then let val () = $A.free<byte>(ra) in txt_of_s("ci_groups") end
+      else let
+        var b : $B.builder_v = $B.create()
+        val () = put_r(b, ra, rn, 0, k + 1)
+        val () = put_s(b, "ci_groups")
+        val () = $A.free<byte>(ra)
+      in txt_of(b) end
+    end
+end
+
+fn enter_main {l:agz} (args: $A.arr(byte, l, 4096)): txt = let
+  val tool = (case+ $E.args_read(args, 4096) of
+    | ~$R.none() => txt_of_s("ci_groups")
+    | ~$R.some(n) => let
+        val t = tool_of(args, n)
+        val () = enter_tree(args, n)
+      in t end): txt
+  val () = $A.free<byte>(args)
+in tool end
 
 implement main0 () = let
-  val () = enter_main($A.alloc<byte>(4096))
+  val @(tool, tooln) = enter_main($A.alloc<byte>(4096))
   val @(ia, inn) = slurp_stdin()
 in
   if inn >= 524288 then let
     val () = $A.free<byte>(ia)
+    val () = $A.free<byte>(tool)
     var b : $B.builder_v = $B.create()
     val () = put_s(b, "standard input is longer than 524288 bytes")
     val () = say(not_run_of(b))
@@ -920,9 +956,10 @@ in
   else let
     val @(ca, cn) = collect(txt_of_s(""), ia, inn, 0)
     val () = $A.free<byte>(ia)
-    val ok = run_each(ca, cn, 0)
+    val ok = run_each(ca, cn, 0, tool, tooln)
     val commits = count_lines(ca, cn, 0, 0)
     val () = $A.free<byte>(ca)
+    val () = $A.free<byte>(tool)
   in
     if ok then (if commits > 0 then let
       val () = prerr! ("pre-push: groups, locks, compiler and memory ok for ", commits, " commit(s)")
