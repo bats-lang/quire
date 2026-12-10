@@ -50,7 +50,7 @@ const row = (sheet, label, button) => sheet.locator('.srow', { hasText: label })
 const slider = (sheet, name, value) => sheet.getByRole('slider', { name }).fill(String(value));
 
 const changes = {
-  theme: sheet => group(sheet, 'Theme', 'Dark'),
+  theme: sheet => group(sheet, 'Theme', 'Dark theme'),
   font: sheet => row(sheet, 'Font', 'Inter'),
   size: sheet => slider(sheet, 'Size', 26),
   lines: sheet => slider(sheet, 'Line spacing', 22),

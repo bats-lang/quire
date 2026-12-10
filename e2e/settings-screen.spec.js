@@ -226,7 +226,7 @@ test('Reset reading settings and Remove all books, from Settings, each with its 
   const plain = await bg(page);
   await openBook(page, 'Reset Book');
   await openSettings(page);
-  await page.getByRole('button', { name: 'Sepia', exact: true }).click();
+  await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
   await page.keyboard.press('Escape');
   await toLibrary(page);
   await expect.poll(() => bg(page)).not.toBe(plain);
