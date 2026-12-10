@@ -350,7 +350,7 @@ fn start {l:agz}{e:nat | e <= ARGS}{d:nat | d < e}
               val () = $P.pipe_end_close(i)
               val () = $P.pipe_end_close(o)
               val () = $P.pipe_end_close(x)
-              val () = println! ("job-watch: the check runs in the background; its output, samples and status are in the directory given")
+              val () = println! ("job-watch: the check runs detached from this step; its output, samples and status are in the directory given")
             in 0 end
           | ~$R.err(_) => let val () = prerrln! ("job-watch: cannot start the supervisor") in 1 end
         end))
