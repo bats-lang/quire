@@ -55,6 +55,7 @@
       "publisher.spec.js",
       "table-alignment.spec.js",
       "settings.spec.js",
+      "reading-settings-names.spec.js",
       "stats.spec.js",
       "sync-android-hang.spec.js",
       "dictionary.spec.js",
