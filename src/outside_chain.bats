@@ -542,8 +542,8 @@ implement outside_face_add {l}{n}{cs}{o}{k}{face}{weight}{style} (from | src, of
 (* A font is bytes, not text: it is not read through the text plan (which refuses what is no text), only checked against the sum the archive
    states. Its cells are held here from the read until the face is added or dropped, as the book's outside copy is *)
 datavtype font_cells =
-  | {l:agz}{n:pos}{cs:$A.cells}{o:addr}
-    FontCells of ($BO.OUTSIDE_READ(cs), $A.CLEN(cs, n), $A.arrx_lent(l, n, o) | $A.barr(l, n, cs), int n)
+  | {l:agz}{n:pos}{cs:$A.cells}
+    FontCells of ($BO.OUTSIDE_READ(cs), $A.CLEN(cs, n), $A.arrx_lent(l, n, null) | $A.barr(l, n, cs), int n)
   | FontNoCells of ()
 
 val _font_cells = ref<font_cells>(FontNoCells())
@@ -565,8 +565,8 @@ fn _font_cells_replace (held: font_cells): void = let
 in _font_cells_free(previous) end
 
 (* The cells held when their CRC-32 is the sum the archive states, else freed: whether they are held *)
-fn _font_cells_put {l:agz}{n:pos}{cs:$A.cells}{o:addr}
-  (read: $BO.OUTSIDE_READ(cs), length: $A.CLEN(cs, n), lent: $A.arrx_lent(l, n, o) | cells: $A.barr(l, n, cs), n: int n,
+fn _font_cells_put {l:agz}{n:pos}{cs:$A.cells}
+  (read: $BO.OUTSIDE_READ(cs), length: $A.CLEN(cs, n), lent: $A.arrx_lent(l, n, null) | cells: $A.barr(l, n, cs), n: int n,
    want_high: int, want_low: int): bool = let
   val @(frozen, view) = $A.barr_freeze(cells)
   val (_, _ | @(sum_high, sum_low)) = crc_of_cborrow(length | view, n)
