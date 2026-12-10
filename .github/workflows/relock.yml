@@ -35,6 +35,7 @@ jobs:
         bats-lang/repository-prototype/.github/workflows/supersede-check.yml
         bats-lang/bats/.github/actions/setup
         bats-lang/repository-prototype/.github/actions/check-aggregate
+        bats-lang/repository-prototype/.github/actions/artifact-upload
       # check.yml repeats each pin's commit as pwa-ref, which pwa's android.yml and
       # play-release.yml read (a reusable workflow cannot read its own ref): the relock
       # writes the new commit into every pwa-ref line of the files that call the pin (#821, #851);
