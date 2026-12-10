@@ -379,7 +379,7 @@ in release_bytes(id_frozen, id_bytes) end
    so nothing can set a colour or anything else the stylesheet proves *)
 #pub datatype attr = AClass | ASelected | APressed | AValue | AControls
   | ATabindex | AValueNow | ACurrent | AGestureRegion | AHidden | ADescribedBy
-  | AChecked | ADir | ASheetSide | AExpanded | ALabel | ALayouts
+  | AChecked | ADir | ASheetSide | AExpanded | ALabel | ALook | ALayouts
 
 fn _attr_name (attribute: attr): $D.attribute =
   case+ attribute of
@@ -390,6 +390,7 @@ fn _attr_name (attribute: attr): $D.attribute =
   | AHidden() => $D.Aria("hidden") | ADescribedBy() => $D.Aria("describedby")
   | AChecked() => $D.Aria("checked") | ADir() => $D.Dir | ASheetSide() => $D.Data("side")
   | AExpanded() => $D.Aria("expanded") | ALabel() => $D.Aria("label")
+  | ALook() => $D.Data("look")
   | ALayouts() => $D.Data("layouts")
 
 (* The attribute of element id: the literal value (non-empty) *)
@@ -2575,6 +2576,9 @@ implement ui_sync_offer_control (bytes, n, at) = _sync_offer_control_from(bytes,
   | ThemeDark
   | ThemeNight
   | ThemeGrey
+  | DesignDevice
+  | DesignMaterial
+  | DesignApple
   | LayoutPages
   | LayoutScroll
   | ColumnsAuto
@@ -2620,6 +2624,9 @@ implement typography_control_id (control) =
   | ThemeDark() => "theme-dark"
   | ThemeNight() => "theme-night"
   | ThemeGrey() => "theme-grey"
+  | DesignDevice() => "design-device"
+  | DesignMaterial() => "design-material"
+  | DesignApple() => "design-apple"
   | LayoutPages() => "layout-pages"
   | LayoutScroll() => "layout-scroll"
   | ColumnsAuto() => "columns-auto"
@@ -2664,7 +2671,10 @@ fn _typography_control_after (control: typography_control): $R.option(typography
   | ThemeSepia() => $R.some(ThemeDark())
   | ThemeDark() => $R.some(ThemeNight())
   | ThemeNight() => $R.some(ThemeGrey())
-  | ThemeGrey() => $R.some(LayoutPages())
+  | ThemeGrey() => $R.some(DesignDevice())
+  | DesignDevice() => $R.some(DesignMaterial())
+  | DesignMaterial() => $R.some(DesignApple())
+  | DesignApple() => $R.some(LayoutPages())
   | LayoutPages() => $R.some(LayoutScroll())
   | LayoutScroll() => $R.some(ColumnsAuto())
   | ColumnsAuto() => $R.some(ColumnsOne())
