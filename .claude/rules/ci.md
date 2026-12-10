@@ -259,7 +259,6 @@ The static groups (`tests/groups.json`) are balanced by measured time (#618):
 starts from the `build/` it made (keyword: checked app, #974), so a group pays
 its members (a reject is seconds, an accept a minute or more) and what bats
 checks again of that `build/`. A new fixture goes in the group with the
-least member time; `scripts/ci-groups.py` fails a spec or fixture in no group
 (or two), so a new one that is not in a group fails CI instead of never
 running.
 
@@ -308,10 +307,8 @@ mutants, too long for the required `check` and for a merge queue window. So:
 
 * **No mutation job over about 25 minutes on an idle pool.** A module is split
   into parts (`mutation/crc-part2of5`, listed in `mutation_modules.txt`, read
-  by `scripts/ci-groups.py` and `run.sh`): `mutation_check.py --shard I/N`
   takes the I-th of N parts of the selected lemmas, balanced by mutant count
   and the same on every machine.
-* **A PR selects by its diff** (`scripts/ci-groups.py affected <group> <base>`;
   a job with nothing ends after its first step). `QUIRE_MUTATION_BASE` makes
   `run.sh` pass `--diff`: only the lemmas the diff touches, those that mention
   a name a changed line declares, and every lemma of a module whose diff is
@@ -334,8 +331,6 @@ mutants, too long for the required `check` and for a merge queue window. So:
 ### Only the groups a change can affect run (#619)
 
 The `plan` job decides, once, from the PR's diff, which e2e groups and static
-members the change can affect (`scripts/ci-groups.py plan <base>`, the table
-`RULES` in `scripts/affected.py`, first match wins; its docstring says what
 each kind selects) and prints each path's reason in its summary. Rules:
 
 * **A group with nothing selected is a job that runs and ends after its first
@@ -345,14 +340,6 @@ each kind selects) and prints each path's reason in its summary. Rules:
   diff, a deletion under `e2e/` select everything. The guideline files (`CLAUDE.md`,
   `.claude/**`, and `text-lint.yml` and `guidelines-lint.yml`, which the test of the lint reads) select the `checkers` group only (`tests/static/guidelines.py` reads them,
   #751), and nothing else. A merge queue's group, a push, the nightly run and a dispatch run
-  every group but the mutation groups, which a merge group does not run (`scripts/ci-groups.py`, #1274) and a pull request's run selects by their own rule.
-* A new path, spec or fixture kind needs its rule: `tests/static/affected_test.py`
-  (in `checkers`) tests the table on `tests/static/affected/cases.json`, that
-  every spec and fixture is selected by a change to itself, and that a rule
-  selecting nothing is named by nothing that could read the path. Tested, not
-  proved: a spec that builds a path from pieces is not seen.
-* The rule is Python in `scripts/` because it runs in the plan job, before any
-  compiler exists.
 * **The plan never skips `build` or `android`, by decision (#656).** `build` runs for every
   PR, and `android` for every PR whose app passed its check. The plan has no
   entry for them and they read none, so a missing or malformed entry cannot
@@ -412,7 +399,6 @@ each kind selects) and prints each path's reason in its summary. Rules:
 ## The pre-push hook (quire#973, keyword: pre-push)
 
 `.githooks/pre-push` (tracked, one line: `bats run` of the bin `pre_push` of `tests/static/lints`, quire#1213) runs `tests/static/lints/src/bin/pre_push.bats` on every `git push`, `qsweep push` included, for the
-commits being pushed, in this order and stopping at the first failure: (1) `scripts/ci-groups.py matrix`, as
 CI's `plan` job runs it, on the pushed commit's tree: every spec and fixture is in exactly one group of
 `tests/groups.json`; (2) every `bats.lock` of the tree (`./bats.lock`, `tests/*/bats.lock`) names only
 (package, version, sha256) that the package repository holds at the commit of `.github/repository-version`, read
@@ -433,11 +419,9 @@ overrides. A failure prints `pre-push: check <n> (<name>) failed:` with what is 
   `<commit> <sha256 of the binary>`, written when it is built from the bats checkout at the pin:
   `printf '%s %s\n' "$(git rev-parse HEAD)" "$(sha256sum release/bats | cut -d' ' -f1)" > release/bats.pin`.
   A binary replaced after the record, or built from another commit, or with no record, fails the check.
-* **A stopgap for bats-lang/bats#575 (keyword: pre-push):** checks 2 to 4 are bats code of quire (`pre_push.bats`, written in bats by quire#1213; the Python it replaced is gone); check 1 is the existing `scripts/ci-groups.py`. Waiting costs more than the move
   (quire#973: seven of fifty runs of a week were rejected by these classes, each a second full run of 1.5 to 12.6
   hours; the bats route is `bats check-push`, a src-touching bats PR behind bats#573 and #574 and then the
   pin move through the reviewed relock: days). `pre_push.bats` is deleted when `bats check-push` lands and
-  quire's compiler pin moves to it; the hook then calls `bats check-push` and `scripts/ci-groups.py matrix`. The
   `bats.pin` record exists only until bats#575 gives the compiler its own commit.
   `tests/static/lints/src/bin/pre_push_test.bats` (group `checkers`, run by `tests/static/run.sh`; its last line is `<n> cases, <m> refused`) fails each check by injection
   (a fixture in no group, a lock of another sha256, a version the pinned repository lacks, a compiler of
@@ -464,8 +448,6 @@ or with `BATS_REPOSITORY=<the clone>` and no flag (the flag wins).
   `qsweep push <arguments>`, which reads the env file (`QUIRE_ENV`, default `~/quire.env`) for the push, so the hook sees
   its variables, and holds when `qsweep pressure` does not say `runner pressure: none`.
 * **The affected members (quire#957 and #1006, keyword: affected).** Before every push, a worker
-  runs `python3 scripts/ci-groups.py local $(git merge-base origin/main HEAD)`: the rule of the
-  `plan` job (`scripts/affected.py`, #619) for what the table decides, and **the fixtures from
   bats's own selection** (keyword: list-affected): it calls `bats fixtures tests/static
   --list-affected <paths>` (bats#570) over the paths of the diff against the merge base, tracked
   files of the working tree included (commit new files first), and takes the fixtures it prints,
@@ -474,7 +456,6 @@ or with `BATS_REPOSITORY=<the clone>` and no flag (the flag wins).
   is a path (so a module it staloads, however far, and the lock), and when it has no usable entry
   (no memo, a `.key` or `.res` missing: it cannot be known, so it is listed; a `--memo` that is no
   memo lists every fixture); it copies the app and checks it whole first, as a run does, reusing
-  the `--work` build. quire adds only the call (`listed_fixtures` in `scripts/ci-groups.py`): the
   work directory and the memo are those of `$QUIRE_STATIC_WORK`, which `tests/static/run.sh` keeps
   (set it in the env file; run.sh with none keeps nothing, and then the first list is every
   fixture, from `~/.cache/quire-static`), and the package repository is `--run <repository>` or
@@ -494,8 +475,6 @@ or with `BATS_REPOSITORY=<the clone>` and no flag (the flag wins).
   file below come first), which is for a selection that is short (what finishes in a few minutes, the
   rule above); the options `--specs N`, `--sample N` and `--seed S` cut a selection down to that, and
   what they leave out is CI's. The PR's Evidence has the command
-  and its output; a reviewer sends back a PR without it. Tested: `LocalRun`, `LocalCommand` and
-  `ListedFixtures` in `tests/static/affected_test.py`, with a stand-in for bats (the list is
   bats's, tested in bats: `tests/fixtures/list.sh`); the brief line: `tests/static/guidelines.py`
   (`WORKER_LINES`). The derivation this replaces (the staload walk and the fixtures' texts, #957's
   stopgap) is deleted.

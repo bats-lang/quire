@@ -16,7 +16,7 @@ staload "procs.sats"
 staload "seeded.sats"
 
 (* The groups CI runs the tests in (tests/groups.json), checked, written in bats (quire#919, from quire#915;
-   keyword: static groups). The first piece of scripts/ci-groups.py moved here: the check that every spec and every
+   keyword: static groups): the check that every spec and every
    static member is in exactly one group of its kind and that every name a group lists exists, the check that the
    `android` project of playwright.config.js runs every spec (#295), and the commands that read the groups:
 
@@ -41,9 +41,12 @@ staload "seeded.sats"
                                              Python's random.Random(S).sample; a number has at most 9 digits);
                                              --run runs them with tests/static/run.sh, then at most --specs N
                                              (default 12) of the specs with dist/debug/gen-pwa test
+     ci_groups <root> select (<status> <path>)...
+                                             what those changes select, with no git and no groups: `e2e <sel>` and
+                                             `static <sel>` (all, none, or the names), the reasons on standard error;
+                                             what ci_groups_test runs the rule's cases with
 
-   Each prints what scripts/ci-groups.py prints, byte for byte. The rule of a path is scripts/affected.py's table
-   (keyword: affected); whether a mutation member runs is asked of tests/static/mutation_check.py, whose lemma parser
+   The rule of a path is the table of rule_of (keyword: affected); whether a mutation member runs is asked of tests/static/mutation_check.py, whose lemma parser
    has its bats form in bats#663.
    A list is a text of lines; a record of a group is a line `<group>\t<member>`. Sizes: a file read is at most
    65536 bytes (tests/groups.json, playwright.config.js, check.yml, mutation_modules.txt), a text at most 524288. *)
@@ -542,7 +545,7 @@ fun does_not_exist {lu:agz}{mu:pos}{nu:nat | nu <= mu}{pf:nat}{pu:int | pf <= pu
         val () = $A.free<byte>(wa)
       in does_not_exist(errs, kind, u, nu, true, f, t, r, nr, fuel - 1) end
 
-(* scripts/ci-groups.py's problems() for one kind *)
+(* The problems of the groups of one kind *)
 fn kind_problems {kn:nat}{lx:agz}{mx:pos}{nx:nat | nx <= mx}{lg:agz}{mg:pos}{ng:nat | ng <= mg}{lr:agz}{mr:pos}{nr:nat | nr <= mr}
   (errs: !$B.builder_v >> $B.builder_v, kind: string kn, x: !$A.arr(byte, lx, mx), nx: int nx,
    g: !$A.arr(byte, lg, mg), ng: int ng, r: !$A.arr(byte, lr, mr), nr: int nr): void = let
@@ -620,7 +623,7 @@ fun name_in {l:agz}{m:pos}{n:nat | n <= m}{f:nat}{u:int | f <= u; u <= n}{p:nat 
     end
   end
 
-(* project_blocks of scripts/ci-groups.py: the span of the last project named android, or none *)
+(* The span of the last project named android, or none *)
 fun projects_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{o:nat | o <= p} .<n - p>.
   (a: !$A.arr(byte, l, m), n: int n, p: int p, depth: int, opened: int o, android: found_span(n)): found_span(n) =
   if p >= n then android
@@ -855,7 +858,7 @@ fn append_output {l:agz}{m:pos | m <= 524288}{n:nat | n <= m} (c: !$A.arr(byte, 
 fn print_txt {l:agz}{m:pos}{n:nat | n <= m} (a: !$A.arr(byte, l, m), n: int n): void = print_span(a, n, 0, n)
 
 (* ============================================================
-   Which e2e specs and static members a change can affect (scripts/affected.py's rule, quire#619; keyword: affected)
+   Which e2e specs and static members a change can affect (quire#619; keyword: affected)
    ============================================================ *)
 
 (* A selection: every name, or the names of a text, one a line *)
@@ -895,7 +898,7 @@ fn sel_join (a: sel, b: sel): sel =
          val () = $A.free<byte>(ba)
        in sel_of(j) end)
 
-(* A glob of the table (affected.py's pattern): `**` any run, `*` a run without a slash, `?` a byte that is no slash,
+(* A glob of the table: `**` any run, `*` a run without a slash, `?` a byte that is no slash,
    matched against the whole path s[si, ns) *)
 fun glob_at {lp:agz}{mp:pos}{np:nat | np <= mp}{ls:agz}{ms:pos}{ns:nat | ns <= ms}
   {pi:nat | pi <= np}{si:nat | si <= ns} .<np - pi, ns - si>.
@@ -929,11 +932,11 @@ fn glob {l:agz}{m:pos}{n:nat | n <= m}{sn:nat} (s: !$A.arr(byte, l, m), n: int n
   val () = $A.free<byte>(pa)
 in r end
 
-(* The rule of affected.py's RULES that covers the path, first match wins: its index, 15 for a path no rule names *)
+(* The rule of the table that covers the path, first match wins: its index, 15 for a path no rule names *)
 fn rule_of {l:agz}{m:pos}{n:nat | n <= m} (s: !$A.arr(byte, l, m), n: int n): int =
   if glob(s, n, ".github/workflows/check.yml") || glob(s, n, ".github/actions/**") || glob(s, n, ".github/bats-version")
      || glob(s, n, ".github/repository-version") || glob(s, n, "tests/groups.json") || glob(s, n, "tests/static/run.sh")
-     || glob(s, n, "scripts/ci-groups.py") || glob(s, n, "scripts/affected.py")
+     || glob(s, n, "tests/static/lints/src/bin/ci_groups.bats") || glob(s, n, "tests/static/lints/src/seeded.bats")
      || glob(s, n, "bats.toml") || glob(s, n, "bats.lock") || glob(s, n, "package.json") || glob(s, n, "package-lock.json")
      || glob(s, n, "playwright.config.js") then 0
   else if glob(s, n, "src/**") || glob(s, n, "assets/**") || glob(s, n, "scripts/sync-clients.env")
@@ -980,7 +983,7 @@ fn put_rule_name (out: !$B.builder_v >> $B.builder_v, r: int): void =
   else if r = 14 then put_s(out, "the static checkers")
   else put_s(out, "unknown path")
 
-(* ---- the e2e modules (affected.py's Tree): every .js, .mjs and .cjs under e2e/, and which imports which ---- *)
+(* ---- the e2e modules: every .js, .mjs and .cjs under e2e/, and which imports which ---- *)
 
 fn is_module_name {l:agz}{m:pos}{n:nat | n <= m} (a: !$A.arr(byte, l, m), n: int n): bool =
   ends_with(a, n, ".js") || ends_with(a, n, ".mjs") || ends_with(a, n, ".cjs")
@@ -1067,7 +1070,7 @@ fun quote_close {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
     else quote_close(a, n, p + 1, q, multiline)
   end
 
-(* affected.py's strip_comments: block comments become a space, line comments nothing, strings and template
+(* A text without its comments: block comments become a space, line comments nothing, strings and template
    literals kept *)
 fun strip_js {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
   (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n, p: int p): void =
@@ -1370,7 +1373,7 @@ fun spec_lines {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
     if e >= n then () else spec_lines(out, a, n, e + 1)
   end
 
-(* affected.py's reaching: the specs that are one of the modules of seen (consumed) or import one, however far;
+(* The specs that are one of the modules of seen (consumed) or import one, however far;
    none is every spec *)
 fn reaching {ls:agz}{ms:pos | ms <= 524288}{ns:nat | ns <= ms}{lr:agz}{mr:pos}{nr:nat | nr <= mr}
   (seen: $A.arr(byte, ls, ms), sn: int ns, recs: !$A.arr(byte, lr, mr), rn: int nr): sel = let
@@ -1436,7 +1439,7 @@ fun named_loop {lm:agz}{mm:pos}{nm:nat | nm <= mm}{p:nat | p <= nm}{lp:agz}{mp:p
     if e >= mn then () else named_loop(out, mods, mn, e + 1, path, pn, f1, u1, two)
   end
 
-(* affected.py's named_in_modules: the specs reaching a module whose text names the path's file (with by_fixture, or
+(* The specs reaching a module whose text names the path's file (with by_fixture, or
    the directory under test/fixtures/ it is in); none named is every spec *)
 fn named_in_modules {lp:agz}{mp:pos}{np:nat | np <= mp}{lm:agz}{mm:pos}{nm:nat | nm <= mm}{lr:agz}{mr:pos}{nr:nat | nr <= mr}
   (path: !$A.arr(byte, lp, mp), pn: int np, by_fixture: bool,
@@ -1546,7 +1549,7 @@ fun put_times {l:agz}{m:pos}{n:nat | n <= m}{f:nat}{u:int | f <= u; u <= n}{k:na
   if k <= 0 then ()
   else (put_sep(out, first); put_r(out, s, n, f, u); put_times(out, s, n, f, u, k - 1, false))
 
-(* ', '.join(sorted(lines)), each as often as it is there *)
+(* ', '.join(sorted(set(lines))): a name once, however often a joined selection holds it *)
 fun join_sorted {l:agz}{m:pos}{n:nat | n <= m}{pf:nat}{pu:int | pf <= pu; pu <= n}{fu:nat} .<fu>.
   (out: !$B.builder_v >> $B.builder_v, s: !$A.arr(byte, l, m), n: int n, has_prev: bool, pf: int pf, pu: int pu,
    first: bool, fuel: int fu): void =
@@ -1556,7 +1559,7 @@ fun join_sorted {l:agz}{m:pos}{n:nat | n <= m}{pf:nat}{pu:int | pf <= pu; pu <= 
     | ~span_none() => ()
     | ~span_at(f, u) => let
         val k = count_eq(s, n, 0, f, u, 0)
-        val () = put_times(out, s, n, f, u, k, first)
+        val () = put_times(out, s, n, f, u, (if k > 0 then 1 else 0): natLte(1), first)
       in join_sorted(out, s, n, true, f, u, false, fuel - 1) end
 
 fn describe_set {l:agz}{m:pos}{n:nat | n <= m} (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n): void =
@@ -1568,13 +1571,13 @@ fn describe_set {l:agz}{m:pos}{n:nat | n <= m} (out: !$B.builder_v >> $B.builder
     val () = join_sorted(out, ma, mn, false, 0, 0, true, mn + 1)
   in $A.free<byte>(ma) end
 
-(* affected.py's describe: all, none, or the names sorted *)
+(* A selection said: all, none, or the names sorted *)
 fn describe (out: !$B.builder_v >> $B.builder_v, s: sel): sel =
   case+ s of
   | ~sel_all() => let val () = put_s(out, "all") in sel_all() end
   | ~sel_set(a, n) => let val () = describe_set(out, a, n) in sel_set(a, n) end
 
-(* affected.py's select over the changes `<status>\t<path>` of c[p, cn), each with its reason appended to why *)
+(* The selection of the changes `<status>\t<path>` of c[p, cn), each with its reason appended to why *)
 fun select_loop {lc:agz}{mc:pos}{nc:nat | nc <= mc}{p:nat | p <= nc}
   {lm:agz}{mm:pos}{nm:nat | nm <= mm}{lr:agz}{mr:pos}{nr:nat | nr <= mr} .<nc - p>.
   (why: !$B.builder_v >> $B.builder_v, te: sel, ts: sel, c: !$A.arr(byte, lc, mc), cn: int nc, p: int p,
@@ -1668,15 +1671,27 @@ datavtype planned =
   | planned_ok of (sel, sel)
   | planned_failed of ()
 
-(* What the change selects (affected.py's select), or everything with no change to go by *)
+(* Whether a change `<status>\t<path>` of c[p, cn) is under e2e/ or test/fixtures/ *)
+fun needs_tree {lc:agz}{mc:pos}{nc:nat | nc <= mc}{p:nat | p <= nc} .<nc - p>.
+  (c: !$A.arr(byte, lc, mc), cn: int nc, p: int p): bool =
+  if p >= cn then false
+  else let
+    val e = line_end(c, cn, p)
+  in
+    if text_is_here(has_text_at(c, cn, p + 2, "e2e/")) || text_is_here(has_text_at(c, cn, p + 2, "test/fixtures/")) then true
+    else if e >= cn then false else needs_tree(c, cn, e + 1)
+  end
+
+(* What the change selects, or everything with no change to go by *)
 fn select_changes {lc:agz}{mc:pos}{nc:nat | nc <= mc}
   (why: !$B.builder_v >> $B.builder_v, c: !$A.arr(byte, lc, mc), cn: int nc): @(sel, sel) =
   if cn <= 0 then let
     val () = put_s(why, "no change to go by: everything\n")
   in @(sel_all(), sel_all()) end
   else let
-    val @(ma, mn) = tree_modules()
-    val @(ra, rn) = tree_records(ma, mn)
+    (* the e2e tree is read only for a change the e2e rules read it for (the e2e modules and files, the test books) *)
+    val @(ma, mn) = (if needs_tree(c, cn, 0) then tree_modules() else txt_of($B.create())): txt
+    val @(ra, rn) = (if mn > 0 then tree_records(ma, mn) else txt_of($B.create())): txt
     val r = select_loop(why, sel_none(), sel_none(), c, cn, 0, ma, mn, ra, rn)
     val () = $A.free<byte>(ma)
     val () = $A.free<byte>(ra)
@@ -1695,7 +1710,7 @@ fn plan_selection {lb:agz}{mb:pos}{nb:nat | nb <= mb}
         val () = $A.free<byte>(ca)
       in planned_ok(se, ss) end
 
-(* ---- what every group runs (ci-groups.py's plan) ---- *)
+(* ---- what every group runs ---- *)
 
 fn sel_parts (s: sel): [l:agz][m:pos | m <= 524288][n:nat | n <= m] @(bool, $A.arr(byte, l, m), int n) =
   case+ s of
@@ -1820,7 +1835,7 @@ in
     end
 end
 
-(* ci-groups.py's affected over the mutation members of the group g[gf, gu): the first that answers 1, or -1 *)
+(* Whether something runs, over the mutation members of the group g[gf, gu): the first that answers 1, or -1 *)
 fun mutation_any {lr:agz}{mr:pos}{nr:nat | nr <= mr}{q:nat | q <= nr}{lg:agz}{mg:pos}{ng:nat | ng <= mg}
   {gf:nat}{gu:int | gf <= gu; gu <= ng}{lb:agz}{mb:pos}{nb:nat | nb <= mb} .<nr - q>.
   (r: !$A.arr(byte, lr, mr), rn: int nr, q: int q, g: !$A.arr(byte, lg, mg), gn: int ng, gf: int gf, gu: int gu,
@@ -1920,7 +1935,7 @@ fn put_compact {l:agz}{m:pos}{n:nat | n <= m}
   val () = put_compact_loop(out, s, n, false, 0, 0, true, first_only, n + 1)
 in put_c(out, 93) end
 
-(* ci-groups.py's jobs_of for one kind: on a pull request or the merge group the groups with something to run, or the
+(* The jobs of one kind: on a pull request or the merge group the groups with something to run, or the
    first group when none has; on any other event every group *)
 fn put_jobs {la:agz}{ma:pos}{na:nat | na <= ma}{lr:agz}{mr:pos}{nr:nat | nr <= mr}
   (out: !$B.builder_v >> $B.builder_v, pull: bool, groups: !$A.arr(byte, la, ma), gn: int na, ran: !$A.arr(byte, lr, mr), rn: int nr): void =
@@ -1955,7 +1970,7 @@ fun put_why {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
     if e >= n then () else if e + 1 >= n then () else put_why(out, a, n, e + 1)
   end
 
-(* plan of ci-groups.py: what every group runs for the change since base (none: everything, and no mutation group);
+(* What every group runs for the change since base (none: everything, and no mutation group);
    full runs every e2e and static group whole and no mutation group (keyword: merge-group mutation, quire#1274).
    False when git or mutation_check.py could not answer. *)
 fn plan_core {lb:agz}{mb:pos}{nb:nat | nb <= mb}
@@ -2312,10 +2327,11 @@ fn add_listing {ln:nat} (out: !$B.builder_v >> $B.builder_v, listing: listing, l
     in $A.free<byte>(da) end
 
 (* ============================================================
-   The local run (ci-groups.py's local, quire#957, #1006; keywords: affected, list-affected)
+   The local run (quire#957, #1006; keywords: affected, list-affected)
    ============================================================ *)
 
 #define LOCAL 14
+#define SELECT 15
 #define E2E_CAP 12
 
 (* --seed: a seed given, or none (one is drawn when a draw needs it) *)
@@ -3082,8 +3098,63 @@ fn checked {la:agz}{an:nat | an <= ARGS_ARRAY}{af:nat | af <= an}{au:int | af <=
       val () = $A.free<byte>(sra)
     in status end
 
+(* ---- select: the table and the import graph over changes given as arguments, with no git and no groups (the
+   test of the rule, ci_groups_test, keyword: affected) ---- *)
+
+(* The arguments from p, pairs `<status> <path>`, as `<status>\t<path>` lines (the status's first byte); false for a
+   status with no path *)
+fun select_args {la:agz}{an:nat | an <= ARGS_ARRAY}{p:nat | p <= an}{fuel:nat} .<fuel>.
+  (out: !$B.builder_v >> $B.builder_v, args: !$A.arr(byte, la, ARGS_ARRAY), an: int an, p: int p, fuel: int fuel): bool =
+  if p >= an then true
+  else if fuel <= 0 then false
+  else let
+    val s1 = arg_end(args, an, p)
+    val q = arg_start(args, an, s1, 1)
+  in
+    if q >= an then false
+    else let
+      val q1 = arg_end(args, an, q)
+      val () = put_r(out, args, an, p, span_head(p, s1, 1))
+      val () = put_c(out, BYTE_TAB_CHAR)
+      val () = put_r(out, args, an, q, q1)
+      val () = put_c(out, BYTE_NL)
+    in select_args(out, args, an, arg_start(args, an, q1, 1), fuel - 1) end
+  end
+
+(* What the changes of the arguments from p select: `e2e <describe>` and `static <describe>` on standard output,
+   each change's reason on standard error *)
+fn select_command {la:agz}{an:nat | an <= ARGS_ARRAY}{p:nat | p <= an}
+  (args: !$A.arr(byte, la, ARGS_ARRAY), an: int an, p: int p): int = let
+  var c : $B.builder_v = $B.create()
+  val whole = select_args(c, args, an, p, an)
+  val @(ca, cn) = txt_of(c)
+in
+  if ~whole then let
+    val () = $A.free<byte>(ca)
+  in ~1 end
+  else let
+    var why : $B.builder_v = $B.create()
+    val @(se, ss) = select_changes(why, ca, cn)
+    val () = $A.free<byte>(ca)
+    var out : $B.builder_v = $B.create()
+    val () = put_s(out, "e2e ")
+    val se = describe(out, se)
+    val () = put_s(out, "\nstatic ")
+    val ss = describe(out, ss)
+    val () = put_c(out, BYTE_NL)
+    val () = sel_free(se)
+    val () = sel_free(ss)
+    val @(oa, on) = txt_of(out)
+    val () = print_txt(oa, on)
+    val () = $A.free<byte>(oa)
+    val @(wa, wn) = txt_of(why)
+    val () = prerr_txt(wa, wn)
+    val () = $A.free<byte>(wa)
+  in 0 end
+end
+
 fn usage (): void = let
-  val () = prerr! ("usage: ci_groups <root> matrix | mutation-groups | members <kind> <group> | base-event <event> | plan <base> [full] | plan-event <event> | affected <group> <base> | e2e <group> <timings-dir> | local <base> [--sample N] [--seed S] [--specs N] [--run <repository>]")
+  val () = prerr! ("usage: ci_groups <root> matrix | mutation-groups | members <kind> <group> | base-event <event> | plan <base> [full] | plan-event <event> | affected <group> <base> | e2e <group> <timings-dir> | local <base> [--sample N] [--seed S] [--specs N] [--run <repository>] | select (<status> <path>)...")
 in prerr_newline() end
 
 (* The arguments: argv[1] the checkout's root, then the command *)
@@ -3113,6 +3184,7 @@ fn run_args {la:agz}{an:nat | an <= ARGS_ARRAY} (args: !$A.arr(byte, la, ARGS_AR
     else if count = 4 && span_is(args, an, c0, c1, "affected") then AFFECTED
     else if count = 4 && span_is(args, an, c0, c1, "e2e") then E2E
     else if count >= 3 && span_is(args, an, c0, c1, "local") then LOCAL
+    else if count >= 2 && span_is(args, an, c0, c1, "select") then SELECT
     else USAGE): int
 in
   if cmd = USAGE then let val () = usage() in 2 end
@@ -3128,7 +3200,7 @@ in
         val () = prerr_newline()
       in 2 end
       else let
-        val status = checked(cmd, args, an, a0, a1, b0, b1)
+        val status = (if cmd = SELECT then select_command(args, an, a0) else checked(cmd, args, an, a0, a1, b0, b1)): int
       in
         if status < 0 then let val () = usage() in 2 end else status
       end

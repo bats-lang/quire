@@ -101,7 +101,7 @@ export default defineConfig({
     // WebView's user agent), its status bar and gesture navigation
     // given as the safe area's insets (fixtures.js), and the app's
     // Android branch where it keys on the platform. Every spec runs
-    // here, never narrowed (scripts/ci-groups.py fails CI if it is); a
+    // here, never narrowed (ci_groups, the check of the groups, fails CI if it is); a
     // spec that cannot apply on Android skips itself, saying why
     {
       name: 'android',

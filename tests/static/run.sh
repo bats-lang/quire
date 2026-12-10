@@ -13,7 +13,7 @@
 # With members named, it runs only those (CI's static groups, in
 # tests/groups.json, each run by a job of its own): `check` (bats check of
 # the app itself), `checkers` (ids.py, case_plus.py, groups.py, with their
-# fixtures, the bats lints anchors, among, ci_groups, pre_push_test, page_state_no_value and proofs_audit with its cases (tests/static/lints, tests/static/proofs-audit), affected_test.py, guidelines.py with its test, e2e_waits.py with its test, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
+# fixtures, the bats lints anchors, among, ci_groups, ci_groups_test, pre_push_test, page_state_no_value and proofs_audit with its cases (tests/static/lints, tests/static/proofs-audit), affected_test.py, guidelines.py with its test, e2e_waits.py with its test, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
 # it runs the checkers and every fixture (the mutation members, which take
 # minutes a module, only when named: mutation/<module>, see below).
 #
@@ -179,9 +179,7 @@ done
 if python3 "$ROOT/tests/static/mutation_test.py" > "$TMP/mutation_test.log" 2>&1; then echo "ok   mutation_test: $(tail -1 "$TMP/mutation_test.log")"
 else echo "FAIL mutation_test:"; cat "$TMP/mutation_test.log"; fail=1; fi
 
-# Which groups a change can affect (scripts/affected.py, quire#619): the
-# rule's cases, the e2e import graph, and the claim of each rule that selects
-# nothing, checked against the text of what could read the path
+# How check.yml's jobs read the plan (affected_test.py, quire#619, #656): the text of the workflow
 if python3 "$ROOT/tests/static/affected_test.py" > "$TMP/affected_test.log" 2>&1; then echo "ok   affected_test: $(tail -1 "$TMP/affected_test.log")"
 else echo "FAIL affected_test:"; cat "$TMP/affected_test.log"; fail=1; fi
 
@@ -247,9 +245,15 @@ if "$lints/dist/debug/page_state_no_value" "$ROOT/tests/static/page_state_no_val
 else echo "FAIL page_state_no_value:"; cat "$TMP/page_state_no_value.log"; fail=1; fi
 
 # Every spec and static member is in exactly one group of tests/groups.json and the android project runs every spec
-# (lints/ci_groups, the bats form of scripts/ci-groups.py's check and matrix, quire#919; keyword: static groups)
+# (lints/ci_groups, quire#919; keyword: static groups)
 if GITHUB_OUTPUT= "$lints/dist/debug/ci_groups" "$ROOT" matrix > "$TMP/ci_groups.out" 2> "$TMP/ci_groups.log"; then echo "ok   ci_groups: $(tail -n 1 "$TMP/ci_groups.log")"
 else echo "FAIL ci_groups:"; cat "$TMP/ci_groups.out" "$TMP/ci_groups.log"; fail=1; fi
+
+# Which groups a change can affect (lints/ci_groups_test, quire#619, quire#919; keyword: affected): the rule's cases
+# (tests/static/affected/cases.txt), the e2e import graph (tests/static/affected/graph), and that every spec and fixture is
+# selected by a change to itself; its last line is `<n> cases, <m> refused`
+if "$lints/dist/debug/ci_groups_test" "$lints/dist/debug/ci_groups" "$ROOT" > "$TMP/ci_groups_test.log" 2>&1; then echo "ok   ci_groups_test: $(tail -n 1 "$TMP/ci_groups_test.log")"
+else echo "FAIL ci_groups_test:"; grep -v '^ok ' "$TMP/ci_groups_test.log"; fail=1; fi
 
 # A reject fixture's expect names the one constructor it is about (lints/among, quire#984, quire#1212): the
 # fixtures here, and the checker's own, each a tree of expects that must pass it (accept/) or fail it with its

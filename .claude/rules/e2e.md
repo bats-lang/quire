@@ -13,7 +13,6 @@ Each group runs every project of `playwright.config.js`: `desktop` and
 `mobile-landscape`, `tablet` and `wide` the specs their `testMatch` names, and
 `android` every spec (#295): a Pixel-class phone, its bars as the safe area's
 insets, and the app's Capacitor played in the page (`androidApp` in
-`e2e/fixtures.js`), so bridge takes its Android branch. `scripts/ci-groups.py`
 fails the run when the `android` project is missing or narrowed (a testMatch,
 testIgnore or grep in it or over the configuration, or a --project or --grep on
 CI's run); a spec that cannot apply on Android skips itself, saying why

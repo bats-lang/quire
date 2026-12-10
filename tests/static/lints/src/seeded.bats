@@ -10,7 +10,7 @@ staload "lint_text.sats"
 staload "procs.sats"
 
 (* Python's random.Random(seed).sample, for the seeded draws of ci_groups' local run (quire#919; keyword: affected):
-   the same seed draws the same members as scripts/ci-groups.py drew. Python's generator is MT19937 seeded by
+   the same seed draws the same members as Python's random module draws. Python's generator is MT19937 seeded by
    init_by_array with the seed's 32-bit digits (one digit here: a seed is a natural int); getrandbits(k) is the top k bits
    of the next tempered word, _randbelow(n) draws getrandbits(bit_length(n)) until it is below n, and sample(population, k)
    takes the pool form (a list it swaps out of) when the population is at most its set size, else the set form (a draw
