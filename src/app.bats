@@ -10,6 +10,7 @@ staload "style.sats"
 staload "size_rules.sats"
 staload "book_rules.sats"
 staload "ruler_rules.sats"
+staload "bookshelf_rules.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload "version.sats"
 
@@ -221,6 +222,8 @@ fn _context_menu (): void = let
   val () = ui_menuitem("card-menu-box", "card-menu-read", "Read")
   val () = ui_menuitem("card-menu-box", "card-menu-info", "Book info")
   val () = ui_menuitem("card-menu-box", "card-menu-collections", "Collections")
+  (* the want-to-read mark, put and taken off here; its words say which (keyword: bookshelf) *)
+  val () = ui_menuitem("card-menu-box", "card-menu-want", "Add to Want to read")
   val () = ui_el("card-menu-box", "card-menu-divider", TDiv, "msep")
   val () = ui_role("card-menu-divider", RSeparator)
   val () = ui_menuitem("card-menu-box", "card-menu-hide", "Hide")
@@ -273,6 +276,31 @@ fn _stats (): void = let
   val () = ui_text_btn("stats-goal", "stats-goal-60", "sbtn", "1 h")
   val () = ui_text_btn("stats-box", "stats-done", "btn btn-p", dismiss_label(DismissScreen()))
 in _hide("stats-panel") end
+
+(* The bookshelf (keyword: bookshelf): a shelf of the spines of the books
+   read and one of the books wanted (library.bats fills them), and the
+   shelf's look the reader chooses, kept with the settings *)
+fn _bookshelf (): void = let
+  val () = ui_el("bats-root", "bookshelf-panel", TDiv, "ovl")
+  val () = ui_el("bookshelf-panel", "bookshelf-box", TDiv, "menu shelfbox look-dark")
+  val () = ui_labelled("bookshelf-box", NDialog, "bookshelf-title")
+  val () = ui_el("bookshelf-box", "bookshelf-title", TDiv, "mtitle")
+  val () = ui_text("bookshelf-title", "Bookshelf")
+  val () = ui_el("bookshelf-box", "bookshelf-read-title", TDiv, "a11yg")
+  val () = ui_text("bookshelf-read-title", "Read")
+  val () = ui_list("bookshelf-box", "bookshelf-read", "shelfrow")
+  val () = ui_el("bookshelf-box", "bookshelf-want-title", TDiv, "a11yg")
+  val () = ui_text("bookshelf-want-title", "Want to read")
+  val () = ui_list("bookshelf-box", "bookshelf-want", "shelfrow")
+  val () = ui_el("bookshelf-box", "bookshelf-look-title", TDiv, "a11yg")
+  val () = ui_text("bookshelf-look-title", "Shelf")
+  val () = ui_el("bookshelf-box", "bookshelf-look", TDiv, "seg")
+  val () = ui_named("bookshelf-look", NGroup, "Shelf")
+  val () = ui_text_btn("bookshelf-look", "bookshelf-look-dark", "sbtn", "Dark wood")
+  val () = ui_text_btn("bookshelf-look", "bookshelf-look-pale", "sbtn", "Pale wood")
+  val () = ui_text_btn("bookshelf-look", "bookshelf-look-painted", "sbtn", "Painted")
+  val () = ui_text_btn("bookshelf-box", "bookshelf-done", "btn btn-p", dismiss_label(DismissScreen()))
+in _hide("bookshelf-panel") end
 
 (* The dictionaries Look up reads without a connection: each one's
    name and language with Remove, and the import of another (its
@@ -414,6 +442,8 @@ fn _library_menu (): void = let
   val () = ui_menuitem("library-menu-box", "menu-about", "About Quire")
   val () = ui_menuitem("library-menu-box", "menu-catalogues", "Catalogues")
   val () = ui_menuitem("library-menu-box", "menu-stats", "Reading statistics")
+  (* the books read and wanted, as spines on a shelf (keyword: bookshelf) *)
+  val () = ui_menuitem("library-menu-box", "menu-bookshelf", "Bookshelf")
   (* the words looked up, kept with their sentence (keyword: vocabulary) *)
   val () = ui_menuitem("library-menu-box", "menu-words", "Words")
   (* the shelves apart from the library, each a screen of its own (#404) *)
@@ -1281,6 +1311,10 @@ implement app_build () = let
   val () = ui_add("bats-root", "style-ruler-rules", TStyle)
   val @(ruler_css, ruler_css_len) = ruler_style()
   val () = ui_text_buf("style-ruler-rules", ruler_css, ruler_css_len)
+  (* the bookshelf's rules, a style element of their own as the ruler's are (keyword: bookshelf) *)
+  val () = ui_add("bats-root", "style-bookshelf-rules", TStyle)
+  val @(bookshelf_css, bookshelf_css_len) = bookshelf_style()
+  val () = ui_text_buf("style-bookshelf-rules", bookshelf_css, bookshelf_css_len)
   val () = ui_add("bats-root", "style-book", TStyle)
   val @(book_css, book_css_len) = book_style()
   val () = ui_text_buf("style-book", book_css, book_css_len)
@@ -1300,6 +1334,7 @@ implement app_build () = let
   val () = _context_menu()
   val () = _collections()
   val () = _stats()
+  val () = _bookshelf()
   val () = _library_menu()
   val () = _sort_menu()
   val () = _collection_menu()

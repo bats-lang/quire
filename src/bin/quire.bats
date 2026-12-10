@@ -240,6 +240,11 @@ fn _library_menu_control (clicked: !target): $R.option(library_menu_control) =
   | Target(bytes, n, _) => ui_library_menu_control(bytes, n, 10)
   | NoTarget() => $R.none()
 
+fn _bookshelf_control (clicked: !target): $R.option(bookshelf_control) =
+  case+ clicked of
+  | Target(bytes, n, _) => ui_bookshelf_control(bytes, n, 10)
+  | NoTarget() => $R.none()
+
 fn _stats_control (clicked: !target): $R.option(stats_control) =
   case+ clicked of
   | Target(bytes, n, _) => ui_stats_control(bytes, n, 10)
@@ -1010,6 +1015,10 @@ fn _menu_open {book:int} (book: int book): void =
       val in_trash = same_shelf(book_numbers.shelf, Trash())
       val () = ui_show("card-menu-restore", in_trash)
       val () = ui_show("card-menu-hide", ~in_trash)
+      (* the want-to-read mark says which way it goes (keyword: bookshelf) *)
+      val () = (if book_numbers.want_to_read > 0 then ui_text("card-menu-want", "Remove from Want to read")
+        else ui_text("card-menu-want", "Add to Want to read"))
+      val () = ui_show("card-menu-want", ~in_trash)
       val () = layer_open(LBookMenu())
     in ui_focus("card-menu-info") end
 
@@ -1581,7 +1590,34 @@ fn _viewed (chosen: layout): void = let
   val () = set_save(lib_state_get())
 in _sort_menu_closed() end
 
-fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 31) = let
+(* The bookshelf's look as the reader chose it: the plank's class on its box, and the choice pressed (keyword: bookshelf) *)
+fn _bookshelf_look_show (): void = let
+  val look = set_shelf_look_get()
+  val () = (case+ look of
+    | ShelfDarkWood() => ui_class("bookshelf-box", "menu shelfbox look-dark")
+    | ShelfPaleWood() => ui_class("bookshelf-box", "menu shelfbox look-pale")
+    | ShelfPainted() => ui_class("bookshelf-box", "menu shelfbox look-painted"))
+  val dark = (case+ look of ShelfDarkWood() => true | _ => false): bool
+  val pale = (case+ look of ShelfPaleWood() => true | _ => false): bool
+  val painted = (case+ look of ShelfPainted() => true | _ => false): bool
+  val () = (if dark then ui_attr("bookshelf-look-dark", APressed, "true") else ui_attr("bookshelf-look-dark", APressed, "false"))
+  val () = (if pale then ui_attr("bookshelf-look-pale", APressed, "true") else ui_attr("bookshelf-look-pale", APressed, "false"))
+in (if painted then ui_attr("bookshelf-look-painted", APressed, "true") else ui_attr("bookshelf-look-painted", APressed, "false")) end
+
+(* The bookshelf opened from the library menu: its shelves made from the library as it is now, in the look chosen (keyword: bookshelf) *)
+fn _bookshelf_open (): void = let
+  val () = lib_bookshelf_render()
+  val () = _bookshelf_look_show()
+  val () = layer_open(LBookshelf())
+in ui_focus("bookshelf-done") end
+
+(* A look chosen: shown at once and kept with the settings, so it is there after a relaunch (keyword: bookshelf) *)
+fn _bookshelf_look (look: shelf_look): void = let
+  val () = set_shelf_look_set(look)
+  val () = _bookshelf_look_show()
+in set_save(lib_state_get()) end
+
+fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
   (* import: from the bar, or from the empty library's message *)
   val listeners = RCons(listeners, OnEl("import-button"), "change", llam(_) => let val () = import_picked() in 0 end)
   val listeners = RCons(listeners, OnEl("empty-import"), "change", llam(_) => let val () = import_picked_empty() in 0 end)
@@ -1685,6 +1721,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 31) = let
            | ~$R.some(CardMenuRead()) => _open_book(book, ReaderChose())
            | ~$R.some(CardMenuInfo()) => _info_open(book)
            | ~$R.some(CardMenuCollections()) => _collections_open(book)
+           | ~$R.some(CardMenuWant()) => lib_want_toggle(book)
            | ~$R.some(CardMenuHide()) => _book_action(book, HideOrRestore())
            | ~$R.some(CardMenuArchive()) => _book_action(book, Archive())
            | ~$R.some(CardMenuTrash()) => _book_action(book, MoveToTrash())
@@ -1828,6 +1865,9 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 31) = let
           val () = stats_show()
           val () = layer_open(LStats())
         in ui_focus("stats-done") end
+        | ~$R.some(MenuBookshelf()) => let
+          val () = layer_close(LLibraryMenu())
+        in _bookshelf_open() end
         | ~$R.some(MenuWords()) => let
           val () = layer_close(LLibraryMenu())
         in words_screen_open() end
@@ -1857,6 +1897,20 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 31) = let
         | ~$R.some(StatsDone()) => layer_close(LStats())
         (* a click outside *)
         | ~$R.some(StatsPanel()) => layer_close(LStats()))
+    in 0 end)
+  (* the bookshelf: a look chosen, or done (or a click outside) (keyword: bookshelf) *)
+  val listeners = RCons(listeners, OnEl("bookshelf-panel"), "click", llam(h) => let
+      val clicked = _target(h)
+      val control = _bookshelf_control(clicked)
+      val () = _target_free(clicked)
+      val () = (case+ control of
+        | ~$R.none() => ()
+        | ~$R.some(BookshelfLookDark()) => _bookshelf_look(ShelfDarkWood())
+        | ~$R.some(BookshelfLookPale()) => _bookshelf_look(ShelfPaleWood())
+        | ~$R.some(BookshelfLookPainted()) => _bookshelf_look(ShelfPainted())
+        | ~$R.some(BookshelfDone()) => layer_close(LBookshelf())
+        (* a click outside *)
+        | ~$R.some(BookshelfPanel()) => layer_close(LBookshelf()))
     in 0 end)
   (* the dictionaries: one removed, or done (or a click outside) *)
   val listeners = RCons(listeners, OnEl("dictionaries-panel"), "click", llam(h) => let
