@@ -15,7 +15,7 @@
 // project's only: a row makes its own context, so another project would play the same row again.
 
 import { test, expect, androidApp } from './fixtures.js';
-import { start, libraryShown, readBook, chapters, openBook, openReadingSettings, readingSettings, reload } from './helpers.js';
+import { start, libraryShown, bookPage, readBook, chapters, openReadingSettings, readingSettings, reload } from './helpers.js';
 
 const WINDOWS_CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const LINUX_CHROME = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -104,9 +104,9 @@ test('the Design setting chooses the look over the device\'s, and keeps it', asy
   await expect(root).toHaveAttribute('data-look', 'hig');
   await expect(design.getByRole('button', { name: 'Apple' })).toHaveAttribute('aria-pressed', 'true');
   await reload(page);
-  await expect(libraryShown(page)).toBeVisible();
+  // the book that was open is open again (as in settings.spec.js)
+  await expect(bookPage(page)).toBeVisible();
   await expect(root).toHaveAttribute('data-look', 'hig');
-  await openBook(page, 'Designed');
   await openReadingSettings(page, 'Look');
   await expect(design.getByRole('button', { name: 'Apple' })).toHaveAttribute('aria-pressed', 'true');
   await design.getByRole('button', { name: 'Device' }).click();
