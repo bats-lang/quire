@@ -29,10 +29,12 @@ staload "procs.sats"
                                              static_jobs to $GITHUB_OUTPUT, the reasons to $GITHUB_STEP_SUMMARY (#619)
      ci_groups <root> plan-event <event>     plan for the workflow's event (#1196)
      ci_groups <root> affected <group> <base> yes when the group has something to run for that change, else no
+     ci_groups <root> e2e <group> <timings>  playwright's --list names exactly the group's specs (#1202), then
+                                             dist/debug/gen-pwa test runs them, its JSON reports in <timings>
 
    Each prints what scripts/ci-groups.py prints, byte for byte. The rule of a path is scripts/affected.py's table
    (keyword: affected); whether a mutation member runs is asked of tests/static/mutation_check.py, whose lemma parser
-   has its bats form in bats#663. local and e2e are still scripts/ci-groups.py's until their piece of quire#919.
+   has its bats form in bats#663. local is still scripts/ci-groups.py's until its piece of quire#919.
    A list is a text of lines; a record of a group is a line `<group>\t<member>`. Sizes: a file read is at most
    65536 bytes (tests/groups.json, playwright.config.js, check.yml, mutation_modules.txt), a text at most 524288. *)
 
@@ -1977,6 +1979,141 @@ end
    The commands
    ============================================================ *)
 
+(* ============================================================
+   e2e <group> <timings-dir>: playwright's filters name exactly the group's specs (#1202), then gen-pwa test runs
+   them (pwa#82, #499), each run's JSON report in the timings directory
+   ============================================================ *)
+
+fn put_spec_arg {l:agz}{m:pos}{n:nat | n <= m}{t:nat}{e:int | t <= e; e <= n}
+  (out: !$B.builder_v >> $B.builder_v, keep: bool, a: !$A.arr(byte, l, m), n: int n, t: int t, e: int e): void =
+  if keep then (if t < e then (put_s(out, "e2e/"); put_r(out, a, n, t + 1, e); put_c(out, 0)) else ()) else ()
+
+fn put_plural (out: !$B.builder_v >> $B.builder_v, count: int): void = if count = 1 then () else put_c(out, 115)
+
+(* The arguments e2e/<spec> of the group's records r[q, rn); how many *)
+fun spec_args {l:agz}{m:pos}{n:nat | n <= m}{q:nat | q <= n}{lg:agz}{mg:pos}{ng:nat | ng <= mg}
+  {gf:nat}{gu:int | gf <= gu; gu <= ng} .<n - q>.
+  (out: !$B.builder_v >> $B.builder_v, r: !$A.arr(byte, l, m), n: int n, q: int q,
+   g: !$A.arr(byte, lg, mg), ng: int ng, gf: int gf, gu: int gu, count: int): int =
+  if q >= n then count
+  else let
+    val e = line_end(r, n, q)
+    val t = tab_in(r, n, q, e)
+    val mine = (if t >= e then false else cmp_loop(r, n, q, t, g, ng, gf, gu) = 0): bool
+    val () = put_spec_arg(out, mine, r, n, t, e)
+    val count2 = (if mine then count + 1 else count): int
+  in
+    if e >= n then count2 else spec_args(out, r, n, e + 1, g, ng, gf, gu, count2)
+  end
+
+fn is_line_break (c: int): bool = c = BYTE_NL || c = BYTE_RETURN
+
+(* a[0, n) without its last line break (\r\n, \n or \r) *)
+fn without_break {l:agz}{m:pos}{n:nat | n <= m} (a: !$A.arr(byte, l, m), n: int n): [u:nat | u <= n] int u =
+  if n <= 0 then 0
+  else if byte_in(a, n, n - 1) = BYTE_NL then
+    (if n >= 2 then (if byte_in(a, n, n - 2) = BYTE_RETURN then n - 2 else n - 1) else n - 1)
+  else if byte_in(a, n, n - 1) = BYTE_RETURN then n - 1
+  else n
+
+fun line_start {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<p>.
+  (a: !$A.arr(byte, l, m), n: int n, p: int p): [f:nat | f <= p] int f =
+  if p <= 0 then 0
+  else if is_line_break(byte_in(a, n, p - 1)) then p
+  else line_start(a, n, p - 1)
+
+(* The last line of a[0, n), as str.splitlines()[-1] gives it, or nothing *)
+fn last_line {l:agz}{m:pos}{n:nat | n <= m} (a: !$A.arr(byte, l, m), n: int n): [f:nat][u:int | f <= u; u <= n] @(int f, int u) = let
+  val u = without_break(a, n)
+  val f = line_start(a, n, u)
+in @(f, u) end
+
+fn mkdir_at {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{k:pos | k <= n} (a: !$A.arr(byte, l, m), n: int n, k: int k): void = let
+  val @(pa, pn) = txt_sub(a, n, 0, k)
+in
+  if pn <= 0 then $A.free<byte>(pa)
+  else let
+    val ca = exact_of(pa, pn)
+    val () = $A.free<byte>(pa)
+    val @(fz, bv) = $A.freeze<byte>(ca)
+    val () = $R.discard<int><$F.io_error>($F.file_mkdir(bv, pn, 493))
+    val () = $A.drop<byte>(fz, bv)
+  in $A.free<byte>($A.thaw<byte>(fz)) end
+end
+
+(* os.makedirs(path, exist_ok=True) of a[0, n): each directory of the path made, a failure left to what follows *)
+fun make_dirs_loop {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
+  (a: !$A.arr(byte, l, m), n: int n, p: int p): void =
+  if p >= n then ()
+  else let
+    val e = find_byte(a, n, p, BYTE_SLASH)
+    val () = (if e > 0 then mkdir_at(a, n, e) else ())
+  in
+    if e >= n then () else make_dirs_loop(a, n, e + 1)
+  end
+
+fn run_e2e {l:agz}{m:pos}{n:nat | n <= m}{lg:agz}{mg:pos}{ng:nat | ng <= mg}{gf:nat}{gu:int | gf <= gu; gu <= ng}
+  {lt:agz}{mt:pos | mt <= 524288}{nt:nat | nt <= mt}
+  (r: !$A.arr(byte, l, m), rn: int n, g: !$A.arr(byte, lg, mg), gn: int ng, gf: int gf, gu: int gu,
+   timings: !$A.arr(byte, lt, mt), tn: int nt): int = let
+  var specs : $B.builder_v = $B.create()
+  val count = spec_args(specs, r, rn, 0, g, gn, gf, gu, 0)
+  val @(sa, sn) = txt_of(specs)
+  var c : $B.builder_v = $B.create()
+  val () = arg_s(c, "npx")
+  val () = arg_s(c, "playwright")
+  val () = arg_s(c, "test")
+  val () = arg_s(c, "--list")
+  val () = put_a(c, sa, sn)
+  val listed = out_of("npx", c)
+  val matched = (case+ listed of
+    | ~ran_not_started(_) => let
+        val () = print_newline()
+      in false end
+    | ~ran_end(_, oa, on) => let
+        val @(f, u) = last_line(oa, on)
+        val () = print_span(oa, on, f, u)
+        val () = print_newline()
+        var want : $B.builder_v = $B.create()
+        val () = put_s(want, " in ")
+        val () = put_i(want, count)
+        val () = put_s(want, " file")
+        val () = put_plural(want, count)
+        val @(wa, wn) = txt_of(want)
+        val ok = (if u - f >= wn then cmp_loop(oa, on, u - wn, u, wa, wn, 0, wn) = 0 else false): bool
+        val () = $A.free<byte>(wa)
+        val () = $A.free<byte>(oa)
+      in ok end): bool
+in
+  if ~matched then let
+    val () = $A.free<byte>(sa)
+    val () = print! ("::error::the group's filters do not name exactly its ", count, " specs")
+    val () = print_newline()
+  in 1 end
+  else let
+    val () = make_dirs_loop(timings, tn, 0)
+    val () = (if tn > 0 then mkdir_at(timings, tn, tn) else ())
+    var g2 : $B.builder_v = $B.create()
+    val () = arg_s(g2, "dist/debug/gen-pwa")
+    val () = arg_s(g2, "test")
+    val () = arg_s(g2, "--timings")
+    val () = arg_a(g2, timings, tn)
+    val () = arg_s(g2, "--")
+    val () = arg_s(g2, "--reporter=list,html,json,./e2e/evidence-reporter.js")
+    val () = put_a(g2, sa, sn)
+    val () = $A.free<byte>(sa)
+    val @(ga, gk) = txt_of(g2)
+    val status = run_inherit("dist/debug/gen-pwa", ga, gk)
+    val () = $A.free<byte>(ga)
+  in
+    if status < 0 then let
+      val () = prerr! ("error: dist/debug/gen-pwa could not be started")
+      val () = prerr_newline()
+    in 1 end
+    else status
+  end
+end
+
 (* The commands: 0 none (the usage), 1 matrix, 2 mutation-groups, 3 members e2e, 4 members static,
    5 base-event of a pull request or the merge group, 6 base-event of any other event, 7 plan, 8 plan full,
    9 plan-event of a pull request, 10 plan-event of the merge group, 11 plan-event of any other event, 12 affected *)
@@ -1993,6 +2130,7 @@ end
 #define PLAN_MERGE 10
 #define PLAN_OTHER 11
 #define AFFECTED 12
+#define E2E 13
 
 fn print_output (b: $B.builder_v): void = let
   val @(ba, bn) = txt_of(b)
@@ -2216,6 +2354,12 @@ fn run_command {la:agz}{an:nat | an <= ARGS_ARRAY}{af:nat | af <= an}{au:int | a
          val status = write_plan(ba, bn, cmd = PLAN_MERGE, true, eg, egn, er, ern, sg, sgn, sr, srn)
          val () = $A.free<byte>(ba)
        in status end)
+  else if cmd = E2E then
+    (if lines_has(eg, egn, 0, args, an, af, au) then let
+       val @(ta, tn) = txt_sub(args, an, gs, ge)
+       val status = run_e2e(er, ern, args, an, af, au, ta, tn)
+       val () = $A.free<byte>(ta)
+     in status end else ~1)
   else if cmd = AFFECTED then
     (if lines_has(eg, egn, 0, args, an, af, au) || lines_has(sg, sgn, 0, args, an, af, au) then let
        val @(ba, bn) = txt_sub(args, an, gs, ge)
@@ -2294,7 +2438,7 @@ fn checked {la:agz}{an:nat | an <= ARGS_ARRAY}{af:nat | af <= an}{au:int | af <=
     in status end
 
 fn usage (): void = let
-  val () = prerr! ("usage: ci_groups <root> matrix | mutation-groups | members <kind> <group> | base-event <event> | plan <base> [full] | plan-event <event> | affected <group> <base>")
+  val () = prerr! ("usage: ci_groups <root> matrix | mutation-groups | members <kind> <group> | base-event <event> | plan <base> [full] | plan-event <event> | affected <group> <base> | e2e <group> <timings-dir>")
 in prerr_newline() end
 
 (* The arguments: argv[1] the checkout's root, then the command *)
@@ -2322,6 +2466,7 @@ fn run_args {la:agz}{an:nat | an <= ARGS_ARRAY} (args: !$A.arr(byte, la, ARGS_AR
       (if span_is(args, an, a0, a1, "pull_request") then PLAN_PULL
        else if span_is(args, an, a0, a1, "merge_group") then PLAN_MERGE else PLAN_OTHER)
     else if count = 4 && span_is(args, an, c0, c1, "affected") then AFFECTED
+    else if count = 4 && span_is(args, an, c0, c1, "e2e") then E2E
     else USAGE): int
 in
   if cmd = USAGE then let val () = usage() in 2 end

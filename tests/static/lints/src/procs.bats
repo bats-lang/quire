@@ -542,6 +542,27 @@ in
     in ran_end(status, oa, 0) end
 end
 
+(* As run_out, with every stream the parent's: the child's status, or -1 when it could not be started *)
+#pub fn run_inherit {sn:nat | sn < 524288}{l:agz}{m:pos}{n:nat | n <= m}
+  (cmd: string sn, c: !$A.arr(byte, l, m), n: int n): int
+
+implement run_inherit (cmd, c, n) = let
+  val (nul | pa) = $P.path_of_string_proved(cmd)
+  val @(fp, bp) = $A.barr_freeze(pa)
+  val r = $P.spawn_inherit_env_proved(nul | bp, args_of(c, n, 0), $P.inherit(), $P.inherit(), $P.inherit())
+  val () = $A.cborrow_drop(fp, bp)
+  val () = $A.barr_free($A.barr_thaw(fp))
+in
+  case+ r of
+  | ~$R.err(_) => ~1
+  | ~$R.ok(sp) => let
+      val+ ~$P.spawn_pipes_mk(child, i, o, e) = sp
+      val+ ~$P.pipe_none() = i
+      val+ ~$P.pipe_none() = o
+      val+ ~$P.pipe_none() = e
+    in status_of($P.child_wait_outcome(child)) end
+end
+
 (* ============================================================
    The sha256 of a file, as 64 lowercase hex digits
    ============================================================ *)
