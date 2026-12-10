@@ -5810,22 +5810,22 @@ fun _font_jobs_collect {file_size:pos}{name_offset,dir_len:nat | name_offset + d
       val () = (if !_font_total < 64 then _font_job_push(serial, file_size, name_offset, dir_len, bytes, n, cells, all, number, o, k, 0) else ())
     in _font_jobs_collect(serial, file_size, name_offset, dir_len, bytes, n, cells, all, rest) end
 
-(* The font text either added as a face of the container of the chapter, when the chapter is still the one in hand *)
+(* The font held by outside_font_read added as a face of the container of the chapter last shown, when the chapter is still the one in hand,
+   else dropped. A font is bytes, not text: it is not read through the text plan, which refuses what is no text (keyword: book fonts) *)
 fn _font_added {face:nat | face < 32}{weight:int | 1 <= weight; weight <= 1000}{style:int | 0 <= style; style <= 2}
-  (generation: int, face: int face, weight: int weight, style: int style, either: text_either): int =
-  case+ either of
-  | ~TextEither(taken, length, own | owner, array, size, as_outside) => let
-      val @(frozen, cells) = $A.barr_freeze(array)
-      val added = (if as_outside then (if generation = !_load_generation then let
-          prval OUTSIDE_OPT_yes(readable) = own
-          val added = outside_face_add(readable | cells, 0, size, face, weight, style)
-        in (if added then 1 else 0) end
-        else 0) else 0): int
-      val () = $A.cborrow_drop(frozen, cells)
-      val () = text_give_back(owner, $A.barr_thaw(frozen))
-    in added end
-  | ~TextEitherNone() => 0
-  | ~TextEitherNoRoom() => 0
+  (generation: int, face: int face, weight: int weight, style: int style, held: bool): int =
+  if held then
+    (if generation = !_load_generation then (if outside_font_added(face, weight, style) then 1 else 0)
+     else let val () = outside_font_drop() in 0 end)
+  else 0
+
+(* The bytes of the font entry, held when they are the sum the archive states *)
+fn _font_bytes {file_size:pos}{data_offset:nat}{data_size:pos | data_offset + data_size <= file_size; data_size <= 268435456}{name_offset:nat}
+  (serial: int, file_size: int file_size, data_offset: int data_offset, data_size: int data_size, method: $Z.compression, name_offset: int name_offset)
+  : $P.promise(bool, $P.Chained) =
+  case+ book_entry_sum(serial, name_offset) of
+  | ~SumUnknown() => $P.ret<bool>(false)
+  | ~SumKnown(want_high, want_low) => outside_font_read(file_size, data_offset, data_size, method, want_high, want_low)
 
 fun _font_jobs_chain {count:nat} .<count>.
   (serial: int, generation: int, jobs: font_jobs(count)): $P.promise(int, $P.Chained) =
@@ -5834,9 +5834,11 @@ fun _font_jobs_chain {count:nat} .<count>.
   | ~FontJobsCons(fs, data_offset, data_size, method, name_offset, face, weight, style, rest) =>
     if generation <> !_load_generation then let val () = _font_jobs_free(rest) in $P.ret<int>(0) end
     else
-      $P.and_then<text_either><int>(_chapter_text(serial, generation, fs, data_offset, data_size, method, name_offset), llam(either) =>
-        $P.and_then<int><int>(_font_jobs_chain(serial, generation, rest), llam(more) =>
-          $P.ret<int>(_font_added(generation, face, weight, style, either) + more)))
+      $P.and_then<bool><int>(_font_bytes(serial, fs, data_offset, data_size, method, name_offset), llam(held) => let
+        val added = _font_added(generation, face, weight, style, held)
+      in
+        $P.and_then<int><int>(_font_jobs_chain(serial, generation, rest), llam(more) => $P.ret<int>(added + more))
+      end)
 
 (* The byte at offset + i, lower-cased as CSS reads an identifier, is the letter i of text (keyword: book first-letter) *)
 fn _ascii_lower (value: int): int = if value >= 65 then (if value <= 90 then value + 32 else value) else value
