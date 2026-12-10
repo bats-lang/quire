@@ -87,4 +87,48 @@ assert.equal(testBudgetMs({ currentMs: 0, elapsedMs: 1000, layoutMs: 2000, layou
 assert.equal(testBudgetMs({ currentMs: 90000, elapsedMs: 1000, layoutMs: 100, layouts: 10, markedLayouts: 5 }), 90000, 'never below the config');
 assert.equal(testBudgetMs({ currentMs: 0, elapsedMs: 0, layoutMs: 60000, layouts: 1, markedLayouts: 0 }), FIXED_MS + LAYOUT_CAP_MS, 'a layout is taken as the cap bounds it');
 
+// quire#1389, the merge group of #1377 (2026-12-09): the same test, replayed on
+// a fake clock. The reading was 1143.5 ms, taken 7771 ms into the test while
+// the other three workers had not yet begun their layouts of this spec; from
+// then the layout cost 3.5 s (the long tasks of its page-timing: 3.4 to 4.5 s,
+// the first arrangement of two columns 8.4 s) on the same four cores. The
+// test was given 105529 ms and was at the second device when it ran out at
+// 104.7 s. Each step ends where the runner's cost takes it, and the test's
+// timeout, as it is then, must not be passed. Nothing sleeps and no layout is
+// timed: the reading the fake page gives is the cost at the clock it is read.
+{
+  const READ_AT_MS = 7771, LOADED_MS = 3500, QUIET_MS = 1143.5;
+  let clock = 0;
+  const realNow = Date.now;
+  Date.now = () => clock;
+  try {
+    const costNow = () => (clock <= READ_AT_MS + 2 * QUIET_MS ? QUIET_MS : LOADED_MS);
+    const page = { evaluate: async () => { const cost = costNow(); clock += cost; return cost; } };
+    const info = testInfoAt(90000);
+    clock = READ_AT_MS;
+    const budget = await layoutBudget(page, info, 0, { layouts: 20, markedLayouts: 24 });
+    assert.equal(budget.layoutMs, QUIET_MS, 'the first reading is the quiet one');
+    // what the spec does, in order, each layout at what the runner costs now,
+    // and whether the spec calls follow before it: not before the first
+    // arrangement (arrange runs right after layoutBudget), then before each
+    // highlight round (highlightAll) and before the rest
+    const steps = [
+      ['the first arrangement of two columns', 1, 8400, false],
+      ...[1, 2, 3, 4].map(round => [`highlight round ${round}`, 5, LOADED_MS, true]),
+      ['the rest of the test', 20, LOADED_MS, true],
+    ];
+    let left = { layouts: 20, markedLayouts: 24 };
+    for (const [name, layouts, cost, follows] of steps) {
+      if (follows) await budget.follow(page, left);
+      clock += layouts * cost;
+      if (name.startsWith('highlight')) left = { ...left, markedLayouts: left.markedLayouts - 6 };
+      assert.ok(clock <= info.timeout, `${name} ends at ${clock} ms, past the test's timeout of ${info.timeout} ms`);
+    }
+    clock += FIXED_MS;
+    assert.ok(clock <= info.timeout, `the test ends at ${clock} ms, past its timeout of ${info.timeout} ms`);
+  } finally {
+    Date.now = realNow;
+  }
+}
+
 console.log(`layout-cap: ok (cap ${LAYOUT_CAP_MS} ms)`);

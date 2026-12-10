@@ -351,7 +351,7 @@ def plan(groups, changes, tree, mutation_runs):
         chosen = [member for member in members
                   if not member.startswith('mutation/') and (picked.static == ALL or member in picked.static)]
         # every member needs the compiler's setup: `checkers` reads the package repository
-        # (page_state_no_value.py and lints/proofs_audit --lock read the package repository, quire#1156)
+        # (lints/page_state_no_value and lints/proofs_audit --lock read the package repository, quire#1156)
         result['static'][group] = {'members': ' '.join(chosen), 'bats': bool(chosen)}
     return result
 
