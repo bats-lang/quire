@@ -372,6 +372,30 @@ test('the ring is read in both forms the kernel prints a futex call in (6.18 wit
   }
 });
 
+test('a ring file that is not valid gzip is a rejection of its reader, and the process that read it goes on (#1387, CI run 48404368280)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // the file of CI's watchdog: a member, zeros where another capture's write left a hole, then bytes that begin no member, in the next 64 KiB the file stream reads.
+  // The Gunzip ends what it gives at the zeros, readline closes, and the error of the next bytes came with no listener: the process ended. And bytes that are no gzip at all.
+  const member = gzipSync('# entries-in-buffer/entries-written: 1/1   #P:4\n  chrome-headless-3289    [003] .....   239.953428: sched_switch: prev_comm=x prev_pid=3289 prev_prio=120 prev_state=S ==> next_comm=y\n');
+  const files = { hole: Buffer.concat([member, Buffer.alloc(65536 - member.length), Buffer.alloc(65536, 'two captures written into one file\n')]), 'no gzip': Buffer.from('not a gzip member\n') };
+  // each reader runs in a process of its own, as the watchdog's does: an error with no listener ends that process, not the test's
+  const script = `import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'flight-recorder.js')).href)}).then(async (recorder) => {
+    const file = process.argv[1];
+    const futex = await recorder.futexAnalysis(file, { address: '7ffe33dd6610', tid: 3289 }).catch((error) => ({ error: String(error && error.message || error) }));
+    const seen = await recorder.ringSeen(file, { never: /no line has this/ }).catch((error) => ({ error: String(error && error.message || error) }));
+    process.stdout.write(JSON.stringify({ futex, seen }) + '\\n');
+  });`;
+  for (const [name, bytes] of Object.entries(files)) {
+    const file = testInfo.outputPath(`ring-${name.replace(' ', '-')}.txt.gz`);
+    writeFileSync(file, bytes);
+    const ran = spawnSync(process.execPath, ['-e', script, file], { encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL' });
+    expect(ran.status, `${name}: the reading process goes on to its end: ${ran.stderr.slice(0, 400)}`).toBe(0);
+    const answer = JSON.parse(ran.stdout.trim().split('\n').pop());
+    expect(answer.futex, `${name}: futexAnalysis rejects with zlib's error, which the watchdog's catch keeps in its report`).toEqual({ error: 'incorrect header check' });
+    expect(answer.seen, `${name}: and ringSeen`).toEqual({ error: 'incorrect header check' });
+  }
+});
+
 test('a missing symbol file: the frames stay unnamed, and the capture says why and keeps what resolves them later', async ({}, testInfo) => {
   desktopOnly(testInfo);
   const id = 'c97a9c1daed9622d2d0f626ce0e85170e6e105f2';
