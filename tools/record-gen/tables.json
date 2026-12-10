@@ -67,5 +67,5 @@
       ]
     }
   ],
-  "releases": [["prog", "bb473e5"], ["tdir", "04dcf63"], ["snum", "6002bcf"], ["want", "PENDING"]]
+  "releases": [["prog", "bb473e5"], ["tdir", "04dcf63"], ["snum", "6002bcf"], ["want", "9d0da5e"]]
 }
