@@ -108,15 +108,18 @@ assert.equal(testBudgetMs({ currentMs: 0, elapsedMs: 0, layoutMs: 60000, layouts
     clock = READ_AT_MS;
     const budget = await layoutBudget(page, info, 0, { layouts: 20, markedLayouts: 24 });
     assert.equal(budget.layoutMs, QUIET_MS, 'the first reading is the quiet one');
-    // what the spec does, in order, each layout at what the runner costs now
+    // what the spec does, in order, each layout at what the runner costs now,
+    // and whether the spec calls follow before it: not before the first
+    // arrangement (arrange runs right after layoutBudget), then before each
+    // highlight round (highlightAll) and before the rest
     const steps = [
-      ['the first arrangement of two columns', 1, 8400],
-      ...[1, 2, 3, 4].map(round => [`highlight round ${round}`, 5, LOADED_MS]),
-      ['the rest of the test', 20, LOADED_MS],
+      ['the first arrangement of two columns', 1, 8400, false],
+      ...[1, 2, 3, 4].map(round => [`highlight round ${round}`, 5, LOADED_MS, true]),
+      ['the rest of the test', 20, LOADED_MS, true],
     ];
     let left = { layouts: 20, markedLayouts: 24 };
-    for (const [name, layouts, cost] of steps) {
-      await budget.follow(page, left);
+    for (const [name, layouts, cost, follows] of steps) {
+      if (follows) await budget.follow(page, left);
       clock += layouts * cost;
       if (name.startsWith('highlight')) left = { ...left, markedLayouts: left.markedLayouts - 6 };
       assert.ok(clock <= info.timeout, `${name} ends at ${clock} ms, past the test's timeout of ${info.timeout} ms`);

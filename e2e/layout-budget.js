@@ -9,15 +9,18 @@
 //
 // The measure is `bareFrameMs`, Chrome's own time to lay out and draw a copy
 // of the page's DOM here and now, so a slow runner is slow in it as in the
-// page. It is read once, before the test has made a mark, and a layout once
-// marks exist costs more than it (#600, 2026-12-08): the failing run read
+// page. It is read as the test begins, before it has made a mark, and again
+// at each `follow` (below), and a layout once marks exist costs more than the
+// reading taken before them (#600, 2026-12-08): the failing run read
 // 1.85 s, and its 24 layouts in the four highlight rounds took 2.3 to 3.2 s
 // each (61 s for the rounds; the 83 s the first model gave the whole test was
 // below its 90 s floor, and the test needed 98.5 s). So the budget is made
 // from the layouts the test will do: each one a step of the test is answered
 // after, counted by the test (`markedLayouts` where marks exist, `layouts`
 // before them), at the cost the reading gives, the marked ones MARKED_TIMES
-// as much (3.2 / 1.85 = 1.7, given 2). Nothing is read of the machine's
+// as much (3.2 / 1.85 = 1.7, given 2). One reading at the start did not hold
+// either (#1389: the load of the runner grew after it), so the test reads the
+// layout again where its state changes. Nothing is read of the machine's
 // speed but the layout itself, and nothing waits for a time to pass.
 //
 // The time Playwright takes after a failed test (the 37.9 s of After Hooks,
@@ -41,9 +44,10 @@ export function testBudgetMs({ currentMs, elapsedMs, layoutMs, layouts, markedLa
 }
 
 /** Measures the layout the page is in and makes the test's budgets from it:
-    the test's timeout (set once, never lowered) and the timeout of an
-    assertion that follows a layout. Notes what was measured in the test's
-    attachments, so a failure shows the layout it was given.
+    the test's timeout (set here and again at each `follow`, never lowered)
+    and the timeout of an assertion that follows a layout. Notes what was
+    measured in the test's attachments, so a failure shows the layout it was
+    given.
     `layouts` and `markedLayouts` are what the test counts it will do (see
     above). `startedAt` is `Date.now()` taken as the test began: Playwright's timeout
     counts from there, so what has run already is part of it.
