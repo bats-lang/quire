@@ -1,64 +1,63 @@
 name: check
 
 env:
-  UPLOAD_ATTEMPTS: 2
   UPLOAD_RETRY_WAIT_SECONDS: 60
 
 jobs:
-  build:
+  checked:
     runs-on: ubuntu-24.04
+    outputs:
+      app_artifact: ${{ steps.upload-checked-app.outputs.name }}
     steps:
-      - name: Upload quire-android
-        id: upload-android
-        if: steps.app.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: quire-android
-          path: dist/android
-          retention-days: 1
-
-      - name: Upload quire-gen-pwa
-        id: upload-gen-pwa
-        if: steps.app.outcome == 'success'
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: quire-gen-pwa
-          path: dist/gen-pwa
-          retention-days: 1
-
-      - name: Wait to upload quire-gen-pwa again
-        if: steps.upload-gen-pwa.outcome == 'failure'
-        run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"
-
-      - name: Upload quire-gen-pwa again
-        if: steps.upload-gen-pwa.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: quire-gen-pwa
-          path: dist/gen-pwa
-          retention-days: 1
-          overwrite: true
-
       - name: Upload quire-app-checked
         id: upload-checked-app
         if: steps.app.outcome == 'success'
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@2e9ba28170884b221595afc429dc77654fac1e77 # repository-prototype main 2e9ba28
         with:
           name: quire-app-checked
           path: dist/checked-app
           retention-days: 1
+          wait-seconds: ${{ env.UPLOAD_RETRY_WAIT_SECONDS }}
 
-      - name: Wait to upload quire-app-checked again
-        if: steps.upload-checked-app.outcome == 'failure'
-        run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"
-
-      - name: Upload quire-app-checked again
-        if: steps.upload-checked-app.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      android_artifact: ${{ steps.upload-android.outputs.name }}
+      gen_pwa_artifact: ${{ steps.upload-gen-pwa.outputs.name }}
+    steps:
+      - name: Upload quire-gen-pwa
+        id: upload-gen-pwa
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@2e9ba28170884b221595afc429dc77654fac1e77 # repository-prototype main 2e9ba28
         with:
-          name: quire-app-checked
-          path: dist/checked-app
+          name: quire-gen-pwa
+          path: dist/gen-pwa
           retention-days: 1
-          overwrite: true
+          wait-seconds: ${{ env.UPLOAD_RETRY_WAIT_SECONDS }}
+
+  e2e:
+    needs: [build, checked]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download the checked app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.checked.outputs.app_artifact }}
+          path: build
+
+      - name: Download quire-android
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.android_artifact }}
+          path: dist
+
+      - name: Download quire-gen-pwa
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.gen_pwa_artifact }}
+          path: dist/debug
+
+  android:
+    needs: [build, checked]
+    uses: bats-lang/pwa/.github/workflows/android.yml@a6cfef20d6513c0d5d86c8e99637fa8437a24bb5 # pwa main a6cfef2
+    with:
+      artifact: ${{ needs.build.outputs.android_artifact }}

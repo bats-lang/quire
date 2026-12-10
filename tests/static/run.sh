@@ -13,7 +13,7 @@
 # With members named, it runs only those (CI's static groups, in
 # tests/groups.json, each run by a job of its own): `check` (bats check of
 # the app itself), `checkers` (ids.py, case_plus.py, groups.py, with their
-# fixtures, the bats lints anchors, among, pre_push_test, proofs_audit and e2e_waits with their cases (tests/static/lints, tests/static/proofs-audit, tests/static/e2e_waits), affected_test.py, guidelines.py with its test, page_state_no_value.py, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
+# fixtures, the bats lints anchors, among, pre_push_test, page_state_no_value, proofs_audit and e2e_waits with their cases (tests/static/lints, tests/static/proofs-audit, tests/static/e2e_waits), affected_test.py, guidelines.py with its test, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
 # it runs the checkers and every fixture (the mutation members, which take
 # minutes a module, only when named: mutation/<module>, see below).
 #
@@ -257,8 +257,11 @@ for d in "$ROOT"/tests/static/e2e_waits/reject/*/; do
 done
 
 # The page-state script of the locked pwa package names a DevTools answer with no value
-# (page_state_no_value.py, quire#1141, pwa#335; keyword: android-smoke)
-if python3 -B -I "$ROOT/tests/static/page_state_no_value.py" "$ROOT" "$repository" > "$TMP/page_state_no_value.log" 2>&1; then echo "ok   page_state_no_value: $(tail -1 "$TMP/page_state_no_value.log")"
+# (lints/page_state_no_value, quire#1141, pwa#335, quire#1215; keyword: android-smoke): the cases of
+# tests/static/page_state_no_value (named/ must exit 0 with the text, old/ must die: the control) are run
+# against the answer functions of the archive bats.lock names, read from the package repository; it exits 1 when a
+# case is refused and its last line is `<n> cases, <m> refused`
+if "$lints/dist/debug/page_state_no_value" "$ROOT/tests/static/page_state_no_value" --lock "$ROOT/bats.lock" "$repository" > "$TMP/page_state_no_value.log" 2>&1; then echo "ok   page_state_no_value: $(tail -n 1 "$TMP/page_state_no_value.log")"
 else echo "FAIL page_state_no_value:"; cat "$TMP/page_state_no_value.log"; fail=1; fi
 
 # A reject fixture's expect names the one constructor it is about (lints/among, quire#984, quire#1212): the

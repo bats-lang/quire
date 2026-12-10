@@ -579,7 +579,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(running(result)[1], {'mutation/chunk'})
 
     def test_checkers_alone_need_the_repository(self):
-        # page_state_no_value.py reads the locked pwa archive from the repository, which only
+        # lints/page_state_no_value reads the locked pwa archive from the repository, which only
         # the bats setup gives the job (quire#1156: it ran with repository `none`)
         result = run_plan([('M', 'tests/static/ids.py')])
         self.assertEqual(result['static']['app'], {'members': 'checkers', 'bats': True})

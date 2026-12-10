@@ -10,7 +10,7 @@
 (* The text and the paths of the fixture lints (among, anchors; keyword: fixture lints, quire#1212).
    Every size is a bound the type holds: a path is at most PATH_ROOM bytes (a longer one is
    `path_does_not_fit`, which the caller says), a file read whole at most SMALL_TEXT_MOST bytes (a larger
-   one is its own outcome, never a cut copy; read_large: LARGE_TEXT_MOST), a name at most NAME_ARRAY - 1 bytes (the file package's
+   one is its own outcome, never a cut copy), a name at most NAME_ARRAY - 1 bytes (the file package's
    entries), the arguments at most ARGS_ARRAY - 1 bytes. *)
 
 (* The sizes: each a stadef for the types and a macdef of the same value for the code *)
@@ -23,6 +23,7 @@
 #pub stadef NAME_ARRAY = 1024
 #pub macdef NAME_ARRAY = 1024
 #pub macdef SMALL_TEXT_MOST = 65536
+(* A published archive read whole (lints/page_state_no_value): one byte under the array package's bound of an allocation *)
 #pub stadef LARGE_TEXT_MOST = 1048575
 #pub macdef LARGE_TEXT_MOST = 1048575
 
@@ -262,7 +263,7 @@ implement path_end_free (at) =
   | ~path_does_not_fit() => ()
 
 (* ============================================================
-   A file read whole, at most SMALL_TEXT_MOST bytes (read_large: LARGE_TEXT_MOST)
+   A file read whole, at most SMALL_TEXT_MOST bytes
    ============================================================ *)
 
 #pub datavtype small_text =
@@ -271,6 +272,16 @@ implement path_end_free (at) =
   | small_unreadable of ($F.io_error)
   | small_too_large of ()
   | small_changed of () (* the read gave another count of bytes than the size said: the file grew or shrank *)
+
+#pub fn small_text_free (text: small_text): void
+
+implement small_text_free (text) =
+  case+ text of
+  | ~small_ok(bytes, _) => $A.free<byte>(bytes)
+  | ~small_absent() => ()
+  | ~small_unreadable(_) => ()
+  | ~small_too_large() => ()
+  | ~small_changed() => ()
 
 (* A path that names nothing (or a directory, or goes through a file) is absent, as os.path.isfile says; any other failure is its own *)
 #pub fn small_of_error (error: $F.io_error): small_text
@@ -282,6 +293,7 @@ implement small_of_error (error) =
   | $F.IsADirectory() => small_absent()
   | _ => small_unreadable(error)
 
+(* The file read whole when it is at most `most` bytes (SMALL_TEXT_MOST, or LARGE_TEXT_MOST for an archive) *)
 fn small_in_fd {most:nat | most <= LARGE_TEXT_MOST} (fd: $F.fd, most: int most): small_text =
   case+ $F.fd_size(fd) of
   | ~$R.err(error) => let
@@ -322,9 +334,7 @@ in
   | ~$R.ok(fd) => small_in_fd(fd, SMALL_TEXT_MOST)
 end
 
-(* The same, for a file of at most LARGE_TEXT_MOST bytes (the largest array the array package allocates, less the byte the
-   read asks for past the end; keyword: e2e waits, quire#1205: a spec of e2e/ is over SMALL_TEXT_MOST bytes). A larger
-   file is small_too_large. *)
+(* The file at the path (consumed), read whole, at most LARGE_TEXT_MOST bytes (a published archive) *)
 #pub fn read_large {l:agz} (path: $A.arr(byte, l, PATH_ARRAY)): small_text
 
 implement read_large (path) = let
