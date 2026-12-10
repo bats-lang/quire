@@ -15,6 +15,7 @@ staload "book.sats"
 staload "ui.sats"
 staload "book_tags.sats"
 staload "text_proved.sats"
+staload "crc.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 staload DB = "wasm.bats-packages.dev/dom/src/book.sats"
@@ -535,5 +536,125 @@ implement outside_face_add {l}{n}{cs}{o}{k}{face}{weight}{style} (from | src, of
       val () = $DB.close_book_document(doc)
       val () = _held_put(HeldOpen(container, layout))
     in true end
+
+(* ===== a book's font, read as bytes (keyword: book fonts) ===== *)
+
+(* A font is bytes, not text: it is not read through the text plan (which refuses what is no text), only checked against the sum the archive
+   states. Its cells are held here from the read until the face is added or dropped, as the book's outside copy is *)
+datavtype font_cells =
+  | {l:agz}{n:pos}{cs:$A.cells}{o:addr}
+    FontCells of ($BO.OUTSIDE_READ(cs), $A.CLEN(cs, n), $A.arrx_lent(l, n, o) | $A.barr(l, n, cs), int n)
+  | FontNoCells of ()
+
+val _font_cells = ref<font_cells>(FontNoCells())
+
+fn _font_cells_take (): font_cells = let
+  var held: font_cells = FontNoCells()
+  val () = ref_exch_elt<font_cells>(_font_cells, held)
+in held end
+
+fn _font_cells_free (held: font_cells): void =
+  case+ held of
+  | ~FontCells(_, _, lent | cells, _) => $A.free<byte>($A.barr_to_arrx(lent | cells))
+  | ~FontNoCells() => ()
+
+(* Held in place of what was held, which is freed *)
+fn _font_cells_replace (held: font_cells): void = let
+  var previous: font_cells = held
+  val () = ref_exch_elt<font_cells>(_font_cells, previous)
+in _font_cells_free(previous) end
+
+(* The cells held when their CRC-32 is the sum the archive states, else freed: whether they are held *)
+fn _font_cells_put {l:agz}{n:pos}{cs:$A.cells}{o:addr}
+  (read: $BO.OUTSIDE_READ(cs), length: $A.CLEN(cs, n), lent: $A.arrx_lent(l, n, o) | cells: $A.barr(l, n, cs), n: int n,
+   want_high: int, want_low: int): bool = let
+  val @(frozen, view) = $A.barr_freeze(cells)
+  val (_, _ | @(sum_high, sum_low)) = crc_of_cborrow(length | view, n)
+  val () = $A.cborrow_drop(frozen, view)
+  val back = $A.barr_thaw(frozen)
+in
+  if sum_high = want_high && sum_low = want_low then let
+    val () = _font_cells_replace(FontCells(read, length, lent | back, n))
+  in true end
+  else let val () = $A.free<byte>($A.barr_to_arrx(lent | back)) in false end
+end
+
+(* An entry of the file in the slot, read as outside cells and decompressed by the browser when method says *)
+fn _font_read_entry {n:nat}{f:nat}{k:pos | f + k <= n; k <= 1048576}
+  (file: !$BO.infile_outside(n), offset: int f, size: int k, stored: bool, want_high: int, want_low: int)
+  : $P.promise(bool, $P.Chained) = let
+  val out = $A.alloc<byte>(size)
+  val (read, length, lent | cells) = $BO.file_read_outside(file, offset, out, size)
+in
+  if stored then $P.ret<bool>(_font_cells_put(read, length, lent | cells, size, want_high, want_low))
+  else let
+    val @(frozen, view) = $A.barr_freeze(cells)
+    val deciding = $BO.decompress_outside(read | view, size, $BD.DeflateRaw())
+    val () = $A.cborrow_drop(frozen, view)
+    val () = $A.free<byte>($A.barr_to_arrx(lent | $A.barr_thaw(frozen)))
+  in
+    $P.and_then<$BO.decompressed_outside><bool>(deciding, llam(inflated) =>
+      case+ inflated of
+      | ~$BO.DecompressFailedOutside() => $P.ret<bool>(false)
+      | ~$BO.DecompressedOutside(blob) => let
+          val m = $BO.blob_len_outside(blob)
+        in
+          if m <= 0 then let val () = $BO.blob_free_outside(blob) in $P.ret<bool>(false) end
+          else if m > 1048576 then let val () = $BO.blob_free_outside(blob) in $P.ret<bool>(false) end
+          else let
+            val out2 = $A.alloc<byte>(m)
+            val (read2, length2, lent2 | cells2) = $BO.blob_read_outside(blob, out2, m)
+            val () = $BO.blob_free_outside(blob)
+          in $P.ret<bool>(_font_cells_put(read2, length2, lent2 | cells2, m, want_high, want_low)) end
+        end)
+  end
+end
+
+(* A font entry of the file in the slot, [offset, offset + size) of it, read as bytes and held when its CRC-32 is the sum (want_high, want_low):
+   whether it is held. The caller adds it as a face (outside_font_added) or drops it (outside_font_drop) before the next read *)
+#pub fn outside_font_read {f,k:int}
+  (file_size: int, offset: int f, size: int k, method: $Z.compression, want_high: int, want_low: int): $P.promise(bool, $P.Chained)
+
+implement outside_font_read {f,k} (file_size, offset, size, method, want_high, want_low) = let
+  val held = _slot_take()
+in
+  case+ held of
+  | @OutsideHeld(file, held_size) =>
+    if held_size = file_size then
+      (if offset >= 0 then
+        (if size > 0 then
+          (if size <= 1048576 then
+            (if offset + size <= held_size then let
+               val stored = (case+ method of $Z.Stored() => true | $Z.Deflated() => false)
+               val got = _font_read_entry(file, offset, size, stored, want_high, want_low)
+               prval () = fold@(held)
+               val () = _slot_replace(held)
+             in got end
+             else let prval () = fold@(held); val () = _slot_replace(held) in $P.ret<bool>(false) end)
+           else let prval () = fold@(held); val () = _slot_replace(held) in $P.ret<bool>(false) end)
+         else let prval () = fold@(held); val () = _slot_replace(held) in $P.ret<bool>(false) end)
+       else let prval () = fold@(held); val () = _slot_replace(held) in $P.ret<bool>(false) end)
+    else let prval () = fold@(held); val () = _slot_replace(held) in $P.ret<bool>(false) end
+  | ~OutsideEmpty() => $P.ret<bool>(false)
+end
+
+(* The font held by outside_font_read, added as a face of the container of the chapter last shown: whether it was *)
+#pub fn outside_font_added {face:nat | face < 32}{weight:int | 1 <= weight; weight <= 1000}{style:int | 0 <= style; style <= 2}
+  (face: int face, weight: int weight, style: int style): bool
+
+implement outside_font_added {face}{weight}{style} (face, weight, style) =
+  case+ _font_cells_take() of
+  | ~FontNoCells() => false
+  | ~FontCells(read, _, lent | cells, n) => let
+      val @(frozen, view) = $A.barr_freeze(cells)
+      val added = outside_face_add(read | view, 0, n, face, weight, style)
+      val () = $A.cborrow_drop(frozen, view)
+      val () = $A.free<byte>($A.barr_to_arrx(lent | $A.barr_thaw(frozen)))
+    in added end
+
+(* The font held by outside_font_read, not wanted *)
+#pub fn outside_font_drop (): void
+
+implement outside_font_drop () = _font_cells_free(_font_cells_take())
 
 end (* #target wasm *)

@@ -120,16 +120,11 @@ test('a book that embeds its own math font keeps it over the default', async ({ 
   const first = used.replace(/["']/g, '').split(',')[0].trim();
   expect(first, used).not.toBe(FAMILY);
   // the face the rule names is the book's: a face of the page with that family, loaded from the book's file.
-  // The reader adds a book's faces when it has read the sheet and the font (after the chapter is shown), so
+  // The reader adds a book's faces when it has read the sheet and the font bytes (after the chapter is shown), so
   // the face is waited for, and asked to load once it is there (math uses it, so it loads)
-  // (the failure prints what the page had, as one string: every face with its status, and the console's errors)
-  await expect.poll(async () => {
-    const seen = await page.evaluate(async family => {
-      await document.fonts.load(`16px "${family}"`);
-      const all = [...document.fonts].map(face => `${face.family.replace(/["']/g, '')}:${face.status}`);
-      return { faces: [...document.fonts].filter(face => face.family.replace(/["']/g, '') === family).map(face => face.status), all };
-    }, first);
-    return JSON.stringify({ ...seen, errors: [...errors] });
-  }, { message: used }).toContain('"faces":["loaded"]');
+  await expect.poll(() => page.evaluate(async family => {
+    await document.fonts.load(`16px "${family}"`);
+    return [...document.fonts].filter(face => face.family.replace(/["']/g, '') === family).map(face => face.status);
+  }, first), { message: used }).toEqual(['loaded']);
   expect(errors).toEqual([]);
 });
