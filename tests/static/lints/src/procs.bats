@@ -519,6 +519,36 @@ in
     in ran_end(status, ea, en) end
 end
 
+(* As run_out, with the standard error read too, after the standard output's end (a child that writes more than a pipe
+   holds to its standard error before it closes its output waits on it: for a command whose error is short) *)
+#pub datavtype ran_both =
+  | ran_both_not_started of (int)
+  | {l:agz}{m:pos}{n:nat | n <= m}{le:agz}{me:pos}{ne:nat | ne <= me}
+    ran_both_end of (int, $A.arr(byte, l, m), int n, $A.arr(byte, le, me), int ne)
+
+#pub fn run_both {sn:nat | sn < 524288}{l:agz}{m:pos}{n:nat | n <= m}
+  (cmd: string sn, c: !$A.arr(byte, l, m), n: int n): ran_both
+
+implement run_both (cmd, c, n) = let
+  val (nul | pa) = $P.path_of_string_proved(cmd)
+  val @(fp, bp) = $A.barr_freeze(pa)
+  val r = $P.spawn_inherit_env_proved(nul | bp, args_of(c, n, 0), $P.dev_null(), $P.pipe_new(), $P.pipe_new())
+  val () = $A.cborrow_drop(fp, bp)
+  val () = $A.barr_free($A.barr_thaw(fp))
+in
+  case+ r of
+  | ~$R.err(e) => ran_both_not_started(e)
+  | ~$R.ok(sp) => let
+      val+ ~$P.spawn_pipes_mk(child, i, o, e) = sp
+      val+ ~$P.pipe_none() = i
+      val+ ~$P.pipe_fd(fo) = o
+      val+ ~$P.pipe_fd(fe) = e
+      val @(oa, on) = slurp(fo)
+      val @(ea, en) = slurp(fe)
+      val status = status_of($P.child_wait_outcome(child))
+    in ran_both_end(status, oa, on, ea, en) end
+end
+
 (* As run_out, with nothing read: the standard output is /dev/null and the standard error the parent's *)
 #pub fn run_quiet {sn:nat | sn < 524288}{l:agz}{m:pos}{n:nat | n <= m}
   (cmd: string sn, c: !$A.arr(byte, l, m), n: int n): ran

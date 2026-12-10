@@ -13,6 +13,7 @@
 
 staload "lint_text.sats"
 staload "procs.sats"
+staload "seeded.sats"
 
 (* The groups CI runs the tests in (tests/groups.json), checked, written in bats (quire#919, from quire#915;
    keyword: static groups). The first piece of scripts/ci-groups.py moved here: the check that every spec and every
@@ -31,10 +32,19 @@ staload "procs.sats"
      ci_groups <root> affected <group> <base> yes when the group has something to run for that change, else no
      ci_groups <root> e2e <group> <timings>  playwright's --list names exactly the group's specs (#1202), then
                                              dist/debug/gen-pwa test runs them, its JSON reports in <timings>
+     ci_groups <root> local <base> [--sample N] [--seed S] [--specs N] [--run <repository>]
+                                             a worker's local run of the change since base, tracked files of the
+                                             working tree included (quire#957, #1006): the members, one a line, the
+                                             reasons on standard error; the fixtures are what `bats fixtures
+                                             tests/static --list-affected <paths>` lists (bats#570), beside the
+                                             table's; --sample N more fixtures drawn with the seed S (seeded.bats,
+                                             Python's random.Random(S).sample; a number has at most 9 digits);
+                                             --run runs them with tests/static/run.sh, then at most --specs N
+                                             (default 12) of the specs with dist/debug/gen-pwa test
 
    Each prints what scripts/ci-groups.py prints, byte for byte. The rule of a path is scripts/affected.py's table
    (keyword: affected); whether a mutation member runs is asked of tests/static/mutation_check.py, whose lemma parser
-   has its bats form in bats#663. local is still scripts/ci-groups.py's until its piece of quire#919.
+   has its bats form in bats#663.
    A list is a text of lines; a record of a group is a line `<group>\t<member>`. Sizes: a file read is at most
    65536 bytes (tests/groups.json, playwright.config.js, check.yml, mutation_modules.txt), a text at most 524288. *)
 
@@ -2294,6 +2304,640 @@ fun print_members {l:agz}{m:pos}{n:nat | n <= m}{lg:agz}{mg:pos}{ng:nat | ng <= 
     if e >= n then () else print_members(r, n, e + 1, g, ng, gf, gu, lead)
   end
 
+fn add_listing {ln:nat} (out: !$B.builder_v >> $B.builder_v, listing: listing, lead: string ln): void =
+  case+ listing of
+  | ~not_listed() => ()
+  | ~listed(da, dn) => let
+      val () = put_sorted(out, da, dn, false, 0, 0, lead, dn + 1)
+    in $A.free<byte>(da) end
+
+(* ============================================================
+   The local run (ci-groups.py's local, quire#957, #1006; keywords: affected, list-affected)
+   ============================================================ *)
+
+#define LOCAL 14
+#define E2E_CAP 12
+
+(* --seed: a seed given, or none (one is drawn when a draw needs it) *)
+datavtype seed_given =
+  | seed_is of (int)
+  | seed_none of ()
+
+fn seed_free (s: seed_given): void =
+  case+ s of
+  | ~seed_is(_) => ()
+  | ~seed_none() => ()
+
+(* --run: the package repository given, or none (the members are listed, not run) *)
+datavtype run_given =
+  | {l:agz}{m:pos | m <= 524288}{n:nat | n <= m} run_is of ($A.arr(byte, l, m), int n)
+  | run_none of ()
+
+fn run_given_free (r: run_given): void =
+  case+ r of
+  | ~run_is(a, _) => $A.free<byte>(a)
+  | ~run_none() => ()
+
+(* The options after the base: --sample N, --seed S, --specs N, --run <repository>, each as often as given (the last
+   wins), or a word that is none of them *)
+datavtype opts =
+  | {s,c:nat} opts_of of (int s, seed_given, int c, run_given)
+  | opts_bad of ()
+
+(* A number of 1 to 9 digits (str.isdigit's ASCII form; a number of 10 or more digits is past what the int holds and
+   is refused, as random.SystemRandom's seeds, below 10 ** 9, are not) *)
+datavtype number =
+  | {v:nat} number_is of (int v)
+  | number_not of ()
+
+(* A byte as its digit, or none *)
+datavtype digit =
+  | {d:nat | d < 10} digit_is of (int d)
+  | digit_not of ()
+
+fn digit_of (c: int): digit =
+  if c = 48 then digit_is(0) else if c = 49 then digit_is(1) else if c = 50 then digit_is(2)
+  else if c = 51 then digit_is(3) else if c = 52 then digit_is(4) else if c = 53 then digit_is(5)
+  else if c = 54 then digit_is(6) else if c = 55 then digit_is(7) else if c = 56 then digit_is(8)
+  else if c = 57 then digit_is(9) else digit_not()
+
+fun number_loop {l:agz}{m:pos}{n:nat | n <= m}{u:nat | u <= n}{p:nat | p <= u}{v:nat} .<u - p>.
+  (a: !$A.arr(byte, l, m), n: int n, p: int p, u: int u, v: int v): number =
+  if p >= u then number_is(v)
+  else let
+    val c = byte_in(a, n, p)
+  in
+    case+ digit_of(c) of
+    | ~digit_is(d) => number_loop(a, n, p + 1, u, v * 10 + d)
+    | ~digit_not() => number_not()
+  end
+
+fn number_of {l:agz}{m:pos}{n:nat | n <= m}{f:nat}{u:int | f <= u; u <= n}
+  (a: !$A.arr(byte, l, m), n: int n, f: int f, u: int u): number =
+  if u <= f then number_not() else if u - f > 9 then number_not() else number_loop(a, n, f, u, 0)
+
+fun parse_opts {la:agz}{an:nat | an <= ARGS_ARRAY}{p:nat | p <= an}{s,c:nat} .<an - p>.
+  (args: !$A.arr(byte, la, ARGS_ARRAY), an: int an, p: int p, sample: int s, seed: seed_given, specs: int c,
+   run: run_given): opts =
+  if p >= an then opts_of(sample, seed, specs, run)
+  else let
+    val e = arg_end(args, an, p)
+  in
+    if e + 1 >= an then let val () = run_given_free(run) val () = seed_free(seed) in opts_bad() end
+    else let
+      val q = e + 1
+      val qe = arg_end(args, an, q)
+      val r = (if qe >= an then an else qe + 1): [r:int | p < r; r <= an] int r
+    in
+      if span_is(args, an, p, e, "--run") then let
+          val () = run_given_free(run)
+          val @(ra, rn) = txt_sub(args, an, q, qe)
+        in parse_opts(args, an, r, sample, seed, specs, run_is(ra, rn)) end
+      else if span_is(args, an, p, e, "--sample") then
+        (case+ number_of(args, an, q, qe) of
+         | ~number_is(v) => parse_opts(args, an, r, v, seed, specs, run)
+         | ~number_not() => let val () = run_given_free(run) val () = seed_free(seed) in opts_bad() end)
+      else if span_is(args, an, p, e, "--seed") then
+        (case+ number_of(args, an, q, qe) of
+         | ~number_is(v) => let val () = seed_free(seed) in parse_opts(args, an, r, sample, seed_is(v), specs, run) end
+         | ~number_not() => let val () = run_given_free(run) val () = seed_free(seed) in opts_bad() end)
+      else if span_is(args, an, p, e, "--specs") then
+        (case+ number_of(args, an, q, qe) of
+         | ~number_is(v) => parse_opts(args, an, r, sample, seed, v, run)
+         | ~number_not() => let val () = run_given_free(run) val () = seed_free(seed) in opts_bad() end)
+      else let val () = run_given_free(run) val () = seed_free(seed) in opts_bad() end
+    end
+  end
+
+(* Whether a change line before p (c[0, p)) has the path c[ps, pe) *)
+fun path_before {l:agz}{m:pos}{n:nat | n <= m}{q:nat | q <= n}{p:nat | p <= n}{ps:nat}{pe:int | ps <= pe; pe <= n} .<n - q>.
+  (c: !$A.arr(byte, l, m), n: int n, q: int q, p: int p, ps: int ps, pe: int pe): bool =
+  if q >= p then false
+  else let
+    val e = line_end(c, n, q)
+  in
+    if q + 2 <= e then (if cmp_self(c, n, q + 2, e, ps, pe) = 0 then true
+                        else if e >= n then false else path_before(c, n, e + 1, p, ps, pe))
+    else if e >= n then false else path_before(c, n, e + 1, p, ps, pe)
+  end
+
+fn put_if_set (out: !$B.builder_v >> $B.builder_v, s: sel): bool =
+  case+ s of
+  | ~sel_all() => false
+  | ~sel_set(a, n) => let
+      val () = put_a(out, a, n)
+      val () = $A.free<byte>(a)
+    in true end
+
+fn put_source (out: !$B.builder_v >> $B.builder_v, source: bool): void =
+  if source then put_s(out, "check\ncheckers\n") else ()
+
+fn put_semi (out: !$B.builder_v >> $B.builder_v, first: bool): void =
+  if first then () else put_s(out, "; ")
+
+fn put_whole {l:agz}{m:pos}{n:nat | n <= m}
+  (out: !$B.builder_v >> $B.builder_v, add: bool, first: bool, a: !$A.arr(byte, l, m), n: int n, rule: int): void =
+  if add then let
+    val () = put_semi(out, first)
+    val () = put_a(out, a, n)
+    val () = put_s(out, ": ")
+  in put_rule_name(out, rule) end
+  else ()
+
+fn arg_if_new {l:agz}{m:pos}{n:nat | n <= m}
+  (out: !$B.builder_v >> $B.builder_v, before: bool, a: !$A.arr(byte, l, m), n: int n): void =
+  if before then () else arg_a(out, a, n)
+
+(* local_plan's static part over the changes c[p, cn): the members static_sel picks, check and checkers for a source
+   module of the app, and each other path for which CI runs the whole static population (`<path>: <rule>`, joined by
+   "; "); the paths, each once, as arguments; how many paths *)
+fun local_loop {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
+  (members: !$B.builder_v >> $B.builder_v, whole: !$B.builder_v >> $B.builder_v, paths: !$B.builder_v >> $B.builder_v,
+   c: !$A.arr(byte, l, m), n: int n, p: int p, first: bool, count: int): int =
+  if p >= n then count
+  else let
+    val e = line_end(c, n, p)
+  in
+    if p + 2 > e then (if e >= n then count else local_loop(members, whole, paths, c, n, e + 1, first, count))
+    else let
+      val @(pa, pn) = txt_sub(c, n, p + 2, e)
+      val rule = rule_of(pa, pn)
+      val picked = put_if_set(members, static_sel(rule, pa, pn))
+      val source = (if picked then false else if rule = 1 then text_is_here(has_text_at(pa, pn, 0, "src/")) else false): bool
+      val () = put_source(members, source)
+      val add_whole = (if picked then false else ~source): bool
+      val () = put_whole(whole, add_whole, first, pa, pn, rule)
+      val before = path_before(c, n, 0, p, p + 2, e)
+      val () = arg_if_new(paths, before, pa, pn)
+      val () = $A.free<byte>(pa)
+      val first2 = (if add_whole then false else first): bool
+      val count2 = (if before then count else count + 1): int
+    in
+      if e >= n then count2 else local_loop(members, whole, paths, c, n, e + 1, first2, count2)
+    end
+  end
+
+(* How many lines s[0, n) has, as an index no larger than n *)
+fun lines_count {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{k:nat | k <= p} .<n - p>.
+  (s: !$A.arr(byte, l, m), n: int n, p: int p, k: int k): [r:nat | r <= n] int r =
+  if p >= n then k
+  else let
+    val e = line_end(s, n, p)
+  in
+    if e >= n then k + 1 else lines_count(s, n, e + 1, k + 1)
+  end
+
+(* The lines of s[p, n) whose index (from i) the marks hold, in order, with a lead; the walk ends with the text or the marks *)
+fn put_marked_line {l:agz}{m:pos}{n:nat | n <= m}{f:nat}{u:int | f <= u; u <= n}{ln:nat}
+  (out: !$B.builder_v >> $B.builder_v, keep: bool, s: !$A.arr(byte, l, m), n: int n, f: int f, u: int u, lead: string ln): void =
+  if keep then let
+    val () = put_s(out, lead)
+  in put_line_if(out, true, s, n, f, u) end
+  else ()
+
+fun put_marked {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{lk:agz}{k:pos}{i:nat | i <= k}{ln:nat} .<k - i>.
+  (out: !$B.builder_v >> $B.builder_v, s: !$A.arr(byte, l, m), n: int n, p: int p,
+   marks: !$A.arr(bool, lk, k), k: int k, i: int i, lead: string ln): void =
+  if i >= k then ()
+  else if p >= n then ()
+  else let
+    val e = line_end(s, n, p)
+    val () = put_marked_line(out, $A.get<bool>(marks, i), s, n, p, e, lead)
+  in
+    if e >= n then () else put_marked(out, s, n, e + 1, marks, k, i + 1, lead)
+  end
+
+(* The lines of s[p, n) that are no line of x *)
+fun lines_not_in {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n}{lx:agz}{mx:pos}{nx:nat | nx <= mx} .<n - p>.
+  (out: !$B.builder_v >> $B.builder_v, s: !$A.arr(byte, l, m), n: int n, p: int p, x: !$A.arr(byte, lx, mx), nx: int nx): void =
+  if p >= n then ()
+  else let
+    val e = line_end(s, n, p)
+    val () = put_line_if(out, ~lines_has(x, nx, 0, s, n, p, e), s, n, p, e)
+  in
+    if e >= n then () else lines_not_in(out, s, n, e + 1, x, nx)
+  end
+
+fn min_nat {a,b:nat} (a: int a, b: int b): [t:nat | t <= a; t <= b] int t = if a < b then a else b
+
+(* sample(population, k) of the lines of s[0, n), the drawn lines in the text's own order, with a lead; false when the
+   draws were spent *)
+fn put_sample {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{ln:nat}{k:nat}
+  (out: !$B.builder_v >> $B.builder_v, s: !$A.arr(byte, l, m), n: int n, seed: int, k: int k, lead: string ln): bool = let
+  val total = lines_count(s, n, 0, 0)
+in
+  if total <= 0 then true
+  else if k <= 0 then true
+  else let
+    val take = min_nat(k, total)
+  in
+    case+ sample_marks(seed, total, take) of
+    | ~marks_spent() => false
+    | ~marks_drawn(marks) => let
+        val () = put_marked(out, s, n, 0, marks, total, 0, lead)
+        val () = $A.free<bool>(marks)
+      in true end
+  end
+end
+
+(* A line `accept/<name>` or `reject/<name>`, the name of no slash or space (the Python's (accept|reject)/[^/\s]+) *)
+fun name_bytes {l:agz}{m:pos}{n:nat | n <= m}{u:nat | u <= n}{p:nat | p <= u} .<u - p>.
+  (a: !$A.arr(byte, l, m), n: int n, p: int p, u: int u): bool =
+  if p >= u then true
+  else let
+    val c = byte_in(a, n, p)
+  in
+    if c = BYTE_SLASH then false else if is_space(c) then false else name_bytes(a, n, p + 1, u)
+  end
+
+fn is_fixture_line {l:agz}{m:pos}{n:nat | n <= m}{f:nat}{u:int | f <= u; u <= n}
+  (a: !$A.arr(byte, l, m), n: int n, f: int f, u: int u): bool =
+  if u - f < 8 then false
+  else if text_is_here(has_text_at(a, n, f, "accept/")) || text_is_here(has_text_at(a, n, f, "reject/"))
+  then name_bytes(a, n, f + 7, u)
+  else false
+
+(* The non-empty lines of bats's list, put in out, and how many; or the first line that is no fixture *)
+datavtype fixture_list =
+  | fixtures_counted of (int)
+  | {l:agz}{m:pos | m <= 524288}{n:nat | n <= m} fixtures_refused of ($A.arr(byte, l, m), int n)
+
+fun fixture_lines {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
+  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n, p: int p, count: int): fixture_list =
+  if p >= n then fixtures_counted(count)
+  else let
+    val e = line_end(a, n, p)
+  in
+    if p >= e then (if e >= n then fixtures_counted(count) else fixture_lines(out, a, n, e + 1, count))
+    else if ~is_fixture_line(a, n, p, e) then let
+      val @(ba, bn) = txt_sub(a, n, p, e)
+    in fixtures_refused(ba, bn) end
+    else let
+      val () = put_line_if(out, true, a, n, p, e)
+    in
+      if e >= n then fixtures_counted(count + 1) else fixture_lines(out, a, n, e + 1, count + 1)
+    end
+  end
+
+(* A directory and a name joined as os.path.join joins them (no second slash after one that ends it) *)
+fn put_slash_after {l:agz}{m:pos}{n:nat | n <= m} (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n): void =
+  if n <= 0 then () else if byte_in(a, n, n - 1) = BYTE_SLASH then () else put_c(out, BYTE_SLASH)
+
+fn put_joined {l:agz}{m:pos}{n:nat | n <= m}{sn:nat}
+  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n, name: string sn): void = let
+  val () = put_a(out, a, n)
+  val () = put_slash_after(out, a, n)
+in put_s(out, name) end
+
+fn put_space_unless (out: !$B.builder_v >> $B.builder_v, first: bool): void =
+  if first then () else put_c(out, BYTE_SPACE)
+
+fun join_spaced {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
+  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n, p: int p, first: bool): void =
+  if p >= n then ()
+  else let
+    val e = line_end(a, n, p)
+    val () = put_space_unless(out, first)
+    val () = put_r(out, a, n, p, e)
+  in
+    if e >= n then () else join_spaced(out, a, n, e + 1, false)
+  end
+
+(* Each line of a[p, n) as an argument *)
+fun arg_lines {l:agz}{m:pos}{n:nat | n <= m}{p:nat | p <= n} .<n - p>.
+  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n, p: int p): void =
+  if p >= n then ()
+  else let
+    val e = line_end(a, n, p)
+    val () = put_r(out, a, n, p, e)
+    val () = put_c(out, 0)
+  in
+    if e >= n then () else arg_lines(out, a, n, e + 1)
+  end
+
+fn put_no_change (out: !$B.builder_v >> $B.builder_v, none: bool): void =
+  if none then put_s(out, "no change to go by: everything") else ()
+
+(* A variable's value when it is set and not empty, else unset (os.environ.get(...) or ...) *)
+fn env_nonempty (v: env_value): env_value =
+  case+ v of
+  | ~env_unset() => env_unset()
+  | ~env_set(a, n) => if n > 0 then env_set(a, n) else let val () = $A.free<byte>(a) in env_unset() end
+
+(* The run's --run value with the package repository: the value when it is not empty, else BATS_REPOSITORY *)
+fn repository_of (run: run_given): @(run_given, env_value) =
+  case+ run of
+  | ~run_none() => @(run_none(), env_nonempty(env_of("BATS_REPOSITORY")))
+  | ~run_is(a, n) =>
+    if n > 0 then let
+      val @(c, cn) = txt_sub(a, n, 0, n)
+    in @(run_is(a, n), env_set(c, cn)) end
+    else @(run_is(a, n), env_nonempty(env_of("BATS_REPOSITORY")))
+
+fn put_home (out: !$B.builder_v >> $B.builder_v): void =
+  case+ env_of("HOME") of
+  | ~env_set(a, n) => let
+      val () = put_a(out, a, n)
+    in $A.free<byte>(a) end
+  | ~env_unset() => put_s(out, "~")
+
+fn put_cache_work (out: !$B.builder_v >> $B.builder_v): void =
+  case+ env_nonempty(env_of("XDG_CACHE_HOME")) of
+  | ~env_set(a, n) => let
+      val () = put_joined(out, a, n, "quire-static")
+    in $A.free<byte>(a) end
+  | ~env_unset() => let
+      var h : $B.builder_v = $B.create()
+      val () = put_home(h)
+      val @(ha, hn) = txt_of(h)
+      var d : $B.builder_v = $B.create()
+      val () = put_joined(d, ha, hn, ".cache")
+      val () = $A.free<byte>(ha)
+      val @(da, dn) = txt_of(d)
+      val () = put_joined(out, da, dn, "quire-static")
+    in $A.free<byte>(da) end
+
+(* The work directory run.sh keeps: QUIRE_STATIC_WORK, else quire-static under XDG_CACHE_HOME or ~/.cache *)
+fn put_work (out: !$B.builder_v >> $B.builder_v): void =
+  case+ env_nonempty(env_of("QUIRE_STATIC_WORK")) of
+  | ~env_set(a, n) => let
+      val () = put_a(out, a, n)
+    in $A.free<byte>(a) end
+  | ~env_unset() => put_cache_work(out)
+
+(* listed_fixtures: bats fixtures tests/static --list-affected over the paths (arguments, count of them), its fixtures
+   put in out; false (said) when there is no repository, bats is not there, fails, or prints a line that is no fixture *)
+fn list_affected {lp:agz}{mp:pos}{np:nat | np <= mp}
+  (out: !$B.builder_v >> $B.builder_v, paths: !$A.arr(byte, lp, mp), pn: int np, count: int, run: run_given): @(run_given, bool) = let
+  val @(run, repo) = repository_of(run)
+in
+  case+ repo of
+  | ~env_unset() => let
+      val () = prerr_string("error: --run <repository> or BATS_REPOSITORY (the package repository) is needed for bats fixtures --list-affected\n")
+    in @(run, false) end
+  | ~env_set(ra, rn) =>
+    if rn <= 0 then let
+      val () = $A.free<byte>(ra)
+      val () = prerr_string("error: --run <repository> or BATS_REPOSITORY (the package repository) is needed for bats fixtures --list-affected\n")
+    in @(run, false) end
+    else let
+      var w : $B.builder_v = $B.create()
+      val () = put_work(w)
+      val @(wa, wn) = txt_of(w)
+      var c : $B.builder_v = $B.create()
+      val () = arg_s(c, "bats")
+      val () = arg_s(c, "fixtures")
+      val () = arg_s(c, "tests/static")
+      val () = arg_s(c, "--work")
+      val () = arg_a(c, wa, wn)
+      val () = arg_s(c, "--memo")
+      var memo : $B.builder_v = $B.create()
+      val () = put_joined(memo, wa, wn, "memo")
+      val @(mma, mmn) = txt_of(memo)
+      val () = arg_a(c, mma, mmn)
+      val () = $A.free<byte>(mma)
+      val () = $A.free<byte>(wa)
+      val () = arg_s(c, "--repository")
+      val () = arg_a(c, ra, rn)
+      val () = $A.free<byte>(ra)
+      val () = arg_s(c, "--list-affected")
+      val () = put_a(c, paths, pn)
+      val @(ca, cn) = txt_of(c)
+      val r = run_both("bats", ca, cn)
+      val () = $A.free<byte>(ca)
+    in
+      case+ r of
+      | ~ran_both_not_started(_) => let
+          val () = prerr_string("error: bats is not on PATH (bats fixtures --list-affected lists the fixtures)\n")
+        in @(run, false) end
+      | ~ran_both_end(status, oa, on, ea, en) =>
+        if status <> 0 then let
+          val () = $A.free<byte>(oa)
+          val @(sa, sn) = txt_strip(ea, en)
+          val () = $A.free<byte>(ea)
+          val () = prerr! ("error: bats fixtures --list-affected failed (status ", status, "): ")
+          val () = prerr_txt(sa, sn)
+          val () = prerr_newline()
+          val () = $A.free<byte>(sa)
+        in @(run, false) end
+        else let
+          val () = $A.free<byte>(ea)
+          val listed = fixture_lines(out, oa, on, 0, 0)
+          val () = $A.free<byte>(oa)
+        in
+          case+ listed of
+          | ~fixtures_refused(ba, bn) => let
+              val () = prerr_string("error: bats fixtures --list-affected printed a line that is no fixture: ")
+              val () = prerr_txt(ba, bn)
+              val () = prerr_newline()
+              val () = $A.free<byte>(ba)
+            in @(run, false) end
+          | ~fixtures_counted(k) => let
+              val () = prerr! (k, " fixtures from `bats fixtures tests/static --list-affected` over ", count, " changed paths")
+              val () = prerr_newline()
+            in @(run, true) end
+        end
+    end
+end
+
+fn put_drawn_seed (seed: seed_given, need: bool): drawn_seed =
+  case+ seed of
+  | ~seed_is(v) => seed_drawn(v)
+  | ~seed_none() => if need then draw_seed() else seed_drawn(0)
+
+fn is_run (run: !run_given): bool =
+  case+ run of
+  | run_is(_, _) => true
+  | run_none() => false
+
+fn print_whole {l:agz}{m:pos}{n:nat | n <= m} (a: !$A.arr(byte, l, m), n: int n): void =
+  if n <= 0 then ()
+  else let
+    val () = prerr_string("CI runs the whole static population for: ")
+    val () = prerr_txt(a, n)
+  in prerr_newline() end
+
+(* The specs the run selects: every spec (said) or the selection's, sorted, each once *)
+fn put_specs (out: !$B.builder_v >> $B.builder_v, te: sel): void =
+  case+ te of
+  | ~sel_all() => let
+      val () = prerr_string("e2e: every spec (the app or a shared module changed; a spec reads the built app)\n")
+    in add_listing(out, list_directory("e2e", true), "e2e/") end
+  | ~sel_set(a, n) => let
+      val () = put_sorted(out, a, n, false, 0, 0, "", n + 1)
+    in $A.free<byte>(a) end
+
+(* The seeded sample of the fixtures that are not members, appended to the members' text; false when the draws were spent *)
+fn add_sample {lm:agz}{mm:pos}{nm:nat | nm <= mm}{s:nat}
+  (out: !$B.builder_v >> $B.builder_v, ma: !$A.arr(byte, lm, mm), mn: int nm, sample: int s, seed: int): bool = let
+  var fx : $B.builder_v = $B.create()
+  val () = add_listing(fx, list_directory("tests/static/accept", false), "accept/")
+  val () = add_listing(fx, list_directory("tests/static/reject", false), "reject/")
+  val @(fa, fn0) = txt_of(fx)
+  var pool : $B.builder_v = $B.create()
+  val () = lines_not_in(pool, fa, fn0, 0, ma, mn)
+  val () = $A.free<byte>(fa)
+  val @(pa, pn) = txt_of(pool)
+  val total = lines_count(pa, pn, 0, 0)
+  val take = (if sample < total then sample else total): int
+  val ok = put_sample(out, pa, pn, seed, sample, "")
+  val () = $A.free<byte>(pa)
+  val () = (if ok then (prerr! ("seeded sample: ", take, " of ", total, " other fixtures, seed ", seed); prerr_newline())
+            else prerr_string("error: the seeded draws were spent (each a chance under 2 ** -1000)\n"))
+in ok end
+
+fn specs_to_run {l:agz}{m:pos | m <= 524288}{n:nat | n <= m}{c:nat}
+  (out: !$B.builder_v >> $B.builder_v, a: !$A.arr(byte, l, m), n: int n, total: int, seed: int, cap: int c): bool =
+  if total > cap then put_sample(out, a, n, seed, cap, "")
+  else let
+    val () = put_a(out, a, n)
+  in true end
+
+fn sample_if {lm:agz}{mm:pos}{nm:nat | nm <= mm}{s:nat}
+  (out: !$B.builder_v >> $B.builder_v, ma: !$A.arr(byte, lm, mm), mn: int nm, sample: int s, seed: int): bool =
+  if sample > 0 then add_sample(out, ma, mn, sample, seed) else true
+
+(* --run: the static members with tests/static/run.sh, then the specs (at most cap of them, drawn with the seed) with
+   gen-pwa test *)
+fn run_selected {lm:agz}{mm:pos}{nm:nat | nm <= mm}{ls:agz}{ms:pos | ms <= 524288}{ns:nat | ns <= ms}{lr:agz}{mr:pos}{nr:nat | nr <= mr}{c:nat}
+  (ma: !$A.arr(byte, lm, mm), mn: int nm, sa: !$A.arr(byte, ls, ms), sn: int ns, ra: !$A.arr(byte, lr, mr), rn: int nr,
+   seed: int, cap: int c): int = let
+  val () = fileref_flush(stdout_ref)
+  val status = (if mn <= 0 then 0
+    else let
+      var c : $B.builder_v = $B.create()
+      val () = arg_s(c, "tests/static/run.sh")
+      val () = arg_a(c, ra, rn)
+      val () = arg_lines(c, ma, mn, 0)
+      val @(ca, cn) = txt_of(c)
+      val st = run_inherit("tests/static/run.sh", ca, cn)
+      val () = $A.free<byte>(ca)
+    in st end): int
+  val total = lines_count(sa, sn, 0, 0)
+  var run : $B.builder_v = $B.create()
+  val ok = specs_to_run(run, sa, sn, total, seed, cap)
+  val @(ta, tn) = txt_of(run)
+  val () = (if ~ok then prerr_string("error: the seeded draws were spent (each a chance under 2 ** -1000)\n")
+    else if total > cap then let
+      var j : $B.builder_v = $B.create()
+      val () = join_spaced(j, ta, tn, 0, true)
+      val @(ja, jn) = txt_of(j)
+      val () = prerr! ("e2e: ", lines_count(ta, tn, 0, 0), " of the ", total, " selected specs run (seed ", seed, ", --specs ", cap, "); CI runs the rest: ")
+      val () = prerr_txt(ja, jn)
+      val () = prerr_newline()
+    in $A.free<byte>(ja) end
+    else if total > 0 then let
+      val () = prerr! ("e2e: the ", total, " selected specs fit the cap of ", cap, " and run whole")
+    in prerr_newline() end
+    else ())
+in
+  if ~ok then let val () = $A.free<byte>(ta) in 1 end
+  else if tn <= 0 then let val () = $A.free<byte>(ta) in status end
+  else let
+    var g : $B.builder_v = $B.create()
+    val () = arg_s(g, "dist/debug/gen-pwa")
+    val () = arg_s(g, "test")
+    val () = arg_s(g, "--")
+    val () = arg_lines(g, ta, tn, 0)
+    val () = $A.free<byte>(ta)
+    val @(ga, gn) = txt_of(g)
+    val rc = run_inherit("dist/debug/gen-pwa", ga, gn)
+    val () = $A.free<byte>(ga)
+  in
+    if rc < 0 then let
+      val () = prerr_string("dist/debug/gen-pwa is not built: the e2e steps of .claude/rules/ci.md, \"Checking locally\", come first\n")
+    in 2 end
+    else if rc <> 0 then rc else status
+  end
+end
+
+fn print_list {la:agz}{ma:pos}{na:nat | na <= ma}{lb:agz}{mb:pos}{nb:nat | nb <= mb}
+  (ok: bool, a: !$A.arr(byte, la, ma), an: int na, b: !$A.arr(byte, lb, mb), bn: int nb): void =
+  if ~ok then () else if an + bn <= 0 then print_newline() else let
+    val () = print_txt(a, an)
+  in print_txt(b, bn) end
+
+(* After the fixtures are listed: the members sorted, the sample, the specs, printed; then, with --run, run *)
+fn local_after {lm:agz}{mm:pos}{nm:nat | nm <= mm}{lw:agz}{mw:pos}{nw:nat | nw <= mw}{s,c:nat}
+  (te: sel, ma: !$A.arr(byte, lm, mm), mn: int nm, wa: !$A.arr(byte, lw, mw), wn: int nw,
+   sample: int s, seed: seed_given, cap: int c, run: run_given): int = let
+  var sorted : $B.builder_v = $B.create()
+  val () = put_sorted(sorted, ma, mn, false, 0, 0, "", mn + 1)
+  val @(sa0, sn0) = txt_of(sorted)
+  val () = print_whole(wa, wn)
+  val need = (if sample > 0 then true else is_run(run)): bool
+in
+  case+ put_drawn_seed(seed, need) of
+  | ~seed_unavailable() => let
+      val () = prerr_string("error: no seed could be drawn from /dev/urandom\n")
+      val () = sel_free(te)
+      val () = run_given_free(run)
+      val () = $A.free<byte>(sa0)
+    in 1 end
+  | ~seed_drawn(sd) => let
+      var members : $B.builder_v = $B.create()
+      val () = put_a(members, sa0, sn0)
+      val ok = sample_if(members, sa0, sn0, sample, sd)
+      val () = $A.free<byte>(sa0)
+      val @(xa, xn) = txt_of(members)
+      var specs : $B.builder_v = $B.create()
+      val () = put_specs(specs, te)
+      val @(sa, sn) = txt_of(specs)
+      val () = print_list(ok, xa, xn, sa, sn)
+      val status = (if ~ok then let val () = run_given_free(run) in 1 end else
+        case+ run of
+        | ~run_none() => 0
+        | ~run_is(ra, rn) => let
+            val st = run_selected(xa, xn, sa, sn, ra, rn, sd, cap)
+            val () = $A.free<byte>(ra)
+          in st end): int
+      val () = $A.free<byte>(xa)
+      val () = $A.free<byte>(sa)
+    in status end
+end
+
+fn listed_if {lp:agz}{mp:pos}{np:nat | np <= mp}
+  (out: !$B.builder_v >> $B.builder_v, paths: !$A.arr(byte, lp, mp), pn: int np, count: int, run: run_given): @(run_given, bool) =
+  if count > 0 then list_affected(out, paths, pn, count, run) else @(run, true)
+
+(* local <base> [options]: the change since base in the working tree's tracked files *)
+fn local_run {lb:agz}{mb:pos}{nb:nat | nb <= mb}{s,c:nat}
+  (base: !$A.arr(byte, lb, mb), bn: int nb, sample: int s, seed: seed_given, cap: int c, run: run_given): int =
+  case+ git_changes(base, bn, false) of
+  | ~changes_failed() => let val () = run_given_free(run) val () = seed_free(seed) in 1 end
+  | ~changes_of(ca, cn) => let
+      var why : $B.builder_v = $B.create()
+      val @(te, ts) = select_changes(why, ca, cn)
+      val () = sel_free(ts)
+      val @(ya, yn) = txt_of(why)
+      val () = prerr_txt(ya, yn)
+      val () = $A.free<byte>(ya)
+      var members : $B.builder_v = $B.create()
+      var whole : $B.builder_v = $B.create()
+      var paths : $B.builder_v = $B.create()
+      val count = local_loop(members, whole, paths, ca, cn, 0, true, 0)
+      val () = put_no_change(whole, cn <= 0)
+      val () = $A.free<byte>(ca)
+      val @(pa, pn) = txt_of(paths)
+      val @(wa, wn) = txt_of(whole)
+      val @(run, ok) = listed_if(members, pa, pn, count, run)
+      val () = $A.free<byte>(pa)
+      val @(ma, mn) = txt_of(members)
+    in
+      if ~ok then let
+        val () = sel_free(te)
+        val () = run_given_free(run)
+        val () = seed_free(seed)
+        val () = $A.free<byte>(wa)
+        val () = $A.free<byte>(ma)
+      in 1 end
+      else let
+        val status = local_after(te, ma, mn, wa, wn, sample, seed, cap, run)
+        val () = $A.free<byte>(wa)
+        val () = $A.free<byte>(ma)
+      in status end
+    end
+
 (* Runs the command over the checked groups; the exit status *)
 fn run_command {la:agz}{an:nat | an <= ARGS_ARRAY}{af:nat | af <= an}{au:int | af <= au; au <= an}
   {gs:nat | gs <= an}{ge:int | gs <= ge; ge <= an}
@@ -2366,14 +3010,15 @@ fn run_command {la:agz}{an:nat | an <= ARGS_ARRAY}{af:nat | af <= an}{au:int | a
        val status = group_affected(ba, bn, args, an, af, au, eg, egn, er, ern, sg, sgn, sr, srn)
        val () = $A.free<byte>(ba)
      in status end else ~1)
+  else if cmd = LOCAL then
+    (case+ parse_opts(args, an, gs, 0, seed_none(), E2E_CAP, run_none()) of
+     | ~opts_bad() => ~1
+     | ~opts_of(sample, seed, cap, run) => let
+         val @(ba, bn) = txt_sub(args, an, af, au)
+         val status = local_run(ba, bn, sample, seed, cap, run)
+         val () = $A.free<byte>(ba)
+       in status end)
   else ~1
-
-fn add_listing {ln:nat} (out: !$B.builder_v >> $B.builder_v, listing: listing, lead: string ln): void =
-  case+ listing of
-  | ~not_listed() => ()
-  | ~listed(da, dn) => let
-      val () = put_sorted(out, da, dn, false, 0, 0, lead, dn + 1)
-    in $A.free<byte>(da) end
 
 fn add_mutation (out: !$B.builder_v >> $B.builder_v, text: read_text): void =
   case+ text of
@@ -2438,7 +3083,7 @@ fn checked {la:agz}{an:nat | an <= ARGS_ARRAY}{af:nat | af <= an}{au:int | af <=
     in status end
 
 fn usage (): void = let
-  val () = prerr! ("usage: ci_groups <root> matrix | mutation-groups | members <kind> <group> | base-event <event> | plan <base> [full] | plan-event <event> | affected <group> <base> | e2e <group> <timings-dir>")
+  val () = prerr! ("usage: ci_groups <root> matrix | mutation-groups | members <kind> <group> | base-event <event> | plan <base> [full] | plan-event <event> | affected <group> <base> | e2e <group> <timings-dir> | local <base> [--sample N] [--seed S] [--specs N] [--run <repository>]")
 in prerr_newline() end
 
 (* The arguments: argv[1] the checkout's root, then the command *)
@@ -2467,6 +3112,7 @@ fn run_args {la:agz}{an:nat | an <= ARGS_ARRAY} (args: !$A.arr(byte, la, ARGS_AR
        else if span_is(args, an, a0, a1, "merge_group") then PLAN_MERGE else PLAN_OTHER)
     else if count = 4 && span_is(args, an, c0, c1, "affected") then AFFECTED
     else if count = 4 && span_is(args, an, c0, c1, "e2e") then E2E
+    else if count >= 3 && span_is(args, an, c0, c1, "local") then LOCAL
     else USAGE): int
 in
   if cmd = USAGE then let val () = usage() in 2 end
