@@ -2622,6 +2622,13 @@ fn _fragment_put (fragment: fragment): void = let
   val () = ref_exch_elt<fragment>(_fragment, cell)
 in _fragment_free(cell) end
 
+(* Whether a load is to find a fragment: its content node is found only by
+   a render (keyword: layout-held) *)
+fn _fragment_asked (): bool = let
+  val fragment = _fragment_take()
+  val asked = (case+ fragment of FragmentSome(_, _) => true | FragmentNone() => false): bool
+in let val () = _fragment_put(fragment) in asked end end
+
 (* target[j, id_len) := source[j, id_len) *)
 fun _fragment_duplicate {source_location,target_location:agz}{source_size,target_size:pos}{id_len:nat | id_len <= source_size; id_len <= target_size}{j:nat | j <= id_len} .<id_len - j>.
   (source: !$A.arr(byte, source_location, source_size), target: !$A.arr(byte, target_location, target_size), id_len: int id_len, j: int j): void =
@@ -6069,6 +6076,20 @@ in
   else ~(!_held_spreads)
 end
 
+(* Whether chapter (from 1) is the one shown and laid out with the inputs
+   it would be laid out with now, in the area as it is now *)
+fn _held_now (chapter: int): bool = let
+  val shown = (case+ reading_get() of @(_, _, shown, _) => shown): int
+in
+  if ~(!_held_shown) then false
+  else if shown <> chapter then false
+  else let
+    val () = _measure_literal("page")
+    val width = $DR.get_measure_w()
+    val height = $DR.get_measure_h()
+  in _held_is(chapter, width, height) end
+end
+
 (* The page does not hold the last layout made: a render replaces it, or a
    spread's facing page is still to come *)
 fn _held_drop (): void = !_held_shown := false
@@ -6459,7 +6480,13 @@ in
 end
 
 fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) =
-  _chapter_load(chapter_index)
+  (* the chapter shown, laid out with the inputs a load would lay it out with: shown as it is, a load under way
+     superseded (keyword: layout-held, quire#1326) *)
+  if (if _fragment_asked() then false else _held_now(chapter_index + 1)) then let
+    val () = !_chapter_asked := chapter_index + 1
+    val () = !_load_generation := !_load_generation + 1
+  in $P.ret<load_outcome>(ChapterShown()) end
+  else _chapter_load(chapter_index)
 
 (* Shows the page of the chapter just loaded that target names: the
    page content node anchor is on (anchor >= 0), else page page (the last
@@ -6935,9 +6962,13 @@ in
   else let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
     (* the place is read before anything is laid out anew *)
-    val () = _tcy_refit()
-    val () = _measure_pagination()
-    val () = _layout_made(anew)
+    (* the area as the layout held was made in (it changed and changed back): that layout is kept, its page shown
+       again (keyword: layout-held, quire#1326) *)
+    val held = (if anew then false else (case+ reading_get() of @(_, _, chapter, _) => _held_now(chapter))): bool
+    val () = (if held then () else let
+        val () = _tcy_refit()
+        val () = _measure_pagination()
+      in _layout_made(anew) end)
     val count_now = (case+ reading_get() of @(_, page_count, _, _) => (page_count: Int)): Int
   in
     (* opening, laid out as when the place was kept: that very page, its node kept again (settle) *)
