@@ -21,7 +21,7 @@ import { test, expect } from './fixtures.js';
 import { arm, capture, CAPTURE_MOST_MS, CRASH_RECORD_MOST_MS, NATIVE_MOST_MS, stallWatch as makeWatch } from './stall-capture.js';
 import { capabilities, diskEvidence, evidenceCheckBinary, evidenceCheckRun, incompleteCapture, missingEvidence, pageState, parseBlocked, symbolEvidence } from './evidence.js';
 import { pixelDiff } from './relaunch.js';
-import { futexAnalysis, inputPathOf, ringContent, ringReach, traceEvents } from './flight-recorder.js';
+import { futexAnalysis, inputPathOf, ringContent, ringReach, scriptOf, traceEvents, SCRIPT_STACKS_MOST, SCRIPT_THREADS_MOST } from './flight-recorder.js';
 import { callerOf, pressesOf } from './press-record.js';
 import { INSTANCE_VARIABLE, OUT_VARIABLE, keepBoth, keepKernel, nowSeconds, pauseInstance, readSyscall, ringSeen, ringState, ringStats, startBrowserTrace, startKernel, startWatchdog, stopKernel, stopWatchdog, wanted } from './flight-recorder.js';
 import { RING_LINES, Watchdog } from './flight-watchdog.js';
@@ -1994,4 +1994,43 @@ test('the browser\'s input path is the last input events of the trace, with the 
   expect(inputPathOf(many).length, 'the last hundred').toBe(100);
   expect(traceEvents('{"traceEvents":[{"name":"a"}]}'), 'the object form').toEqual([{ name: 'a' }]);
   expect(traceEvents('[{"name":"b"}]'), 'the array form').toEqual([{ name: 'b' }]);
+});
+
+test('what V8 ran is read from the CPU profiler\'s chunks of each thread and the wasm events of each process, busiest first, a lost node said (quire#1422)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const frame = (functionName, url, codeType = 'JS') => ({ codeType, functionName, ...(url ? { url, lineNumber: 0 } : {}) });
+  const events = [
+    { name: 'Profile', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 7, tid: 7, args: { data: { startTime: 0 } } },
+    { name: 'Profile', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 8, tid: 8, args: { data: { startTime: 0 } } },
+    // the chunks are written by the profiler's thread (tid 9), the profile is the main thread's (tid 7)
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 7, tid: 9, args: { data: { cpuProfile: {
+      nodes: [{ id: 1, callFrame: frame('(root)') }, { id: 2, parent: 1, callFrame: frame('(idle)', null, 'other') }, { id: 3, parent: 1, callFrame: frame('open', 'http://x/bridge.js') },
+        { id: 4, parent: 3, callFrame: frame('js-to-wasm') }, { id: 5, parent: 4, callFrame: frame('wasm-function[12]', 'wasm://wasm/ab', 'wasm') }],
+      samples: [5, 5, 2, 5] }, timeDeltas: [200, 200, 200, 400] } } },
+    // a later chunk: a node the ring kept, and a sample of a node whose chunk the ring overwrote (99)
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 7, tid: 9, args: { data: { cpuProfile: { nodes: [{ id: 6, parent: 3, callFrame: frame('layout', 'http://x/bridge.js') }], samples: [6, 99] }, timeDeltas: [200, 200] } } },
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 8, tid: 10, args: { data: { cpuProfile: { nodes: [{ id: 1, callFrame: frame('(root)') }, { id: 2, parent: 1, callFrame: frame('(idle)', null, 'other') }], samples: [2, 2, 2] }, timeDeltas: [1000, 1000, 1000] } } },
+    { name: 'wasm.CompileBaseline', cat: 'disabled-by-default-v8.wasm.detailed', pid: 7, tid: 7 },
+    { name: 'wasm.TopTierCompilation', cat: 'v8.wasm', pid: 7, tid: 11 },
+    { name: 'wasm.TopTierCompilation', cat: 'v8.wasm', pid: 7, tid: 11 },
+    { name: 'RunTask', cat: 'toplevel', pid: 7, tid: 7 },
+  ];
+  expect(scriptOf(events)).toEqual({
+    threads: [
+      { pid: 7, tid: 7, samples: 6, idle: 1, sampledMs: 1, stacks: [
+        { stack: 'open http://x/bridge.js:0 > js-to-wasm > wasm-function[12] wasm://wasm/ab:0', samples: 3 },
+        { stack: '(idle)', samples: 1 },
+        { stack: 'open http://x/bridge.js:0 > layout http://x/bridge.js:0', samples: 1 },
+        { stack: '(node not kept)', samples: 1 },
+      ] },
+      { pid: 8, tid: 8, samples: 3, idle: 3, sampledMs: 3, stacks: [{ stack: '(idle)', samples: 3 }] },
+    ],
+    wasm: { 7: { 'wasm.CompileBaseline': 1, 'wasm.TopTierCompilation': 2 } },
+  });
+  const many = [{ name: 'ProfileChunk', id: '0x1', pid: 1, tid: 2, args: { data: { cpuProfile: { nodes: Array.from({ length: 30 }, (_, index) => ({ id: index + 1, callFrame: frame(`f${index}`) })), samples: Array.from({ length: 30 }, (_, index) => index + 1) } } } }];
+  expect(scriptOf(many).threads[0].stacks.length, 'the stacks sampled most').toBe(SCRIPT_STACKS_MOST);
+  const threads = Array.from({ length: 50 }, (_, index) => ({ name: 'ProfileChunk', id: '0x1', pid: index, tid: 1, args: { data: { cpuProfile: { nodes: [{ id: 1, callFrame: frame('f') }], samples: Array(index + 1).fill(1) } } } }));
+  const busiest = scriptOf(threads).threads;
+  expect(busiest.length, 'the threads that ran most').toBe(SCRIPT_THREADS_MOST);
+  expect(busiest[0].pid, 'busiest first').toBe(49);
 });

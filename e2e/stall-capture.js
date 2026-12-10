@@ -1356,6 +1356,9 @@ async function attachFlight(testInfo, flight) {
     if (entry && entry.file) await testInfo.attach(name, { path: entry.file, contentType: 'application/gzip' }).catch(() => {});
   }
   // whether the kernel ring reaches the red (the job-level check reads it)
+  // what V8 ran, read from the browser's trace (quire#1422)
+  const script = flight && flight.browserTrace && flight.browserTrace.scriptFile;
+  if (script) await testInfo.attach('flight-browser-script', { path: script, contentType: 'application/json' }).catch(() => {});
   const reach = flight && flight.kernel && flight.kernel.reachFile;
   if (reach) await testInfo.attach('flight-kernel-reach', { path: reach, contentType: 'application/json' }).catch(() => {});
 }

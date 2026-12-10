@@ -28,7 +28,10 @@ export const TRACE_BUFFER_KB = 32768;
 // input and latencyInfo (quire#1079) hold the browser's side of a press: RenderWidgetHostImpl::ForwardMouseEvent and InputRouterImpl::FilterAndSendWebInputEvent
 // (a MouseUp there is the release reaching the renderer) and the renderer's MainThreadEventQueue::HandleEvent; they cost nothing but while an input event goes through,
 // and the price is the `[cost]` line of every job (the same loop of page cycles, a click each, with this set on); it moves to pwa's preload with pwa#289
-export const TRACE_CATEGORIES = ['toplevel', 'ipc', 'mojom', 'sync', 'devtools.timeline', 'input', 'latencyInfo'];
+// disabled-by-default-v8.cpu_profiler, v8.wasm and disabled-by-default-v8.wasm.detailed (quire#1422) say what V8 ran: the profiler's samples (each thread's JS and
+// wasm stacks, about one every 0.2 ms, some 16 bytes each) and each wasm compile, with the tier it compiled to (wasm.TopTierCompilation is the tier-up a debugger stops);
+// a renderer's script 2.4 times slower than the others' left a trace that could not say why. `scriptOf` reads them
+export const TRACE_CATEGORIES = ['toplevel', 'ipc', 'mojom', 'sync', 'devtools.timeline', 'input', 'latencyInfo', 'disabled-by-default-v8.cpu_profiler', 'v8.wasm', 'disabled-by-default-v8.wasm.detailed'];
 
 // QUIRE_FLIGHT_VIA_SUDO=1 takes the runner's path (every root step through `sudo -n`, as on CI's non-root user) even where the machine is root, so a
 // worker's machine reproduces what CI does; no job sets it. Keyword: via sudo.
@@ -162,7 +165,11 @@ export async function keepBrowserTrace(browser, out) {
     let events = null;
     let unreadable = null;
     try { events = traceEvents(parts.map(String).join('')); } catch (error) { unreadable = { error: String((error && error.message) || error).slice(0, 200) }; }
-    return { file: out, bytes: statSync(out).size, dataLoss: !!flushed.dataLossOccurred, ms: Date.now() - began, pendingRequests: events ? requestsPending(events) : unreadable, inputPath: events ? inputPathOf(events) : unreadable };
+    // what V8 ran, read once and written beside the trace (quire#1422)
+    const script = events ? scriptOf(events) : unreadable;
+    let scriptFile = null;
+    try { writeFileSync(`${out}.script.json`, JSON.stringify(script, null, 1)); scriptFile = `${out}.script.json`; } catch (error) { /* the directory is gone */ }
+    return { file: out, bytes: statSync(out).size, dataLoss: !!flushed.dataLossOccurred, ms: Date.now() - began, pendingRequests: events ? requestsPending(events) : unreadable, inputPath: events ? inputPathOf(events) : unreadable, scriptFile };
   } catch (error) { return { unavailable: `reading the trace failed: ${String((error && error.message) || error).slice(0, 300)}` }; }
 }
 
@@ -440,6 +447,60 @@ export function inputPathOf(events) {
   }
   // processes write their events into the trace one after the other, so the order of the file is not the order of time
   return found.sort((a, b) => a.ts - b.ts).slice(-INPUT_PATH_MOST).map(({ ts, ...kept }) => ({ ...kept, msBeforeEnd: Math.round((last - ts) / 1000) }));
+}
+
+export const SCRIPT_THREADS_MOST = 40;
+export const SCRIPT_STACKS_MOST = 20;
+const WASM_CATEGORY = /(^|,)(v8\.wasm|disabled-by-default-v8\.wasm\.detailed)(,|$)/;
+const frameName = (frame) => `${frame.functionName || '(anonymous)'}${frame.url ? ` ${frame.url}:${frame.lineNumber}` : ''}`;
+
+/**
+ * What V8 ran, from a Chrome trace's CPU profiler and wasm events (quire#1422): `threads`, the SCRIPT_THREADS_MOST profiled threads that ran
+ * most, each { pid, tid, samples, idle, sampledMs, stacks } where `stacks` are its SCRIPT_STACKS_MOST stacks sampled most (frames from the
+ * outermost, `function url:line`, wasm frames as `wasm-function[i] wasm://...`), and `wasm`, each process's wasm events by name and count (a
+ * module that tiered up has wasm.TopTierCompilation; one a debugger holds in its debugging tier has none). A sample whose node the trace lost
+ * (the ring overwrote the chunk that named it) is the stack `(node not kept)`.
+ */
+export function scriptOf(events) {
+  const profiles = new Map();
+  const profileOf = (event) => {
+    const key = `${event.pid}:${event.id}`;
+    if (!profiles.has(key)) profiles.set(key, { pid: event.pid, tid: null, nodes: new Map(), counts: new Map(), samples: 0, sampledUs: 0 });
+    return profiles.get(key);
+  };
+  const wasm = {};
+  for (const event of events) {
+    if (event.name === 'Profile' && event.id !== undefined) profileOf(event).tid = event.tid; // the profiled thread (a chunk's tid is the profiler's)
+    else if (event.name === 'ProfileChunk' && event.id !== undefined) {
+      const profile = profileOf(event);
+      const data = (event.args && event.args.data) || {};
+      const cpu = data.cpuProfile || {};
+      for (const node of cpu.nodes || []) profile.nodes.set(node.id, node);
+      for (const id of cpu.samples || []) { profile.counts.set(id, (profile.counts.get(id) || 0) + 1); profile.samples += 1; }
+      for (const delta of data.timeDeltas || []) profile.sampledUs += Number(delta) || 0;
+    } else if (WASM_CATEGORY.test(event.cat || '')) {
+      const names = (wasm[event.pid] = wasm[event.pid] || {});
+      names[event.name] = (names[event.name] || 0) + 1;
+    }
+  }
+  const threads = [...profiles.values()].map((profile) => {
+    const stacks = new Map();
+    let idle = 0;
+    for (const [id, count] of profile.counts) {
+      const frames = [];
+      for (let node = profile.nodes.get(id); node; node = profile.nodes.get(node.parent)) {
+        if (frames.length > 200) break; // a parent loop in a damaged trace
+        frames.unshift(frameName(node.callFrame || {}));
+      }
+      if (frames[0] === '(root)') frames.shift();
+      const stack = frames.length ? frames.join(' > ') : '(node not kept)';
+      if (stack === '(idle)') idle += count;
+      stacks.set(stack, (stacks.get(stack) || 0) + count);
+    }
+    const most = [...stacks].sort((a, b) => b[1] - a[1]).slice(0, SCRIPT_STACKS_MOST).map(([stack, samples]) => ({ stack, samples }));
+    return { pid: profile.pid, tid: profile.tid, samples: profile.samples, idle, sampledMs: Math.round(profile.sampledUs / 1000), stacks: most };
+  });
+  return { threads: threads.sort((a, b) => (b.samples - b.idle) - (a.samples - a.idle)).slice(0, SCRIPT_THREADS_MOST), wasm };
 }
 
 /** The requests the renderer began and did not see finish, from a trace's events. */

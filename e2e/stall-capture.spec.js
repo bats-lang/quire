@@ -394,6 +394,14 @@ test('Chrome\'s ring holds what V8 ran: the samples of a page\'s script and of i
     expect(frames.filter((frame) => frame.codeType === 'wasm').length, 'and the wasm it calls').toBeGreaterThan(0);
     const wasm = events.filter((event) => /wasm/.test(event.cat || '')).map((event) => event.name);
     expect(wasm, 'the module\'s compile').toContain('wasm.AsyncCompile');
+    // and the reading written beside the trace (the failed test's attachment flight-browser-script): the page's thread, its script's stack the one sampled most
+    expect(kept.scriptFile, JSON.stringify(kept)).toBe(`${kept.file}.script.json`);
+    const script = JSON.parse(readFileSync(kept.scriptFile, 'utf8'));
+    const busy = script.threads.find((thread) => thread.stacks.some((each) => each.stack.includes('quireBusyScript')));
+    expect(busy, JSON.stringify(script.threads.map((thread) => thread.stacks.slice(0, 2)))).toBeTruthy();
+    expect(busy.stacks[0].stack, 'the stack sampled most is the script\'s call of the wasm').toMatch(/quireBusyScript .*> wasm-function\[0\] wasm:\/\//);
+    expect(busy.stacks[0].samples, `${busy.samples} samples in ${busy.sampledMs} ms`).toBeGreaterThan(10);
+    expect(script.wasm[busy.pid], 'the wasm events of the page\'s process').toEqual(expect.objectContaining({ 'wasm.AsyncCompile': 1 }));
   } finally {
     await browser.close();
   }
