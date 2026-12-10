@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/fields.bats LES, copied: see gen_guards.py.
+(* src/fields.bats LES, copied: see solver_fixtures guards.
    Probe: every guard of LES_last holds of some values, so `[1 == 2] void` under them is false and rejected *)
 datasort bytes =
   | bnil of ()

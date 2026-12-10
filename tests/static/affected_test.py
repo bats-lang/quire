@@ -383,6 +383,13 @@ class Workflow(unittest.TestCase):
         self.assertNotIn('rev-parse HEAD^1', text)
         self.assertIn('scripts/ci-groups.py base-event ${{ github.event_name }}', text)
 
+    def test_mutation_groups_are_the_static_groups_named_mutation(self):
+        spec = importlib.util.spec_from_file_location('ci_groups_mutation', ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        groups = {'static': {'check': [], 'mutation-b': [], 'accepts': [], 'mutation-a': []}}
+        self.assertEqual(module.mutation_groups(groups), ['mutation-a', 'mutation-b'])
+
     def test_the_whole_plan_ignores_the_base(self):
         spec = importlib.util.spec_from_file_location('ci_groups', ROOT / 'scripts' / 'ci-groups.py')
         module = importlib.util.module_from_spec(spec)
@@ -572,7 +579,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(running(result)[1], {'mutation/chunk'})
 
     def test_checkers_alone_need_the_repository(self):
-        # page_state_no_value.py reads the locked pwa archive from the repository, which only
+        # lints/page_state_no_value reads the locked pwa archive from the repository, which only
         # the bats setup gives the job (quire#1156: it ran with repository `none`)
         result = run_plan([('M', 'tests/static/ids.py')])
         self.assertEqual(result['static']['app'], {'members': 'checkers', 'bats': True})
@@ -645,7 +652,7 @@ class Table(unittest.TestCase):
     def test_the_proofs_audit_selects_its_checker_and_the_fixtures_it_names(self):
         for path in ('tests/static/lints/src/proofs_analyse.bats', 'tests/static/lints/src/bin/proofs_audit.bats',
                      'tests/static/proofs-audit/accept/row-with-verdict/verdicts.txt',
-                     'tests/static/proofs_audit_verdicts.txt', 'tests/static/proof_sources.py'):
+                     'tests/static/proofs_audit_verdicts.txt', 'tools/solver-fixtures/src/sources.bats'):
             with self.subTest(path):
                 name, picked = af.classify(path, 'M', af.Tree(str(ROOT)))
                 self.assertEqual((picked.e2e, picked.static), (af.NONE, frozenset(['checkers', 'solver'])))

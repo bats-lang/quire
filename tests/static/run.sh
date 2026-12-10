@@ -13,7 +13,7 @@
 # With members named, it runs only those (CI's static groups, in
 # tests/groups.json, each run by a job of its own): `check` (bats check of
 # the app itself), `checkers` (ids.py, case_plus.py, groups.py, with their
-# fixtures, the bats lints anchors, among, pre_push_test and proofs_audit with its cases (tests/static/lints, tests/static/proofs-audit), affected_test.py, guidelines.py with its test, e2e_waits.py with its test, and page_state_no_value.py), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
+# fixtures, the bats lints anchors, among, pre_push_test, page_state_no_value and proofs_audit with its cases (tests/static/lints, tests/static/proofs-audit), affected_test.py, guidelines.py with its test, e2e_waits.py with its test, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
 # it runs the checkers and every fixture (the mutation members, which take
 # minutes a module, only when named: mutation/<module>, see below).
 #
@@ -239,8 +239,11 @@ if python3 "$ROOT/tests/static/e2e_waits_test.py" > "$TMP/e2e_waits_test.log" 2>
 else echo "FAIL e2e_waits_test:"; cat "$TMP/e2e_waits_test.log"; fail=1; fi
 
 # The page-state script of the locked pwa package names a DevTools answer with no value
-# (page_state_no_value.py, quire#1141, pwa#335; keyword: android-smoke)
-if python3 -B -I "$ROOT/tests/static/page_state_no_value.py" "$ROOT" "$repository" > "$TMP/page_state_no_value.log" 2>&1; then echo "ok   page_state_no_value: $(tail -1 "$TMP/page_state_no_value.log")"
+# (lints/page_state_no_value, quire#1141, pwa#335, quire#1215; keyword: android-smoke): the cases of
+# tests/static/page_state_no_value (named/ must exit 0 with the text, old/ must die: the control) are run
+# against the answer functions of the archive bats.lock names, read from the package repository; it exits 1 when a
+# case is refused and its last line is `<n> cases, <m> refused`
+if "$lints/dist/debug/page_state_no_value" "$ROOT/tests/static/page_state_no_value" --lock "$ROOT/bats.lock" "$repository" > "$TMP/page_state_no_value.log" 2>&1; then echo "ok   page_state_no_value: $(tail -n 1 "$TMP/page_state_no_value.log")"
 else echo "FAIL page_state_no_value:"; cat "$TMP/page_state_no_value.log"; fail=1; fi
 
 # A reject fixture's expect names the one constructor it is about (lints/among, quire#984, quire#1212): the
@@ -367,6 +370,15 @@ for d in "$ROOT"/tests/static/notice/reject/*/; do
   elif grep -qF -- "$(cat "$d/expect")" "$TMP/notice-$n.log"; then echo "ok   notice/reject/$n"
   else echo "FAIL notice/reject/$n: rejected, but not with: $(cat "$d/expect")"; cat "$TMP/notice-$n.log"; fail=1; fi
 done
+
+# The app's native tests (`bats test --only native`; keyword: w3c report commit, #924): the commit check of
+# w3c-epub-tests report (src/w3c_commit.bats), forty zeros among the commits it refuses. Run in a copy kept in
+# the work directory, as the lints are; one call of bats, which has no driver the groups could name instead
+native="$TMP/native"
+mkdir -p "$native"
+cp -R "$ROOT/src" "$ROOT/bats.toml" "$ROOT/bats.lock" "$native/"
+if (cd "$native" && bats test --only native --repository "$repository") > "$TMP/native-tests.log" 2>&1; then echo "ok   native tests: $(grep -c '^  PASS' "$TMP/native-tests.log") passed"
+else echo "FAIL native tests:"; cat "$TMP/native-tests.log"; fail=1; fi
 fi
 
 # The solver's own fixtures (the bats program of tests/static/solver/runner, quire#594, quire#1209): true and false statements
@@ -381,10 +393,14 @@ if named solver; then
     echo "FAIL solver: the runner does not build:"; cat "$TMP/solver-build.log"; fail=1
   elif "$ROOT/tests/static/solver/runner/dist/debug/solver" --ats-home "$HOME/.bats/ats2" --dir "$ROOT/tests/static/solver" --work "$TMP" > "$TMP/solver.log" 2>&1; then echo "ok   solver: $(tail -1 "$TMP/solver.log")"
   else echo "FAIL solver:"; grep -v '^ok' "$TMP/solver.log"; fail=1; fi
-  for generator in gen_luminance gen_lemmas gen_guards gen_vacuity; do
-    if python3 "$ROOT/tests/static/solver/$generator.py" --check --lock "$ROOT/bats.lock" --repository "$repository" > "$TMP/$generator.log" 2>&1; then echo "ok   solver/$generator: $(tail -1 "$TMP/$generator.log")"
-    else echo "FAIL solver/$generator:"; cat "$TMP/$generator.log"; fail=1; fi
-  done
+  tool="$ROOT/tools/solver-fixtures"
+  if (cd "$tool" && bats build --repository "$repository") > "$TMP/solver-fixtures-build.log" 2>&1; then
+    for generator in shade blend contrast harmony luminance lemmas guards vacuity; do
+      if "$tool/dist/debug/solver_fixtures" "$generator" --check --root "$ROOT" \
+          --modules "$tool/bats_modules" --lock "$tool/bats.lock" > "$TMP/solver-$generator.log" 2>&1; then echo "ok   solver/$generator: $(tail -1 "$TMP/solver-$generator.log")"
+      else echo "FAIL solver/$generator:"; cat "$TMP/solver-$generator.log"; fail=1; fi
+    done
+  else echo "FAIL solver/solver_fixtures (build):"; cat "$TMP/solver-fixtures-build.log"; fail=1; fi
 fi
 
 # The fixtures (bats-lang/bats#267): `bats fixtures` copies the checkout to

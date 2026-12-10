@@ -45,11 +45,11 @@ concurrency:
   group: check-${{ github.event_name }}-${{ github.event.pull_request.draft && 'draft-' || '' }}${{ github.event.pull_request.number || (github.event_name == 'merge_group' && github.ref) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.event.action == 'destroyed') }}
 
-# The retry of the uploads the later jobs need (#1109, keyword: upload retry):
-# the attempts of one upload and the wait before each further one, written once
-# here; tests/static/guidelines.py refuses a step that has its own
+# The uploads the later jobs need (#1109, #1397, keyword: upload retry) are
+# repository-prototype's artifact-upload action: after a failed upload it waits
+# and uploads `<name>-second`, and the later jobs take the name its output gives.
+# The wait is written once here; tests/static/guidelines.py refuses a step that has its own
 env:
-  UPLOAD_ATTEMPTS: 2
   UPLOAD_RETRY_WAIT_SECONDS: 60
 
 jobs:
@@ -79,13 +79,13 @@ jobs:
       - name: Did the merge queue pass this commit
         id: queue
         # pinned like the other pwa calls; the relock moves it (relock.yml's workflow-pins)
-        uses: bats-lang/pwa/.github/actions/queue-passed@c43c863289cd2e92d17333982270846c87286a3b # pwa main c43c863
+        uses: bats-lang/pwa/.github/actions/queue-passed@a6cfef20d6513c0d5d86c8e99637fa8437a24bb5 # pwa main a6cfef2
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
         if: steps.queue.outputs.skip != 'true'
-        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
+        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -134,7 +134,7 @@ jobs:
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
+        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -166,6 +166,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       app: ${{ steps.app.outcome }}
+      app_artifact: ${{ steps.upload-checked-app.outputs.name }}
     steps:
       # The whole history: the version code counts the commits (#989)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -173,7 +174,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
+        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -197,32 +198,18 @@ jobs:
         run: tests/static/run.sh "$BATS_REPOSITORY" check
 
       # Hidden files: build/.bats_stamp, which bats judges the build/ by
-      # A GitHub service error fails an upload after its own 5 attempts (#1109):
-      # the first upload goes on as a failure, and a second one follows after the wait
+      # A GitHub service error fails an upload after its own 5 attempts (#1109, #1397):
+      # the action uploads it again as quire-app-checked-second after the wait
       - name: Upload the checked app
         id: upload-checked-app
         if: steps.app.outcome == 'success'
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@2e9ba28170884b221595afc429dc77654fac1e77 # repository-prototype main 2e9ba28
         with:
           name: quire-app-checked
           include-hidden-files: true
           path: ${{ runner.temp }}/quire-static/app/build
           retention-days: 1
-
-      - name: Wait to upload the checked app again
-        if: steps.upload-checked-app.outcome == 'failure'
-        run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"
-
-      - name: Upload the checked app again
-        if: steps.upload-checked-app.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: quire-app-checked
-          include-hidden-files: true
-          path: ${{ runner.temp }}/quire-static/app/build
-          retention-days: 1
-          overwrite: true
+          wait-seconds: ${{ env.UPLOAD_RETRY_WAIT_SECONDS }}
 
       # Only after the check passed: a cache holds no failed build
       - name: Save the checked app's cache
@@ -243,6 +230,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       play_signing_sha1: ${{ steps.clients.outputs.play_signing_sha1 }}
+      android_artifact: ${{ steps.upload-android.outputs.name }}
+      gen_pwa_artifact: ${{ steps.upload-gen-pwa.outputs.name }}
     steps:
       # The whole history: the version names the head and counts its commits (#219, #989)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -250,7 +239,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
+        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -318,8 +307,7 @@ jobs:
       # never holds it)
       - name: Upload Android project
         id: upload-android
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@2e9ba28170884b221595afc429dc77654fac1e77 # repository-prototype main 2e9ba28
         with:
           name: quire-android
           # the project's .nvmrc and .java-version are dotfiles, skipped by default (keyword: version-file)
@@ -328,52 +316,23 @@ jobs:
             dist/android
             dist/pwa
           retention-days: 1
-
-      - name: Wait to upload the Android project again
-        if: steps.upload-android.outcome == 'failure'
-        run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"
-
-      - name: Upload Android project again
-        if: steps.upload-android.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: quire-android
-          # the project's .nvmrc and .java-version are dotfiles, skipped by default (keyword: version-file)
-          include-hidden-files: true
-          path: |
-            dist/android
-            dist/pwa
-          retention-days: 1
-          overwrite: true
+          wait-seconds: ${{ env.UPLOAD_RETRY_WAIT_SECONDS }}
 
       # The generator, whose `test` runs the e2e groups' suites (#499)
       - name: Upload the PWA generator
         id: upload-gen-pwa
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@2e9ba28170884b221595afc429dc77654fac1e77 # repository-prototype main 2e9ba28
         with:
           name: quire-gen-pwa
           path: dist/debug/gen-pwa
           retention-days: 1
-
-      - name: Wait to upload the PWA generator again
-        if: steps.upload-gen-pwa.outcome == 'failure'
-        run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"
-
-      - name: Upload the PWA generator again
-        if: steps.upload-gen-pwa.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: quire-gen-pwa
-          path: dist/debug/gen-pwa
-          retention-days: 1
-          overwrite: true
+          wait-seconds: ${{ env.UPLOAD_RETRY_WAIT_SECONDS }}
 
       # Node's packages, retried and cached, and the Playwright browsers:
       # pwa's action (quire#637). The WASM smoke tests need no browsers, which
       # are restored from the cache here
       - name: Set up Node.js and Playwright
-        uses: bats-lang/pwa/.github/actions/e2e-setup@c43c863289cd2e92d17333982270846c87286a3b # pwa main c43c863
+        uses: bats-lang/pwa/.github/actions/e2e-setup@a6cfef20d6513c0d5d86c8e99637fa8437a24bb5 # pwa main a6cfef2
         with:
           playwright-minimum: "1.58"
 
@@ -398,31 +357,26 @@ jobs:
 
       # The review churn command (tools/review-churn, #884): the kind of a review and its findings
       - name: Review churn tests
-        if: steps.app.outcome == 'success'
         working-directory: tools/review-churn
         run: bats test --repository $BATS_REPOSITORY
 
       # The run id command (tools/run-id, #1200): the run number at the end of a run's URL
       - name: Run id tests
-        if: steps.app.outcome == 'success'
         working-directory: tools/run-id
         run: bats test --repository $BATS_REPOSITORY
 
       # The job clock command (tools/job-clock, #1195): the seconds between two modification times
       - name: Job clock tests
-        if: steps.app.outcome == 'success'
         working-directory: tools/job-clock
         run: bats test --repository $BATS_REPOSITORY
 
       # The OAuth clients command (tools/sync-clients, #923): the form of each client ID and the line of the env file that holds it
       - name: Sync clients tests
-        if: steps.app.outcome == 'success'
         working-directory: tools/sync-clients
         run: bats test --repository $BATS_REPOSITORY
 
       # The record generator (tools/record-gen, #920): the modules in src/ are what tools/record-gen/tables.json makes
       - name: Record generator tests
-        if: steps.app.outcome == 'success'
         working-directory: tools/record-gen
         run: bats test --repository $BATS_REPOSITORY
 
@@ -498,7 +452,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_BATS == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
+        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -518,7 +472,7 @@ jobs:
         if: env.GROUP_BATS == 'yes'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: quire-app-checked
+          name: ${{ needs.checked.outputs.app_artifact }}
           path: ${{ runner.temp }}/quire-static/app/build
 
       - name: Restore the fixtures' memo
@@ -606,7 +560,7 @@ jobs:
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
+        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
 
       - name: Build the job clock command
         if: env.GROUP_RUN == 'yes'
@@ -617,7 +571,7 @@ jobs:
         if: env.GROUP_RUN == 'yes'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: quire-android
+          name: ${{ needs.build.outputs.android_artifact }}
           path: dist
 
       # gen-pwa, for `gen-pwa test` (an artifact keeps no file mode)
@@ -625,7 +579,7 @@ jobs:
         if: env.GROUP_RUN == 'yes'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: quire-gen-pwa
+          name: ${{ needs.build.outputs.gen_pwa_artifact }}
           path: dist/debug
 
       - name: Make the generator runnable
@@ -643,7 +597,7 @@ jobs:
       # 1.58 is the least Playwright the suite may run on: its fake clock needs it (keyword: the fake clock)
       - name: Set up Node.js and Playwright
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/pwa/.github/actions/e2e-setup@c43c863289cd2e92d17333982270846c87286a3b # pwa main c43c863
+        uses: bats-lang/pwa/.github/actions/e2e-setup@a6cfef20d6513c0d5d86c8e99637fa8437a24bb5 # pwa main a6cfef2
         with:
           playwright-minimum: "1.58"
           stall-tools: "true"
@@ -653,7 +607,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
+        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
 
       # the evidence check is a bats program (quire#1193, bats-lang/repository-prototype#753)
       - name: Build the evidence check
@@ -824,7 +778,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
+        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -839,7 +793,7 @@ jobs:
       # this is the one failed job of the run (keyword: checked app, #974). The
       # aggregator reads a job's result, so the app's outcome is given to it as one
       - name: The app passed its check (the step 'Check the app' of job checked)
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@8a956f337f0903c1796c9220a1251a54a9c3ebf0 # repository-prototype main 8a956f3
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@fcd2d71de617bf8f85bd6850b432d6215277db79 # repository-prototype main fcd2d71
         with:
           jobs: app
           results: ${{ toJSON(fromJSON(format('{{"app":{{"result":"{0}"}}}}', needs.checked.outputs.app))) }}
@@ -849,7 +803,7 @@ jobs:
       # `check` run that a reviewer can read
       - name: Plan and build passed (a draft; static, e2e and android are not run, marking the pull request ready runs the whole check on this head)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@8a956f337f0903c1796c9220a1251a54a9c3ebf0 # repository-prototype main 8a956f3
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@fcd2d71de617bf8f85bd6850b432d6215277db79 # repository-prototype main fcd2d71
         with:
           jobs: plan checked build
           results: ${{ toJSON(needs) }}
@@ -859,7 +813,7 @@ jobs:
       # check-aggregate, #328, called by commit)
       - name: Every group passed (queue-passed skip=${{ needs.queue.outputs.skip }}, ${{ needs.queue.outputs.reason }}, ${{ needs.queue.outputs.run_url }})
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@8a956f337f0903c1796c9220a1251a54a9c3ebf0 # repository-prototype main 8a956f3
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@fcd2d71de617bf8f85bd6850b432d6215277db79 # repository-prototype main fcd2d71
         with:
           jobs: plan queue checked build static e2e
           results: ${{ toJSON(needs) }}
@@ -894,7 +848,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@0d4aa568e809d001aff8c521b71ffe7f02de5f05 # bats main 0d4aa56
+        uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -928,17 +882,17 @@ jobs:
     # a draft runs plan, checked and build only (#978, keyword: draft); not if the app failed (#974)
     if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     # Pinned by commit; the relock workflow moves it (#203)
-    uses: bats-lang/pwa/.github/workflows/android.yml@c43c863289cd2e92d17333982270846c87286a3b # pwa main c43c863
+    uses: bats-lang/pwa/.github/workflows/android.yml@a6cfef20d6513c0d5d86c8e99637fa8437a24bb5 # pwa main a6cfef2
     secrets: inherit
     with:
-      artifact: quire-android
+      artifact: ${{ needs.build.outputs.android_artifact }}
       project-dir: android
       # The upload key's fingerprints in the log and summary, and a refusal
       # of a Play app signing SHA-1 that is the upload key's (pwa#96,
       # quire#623; replaces sync-identity.yml's own steps). pwa-ref is the
       # pin above (a reusable workflow cannot read the commit it was called
       # at; the relock moves it with the pin, #821); the SHA-1 is the committed one (scripts/sync-clients.env)
-      pwa-ref: c43c863289cd2e92d17333982270846c87286a3b
+      pwa-ref: a6cfef20d6513c0d5d86c8e99637fa8437a24bb5
       play-signing-sha1: ${{ needs.build.outputs.play_signing_sha1 }}
       require-signed: true
       publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -973,12 +927,12 @@ jobs:
   play-internal:
     needs: [check, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: bats-lang/pwa/.github/workflows/play-release.yml@c43c863289cd2e92d17333982270846c87286a3b # pwa main c43c863
+    uses: bats-lang/pwa/.github/workflows/play-release.yml@a6cfef20d6513c0d5d86c8e99637fa8437a24bb5 # pwa main a6cfef2
     permissions:
       contents: read
       id-token: write
     with:
-      pwa-ref: c43c863289cd2e92d17333982270846c87286a3b
+      pwa-ref: a6cfef20d6513c0d5d86c8e99637fa8437a24bb5
       package: dev.middlefield.quire
       workload-identity-provider: projects/162611675413/locations/global/workloadIdentityPools/github/providers/quire
       service-account: quire-play-release@spring-duality-395520.iam.gserviceaccount.com

@@ -72,6 +72,11 @@ async function openBook(page, title) {
     set by each test from its measure (layoutBudget), 15 s until then */
 const budget = { expectMs: 15000 };
 const following = () => expect.configure({ timeout: budget.expectMs });
+/** The layouts the test does, counted from the failing run of 2026-12-08: the
+    four rounds of highlightAll took 24 (6 each: the search, the go to, the
+    selection, the Highlight click, the mark, the close), and the rest of the
+    test, about 20 s unloaded, 20 more before the marks matter */
+const LAYOUTS = { markedLayouts: 24, layouts: 20 };
 const searchPanel = page => dialog(page, 'Search in book');
 const searchBar = page => page.getByRole('toolbar', { name: 'Search results' });
 
@@ -139,10 +144,19 @@ function targets(cuts) {
   ];
 }
 
+/** The budgets again from the layout the page has now, for what is left to do
+    (#1389: one reading at the start does not hold when the runner's load
+    changes while the test runs) */
+async function followLayout(page, left) {
+  Object.assign(budget, await budget.follow(page, left));
+}
+
 async function highlightAll(page, cuts) {
   const quotes = [];
   expectedMarks.count = 0;
-  for (const target of targets(cuts)) {
+  const rounds = targets(cuts);
+  for (const [round, target] of rounds.entries()) {
+    await followLayout(page, { layouts: LAYOUTS.layouts, markedLayouts: LAYOUTS.markedLayouts * (rounds.length - round) / rounds.length });
     await goTo(page, target.from);
     quotes.push(await selectWords(page, target.from, target.to));
     await following()(selectionButton(page, 'Highlight')).toBeVisible();
@@ -189,7 +203,7 @@ for (const mode of MODES) {
     await openBook(page, 'Giant Text');
     // measured before the arrangement is set: the Reading settings click
     // already follows the chapter's layout
-    Object.assign(budget, await layoutBudget(page, testInfo, startedAt));
+    Object.assign(budget, await layoutBudget(page, testInfo, startedAt, LAYOUTS));
     await arrange(page, mode);
     const cuts = await pieces(page);
     // three pieces or more, each under 64 KiB and cut where white space is
@@ -200,6 +214,7 @@ for (const mode of MODES) {
     await expectPainted(page, quotes);
 
     // the chapter shown again
+    await followLayout(page, { layouts: LAYOUTS.layouts });
     await toLibrary(page, { layoutMs: budget.layoutMs });
     await reload(page);
     await openBook(page, 'Giant Text');
@@ -242,7 +257,7 @@ for (const mode of MODES) {
       await store.join(d, server);
     }
     await openBook(a.page, 'Giant Text');
-    Object.assign(budget, await layoutBudget(a.page, testInfo, startedAt));
+    Object.assign(budget, await layoutBudget(a.page, testInfo, startedAt, LAYOUTS));
     await arrange(a.page, mode);
     const cuts = await pieces(a.page);
     const quotes = await highlightAll(a.page, cuts);

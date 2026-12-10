@@ -1,7 +1,6 @@
-// One paragraph of a megabyte without a space (e2e/pathological-books.js): Close made before the
-// columns just chosen are laid out (#522), and a move made while a jump is held (quire#1318). These
-// tests measure no time, so they are not @serial and not in the perf group (quire#1332):
-// pathological.spec.js times the same chapter.
+// One paragraph without a space (e2e/pathological-books.js): Close made before the columns just chosen are laid out, in a
+// megabyte (#522), and a move made while a jump is held, in a short chapter (quire#1318, #1333). These tests measure no
+// time, so they are not @serial and not in the perf group (quire#1332): pathological.spec.js times the megabyte.
 
 import { test, expect } from './fixtures.js';
 import { start, bookPage, indicator, openReadingSettings, readingSettings } from './helpers.js';
@@ -36,19 +35,27 @@ test.describe('one paragraph of a megabyte without a space', () => {
     await slow.poll(() => indicator(page).textContent()).toMatch(/pages 1–2 of/);
     expect(errors).toEqual([]);
   });
+});
 
-  // quire#1318: a jump (closing a search returns to where the reader was by loading the chapter again, and a megabyte takes
-  // seconds to lay out) and a relayout (the window changed, laid out again after a pause) are steps the reader may move
-  // during. The page's clock is paused to hold each open: the load's yields and the relayout's pause are timers, so nothing
-  // depends on how fast the machine is. Every move made while the step is held (a key, a tap, either way) is the reader's
-  // last word: the step lands where the move said, and the page stays
+// quire#1318: a jump (closing a search returns to where the reader was by loading the chapter again) is a step the reader
+// may move during. The step is held by the test: the browser's decompression of the chapter, which the app asks for at
+// every size of chapter, waits for the release (heldTools), so nothing depends on how fast the machine is, and the
+// chapter is as long as the moves need pages (HELD_PAGES_LEAST), not a megabyte: a landing is a layout of the chapter, a
+// megabyte's is seconds (quire#1333; pathological.spec.js times the megabyte). Every move made while the step is held (a
+// key, a tap, either way) is the reader's last word: the step lands where the move said, and the page stays
+const HELD_BYTES = 30 * 1024;
+const HELD_PAGES_LEAST = 6;
+
+test.describe(`one paragraph of ${HELD_BYTES / 1024} KB without a space`, () => {
   for (const held of ['jump', 'search']) test(`every move made while a ${held === 'search' ? 'search result\'s jump' : held} is held is where the reader ends, and stays`, async ({ page }) => {
-    test.setTimeout(sizedTo(page) < 0.5 ? 1500000 : 1200000);
+    test.setTimeout(240000);
     const errors = await start(page);
-    await openTimed(page, unbrokenBook());
+    await openTimed(page, unbrokenBook(HELD_BYTES));
     await settled(page);
     await slow(bookPage(page)).toContainText('Unbroken chapter');
-    const { moves, hold, release, expectEnd } = await heldTools(page);
+    // from page 4, a move on has a page of its own and so has the move back
+    expect((await where(page)).t, 'the chapter has the pages the moves need').toBeGreaterThanOrEqual(HELD_PAGES_LEAST);
+    const { moves, holdLoad, releaseLoad, expectEnd } = await heldTools(page);
     // the page a jump with no move made returns to: on and back are by it (the chapter is one paragraph, whose node the position keeps)
     let returned = 0;
     if (held === 'jump') {
@@ -71,10 +78,10 @@ test.describe('one paragraph of a megabyte without a space', () => {
       await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
       await goToResult(page);
       await settled(page);
-      await hold();
+      await holdLoad();
       await closeSearch(page);
       await move.make();
-      await release();
+      await releaseLoad();
       await expectEnd(move, from, 'the jump is held');
     }
     // a jump to a result's node (the jump's page is 0 and the node it shows is on another): on and back are by the page of the node
@@ -88,10 +95,10 @@ test.describe('one paragraph of a megabyte without a space', () => {
       const result = () => searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first();
       for (const move of moves.slice(2)) {
         await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
-        await hold();
+        await holdLoad();
         await result().click();
         await move.make();
-        await release();
+        await releaseLoad();
         await expectEnd(move, hit, 'the search result\'s jump is held');
         await closeSearch(page);
         await settled(page);

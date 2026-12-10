@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats BYTEAT, copied: see gen_guards.py.
+(* quire src/text_relation.bats BYTEAT, copied: see solver_fixtures guards.
    False variant: the guard atom `i >= n` of BYTEAT_after shifted by 1: `(i) + 1 >= n` *)
 datasort cells =
   | cnil of ()
