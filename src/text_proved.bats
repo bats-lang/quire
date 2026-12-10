@@ -1,4 +1,4 @@
-(* text_proved -- take_text with its proofs: an entry's data inflated by zip's decoder that returns INFLATES, then read as
+(* text_proved -- an entry's text with its proofs: an entry's data inflated by zip's decoder that returns INFLATES, then read as
    text by text_relation's proved functions, so the text comes with INFLATES and TEXTOF over the same cells (quire#848, a
    piece of quire#608). Keyword: text-proved. The detail is in .claude/rules/book-text.md. *)
 
@@ -334,7 +334,7 @@ implement take_text_proved {kind}{l}{n}{cs} (length | method, compressed, n) = _
 (* take_text_proved, but only when the CRC-32 of the inflated cells, before they are read as text, is the sum the archive states
    for the entry (want_high and want_low, the high and low 16 bits, as book_entry_sum gives them): the sum is compared on the
    cells INFLATES names, so the walks of the text read the cells that were checked. An entry whose data is not what its sum says
-   is TextMalformed, as an unreadable one is (take_text_sum's none) *)
+   is TextMalformed, as an unreadable one is *)
 #pub fn take_text_proved_sum {kind:$Z.inflate_kind}{l:agz}{n:pos}{cs:$A.cells}
   (length: $A.CLEN(cs, n) | method: entry_method(kind), compressed: $A.barr(l, n, cs), n: int n, want_high: int, want_low: int)
   : @($A.barr(l, n, cs), text_taken(kind, cs))

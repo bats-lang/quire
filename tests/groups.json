@@ -12,7 +12,8 @@
       "spreads.spec.js",
       "sync-fastmail.spec.js",
       "sync-lost-groups.spec.js",
-      "sync-idempotent.spec.js"
+      "sync-idempotent.spec.js",
+      "pathological-megabyte-held.spec.js"
     ],
     "reader": [
       "android-smoke-probes.spec.js",
@@ -43,7 +44,8 @@
       "display-size.spec.js",
       "epub2.spec.js",
       "font-scale.spec.js",
-      "settings-screen.spec.js"
+      "settings-screen.spec.js",
+      "pathological-paragraphs-held.spec.js"
     ],
     "reading-tools-2": [
       "giant-text-highlights.spec.js",
@@ -90,6 +92,7 @@
       "old-library.spec.js",
       "publisher-sizes.spec.js",
       "reading-ruler.spec.js",
+      "screen-reader.spec.js",
       "search.spec.js",
       "search-responsive.spec.js",
       "titles-redraw.spec.js",

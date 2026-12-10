@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/seq.bats allgood_bad_false, copied: see gen_lemmas.py.
+(* quire src/seq.bats allgood_bad_false, copied: see solver_fixtures lemmas.
    False variant: a list that begins with a good chunk is all good *)
 datasort bytes =
   | bnil of ()

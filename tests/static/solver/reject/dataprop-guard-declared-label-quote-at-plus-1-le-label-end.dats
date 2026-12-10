@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats DECLARED, copied: see gen_guards.py.
+(* quire src/text_relation.bats DECLARED, copied: see solver_fixtures guards.
    False variant: the guard atom `quote_at + 1 <= label_end` of DECLARED_label shifted by 1: `quote_at + 1 <= (label_end) + 1` *)
 datasort cells =
   | cnil of ()

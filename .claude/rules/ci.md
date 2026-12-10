@@ -199,28 +199,11 @@ only when the errors are exactly those; one without it fails. `solver.py --recor
 read and commit. patsopt reports the first unsolved constraint of a file only, so a fixture holds one
 false claim.
 
-* **Written from the text, not retyped.** `tests/static/proof_sources.py` reads the declarations of
-  `src/*.bats` and of the locked packages' archives (array, arith, css: `PROVIDERS`) and writes a
-  declaration with what it uses as a `.dats` needing the prelude only. Four generators use it, each
-  with `--check` (run by `run.sh`'s `solver` member): it writes the fixtures again and fails when a
-  committed one differs, is missing, or belongs to nothing, so a changed lemma, dataprop or constant
-  changes its fixture or fails the check. Each writes the unchanged text to `accept/` as the control, so a
-  rejection is the change's and not a typo of the copy.
-  * `gen_luminance.py`: the `prval L_<rrggbb>` constants of `src/palette_proofs.bats` (60), the low
-    and the high bound of each plus one.
-  * `gen_lemmas.py`: the lemmas that conclude `FALSEP()`, an `EQFD`, a tuple or a bare existential, which
-    `mutation_check.py` makes no mutant of: the lemma under a statement that is false (a guard shifted
-    so that the premises can both hold, or the conclusion changed).
-  * `gen_guards.py`: each atom of the guard of each dataprop constructor of `src/`, shifted by one
-    in a probe that states the constructor under the weaker guard (`--list` prints them), a probe that the
-    guards hold of some values (also css's HUE, SATNEAR and CONTRAST), and an accept control for each
-    dataprop. FALSEP's constructor, whose two atoms exclude each other, is `falsep-made-at-*`.
-  * `gen_vacuity.py`: the contexts `proofs_audit.py` flags (below).
 * **The audit's verdicts** (`tests/static/proofs_audit_verdicts.txt`). Each HIGH row of
-  `proofs_audit.py` over `src/` and over the locked packages (`--lock bats.lock --repository`) is
+  `lints/proofs_audit` over `src/` and over the locked packages (`--lock bats.lock --repository`) is
   keyed by scope, file, the declaration it is in and its kind, and names the reject fixtures that put a
   false claim in its context. `--fail-on high` fails for a HIGH row with no verdict, a fixture that is
-  not there, or a malformed line, and `run.sh` runs it (`checkers`); `proofs_audit_test.py` injects
+  not there, or a malformed line, and `run.sh` runs it (`checkers`); `proofs-audit/reject` injects
   the row. A relock that adds a HIGH row to a package fails there until its verdict is written: the
   verdict is the decision that the new context was looked at. A proof construct is a line that begins a proof
   and the lines it holds (a `prval` in a function body no longer makes the rest of the function
@@ -232,8 +215,6 @@ false claim.
   variables, only where they are literals, so its fixtures call the guard at the literal word of the first constant
   (accept) and at the word one off (reject); the array `iarr_*` rows are the int range, with a `[1 == 2]` probe and the
   largest int plus one (#876).
-* Python, as the checkers they build on: they extend and import `proofs_audit.py`, `mutation_check.py`
-  and `solver.py`, which read text and run patsopt.
 
 ### The merge queue (#586)
 
@@ -338,7 +319,7 @@ mutants, too long for the required `check` and for a merge queue window. So:
 * **A change to the solver, its pin (bats's setup action) or its fixtures
   selects everything**, sharded. **A change to the checker alone**
   (`mutation_check.py`, `mutation_test.py`, `mutation_modules.txt`,
-  `mutation_known.txt`, `proofs_audit.py`) selects the modules marked `smoke`,
+  `mutation_known.txt`, `proof_sources.py`) selects the modules marked `smoke`,
   whole. Groups, workflows and notes select nothing.
 * **Nightly, in full** (`.github/workflows/mutation.yml`, on main, from
   nothing, an issue opened when a group fails): it has what a diff cannot see

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/fields.bats FDEC, copied: see gen_guards.py.
+(* quire src/fields.bats FDEC, copied: see solver_fixtures guards.
    False variant: the guard atom `0 <= first_byte` of FDEC_nil_extra shifted by 1: `0 <= (first_byte) + 1` *)
 datasort layout =
   | lo_nil of ()
