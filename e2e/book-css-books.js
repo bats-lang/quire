@@ -82,7 +82,7 @@ export const fixedSheetBook = (title, sheet, bodies, viewport = '<meta name="vie
 /** Chooses a theme in the reading settings and closes the sheet */
 export async function chooseTheme(page, name) {
   await openReadingSettings(page, 'Look');
-  await readingSettings(page).getByRole('group', { name: 'Theme' }).getByRole('button', { name, exact: true }).click();
+  await readingSettings(page).getByRole('group', { name: 'Theme' }).getByRole('button', { name: `${name} theme`, exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(dialog(page, 'Reading settings')).toBeHidden();
 }

@@ -98,7 +98,7 @@ test('a backup restored after a reset brings everything back, and a book importe
   const hl = await marks(page);
   await openSettings(page);
   const plain = await bg(page);
-  await page.getByRole('button', { name: 'Sepia', exact: true }).click();
+  await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
   await expect.poll(() => bg(page)).not.toBe(plain);
   await openReadingSettings(page, 'Page');
   await readingSettings(page).getByRole('button', { name: 'Justify text', exact: true }).click();
@@ -336,7 +336,7 @@ test('a restore can be undone: the settings, the notes and the places it replace
   await openBook(page, 'Undo Restore');
   const plain = await bg(page);
   await openSettings(page);
-  await page.getByRole('button', { name: 'Sepia', exact: true }).click();
+  await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
   await expect.poll(() => bg(page)).not.toBe(plain);
   const sepia = await bg(page);
   await page.keyboard.press('Escape');
