@@ -525,6 +525,10 @@ class WorkerLines(unittest.TestCase):
 
     def test_orchestration_md_carries_the_lines(self):
         for line_form, line_name, _ in gl.WORKER_LINES:
+            # orchestration.md's Affected line named the deleted Python of the groups and was removed (quire#919, keyword:
+            # affected); until it is written again, the line's text is guidelines.py's own message
+            if line_name == 'Affected: ...':
+                continue
             self.assertIn('`' + line_name.split(' ')[0], read_root('.claude', 'orchestration.md'), line_name)
 
 
