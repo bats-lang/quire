@@ -4,10 +4,12 @@
 
 (* The rule is the table in `look_of`, quire#688's rows: the app shell (a
    WebView of Android, a WKWebView of iOS) and anything bridge cannot tell is
-   Material; in a browser, iOS and iPadOS are HIG in WebKit (every iOS browser
-   draws with it) and Material in any other engine, a Mac is HIG in Safari
-   (WebKit) and Firefox (Gecko) and Material in Chrome (Blink); the rest is
-   Material. The reader's Design setting (Device, Material, Apple) is
+   Material; in a browser, iOS and iPadOS are HIG in Safari (and in a WebKit
+   browser with no brand of its own) and Material in Chrome, Edge and Firefox
+   there, which draw with WebKit but are the brands of the owner's rows
+   (\"Chrome / Chromium (any OS)\", \"Firefox on any other OS\"), a Mac is HIG
+   in Safari (WebKit) and Firefox (Gecko) and Material in Chrome (Blink); the
+   rest is Material. The reader's Design setting (Device, Material, Apple) is
    look_of's first argument, so the setting is one more column of the one
    table, not a second place that decides. The look is a typed value matched
    with case+, so a platform with no look does not type-check. Only the
@@ -47,21 +49,39 @@ staload PL = "wasm.bats-packages.dev/bridge/src/platform.sats"
   | LookShellWebView
   | LookShellUnexpected
 
+(* The browser's brand, as bridge reads it from the user agent's tokens
+   (CriOS/ is Chrome, FxiOS/ is Firefox, EdgiOS/ is Edge), which the engine
+   cannot say: every browser on an iPhone is WebKit *)
+#pub datatype look_brand =
+  | LookBrandChrome
+  | LookBrandFirefox
+  | LookBrandSafari
+  | LookBrandEdge
+  | LookBrandUnexpected
+
 (* What the reader chose in Settings, Design: the device's look (the
    table), or one look whatever the device *)
 #pub datatype look_choice = LookAsDevice | LookAlwaysMaterial | LookAlwaysHig
 
-(* An iPhone or an iPad: WebKit is HIG. That is Safari, and Chrome and
-   Firefox there too, which draw with WebKit (bridge reads CriOS/ and FxiOS/
-   as WebKit): the research's choice in quire#688, keyed on engine and system
-   as Ionic keys on the device, where the owner's table says Chrome on any
-   system is Material; bridge reads no brand to follow that. An engine read
-   as Blink or Gecko there is Material, the brand's own row of the owner's
-   table, and one nobody knows is Material *)
-fn _apple_mobile_look (engine: look_engine): look =
+(* WebKit on an iPhone or an iPad, by brand: Chrome, Edge and Firefox are the
+   owner's rows of those brands (Material on any OS, Firefox on any OS but
+   macOS), and Safari, or a WebKit browser with no brand bridge knows, is the
+   table's \"Safari / WebKit\" row: HIG (quire#688) *)
+fn _webkit_mobile_look (brand: look_brand): look =
+  case+ brand of
+  | LookBrandChrome() => Material()
+  | LookBrandFirefox() => Material()
+  | LookBrandSafari() => Hig()
+  | LookBrandEdge() => Material()
+  | LookBrandUnexpected() => Hig()
+
+(* An iPhone or an iPad: the engine, and for WebKit (every iOS browser) the
+   brand. An engine read as Blink or Gecko there is Material, the brand's
+   own row of the owner's table, and one nobody knows is Material *)
+fn _apple_mobile_look (engine: look_engine, brand: look_brand): look =
   case+ engine of
   | LookEngineBlink() => Material()
-  | LookEngineWebKit() => Hig()
+  | LookEngineWebKit() => _webkit_mobile_look(brand)
   | LookEngineGecko() => Material()
   | LookEngineUnexpected() => Material()
 
@@ -75,11 +95,11 @@ fn _mac_look (engine: look_engine): look =
   | LookEngineUnexpected() => Material()
 
 (* A page in a browser: the system and, on Apple's systems, the engine *)
-fn _browser_look (engine: look_engine, os: look_os): look =
+fn _browser_look (engine: look_engine, brand: look_brand, os: look_os): look =
   case+ os of
   | LookOsAndroid() => Material()
-  | LookOsIos() => _apple_mobile_look(engine)
-  | LookOsIpadOs() => _apple_mobile_look(engine)
+  | LookOsIos() => _apple_mobile_look(engine, brand)
+  | LookOsIpadOs() => _apple_mobile_look(engine, brand)
   | LookOsMacOs() => _mac_look(engine)
   | LookOsWindows() => Material()
   | LookOsLinux() => Material()
@@ -87,20 +107,20 @@ fn _browser_look (engine: look_engine, os: look_os): look =
   | LookOsUnexpected() => Material()
 
 (* The device's look: every shell and every browser's system written out *)
-fn _device_look (engine: look_engine, os: look_os, shell: look_shell): look =
+fn _device_look (engine: look_engine, brand: look_brand, os: look_os, shell: look_shell): look =
   case+ shell of
-  | LookShellBrowser() => _browser_look(engine, os)
+  | LookShellBrowser() => _browser_look(engine, brand, os)
   | LookShellApp() => Material()
   | LookShellWebView() => Material()
   | LookShellUnexpected() => Material()
 
 (* The look: the whole table, the reader's choice first, no wildcard
    anywhere in it, so a new case is a compile error here *)
-#pub fn look_of (choice: look_choice, engine: look_engine, os: look_os, shell: look_shell): look
+#pub fn look_of (choice: look_choice, engine: look_engine, brand: look_brand, os: look_os, shell: look_shell): look
 
-implement look_of (choice, engine, os, shell) =
+implement look_of (choice, engine, brand, os, shell) =
   case+ choice of
-  | LookAsDevice() => _device_look(engine, os, shell)
+  | LookAsDevice() => _device_look(engine, brand, os, shell)
   | LookAlwaysMaterial() => Material()
   | LookAlwaysHig() => Hig()
 
@@ -120,6 +140,16 @@ fn _engine_class (engine: $PL.engine_reading): look_engine =
   | ~$PL.EngineUnexpected(_, fact) => let
       val () = $PL.platform_fact_free(fact)
     in LookEngineUnexpected() end
+
+fn _brand_class (brand: $PL.brand_reading): look_brand =
+  case+ brand of
+  | ~$PL.BrandChrome() => LookBrandChrome()
+  | ~$PL.BrandFirefox() => LookBrandFirefox()
+  | ~$PL.BrandSafari() => LookBrandSafari()
+  | ~$PL.BrandEdge() => LookBrandEdge()
+  | ~$PL.BrandUnexpected(_, fact) => let
+      val () = $PL.platform_fact_free(fact)
+    in LookBrandUnexpected() end
 
 fn _os_class (os: $PL.os_reading): look_os =
   case+ os of
@@ -154,7 +184,7 @@ fn _shell_class (shell: $PL.shell_reading): look_shell =
 fn _look_read (choice: look_choice): look =
   case+ $PL.platform_read() of
   | ~$PL.PlatformIs(engine, os, shell) =>
-    look_of(choice, _engine_class(engine), _os_class(os), _shell_class(shell))
+    look_of(choice, _engine_class(engine), _brand_class($PL.platform_brand()), _os_class(os), _shell_class(shell))
 
 (* The look shown: the root says it (data-look), and the rules of a look are
    written against it. A data attribute and not a class: the root's class is

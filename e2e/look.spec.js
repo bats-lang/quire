@@ -26,6 +26,9 @@ const WINDOWS_FIREFOX = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gec
 const LINUX_FIREFOX = 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0';
 const IPHONE_SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const IPHONE_CHROME = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1';
+const IPHONE_FIREFOX = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15';
+const IPHONE_EDGE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) EdgiOS/131.0.2903.92 Version/18.0 Mobile/15E148 Safari/604.1';
+const IPHONE_WEBKIT_UNBRANDED = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1';
 const IPHONE_WEBVIEW = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
 const ANDROID_CHROME = 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
 const IPHONE_BLINK = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
@@ -43,8 +46,13 @@ const ROWS = [
   { name: 'Firefox on Windows', userAgent: WINDOWS_FIREFOX, platform: 'Win32', touch: 0, look: 'material' },
   { name: 'Firefox on Linux', userAgent: LINUX_FIREFOX, platform: 'Linux x86_64', touch: 0, look: 'material' },
   { name: 'Safari on an iPhone', userAgent: IPHONE_SAFARI, platform: 'iPhone', touch: 5, look: 'hig' },
-  // CriOS/ is WebKit (bridge): HIG is the research's choice in quire#688, not the owner's table's
-  { name: 'Chrome on an iPhone (WebKit)', userAgent: IPHONE_CHROME, platform: 'iPhone', touch: 5, look: 'hig' },
+  // CriOS/, FxiOS/ and EdgiOS/ are WebKit, but the owner's table names the brand: "Chrome / Chromium
+  // (any OS)" and "Firefox on any other OS" are Material (bridge reads the brand beside the engine)
+  { name: 'Chrome on an iPhone (WebKit)', userAgent: IPHONE_CHROME, platform: 'iPhone', touch: 5, look: 'material' },
+  { name: 'Firefox on an iPhone (WebKit)', userAgent: IPHONE_FIREFOX, platform: 'iPhone', touch: 5, look: 'material' },
+  { name: 'Edge on an iPhone (WebKit)', userAgent: IPHONE_EDGE, platform: 'iPhone', touch: 5, look: 'material' },
+  // WebKit with no brand token: the table's "Safari / WebKit" row
+  { name: 'WebKit with no brand on an iPhone', userAgent: IPHONE_WEBKIT_UNBRANDED, platform: 'iPhone', touch: 5, look: 'hig' },
   // an iPhone whose user agent says Blink: Chrome's own row of the owner's table, Material
   { name: 'Blink on an iPhone', userAgent: IPHONE_BLINK, platform: 'iPhone', agentPlatform: 'iOS', touch: 5, look: 'material' },
   { name: 'Safari on an iPad in its desktop mode', userAgent: MAC_SAFARI, platform: 'MacIntel', touch: 5, look: 'hig' },
