@@ -40,7 +40,7 @@ const styleOf = (locator, props) => locator.evaluate((e, props) => {
 
 async function theme(page, name) {
   await openReadingSettings(page, 'Look');
-  await readingSettings(page).getByRole('group', { name: 'Theme' }).getByRole('button', { name, exact: true }).click();
+  await readingSettings(page).getByRole('group', { name: 'Theme' }).getByRole('button', { name: `${name} theme`, exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(dialog(page, 'Reading settings')).toBeHidden();
 }

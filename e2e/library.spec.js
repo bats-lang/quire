@@ -466,7 +466,7 @@ test('a factory reset moves the library to the Trash and resets the settings, an
   const plain = await bg(page);
   await openBook(page, 'Ephemeral');
   await openSettings(page);
-  await page.getByRole('button', { name: 'Sepia', exact: true }).click();
+  await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
   await page.keyboard.press('Escape');
   await toLibrary(page);
   await expect.poll(() => bg(page)).not.toBe(plain);
