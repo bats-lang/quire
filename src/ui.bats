@@ -209,6 +209,31 @@ implement ui_clear(id) = let
   val () = $D.destroy(document)
 in release_bytes(id_frozen, id_bytes) end
 
+(* The audio and video at and under element id, the copies CLONE_NODE made included, stop loading: a load under way
+   and one about to begin are aborted, so the URLs they read can be revoked in the same task (keyword: stop-media,
+   bats-lang/bridge#315) *)
+#pub fn ui_stop_media {id_len:pos | id_len < 256} (id: string id_len): void
+
+implement ui_stop_media(id) = let
+  val id_len = _length(id)
+  val @(id_frozen, id_bytes) = $A.freeze<byte>(_literal_bytes(id, id_len))
+  val document = $D.open_document($A.text_lit("bats-root"), 9)
+  val () = $D.stop_media(document, id_bytes, id_len)
+  val () = $D.destroy(document)
+in release_bytes(id_frozen, id_bytes) end
+
+(* Element id emptied, its audio and video stopped first, in one flush (keyword: stop-media) *)
+#pub fn ui_clear_media_stopped {id_len:pos | id_len < 256} (id: string id_len): void
+
+implement ui_clear_media_stopped(id) = let
+  val id_len = _length(id)
+  val @(id_frozen, id_bytes) = $A.freeze<byte>(_literal_bytes(id, id_len))
+  val document = $D.open_document($A.text_lit("bats-root"), 9)
+  val () = $D.stop_media(document, id_bytes, id_len)
+  val () = $D.remove_children(document, id_bytes, id_len)
+  val () = $D.destroy(document)
+in release_bytes(id_frozen, id_bytes) end
+
 (* ============================================================
    Attributes
    ============================================================ *)

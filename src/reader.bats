@@ -1318,7 +1318,7 @@ val _copy = ref<copy_state>(CopyMissing)
 (* The page as it is now, copied into the sheet (turn-copy, inert, at
    the place's scroll), in one flush, in place of any copy before it *)
 fn _copy_make (): void = let
-  val () = ui_clear("turn-sheet")
+  val () = ui_clear_media_stopped("turn-sheet")
   val () = ui_copy_inert("page", "turn-sheet", "turn-copy", _place_scroll())
 in !_copy := CopyKept() end
 
@@ -1379,7 +1379,9 @@ fn _copy_after_turn (): void =
 (* The book closed: no copy kept, and none to be made *)
 fn _copy_drop (): void = let
   val () = !_copy_asked := !_copy_asked + 1
-  val () = ui_clear("turn-sheet")
+  (* the copy's clones of the page's audio and video stop before they leave the sheet: a detached clone keeps its
+     load, and the book's close revokes their URLs in this task (keyword: stop-media) *)
+  val () = ui_clear_media_stopped("turn-sheet")
 in !_copy := CopyMissing() end
 end
 
@@ -4449,8 +4451,15 @@ fn _media_put (new_cell: media_cell): void = let
 in _media_urls_free(old) end
 
 (* Every URL of the chapters left is revoked (the elements they were given to
-   are gone) *)
-fn _media_forget (): void = _media_put(MediaCell(media_urls_nil()))
+   are gone), after the audio and video of the page and of the turn sheet's
+   copy of it stop loading, in this task: a load under way, or one whose
+   resource selection is still to run, would read a revoked URL (the one
+   place a chapter left and a book closed revoke through; keyword: stop-media,
+   quire#1398) *)
+fn _media_forget (): void = let
+  val () = ui_stop_media("page")
+  val () = ui_stop_media("turn-sheet")
+in _media_put(MediaCell(media_urls_nil())) end
 
 (* The URL a node's kind had, taken out of the list *)
 datavtype media_found =
