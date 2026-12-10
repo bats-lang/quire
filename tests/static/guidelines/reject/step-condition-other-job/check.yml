@@ -1,0 +1,24 @@
+name: check
+
+jobs:
+  checked:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the app
+        id: app
+        continue-on-error: true
+        run: tests/static/run.sh check
+
+      - name: Upload the checked app
+        if: steps.app.outcome == 'success'
+        run: echo uploaded
+
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Codec tests
+        run: tests/codec/run.sh
+
+      - name: Run id tests
+        if: steps.app.outcome == 'success'
+        run: bats test

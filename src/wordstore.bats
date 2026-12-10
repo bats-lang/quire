@@ -25,8 +25,6 @@ staload "stored_key.sats"
 staload "words_rules.sats"
 staload "library.sats"
 
-implement $P.dispose<$IDB.stored>(_) = ()
-
 (* A record longer than this is not a word's (keyword: vocabulary) *)
 #define WORD_RECORD_MAX 4096
 

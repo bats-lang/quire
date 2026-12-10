@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/palette.bats SHADE, copied: see gen_guards.py.
+(* quire src/palette.bats SHADE, copied: see solver_fixtures guards.
    Control: the constructors with a guard, stated with the guards as they are (reject/dataprop-guard-* shift one atom each) *)
 dataprop LIN(int, int, int) =
   | LIN_00(0, 0, 0)

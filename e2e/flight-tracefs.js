@@ -6,7 +6,8 @@
  * Every op returns plain data and never throws.
  */
 
-import { constants, chmodSync, closeSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { constants, chmodSync, closeSync, createReadStream, createWriteStream, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -78,7 +79,7 @@ export const LOCK_MOST_MS = 40000;
 export const LOCK_RENEW_MS = 200;
 export const LOCK_UNREADABLE_MS = 500;
 export const LOCK_FAILED_PREFIX = 'ring-lock-failed-';
-// Which lock a read was of: its inode, the nanosecond its file was born and its content. An inode number is reused at once by tmpfs and ext4,
+// Which lock a read was of: its inode, the nanosecond its file was born and its content. An inode number is reused at once by ext4 (not by tmpfs),
 // so a lock re-created in a removed lock's place has the same inode and, while it is still empty, the same content; its birth is new.
 // The birth is only compared for equality, never against the clock (ring lock, unreadable lock; #870).
 const lockIdentity = (path) => { const found = statSync(path, { bigint: true }); return `${found.ino}:${found.birthtimeNs}:${readFileSync(path, 'utf8')}`; };
@@ -96,33 +97,40 @@ export function lockFailuresIn(dir) {
   } catch (error) { return []; }
 }
 
+// The lock is a file that holds its text at every instant it is there (#1386): the text is written to a file of the holder's own, which is then linked to the
+// lock's path (`link` fails with EEXIST while another holds it, as `wx` did) or renamed over it (a renewal); a write made at the lock's own path is an empty file
+// until the text is in, and a disk that stalls the write for LOCK_UNREADABLE_MS makes a live holder's lock a dead one's. The holder's file is removed after.
+const privateLock = (path) => `${path}.${randomUUID()}`; // a name of its own: a process may hold several threads, which make their locks at once
+const lockText = () => `${new Date().toISOString()} ${process.pid}\n`;
+
 /**
  * One try at the lock: 'taken', 'again' (a dead holder's lock was taken down: try at once), 'wait' (a live holder has it) or 'gone' (the
  * directory is gone: nothing to take turns over). `state` is the waiter's memory across tries: the text of the lock it saw last (`holder`) and
  * the unreadable lock whose window is running.
  */
-function tryLock(path, state, stale) {
-  try { writeFileSync(path, `${new Date().toISOString()} ${process.pid}\n`, { flag: 'wx' }); return 'taken'; } catch (error) {
+function tryLock(path, state, stale, now, write) {
+  const mine = privateLock(path);
+  try { write(mine, lockText()); linkSync(mine, path); return 'taken'; } catch (error) {
     if (!error || error.code !== 'EEXIST') return 'gone';
     let at = Number.NaN;
     let seen = null; // which lock this read was of (lockIdentity); null when the lock is gone
     try { seen = lockIdentity(path); state.holder = readFileSync(path, 'utf8').trim(); at = Date.parse(state.holder.split(/\s/)[0]); } catch (gone) { /* it was given back meanwhile */ }
     // ring lock: unreadable lock. The timer belongs to one observed lock: a lock that is gone, valid, or another file or content restarts it
-    if (seen === null || !Number.isNaN(at)) { state.unreadableSince = 0; state.unreadableSeen = null; } else if (seen !== state.unreadableSeen) { state.unreadableSince = Date.now(); state.unreadableSeen = seen; }
+    if (seen === null || !Number.isNaN(at)) { state.unreadableSince = 0; state.unreadableSeen = null; } else if (seen !== state.unreadableSeen) { state.unreadableSince = now(); state.unreadableSeen = seen; }
     const unreadable = seen !== null && Number.isNaN(at);
-    let dead = unreadable ? Date.now() - state.unreadableSince >= LOCK_UNREADABLE_MS : seen !== null && Date.now() - at > stale;
+    let dead = unreadable ? now() - state.unreadableSince >= LOCK_UNREADABLE_MS : seen !== null && now() - at > stale;
     // looked at once more just before it is taken down, so a lock replaced since the read is not the one unlinked
     if (dead) { try { dead = lockIdentity(path) === seen; } catch (gone) { dead = false; } }
     if (dead) { attempt('unlock', () => unlinkSync(path)); return 'again'; }
     return 'wait';
-  }
+  } finally { attempt('private', () => unlinkSync(mine)); }
 }
 
 const freshState = () => ({ holder: '', unreadableSince: 0, unreadableSeen: null });
 
 /** The record and the line of a lock that was not had. */
-function lockFailed(dir, begun, most, state) {
-  const text = `${new Date().toISOString()} process ${process.pid} did not get the ring lock in ${Date.now() - begun} ms (limit ${most} ms; the lock said: ${state.holder || 'nothing readable'}); its action ran without the lock, so its swap of the snapshot may have crossed another capture's read`;
+function lockFailed(dir, begun, most, state, now = Date.now) {
+  const text = `${new Date().toISOString()} process ${process.pid} did not get the ring lock in ${now() - begun} ms (limit ${most} ms; the lock said: ${state.holder || 'nothing readable'}); its action ran without the lock, so its swap of the snapshot may have crossed another capture's read`;
   attempt('lock-failed', () => writeFileSync(`${dir}/${LOCK_FAILED_PREFIX}${process.pid}-${Date.now()}`, `${text}\n`));
   console.error(`[ring lock] ${text}`);
 }
@@ -131,20 +139,23 @@ function lockFailed(dir, begun, most, state) {
  * Runs `action` while holding the ring's lock in `dir` (no lock without a directory), and answers what it answers. `most` and `stale` (ms) are
  * the limits, the constants above unless a test shortens them. A lock not had within `most` leaves a record (see above) and the action runs.
  * The action is synchronous; a capture, which waits for the processes that read the ring, uses `withRingLockAsync`.
+ * `now` is the clock the limits and the unreadable lock's window are read on, and `pause(ms)` the wait between two tries: a test gives both, so
+ * another holder's steps run between the waiter's reads at the times it names, whenever its process is scheduled (ring lock, #1373).
+ * `write` puts a lock's text into a file (`writeFileSync`); a test's stand-in stops half way, where a stalled disk holds the real one (#1386).
  */
-export function withRingLock(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS } = {}) {
+export function withRingLock(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS, now = Date.now, pause = nap, write = writeFileSync } = {}) {
   if (!dir) return action();
   const path = `${dir}/${LOCK_NAME}`;
-  const begun = Date.now();
+  const begun = now();
   const state = freshState();
   let locked = false;
-  while (!locked && Date.now() - begun < most) {
-    const step = tryLock(path, state, stale);
+  while (!locked && now() - begun < most) {
+    const step = tryLock(path, state, stale, now, write);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
-    else if (step === 'wait') nap(2);
+    else if (step === 'wait') pause(2);
   }
-  if (!locked) lockFailed(dir, begun, most, state);
+  if (!locked) lockFailed(dir, begun, most, state, now);
   try { return action(); } finally { if (locked) attempt('unlock', () => unlinkSync(path)); }
 }
 
@@ -153,21 +164,23 @@ export function withRingLock(dir, action, { most = LOCK_MOST_MS, stale = LOCK_ST
  * own) keeps running, and the holder renews the lock's time every LOCK_RENEW_MS while the action runs, so a read of seconds is not a dead holder's.
  * The renewal writes only a lock that is still its own (the pid it holds is in the text).
  */
-export async function withRingLockAsync(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS } = {}) {
+export async function withRingLockAsync(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS, write = writeFileSync } = {}) {
   if (!dir) return action();
   const path = `${dir}/${LOCK_NAME}`;
   const begun = Date.now();
   const state = freshState();
   let locked = false;
   while (!locked && Date.now() - begun < most) {
-    const step = tryLock(path, state, stale);
+    const step = tryLock(path, state, stale, Date.now, write);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
     else if (step === 'wait') await sleep(2);
   }
   if (!locked) lockFailed(dir, begun, most, state);
   const renewing = locked ? setInterval(() => attempt('renew', () => {
-    if (readFileSync(path, 'utf8').trim().endsWith(` ${process.pid}`)) writeFileSync(path, `${new Date().toISOString()} ${process.pid}\n`);
+    if (!readFileSync(path, 'utf8').trim().endsWith(` ${process.pid}`)) return;
+    const mine = privateLock(path);
+    try { write(mine, lockText()); renameSync(mine, path); } finally { attempt('private', () => unlinkSync(mine)); }
   }), LOCK_RENEW_MS) : null;
   try { return await action(); } finally {
     if (renewing) clearInterval(renewing);

@@ -252,74 +252,144 @@ def lint_raw_mouse(root):
 
 
 UPLOAD_NEEDED = ('quire-android', 'quire-gen-pwa', 'quire-app-checked')
-UPLOAD_USES = re.compile(r'^\s+uses: actions/upload-artifact@')
-UPLOAD_WAIT_RUN = 'run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"'
+UPLOAD_ACTION = re.compile(r'^        uses: bats-lang/repository-prototype/\.github/actions/artifact-upload@[0-9a-f]{40}(?: #.*)?$')
+UPLOAD_ITSELF = re.compile(r'^\s+(?:- )?uses: actions/upload-artifact@')
+UPLOAD_WAIT = 'wait-seconds: ${{ env.UPLOAD_RETRY_WAIT_SECONDS }}'
 
 
-def upload_steps(text):
-    """The steps of a workflow file as lists of lines (a step starts at six spaces and a dash)."""
-    steps = []
-    for line in text.split('\n'):
-        if line.startswith('      - '):
-            steps.append([line])
-        elif steps and (line.startswith('        ') or not line.strip()):
-            steps[-1].append(line)
-    return steps
+def workflow_jobs(text):
+    """The jobs of a workflow file: {job: {'steps': [[(number, line), ...], ...], 'needs': set, 'outputs': {key: value},
+    'lines': [(number, line), ...]}}, a job at two spaces under `jobs:`, a step at six spaces and a dash."""
+    jobs, job, block, inside = {}, None, None, False
+    for number, line in enumerate(text.split('\n'), 1):
+        if line == 'jobs:':
+            inside = True
+            continue
+        if not inside:
+            continue
+        header = re.match(r'^  ([A-Za-z0-9_-]+):\s*$', line)
+        if header:
+            job = jobs.setdefault(header.group(1), {'steps': [], 'needs': set(), 'outputs': {}, 'lines': []})
+            block = None
+            continue
+        if job is None:
+            continue
+        job['lines'].append((number, line))
+        field = re.match(r'^    ([A-Za-z0-9_-]+):\s*(.*)$', line)
+        if field:
+            block = field.group(1)
+            if block == 'needs' and field.group(2):
+                job['needs'].update(name.strip() for name in field.group(2).strip('[]').split(',') if name.strip())
+        elif block == 'needs' and re.match(r'^      - \S', line):
+            job['needs'].add(line.strip()[2:].strip())
+        elif block == 'outputs' and re.match(r'^      [A-Za-z0-9_-]+: ', line):
+            key, value = line.strip().split(': ', 1)
+            job['outputs'][key] = value.strip()
+        elif block == 'steps' and line.startswith('      - '):
+            job['steps'].append([(number, line)])
+        elif block == 'steps' and job['steps'] and (line.startswith('        ') or not line.strip()):
+            job['steps'][-1].append((number, line))
+    return jobs
 
 
 def step_field(step, key):
-    for line in step:
-        match = re.match(r'^\s+(?:- )?' + key + r': (.*)$', line)
-        if match and not line.startswith('          '):
+    """A field of a step (not of its `with:` or `env:`), from its lines (number, line)."""
+    for _, line in step:
+        match = re.match(r'^      (?:- |  )' + key + r': (.*)$', line)
+        if match:
             return match.group(1).strip()
     return None
 
 
 def step_with(step):
-    """The lines of a step's `with:` block, less `overwrite`, which only the retry has."""
+    """The lines (number, line) of a step's `with:` block."""
     lines, inside = [], False
-    for line in step:
+    for number, line in step:
         if line == '        with:':
             inside = True
         elif inside and line.startswith('          '):
-            if not line.strip().startswith('overwrite:'):
-                lines.append(line)
+            lines.append((number, line))
         elif inside and line.strip():
             break
     return lines
 
 
 def lint_upload_retry(text, name):
-    """Each upload the later jobs need is retried once after a wait, the attempts and the wait written once (quire#1109, keyword: upload retry)."""
+    """Each upload the later jobs need is repository-prototype's artifact-upload action, which uploads the files
+    again as `<name>-second` after a failed upload and a wait written once, and every job that needs the files
+    takes the name the action's output gives through a job output, never the name itself (quire#1109, quire#1397,
+    keyword: upload retry). An upload again under the same name gets 409 after a failed FinalizeArtifact: the
+    unfinalized artifact keeps the name and is not listed, so `overwrite` deletes nothing (quire#1397)."""
     findings = []
-    values = {}
-    for key in ('UPLOAD_ATTEMPTS', 'UPLOAD_RETRY_WAIT_SECONDS'):
-        found = re.findall(r'^\s*' + key + r': (.*)$', text, re.MULTILINE)
-        if len(found) != 1 or not re.fullmatch(r'\d+', found[0].strip()) or not re.search(r'^  ' + key + r': \d+$', text, re.MULTILINE):
-            findings.append(f'{name}: {key} must be written once, as a number in the top-level env, and by no step (found {len(found)}); the attempts and the wait are not per step (quire#1109)')
-        else:
-            values[key] = int(found[0])
-    steps = upload_steps(text)
-    uploads = [step for step in steps if any(UPLOAD_USES.match(line) for line in step)]
+    found = re.findall(r'^\s*(?:- )?UPLOAD_RETRY_WAIT_SECONDS: (.*)$', text, re.MULTILINE)
+    if len(found) != 1 or not re.fullmatch(r'\d+', found[0].strip()) or not re.search(r'^  UPLOAD_RETRY_WAIT_SECONDS: \d+$', text, re.MULTILINE):
+        findings.append(f'{name}: UPLOAD_RETRY_WAIT_SECONDS must be written once, as a number in the top-level env, and by no step (found {len(found)}); the wait is not per step (quire#1109)')
+    jobs = workflow_jobs(text)
+    own = set()  # the `name:` lines of the upload steps, refused or not, which are no consumer
     for artifact in UPLOAD_NEEDED:
-        chain = [step for step in uploads if step_with(step) and any(line.strip() == f'name: {artifact}' for line in step_with(step))]
-        if 'UPLOAD_ATTEMPTS' in values and len(chain) != values['UPLOAD_ATTEMPTS']:
-            findings.append(f'{name}: {artifact} is uploaded {len(chain)} times, UPLOAD_ATTEMPTS says {values["UPLOAD_ATTEMPTS"]}: each upload the later jobs need has a second one that runs only when the first failed (quire#1109)')
-        for index, step in enumerate(chain):
-            label = f'{name}: the {artifact} upload {index + 1}'
-            last = index == len(chain) - 1
-            if not last and (step_field(step, 'continue-on-error') != 'true' or not step_field(step, 'id')):
-                findings.append(f'{label} has no id and `continue-on-error: true`, so its failure fails the job (quire#1109)')
-            if index:
-                previous = step_field(chain[index - 1], 'id')
-                condition = f'steps.{previous}.outcome == \'failure\''
-                if not previous or step_field(step, 'if') != condition:
-                    findings.append(f'{label} does not run `if: {condition}` (quire#1109)')
-                if step_with(step) != step_with(chain[0]):
-                    findings.append(f'{label} is not an upload of the same files as the first (quire#1109)')
-                wait = steps[steps.index(step) - 1]
-                if step_field(wait, 'run') != UPLOAD_WAIT_RUN[5:] or step_field(wait, 'if') != condition:
-                    findings.append(f'{label} is not preceded by the step `{UPLOAD_WAIT_RUN}` with the same `if` (the wait is written once, in env, quire#1109)')
+        actions, itself = [], []
+        for job, fields in jobs.items():
+            for step in fields['steps']:
+                names = [(number, line) for number, line in step_with(step) if line.strip() == f'name: {artifact}']
+                if not names:
+                    continue
+                if any(UPLOAD_ACTION.match(line) for _, line in step):
+                    actions.append((job, step))
+                    own.update(number for number, _ in names)
+                elif any(UPLOAD_ITSELF.match(line) for _, line in step):
+                    itself.append(step)
+                    own.update(number for number, _ in names)
+        for step in itself:
+            findings.append(f'{name}:{step[0][0]}: {artifact} is uploaded by actions/upload-artifact itself: an upload again under the same name gets 409 after a failed FinalizeArtifact, so the upload is repository-prototype\'s artifact-upload action, pinned by commit, which uploads `{artifact}-second` (quire#1397)')
+        if len(actions) != 1:
+            findings.append(f'{name}: {artifact} is uploaded by {len(actions)} steps of repository-prototype\'s artifact-upload action, pinned by commit; each upload the later jobs need is one such step (quire#1397)')
+            continue
+        job, step = actions[0]
+        label = f'{name}:{step[0][0]}: the {artifact} upload'
+        if UPLOAD_WAIT not in [line.strip() for _, line in step_with(step)]:
+            findings.append(f'{label} does not take `{UPLOAD_WAIT}` (the wait is written once, in env, quire#1109)')
+        identifier = step_field(step, 'id')
+        output = f'${{{{ steps.{identifier}.outputs.name }}}}'
+        keys = [key for key, value in jobs[job]['outputs'].items() if identifier and value == output]
+        if len(keys) != 1:
+            findings.append(f'{label} has {"no id" if not identifier else f"{len(keys)} outputs of the job `{job}` that are `{output}`"}: the jobs that need the files take the name the action gives, `{artifact}` or `{artifact}-second`, from one job output (quire#1397)')
+            continue
+        used = f'needs.{job}.outputs.{keys[0]}'
+        for consumer, fields in jobs.items():
+            if any(used in line for _, line in fields['lines']) and job not in fields['needs']:
+                findings.append(f'{name}: the job `{consumer}` takes `{used}` and does not need `{job}`, so the name is empty and a download of no name takes every artifact (quire#1397)')
+    for number, line in enumerate(text.split('\n'), 1):
+        literal = re.match(r'^\s+(?:- )?(name|artifact): (' + '|'.join(UPLOAD_NEEDED) + r')\s*$', line)
+        if literal and number not in own:
+            findings.append(f'{name}:{number}: `{line.strip()}` names the artifact itself: after a failed upload the files are `{literal.group(2)}-second`, so a job that needs them takes the name from the job output of the artifact-upload step (quire#1397)')
+    return findings
+
+
+STEP_CONDITION_USES = re.compile(r'\bsteps\.([A-Za-z0-9_-]+)\.')
+
+
+def lint_step_conditions(text, name):
+    """An `if:` of a job names only the steps that job has: a step id is local to its job, so `steps.app`
+    in another job is empty and the condition is always false (quire#1370, the five tool test steps of `build`)."""
+    findings = []
+    job, ids, conditions = None, {}, []
+    inside_jobs = False
+    for number, line in enumerate(text.split('\n'), 1):
+        if line == 'jobs:':
+            inside_jobs = True
+        elif inside_jobs and re.match(r'^  [A-Za-z0-9_-]+:\s*$', line):
+            job = line.strip()[:-1]
+            ids.setdefault(job, set())
+        elif inside_jobs and job:
+            found = re.match(r'^\s+(?:- )?id: (\S+)\s*$', line)
+            if found:
+                ids[job].add(found.group(1))
+            if re.match(r'^\s+(?:- )?if: ', line):
+                conditions.append((number, job, line.strip()))
+    for number, owner, condition in conditions:
+        for used in STEP_CONDITION_USES.findall(condition):
+            if used not in ids[owner]:
+                findings.append(f'{name}:{number}: in the job `{owner}`, `{condition}` names the step `{used}`, which is no step id of that job (a step id is local to its job, so the condition is always false, quire#1370)')
     return findings
 
 
@@ -328,7 +398,8 @@ def lint_guidelines(root, phrases):
     workflow = os.path.join(root, '.github', 'workflows', 'check.yml')
     if os.path.exists(workflow):
         with open(workflow, encoding='utf-8') as handle:
-            findings += lint_upload_retry(handle.read(), '.github/workflows/check.yml')
+            workflow_text = handle.read()
+        findings += lint_upload_retry(workflow_text, '.github/workflows/check.yml') + lint_step_conditions(workflow_text, '.github/workflows/check.yml')
     else:
         findings.append('.github/workflows/check.yml: missing (quire#1109)')
     texts = {}
@@ -344,9 +415,15 @@ def lint_guidelines(root, phrases):
     return findings + lint_contradictions(texts, load_contradictions())
 
 
+PR_BODY_LIMIT = 65536  # GitHub's limit on a pull request body, in characters (quire#881, keyword: body-limit)
+
+
 def lint_pr_body(text, head, phrases, marks=None):
     """marks: {ticket: count} of the test.fixme marks the PR leaves in e2e/ (None: not known, not checked)."""
-    findings = lint_text(text, 'PR body', phrases) + lint_quarantine_race(text, 'PR body', QUARANTINE_BRIEF, 'Quarantine: ...', RACE_BRIEF, 'Race: ...')
+    findings = []
+    if len(text) > PR_BODY_LIMIT:
+        findings.append(f'PR body: it holds {len(text)} characters and GitHub accepts {PR_BODY_LIMIT} at most (quire#881): shorten the body, never cut it')
+    findings += lint_text(text, 'PR body', phrases) + lint_quarantine_race(text, 'PR body', QUARANTINE_BRIEF, 'Quarantine: ...', RACE_BRIEF, 'Race: ...')
     if RACE.search(strip_code(text)):
         findings += lint_race_evidence(text)
     for number in sorted({found.split('#')[-1] for found in FIXES.findall(text)}):
@@ -490,8 +567,6 @@ def lint_review(text, phrases, gate_form=False):
             findings.append(f'review: exactly one line holds "Verdict:", and it is exactly "Verdict: approved" or "Verdict: changes needed" (found {len(verdicts)}; bridge#200)')
         if len(reviewed) != 1 or not re.fullmatch(r'Reviewed: [0-9a-f]{40}', reviewed[0]):
             findings.append(f'review: exactly one line holds "Reviewed:", and it is "Reviewed: <40-character SHA>" (found {len(reviewed)}; bridge#200): do not write the word in any other line')
-    elif not UNGATED_FIRST.fullmatch(first):
-        findings.append('review: the first line is exactly "Independent review (a separate reviewer agent, not the author) of head <40-character SHA>: approved" or ": changes needed"')
     return findings
 
 
@@ -517,14 +592,12 @@ MARKER = '<!-- text-lint -->'
 # the status this script writes; `text-lint` is the shared lint's alone (quire#1047), so two workflows never write one status
 STATUS_CONTEXT = 'guidelines-lint'
 EXEMPT_BRANCHES = ('relock/', 'dependabot/')
-# the one first line of a review in a repository without a review gate (reviewer.md), and the gate's own
-UNGATED_FIRST = re.compile(r'Independent review \(a separate reviewer agent, not the author\) of head ([0-9a-f]{40}): (approved|changes needed)')
+# the first line of a review in a repository with a review gate; quire's reviews are pitboss's form, read by pitboss (quire#1233)
 GATED_FIRST = '## Adversarial review'
 
 
 def is_review_first_line(line):
-    line = line.strip()
-    return bool(UNGATED_FIRST.fullmatch(line)) or line == GATED_FIRST
+    return line.strip() == GATED_FIRST
 
 
 GH_API_WAITS = (2, 5, 10)  # gh-retry (#931): seconds before the 1st, 2nd and 3rd retry of a 5xx answer
@@ -579,13 +652,10 @@ def newest_review(comments):
 
 
 def approved_head(text):
-    """The head SHA a review approves (either first-line form), else None."""
+    """The head SHA a review in the gate's form approves, else None."""
     lines = [line.strip() for line in (text or '').split('\n') if line.strip()]
     if not lines:
         return None
-    found = UNGATED_FIRST.fullmatch(lines[0])
-    if found:
-        return found.group(1) if found.group(2) == 'approved' else None
     if lines[0] == GATED_FIRST and 'Verdict: approved' in lines:
         reviewed = [line[len('Reviewed: '):] for line in lines if re.fullmatch(r'Reviewed: [0-9a-f]{40}', line)]
         return reviewed[0] if len(reviewed) == 1 else None

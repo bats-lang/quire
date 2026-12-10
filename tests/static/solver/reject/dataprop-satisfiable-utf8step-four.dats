@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/text_relation.bats UTF8STEP, copied: see gen_guards.py.
+(* src/text_relation.bats UTF8STEP, copied: see solver_fixtures guards.
    Probe: every guard of UTF8STEP_four holds of some values, so `[1 == 2] void` under them is false and rejected *)
 datasort cells =
   | cnil of ()

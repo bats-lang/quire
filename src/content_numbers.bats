@@ -35,6 +35,7 @@ staload "cfi.sats"
 #pub datatype content_element =
   | ContentHead
   | ContentSkipped
+  | ContentStyle
   | ContentHtml
   | ContentBody
   | ContentBreak
@@ -69,7 +70,7 @@ in
   else if is(data, title, 5) then ContentSkipped()
   else if is(data, meta, 4) then ContentSkipped()
   else if is(data, link, 4) then ContentSkipped()
-  else if is(data, style, 5) then ContentSkipped()
+  else if is(data, style, 5) then ContentStyle()
   else if is(data, script, 6) then ContentSkipped()
   else if is(data, html, 4) then ContentHtml()
   else if is(data, body, 4) then ContentBody()
@@ -135,6 +136,7 @@ and _find_node {l:agz}{n:pos}{cs:$A.cells}{tree_size:pos} .<tree_size, 0>.
     (case+ content_element_of(data, name_offset, name_len) of
      | ContentHead() => FindNext(next)
      | ContentSkipped() => FindNext(next)
+     | ContentStyle() => FindNext(next)
      | ContentHtml() => _find_nodes(data, bytes, children, target, next)
      | ContentBody() => _find_nodes(data, bytes, children, target, next)
      | ContentBreak() => if target = next then FindFound(ContentAtElement(name_offset)) else FindNext(next + 1)
@@ -198,6 +200,7 @@ and _anchor_node {l:agz}{n:pos}{cs:$A.cells}{tree_size:pos}{position:nat} .<tree
     (case+ content_element_of(data, name_offset, name_len) of
      | ContentHead() => AnchorNext(next)
      | ContentSkipped() => AnchorNext(next)
+     | ContentStyle() => AnchorNext(next)
      | ContentHtml() => _anchor_nodes(data, bytes, children, position, next)
      | ContentBody() => _anchor_nodes(data, bytes, children, position, next)
      | ContentBreak() => if position = name_offset then AnchorFound(next, 0) else AnchorNext(next + 1)

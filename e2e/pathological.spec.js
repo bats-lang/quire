@@ -10,41 +10,32 @@
 // Budgets are relative, as page-turn.spec.js's are (#307): a turn is
 // measured against an instant turn, and a pathological chapter against a
 // plain chapter of the same length, both in the same page, so a slower
-// machine slows both. Absolute times are only ever printed. The describes
-// that measure are tagged @serial: `gen-pwa test` runs them alone on one
-// worker before the rest (#499), so no other test's load is in what they
-// measure. The stall watch
+// machine slows both. Absolute times are only ever printed. The tests
+// that measure are tagged @serial, each test and not its describe, so a test
+// that measures nothing does not inherit the tag (quire#1332): `gen-pwa test`
+// runs them alone on one worker before the rest (#499), so no other test's
+// load is in what they measure. The tests of these books that measure
+// nothing and take long (a move made while a step is held, #522's Close)
+// are pathological-paragraphs-held.spec.js and
+// pathological-megabyte-held.spec.js, in other groups than perf: a group
+// runs whole specs, so a test here would add its time to the perf job
+// (quire#1332). The stall watch
 // (e2e/stall-capture.js) is on in every test, so a page that stops
 // answering explains itself and fails the test.
 
 import { test, expect } from './fixtures.js';
 import {
-  start, readBook, place, indicator, bookPage, dialog, openReadingSettings, readingSettings,
-  selectionButton, marks, epubFile, importFiles, toLibrary, control, clickControl, cards, card, bareFrameMs,
-  rawMouse, framesPassed,
+  start, readBook, indicator, bookPage, selectionButton, marks, epubFile, importFiles, toLibrary, control, clickControl,
+  bareFrameMs, rawMouse,
 } from './helpers.js';
-import { timersDrained } from './quiet.js';
 import { pageMargins } from './page-margins.js';
 import {
   tableBook, novelBook, nestedBook, shortParagraphsBook, unbrokenBook, singleFileChapter, plainChapter, book,
   TAIL_WORD, DEEP_WORD, NEEDLE_WORD, CELL_PARAGRAPHS, SHORT_PARAGRAPHS, NOVEL_BYTES, NOVEL_SMALL_BYTES,
 } from './pathological-books.js';
+import { arrange, closeSearch, goToResult, openTimed, screens, searchFor, searchPanel, settled, sizedTo, slow, where } from './pathological-steps.js';
 
 const MODES = ['pages', 'scrolled', 'columns'];
-
-const slow = expect.configure({ timeout: 240000 });
-
-/** How much of a long book a window shows as many columns as the desktop's
-    1024 x 768 does: its area against that. Chrome's cost of drawing a page
-    of a paged chapter grows with its columns times its boxes (a second a
-    page at 1800 columns of 5 MB, measured in e2e below), and a phone fits
-    a third of the desktop's text on a page, so the same 5 MB has three
-    times the columns there and a turn takes seconds; the books are sized
-    to the window so that every project walks the same number of columns */
-const sizedTo = (page) => {
-  const view = page.viewportSize();
-  return Math.min(1, (view.width * view.height) / (1024 * 768));
-};
 
 // Playwright's trace and screenshots snapshot the whole DOM at every action
 // (its snapshotter walks every node, 2 to 3 s on a chapter of 30,000), which
@@ -55,38 +46,6 @@ const sizedTo = (page) => {
 // job's check named it EVIDENCE MISSING: failure capture.
 test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screenshot: 'only-on-failure' });
 
-/** The reading arrangement: Pages (the default), Scroll, or Two columns */
-async function arrange(page, mode) {
-  await openReadingSettings(page, 'Page');
-  const started = Date.now();
-  // one page a screen, whatever the window (a wide one shows a spread at Auto)
-  const [group, choice] = mode === 'pages' ? ['Pages on screen', 'One'] : mode === 'scrolled' ? ['Layout', 'Scroll'] : ['Pages on screen', 'Two'];
-  // the choice and the Escape are one script (#809): the choice lays the
-  // chapter out inside its handler (a megabyte of one word on a phone holds
-  // the main thread for 10 s), and the Escape sent by the harness after a
-  // separate click reached the page as a keyup with no keydown after such a
-  // block (run 39725356584: no keydown in the renderer's trace, the
-  // dialog's data-hide stayed 0 for 15 s with the main thread idle), so no
-  // input of the harness lies between them, as in #522's test below
-  await page.evaluate(([group, choice]) => {
-    const button = [...document.querySelectorAll(`#typography-panel [aria-label="${group}"] button`)].find(candidate => candidate.textContent === choice);
-    button.click();
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  }, [group, choice]);
-  // the dialog is hidden at once (#522: its data-hide flips within a few
-  // milliseconds of the key, measured), but whether Playwright finds it
-  // hidden needs the page laid out, and the columns just chosen are laid
-  // out in the next frame: a megabyte of one word on a phone takes Chrome
-  // over 15 s of one task on a loaded runner, with the answer waiting
-  // behind it. So the app's part, the hide, is asserted by its attribute
-  // (no layout needed), and the dialog gone from the screen waits as long
-  // as the layout it follows
-  await expect(page.locator('#typography-panel')).toHaveAttribute('data-hide', '1');
-  await slow(readingSettings(page)).toBeHidden();
-  await expect.poll(() => indicator(page).textContent()).toMatch(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/);
-  return Date.now() - started;
-}
-
 /** The open budget: what the app takes to show a chapter, or to change
     how it is laid out, is at most this many times Chrome's own time to
     lay out and draw that DOM, and a second more for what is not layout
@@ -95,62 +54,24 @@ async function arrange(page, mode) {
     the browser would open the same page (#423) */
 const OPEN_TIMES = 3;
 const OPEN_ALLOWANCE_MS = 1000;
+/** notes: [what, the app's ms, Chrome's ms for the arrangement it laid out,
+    or none for the arrangement shown now] */
+// Each step is held to Chrome's time for the arrangement it laid out, since a scrolled column costs Chrome half a paged chapter (quire#1237)
 async function expectOpenBudget(page, notes) {
-  // Chrome's time is taken last, after the turns the test times: the copy
-  // it makes is garbage afterwards, and a collection must not fall in a turn
-  const base = await bareFrameMs(page);
-  for (const [what, tookMs] of notes) {
+  // Chrome's time for the arrangement shown is taken last, after the turns the
+  // test times: the copy it makes is garbage afterwards, and a collection must
+  // not fall in a turn
+  const now = notes.some(([, , base]) => base === undefined) ? await bareFrameMs(page) : 0;
+  for (const [what, tookMs, measured] of notes) {
+    const base = measured === undefined ? now : measured;
     const log = `${what}: ${Math.round(tookMs)} ms against Chrome's ${Math.round(base)} ms to lay out and draw the same DOM`;
     console.log(log);
     expect.soft(tookMs, log).toBeLessThanOrEqual(OPEN_TIMES * base + OPEN_ALLOWANCE_MS);
   }
 }
 
-/** Imports a book and opens it from its card: the time from the tap to
-    the chapter's indicator, in ms */
-async function openTimed(page, opts) {
-  await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
-  const started = Date.now();
-  await card(page, opts.title).click();
-  await slow(bookPage(page)).toBeVisible();
-  await slow(indicator(page)).toContainText('in chapter');
-  return Date.now() - started;
-}
-
-/** Where the reader is, in one shape for every arrangement: the chapter,
-    how far into it as a fraction of 0 to 1, and whether it is at the end */
-async function where(page) {
-  const text = (await indicator(page).textContent()).trim();
-  const percent = /(\d+)% of chapter$/.exec(text);
-  // scrolled, the percentage is whole: how far the page is scrolled is finer
-  if (percent) {
-    const fine = await bookPage(page).evaluate(doc => doc.scrollTop / Math.max(1, doc.scrollHeight - doc.clientHeight));
-    return { text, fraction: fine, percent: +percent[1], end: +percent[1] === 100 };
-  }
-  const here = await place(page);
-  return { text, ...here, fraction: here.t > 1 ? (here.p - 1) / (here.t - 1) : 1, end: here.p === here.t };
-}
-
-/** How many screens the chapter fills: its pages, or scrolled its height
-    in screenfuls */
-const screens = async (page) => {
-  const here = await where(page);
-  if (here.t) return here.t;
-  return bookPage(page).evaluate(doc => Math.ceil(doc.scrollHeight / doc.clientHeight));
-};
-
-/** Waits for the page's layout to hold still: the app has no short timer left
-    (a chapter's pages are counted again as it is shown, by a chain of timers,
-    for 3 s, and each count is made once the one before has ended), and the
-    place and count are the same a frame later */
-async function settled(page) {
-  await timersDrained(page, { timeout: 30000 });
-  await expect.poll(async () => {
-    const first = (await indicator(page).textContent()).trim();
-    await framesPassed(page);
-    return first === (await indicator(page).textContent()).trim();
-  }, { timeout: 30000 }).toBe(true);
-}
+// Measured before the mode is chosen, since an opening is laid out paged whatever mode follows it (quire#1237)
+const openedBaseMs = page => bareFrameMs(page);
 
 // How long, in ms, from a key's press to the first frame drawn after it
 // (page-turn.spec.js's measure)
@@ -266,9 +187,9 @@ const firstTagged = (page, tag) => bookPage(page).evaluate((doc, tag) => {
   return null;
 }, tag);
 
-test.describe('a table cell over many pages', { tag: '@serial' }, () => {
+test.describe('a table cell over many pages', () => {
   for (const mode of MODES) {
-    test(`${mode}: turns across the cell cost what a plain chapter's do, and every page has its place and footer`, async ({ page }) => {
+    test(`${mode}: turns across the cell cost what a plain chapter's do, and every page has its place and footer`, { tag: '@serial' }, async ({ page }) => {
       test.setTimeout(85000);
       const errors = await start(page);
       await readBook(page, tableBook());
@@ -361,32 +282,6 @@ test.describe('a table cell over many pages', { tag: '@serial' }, () => {
 });
 
 // ---- search, selection and speech, as the specs of those areas drive them ----
-
-const searchPanel = page => dialog(page, 'Search in book');
-const searchBar = page => page.getByRole('toolbar', { name: 'Search results' });
-
-/** Searches the book for word: the panel's summary, once it has one */
-async function searchFor(page, word) {
-  await page.keyboard.press('/');
-  const box = searchPanel(page).getByRole('searchbox', { name: 'Search in book' });
-  await expect(box).toBeFocused();
-  await box.fill(word);
-  return searchPanel(page).getByRole('status');
-}
-
-/** Goes to the first result of the search just made, and waits for the
-    match to be marked on the page */
-async function goToResult(page) {
-  await searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first().click();
-  await expect(searchPanel(page)).toBeHidden();
-  await expect.poll(async () => (await marks(page)).size).toBe(1);
-}
-
-/** Closes a search's result bar, back to reading */
-async function closeSearch(page) {
-  await searchBar(page).getByRole('button', { name: 'Close search' }).click();
-  await expect(searchBar(page)).toBeHidden();
-}
 
 /** Selects the first characters of the last paragraph shown with its text
     starting `start` (the chapter's closing paragraph, after End) */
@@ -492,7 +387,7 @@ async function operations(page) {
   return { turns, end, summary, found, highlight, phases };
 }
 
-test.describe('a single-file book of 5 MB', { tag: '@serial' }, () => {
+test.describe('a single-file book of 5 MB', () => {
   // The yardstick is the same book's shape at 300 KB (page-turn.spec.js's
   // chapter): the same operations, in the same page, timed the same way. A
   // 5 MB chapter holds about 17 times the text, so an operation that costs
@@ -506,7 +401,7 @@ test.describe('a single-file book of 5 MB', { tag: '@serial' }, () => {
   const smallBook = () => book('Small Novel', [singleFileChapter(NOVEL_SMALL_BYTES, 'Novel'), plainChapter(3, 'After', false)]);
 
   for (const mode of MODES) {
-    test(`${mode}: opening, the first turn, a jump to the end, a search and a highlight each cost in proportion to the text`, async ({ page }) => {
+    test(`${mode}: opening, the first turn, a jump to the end, a search and a highlight each cost in proportion to the text`, { tag: '@serial' }, async ({ page }) => {
       test.fixme(true, '#1117 the close-search press loses its release again after the #1102 fix');
       // Where the time goes (#471, a trace of each step on the desktop,
       // 1024 x 768, the chapter at 5 MB): the app's own script is 20 to
@@ -671,12 +566,13 @@ async function screensOf(page) {
   return screens(page);
 }
 
-test.describe('ten thousand short paragraphs in one chapter', { tag: '@serial' }, () => {
+test.describe('ten thousand short paragraphs in one chapter', () => {
   for (const mode of MODES) {
-    test(`${mode}: shown, paged, turned within budget and searchable`, async ({ page }) => {
+    test(`${mode}: shown, paged, turned within budget and searchable`, { tag: '@serial' }, async ({ page }) => {
       test.setTimeout(85000);
       const errors = await start(page);
       const openMs = await openTimed(page, shortParagraphsBook());
+      const openBase = await openedBaseMs(page);
       const arrangeMs = await arrange(page, mode);
       await settled(page);
       // shown and paged: the first paragraphs are on the page and the chapter fills many screens
@@ -700,37 +596,15 @@ test.describe('ten thousand short paragraphs in one chapter', { tag: '@serial' }
       await goToResult(page);
       expect((await marks(page)).text).toBe(TAIL_WORD);
       await expect.poll(async () => (await where(page)).end).toBe(true);
-      await expectOpenBudget(page, [['opening', openMs], [`choosing ${mode}`, arrangeMs]]);
+      await expectOpenBudget(page, [['opening', openMs, openBase], [`choosing ${mode}`, arrangeMs]]);
       expect(errors).toEqual([]);
     });
   }
 });
 
-test.describe('one paragraph of a megabyte without a space', { tag: '@serial' }, () => {
-  // #522: Close does not wait for the layout of what was just chosen. The
-  // click on Two and the Escape are one script, so no frame (and so no
-  // layout of the columns) lies between them: the dialog's hide must
-  // already be made when the script ends, and the layout then follows
-  test('Close takes effect before the layout of the columns just chosen', async ({ page }) => {
-    test.setTimeout(sizedTo(page) < 0.5 ? 420000 : 300000);
-    const errors = await start(page);
-    await openTimed(page, unbrokenBook());
-    await settled(page);
-    await openReadingSettings(page, 'Page');
-    const hide = await page.evaluate(() => {
-      const two = [...document.querySelectorAll('#typography-panel [aria-label="Pages on screen"] button')].find(button => button.textContent === 'Two');
-      two.click();
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      return document.getElementById('typography-panel').getAttribute('data-hide');
-    });
-    expect(hide, 'the dialog is hidden when the script that chose the columns and pressed Escape ends').toBe('1');
-    await slow(readingSettings(page)).toBeHidden();
-    await slow.poll(() => indicator(page).textContent()).toMatch(/pages 1–2 of/);
-    expect(errors).toEqual([]);
-  });
-
+test.describe('one paragraph of a megabyte without a space', () => {
   for (const mode of MODES) {
-    test(`${mode}: shown, paged, turned within budget and searchable`, async ({ page }) => {
+    test(`${mode}: shown, paged, turned within budget and searchable`, { tag: '@serial' }, async ({ page }) => {
       // a phone fits a third of the text a page, so a megabyte is three
       // times the columns and Chrome takes about 2 s to draw each page of it
       // (six turns instant and six animated, then the search): twice the time
@@ -739,6 +613,7 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
       // a hosted runner takes a minute to lay out a megabyte of one word:
       // the waits of this test are as long as the test itself
       const openMs = await openTimed(page, unbrokenBook());
+      const openBase = await openedBaseMs(page);
       const arrangeMs = await arrange(page, mode);
       await settled(page);
       await slow(bookPage(page)).toContainText('Unbroken chapter');
@@ -762,7 +637,7 @@ test.describe('one paragraph of a megabyte without a space', { tag: '@serial' },
       await page.keyboard.press('End');
       await slow.poll(async () => (await where(page)).end).toBe(true);
       await slow(bookPage(page)).toContainText(TAIL_WORD);
-      await expectOpenBudget(page, [['opening', openMs], [`choosing ${mode}`, arrangeMs]]);
+      await expectOpenBudget(page, [['opening', openMs, openBase], [`choosing ${mode}`, arrangeMs]]);
       expect(errors).toEqual([]);
     });
   }

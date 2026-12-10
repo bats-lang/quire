@@ -1,6 +1,5 @@
 ---
 paths:
-  - src/text_encoding.bats
   - src/text_tables.bats
   - src/text_relation.bats
   - src/text_proved.bats

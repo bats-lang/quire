@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* css:src/contrast.bats CONTRAST, copied: see gen_guards.py.
+(* css:src/contrast.bats CONTRAST, copied: see solver_fixtures guards.
    Probe: every guard of CONTRAST_lighter_first holds of some values, so `[1 == 2] void` under them is false and rejected *)
 dataprop LIN(int, int, int) =
   | LIN_00(0, 0, 0)
