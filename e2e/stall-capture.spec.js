@@ -26,7 +26,7 @@ import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
-import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, wanted } from './flight-recorder.js';
+import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, traceEvents, wanted } from './flight-recorder.js';
 import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, READ_MOST, TEARDOWN_MOST_MS, whichExecutable } from './stall-capture.js';
 
 /** Resolves when the child has been started (its program is running). */
@@ -356,6 +356,47 @@ test('a frozen renderer\'s capture holds the flight recorder\'s kernel ring and 
   }
   expect(summary(capture)).toContain('flight kernel ring');
   await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
+});
+
+// a module of one function, export `f(n)`: a loop of n rounds of arithmetic on a local (quire#1422's research)
+const LOOP_MODULE = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x03, 0x02, 0x01, 0x00, 0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  0x0a, 0x2e, 0x01, 0x2c, 0x01, 0x02, 0x7f, 0x02, 0x40, 0x03, 0x40, 0x20, 0x02, 0x20, 0x00, 0x4e, 0x0d, 0x01, 0x20, 0x01, 0x41, 0x1f, 0x6c, 0x20, 0x02, 0x6a,
+  0x20, 0x01, 0x41, 0x03, 0x76, 0x73, 0x21, 0x01, 0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, 0x0c, 0x00, 0x0b, 0x0b, 0x20, 0x01, 0x0b];
+
+// Keyword: flight recorder. quire#1422: a renderer whose script ran 2.4 times slower than the others left a trace of Chrome's ring that could not
+// say what V8 ran (no V8 category). The ring holds the CPU profiler's samples (the stacks of the JS and wasm functions each renderer ran) and the
+// wasm module's compiles, so the trace kept for the next slow opening names what its time went to. The browser is one of the test's own, so the
+// ring of the run's browser goes on as it was.
+test('Chrome\'s ring holds what V8 ran: the samples of a page\'s script and of its wasm, and the wasm module\'s compile (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
+  desktopOnly(testInfo);
+  const browser = await playwright.chromium.launch(launchOptions);
+  try {
+    const started = await startBrowserTrace(browser, { QUIRE_FLIGHT: '1' });
+    expect(started && started.session, JSON.stringify(started && started.unavailable)).toBeTruthy();
+    const page = await browser.newPage();
+    await page.setContent('<p>script</p>');
+    // 200 calls of a million rounds: about 300 ms on a worker's machine, so the profiler (a sample every 0.2 to 1 ms) samples it many times
+    const total = await page.evaluate(async (bytes) => {
+      const { instance } = await WebAssembly.instantiate(new Uint8Array(bytes), {});
+      function quireBusyScript() {
+        let sum = 0;
+        for (let call = 0; call < 200; call += 1) sum = (sum + instance.exports.f(1000000)) | 0;
+        return sum;
+      }
+      return quireBusyScript();
+    }, LOOP_MODULE);
+    expect(typeof total, 'the script ran').toBe('number');
+    const kept = await keepBrowserTrace(browser, testInfo.outputPath('browser-trace.json.gz'));
+    expect(kept.file, JSON.stringify(kept)).toBeTruthy();
+    const events = traceEvents(gunzipSync(readFileSync(kept.file)).toString());
+    const frames = events.filter((event) => event.name === 'ProfileChunk').flatMap((event) => ((event.args.data.cpuProfile || {}).nodes || []).map((node) => node.callFrame));
+    expect(frames.map((frame) => frame.functionName), 'the CPU profile samples the page\'s script').toContain('quireBusyScript');
+    expect(frames.filter((frame) => frame.codeType === 'wasm').length, 'and the wasm it calls').toBeGreaterThan(0);
+    const wasm = events.filter((event) => /wasm/.test(event.cat || '')).map((event) => event.name);
+    expect(wasm, 'the module\'s compile').toContain('wasm.AsyncCompile');
+  } finally {
+    await browser.close();
+  }
 });
 
 test('the kernel ring starts for a process tree, keeps its futex calls and wakeups, and is removed (#575)', async ({}, testInfo) => {
