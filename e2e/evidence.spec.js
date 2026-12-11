@@ -2018,6 +2018,10 @@ test('what V8 ran is read from the CPU profiler\'s chunks of each thread and the
     // a later chunk: a node the ring kept, and a sample of a node whose chunk the ring overwrote (99)
     { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 7, tid: 9, args: { data: { cpuProfile: { nodes: [{ id: 6, parent: 3, callFrame: frame('layout', 'http://x/bridge.js') }], samples: [6, 99] }, timeDeltas: [200, 200] } } },
     { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 8, tid: 10, args: { data: { cpuProfile: { nodes: [{ id: 1, callFrame: frame('(root)') }, { id: 2, parent: 1, callFrame: frame('(idle)', null, 'other') }], samples: [2, 2, 2] }, timeDeltas: [1000, 1000, 1000] } } },
+    // V8's other chunks (CpuProfile::StreamPendingTraceEvents, FinishProfile): nodes and no new sample, neither, and a profile's last (endTime)
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 8, tid: 10, args: { data: { source: 'Inspector', cpuProfile: { nodes: [{ id: 3, parent: 1, callFrame: frame('later') }] } } } },
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 8, tid: 10, args: { data: { source: 'Inspector' } } },
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 8, tid: 10, args: { data: { source: 'Inspector', endTime: 4000 } } },
     { name: 'wasm.CompileBaseline', cat: 'disabled-by-default-v8.wasm.detailed', pid: 7, tid: 7 },
     { name: 'wasm.TopTierCompilation', cat: 'v8.wasm', pid: 7, tid: 11 },
     { name: 'wasm.TopTierCompilation', cat: 'v8.wasm', pid: 7, tid: 11 },
