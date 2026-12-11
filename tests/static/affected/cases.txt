@@ -1,0 +1,46 @@
+the agents' settings (guidelines.py reads every file of .claude/)	none	checkers	M	.claude/settings.json
+a rule, the orchestration notes, an agent and a skill of the agents	none	checkers	M	.claude/rules/x.md	A	.claude/orchestration.md	M	.claude/agents/reviewer.md	A	.claude/skills/a/b/SKILL.md
+a note of the agents beside a source change selects what the source selects	all	all	M	.claude/x.md	M	src/foo.bats
+the guidelines only: the checker that reads them	none	checkers	M	CLAUDE.md
+the text lint's workflow is read by the checker's test (no draft condition)	none	checkers	M	.github/workflows/text-lint.yml
+the guidelines lint's workflow is read by the checker's test (quire#1047)	none	checkers	M	.github/workflows/guidelines-lint.yml
+the text lint and its phrases	none	checkers	M	tests/static/guidelines.py	M	tests/static/guidelines/phrases.tsv
+several notes	none	none	M	README.md	A	ux-review/new.md	M	reports/quire-w3c-epub-tests.md	M	plan.txt
+another workflow	none	none	M	.github/workflows/deploy.yml
+a spec only	folders.spec.js	checkers	M	e2e/folders.spec.js
+two specs	about.spec.js, folders.spec.js	checkers	M	e2e/folders.spec.js	M	e2e/about.spec.js
+a books module, imported by its spec	folders.spec.js	checkers	M	e2e/folder-books.js
+the helpers every spec imports	a11y.spec.js, about.spec.js, android-smoke-probes.spec.js, annotations.spec.js, back.spec.js, backup.spec.js, book-css-body.spec.js, book-css-first-letter.spec.js, book-css-fixed.spec.js, book-css-settings.spec.js, book-css-stacking.spec.js, book-css-themes.spec.js, book-id.spec.js, catalogue.spec.js, containers.spec.js, dictionary.spec.js, display-size.spec.js, drm-catalogue.spec.js, drm.spec.js, encodings.spec.js, epub2.spec.js, evidence-real.spec.js, evidence.spec.js, fixed.spec.js, folders.spec.js, font-scale.spec.js, fonts.spec.js, footnotes.spec.js, fractional-window.spec.js, giant-text-highlights.spec.js, headings.spec.js, icons.spec.js, image-viewer.spec.js, inflate-responsive.spec.js, intent-open.spec.js, keys.spec.js, landmarks.spec.js, languages.spec.js, layout.spec.js, library-grouping.spec.js, library-records.spec.js, library.spec.js, look.spec.js, math-fallbacks.spec.js, math-font.spec.js, math-images.spec.js, math-layout.spec.js, math-native.spec.js, media.spec.js, modal-panels.spec.js, narration.spec.js, navigation.spec.js, notice-details.spec.js, notices.spec.js, old-library.spec.js, page-keys-modes.spec.js, page-marks.spec.js, page-turn.spec.js, pagebreak.spec.js, pagelist.spec.js, pathological-megabyte-held.spec.js, pathological-paragraphs-held.spec.js, pathological.spec.js, places.spec.js, progress.spec.js, publisher-sizes.spec.js, publisher.spec.js, raw-mouse.spec.js, reader.spec.js, reading-ruler.spec.js, reading-settings-names.spec.js, relaunch-sync.spec.js, relaunch.spec.js, replace-corrected.spec.js, replace.spec.js, ruby.spec.js, safe-area.spec.js, sanitizer.spec.js, screen-reader.spec.js, search-responsive.spec.js, search.spec.js, series.spec.js, settings-screen.spec.js, settings.spec.js, smoke.spec.js, spreads.spec.js, stability-ruler.spec.js, stability.spec.js, stall-capture.spec.js, stats.spec.js, storage.spec.js, sync-android-hang.spec.js, sync-android-outcomes.spec.js, sync-android.spec.js, sync-browser-outcomes.spec.js, sync-dropbox-android.spec.js, sync-dropbox.spec.js, sync-fastmail.spec.js, sync-idempotent.spec.js, sync-lost-groups.spec.js, sync-nextcloud.spec.js, sync.spec.js, table-alignment.spec.js, titles-redraw.spec.js, toc-levels.spec.js, touch-selection.spec.js, two-books.spec.js, vertical.spec.js, vocabulary.spec.js, w3c-epub-tests.spec.js, wide.spec.js	checkers	M	e2e/helpers.js
+playwright loads this one by name, no spec imports it	all	checkers	M	e2e/global-setup.js
+an asset a books module reads	fonts.spec.js, reading-settings-names.spec.js	checkers	M	e2e/marker-font.ttf
+a deleted spec	all	checkers	D	e2e/folders.spec.js
+a test book two specs read by name	reader.spec.js	none	M	test/fixtures/strikerville-he.epub
+the wasm smoke test, run by the build job	none	none	M	test/wasm-smoke.test.js
+the home page	all	none	M	homepage/privacy.html
+a reject fixture only	none	reject/clip-past-end	M	tests/static/reject/clip-past-end/snippet.bats
+an accept fixture only	none	accept/clip-last	A	tests/static/accept/clip-last/expect
+a fixture that is not there any more	none	all	D	tests/static/reject/no-such-fixture/snippet.bats
+a checker and its fixtures	none	checkers	M	tests/static/ids.py	M	tests/static/case/reject/x/src.bats
+the mutation checker	none	checkers	M	tests/static/mutation_check.py
+the solver fixtures	none	solver	M	tests/static/solver/reject/x.dats
+src only	all	all	M	src/reader.bats
+a new module	all	all	A	src/brand_new.bats
+the lock	all	all	M	bats.lock
+the compiler pin	all	all	M	.github/bats-version
+the package repository pin	all	all	M	.github/repository-version
+the workflow	all	all	M	.github/workflows/check.yml
+a composite action	all	all	M	.github/actions/build-cache/action.yml
+the groups	all	all	M	tests/groups.json
+the rule itself	all	all	M	tests/static/lints/src/bin/ci_groups.bats
+the sample of the local run	all	all	M	tests/static/lints/src/seeded.bats
+the static runner	all	all	M	tests/static/run.sh
+the sync clients the build writes	all	all	M	scripts/sync-clients.env
+the sync clients command	all	all	M	tools/sync-clients/src/clients.bats
+node's packages	all	all	M	package-lock.json
+playwright's configuration	all	all	M	playwright.config.js
+assets	all	all	M	assets/fonts/inter-latin.woff2
+a path no rule knows	all	all	A	somewhere/new-thing.bin
+a script no rule knows	all	all	M	scripts/gen-harmony.py
+the docs and a source file	all	all	M	CLAUDE.md	M	src/reader.bats
+a spec and a fixture	folders.spec.js	checkers, reject/clip-past-end	M	e2e/folders.spec.js	M	tests/static/reject/clip-past-end/snippet.bats
+an empty diff cannot be explained	all	all

@@ -1,0 +1,31 @@
+a spec is itself	a.spec.js	checkers	M	e2e/a.spec.js
+what a spec imports selects it	a.spec.js	checkers	M	e2e/a-books.js
+however far	a.spec.js, b.spec.js	checkers	M	e2e/zip.js
+a shared helper selects every spec that imports it	a.spec.js, b.spec.js, c.spec.js	checkers	M	e2e/fixtures.js
+require	b.spec.js	checkers	M	e2e/sub/nested.js
+a dynamic import	c.spec.js	checkers	M	e2e/later.js
+an import for its effect	d.spec.js	checkers	M	e2e/effect.js
+a line-commented import is none	all	checkers	M	e2e/commented.js
+a block-commented import is none	all	checkers	M	e2e/block.js
+a module no spec reaches selects every spec	all	checkers	M	e2e/lonely.js
+the global setup, which no spec imports, selects every spec	all	checkers	M	e2e/global-setup.js
+an asset a module names	a.spec.js	checkers	M	e2e/face.ttf
+an asset by the directory a module names	b.spec.js	checkers	M	e2e/old/9ce.json
+an asset nobody names selects every spec	all	checkers	M	e2e/unnamed.bin
+a deleted module selects every spec	all	checkers	D	e2e/a-books.js
+a deleted asset selects every spec	all	checkers	D	e2e/face.ttf
+a new module nothing imports yet selects every spec	all	checkers	A	e2e/brand-new.js
+a glob in a string starts no block comment	glob.spec.js	checkers	M	e2e/glob-books.js
+a glob in a string before a real block comment	glob.spec.js	checkers	M	e2e/glob-after.js
+the import in that block comment is none	all	checkers	M	e2e/glob-block.js
+a double-quoted and a template string are kept	quotes.spec.js	checkers	M	e2e/quote-z.js
+a line comment marker in a string is not a comment	quotes.spec.js	checkers	M	e2e/quote-u.js
+a quote in a line comment starts no string	comment.spec.js	checkers	M	e2e/comment-x.js
+a quote in a block comment starts no string	comment.spec.js	checkers	M	e2e/comment-y.js
+an import in a comment of several lines is none	all	checkers	M	e2e/comment-c.js
+a trailing line comment keeps the code before it	comment.spec.js	checkers	M	e2e/comment-d.js
+an import in a trailing line comment is none	all	checkers	M	e2e/comment-e.js
+a template literal without substitution is an import	template.spec.js	checkers	M	e2e/template-c.js
+a template literal required	template.spec.js	checkers	M	e2e/template-d.js
+a misread quote costs its line, not the file	template.spec.js	checkers	M	e2e/template-after.js
+a template literal with substitution is not a specifier (a gap of the rule, not a pass)	all	checkers	M	e2e/template-x.js
