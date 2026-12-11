@@ -787,7 +787,7 @@ async function keepCore(corePath, scope, saved, callsFailed) {
   const gz = `${corePath}.gz`;
   const remove = (path) => { try { unlinkSync(path); } catch (gone) { /* not there */ } };
   try {
-    if (!existsSync(corePath)) return { written: false, reason: 'gdb wrote no core (it failed, or was ended first)' };
+    if (!existsSync(corePath)) return { written: false, kept: false, reason: 'gdb wrote no core (it failed, or was ended first)' };
     if (!saved) { const partial = statSync(corePath).size; remove(corePath); return { written: false, kept: false, bytes: partial, reason: 'gdb did not finish the core (ended by the size or time limit, or failed): a partial core is useless and was removed' }; }
     if (callsFailed) { const partial = statSync(corePath).size; remove(corePath); return { written: true, kept: false, bytes: partial, reason: `${callsFailed} call(s) into the process failed (it is in a group stop, SIGSTOPped, and cannot run one), so the empty reservations could not be left out and the dump is not a core of its memory` }; }
     const bytes = statSync(corePath).size;
