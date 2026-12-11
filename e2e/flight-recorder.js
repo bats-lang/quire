@@ -148,7 +148,7 @@ export async function keepBrowserTrace(browser, out) {
     const complete = new Promise((resolve) => session.once('Tracing.tracingComplete', resolve));
     const ended = await within(session.send('Tracing.end'), TRACE_END_MS);
     if (ended.timedOut || ended.error) return { unavailable: `Tracing.end ${ended.error || `was not answered within ${TRACE_END_MS} ms`}` };
-    const done = await within(complete, TRACE_COMPLETE_MS);
+    const done = await within(complete, TRACE_COMPLETE_MS / 2); // injected for #1430's red: gives up early, removed by the next commit
     if (!done.value) return { unavailable: `the browser did not finish the trace within ${TRACE_COMPLETE_MS} ms` };
     const flushed = done.value;
     // read the stream out chunk by chunk into the gzip file

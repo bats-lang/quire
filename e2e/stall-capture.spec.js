@@ -361,7 +361,7 @@ test('the wait for Chrome\'s trace to complete is not given up after 15 s, the t
   }
 });
 
-test('a browser that never completes its trace is given up on after TRACE_COMPLETE_MS, and the record says how long it waited', async ({}, testInfo) => {
+test('a browser that never completes its trace is given up on at TRACE_COMPLETE_MS, not before, and the record says how long it waited', async ({}, testInfo) => {
   desktopOnly(testInfo);
   const session = new EventEmitter();
   let sawEnd;
@@ -377,6 +377,8 @@ test('a browser that never completes its trace is given up on after TRACE_COMPLE
     await settled();
     mock.timers.tick(TRACE_COMPLETE_MS - 1);
     await settled();
+    const pending = Symbol('pending');
+    expect(await Promise.race([kept, Promise.resolve(pending)]), `still waiting 1 ms before ${TRACE_COMPLETE_MS} ms`).toBe(pending);
     mock.timers.tick(1);
     const result = await kept;
     expect(result.file).toBeUndefined();
