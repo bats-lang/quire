@@ -352,7 +352,36 @@ export async function kernelEvidence(pids, scope = nativeScope(), roots = {}) {
   return { cgroups: pids.map((pid) => cgroupEvidence(pid, roots)), kernelLog: await kernelLog(scope) };
 }
 
-/** Each renderer process's CPU time (s) over `ms`, from the browser's own session. */
+const TICKS_PER_SECOND = 100; // USER_HZ, 100 on Linux for every architecture the runners use
+// V8's CPU profiler thread (`v8:ProfEvntProc`) samples every thread of a renderer while Chrome's ring holds the profiler's category (quire#1422, TRACE_CATEGORIES
+// of flight-recorder.js): about 0.1 to 0.15 s of CPU a second in a renderer that does nothing. That is the recorder's own cost, not the page's, so it is not the
+// page's CPU: a renderer that used only that is idle (a frozen page, a page that waits), as it was before the recorder held the category.
+const PROFILER_THREAD = /^v8:Prof/;
+
+/** Each thread of a process, tid -> { comm, ticks } (user + system), from /proc/<pid>/task (`root` is /proc); null where it cannot be read. */
+export function threadTicks(pid, root = '/proc') {
+  try {
+    const threads = new Map();
+    for (const tid of readdirSync(`${root}/${pid}/task`)) {
+      try {
+        const stat = readFileSync(`${root}/${pid}/task/${tid}/stat`, 'utf8');
+        const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+        threads.set(tid, { comm: readFileSync(`${root}/${pid}/task/${tid}/comm`, 'utf8').trim(), ticks: +fields[11] + +fields[12] });
+      } catch (gone) { /* the thread ended while being read */ }
+    }
+    return threads;
+  } catch (error) { return null; }
+}
+
+/** The seconds of CPU the profiler threads used between two reads of `threadTicks` (0 where either is null: nothing is taken off). */
+export function profilerSeconds(before, after) {
+  if (!before || !after) return 0;
+  let ticks = 0;
+  for (const [tid, thread] of after) if (PROFILER_THREAD.test(thread.comm)) ticks += Math.max(0, thread.ticks - (before.has(tid) ? before.get(tid).ticks : 0));
+  return ticks / TICKS_PER_SECOND;
+}
+
+/** Each renderer process's CPU time (s) over `ms`, from the browser's own session, less what the recorder's profiler thread used (`profilerSeconds`). */
 async function rendererCpu(browser, ms) {
   let session;
   try {
@@ -366,12 +395,16 @@ async function rendererCpu(browser, ms) {
       return result.value ? result.value.processInfo : null;
     };
     const before = await read();
+    const threadsBefore = new Map((before || []).filter((process) => process.type === 'renderer').map((process) => [process.id, threadTicks(process.id)]));
     await lasting(ms);
     const after = await read();
     if (!before || !after) return { error: 'SystemInfo.getProcessInfo did not answer' };
     return after.map((process) => {
       const earlier = before.find((other) => other.id === process.id);
-      return { pid: process.id, type: process.type, cpuSeconds: earlier ? +(process.cpuTime - earlier.cpuTime).toFixed(3) : null, overSeconds: ms / 1000 };
+      const profiler = process.type === 'renderer' && threadsBefore.has(process.id) ? profilerSeconds(threadsBefore.get(process.id), threadTicks(process.id)) : 0;
+      const result = { pid: process.id, type: process.type, cpuSeconds: earlier ? +Math.max(0, process.cpuTime - earlier.cpuTime - profiler).toFixed(3) : null, overSeconds: ms / 1000 };
+      if (profiler) result.profilerSeconds = profiler;
+      return result;
     });
   } catch (error) {
     return { error: String(error && error.message || error) };

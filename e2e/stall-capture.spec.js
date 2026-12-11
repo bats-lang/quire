@@ -28,7 +28,7 @@ import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, traceEvents, wanted } from './flight-recorder.js';
-import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, READ_MOST, TEARDOWN_MOST_MS, whichExecutable } from './stall-capture.js';
+import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
 
 /** Resolves when the child has been started (its program is running). */
 const started = (child) => once(child, 'spawn');
@@ -1115,6 +1115,36 @@ test('each browser process of a sample says its user and system seconds and its 
     expect(Number.isInteger(renderer.majorFaults) && renderer.majorFaults >= 0, `major faults ${renderer.majorFaults}`).toBe(true);
   } finally {
     leave();
+  }
+});
+
+// quire#1422: the profiler's category made V8's profiler thread (v8:ProfEvntProc) sample every renderer, 0.13 to 0.15 s of CPU a second in one that did nothing, over
+// FROZEN_CPU_SECONDS, so a hung or idle renderer was presumed busy (run 48716876378: stall-capture.spec.js:725, :777, :805 and :844). A reading is of /proc's threads
+// here, a tree written for it, so no speed of a runner is in it.
+test('the CPU the profiler thread used is not the renderer\'s: a renderer that only profiled is idle, one that ran script is not (quire#1422)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'proc-'));
+  const write = (pid, threads) => {
+    for (const [tid, comm, ticks] of threads) {
+      mkdirSync(`${root}/${pid}/task/${tid}`, { recursive: true });
+      // the fields after "(comm) ": state, then 11 more before utime (fields[11]) and stime (fields[12])
+      writeFileSync(`${root}/${pid}/task/${tid}/stat`, `${tid} (${comm}) S 1 1 1 0 -1 0 0 0 0 0 ${ticks} 0 0 0 20 0 1 0 0 0 0\n`);
+      writeFileSync(`${root}/${pid}/task/${tid}/comm`, `${comm}\n`);
+    }
+  };
+  try {
+    write(10, [[10, 'chrome-headless', 1], [11, 'v8:ProfEvntProc', 100], [12, 'Compositor', 5]]);
+    const before = threadTicks(10, root);
+    expect([...before.keys()].sort(), 'every thread is read').toEqual(['10', '11', '12']);
+    expect(before.get('11'), 'with its name and its ticks').toEqual({ comm: 'v8:ProfEvntProc', ticks: 100 });
+    write(10, [[10, 'chrome-headless', 1], [11, 'v8:ProfEvntProc', 114], [12, 'Compositor', 5], [13, 'v8:ProfEvntProc', 2]]);
+    const idle = threadTicks(10, root);
+    expect(profilerSeconds(before, idle), 'the profiler thread\'s 14 ticks and a new one\'s 2').toBeCloseTo(0.16, 5);
+    write(10, [[10, 'chrome-headless', 60], [11, 'v8:ProfEvntProc', 114], [12, 'Compositor', 5], [13, 'v8:ProfEvntProc', 2]]);
+    expect(profilerSeconds(idle, threadTicks(10, root)), 'the main thread\'s ticks are the page\'s, not taken off').toBe(0);
+    expect(profilerSeconds(null, idle), 'a process that could not be read has nothing taken off').toBe(0);
+    expect(threadTicks(99, root), 'a process that is gone is null').toBeNull();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
