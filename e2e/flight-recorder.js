@@ -473,10 +473,11 @@ export function scriptOf(events) {
     if (event.name === 'Profile' && event.id !== undefined) profileOf(event).tid = event.tid; // the profiled thread (a chunk's tid is the profiler's)
     else if (event.name === 'ProfileChunk' && event.id !== undefined) {
       const profile = profileOf(event);
-      const { cpuProfile, timeDeltas } = event.args.data;
-      // Chrome 159 writes `nodes` in a chunk only for the nodes that chunk first reaches: 84 of the 86 chunks of a 1.5 s profile had none (every chunk has `samples` and `timeDeltas`)
+      // V8 (CpuProfile::StreamPendingTraceEvents) writes `cpuProfile` only with new nodes or samples, `nodes` only for new nodes, `samples` and
+      // `timeDeltas` only with new samples, and ends a profile with a chunk of `endTime` alone (FinishProfile)
+      const { cpuProfile = {}, timeDeltas = [] } = event.args.data;
       for (const node of cpuProfile.nodes || []) profile.nodes.set(node.id, node);
-      for (const id of cpuProfile.samples) { profile.counts.set(id, (profile.counts.get(id) || 0) + 1); profile.samples += 1; }
+      for (const id of cpuProfile.samples || []) { profile.counts.set(id, (profile.counts.get(id) || 0) + 1); profile.samples += 1; }
       for (const delta of timeDeltas) profile.sampledUs += delta;
     } else if (WASM_CATEGORY.test(event.cat)) {
       const names = (wasm[event.pid] = wasm[event.pid] || {});
