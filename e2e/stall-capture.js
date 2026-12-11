@@ -41,7 +41,7 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { bindAttempts } from './attempt-log.js';
 import { lasting } from './preflight.js';
 import { keepHistory } from './page-history.js';
-import { keepBoth, keepBothStaged, startBrowserTrace, traceReady, wanted, ROOT_MOST_MS, TRACE_END_MS } from './flight-recorder.js';
+import { keepBoth, keepBothStaged, startBrowserTrace, traceReady, wanted, ROOT_MOST_MS, TRACE_COMPLETE_MS, TRACE_END_MS } from './flight-recorder.js';
 import { diskEvidence, futexEvidence, futexWordMemory, missingEvidence, pageProbes, sanitizerReports, symbolEvidence } from './evidence.js';
 import { runnerLoad, sampleRunner } from './runner-load.js';
 import { pressRecord } from './press-record.js';
@@ -113,10 +113,10 @@ export const TEARDOWN_MOST_MS = TEARDOWN_MS + HELPER_MS + 1500;
 export const CAPTURE_MOST_MS = 2 * COMMAND_MS + HELPER_MS;
 /**
  * The most a crash's record takes after the browser is gone (quire#1055): the kernel ring's snapshot (its sudo call lives ROOT_MOST_MS, the ring lock
- * inside it up to 40 s, then the read of the whole ring) and the browser's trace (TRACE_END_MS for the end and again for its completion). The test waits
+ * inside it up to 40 s, then the read of the whole ring) and the browser's trace (TRACE_END_MS for the end and TRACE_COMPLETE_MS for its completion). The test waits
  * for the record as long as the record may take; the 60 s it waited before was under the sum of the record's own limits.
  */
-export const CRASH_RECORD_MOST_MS = ROOT_MOST_MS + 2 * TRACE_END_MS;
+export const CRASH_RECORD_MOST_MS = ROOT_MOST_MS + TRACE_END_MS + TRACE_COMPLETE_MS;
 
 /**
  * What the native stacks of a frozen page add, every wait run out: an
@@ -127,7 +127,7 @@ export const CRASH_RECORD_MOST_MS = ROOT_MOST_MS + 2 * TRACE_END_MS;
  * notes, sections and version, the system libraries' notes, dpkg), `sudo tail` for the kernel stacks, gdb (backtraces and core), the two fallback stack tools when gdb gave none, the two fallback tools again for the browser and GPU processes (after the renderers'), and gzip. A capture of a frozen page takes at most
  * CAPTURE_MOST_MS and this.
  */
-export const FLIGHT_MOST_MS = ROOT_MOST_MS + 2 * TRACE_END_MS; // the kernel's ring written, Chrome's trace ended and its completion awaited
+export const FLIGHT_MOST_MS = ROOT_MOST_MS + TRACE_END_MS + TRACE_COMPLETE_MS; // the kernel's ring written, Chrome's trace ended and its completion awaited
 export const NATIVE_MOST_MS = FLIGHT_MOST_MS + COMMAND_MS + (3 * COMMAND_MS + CPU_WINDOW_MS) + HELPER_MS + 8 * HELPER_MS + GDB_MS + GZIP_MS + 2 * FALLBACK_MS
   + 2 * FALLBACK_MS; // the browser's and the GPU's fallback tools
 

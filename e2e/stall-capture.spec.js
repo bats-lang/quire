@@ -27,7 +27,7 @@ import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
-import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, wanted } from './flight-recorder.js';
+import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, wanted } from './flight-recorder.js';
 import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, READ_MOST, TEARDOWN_MOST_MS, whichExecutable } from './stall-capture.js';
 
 /** Resolves when the child has been started (its program is running). */
@@ -356,6 +356,31 @@ test('the wait for Chrome\'s trace to complete is not given up after 15 s, the t
     const result = await kept;
     expect(result.unavailable, 'the browser finished the trace 20 s after it was asked to end it').toBeUndefined();
     expect(result.file, JSON.stringify(result)).toBeTruthy();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a browser that never completes its trace is given up on after TRACE_COMPLETE_MS, and the record says how long it waited', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const session = new EventEmitter();
+  let sawEnd;
+  const ended = new Promise((resolve) => { sawEnd = resolve; });
+  session.send = async (method) => { if (method === 'Tracing.end') sawEnd(); return {}; };
+  const browser = { newBrowserCDPSession: async () => session, isConnected: () => true };
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await startBrowserTrace(browser, { CI: 'true' });
+    const kept = keepBrowserTrace(browser, testInfo.outputPath('never-trace.json.gz'));
+    await ended;
+    await settled();
+    mock.timers.tick(TRACE_COMPLETE_MS - 1);
+    await settled();
+    mock.timers.tick(1);
+    const result = await kept;
+    expect(result.file).toBeUndefined();
+    expect(result.unavailable).toBe(`the browser did not finish the trace within ${TRACE_COMPLETE_MS} ms`);
   } finally {
     mock.timers.reset();
   }
