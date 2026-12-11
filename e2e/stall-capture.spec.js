@@ -1059,6 +1059,33 @@ test('an attempt is noted with its duration, why its metrics are not available a
   expect(kept.runnerLoad.summary.samples).toBeGreaterThan(0);
 });
 
+test('a long animation frame names where in its source the script that ran it began, its invoker\'s type and where in the frame it ran (quire#1438)', async ({ page }) => {
+  // the shape of quire#1422's slow opening: a script of the page's own file, run by the then of Response.arrayBuffer (a function the
+  // page evaluated from DevTools has no source, so its name is not given: the file is served here, never reaching the network)
+  const SCRIPT = 'globalThis.quireOpen = () => new Promise((done) => setTimeout(() => new Response(\'book\').arrayBuffer().then(function quireLongOpening() {\n'
+    + '  const began = performance.now(); while (performance.now() - began < 300); done();\n}), 10));\n';
+  await page.route('http://localhost/quire-1422/**', (route) => route.request().url().endsWith('.js')
+    ? route.fulfill({ contentType: 'text/javascript', body: SCRIPT })
+    : route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Opening</title><script src="opening.js"></script><p>Opening</p>' }));
+  await page.goto('http://localhost/quire-1422/');
+  const log = attemptsOf(page);
+  await page.evaluate(() => globalThis.quireOpen());
+  const long = (task) => task.type === 'long-animation-frame' && (task.scripts || []).some((script) => script.ms >= 250);
+  await expect.poll(async () => { await log.harvest(); return log.snapshot().longTasks.filter(long).length; }, { timeout: 10000 }).toBeGreaterThan(0);
+  const frame = log.snapshot().longTasks.find(long);
+  const script = frame.scripts.find((each) => each.ms >= 250);
+  expect(script, JSON.stringify(frame)).toMatchObject({ invoker: 'Response.arrayBuffer.then', invokerType: 'resolve-promise' });
+  expect(script.source).toMatch(/opening\.js$/);
+  // Chrome 159 gives no name for a promise's callback; its char position is in the call that set the then, which names the site in bridge.js
+  expect(script.charPosition, 'where in its source the call is').toBeGreaterThan(SCRIPT.indexOf('new Response'));
+  expect(script.charPosition, 'where in its source the call is').toBeLessThanOrEqual(SCRIPT.indexOf('function quireLongOpening'));
+  expect([undefined, 'quireLongOpening'], 'a name, when Chrome gives one, is the function\'s').toContain(script.function);
+  expect(script.startOffsetMs, 'when in the frame it began').toBeGreaterThanOrEqual(0);
+  expect(script.layoutMs, 'the style and layout it forced').toBeGreaterThanOrEqual(0);
+  expect(script.pauseMs, 'the time it was paused').toBeGreaterThanOrEqual(0);
+  expect(frame.renderStartMs === undefined || frame.renderStartMs >= 0, JSON.stringify(frame)).toBe(true);
+});
+
 test('taking the evidence never fails or hangs a test, and says why when it cannot', async ({ page, stallWatch }) => {
   // no log bound to a page: the work runs as it always did
   expect(await attempted({}, 'plain', 1, async () => 7)).toBe(7);
