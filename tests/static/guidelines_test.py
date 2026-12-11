@@ -802,12 +802,20 @@ class GitHub(unittest.TestCase):
         self.assertEqual(self.status(api)['state'], 'failure')
         self.assertEqual(self.run_event('pull_request_target', {'pull_request': draft}, FakeApi()), [])
 
+    def draft_conditions(self, text):
+        # quire#1365: only the draft condition is quire's; the trigger is repository-prototype's template, which a relock moves
+        return [line for line in text.split('\n') if not line.lstrip().startswith('#') and 'draft' in line.lower()]
+
     def test_the_workflow_has_no_condition_that_skips_a_draft(self):
+        self.assertEqual(self.draft_conditions(read_root('.github', 'workflows', 'text-lint.yml')), [])
+
+    def test_a_relock_that_moves_the_trigger_keeps_the_draft_test_green_and_a_draft_condition_is_found(self):
+        # quire#1365: the relock of 2026-12-08 moved `on:` from pull_request_target to pull_request and the literal assert went red
         text = read_root('.github', 'workflows', 'text-lint.yml')
-        code = '\n'.join(line for line in text.split('\n') if not line.lstrip().startswith('#'))
-        self.assertNotIn('draft', code.lower())
-        self.assertIn('pull_request:', code)
-        self.assertNotIn('pull_request_target', code)
+        trigger = re.search(r'\non:\n(?:  .*\n)+', text).group(0)
+        for event in ('pull_request_target', 'pull_request', 'merge_group'):
+            self.assertEqual(self.draft_conditions(text.replace(trigger, '\non:\n  ' + event + ':\n    types: [opened, edited, synchronize, reopened]\n')), [], event)
+        self.assertEqual(self.draft_conditions(text.replace('  text-lint:\n', '  text-lint:\n    if: ${{ !github.event.pull_request.draft }}\n', 1)), ['    if: ${{ !github.event.pull_request.draft }}'])
 
     def test_the_script_writes_the_status_guidelines_lint_and_never_text_lint(self):
         # quire#1047: the shared lint (text-lint.yml) alone writes `text-lint`, so two workflows never write one status
