@@ -115,7 +115,9 @@ jobs:
   # each of them has to run for this change (#619): decided here, once, from
   # the pull request's own diff, so the reason of each skip is in one place
   plan:
-    if: github.event.action != 'destroyed'
+    # needs `queue` for the commit the merge queue passed (keyword: queue memo, #1408); a draft's `queue` is skipped, its plan still runs
+    needs: queue
+    if: ${{ !cancelled() && github.event.action != 'destroyed' }}
     runs-on: ubuntu-24.04
     outputs:
       e2e: ${{ steps.groups.outputs.e2e }}
@@ -154,7 +156,7 @@ jobs:
       # request's diff (keyword: merge queue, #656)
       - name: What this run has to run
         id: scope
-        run: scripts/ci-groups.py plan-event ${{ github.event_name }}
+        run: scripts/ci-groups.py plan-event ${{ github.event_name }} ${{ needs.queue.outputs.skip }}
 
       - name: How long the job took
         if: always()
@@ -406,7 +408,7 @@ jobs:
     # a draft runs plan, checked and build only (#978, keyword: draft)
     if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
-    # the queue's memo is downloaded from its run on a push to main (keyword: memo transfer, #1113)
+    # the queue's memos are downloaded from its run on a push to main, by this one job (keyword: memo transfer, #1113; queue memo, #1408)
     permissions:
       actions: read
       contents: read
@@ -473,19 +475,31 @@ jobs:
           name: ${{ needs.checked.outputs.app_artifact }}
           path: ${{ runner.temp }}/quire-static/app/build
 
+      # Every group's memo is in the directory memos, as `static-memo-<group>`: first the memos
+      # main took from the queue's run (`static-memo-all`, one cache), then the group's own
+      # (a cold run of main or an earlier head of this pull request), which is newer
+      - name: Restore the memos main took from the queue
+        if: env.GROUP_BATS == 'yes' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        uses: ./.github/actions/build-cache
+        with:
+          mode: restore
+          name: static-memo-all
+          path: ${{ runner.temp }}/quire-static/memos
+
       - name: Restore the fixtures' memo
         if: env.GROUP_BATS == 'yes' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         uses: ./.github/actions/build-cache
         with:
           mode: restore
           name: static-memo-${{ matrix.group }}
-          path: ${{ runner.temp }}/quire-static/memo
+          path: ${{ runner.temp }}/quire-static/memos/static-memo-${{ matrix.group }}
 
       # (no BATS_REPOSITORY without the compiler: the checkers read none)
       - name: Static tests
         if: env.GROUP_MEMBERS != ''
         env:
           QUIRE_STATIC_WORK: ${{ runner.temp }}/quire-static
+          QUIRE_STATIC_MEMO: ${{ runner.temp }}/quire-static/memos/static-memo-${{ matrix.group }}
           # a run that restores nothing (a push to main, the nightly run, a
           # dispatch) audits the fixtures' memo instead of serving it (#622)
           FIXTURES_COLD: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && '--cold' || '' }}
@@ -500,28 +514,38 @@ jobs:
           name: static-memo-${{ matrix.group }}
           # the memo's mark `.bats-fixtures-memo` is a hidden file, and bats serves no entry of a memo without it (keyword: memo mark, #1274)
           include-hidden-files: true
-          path: ${{ runner.temp }}/quire-static/memo
+          path: ${{ runner.temp }}/quire-static/memos/static-memo-${{ matrix.group }}
           if-no-files-found: ignore
           retention-days: 2
 
-      - name: Take the queue's memo
+      # The commit the queue passed has this one job in place of one per group (the plan, #1408): it
+      # takes the memo of every group the queue's run kept (a directory `static-memo-<group>` each)
+      - name: Take the queue's memos
         id: take
         if: github.event_name == 'push' && needs.queue.outputs.skip == 'true'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: static-memo-${{ matrix.group }}
-          path: ${{ runner.temp }}/quire-static/memo
+          pattern: static-memo-*
+          path: ${{ runner.temp }}/quire-static/memos
           run-id: ${{ needs.queue.outputs.run_id }}
           github-token: ${{ github.token }}
 
+      - name: Save the queue's memos
+        if: github.event_name == 'push' && steps.take.outcome == 'success'
+        uses: ./.github/actions/build-cache
+        with:
+          mode: save
+          name: static-memo-all
+          path: ${{ runner.temp }}/quire-static/memos
+
       - name: Save the fixtures' memo
-        if: (github.event_name == 'pull_request' || github.event_name == 'push') && (env.GROUP_BATS == 'yes' || steps.take.outcome == 'success')
+        if: (github.event_name == 'pull_request' || github.event_name == 'push') && env.GROUP_BATS == 'yes'
         uses: ./.github/actions/build-cache
         with:
           mode: save
           name: static-memo-${{ matrix.group }}
-          path: ${{ runner.temp }}/quire-static/memo
+          path: ${{ runner.temp }}/quire-static/memos/static-memo-${{ matrix.group }}
 
       - name: How long the job took
         if: always() && env.GROUP_BATS == 'yes'
