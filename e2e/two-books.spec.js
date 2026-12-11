@@ -363,6 +363,8 @@ test.describe('B opened after A', () => {
     await cards(page).filter({ hasText: D }).click();
     await expect(indicator(page)).toContainText('in book');
     await expect(page.locator('#page-box')).toHaveCount(1);
+    // the copy a turn slides (turn-copy, a clone of the page made a moment after it settles) is there, as on a slow runner
+    await expect(page.locator('#turn-copy')).toHaveCount(1);
     await expect(page.locator('.caf.fixed')).toHaveCount(1);
     await toLibrary(page);
     await openBook(page, B);
