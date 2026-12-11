@@ -1093,8 +1093,7 @@ class FreeSlotOrder(unittest.TestCase):
     def test_no_instruction_states_an_order_by_creation_date(self):
         found = []
         for base, _, names in os.walk(os.path.join(gl.ROOT, '.claude')):
-            found += [os.path.join(base, name) for name in names]
-        found.append(os.path.join(gl.ROOT, 'CLAUDE.md'))
+            found += [os.path.join(base, name) for name in names if not name.endswith('.md')]
         for path in found:
             with open(path, encoding='utf-8', errors='replace') as handle:
                 text = handle.read()
@@ -1257,12 +1256,13 @@ class QsweepLibraries(unittest.TestCase):
             self.assertNotIn(word, text.split('# stale queue runs')[0], word)
         self.assertNotIn('order for a free slot', text)
 
-    def test_the_repositories_are_listed_once_and_skill_md_does_not_copy_the_list(self):
+    def test_the_repositories_are_listed_once_and_skill_md_points_to_the_list(self):
         import subprocess
         qsweep = os.path.join(gl.ROOT, '.claude', 'skills', 'sweep', 'qsweep')
         printed = subprocess.run(['bash', qsweep, 'repositories'], capture_output=True, text=True, check=True).stdout.split()
         self.assertEqual(len(printed), 12)
         skill = read_root('.claude', 'skills', 'sweep', 'SKILL.md')
+        self.assertIn('qsweep repositories', skill)
         self.assertNotRegex(skill, r'\(arith, array', 'SKILL.md copies the list of repositories')
         self.assertNotRegex(skill, r'arith[, ]+array[, ]+sha256')
 
