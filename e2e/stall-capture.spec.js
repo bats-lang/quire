@@ -677,6 +677,51 @@ test('a hung stand-in process is read through the same path: its library frames 
   }
 });
 
+// quire#1424: a signal that reaches a process while gdb runs a call in it (here a SIGCONT, which a stack tool's detach or a resume sends)
+// stops gdb inside the call. gdb's default leaves the process in the called function, detaches, and the process runs on from a frame no
+// code made: it died, and a renderer under a test's timeout ended the test `failed` ("Target crashed") before the timeout. The signal is
+// made by gdb itself at the one call the capture makes, a hook of generate-core-file in a gdb stand-in, so no time decides the order.
+test('a signal that reaches a process in gdb\'s call leaves it as it was, and the call is counted as failed (quire#1424)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const real = whichExecutable('gdb');
+  if (!real || !whichExecutable('prlimit')) unavailable('gdb or prlimit is not installed');
+  const directory = mkdtempSync(join(tmpdir(), 'gdb-signal-'));
+  const hook = join(directory, 'hook.gdb');
+  const stand = join(directory, 'gdb');
+  // SIGCONT is 18 on Linux, the platform the capture runs on (it reads /proc)
+  writeFileSync(hook, 'define hook-generate-core-file\ncall (int)raise(18)\nend\n');
+  writeFileSync(stand, `#!/bin/sh\nexec ${real} -iex 'source ${hook}' "$@"\n`);
+  chmodSync(stand, 0o755);
+  const kept = process.env.QUIRE_STALL_GDB;
+  process.env.QUIRE_STALL_GDB = stand;
+  // a process that answers a line it is given, so that what is left of it is asked of it, not slept on
+  const target = spawn(process.execPath, ['-e', "process.stdin.on('data', (line) => process.stdout.write('echo ' + line)); console.log('ready')"], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const lines = [];
+  const waiters = [];
+  target.stdout.on('data', (chunk) => { lines.push(...chunk.toString().split('\n').filter(Boolean)); for (const wake of waiters.splice(0)) wake(); });
+  const ended = new Promise((resolve) => target.on('exit', (code, signal) => resolve(`exited (code ${code}, signal ${signal})`)));
+  const lineWith = async (text) => {
+    while (!lines.includes(text)) await Promise.race([new Promise((resolve) => waiters.push(resolve)), ended.then((how) => { throw new Error(`the process ${how} while the test waited for "${text}"`); })]);
+  };
+  try {
+    await lineWith('ready');
+    const found = await nativeStacks([{ pid: target.pid }], nativeScope(), (pid) => join(directory, `core-${pid}`));
+    if (found.unavailable) unavailable(found.unavailable);
+    const stacks = found.renderers[0].gdbStacks;
+    if (!stacks.ok && CANNOT_ATTACH.test(`${stacks.stderr}\n${stacks.text}\n${stacks.error}`)) unavailable(`gdb cannot attach on this machine: ${stacks.stderr}`);
+    expect(stacks.ok, `${stacks.error} ${stacks.stderr}`).toBe(true);
+    expect(stacks.coreCallsFailed, `the call the signal stopped is counted: ${stacks.stderr}`).toBe(1);
+    expect(found.renderers[0].core.kept, 'a core made with the call failed is not kept').toBe(false);
+    // the process is as it was: it takes a line and answers it
+    target.stdin.write('ping\n');
+    await lineWith('echo ping');
+  } finally {
+    if (kept === undefined) delete process.env.QUIRE_STALL_GDB; else process.env.QUIRE_STALL_GDB = kept;
+    target.kill('SIGKILL');
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('the core of a really hung renderer is bounded, kept compressed and opens in gdb with the stack the capture gave', async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);

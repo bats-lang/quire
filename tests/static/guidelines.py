@@ -428,7 +428,8 @@ def lint_pr_body(text, head, phrases, marks=None):
         findings += lint_race_evidence(text)
     for number in sorted({found.split('#')[-1] for found in FIXES.findall(text)}):
         if marks and marks.get(number):
-            findings.append(f'PR body: it fixes #{number} and e2e/ still holds {marks[number]} test.fixme mark(s) that cite it: the ticket\'s close removes the mark (quire#976)')
+            # a push that removes the marks fixes it, never a body edit, so it is not a "PR body:" finding (quire#1407, pitboss#681)
+            findings.append(f'e2e marks: the PR fixes #{number} and e2e/ still holds {marks[number]} test.fixme mark(s) that cite it: a push removes them, the ticket\'s close removes the mark (quire#976)')
     lines = [line for line in text.split('\n') if line.strip()]
     if not lines or not FIXES.match(lines[0]):
         findings.append('PR body: the first line is "Fixes #N" for the ticket; a PR that does not meet its Done-when as written is not opened as Refs (rows 2, 3)')

@@ -435,7 +435,7 @@ test('a freeze with the stall watch off is recorded by the watchdog, and the che
   const run = nested(testInfo, 'hang-unwatched', { QUIRE_NO_STALL_WATCH: '1', QUIRE_NESTED_TIMEOUT: '30000' });
   const { code } = await run.finished;
   expect(code, run.output()).toBe(1);
-  expect(statusesOf(run.report())).toEqual(['timedOut']);
+  expect(statusesOf(run.report()), run.output()).toEqual(['timedOut']);
   const out = join(run.directory, 'flight-watchdog');
   const reports = readdirSync(out).filter((name) => /^watchdog-\d+-\d+-\d+\.json$/.test(name)).map((name) => JSON.parse(readFileSync(join(out, name), 'utf8')));
   expect(reports.length, `the watchdog wrote the freeze out: ${readdirSync(out)}`).toBeGreaterThan(0);
@@ -580,7 +580,7 @@ test('a real timeout (a renderer frozen in a futex wait) whose ring is gone is E
     await removeInstance(ok[1]);
     const { code } = await run.finished;
     expect(code, run.output()).toBe(1);
-    expect(statusesOf(run.report())).toEqual(['timedOut']);
+    expect(statusesOf(run.report()), run.output()).toEqual(['timedOut']);
     expect(JSON.stringify(run.report())).toMatch(/EVIDENCE MISSING: [^"]*kernel ring/);
     const check = evidenceCheck(run);
     expect(check.code, check.text).toBe(1);
@@ -595,7 +595,7 @@ test('a real timeout with the apparatus whole: the record is complete and nothin
   const run = nested(testInfo, 'hang', { QUIRE_NESTED_TIMEOUT: '30000' });
   const { code } = await run.finished;
   expect(code, run.output()).toBe(1);
-  expect(statusesOf(run.report())).toEqual(['timedOut']);
+  expect(statusesOf(run.report()), run.output()).toEqual(['timedOut']);
   const names = attachmentsOf(run.report()).map((each) => each.name);
   expect(names).toEqual(expect.arrayContaining(['flight-kernel', 'flight-browser-trace']));
   expect(run.output(), 'the freeze is read from the record').toMatch(/futex: renderer \d+ main thread waits on 0x[0-9a-f]+ \(op 0x189, NO timeout\)/);

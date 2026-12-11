@@ -733,6 +733,10 @@ async function backtrace(pid, maps, scope, gdbPath, corePath) {
     // an address on every frame: gdb leaves it out of a frame whose pc is the start of a source line, and the
     // frame's module and offset (and the core's comparison with it) come from the address
     '-iex', 'set print frame-info location-and-address',
+    // a signal that reaches the process in a call gdb made (a SIGCONT from a stack tool's detach or a resume) stops gdb in the called function;
+    // by default gdb leaves the process there and detaches, and the process runs on from a frame no code made and dies: the renderer of a test
+    // under its timeout ended it `failed` ("Target crashed", quire#1424). Unwound, the process is as it was and the call is counted as failed.
+    '-iex', 'set unwind-on-signal on',
     // the watch's token on the command line, so teardown can find this command by it (`abort`)
     ...(scope ? ['-iex', `echo ${scope.token}\\n`] : []),
     '-ex', 'info threads', '-ex', `thread apply all bt ${STACK_FRAMES}`,
@@ -759,7 +763,7 @@ async function backtrace(pid, maps, scope, gdbPath, corePath) {
     coreEndedEarly: stacksBeforeEnd,
     coreSaved: !!core && out.stdout.includes('Saved corefile'),
     // a call into the process that could not run (a process in a group stop cannot run one): the reservations stay in the dump
-    coreCallsFailed: (out.stderr.match(/Evaluation of the expression containing the function/g) || []).length,
+    coreCallsFailed: (out.stderr.match(/Evaluation of the expression containing\s+the function/g) || []).length,
     coreAsked: !!core,
     exitCode: out.code,
     timedOut,
@@ -783,7 +787,7 @@ async function keepCore(corePath, scope, saved, callsFailed) {
   const gz = `${corePath}.gz`;
   const remove = (path) => { try { unlinkSync(path); } catch (gone) { /* not there */ } };
   try {
-    if (!existsSync(corePath)) return { written: false, reason: 'gdb wrote no core (it failed, or was ended first)' };
+    if (!existsSync(corePath)) return { written: false, kept: false, reason: 'gdb wrote no core (it failed, or was ended first)' };
     if (!saved) { const partial = statSync(corePath).size; remove(corePath); return { written: false, kept: false, bytes: partial, reason: 'gdb did not finish the core (ended by the size or time limit, or failed): a partial core is useless and was removed' }; }
     if (callsFailed) { const partial = statSync(corePath).size; remove(corePath); return { written: true, kept: false, bytes: partial, reason: `${callsFailed} call(s) into the process failed (it is in a group stop, SIGSTOPped, and cannot run one), so the empty reservations could not be left out and the dump is not a core of its memory` }; }
     const bytes = statSync(corePath).size;

@@ -79,13 +79,13 @@ jobs:
       - name: Did the merge queue pass this commit
         id: queue
         # pinned like the other pwa calls; the relock moves it (relock.yml's workflow-pins)
-        uses: bats-lang/pwa/.github/actions/queue-passed@655bd6a50a2e9e87c32ec9c8e5fb968bcd49df07 # pwa main 655bd6a
+        uses: bats-lang/pwa/.github/actions/queue-passed@46a35cf780e50f8aae58064e1adf08d6c8041496 # pwa main 46a35cf
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
         if: steps.queue.outputs.skip != 'true'
-        uses: bats-lang/bats/.github/actions/setup@f5679c125575f75633f30e4b72d0622cff0e42a6 # bats main f5679c1
+        uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -134,7 +134,7 @@ jobs:
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f5679c125575f75633f30e4b72d0622cff0e42a6 # bats main f5679c1
+        uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -174,7 +174,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f5679c125575f75633f30e4b72d0622cff0e42a6 # bats main f5679c1
+        uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -203,7 +203,7 @@ jobs:
       - name: Upload the checked app
         id: upload-checked-app
         if: steps.app.outcome == 'success'
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@cf71274905966d62235829063cb17f0a1c8021e8 # repository-prototype main cf71274
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@f357d1a8c4f36f43ca294bd010fb4c6fd9212b68 # repository-prototype main f357d1a
         with:
           name: quire-app-checked
           include-hidden-files: true
@@ -239,7 +239,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f5679c125575f75633f30e4b72d0622cff0e42a6 # bats main f5679c1
+        uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -307,7 +307,7 @@ jobs:
       # never holds it)
       - name: Upload Android project
         id: upload-android
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@cf71274905966d62235829063cb17f0a1c8021e8 # repository-prototype main cf71274
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@f357d1a8c4f36f43ca294bd010fb4c6fd9212b68 # repository-prototype main f357d1a
         with:
           name: quire-android
           # the project's .nvmrc and .java-version are dotfiles, skipped by default (keyword: version-file)
@@ -321,7 +321,7 @@ jobs:
       # The generator, whose `test` runs the e2e groups' suites (#499)
       - name: Upload the PWA generator
         id: upload-gen-pwa
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@cf71274905966d62235829063cb17f0a1c8021e8 # repository-prototype main cf71274
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@f357d1a8c4f36f43ca294bd010fb4c6fd9212b68 # repository-prototype main f357d1a
         with:
           name: quire-gen-pwa
           path: dist/debug/gen-pwa
@@ -332,7 +332,7 @@ jobs:
       # pwa's action (quire#637). The WASM smoke tests need no browsers, which
       # are restored from the cache here
       - name: Set up Node.js and Playwright
-        uses: bats-lang/pwa/.github/actions/e2e-setup@655bd6a50a2e9e87c32ec9c8e5fb968bcd49df07 # pwa main 655bd6a
+        uses: bats-lang/pwa/.github/actions/e2e-setup@46a35cf780e50f8aae58064e1adf08d6c8041496 # pwa main 46a35cf
 
       - name: Run WASM smoke tests
         run: npm test
@@ -450,7 +450,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_BATS == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@f5679c125575f75633f30e4b72d0622cff0e42a6 # bats main f5679c1
+        uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`,
       # the seconds since the runner wrote the event file, when the job began
@@ -558,7 +558,7 @@ jobs:
       # the seconds since the runner wrote the event file, when the job began
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@f5679c125575f75633f30e4b72d0622cff0e42a6 # bats main f5679c1
+        uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
 
       - name: Build the job clock command
         if: env.GROUP_RUN == 'yes'
@@ -595,7 +595,7 @@ jobs:
       # The least Playwright the suite may run on (1.58, its fake clock) is gen-pwa test's own floor (keyword: the fake clock)
       - name: Set up Node.js and Playwright
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/pwa/.github/actions/e2e-setup@655bd6a50a2e9e87c32ec9c8e5fb968bcd49df07 # pwa main 655bd6a
+        uses: bats-lang/pwa/.github/actions/e2e-setup@46a35cf780e50f8aae58064e1adf08d6c8041496 # pwa main 46a35cf
         with:
           stall-tools: "true"
           # A font with Japanese characters, from pwa's cache: the vertical book's
@@ -604,7 +604,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@f5679c125575f75633f30e4b72d0622cff0e42a6 # bats main f5679c1
+        uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
 
       # the evidence check is a bats program (quire#1193, bats-lang/repository-prototype#753)
       - name: Build the evidence check
@@ -775,7 +775,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f5679c125575f75633f30e4b72d0622cff0e42a6 # bats main f5679c1
+        uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -790,7 +790,7 @@ jobs:
       # this is the one failed job of the run (keyword: checked app, #974). The
       # aggregator reads a job's result, so the app's outcome is given to it as one
       - name: The app passed its check (the step 'Check the app' of job checked)
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@cf71274905966d62235829063cb17f0a1c8021e8 # repository-prototype main cf71274
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@f357d1a8c4f36f43ca294bd010fb4c6fd9212b68 # repository-prototype main f357d1a
         with:
           jobs: app
           results: ${{ toJSON(fromJSON(format('{{"app":{{"result":"{0}"}}}}', needs.checked.outputs.app))) }}
@@ -800,7 +800,7 @@ jobs:
       # `check` run that a reviewer can read
       - name: Plan and build passed (a draft; static, e2e and android are not run, marking the pull request ready runs the whole check on this head)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@cf71274905966d62235829063cb17f0a1c8021e8 # repository-prototype main cf71274
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@f357d1a8c4f36f43ca294bd010fb4c6fd9212b68 # repository-prototype main f357d1a
         with:
           jobs: plan checked build
           results: ${{ toJSON(needs) }}
@@ -810,7 +810,7 @@ jobs:
       # check-aggregate, #328, called by commit)
       - name: Every group passed (queue-passed skip=${{ needs.queue.outputs.skip }}, ${{ needs.queue.outputs.reason }}, ${{ needs.queue.outputs.run_url }})
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@cf71274905966d62235829063cb17f0a1c8021e8 # repository-prototype main cf71274
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@f357d1a8c4f36f43ca294bd010fb4c6fd9212b68 # repository-prototype main f357d1a
         with:
           jobs: plan queue checked build static e2e
           results: ${{ toJSON(needs) }}
@@ -845,7 +845,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f5679c125575f75633f30e4b72d0622cff0e42a6 # bats main f5679c1
+        uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -855,7 +855,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PULL: ${{ github.event.pull_request.number || github.event.merge_group.head_ref }}
-        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@7aee0c0cbb6c5cc58415f41344b8d49586625a4d" pitboss check-ready bats-lang/quire "$PULL"
+        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@0d7f0c0546a29ae096879327d814e9faf785886f" pitboss check-ready bats-lang/quire "$PULL"
 
       - name: How long the job took
         if: always()
@@ -879,7 +879,7 @@ jobs:
     # a draft runs plan, checked and build only (#978, keyword: draft); not if the app failed (#974)
     if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     # Pinned by commit; the relock workflow moves it (#203)
-    uses: bats-lang/pwa/.github/workflows/android.yml@655bd6a50a2e9e87c32ec9c8e5fb968bcd49df07 # pwa main 655bd6a
+    uses: bats-lang/pwa/.github/workflows/android.yml@46a35cf780e50f8aae58064e1adf08d6c8041496 # pwa main 46a35cf
     secrets: inherit
     with:
       artifact: ${{ needs.build.outputs.android_artifact }}
@@ -889,7 +889,7 @@ jobs:
       # quire#623; replaces sync-identity.yml's own steps). pwa-ref is the
       # pin above (a reusable workflow cannot read the commit it was called
       # at; the relock moves it with the pin, #821); the SHA-1 is the committed one (scripts/sync-clients.env)
-      pwa-ref: 655bd6a50a2e9e87c32ec9c8e5fb968bcd49df07
+      pwa-ref: 46a35cf780e50f8aae58064e1adf08d6c8041496
       play-signing-sha1: ${{ needs.build.outputs.play_signing_sha1 }}
       require-signed: true
       publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -924,12 +924,12 @@ jobs:
   play-internal:
     needs: [check, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: bats-lang/pwa/.github/workflows/play-release.yml@655bd6a50a2e9e87c32ec9c8e5fb968bcd49df07 # pwa main 655bd6a
+    uses: bats-lang/pwa/.github/workflows/play-release.yml@46a35cf780e50f8aae58064e1adf08d6c8041496 # pwa main 46a35cf
     permissions:
       contents: read
       id-token: write
     with:
-      pwa-ref: 655bd6a50a2e9e87c32ec9c8e5fb968bcd49df07
+      pwa-ref: 46a35cf780e50f8aae58064e1adf08d6c8041496
       package: dev.middlefield.quire
       workload-identity-provider: projects/162611675413/locations/global/workloadIdentityPools/github/providers/quire
       service-account: quire-play-release@spring-duality-395520.iam.gserviceaccount.com
