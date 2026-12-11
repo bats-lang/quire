@@ -634,12 +634,20 @@ test('the watchdog counts the CPU of the main thread, not of the process: a froz
   expect(written, 'the main thread used no CPU for 11 s').toHaveLength(1);
   const report = JSON.parse(readFileSync(join(out, written[0]), 'utf8'));
   expect(report.reason).toMatch(/process 200: the main thread has been in an untimed wait \(futex\) with no CPU used for 11000 ms/);
-  // and a main thread that does use CPU starts the clock again
+  // and a main thread that does use CPU (a second in 5 s) starts the clock again
   const busy = new Watchdog({ root: 100, out: testInfo.outputPath('busy'), proc, sustainMs: 10000, stacks: false });
   await busy.scan(0);
-  lay(200, 100, 'chrome', 'chrome --type=renderer', 50, 13, futex);
+  lay(200, 100, 'chrome', 'chrome --type=renderer', 150, 112, futex);
   await busy.scan(5000);
-  expect(await busy.scan(11000), 'the main thread used a tick at 5 s: 6 s since').toEqual([]);
+  expect(await busy.scan(11000), 'the main thread used a second at 5 s: 6 s since').toEqual([]);
+  // the signals of V8's profiler are a tick or two now and then on a main thread that waits (quire#1422: 8 ticks in 4 s), which is not CPU used: reported
+  const profiled = new Watchdog({ root: 100, out: testInfo.outputPath('profiled'), proc, sustainMs: 10000, stacks: false });
+  lay(200, 100, 'chrome', 'chrome --type=renderer', 150, 112, futex);
+  await profiled.scan(0);
+  lay(200, 100, 'chrome', 'chrome --type=renderer', 150, 116, futex);
+  expect(await profiled.scan(5000), 'four ticks in 5 s are waiting, 6 s short of the 10 s').toEqual([]);
+  lay(200, 100, 'chrome', 'chrome --type=renderer', 150, 124, futex);
+  expect(await profiled.scan(11000), 'twelve ticks in 11 s are waiting: reported').toHaveLength(1);
 });
 
 test('a watchdog run under sudo gives its output to the invoking user: the directories it makes, the heartbeat, a stall and a report (quire#767)', async ({}, testInfo) => {
