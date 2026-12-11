@@ -312,6 +312,18 @@ class Bounds(unittest.TestCase):
             else:
                 self.fail('the check\'s child still runs')
 
+    def test_the_kill_of_a_check_that_has_just_ended_is_no_error(self):
+        process = subprocess.Popen('exit 0', shell=True, start_new_session=True)
+        state = Path(f'/proc/{process.pid}/stat')
+        for _ in range(100):
+            if state.read_text().split(')')[-1].split()[0] == 'Z':
+                break
+            mc.time.sleep(0.05)
+        else:
+            self.fail('the check did not end')
+        mc._kill_group(process)
+        self.assertEqual(process.returncode, 0)
+
     def test_a_check_within_its_bounds_answers_its_status_and_log(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(mc.run_bounded('echo out; echo err >&2; exit 3', tmp, 10, 1000), (3, 'out\nerr\n'))

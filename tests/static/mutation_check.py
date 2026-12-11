@@ -775,10 +775,8 @@ class CheckStopped(Exception):
 
 
 def _kill_group(process):
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    # The leader is not reaped until the wait below, so its group exists even when it has already exited.
+    os.killpg(process.pid, signal.SIGKILL)
     process.wait()
 
 
