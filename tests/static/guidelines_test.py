@@ -1257,13 +1257,12 @@ class QsweepLibraries(unittest.TestCase):
             self.assertNotIn(word, text.split('# stale queue runs')[0], word)
         self.assertNotIn('order for a free slot', text)
 
-    def test_the_repositories_are_listed_once_and_skill_md_points_to_the_list(self):
+    def test_the_repositories_are_listed_once_and_skill_md_does_not_copy_the_list(self):
         import subprocess
         qsweep = os.path.join(gl.ROOT, '.claude', 'skills', 'sweep', 'qsweep')
         printed = subprocess.run(['bash', qsweep, 'repositories'], capture_output=True, text=True, check=True).stdout.split()
         self.assertEqual(len(printed), 12)
         skill = read_root('.claude', 'skills', 'sweep', 'SKILL.md')
-        self.assertIn('qsweep repositories', skill)
         self.assertNotRegex(skill, r'\(arith, array', 'SKILL.md copies the list of repositories')
         self.assertNotRegex(skill, r'arith[, ]+array[, ]+sha256')
 

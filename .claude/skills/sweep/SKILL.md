@@ -14,7 +14,6 @@ Install on a machine (the running copy is a copy of these files): `install -m 75
   * `WAIT-FOR-CI`: no check-run yet, one not finished, or the aggregate `check` not green. No reviewer starts;
   * `READY-FOR-REVIEW`: at least one check-run, all finished, `check` green, no red status, no review of this head. A reviewer starts;
   * `REVIEWED-approved`.
-* The library PRs, of the repositories `qsweep repositories` prints (the one list the sweep reads; this file does not copy it), with their checks, the review and the gate's own status with its reason.
 * `STRAY-WORK`: the orchestrator's checkout (`/home/user/<repo>`) that is off main or not clean; `STRAGGLER`: work that exists only on this machine; `REUSABLE WORKTREE`: a finished worktree for the next ticket's branch.
 * `HOOKS-NOT-INSTALLED`: a checkout that has `.githooks/pre-push` and whose effective `core.hooksPath` is not `.githooks` after the sweep set it in the repository's own config (its pushes run none of the pre-push checks); `NO-VERIFY`: a transcript of the last two days with a `git push ... --no-verify` command (quire#973).
 * `qsweep pressure`: prints `runner pressure: none` and exits 0, or a hold line and exits 1.
