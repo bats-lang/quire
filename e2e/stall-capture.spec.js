@@ -17,7 +17,8 @@
 import { createServer } from 'node:http';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { mock } from 'node:test';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test, expect } from './fixtures.js';
@@ -26,7 +27,7 @@ import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
-import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, wanted } from './flight-recorder.js';
+import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, wanted } from './flight-recorder.js';
 import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, READ_MOST, TEARDOWN_MOST_MS, whichExecutable } from './stall-capture.js';
 
 /** Resolves when the child has been started (its program is running). */
@@ -322,6 +323,69 @@ test('a renderer that is frozen (no CPU, no answer) has its native stacks captur
   expect(capture.kernel.cgroups.map((each) => each.pid)).toEqual(expect.arrayContaining(pids));
   expect(capture.kernel.kernelLog).toBeTruthy();
   await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
+});
+
+// Keyword: trace end of a frozen renderer. Chrome ends its trace only after every process has handed over what it holds, and a SIGSTOPped
+// renderer hands over nothing: Chrome gives up on it by its own 5 s timeout (measured: 5.1 s with one stopped renderer in an idle browser, 6.3 s with
+// fifteen, 9.7 s with fifteen whose pages had just made traffic; the passing frozen captures of run 48717870072 took 5.7 s, 5.9 s and 7.1 s), and the
+// export of the ring comes after it, so how long `Tracing.tracingComplete` takes is Chrome's and the runner's, not a number the recorder may fix at 15 s.
+// The browser here is a stand-in whose trace completes after the test has seen the recorder wait, and the time is virtual (node:test's mock timers):
+// 20 s pass at once, so nothing depends on a runner's speed and nothing sleeps.
+test('the wait for Chrome\'s trace to complete is not given up after 15 s, the time a frozen renderer and a loaded runner can take', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const env = { CI: 'true' };
+  const session = new EventEmitter();
+  let sawEnd;
+  const ended = new Promise((resolve) => { sawEnd = resolve; });
+  session.send = async (method) => {
+    if (method === 'Tracing.end') { sawEnd(); return {}; }
+    if (method === 'IO.read') return { data: '{"traceEvents":[]}', eof: true, base64Encoded: false };
+    return {};
+  };
+  const browser = { newBrowserCDPSession: async () => session, isConnected: () => true };
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await startBrowserTrace(browser, env);
+    const kept = keepBrowserTrace(browser, testInfo.outputPath('virtual-trace.json.gz'));
+    await ended;
+    await settled();
+    mock.timers.tick(20000);
+    await settled();
+    session.emit('Tracing.tracingComplete', { stream: 'stream-1', dataLossOccurred: false });
+    const result = await kept;
+    expect(result.unavailable, 'the browser finished the trace 20 s after it was asked to end it').toBeUndefined();
+    expect(result.file, JSON.stringify(result)).toBeTruthy();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a browser that never completes its trace is given up on at TRACE_COMPLETE_MS, not before, and the record says how long it waited', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const session = new EventEmitter();
+  let sawEnd;
+  const ended = new Promise((resolve) => { sawEnd = resolve; });
+  session.send = async (method) => { if (method === 'Tracing.end') sawEnd(); return {}; };
+  const browser = { newBrowserCDPSession: async () => session, isConnected: () => true };
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await startBrowserTrace(browser, { CI: 'true' });
+    const kept = keepBrowserTrace(browser, testInfo.outputPath('never-trace.json.gz'));
+    await ended;
+    await settled();
+    mock.timers.tick(TRACE_COMPLETE_MS - 1);
+    await settled();
+    const pending = Symbol('pending');
+    expect(await Promise.race([kept, Promise.resolve(pending)]), `still waiting 1 ms before ${TRACE_COMPLETE_MS} ms`).toBe(pending);
+    mock.timers.tick(1);
+    const result = await kept;
+    expect(result.file).toBeUndefined();
+    expect(result.unavailable).toBe(`the browser did not finish the trace within ${TRACE_COMPLETE_MS} ms`);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 // Keyword: flight recorder (#575). Where the rings run (CI, or QUIRE_FLIGHT=1 for the worker) a frozen
