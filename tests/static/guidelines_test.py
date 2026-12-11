@@ -637,6 +637,39 @@ class QuarantineAndRace(unittest.TestCase):
         found = gl.lint_pr_body(GOOD_BODY.replace('Fixes #751', 'Fixes #807'), HEAD, PHRASES, gl.marks_left(root))
         self.assertTrue(any('still holds 1 test.fixme' in line for line in found), found)
 
+    def test_the_finding_of_a_mark_left_is_not_a_body_finding(self):
+        # quire#1407: a body edit never removes a mark, so the finding is not one a "PR body:" state waits on (pitboss#681)
+        root = self.mark_tree("test.fixme('#807 the gdb teardown', async () => {});\n")
+        found = gl.lint_pr_body(GOOD_BODY.replace('Fixes #751', 'Fixes #807'), HEAD, PHRASES, gl.marks_left(root))
+        self.assertEqual(found, ['e2e marks: the PR fixes #807 and e2e/ still holds 1 test.fixme mark(s) that cite it: a push removes them, the ticket\'s close removes the mark (quire#976)'])
+
+    def test_every_body_finding_is_one_a_body_edit_fixes(self):
+        # quire#1407: each body below breaks one rule; with the head and the marks unchanged, the good body (only an
+        # edit of the body) clears every finding that starts "PR body", and what it does not clear starts otherwise
+        root = self.mark_tree("test.fixme('#807 the gdb teardown', async () => {});\n")
+        marks = gl.marks_left(root)
+        good = GOOD_BODY.replace('Fixes #751', 'Fixes #807')
+        bad = [
+            good + 'x' * gl.PR_BODY_LIMIT,
+            good + '\nThe suite was not run locally.\n',
+            'The Done-when is met.\n' + good,
+            good.replace('Fixes #807', 'Fixes #807\nFixes #808'),
+            good.replace(f'Head: {HEAD}', 'Head: none'),
+            good.replace(f'Head: {HEAD}', 'Head: ' + 'b' * 40),
+            good.replace('## Evidence', '## Proof'),
+            good.replace('$ python3', 'python3'),
+            good.replace('Generated with', 'Made with'),
+            good + '\nThe spec is flaky.\n',
+            good + '\nThe gdb teardown test fails on the runner.\n',
+            good + '\nRace: the ring lock.\n\nThe spec is flaky.\n',
+        ]
+        after = gl.lint_pr_body(good, HEAD, PHRASES, marks)
+        self.assertTrue(after and not any(line.startswith('PR body') for line in after), after)
+        for body in bad:
+            found = gl.lint_pr_body(body, HEAD, PHRASES, marks)
+            self.assertTrue(any(line.startswith('PR body') for line in found), (body[-200:], found))
+            self.assertEqual([line for line in found if not line.startswith('PR body')], after, body[-200:])
+
     def test_a_fix_that_removes_the_mark_passes(self):
         root = self.mark_tree('// the mark is gone\n')
         self.assertEqual(gl.lint_pr_body(GOOD_BODY.replace('Fixes #751', 'Fixes #807'), HEAD, PHRASES, gl.marks_left(root)), [])
