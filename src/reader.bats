@@ -6099,14 +6099,13 @@ fn _held_layouts_show (): void = let
   val offset = $S.int_to_str(buf, 0, 16, !_held_layouts)
 in ui_attr_buf("reader", ALayouts, buf, offset) end
 
-(* A layout made and just measured (_measure_pagination): its inputs are
-   held, and it is counted with the layouts made of the same before it;
-   anew when something they do not name changed, which makes them new *)
-fn _layout_made (anew: bool): void = let
+(* A layout made by a render and just measured (_measure_pagination): its inputs are held, and it is counted with
+   the layouts made of the same before it *)
+fn _layout_made (): void = let
   val chapter = (case+ reading_get() of @(_, _, chapter, _) => chapter): int
   val width = !_page_width
   val height = !_page_height
-  val again = (if anew then false else _held_is(chapter, width, height)): bool
+  val again = _held_is(chapter, width, height)
   val count = (if again then !_held_layouts + 1 else 1): Nat
   val () = !_held_layouts := count
   val () = !_held_shown := true
@@ -6120,6 +6119,26 @@ fn _layout_made (anew: bool): void = let
   val () = !_held_width := width
   val () = !_held_height := height
 in _held_layouts_show() end
+
+(* A relayout just measured the chapter shown (anew: the type or a face changed). The render's inputs stay those the
+   render took: the settings may be others now, and a relayout does not render again (the publisher's sizes were given
+   by the render; a reload asked after the settings changed makes it again, keyword: layout-held); only the area is
+   the new one *)
+fn _layout_measured (anew: bool): void = let
+  val chapter = (case+ reading_get() of @(_, _, chapter, _) => chapter): int
+  val width = !_page_width
+  val height = !_page_height
+in
+  if (if !_held_chapter <> chapter then true else book_serial() <> !_held_serial) then !_held_shown := false
+  else let
+    val again = (if anew then false else (if width = !_held_width then height = !_held_height else false)): bool
+    val count = (if again then !_held_layouts + 1 else 1): Nat
+    val () = !_held_layouts := count
+    val () = !_held_shown := true
+    val () = !_held_width := width
+    val () = !_held_height := height
+  in _held_layouts_show() end
+end
 
 (* The document's queued operations are applied, and a new document is opened: what was written is there for what follows *)
 fn _document_again {doc_location:agz} (doc: $D.document(doc_location)): [fresh:agz] $D.document(fresh) = let
@@ -6271,7 +6290,7 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   $P.and_then<int><load_outcome>(_sheets_load(serial, file_size, chapter_name_offset, dir_len, generation), llam(_) => let
                   val () = _tcy_refit()
                   val () = _measure_pagination()
-                  val () = _layout_made(false)
+                  val () = _layout_made()
                   (* a spread's facing page is loaded after it: not held (keyword: layout-held) *)
                   val () = (case+ shape of WithNext() => _held_drop() | WithPrevious() => _held_drop() | Single() => () | AloneLeft() => () | AloneRight() => ())
                   in
@@ -6968,7 +6987,7 @@ in
     val () = (if held then () else let
         val () = _tcy_refit()
         val () = _measure_pagination()
-      in _layout_made(anew) end)
+      in _layout_measured(anew) end)
     val count_now = (case+ reading_get() of @(_, page_count, _, _) => (page_count: Int)): Int
   in
     (* opening, laid out as when the place was kept: that very page, its node kept again (settle) *)
