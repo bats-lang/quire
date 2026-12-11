@@ -73,7 +73,8 @@ function processes() {
         const close = line.lastIndexOf(')');
         const fields = line.slice(close + 2).split(' ');
         // after "(comm) ": state is fields[0], ppid fields[1], utime fields[11], stime fields[12], rss fields[21]
-        all.set(+name, { comm: line.slice(line.indexOf('(') + 1, close), ppid: +fields[1], ticks: +fields[11] + +fields[12], rssPages: +fields[21] });
+        // fields[7] is minflt and fields[9] majflt (quire#1422: a renderer in a state of its own would show in its page faults and its user/system split)
+        all.set(+name, { comm: line.slice(line.indexOf('(') + 1, close), ppid: +fields[1], ticks: +fields[11] + +fields[12], userTicks: +fields[11], systemTicks: +fields[12], minorFaults: +fields[7], majorFaults: +fields[9], rssPages: +fields[21] });
       } catch (gone) { /* it ended while being read */ }
     }
     return all;
@@ -141,7 +142,13 @@ function sample(expectedAt) {
       const was = previous && typeof previous.all !== 'string' && previous.all.get(pid);
       return was && intervalMs ? +((current.all.get(pid).ticks - was.ticks) / TICKS_PER_SECOND).toFixed(3) : null;
     };
-    const browser = [...mine].map((pid) => ({ pid, kind: kindOf(pid, current.all.get(pid).comm), cpuSeconds: used(pid), rssMiB: Math.round(current.all.get(pid).rssPages * 4 / 1024) }))
+    // the user and system share of each process's CPU, and its page faults, over the interval (quire#1422)
+    const since = (pid, field) => {
+      const was = previous && typeof previous.all !== 'string' && previous.all.get(pid);
+      return was && intervalMs ? current.all.get(pid)[field] - was[field] : null;
+    };
+    const seconds = (ticks) => (ticks === null ? null : +(ticks / TICKS_PER_SECOND).toFixed(3));
+    const browser = [...mine].map((pid) => ({ pid, kind: kindOf(pid, current.all.get(pid).comm), cpuSeconds: used(pid), userSeconds: seconds(since(pid, 'userTicks')), systemSeconds: seconds(since(pid, 'systemTicks')), minorFaults: since(pid, 'minorFaults'), majorFaults: since(pid, 'majorFaults'), rssMiB: Math.round(current.all.get(pid).rssPages * 4 / 1024) }))
       .filter((entry) => entry.cpuSeconds === null || entry.cpuSeconds > 0.005).sort((a, b) => (b.cpuSeconds || 0) - (a.cpuSeconds || 0));
     const others = [...current.all].filter(([pid]) => !mine.has(pid) && pid !== process.pid).map(([pid, entry]) => ({ pid, comm: entry.comm, cpuSeconds: used(pid) }))
       .filter((entry) => entry.cpuSeconds).sort((a, b) => b.cpuSeconds - a.cpuSeconds).slice(0, OTHERS_MOST);

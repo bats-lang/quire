@@ -26,6 +26,7 @@ import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
+import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, traceEvents, wanted } from './flight-recorder.js';
 import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, READ_MOST, TEARDOWN_MOST_MS, whichExecutable } from './stall-capture.js';
 
@@ -357,11 +358,6 @@ test('a frozen renderer\'s capture holds the flight recorder\'s kernel ring and 
   expect(summary(capture)).toContain('flight kernel ring');
   await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
 });
-
-// a module of one function, export `f(n)`: a loop of n rounds of arithmetic on a local (quire#1422's research)
-const LOOP_MODULE = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x03, 0x02, 0x01, 0x00, 0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
-  0x0a, 0x2e, 0x01, 0x2c, 0x01, 0x02, 0x7f, 0x02, 0x40, 0x03, 0x40, 0x20, 0x02, 0x20, 0x00, 0x4e, 0x0d, 0x01, 0x20, 0x01, 0x41, 0x1f, 0x6c, 0x20, 0x02, 0x6a,
-  0x20, 0x01, 0x41, 0x03, 0x76, 0x73, 0x21, 0x01, 0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, 0x0c, 0x00, 0x0b, 0x0b, 0x20, 0x01, 0x0b];
 
 // Keyword: flight recorder. quire#1422: a renderer whose script ran 2.4 times slower than the others left a trace of Chrome's ring that could not
 // say what V8 ran (no V8 category). The ring holds the CPU profiler's samples (the stacks of the JS and wasm functions each renderer ran) and the
@@ -1100,6 +1096,36 @@ test('the runner\'s samples taken under the name of an earlier test remain after
   const samples = runnerLoad(60000).samples;
   expect(samples.some((each) => each.test === 'an earlier test'), 'the earlier test\'s samples are still there').toBe(true);
   expect(samples[samples.length - 1].test, 'and the later ones say no test').toBe('');
+});
+
+// quire#1422: a renderer that ran the app 2.4 times slower than the others left a runner-load.json that said it used a core, and not whether in user
+// or system time or what it faulted: a process in a state of its own (memory, pages) shows in those, a slow script does not.
+test('each browser process of a sample says its user and system seconds and its page faults (quire#1422)', async ({ page }) => {
+  const leave = sampleRunner('user and system');
+  try {
+    await expect.poll(async () => {
+      await page.evaluate(() => { const until = performance.now() + 300; let sum = 0; while (performance.now() < until) sum = (sum + 1) | 0; return sum; });
+      const taken = runnerLoad(60000).samples.filter((each) => each.test === 'user and system');
+      return taken.flatMap((each) => each.browserProcesses || []).filter((each) => each.kind === 'renderer' && typeof each.userSeconds === 'number');
+    }, { timeout: 30000 }).not.toHaveLength(0);
+    const renderer = runnerLoad(60000).samples.flatMap((each) => each.browserProcesses || []).find((each) => each.kind === 'renderer' && typeof each.userSeconds === 'number');
+    expect(renderer.userSeconds, 'the script ran in user time').toBeGreaterThan(0);
+    expect(renderer.userSeconds + renderer.systemSeconds, 'the two are the process\'s CPU time').toBeCloseTo(renderer.cpuSeconds, 2);
+    expect(Number.isInteger(renderer.minorFaults) && renderer.minorFaults >= 0, `minor faults ${renderer.minorFaults}`).toBe(true);
+    expect(Number.isInteger(renderer.majorFaults) && renderer.majorFaults >= 0, `major faults ${renderer.majorFaults}`).toBe(true);
+  } finally {
+    leave();
+  }
+});
+
+test('the calibration times a script loop and a wasm loop in the page and gives the same sum each time (quire#1422)', async ({ page }) => {
+  const first = await calibrate(page);
+  const second = await calibrate(page);
+  for (const each of [first, second]) {
+    for (const name of ['scriptMs', 'wasmMs', 'wasmFirstMs']) expect(Number.isInteger(each[name]) && each[name] >= 0, `${name} ${each[name]}`).toBe(true);
+    expect(each.wasmMs, 'the first call is part of the wasm total').toBeGreaterThanOrEqual(each.wasmFirstMs);
+  }
+  expect(second.checksum, 'the loops are the same work each time').toBe(first.checksum);
 });
 
 test('an attempt says the metrics are not available, as the watch makes no DevTools client', async ({ page }) => {
