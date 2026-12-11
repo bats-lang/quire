@@ -358,31 +358,30 @@ const TICKS_PER_SECOND = 100; // USER_HZ, 100 on Linux for every architecture th
 // page's CPU: a renderer that used only that is idle (a frozen page, a page that waits), as it was before the recorder held the category.
 const PROFILER_THREAD = /^v8:Prof/;
 
-/** Each thread of a process, tid -> { comm, ticks } (user + system), from /proc/<pid>/task (`root` is /proc); null where it cannot be read. */
+/** Each thread of a process, tid -> { comm, ticks } (user + system), from /proc/<pid>/task (`root` is /proc). A process that is gone throws. */
 export function threadTicks(pid, root = '/proc') {
-  try {
-    const threads = new Map();
-    for (const tid of readdirSync(`${root}/${pid}/task`)) {
-      try {
-        const stat = readFileSync(`${root}/${pid}/task/${tid}/stat`, 'utf8');
-        const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-        threads.set(tid, { comm: readFileSync(`${root}/${pid}/task/${tid}/comm`, 'utf8').trim(), ticks: +fields[11] + +fields[12] });
-      } catch (gone) { /* the thread ended while being read */ }
+  const threads = new Map();
+  for (const tid of readdirSync(`${root}/${pid}/task`)) {
+    try {
+      const stat = readFileSync(`${root}/${pid}/task/${tid}/stat`, 'utf8');
+      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      threads.set(tid, { comm: readFileSync(`${root}/${pid}/task/${tid}/comm`, 'utf8').trim(), ticks: +fields[11] + +fields[12] });
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ESRCH') throw error; // a thread that ended between the listing and the read; any other error is real
     }
-    return threads;
-  } catch (error) { return null; }
+  }
+  return threads;
 }
 
-/** The seconds of CPU the profiler threads used between two reads of `threadTicks` (0 where either is null: nothing is taken off). */
+/** The seconds of CPU the profiler threads used between two reads of `threadTicks`; a thread the first read does not have (the profiler's starts with the trace) used all its ticks. */
 export function profilerSeconds(before, after) {
-  if (!before || !after) return 0;
   let ticks = 0;
-  for (const [tid, thread] of after) if (PROFILER_THREAD.test(thread.comm)) ticks += Math.max(0, thread.ticks - (before.has(tid) ? before.get(tid).ticks : 0));
+  for (const [tid, thread] of after) if (PROFILER_THREAD.test(thread.comm)) ticks += thread.ticks - (before.has(tid) ? before.get(tid).ticks : 0);
   return ticks / TICKS_PER_SECOND;
 }
 
 /** Each renderer process's CPU time (s) over `ms`, from the browser's own session, less what the recorder's profiler thread used (`profilerSeconds`). */
-async function rendererCpu(browser, ms) {
+export async function rendererCpu(browser, ms) {
   let session;
   try {
     session = (await within(browser.newBrowserCDPSession(), COMMAND_MS)).value;
@@ -401,7 +400,8 @@ async function rendererCpu(browser, ms) {
     if (!before || !after) return { error: 'SystemInfo.getProcessInfo did not answer' };
     return after.map((process) => {
       const earlier = before.find((other) => other.id === process.id);
-      const profiler = process.type === 'renderer' && threadsBefore.has(process.id) ? profilerSeconds(threadsBefore.get(process.id), threadTicks(process.id)) : 0;
+      // a renderer that began after the first read has no earlier CPU (null) and no earlier threads; the clamp is the ticks' 10 ms against cpuTime's exact seconds
+      const profiler = earlier && process.type === 'renderer' ? profilerSeconds(threadsBefore.get(process.id), threadTicks(process.id)) : 0;
       const result = { pid: process.id, type: process.type, cpuSeconds: earlier ? +Math.max(0, process.cpuTime - earlier.cpuTime - profiler).toFixed(3) : null, overSeconds: ms / 1000 };
       if (profiler) result.profilerSeconds = profiler;
       return result;
@@ -1391,7 +1391,7 @@ async function attachFlight(testInfo, flight) {
   // whether the kernel ring reaches the red (the job-level check reads it)
   // what V8 ran, read from the browser's trace (quire#1422)
   const script = flight && flight.browserTrace && flight.browserTrace.scriptFile;
-  if (script) await testInfo.attach('flight-browser-script', { path: script, contentType: 'application/json' }).catch(() => {});
+  if (script) await testInfo.attach('flight-browser-script', { path: script, contentType: 'application/json' });
   const reach = flight && flight.kernel && flight.kernel.reachFile;
   if (reach) await testInfo.attach('flight-kernel-reach', { path: reach, contentType: 'application/json' }).catch(() => {});
 }

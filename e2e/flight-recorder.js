@@ -167,8 +167,8 @@ export async function keepBrowserTrace(browser, out) {
     try { events = traceEvents(parts.map(String).join('')); } catch (error) { unreadable = { error: String((error && error.message) || error).slice(0, 200) }; }
     // what V8 ran, read once and written beside the trace (quire#1422)
     const script = events ? scriptOf(events) : unreadable;
-    let scriptFile = null;
-    try { writeFileSync(`${out}.script.json`, JSON.stringify(script, null, 1)); scriptFile = `${out}.script.json`; } catch (error) { /* the directory is gone */ }
+    const scriptFile = `${out}.script.json`;
+    writeFileSync(scriptFile, JSON.stringify(script, null, 1)); // the trace was just written beside it: a write that fails is the outer catch's `unavailable`
     return { file: out, bytes: statSync(out).size, dataLoss: !!flushed.dataLossOccurred, ms: Date.now() - began, pendingRequests: events ? requestsPending(events) : unreadable, inputPath: events ? inputPathOf(events) : unreadable, scriptFile };
   } catch (error) { return { unavailable: `reading the trace failed: ${String((error && error.message) || error).slice(0, 300)}` }; }
 }
@@ -473,12 +473,12 @@ export function scriptOf(events) {
     if (event.name === 'Profile' && event.id !== undefined) profileOf(event).tid = event.tid; // the profiled thread (a chunk's tid is the profiler's)
     else if (event.name === 'ProfileChunk' && event.id !== undefined) {
       const profile = profileOf(event);
-      const data = (event.args && event.args.data) || {};
-      const cpu = data.cpuProfile || {};
-      for (const node of cpu.nodes || []) profile.nodes.set(node.id, node);
-      for (const id of cpu.samples || []) { profile.counts.set(id, (profile.counts.get(id) || 0) + 1); profile.samples += 1; }
-      for (const delta of data.timeDeltas || []) profile.sampledUs += Number(delta) || 0;
-    } else if (WASM_CATEGORY.test(event.cat || '')) {
+      const { cpuProfile, timeDeltas } = event.args.data;
+      // Chrome 159 writes `nodes` in a chunk only for the nodes that chunk first reaches: 84 of the 86 chunks of a 1.5 s profile had none (every chunk has `samples` and `timeDeltas`)
+      for (const node of cpuProfile.nodes || []) profile.nodes.set(node.id, node);
+      for (const id of cpuProfile.samples) { profile.counts.set(id, (profile.counts.get(id) || 0) + 1); profile.samples += 1; }
+      for (const delta of timeDeltas) profile.sampledUs += delta;
+    } else if (WASM_CATEGORY.test(event.cat)) {
       const names = (wasm[event.pid] = wasm[event.pid] || {});
       names[event.name] = (names[event.name] || 0) + 1;
     }
@@ -489,8 +489,7 @@ export function scriptOf(events) {
     for (const [id, count] of profile.counts) {
       const frames = [];
       for (let node = profile.nodes.get(id); node; node = profile.nodes.get(node.parent)) {
-        if (frames.length > 200) break; // a parent loop in a damaged trace
-        frames.unshift(frameName(node.callFrame || {}));
+        frames.unshift(frameName(node.callFrame));
       }
       if (frames[0] === '(root)') frames.shift();
       const stack = frames.length ? frames.join(' > ') : '(node not kept)';

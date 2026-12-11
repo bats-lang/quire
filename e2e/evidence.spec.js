@@ -2035,9 +2035,9 @@ test('what V8 ran is read from the CPU profiler\'s chunks of each thread and the
     ],
     wasm: { 7: { 'wasm.CompileBaseline': 1, 'wasm.TopTierCompilation': 2 } },
   });
-  const many = [{ name: 'ProfileChunk', id: '0x1', pid: 1, tid: 2, args: { data: { cpuProfile: { nodes: Array.from({ length: 30 }, (_, index) => ({ id: index + 1, callFrame: frame(`f${index}`) })), samples: Array.from({ length: 30 }, (_, index) => index + 1) } } } }];
+  const many = [{ name: 'ProfileChunk', id: '0x1', pid: 1, tid: 2, args: { data: { cpuProfile: { nodes: Array.from({ length: 30 }, (_, index) => ({ id: index + 1, callFrame: frame(`f${index}`) })), samples: Array.from({ length: 30 }, (_, index) => index + 1) }, timeDeltas: Array(30).fill(1) } } }];
   expect(scriptOf(many).threads[0].stacks.length, 'the stacks sampled most').toBe(SCRIPT_STACKS_MOST);
-  const threads = Array.from({ length: 50 }, (_, index) => ({ name: 'ProfileChunk', id: '0x1', pid: index, tid: 1, args: { data: { cpuProfile: { nodes: [{ id: 1, callFrame: frame('f') }], samples: Array(index + 1).fill(1) } } } }));
+  const threads = Array.from({ length: 50 }, (_, index) => ({ name: 'ProfileChunk', id: '0x1', pid: index, tid: 1, args: { data: { cpuProfile: { nodes: [{ id: 1, callFrame: frame('f') }], samples: Array(index + 1).fill(1) }, timeDeltas: Array(index + 1).fill(1) } } }));
   const busiest = scriptOf(threads).threads;
   expect(busiest.length, 'the threads that ran most').toBe(SCRIPT_THREADS_MOST);
   expect(busiest[0].pid, 'busiest first').toBe(49);

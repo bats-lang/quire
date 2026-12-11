@@ -138,16 +138,13 @@ function sample(expectedAt) {
   if (typeof current.all === 'string') out.processes = current.all;
   else {
     const mine = descendants(current.all, process.pid);
-    const used = (pid) => {
-      const was = previous && typeof previous.all !== 'string' && previous.all.get(pid);
-      return was && intervalMs ? +((current.all.get(pid).ticks - was.ticks) / TICKS_PER_SECOND).toFixed(3) : null;
-    };
-    // the user and system share of each process's CPU, and its page faults, over the interval (quire#1422)
+    // a process's change in one field over the interval: null for a process the previous sample did not have, and for the first sample
     const since = (pid, field) => {
       const was = previous && typeof previous.all !== 'string' && previous.all.get(pid);
       return was && intervalMs ? current.all.get(pid)[field] - was[field] : null;
     };
     const seconds = (ticks) => (ticks === null ? null : +(ticks / TICKS_PER_SECOND).toFixed(3));
+    const used = (pid) => seconds(since(pid, 'ticks'));
     const browser = [...mine].map((pid) => ({ pid, kind: kindOf(pid, current.all.get(pid).comm), cpuSeconds: used(pid), userSeconds: seconds(since(pid, 'userTicks')), systemSeconds: seconds(since(pid, 'systemTicks')), minorFaults: since(pid, 'minorFaults'), majorFaults: since(pid, 'majorFaults'), rssMiB: Math.round(current.all.get(pid).rssPages * 4 / 1024) }))
       .filter((entry) => entry.cpuSeconds === null || entry.cpuSeconds > 0.005).sort((a, b) => (b.cpuSeconds || 0) - (a.cpuSeconds || 0));
     const others = [...current.all].filter(([pid]) => !mine.has(pid) && pid !== process.pid).map(([pid, entry]) => ({ pid, comm: entry.comm, cpuSeconds: used(pid) }))

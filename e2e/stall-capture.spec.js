@@ -28,7 +28,7 @@ import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, traceEvents, wanted } from './flight-recorder.js';
-import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
+import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
 
 /** Resolves when the child has been started (its program is running). */
 const started = (child) => once(child, 'spawn');
@@ -1141,10 +1141,33 @@ test('the CPU the profiler thread used is not the renderer\'s: a renderer that o
     expect(profilerSeconds(before, idle), 'the profiler thread\'s 14 ticks and a new one\'s 2').toBeCloseTo(0.16, 5);
     write(10, [[10, 'chrome-headless', 60], [11, 'v8:ProfEvntProc', 114], [12, 'Compositor', 5], [13, 'v8:ProfEvntProc', 2]]);
     expect(profilerSeconds(idle, threadTicks(10, root)), 'the main thread\'s ticks are the page\'s, not taken off').toBe(0);
-    expect(profilerSeconds(null, idle), 'a process that could not be read has nothing taken off').toBe(0);
-    expect(threadTicks(99, root), 'a process that is gone is null').toBeNull();
+    expect(() => threadTicks(99, root), 'a process that is gone is an error, not an empty answer').toThrow(/ENOENT/);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// quire#1422, red first: the ring's profiler category starts V8's profiler thread in every renderer; the CPU of a renderer that does nothing must not hold it.
+// The browser is one of the test's own, with the ring's categories on; `rendererCpu` is what the stall watch reads. A rendererCpu that does not take the
+// profiler thread off reads the 0.1 to 0.15 s a second the profiler used as the page's, and an idle renderer is over FROZEN_CPU_SECONDS.
+test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running, uses less CPU than a renderer that is busy (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
+  desktopOnly(testInfo);
+  const browser = await playwright.chromium.launch(launchOptions);
+  try {
+    const started = await startBrowserTrace(browser, { QUIRE_FLIGHT: '1' });
+    expect(started && started.session, JSON.stringify(started && started.unavailable)).toBeTruthy();
+    const page = await browser.newPage();
+    await page.setContent('<p>idle</p>');
+    const idle = (await rendererCpu(browser, 2000)).filter((process) => process.type === 'renderer');
+    expect(idle.length, 'the page\'s renderer').toBeGreaterThan(0);
+    expect(Math.max(...idle.map((process) => process.profilerSeconds || 0)), 'the profiler thread used CPU in an idle renderer, and it was taken off').toBeGreaterThan(0);
+    expect(Math.max(...idle.map((process) => process.cpuSeconds)), `the idle renderer's CPU in 2 s, ${JSON.stringify(idle)}`).toBeLessThan(FROZEN_CPU_SECONDS * 2);
+    const running = page.evaluate(() => { const end = Date.now() + 2500; while (Date.now() < end); });
+    const busy = (await rendererCpu(browser, 2000)).filter((process) => process.type === 'renderer');
+    await running;
+    expect(Math.max(...busy.map((process) => process.cpuSeconds)), `a renderer that runs script for 2 s is not idle, ${JSON.stringify(busy)}`).toBeGreaterThan(1);
+  } finally {
+    await browser.close();
   }
 });
 
