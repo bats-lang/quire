@@ -192,10 +192,8 @@ is (bats's `fixtures` accepts both forms and cannot refuse one).
 
 ### The solver fixtures written from the sources (keyword: solver fixtures, #837 to #841, pieces of #594)
 
-`tests/static/solver.py` runs the files of `tests/static/solver/{accept,reject}/` with the machine's
 patsopt (CI's is the infinite-precision build). A reject fixture has a `.expect` beside it, one block for
 each error patsopt prints (`line`, `function`, the error with its variable numbers as `_`), and passes
-only when the errors are exactly those; one without it fails. `solver.py --record` writes the files to
 read and commit. patsopt reports the first unsolved constraint of a file only, so a fixture holds one
 false claim.
 
