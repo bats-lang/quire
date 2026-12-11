@@ -958,7 +958,7 @@ fn rule_of {l:agz}{m:pos}{n:nat | n <= m} (s: !$A.arr(byte, l, m), n: int n): in
   else if glob(s, n, "e2e/**") then 9
   else if glob(s, n, ".githooks/**") then 10
   else if glob(s, n, "tests/static/accept/*/**") || glob(s, n, "tests/static/reject/*/**") then 11
-  else if glob(s, n, "tests/static/solver.py") || glob(s, n, "tests/static/solver/**") then 12
+  else if glob(s, n, "tests/static/solver/**") then 12
   else if glob(s, n, "tests/static/lints/src/proofs_*.bats") || glob(s, n, "tests/static/lints/src/bin/proofs_audit.bats")
      || glob(s, n, "tests/static/proofs-audit/**") || glob(s, n, "tests/static/proofs_audit_verdicts.txt")
      || glob(s, n, "tools/solver-fixtures/**") then 13

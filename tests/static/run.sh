@@ -421,7 +421,7 @@ if (cd "$native" && bats test --only native --repository "$repository") > "$TMP/
 else echo "FAIL native tests:"; cat "$TMP/native-tests.log"; fail=1; fi
 fi
 
-# The solver's own fixtures (solver.py, quire#594): true and false statements
+# The solver's own fixtures (the bats program of tests/static/solver/runner, quire#594, quire#1209): true and false statements
 # of the shapes the proofs use, run by the patsopt on the machine (CI's is the
 # infinite-precision build; the -int build is known to accept 5 of the false
 # ones), so a move back to a solver that cannot be trusted fails here. Each reject fixture says how it is
@@ -429,7 +429,9 @@ fi
 # constants, the lemmas no mutation reaches, the guard of each dataprop constructor, the contexts the audit
 # flags) are written again from the modules and the locked packages and must be what is committed
 if named solver; then
-  if python3 "$ROOT/tests/static/solver.py" > "$TMP/solver.log" 2>&1; then echo "ok   solver: $(tail -1 "$TMP/solver.log")"
+  if ! (cd "$ROOT/tests/static/solver/runner" && bats build --only debug --repository "$repository") > "$TMP/solver-build.log" 2>&1; then
+    echo "FAIL solver: the runner does not build:"; cat "$TMP/solver-build.log"; fail=1
+  elif "$ROOT/tests/static/solver/runner/dist/debug/solver" --ats-home "$HOME/.bats/ats2" --dir "$ROOT/tests/static/solver" --work "$TMP" > "$TMP/solver.log" 2>&1; then echo "ok   solver: $(tail -1 "$TMP/solver.log")"
   else echo "FAIL solver:"; grep -v '^ok' "$TMP/solver.log"; fail=1; fi
   tool="$ROOT/tools/solver-fixtures"
   if (cd "$tool" && bats build --repository "$repository") > "$TMP/solver-fixtures-build.log" 2>&1; then
