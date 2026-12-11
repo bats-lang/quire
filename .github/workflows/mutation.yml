@@ -40,10 +40,225 @@ jobs:
           fetch-depth: 2
       - name: Set up bats
         uses: bats-lang/bats/.github/actions/setup@820c5b420813169a0377e352e670323530a22f8f # bats main 820c5b4
-      - name: Mutation check
+      # The check runs in the background and its output, a sample of the machine every 30 s and its end are
+      # kept in a directory that is uploaded every 10 minutes while it runs, so a lost runner, which uploads no
+      # log of its step, leaves what its death needs (tools/job-watch, keyword: job watch, #1361)
+      - name: Build the job watch command
+        working-directory: tools/job-watch
+        run: bats build
+      - name: Start the mutation check
         env:
           QUIRE_STATIC_WORK: ${{ runner.temp }}/quire-static
-        run: tests/static/run.sh $BATS_REPOSITORY $(scripts/ci-groups.py members static ${{ matrix.group }})
+        run: tools/job-watch/dist/debug/job_watch start "$RUNNER_TEMP/job-watch" tests/static/run.sh $BATS_REPOSITORY $(scripts/ci-groups.py members static ${{ matrix.group }})
+      - id: watch-1
+        name: The mutation check, minute 0 to 10
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 10
+        if: steps.watch-1.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-10
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-2
+        name: The mutation check, minute 10 to 20
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 20
+        if: steps.watch-2.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-20
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-3
+        name: The mutation check, minute 20 to 30
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 30
+        if: steps.watch-3.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-30
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-4
+        name: The mutation check, minute 30 to 40
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 40
+        if: steps.watch-4.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-40
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-5
+        name: The mutation check, minute 40 to 50
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 50
+        if: steps.watch-5.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-50
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-6
+        name: The mutation check, minute 50 to 60
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 60
+        if: steps.watch-6.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-60
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-7
+        name: The mutation check, minute 60 to 70
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 70
+        if: steps.watch-7.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-70
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-8
+        name: The mutation check, minute 70 to 80
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 80
+        if: steps.watch-8.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-80
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-9
+        name: The mutation check, minute 80 to 90
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 90
+        if: steps.watch-9.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-90
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-10
+        name: The mutation check, minute 90 to 100
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 100
+        if: steps.watch-10.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-100
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-11
+        name: The mutation check, minute 100 to 110
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 110
+        if: steps.watch-11.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-110
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-12
+        name: The mutation check, minute 110 to 120
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 120
+        if: steps.watch-12.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-120
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-13
+        name: The mutation check, minute 120 to 130
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 130
+        if: steps.watch-13.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-130
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - id: watch-14
+        name: The mutation check, minute 130 to 140
+        run: tools/job-watch/dist/debug/job_watch watch "$RUNNER_TEMP/job-watch" 600 "$GITHUB_OUTPUT"
+      - name: Keep what the check wrote, minute 140
+        if: steps.watch-14.outputs.ended == 'no'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-minute-140
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Mutation check
+        run: tools/job-watch/dist/debug/job_watch finish "$RUNNER_TEMP/job-watch"
+      - name: Keep what the check wrote, end
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.group }}-end
+          path: |
+            ${{ runner.temp }}/job-watch
+            ${{ runner.temp }}/quire-static/mutation.log
+            ${{ runner.temp }}/quire-static/app.log
+          if-no-files-found: warn
+          retention-days: 14
 
   report:
     needs: mutation
