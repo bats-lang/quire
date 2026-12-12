@@ -102,6 +102,26 @@ export function mainThreadTicks(pid, proc = '/proc') {
   return Number.isFinite(ticks) ? ticks : null;
 }
 
+/** Whether `ticks` of CPU over `ms` is more than a thread that waits uses (WAIT_CPU_SECONDS a second), with `slack` ticks for a count read in whole ticks. */
+export function ranOverWait(ticks, ms, slack = 0) { return (ticks - slack) / TICKS_PER_SECOND > WAIT_CPU_SECONDS * (ms / 1000); }
+
+/**
+ * The call the main thread of `pid` waits in: its syscall file, read again while it says `running`. V8's CPU profiler (the recorder's category) signals the thread
+ * it samples, so a thread that waits is read `running` while it runs a handler, or waits for a CPU to run one on, for as long as the scheduler keeps it so; the
+ * file says `running` at the end only for a thread that used more CPU than a wait since the first read, one tick over allowed (keyword: flight recorder, quire#1427).
+ */
+export function waitedCall(pid, { proc = '/proc', read = text, ticks = (each) => mainThreadTicks(each, proc), now = () => performance.now() } = {}) {
+  const path = `${proc}/${pid}/task/${pid}/syscall`;
+  const from = { ticks: ticks(pid), at: now() };
+  let line = read(path);
+  while (line.trim() === 'running') {
+    const used = ticks(pid);
+    if (from.ticks === null || used === null || ranOverWait(used - from.ticks, now() - from.at, 1)) return line;
+    line = read(path);
+  }
+  return line;
+}
+
 /** `root` and every process below it. */
 export function tree(table, root) {
   const found = new Set([root]);
@@ -301,7 +321,7 @@ export class Watchdog {
       const seen = this.seen.get(pid);
       const ticks = mainThreadTicks(pid, this.proc) ?? entry.ticks;
       // the wait was entered after the scan before this one (which did not see the thread in it, or saw it use CPU) and before this read of its syscall
-      if (!seen || (ticks - seen.ticks) / TICKS_PER_SECOND > WAIT_CPU_SECONDS * ((now - seen.since) / 1000)) { this.seen.set(pid, { since: now, ticks, began: { notBefore: before, notAfter: nowSeconds() } }); continue; }
+      if (!seen || ranOverWait(ticks - seen.ticks, now - seen.since)) { this.seen.set(pid, { since: now, ticks, began: { notBefore: before, notAfter: nowSeconds() } }); continue; }
       if (now - seen.since >= this.sustainMs && !this.reported.has(pid)) {
         this.reported.add(pid);
         written.push(await this.report(pid, table, below, blocked, syscall, now - seen.since, seen.began));

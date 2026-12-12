@@ -44,6 +44,7 @@ import { keepHistory } from './page-history.js';
 import { keepBoth, keepBothStaged, readMemory, startBrowserTrace, traceReady, wanted, ROOT_MOST_MS, TRACE_COMPLETE_MS, TRACE_END_MS } from './flight-recorder.js';
 import { callOfThread, diskEvidence, futexEvidence, futexWordMemory, missingEvidence, pageProbes, sanitizerReports, symbolEvidence } from './evidence.js';
 import { runnerLoad, sampleRunner } from './runner-load.js';
+import { waitedCall } from './flight-watchdog.js';
 import { pressRecord } from './press-record.js';
 
 // the duration of an instrument (the CPU window, the probe's cadence) is `lasting` of preflight.js, the one span helper (quire#976, keyword: window)
@@ -241,6 +242,9 @@ function threadStates(pid) {
   }
 }
 
+/** A file's text, or its error code in parentheses, as the kernel views here write a file that cannot be read. */
+const readOrCode = (path) => { try { return readFileSync(path, 'utf8'); } catch (error) { return `(${error.code || error.message})`; } };
+
 /**
  * What a process's main thread is blocked in (#591): the system call it
  * sleeps in and its arguments (`syscall`: for a futex, the address it
@@ -252,7 +256,8 @@ function threadStates(pid) {
  */
 function mainThreadWait(pid) {
   const read = (file) => { try { return readFileSync(`/proc/${pid}/${file}`, 'utf8').trim(); } catch (error) { return `(${error.code || error.message})`; } };
-  return { syscall: read('syscall'), kernelStack: read('stack') };
+  // read past the signals of V8's profiler (keyword: flight recorder, quire#1427)
+  return { syscall: waitedCall(pid, { read: readOrCode }).trim(), kernelStack: read('stack') };
 }
 
 /**
@@ -665,7 +670,9 @@ async function kernelTasks(pid, scope) {
   const read = (tid, file) => { try { return readFileSync(`/proc/${pid}/task/${tid}/${file}`, 'utf8').trim(); } catch (error) { return `(${error.code || error.message})`; } };
   const tasks = tids.map((tid) => {
     const stat = read(tid, 'stat');
-    return { tid: +tid, comm: read(tid, 'comm'), state: stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3), wchan: read(tid, 'wchan'), syscall: read(tid, 'syscall'), kernelStack: read(tid, 'stack') };
+    // the main thread's call is read past the signals of V8's profiler, which sample that thread (keyword: flight recorder, quire#1427)
+    const syscall = +tid === pid ? waitedCall(pid, { read: readOrCode }).trim() : read(tid, 'syscall');
+    return { tid: +tid, comm: read(tid, 'comm'), state: stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3), wchan: read(tid, 'wchan'), syscall, kernelStack: read(tid, 'stack') };
   });
   const denied = tasks.filter((task) => /^\((EACCES|EPERM)\b/.test(task.kernelStack));
   if (denied.length) {
