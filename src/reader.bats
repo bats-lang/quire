@@ -3841,6 +3841,34 @@ fun _sheets_collect {l:agz}{n:pos}{sz:nat} .<sz>.
     in _sheets_collect(data, data_len, rest) end
   | $X.xml_nodes_nil() => ()
 
+(* ============================================================
+   A chapter rendered in slices (keyword: render-slice, quire#1422): the reader shows the chapter's first page when its first
+   body children are in the page, and the rest is put in after it, a slice at a time with the browser's task between them, so
+   that a long chapter never holds the main thread for its whole build and the page count is not waited for
+   ============================================================ *)
+
+(* The content nodes a slice makes before it stops at a body child's end (-1: the slice does not stop), those it has made, the
+   body children rendered by the slices before it, the index it stopped at (-1: the chapter is all rendered), and whether it
+   is a later slice, which does not make again what the first one made (the head's sheets, the body's own element) *)
+val _slice_budget = ref<int>(~1)
+val _slice_made = ref<int>(0)
+val _slice_serial = ref<int>(0)
+val _slice_generation = ref<int>(0)
+val _slice_skip = ref<int>(0)
+val _slice_next = ref<int>(~1)
+val _slice_resuming = ref<bool>(false)
+
+(* Whether the next chapter loaded is to be built in slices: its target is its first page (_goto) *)
+val _slice_wanted = ref<bool>(false)
+
+(* Whether slices of the chapter shown are still to be made: its pages are those of what is in the page so far *)
+val _count_pending = ref<bool>(false)
+
+(* The first slice and the later ones, in content nodes: the first fills a screen with room to spare, the later ones are
+   as many as a task of a few tens of milliseconds makes *)
+#define SLICE_FIRST_NODES 120
+#define SLICE_NEXT_NODES 400
+
 fun _render_nodes
   {doc_location,l:agz}{n:pos}{cs:$A.cells}{b:bool}{tree_size:nat}{parent:int | parent >= ~1}{found_count:nat} .<tree_size, 1>.
   (taken: TEXT_TAKEN(cs, n), own: OUTSIDE_OPT(cs, b) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n,
@@ -3874,27 +3902,27 @@ and _render_node
     case+ content_element_of(data, name_offset, name_len) of
     (* Skipped: head, title, meta, link, style, script *)
     | ContentHead() => let
-      (* its links to sheets are kept for the sheets' load (keyword: book sheets) *)
-      val () = _sheets_collect(data, data_len, children)
-      val () = (case+ set_book_styles_get() of BookStylesOn() => _svg_style_nodes(data, bytes, data_len, children) | BookStylesOff() => ())
+      (* its links to sheets are kept for the sheets' load (keyword: book sheets); a later slice made them in the first *)
+      val () = (if !_slice_resuming then () else _sheets_collect(data, data_len, children))
+      val () = (if !_slice_resuming then () else (case+ set_book_styles_get() of BookStylesOn() => _svg_style_nodes(data, bytes, data_len, children) | BookStylesOff() => ()))
     in found end
     | ContentSkipped() => found
     | ContentStyle() => let
-      val () = (case+ set_book_styles_get() of
+      val () = (if !_slice_resuming then () else (case+ set_book_styles_get() of
         | BookStylesOn() => (if !_svg_inside > 0 then () else _svg_style_texts(data, bytes, data_len, children))
-        | BookStylesOff() => ())
+        | BookStylesOff() => ()))
     in found end
     (* Transparent: html, body (their children go to the same parent);
        their language is the page's *)
     | ContentHtml() => let
-      val () = _root_lang(doc, data, attrs)
-      val () = _root_direction(data, attrs)
+      val () = (if !_slice_resuming then () else _root_lang(doc, data, attrs))
+      val () = (if !_slice_resuming then () else _root_direction(data, attrs))
     in _render_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment) end
     | ContentBody() => let
-      val () = _root_lang(doc, data, attrs)
-      val () = _root_direction(data, attrs)
-      val () = _body_make(own | doc, bytes, as_book, name_offset, name_len)
-    in _render_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment) end
+      val () = (if !_slice_resuming then () else _root_lang(doc, data, attrs))
+      val () = (if !_slice_resuming then () else _root_direction(data, attrs))
+      val () = (if !_slice_resuming then () else _body_make(own | doc, bytes, as_book, name_offset, name_len))
+    in _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment, 0) end
     (* Void: br, hr, img *)
     | ContentBreak() => let
       val content_node = _next_content_node()
@@ -4036,6 +4064,27 @@ and _render_node
         else found): [new_count:nat] images(n, new_count)
     in found end)
   end
+
+(* The body's children, from the one a slice before it stopped at: made while the slice's budget lasts, then the index to go on from is
+   left in _slice_next (-1 when the children are all made) *)
+and _render_body_nodes
+  {doc_location,l:agz}{n:pos}{cs:$A.cells}{b:bool}{tree_size:nat}{parent:int | parent >= ~1}{found_count:nat} .<tree_size, 1>.
+  (taken: TEXT_TAKEN(cs, n), own: OUTSIDE_OPT(cs, b) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n,
+   as_book: bool b, parent: int parent, nodes: !$X.xml_node_list(n, tree_size), found: images(n, found_count), fragment: !fragment, index: int): [new_count:nat] images(n, new_count) =
+  case+ nodes of
+  | $X.xml_nodes_cons(node, rest) =>
+    if index < !_slice_skip then _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1)
+    else if (if !_slice_budget >= 0 then !_slice_made >= !_slice_budget else false) then let
+      val () = !_slice_next := index
+    in found end
+    else let
+      val before = !_content_count
+      val found = _render_node(taken, own | doc, data, bytes, data_len, as_book, parent, node, found, fragment)
+      val () = !_slice_made := !_slice_made + (!_content_count - before)
+    in _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1) end
+  | $X.xml_nodes_nil() => let
+      val () = !_slice_next := ~1
+    in found end
 
 (* The length of the directory part of the name [name_offset, name_offset + name_len) of the
    file: up to and including its last '/', 0 when it has none *)
@@ -6134,6 +6183,44 @@ fn _document_again {doc_location:agz} (doc: $D.document(doc_location)): [fresh:a
   val () = $D.destroy(doc)
 in $D.open_document($A.text_lit("bats-root"), 9) end
 
+(* The chapter being rendered in slices (keyword: render-slice): its text and the proofs of it, its parsed tree, and what the last
+   slice needs to finish it (the book, its place in it, the load it is for) *)
+datavtype render_pending =
+  | {l:agz}{n:pos}{cs:$A.cells}{b:bool}{tree_size:nat}{file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <= file_size; dir_len < 65536}{chapter_index:int}
+    RenderPending of (TEXT_TAKEN(cs, n), OUTSIDE_OPT(cs, b) | text_owner(l, n), $A.cfrozen(l, n, 2, cs), $A.cborrow(l, n, cs), $A.borrow(byte, l, n),
+      int n, $X.xml_node_list(n, tree_size), bool b, int file_size, int name_offset, int dir_len, int chapter_index)
+  | NoRenderPending of ()
+
+val _render_pending = ref<render_pending>(NoRenderPending())
+
+fn _render_pending_take (): render_pending = let
+  var cell: render_pending = NoRenderPending()
+  val () = ref_exch_elt<render_pending>(_render_pending, cell)
+in cell end
+
+(* What the slices hold is given up: a load that superseded them, or a failed finish *)
+fn _render_pending_free (pending: render_pending): void =
+  case+ pending of
+  | ~RenderPending(_, _ | owner, frozen, cells, bytes, _, nodes, _, _, _, _, _) => let
+      val () = publisher_sizes_end()
+      val () = !_render_into := IntoPage()
+      val () = outside_sink_close()
+      val () = !_count_pending := false
+      val () = !_slice_next := ~1
+      val () = $X.free_nodes(nodes)
+      val () = $A.cborrow_view_drop(frozen, bytes)
+      val () = $A.cborrow_drop(frozen, cells)
+    in text_give_back(owner, $A.barr_thaw(frozen)) end
+  | ~NoRenderPending() => ()
+
+fn _render_pending_put (pending: render_pending): void = let
+  var cell: render_pending = pending
+  val () = ref_exch_elt<render_pending>(_render_pending, cell)
+in _render_pending_free(cell) end
+
+(* A load begins: the slices of the one before are given up *)
+fn _render_pending_drop (): void = _render_pending_free(_render_pending_take())
+
 (* Shows chapter chapter_index of book serial, from its chapters, its
    overlay's clips matched to its content nodes as they are made *)
 fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
@@ -6251,29 +6338,49 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val fragment = _fragment_take()
                   (* the sizes the publisher gave its elements, loaded with the chapter *)
                   val () = publisher_sizes_begin(chapter_index, generation)
+                  (* a reflowed chapter asked at its first page is made in slices: the first now, the others after the page is shown
+                     (keyword: render-slice) *)
+                  val sliced = (case+ layout of PrePaginated() => false | Reflowable() => !_slice_wanted): bool
+                  val () = !_slice_wanted := false
+                  val () = !_slice_budget := (if sliced then SLICE_FIRST_NODES else ~1)
+                  val () = !_slice_made := 0
+                  val () = !_slice_skip := 0
+                  val () = !_slice_next := ~1
+                  val () = !_slice_resuming := false
                   val found = _render_nodes(taken, outside_own | doc, xhtml_bytes, xhtml_cells, xhtml_size, as_outside, ~1, nodes, images_nil(), fragment)
-                  val () = publisher_sizes_end()
+                  val stopped = (!_slice_next >= 0): bool
                   val () = !_render_into := IntoPage()
                   val () = _fragment_put(fragment)
-                  val () = outside_sink_close()
                   val () = $D.destroy(doc)
-                  val () = $X.free_nodes(nodes)
-                  (* only the clip table is kept, for the narration *)
-                  val () = _overlay_finish(chapter_index, generation)
                   (* Its images, named relative to the chapter's directory *)
                   val () = _load_images(serial, file_size, chapter_name_offset, dir_len, xhtml_bytes, xhtml_size, found, generation, chapter_index)
-                  val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
-                  val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
-                  val () = text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen))
+                  val () = !_count_pending := stopped
+                  val () = (if stopped then let
+                      val () = !_slice_serial := serial
+                      val () = !_slice_generation := generation
+                      val () = !_slice_skip := !_slice_next
+                      val () = !_slice_budget := SLICE_NEXT_NODES
+                      val () = !_slice_resuming := true
+                    in _render_pending_put(RenderPending(taken, outside_own | text_array_owner, xhtml_frozen, xhtml_cells, xhtml_bytes, xhtml_size, nodes, as_outside,
+                         file_size, chapter_name_offset, dir_len, chapter_index)) end
+                    else let
+                      val () = publisher_sizes_end()
+                      val () = outside_sink_close()
+                      val () = $X.free_nodes(nodes)
+                      (* only the clip table is kept, for the narration *)
+                      val () = _overlay_finish(chapter_index, generation)
+                      val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
+                      val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
+                    in text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen)) end)
 
                   val () = (case+ reading_get() of
                     | @(page, page_count, _, chapter_count) => reading_set(@(page, page_count, chapter_index + 1, chapter_count)))
                   (* The chapter's title in the top bar *)
                   val () = toc_title(chapter_index)
                   val () = (case+ reading_get() of @(_, _, _, chapter_count) => _ticks_show(chapter_count))
-                  (* an annotation that names a node this chapter has not is not found in it *)
-                  val () = annot_chapter_shown(!_content_count)
-                  val () = annot_marks()
+                  (* an annotation that names a node this chapter has not is not found in it (the last slice says so, when the chapter is made in slices) *)
+                  val () = (if stopped then () else annot_chapter_shown(!_content_count))
+                  val () = (if stopped then () else annot_marks())
                 in
                   (* the book's sheets are read before the pages are counted (keyword: book sheets) *)
                   $P.and_then<int><load_outcome>(_sheets_load(serial, file_size, chapter_name_offset, dir_len, generation), llam(_) => let
@@ -6469,6 +6576,7 @@ implement reader_chapter_asked () = !_chapter_asked
 fn _chapter_load {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) = let
   val () = !_chapter_asked := chapter_index + 1
   val serial = book_serial()
+  val () = _render_pending_drop()
   val () = !_load_generation := !_load_generation + 1
   val generation = !_load_generation
   (* the images of the chapter left, whose fallbacks were kept for the engine's failure *)
@@ -6492,6 +6600,7 @@ fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.prom
      superseded (keyword: layout-held, quire#1326) *)
   if (if _fragment_asked() then false else _held_now(chapter_index + 1)) then let
     val () = !_chapter_asked := chapter_index + 1
+    val () = _render_pending_drop()
     val () = !_load_generation := !_load_generation + 1
   in $P.ret<load_outcome>(ChapterShown()) end
   else _chapter_load(chapter_index)
@@ -6573,15 +6682,10 @@ in if page_width > 0 then _count_pages() else ~1 end
 fn _opening_pages (count: Int): bool =
   if !_dating then false else if count <= 0 then false else count = !_dated_pages
 
-fun _settle {times:nat} .<times>. (generation: int, times: int times): void =
-  if times <= 0 then (if generation <> !_settle_generation then ()
-    else let
-      val () = !_settling := false
-    in _record_position() end)
-  else $P.finish<Int>($P.vow($TM.timer_set(250)), llam(_) =>
-    if generation <> !_settle_generation then ()
-    else let
-      val () = (case+ reading_get() of
+(* The chapter's pages are counted again, and the place kept is shown again when the count changed or the node it is kept by is no longer
+   on the page shown (each time the chapter settles, and when the last slice of a chapter made in slices is in the page) *)
+fn _recount_once (): void =
+  (case+ reading_get() of
         | @(page, page_count, _, _) => let
             val count_now = _pages_now()
             val anchor = !_anchor_kept
@@ -6604,10 +6708,89 @@ fun _settle {times:nat} .<times>. (generation: int, times: int times): void =
             else if moved then _show_kept(page, anchor)
             else ()
           end)
+
+(* ============================================================
+   The slices after the first (keyword: render-slice, quire#1422)
+   ============================================================ *)
+
+(* One slice of the chapter rendered in slices: answers 1 when more are to come, 0 when the chapter is all in the page (or there is none, or a
+   later load superseded it) *)
+fn _slice_run (): int = let
+  val pending = _render_pending_take()
+in
+  case+ pending of
+  | ~NoRenderPending() => 0
+  | ~RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index) => let
+    val serial = !_slice_serial
+    val generation = !_slice_generation
+  in
+    if generation <> !_load_generation then let
+      val () = _render_pending_free(RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index))
+    in 0 end
+    else let
+      val doc = $D.open_document($A.text_lit("bats-root"), 9)
+      val fragment = _fragment_take()
+      val () = !_slice_made := 0
+      val found = _render_nodes(taken, own | doc, bytes, cells, size, as_book, ~1, nodes, images_nil(), fragment)
+      val () = _fragment_put(fragment)
+      val () = $D.destroy(doc)
+      val () = _load_images(serial, file_size, name_offset, dir_len, bytes, size, found, generation, chapter_index)
+    in
+      if !_slice_next >= 0 then let
+        val () = !_slice_skip := !_slice_next
+      in
+        _render_pending_put(RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index));
+        1
+      end
+      else let
+        val () = publisher_sizes_end()
+        val () = !_render_into := IntoPage()
+        val () = outside_sink_close()
+        val () = $X.free_nodes(nodes)
+        val () = _overlay_finish(chapter_index, generation)
+        val () = $A.cborrow_view_drop(frozen, bytes)
+        val () = $A.cborrow_drop(frozen, cells)
+        val () = text_give_back(owner, $A.barr_thaw(frozen))
+        val () = !_slice_resuming := false
+        val () = !_count_pending := false
+        val () = annot_chapter_shown(!_content_count)
+        val () = annot_marks()
+        val () = _recount_once()
+      in 0 end
+    end
+  end
+end
+
+(* Every slice that is left, without the browser's task between them: what needs the whole chapter first (a move past the pages in the page,
+   a relayout, a search) *)
+fun _slice_all {fuel:nat} .<fuel>. (fuel: int fuel): void =
+  if fuel <= 0 then ()
+  else if _slice_run() > 0 then _slice_all(fuel - 1)
+  else ()
+
+(* The slices after the first, each in a task of its own: the browser paints and answers input between them *)
+fun _slice_tick {fuel:nat} .<fuel>. (fuel: int fuel): void =
+  if fuel <= 0 then ()
+  else $P.finish<Int>($P.and_then<Int><Int>($P.vow($TM.timer_set(0)), llam(_) => $P.ret<Int>(if _slice_run() > 0 then 1 else 0)),
+    llam(more) => if more > 0 then _slice_tick(fuel - 1) else ())
+
+(* The first slice is in the page and shown: the others follow *)
+fn _slice_kick (): void = if !_count_pending then _slice_tick(100000000) else ()
+
+fun _settle {times:nat} .<times>. (generation: int, times: int times): void =
+  if times <= 0 then (if generation <> !_settle_generation then ()
+    else let
+      val () = !_settling := false
+    in _record_position() end)
+  else $P.finish<Int>($P.vow($TM.timer_set(250)), llam(_) =>
+    if generation <> !_settle_generation then ()
+    else let
+      val () = _recount_once()
     in _settle(generation, times - 1) end)
 
 (* Starts settling the page just shown, which anchor (when >= 0) is on *)
 fn _settle_start (anchor: Int): void = let
+  val () = _slice_kick()
   val () = !_anchor_kept := anchor
   val () = !_settle_generation := !_settle_generation + 1
   val () = !_settling := true
@@ -6676,6 +6859,8 @@ fn _land_delta (delta: Int): void =
 fn _goto (chapter: Int, page: Int, anchor: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
   val token = _jump_begin()
+  (* the chapter at its first page is made in slices (keyword: render-slice) *)
+  val () = !_slice_wanted := (if page = 0 then anchor < 0 else false)
 in
   $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
     val @(wish, delta) = _jump_land(token)
