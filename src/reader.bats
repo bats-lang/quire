@@ -3887,6 +3887,13 @@ val _slice_wanted = ref<bool>(false)
    chapter is shown at its first page at once, and the reader's own move before then cancels it (keyword: render-slice) *)
 val _part_wanted = ref<Int>(~1)
 
+(* A search hit to mark once the chapter is all in the page, as the overlay finish rewrites its text (node, offset, end node, end
+   offset), -1 for none (keyword: render-slice) *)
+val _mark_node = ref<Int>(~1)
+val _mark_offset = ref<Int>(0)
+val _mark_end_node = ref<Int>(~1)
+val _mark_end_offset = ref<Int>(0)
+
 (* The first slice and the later ones, in content nodes: the first fills a screen with room to spare, the later ones are
    as many as a task of a few tens of milliseconds makes *)
 #define SLICE_FIRST_NODES 120
@@ -6736,6 +6743,20 @@ fn _recount_once (): void =
    The slices after the first (keyword: render-slice, quire#1422)
    ============================================================ *)
 
+(* The search hit marked on the page: from offset of node to end_offset of end_node (none when end_node < 0) *)
+fn _mark_hit (node: Int, offset: Int, end_node: Int, end_offset: Int): void =
+  if end_node >= 0 then (if node >= 0 then let
+    val () = $BDOM.clear_marks(2)
+    val @(start_id, start_id_len) = nid_pad3("c", node)
+    val @(end_id, end_id_len) = nid_pad3("c", end_node)
+    val @(start_frozen, start_bytes) = $A.freeze<byte>(start_id)
+    val @(end_frozen, end_bytes) = $A.freeze<byte>(end_id)
+    val () = $BDOM.mark_range(2, start_bytes, start_id_len, offset, end_bytes, end_id_len, end_offset)
+    val () = release_bytes(end_frozen, end_bytes)
+  in release_bytes(start_frozen, start_bytes) end
+  else ())
+  else ()
+
 (* One slice of the chapter rendered in slices: answers 1 when more are to come, 0 when the chapter is all in the page (or there is none, or a
    later load superseded it) *)
 fn _slice_run (): int = let
@@ -6779,6 +6800,13 @@ in
         val () = annot_chapter_shown(!_content_count)
         val () = annot_marks()
         val () = _recount_once()
+        (* the count is whole now: the indicator says it, whether or not the count changed *)
+        val () = (case+ reading_get() of @(page, _, _, _) => _show_target(page, ~1))
+        val () = (if !_mark_node >= 0 then let
+            val node = !_mark_node
+            val () = !_mark_node := ~1
+          in _mark_hit(node, !_mark_offset, !_mark_end_node, !_mark_end_offset) end
+          else ())
         val () = (if !_part_wanted >= 0 then let
             val thousandth = !_part_wanted
             val () = !_part_wanted := ~1
@@ -6915,6 +6943,7 @@ fn _goto (chapter: Int, page: Int, anchor: Int): $P.promise(load_outcome, $P.Cha
   val token = _jump_begin()
   (* the chapter at its first page is made in slices (keyword: render-slice) *)
   val () = !_slice_wanted := true
+  val () = !_mark_node := ~1
   val () = !_part_wanted := ~1
 in
   $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
@@ -8974,15 +9003,13 @@ in
     (* the hit is marked only once its chapter is shown; a failure is
        told by _jump_checked *)
     _jump_checked($P.and_then<load_outcome><load_outcome>(_goto(chapter, 0, node), llam(result) => let
-      val () = (if load_shown(result) then (if node >= 0 then (if end_node >= 0 then let
-          val () = $BDOM.clear_marks(2)
-          val @(start_id, start_id_len) = nid_pad3("c", node)
-          val @(end_id, end_id_len) = nid_pad3("c", end_node)
-          val @(start_frozen, start_bytes) = $A.freeze<byte>(start_id)
-          val @(end_frozen, end_bytes) = $A.freeze<byte>(end_id)
-          val () = $BDOM.mark_range(2, start_bytes, start_id_len, offset, end_bytes, end_id_len, end_offset)
-          val () = release_bytes(end_frozen, end_bytes)
-        in release_bytes(start_frozen, start_bytes) end else ()) else ()) else ())
+      val () = (if load_shown(result) then (if node >= 0 then (if !_count_pending then let
+          (* the chapter is not all in the page: its text is rewritten when it is, so the hit is marked then *)
+          val () = !_mark_node := node
+          val () = !_mark_offset := offset
+          val () = !_mark_end_node := end_node
+        in !_mark_end_offset := end_offset end
+        else _mark_hit(node, offset, end_node, end_offset)) else ()) else ())
     in $P.ret<load_outcome>(result) end))
   end
 end
