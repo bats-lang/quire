@@ -283,7 +283,7 @@ class Workflow(unittest.TestCase):
         `pull_request` event has a draft, so push, schedule, workflow_dispatch and
         merge_group stay as they were."""
         self.assertEqual(re.findall(r'(?m)^    if: .*$', self.job('plan')),
-                         ["    if: github.event.action != 'destroyed'"])
+                         ["    if: ${{ !cancelled() && github.event.action != 'destroyed' }}"])
         self.assertEqual(re.findall(r'(?m)^    if: .*$', self.job('check')),
                          ["    if: always() && github.event.action != 'destroyed'"])
         self.assertIn("jobs: plan checked build\n", self.job('check'))
@@ -366,7 +366,7 @@ class Workflow(unittest.TestCase):
 
     def test_a_merge_group_plans_the_whole_check(self):
         scope = self.job('plan')[self.job('plan').index('id: scope'):]
-        self.assertIn('scripts/ci-groups.py plan-event ${{ github.event_name }}', scope)
+        self.assertIn('scripts/ci-groups.py plan-event ${{ github.event_name }} ${{ needs.queue.outputs.skip }}', scope)
         self.assertNotIn('rev-parse', scope.split('\n      - name:')[0])
 
     def test_the_base_of_each_event_is_chosen_by_ci_groups(self):
@@ -451,6 +451,46 @@ class Workflow(unittest.TestCase):
                   'static': {'rest': {'members': '', 'bats': False}, 'app': {'members': '', 'bats': False}}}
         for event in ('pull_request', 'merge_group'):
             self.assertEqual(module.jobs_of(groups, result, event), (['beta'], ['app']), event)
+
+    def test_jobs_of_for_a_commit_the_queue_passed_is_one_static_job_and_one_e2e_job(self):
+        """quire#1408 (keyword: queue memo): a push the queue passed runs no member, so it gets
+        one job of each kind and not one per group, whatever the event's own rule is."""
+        module = self.ci_groups('ci_groups_jobs_queue_passed')
+        groups = {'e2e': {'zeta': [], 'beta': []}, 'static': {'rest': [], 'app': []}}
+        result = {'e2e': {'zeta': True, 'beta': True},
+                  'static': {'rest': {'members': 'm1', 'bats': True}, 'app': {'members': 'm2', 'bats': True}}}
+        for event in ('push', 'schedule', 'workflow_dispatch'):
+            self.assertEqual(module.jobs_of(groups, result, event, True), (['beta'], ['app']), event)
+            self.assertEqual(module.jobs_of(groups, result, event), (['beta', 'zeta'], ['app', 'rest']), event)
+        self.assertEqual(len(module.jobs_of(GROUPS, result, 'push', True)[0]), 1)
+        self.assertEqual(len(module.jobs_of(GROUPS, result, 'push', True)[1]), 1)
+
+    def test_plan_event_takes_the_queues_skip_as_true_false_or_nothing(self):
+        module = self.ci_groups('ci_groups_plan_event_skip')
+        calls = []
+        with patch.object(module, 'write_plan', side_effect=lambda *args: calls.append(args) or 0):
+            for extra in ([], ['false'], ['true']):
+                self.assertEqual(module.main(['plan-event', 'push'] + extra), 0)
+            self.assertEqual(module.main(['plan-event', 'push', 'yes']), 2)
+        self.assertEqual([call[3:] for call in calls], [('push', False), ('push', False), ('push', True)])
+
+    def test_the_plan_waits_for_the_queue_and_runs_for_a_draft(self):
+        """quire#1408: the plan reads the queue's skip, and a draft's skipped `queue` does not skip it."""
+        plan = self.job('plan')
+        self.assertRegex(plan, r'(?m)^    needs: queue$')
+        self.assertIn("if: ${{ !cancelled() && github.event.action != 'destroyed' }}", plan)
+
+    def test_main_takes_every_memo_of_the_queue_run_in_one_job_and_saves_them_as_one_cache(self):
+        """quire#1408: one download of `static-memo-*` and one save, not a step per group; a run of
+        a pull request or a merge group restores that cache and then its group's own."""
+        static = self.job('static')
+        self.assertIn('pattern: static-memo-*', static)
+        self.assertIn('name: static-memo-all', static)
+        self.assertIn("if: github.event_name == 'push' && steps.take.outcome == 'success'", static)
+        self.assertLess(static.index('name: static-memo-all\n          path: ${{ runner.temp }}/quire-static/memos\n'),
+                        static.index('name: static-memo-${{ matrix.group }}\n          path: ${{ runner.temp }}/quire-static/memos/static-memo-${{ matrix.group }}'))
+        self.assertIn('QUIRE_STATIC_MEMO: ${{ runner.temp }}/quire-static/memos/static-memo-${{ matrix.group }}', static)
+        self.assertNotIn('quire-static/memo\n', static)
 
     def test_both_matrices_read_the_jobs_of_the_plan(self):
         text = (ROOT / '.github' / 'workflows' / 'check.yml').read_text()

@@ -84,6 +84,8 @@ else
   trap 'exit 130' INT
   trap 'exit 129' HUP
 fi
+# the fixtures' memo: QUIRE_STATIC_MEMO when CI keeps every group's memo in one directory (#1408), else $TMP/memo
+memo=${QUIRE_STATIC_MEMO:-$TMP/memo}
 cold=""
 if [ "${1:-}" = --cold ]; then cold=--cold; shift; fi
 repository=$1
@@ -436,13 +438,13 @@ fi
 
 # The fixtures (bats-lang/bats#267): `bats fixtures` copies the checkout to
 # $TMP/app, which the check above left its build in, and keeps its memo in
-# $TMP/memo. With none named, every fixture
+# $memo. With none named, every fixture
 if [ -n "$fixtures" ]; then
   only=""
   if [ $all = no ]; then
     for member in $fixtures; do only="$only --only $member"; done
   fi
-  if (cd "$ROOT" && bats fixtures tests/static $only $cold --work "$TMP" --memo "$TMP/memo" \
+  if (cd "$ROOT" && bats fixtures tests/static $only $cold --work "$TMP" --memo "$memo" \
         --repository "$repository"); then :
   else fail=1; fi
 fi
@@ -452,7 +454,7 @@ fi
 # fixtures (it leaves its build changed) and puts each module back.
 for member in $mutation_run; do
   # the compiler's answers are kept in the group's memo (#1113, keyword: mutation memo)
-  if (cd "$app" && QUIRE_MUTATION_MEMO="$TMP/memo" BATS_CHECK="bats check --repository $repository" python3 "$ROOT/tests/static/mutation_check.py" \
+  if (cd "$app" && QUIRE_MUTATION_MEMO="$memo" BATS_CHECK="bats check --repository $repository" python3 "$ROOT/tests/static/mutation_check.py" \
         --run "$app" --root "$ROOT" $mutation_diff --known "$ROOT/tests/static/mutation_known.txt" \
         --member "$member") > "$TMP/mutation.log" 2>&1; then echo "ok   $member: $(tail -1 "$TMP/mutation.log")"
   else echo "FAIL $member:"; cat "$TMP/mutation.log"; fail=1; fi

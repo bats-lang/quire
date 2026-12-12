@@ -22,7 +22,12 @@ export const INSTANCE_VARIABLE = 'QUIRE_FLIGHT_INSTANCE';
 const ROOT_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'flight-tracefs.js');
 const ROOT_MS = 60000;
 export const ROOT_MOST_MS = ROOT_MS;
-export const TRACE_END_MS = 15000;
+export const TRACE_END_MS = 15000; // for Chrome to answer `Tracing.end` (a command of the DevTools protocol)
+// For `Tracing.tracingComplete` after it: an event Chrome always sends, so the wait is for Chrome, not a guess at its speed. A renderer in a group stop (the
+// frozen renderer this recorder exists for) hands over nothing, and Chrome gives up on it by its own timeout of 5 s before it exports the ring (measured: 5.1 s
+// with one stopped renderer in an idle browser, 9.7 s with fifteen whose pages had just made traffic; run 48717870072 of the merge queue, a loaded runner,
+// took over 15 s). The bound is only there so a browser that never answers does not hold a capture for ever, and says how long it waited.
+export const TRACE_COMPLETE_MS = 60000;
 export const TRACE_BUFFER_KB = 32768;
 // devtools.timeline adds ResourceSendRequest and ResourceFinish: a fetch a service worker never answers reaches no network layer, so only these show it (+1%)
 // input and latencyInfo (quire#1079) hold the browser's side of a press: RenderWidgetHostImpl::ForwardMouseEvent and InputRouterImpl::FilterAndSendWebInputEvent
@@ -146,8 +151,8 @@ export async function keepBrowserTrace(browser, out) {
     const complete = new Promise((resolve) => session.once('Tracing.tracingComplete', resolve));
     const ended = await within(session.send('Tracing.end'), TRACE_END_MS);
     if (ended.timedOut || ended.error) return { unavailable: `Tracing.end ${ended.error || `was not answered within ${TRACE_END_MS} ms`}` };
-    const done = await within(complete, TRACE_END_MS);
-    if (!done.value) return { unavailable: `the browser did not finish the trace within ${TRACE_END_MS} ms` };
+    const done = await within(complete, TRACE_COMPLETE_MS);
+    if (!done.value) return { unavailable: `the browser did not finish the trace within ${TRACE_COMPLETE_MS} ms` };
     const flushed = done.value;
     // read the stream out chunk by chunk into the gzip file
     const parts = [];
@@ -180,7 +185,7 @@ export async function keepBoth(browser, pathFor, env = process.env) {
 
 /**
  * keepBoth that says which step it is in: `stage('kernel ring')` before the ring's snapshot (which waits for the ring lock, up to LOCK_MOST_MS, and then
- * reads the ring) and `stage('browser trace')` before the browser's trace (up to two TRACE_END_MS), so a caller that waits for the record can name the step
+ * reads the ring) and `stage('browser trace')` before the browser's trace (up to TRACE_END_MS and TRACE_COMPLETE_MS), so a caller that waits for the record can name the step
  * that held it (quire#1055: a record not made in 60 s after a browser was killed said nothing of why).
  */
 export async function keepBothStaged(browser, pathFor, env, stage) {
