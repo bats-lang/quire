@@ -27,8 +27,9 @@ import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
-import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, wanted } from './flight-recorder.js';
-import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, READ_MOST, TEARDOWN_MOST_MS, whichExecutable } from './stall-capture.js';
+import { LOOP_MODULE, calibrate } from './calibration.js';
+import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
+import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
 
 /** Resolves when the child has been started (its program is running). */
 const started = (child) => once(child, 'spawn');
@@ -422,6 +423,50 @@ test('a frozen renderer\'s capture holds the flight recorder\'s kernel ring and 
   await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
 });
 
+// Keyword: flight recorder. quire#1422: a renderer whose script ran 2.4 times slower than the others left a trace of Chrome's ring that could not
+// say what V8 ran (no V8 category). The ring holds the CPU profiler's samples (the stacks of the JS and wasm functions each renderer ran) and the
+// wasm module's compiles, so the trace kept for the next slow opening names what its time went to. The browser is one of the test's own, so the
+// ring of the run's browser goes on as it was.
+test('Chrome\'s ring holds what V8 ran: the samples of a page\'s script and of its wasm, and the wasm module\'s compile (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
+  desktopOnly(testInfo);
+  const browser = await playwright.chromium.launch(launchOptions);
+  try {
+    const started = await startBrowserTrace(browser, { QUIRE_FLIGHT: '1' });
+    expect(started && started.session, JSON.stringify(started && started.unavailable)).toBeTruthy();
+    const page = await browser.newPage();
+    await page.setContent('<p>script</p>');
+    // 200 calls of a million rounds: about 300 ms on a worker's machine, so the profiler (a sample every 0.2 to 1 ms) samples it many times
+    const total = await page.evaluate(async (bytes) => {
+      const { instance } = await WebAssembly.instantiate(new Uint8Array(bytes), {});
+      function quireBusyScript() {
+        let sum = 0;
+        for (let call = 0; call < 200; call += 1) sum = (sum + instance.exports.f(1000000)) | 0;
+        return sum;
+      }
+      return quireBusyScript();
+    }, LOOP_MODULE);
+    expect(typeof total, 'the script ran').toBe('number');
+    const kept = await keepBrowserTrace(browser, testInfo.outputPath('browser-trace.json.gz'));
+    expect(kept.file, JSON.stringify(kept)).toBeTruthy();
+    const events = traceEvents(gunzipSync(readFileSync(kept.file)).toString());
+    const frames = events.filter((event) => event.name === 'ProfileChunk').flatMap((event) => ((event.args.data.cpuProfile || {}).nodes || []).map((node) => node.callFrame));
+    expect(frames.map((frame) => frame.functionName), 'the CPU profile samples the page\'s script').toContain('quireBusyScript');
+    expect(frames.filter((frame) => frame.codeType === 'wasm').length, 'and the wasm it calls').toBeGreaterThan(0);
+    const wasm = events.filter((event) => /wasm/.test(event.cat || '')).map((event) => event.name);
+    expect(wasm, 'the module\'s compile').toContain('wasm.AsyncCompile');
+    // and the reading written beside the trace (the failed test's attachment flight-browser-script): the page's thread, its script's stack the one sampled most
+    expect(kept.scriptFile, JSON.stringify(kept)).toBe(`${kept.file}.script.json`);
+    const script = JSON.parse(readFileSync(kept.scriptFile, 'utf8'));
+    const busy = script.threads.find((thread) => thread.stacks.some((each) => each.stack.includes('quireBusyScript')));
+    expect(busy, JSON.stringify(script.threads.map((thread) => thread.stacks.slice(0, 2)))).toBeTruthy();
+    expect(busy.stacks[0].stack, 'the stack sampled most is the script\'s call of the wasm').toMatch(/quireBusyScript .*> wasm-function\[0\] wasm:\/\//);
+    expect(busy.stacks[0].samples, `${busy.samples} samples in ${busy.sampledMs} ms`).toBeGreaterThan(10);
+    expect(script.wasm[busy.pid], 'the wasm events of the page\'s process').toEqual(expect.objectContaining({ 'wasm.AsyncCompile': 1 }));
+  } finally {
+    await browser.close();
+  }
+});
+
 test('the kernel ring starts for a process tree, keeps its futex calls and wakeups, and is removed (#575)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   const env = { CI: 'true' };
@@ -443,6 +488,56 @@ test('the kernel ring starts for a process tree, keeps its futex calls and wakeu
     expect(seen.header).not.toBeNull();
     expect(seen.events).not.toBeNull();
     expect(seen.clock, 'timestamps are CLOCK_MONOTONIC (the clock of Chrome\'s trace)').not.toBeNull();
+  } finally {
+    const stopped = await stopKernel(started);
+    expect(stopped.removed, JSON.stringify(stopped)).toBe(true);
+  }
+});
+
+// run 48927501328 (evidence-real.spec.js:695): V8's profiler thread in every renderer (quire#1422) made the ring take 3 times main's events, so a snapshot
+// outlasted its limit; its own switches, wakeups, signals and futex calls are not recorded, and a thread of another name doing the same is (quire#1427)
+test('the kernel ring leaves out what V8\'s profiler thread does, and keeps a thread of another name doing the same (quire#1427, profiler thread)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const env = { CI: 'true' };
+  const started = await startKernel(env);
+  if (!started.instance) {
+    expect(started.error, 'the ring says why it did not start').toMatch(/\w{4}/);
+    return;
+  }
+  try {
+    // two threads of a child (the ring follows this process's children), each named, each a timed futex wait and a signal to the main thread 300 times
+    const threads = [
+      'import ctypes, signal, threading',
+      'libc = ctypes.CDLL(None)',
+      'signal.signal(signal.SIGPROF, lambda *each: None)',
+      'main = threading.get_ident()',
+      'def run(name):',
+      '    libc.prctl(15, name.encode(), 0, 0, 0)',
+      '    event = threading.Event()',
+      '    for _ in range(300):',
+      '        event.wait(0.001)',
+      '        signal.pthread_kill(main, signal.SIGPROF)',
+      'each = [threading.Thread(target=run, args=(name,)) for name in ("v8:ProfEvntProc", "v8:Control")]',
+      'for thread in each: thread.start()',
+      'for thread in each: thread.join()',
+    ].join('\n');
+    const child = spawnSync('python3', ['-c', threads], { timeout: 30000 });
+    expect(child.status, String(child.stderr)).toBe(0);
+    const out = testInfo.outputPath('kernel.txt.gz');
+    const kept = await keepKernel(out, env);
+    expect(kept.error, JSON.stringify(kept)).toBeUndefined();
+    // read by what each event recorded, the names of a switch and of the woken task, and the sender of a signal (sent once the thread has its name):
+    // a line's task is printed with the name its pid has when the ring is read, so a switch made before the thread took its name (`prev_comm=python3`)
+    // is printed as the thread's (run 48931276275)
+    const count = { 'v8:ProfEvntProc': 0, 'v8:Control': 0 };
+    for (const line of gunzipSync(readFileSync(out)).toString('utf8').split('\n')) {
+      for (const name of Object.keys(count)) {
+        const recorded = new RegExp(`(prev_comm|next_comm)=${name} |sched_wakeup: comm=${name} |^\\s*${name}-\\d+ .*signal_generate:`);
+        if (recorded.test(line)) count[name] += 1;
+      }
+    }
+    expect(count['v8:Control'], 'the other thread\'s switches, wakeups and signals are kept').toBeGreaterThan(300);
+    expect(count['v8:ProfEvntProc'], 'the profiler thread\'s are not').toBe(0);
   } finally {
     const stopped = await stopKernel(started);
     expect(stopped.removed, JSON.stringify(stopped)).toBe(true);
@@ -1187,6 +1282,93 @@ test('the runner\'s samples taken under the name of an earlier test remain after
   const samples = runnerLoad(60000).samples;
   expect(samples.some((each) => each.test === 'an earlier test'), 'the earlier test\'s samples are still there').toBe(true);
   expect(samples[samples.length - 1].test, 'and the later ones say no test').toBe('');
+});
+
+// quire#1422: a renderer that ran the app 2.4 times slower than the others left a runner-load.json that said it used a core, and not whether in user
+// or system time or what it faulted: a process in a state of its own (memory, pages) shows in those, a slow script does not.
+test('each browser process of a sample says its user and system seconds and its page faults (quire#1422)', async ({ page, browser }) => {
+  await page.setContent('<!doctype html><title>Busy</title><p>Busy</p>');
+  // this page's renderer, in this test's samples: the window holds the worker's earlier renderers too, and one that only ran the profiler's
+  // signal handlers used system time alone (run 48924361996, quire#1427)
+  const pids = await rendererPids(browser);
+  const leave = sampleRunner('user and system');
+  try {
+    const mine = () => runnerLoad(60000).samples.filter((each) => each.test === 'user and system').flatMap((each) => each.browserProcesses || [])
+      .filter((each) => each.kind === 'renderer' && pids.includes(each.pid) && typeof each.userSeconds === 'number');
+    await expect.poll(async () => {
+      await page.evaluate(() => { const until = performance.now() + 300; let sum = 0; while (performance.now() < until) sum = (sum + 1) | 0; return sum; });
+      return mine().some((each) => each.userSeconds > 0);
+    }, { message: 'the script ran in user time', timeout: 30000 }).toBe(true);
+    const renderer = mine().find((each) => each.userSeconds > 0);
+    expect(renderer.userSeconds + renderer.systemSeconds, 'the two are the process\'s CPU time').toBeCloseTo(renderer.cpuSeconds, 2);
+    expect(Number.isInteger(renderer.minorFaults) && renderer.minorFaults >= 0, `minor faults ${renderer.minorFaults}`).toBe(true);
+    expect(Number.isInteger(renderer.majorFaults) && renderer.majorFaults >= 0, `major faults ${renderer.majorFaults}`).toBe(true);
+  } finally {
+    leave();
+  }
+});
+
+// quire#1422: the profiler's category made V8's profiler thread (v8:ProfEvntProc) sample every renderer, 0.13 to 0.15 s of CPU a second in one that did nothing, over
+// FROZEN_CPU_SECONDS, so a hung or idle renderer was presumed busy (run 48716876378: stall-capture.spec.js:725, :777, :805 and :844). A reading is of /proc's threads
+// here, a tree written for it, so no speed of a runner is in it.
+test('the CPU the profiler thread used is not the renderer\'s: a renderer that only profiled is idle, one that ran script is not (quire#1422)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'proc-'));
+  const write = (pid, threads) => {
+    for (const [tid, comm, ticks] of threads) {
+      mkdirSync(`${root}/${pid}/task/${tid}`, { recursive: true });
+      // the fields after "(comm) ": state, then 11 more before utime (fields[11]) and stime (fields[12])
+      writeFileSync(`${root}/${pid}/task/${tid}/stat`, `${tid} (${comm}) S 1 1 1 0 -1 0 0 0 0 0 ${ticks} 0 0 0 20 0 1 0 0 0 0\n`);
+      writeFileSync(`${root}/${pid}/task/${tid}/comm`, `${comm}\n`);
+    }
+  };
+  try {
+    write(10, [[10, 'chrome-headless', 1], [11, 'v8:ProfEvntProc', 100], [12, 'Compositor', 5]]);
+    const before = threadTicks(10, root);
+    expect([...before.keys()].sort(), 'every thread is read').toEqual(['10', '11', '12']);
+    expect(before.get('11'), 'with its name and its ticks').toEqual({ comm: 'v8:ProfEvntProc', ticks: 100 });
+    write(10, [[10, 'chrome-headless', 1], [11, 'v8:ProfEvntProc', 114], [12, 'Compositor', 5], [13, 'v8:ProfEvntProc', 2]]);
+    const idle = threadTicks(10, root);
+    expect(profilerSeconds(before, idle), 'the profiler thread\'s 14 ticks and a new one\'s 2').toBeCloseTo(0.16, 5);
+    write(10, [[10, 'chrome-headless', 60], [11, 'v8:ProfEvntProc', 114], [12, 'Compositor', 5], [13, 'v8:ProfEvntProc', 2]]);
+    expect(profilerSeconds(idle, threadTicks(10, root)), 'the main thread\'s ticks are the page\'s, not taken off').toBe(0);
+    expect(() => threadTicks(99, root), 'a process that is gone is an error, not an empty answer').toThrow(/ENOENT/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// quire#1422, red first: the ring's profiler category starts V8's profiler thread in every renderer; the CPU of a renderer that does nothing must not hold it.
+// The browser is one of the test's own, with the ring's categories on; `rendererCpu` is what the stall watch reads. A rendererCpu that does not take the
+// profiler thread off reads the 0.1 to 0.15 s a second the profiler used as the page's, and an idle renderer is over FROZEN_CPU_SECONDS.
+test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running, uses less CPU than a renderer that is busy (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
+  desktopOnly(testInfo);
+  const browser = await playwright.chromium.launch(launchOptions);
+  try {
+    const started = await startBrowserTrace(browser, { QUIRE_FLIGHT: '1' });
+    expect(started && started.session, JSON.stringify(started && started.unavailable)).toBeTruthy();
+    const page = await browser.newPage();
+    await page.setContent('<p>idle</p>');
+    const idle = (await rendererCpu(browser, 2000)).filter((process) => process.type === 'renderer');
+    expect(idle.length, 'the page\'s renderer').toBeGreaterThan(0);
+    expect(Math.max(...idle.map((process) => process.profilerSeconds || 0)), 'the profiler thread used CPU in an idle renderer, and it was taken off').toBeGreaterThan(0);
+    expect(Math.max(...idle.map((process) => process.cpuSeconds)), `the idle renderer's CPU in 2 s, ${JSON.stringify(idle)}`).toBeLessThan(FROZEN_CPU_SECONDS * 2);
+    const running = page.evaluate(() => { const end = Date.now() + 2500; while (Date.now() < end); });
+    const busy = (await rendererCpu(browser, 2000)).filter((process) => process.type === 'renderer');
+    await running;
+    expect(Math.max(...busy.map((process) => process.cpuSeconds)), `a renderer that runs script for 2 s is not idle, ${JSON.stringify(busy)}`).toBeGreaterThan(1);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('the calibration times a script loop and a wasm loop in the page and gives the same sum each time (quire#1422)', async ({ page }) => {
+  const first = await calibrate(page);
+  const second = await calibrate(page);
+  for (const each of [first, second]) {
+    for (const name of ['scriptMs', 'wasmMs', 'wasmFirstMs']) expect(Number.isInteger(each[name]) && each[name] >= 0, `${name} ${each[name]}`).toBe(true);
+    expect(each.wasmMs, 'the first call is part of the wasm total').toBeGreaterThanOrEqual(each.wasmFirstMs);
+  }
+  expect(second.checksum, 'the loops are the same work each time').toBe(first.checksum);
 });
 
 test('an attempt says the metrics are not available, as the watch makes no DevTools client', async ({ page }) => {

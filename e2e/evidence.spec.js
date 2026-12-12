@@ -19,16 +19,17 @@ import { createGunzip, createGzip, gunzipSync, gzipSync } from 'node:zlib';
 import { createInterface } from 'node:readline';
 import { test, expect } from './fixtures.js';
 import { arm, capture, CAPTURE_MOST_MS, CRASH_RECORD_MOST_MS, NATIVE_MOST_MS, stallWatch as makeWatch } from './stall-capture.js';
-import { capabilities, diskEvidence, evidenceCheckBinary, evidenceCheckRun, incompleteCapture, missingEvidence, pageState, parseBlocked, symbolEvidence } from './evidence.js';
+import { callOfThread, capabilities, diskEvidence, evidenceCheckBinary, evidenceCheckRun, incompleteCapture, missingEvidence, pageState, parseBlocked, parseFutexSyscall, symbolEvidence } from './evidence.js';
 import { pixelDiff } from './relaunch.js';
-import { futexAnalysis, inputPathOf, ringContent, ringReach, traceEvents } from './flight-recorder.js';
+import { futexAnalysis, inputPathOf, ringContent, ringReach, scriptOf, traceEvents, SCRIPT_STACKS_MOST, SCRIPT_THREADS_MOST } from './flight-recorder.js';
 import { callerOf, pressesOf } from './press-record.js';
 import { INSTANCE_VARIABLE, OUT_VARIABLE, keepBoth, keepKernel, nowSeconds, pauseInstance, readSyscall, ringSeen, ringState, ringStats, startBrowserTrace, startKernel, startWatchdog, stopKernel, stopWatchdog, wanted } from './flight-recorder.js';
+import * as watchdogModule from './flight-watchdog.js';
 import { RING_LINES, Watchdog } from './flight-watchdog.js';
 import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } from './preflight.js';
 import { startBlockedProcess } from './blocked-process.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
-import { LINES_KEPT, LOCK_NAME, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, LOCK_FAILED_PREFIX, lockFailuresIn, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
+import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
 
 /**
@@ -36,16 +37,15 @@ import { COST_FILE } from './preflight.js';
  * written as files, `sidecar` as the runner's records, `fatal` as the monitor's note, and the program runs in a directory of its own.
  * Answers the fields it names missing, its exit status and its whole text (its summary too, on standard output).
  */
-function jobCheck(testInfo, reports, sidecar = [], { requireReport = false, fatal = [], unlocked = [], requireCapture = false, summary = null, group = '', relativeTo = null } = {}) {
+function jobCheck(testInfo, reports, sidecar = [], { requireReport = false, fatal = [], requireCapture = false, summary = null, group = '', relativeTo = null } = {}) {
   const base = testInfo.outputPath(`job-${(jobCheck.count = (jobCheck.count || 0) + 1)}`);
   const cwd = relativeTo || join(base, 'cwd');
   mkdirSync(join(base, 'cwd', 'test-results', 'runner-evidence'), { recursive: true });
   mkdirSync(cwd, { recursive: true });
   const files = reports.map((report, at) => { const path = join(base, `report-${at}.json`); writeFileSync(path, JSON.stringify(report)); return path; });
   if (sidecar.length) writeFileSync(join(base, 'cwd', 'test-results', 'runner-evidence', 'runner-evidence-1.json'), JSON.stringify(sidecar));
-  if (fatal.length || unlocked.length) mkdirSync(join(cwd, 'flight-watchdog'), { recursive: true });
+  if (fatal.length) mkdirSync(join(cwd, 'flight-watchdog'), { recursive: true });
   if (fatal.length) writeFileSync(join(cwd, 'flight-watchdog', 'FATAL.txt'), `EVIDENCE MISSING: ${fatal[0]}\n`);
-  for (const [at, text] of unlocked.entries()) writeFileSync(join(cwd, 'flight-watchdog', `${LOCK_FAILED_PREFIX}${at}`), `${text}\n`);
   const args = [...files, '--results', join(base, 'cwd', 'test-results')];
   if (requireReport) args.push('--require-report');
   if (requireCapture) args.push('--require-capture');
@@ -634,12 +634,77 @@ test('the watchdog counts the CPU of the main thread, not of the process: a froz
   expect(written, 'the main thread used no CPU for 11 s').toHaveLength(1);
   const report = JSON.parse(readFileSync(join(out, written[0]), 'utf8'));
   expect(report.reason).toMatch(/process 200: the main thread has been in an untimed wait \(futex\) with no CPU used for 11000 ms/);
-  // and a main thread that does use CPU starts the clock again
+  // and a main thread that does use CPU (a second in 5 s) starts the clock again
   const busy = new Watchdog({ root: 100, out: testInfo.outputPath('busy'), proc, sustainMs: 10000, stacks: false });
   await busy.scan(0);
-  lay(200, 100, 'chrome', 'chrome --type=renderer', 50, 13, futex);
+  lay(200, 100, 'chrome', 'chrome --type=renderer', 150, 112, futex);
   await busy.scan(5000);
-  expect(await busy.scan(11000), 'the main thread used a tick at 5 s: 6 s since').toEqual([]);
+  expect(await busy.scan(11000), 'the main thread used a second at 5 s: 6 s since').toEqual([]);
+  // the signals of V8's profiler are a tick or two now and then on a main thread that waits (quire#1422: 8 ticks in 4 s), which is not CPU used: reported
+  const profiled = new Watchdog({ root: 100, out: testInfo.outputPath('profiled'), proc, sustainMs: 10000, stacks: false });
+  lay(200, 100, 'chrome', 'chrome --type=renderer', 150, 112, futex);
+  await profiled.scan(0);
+  lay(200, 100, 'chrome', 'chrome --type=renderer', 150, 116, futex);
+  expect(await profiled.scan(5000), 'four ticks in 5 s are waiting, 6 s short of the 10 s').toEqual([]);
+  lay(200, 100, 'chrome', 'chrome --type=renderer', 150, 124, futex);
+  expect(await profiled.scan(11000), 'twelve ticks in 11 s are waiting: reported').toHaveLength(1);
+});
+
+test('a main thread found running a signal handler of V8\'s profiler, however long, keeps its wait: the tick rate decides, and the report has the scan\'s read (quire#1427)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // a /proc of its own: the runner (100) and its renderer (200), whose main thread waits in an untimed futex and is found in a signal handler now and then
+  const proc = testInfo.outputPath('proc');
+  const stat = (pid, parent, comm) => `${pid} (${comm}) S ${parent} 0 0 0 0 0 0 0 0 0 5 0 0 0 20 0 1 0 0\n`;
+  for (const [pid, parent, comm, cmdline] of [[100, 1, 'node', 'node runner'], [200, 100, 'chrome', 'chrome --type=renderer']]) {
+    mkdirSync(join(proc, String(pid), 'task', String(pid)), { recursive: true });
+    writeFileSync(join(proc, String(pid), 'stat'), stat(pid, parent, comm));
+    writeFileSync(join(proc, String(pid), 'cmdline'), cmdline.replace(/ /g, '\0'));
+    writeFileSync(join(proc, String(pid), 'task', String(pid), 'stat'), stat(pid, parent, comm));
+    writeFileSync(join(proc, String(pid), 'task', String(pid), 'syscall'), '0 0x0\n');
+  }
+  const futex = '202 0x7ffe9ead5e30 0x189 0x0 0x0 0x0 0xffffffff 0x7ffe9ead5ba0 0x7fdeb3e98e51\n';
+  // what the main thread's syscall file says in each scan: the futex at its first read (none at 5 s), and `running` on every read after it, however many:
+  // a handler that the scheduler keeps the thread in for as long as any re-read takes
+  const firsts = { 0: [futex], 5000: [], 11000: [futex] };
+  let answers = [];
+  const main = join(proc, '200', 'task', '200', 'syscall');
+  const read = (path) => (path === main ? answers.shift() ?? 'running\n' : readFileSync(path, 'utf8'));
+  const out = testInfo.outputPath('reports');
+  const dog = new Watchdog({ root: 100, out, proc, sustainMs: 10000, stacks: false, read });
+  const scan = (now) => { answers = [...firsts[now]]; return dog.scan(now); };
+  expect(await scan(0)).toEqual([]);
+  expect(await scan(5000), 'a scan that finds the thread in the handler on every read does not end the wait: no CPU was used').toEqual([]);
+  const written = await scan(11000);
+  expect(written, 'the main thread has waited since 0').toHaveLength(1);
+  const report = JSON.parse(readFileSync(join(out, written[0]), 'utf8'));
+  expect(report.reason).toMatch(/process 200: the main thread has been in an untimed wait \(futex\) with no CPU used for 11000 ms/);
+  expect(report.threads.find((thread) => thread.tid === 200).syscall, 'the report\'s main thread is the scan\'s read of it').toBe(futex.trim());
+});
+
+test('the call a main thread waits in is read past the signals of V8\'s profiler, however long the scheduler keeps it in a handler: only a thread that used CPU over a wait reads running (quire#1427)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const futex = '202 0x7ffe9ead5e30 0x189 0x0 0x0 0x0 0xffffffff 0x7ffe9ead5ba0 0x7fdeb3e98e51';
+  // a thread played read by read: `lines` its syscall file, `count(clock)` its ticks, and the clock moving 1 ms at each read
+  const play = (lines, count) => {
+    let clock = 0;
+    const reads = [];
+    const read = (path) => { reads.push(path); clock += 1; return lines.length ? lines.shift() : 'running\n'; };
+    return { reads, call: () => watchdogModule.waitedCall(200, { proc: '/fake', read, ticks: () => count(clock), now: () => clock }) };
+  };
+  // the queue's red (run 48946168166): a renderer hung in a synchronous XHR, read while its main thread ran a SIGPROF handler
+  const queue = play(['running\n', 'running\n', `${futex}\n`], () => 40);
+  expect(queue.call().trim(), 'the wait after the handler').toBe(futex);
+  expect(queue.reads, 'the main thread\'s file, read until it waits').toEqual(Array(3).fill('/fake/200/task/200/syscall'));
+  // a loaded runner: the thread waits 2 s for a CPU to run its handler on, and is charged no tick meanwhile
+  const loaded = play([...Array(2000).fill('running\n'), `${futex}\n`], () => 40);
+  expect(loaded.call().trim(), 'a thread kept runnable but off the CPU is still the thread that waits').toBe(futex);
+  // a tick charged to the handler right away is not a thread that runs
+  const charged = play(['running\n', 'running\n', `${futex}\n`], (clock) => 40 + (clock > 1 ? 1 : 0));
+  expect(charged.call().trim(), 'one tick is within what a read in whole ticks can be over').toBe(futex);
+  // a main thread that runs script: a tick each 10 ms, and its file says running at every read
+  const busy = play([], (clock) => 40 + Math.floor(clock / 10));
+  expect(busy.call().trim(), 'a thread that used CPU over a wait runs').toBe('running');
+  expect(busy.reads.length, 'it is known to run once two ticks are over the wait\'s share').toBeLessThan(40);
 });
 
 test('a watchdog run under sudo gives its output to the invoking user: the directories it makes, the heartbeat, a stall and a report (quire#767)', async ({}, testInfo) => {
@@ -748,65 +813,34 @@ test('a chown that fails for good is said once for its path and kept in a bounde
   expect(said.length, 'each path is said once').toBe(new Set(said).size);
 });
 
-test('a ring lock that cannot be had in its limit leaves a record, runs the action, and is the job\'s failure', async ({}, testInfo) => {
+test('a ring lock that is free is had at once, and given back (ring lock)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  const dir = testInfo.outputPath('lock');
-  mkdirSync(dir, { recursive: true });
-  // another capture holds the lock, and renewed it just now: it is not stale, so it is waited for until the limit
-  writeFileSync(join(dir, LOCK_NAME), `${new Date().toISOString()} 4242\n`);
-  const began = Date.now();
-  const said = [];
-  const write = console.error;
-  console.error = (...line) => said.push(line.join(' '));
-  let ran;
-  try { ran = withRingLock(dir, () => 'ran', { most: 300, stale: 60000 }); } finally { console.error = write; }
-  expect(ran, 'the action runs without the lock').toBe('ran');
-  expect(Date.now() - began, 'it waited for the limit and no longer').toBeGreaterThanOrEqual(290);
-  const records = lockFailuresIn(dir);
-  expect(records).toHaveLength(1);
-  expect(records[0].text).toMatch(/did not get the ring lock in \d+ ms \(limit 300 ms; the lock said: .* 4242\)/);
-  expect(said.join('\n'), 'and a line says so').toMatch(/^\[ring lock\] .*did not get the ring lock/);
-  expect(existsSync(join(dir, LOCK_NAME)), 'the other holder\'s lock is not taken down').toBe(true);
-  // the job-level check names it, with no report needed to hold it
-  const unlocked = lockFailuresIn(dir).map((each) => each.text);
-  expect(fieldsOf(testInfo, [], [], { unlocked })[0]).toMatch(/^ring lock \(.*did not get the ring lock/);
-  // and a lock that is free is had at once, with no record
   const free = testInfo.outputPath('free');
   mkdirSync(free, { recursive: true });
-  expect(withRingLock(free, () => 'ran', { most: 300 })).toBe('ran');
-  expect(lockFailuresIn(free)).toEqual([]);
+  expect(withRingLock(free, () => 'ran')).toBe('ran');
   expect(existsSync(join(free, LOCK_NAME)), 'and given back').toBe(false);
 });
 
-test('a ring lock that is empty, is not a time, or is older than the stale limit is taken; a live one is refused (ring lock, unreadable lock)', async ({}, testInfo) => {
+test('a ring lock that is empty, is not a time, or is older than the stale limit is taken; a live one is waited for until it is stale (ring lock, unreadable lock)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  const limits = { most: 1500, stale: 60000 };
+  const limits = { stale: 60000 };
   const taken = (name, content) => {
     const dir = testInfo.outputPath(name);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, LOCK_NAME), content);
-    const result = { ran: withRingLock(dir, () => 'ran', limits), records: lockFailuresIn(dir) };
+    const result = { ran: withRingLock(dir, () => 'ran', limits) };
     return { ...result, left: existsSync(join(dir, LOCK_NAME)) };
   };
   // a run that hit ENOSPC while writing the lock leaves it empty
-  expect.soft(taken('empty', ''), 'an empty lock is taken, with no record').toEqual({ ran: 'ran', records: [], left: false });
-  expect.soft(taken('text', 'not-a-time 99\n'), 'a lock with text that is not a number is taken').toEqual({ ran: 'ran', records: [], left: false });
+  expect.soft(taken('empty', ''), 'an empty lock is taken').toEqual({ ran: 'ran', left: false });
+  expect.soft(taken('text', 'not-a-time 99\n'), 'a lock with text that is not a number is taken').toEqual({ ran: 'ran', left: false });
   const old = new Date(Date.now() - 120000).toISOString();
-  expect.soft(taken('old', `${old} 4242\n`), 'a lock older than the stale limit is taken').toEqual({ ran: 'ran', records: [], left: false });
-  // a live lock (younger than the limit) is still refused: the limit passes, a record is left, and the lock stays
-  const write = console.error;
-  console.error = () => {};
-  let refused;
-  try {
-    const dir = testInfo.outputPath('live-again');
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, LOCK_NAME), `${new Date().toISOString()} 4242\n`);
-    refused = { ran: withRingLock(dir, () => 'ran', { most: 300, stale: 60000 }), records: lockFailuresIn(dir), left: existsSync(join(dir, LOCK_NAME)) };
-  } finally { console.error = write; }
-  expect(refused.ran, 'the action still runs').toBe('ran');
-  expect(refused.records, 'a live lock is not taken: a record says it was not had').toHaveLength(1);
-  expect(refused.records[0].text).toMatch(/did not get the ring lock .*4242\)/);
-  expect(refused.left, 'and the live holder\'s lock stays').toBe(true);
+  expect.soft(taken('old', `${old} 4242\n`), 'a lock older than the stale limit is taken').toEqual({ ran: 'ran', left: false });
+  // a live lock that is not renewed is waited for, on the test's clock, until it is older than the stale limit, and then taken
+  const dir = testInfo.outputPath('live-again');
+  mkdirSync(dir, { recursive: true });
+  const live = playAgainstWaiter(dir, [[0, 'write', 'NOW']], limits);
+  expect.soft(live.elapsed, 'a live lock is not taken while it is younger than the stale limit').toBeGreaterThan(limits.stale);
 });
 
 // CI's run 48404368280 (#1386): the watchdog held the lock for its capture and its loop stood still for 669 ms with the disk stalled (host-stalls: io full 739 ms); the
@@ -910,7 +944,8 @@ const RECREATED_GIVEN_BACK_AT_MS = RECREATED_AT_MS + RECREATED_VALID_AFTER_MS + 
 // unreadable past its window.) `steps` is [[ms, action, content]], `ms` on the test's clock from the start; the steps at 0 are played before the first read.
 // 'write' writes `content` ('NEW' with an exclusive create; 'NOW' becomes the test's time and this process), 'swap' puts another holder's lock in the first
 // one's place at one instant, 'recreate' makes the lock again with the first one's inode and content (`reused` is its outcome), and 'unlink' gives it back.
-// Answers the test's time at which the waiter had the lock (`elapsed`) and the records of a lock not had.
+// Answers the test's time at which the waiter had the lock (`elapsed`).
+const WAITER_BOUND_MS = 300000;
 const playAgainstWaiter = (dir, steps, limits) => {
   const path = join(dir, LOCK_NAME);
   const begun = Date.now();
@@ -926,13 +961,15 @@ const playAgainstWaiter = (dir, steps, limits) => {
     }
   };
   play();
-  const ran = withRingLock(dir, () => ({ elapsed: clock - begun }), { ...limits, now: () => clock, pause: (ms) => { clock += ms; play(); } });
-  return { ...ran, ...played, records: lockFailuresIn(dir) };
+  // a waiter that never gets the lock ends the test on the test's clock, never in a loop that does not end
+  const pause = (ms) => { clock += ms; if (clock - begun > WAITER_BOUND_MS) throw new Error(`the waiter had no lock in ${clock - begun} ms of the test's clock`); play(); };
+  const ran = withRingLock(dir, () => ({ elapsed: clock - begun }), { ...limits, now: () => clock, pause });
+  return { ...ran, ...played };
 };
 
 test('a ring lock that is unreadable only briefly, or that another holder replaced while its timer ran, is not taken (ring lock, unreadable lock)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  const limits = { most: 3000, stale: 60000 };
+  const limits = { stale: 60000 };
   const outcome = (name, steps) => {
     const dir = testInfo.outputPath(name);
     mkdirSync(dir, { recursive: true });
@@ -941,14 +978,12 @@ test('a ring lock that is unreadable only briefly, or that another holder replac
   // a live holder that has made its lock and has not written it yet (empty for 40 ms): the waiter waits for its release
   const brief = outcome('brief', [[0, 'write', 'NEW'], [UNREADABLE_BRIEF_MS, 'write', 'NOW'], [REPLACEMENT_GIVEN_BACK_AT_MS, 'unlink']]);
   expect.soft(brief.elapsed, 'a lock unreadable for less than the window is waited for, not taken').toBeGreaterThanOrEqual(REPLACEMENT_GIVEN_BACK_AT_MS);
-  expect.soft(brief.records, 'and no record').toEqual([]);
   // one unreadable lock is seen, given back, and another holder's lock begins unreadable: that is a new lock, its timer starts again
   const replaced = outcome('replaced', [
     [0, 'write', 'NEW'],
     [REPLACED_AT_MS, 'swap', 'partial'], [REPLACEMENT_VALID_AT_MS, 'write', 'NOW'], [REPLACEMENT_GIVEN_BACK_AT_MS, 'unlink'],
   ]);
   expect.soft(replaced.elapsed, 'the other holder\'s lock is not taken down while it is live').toBeGreaterThanOrEqual(REPLACEMENT_GIVEN_BACK_AT_MS);
-  expect.soft(replaced.records, 'and no record').toEqual([]);
 });
 
 test('a waiter that takes the lock whenever it finds the path free is let in by the old re-creation and never by the new one (ring lock, unreadable lock)', async ({}, testInfo) => {
@@ -978,10 +1013,30 @@ test('a ring lock re-created with the same inode and still unreadable when the f
   const ran = playAgainstWaiter(dir, [
     [0, 'write', 'NEW'], [RECREATED_AT_MS, 'recreate'],
     [RECREATED_AT_MS + RECREATED_VALID_AFTER_MS, 'write', 'NOW'], [RECREATED_GIVEN_BACK_AT_MS, 'unlink'],
-  ], { most: 3000, stale: 60000 });
+  ], { stale: 60000 });
   expect(ran.reused, `the lock was made again with the inode of the first (${ran.probes})`).toBe('reused');
   expect.soft(ran.elapsed, 'the re-created lock is not taken down while its holder is live: the waiter has it only once it is given back').toBeGreaterThanOrEqual(RECREATED_GIVEN_BACK_AT_MS);
-  expect.soft(ran.records, 'and no record').toEqual([]);
+});
+
+// CI's run 48933408890 (quire#1427): the stall capture of a freeze read a snapshot of 4,694,542 events for 44 s, renewing its lock every LOCK_RENEW_MS; the watchdog
+// gave up waiting at the old limit of 40 s, swapped and read the snapshot without the lock, and the two captures' renames of one segment crossed (ENOENT).
+// A holder that renews is live however long it holds: the waiter waits for it on the test's clock, past that limit, and has the lock once it is given back.
+const RENEWED_FOR_MS = 45000;
+
+test('a ring lock that its holder keeps renewing is waited for however long it is held (ring lock, renewing holder)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const dir = testInfo.outputPath('renewing');
+  mkdirSync(dir, { recursive: true });
+  const steps = [];
+  for (let at = 0; at < RENEWED_FOR_MS; at += LOCK_RENEW_MS) steps.push([at, 'write', 'NOW']);
+  steps.push([RENEWED_FOR_MS, 'unlink']);
+  const said = [];
+  const write = console.error;
+  console.error = (...line) => said.push(line.join(' '));
+  let ran;
+  try { ran = playAgainstWaiter(dir, steps, {}); } finally { console.error = write; }
+  expect.soft(ran.elapsed, 'the waiter has the lock only once the renewing holder gives it back').toBeGreaterThanOrEqual(RENEWED_FOR_MS);
+  expect.soft(said, 'and says nothing').toEqual([]);
 });
 
 test('a capture leaves the ring recording on every outcome, and a ring a fault stopped is not the record of the next red (ring snapshot)', async ({}, testInfo) => {
@@ -1065,7 +1120,6 @@ test('four captures at once on one ring: each reads the snapshot it took and no 
   expect(answers.map((each) => each.mixed), `captures that read another's events or none: ${JSON.stringify(answers)}`).toEqual([0, 0, 0, 0]);
   expect(readdirSync(directory), 'the lock is given back').not.toContain(LOCK_NAME);
   expect(readdirSync(directory).filter((name) => name.endsWith('.tmp')), 'no half segment').toEqual([]);
-  expect(lockFailuresIn(directory), 'no capture went without the lock').toEqual([]);
   expect(segmentsIn(directory).at(-1).seq, 'one segment for each swap: 4 captures of 6 rounds, the newest kept').toBe(24);
 });
 
@@ -1416,15 +1470,6 @@ test('the job-level check names its own outcomes: argv[0] is no argument, argume
   const after = evidenceCheckRun([big, report, '--require-report'], { cwd: dir });
   expect(after.code).toBe(1);
   expect(after.text, 'only the outcome').toBe(`::error title=EVIDENCE CHECK::EVIDENCE CHECK: ${big} is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)\n`);
-  // a ring-lock note over the bound: no field of the note, nor of the report after it
-  const lockDir = testInfo.outputPath('own-lock');
-  mkdirSync(join(lockDir, 'flight-watchdog'), { recursive: true });
-  const lockNote = join(lockDir, 'flight-watchdog', `${LOCK_FAILED_PREFIX}0`);
-  writeFileSync(lockNote, '');
-  truncateSync(lockNote, 16777216);
-  const locked = evidenceCheckRun([report, '--require-report'], { cwd: lockDir });
-  expect(locked.code).toBe(1);
-  expect(locked.text, 'only the outcome').toBe(`::error title=EVIDENCE CHECK::EVIDENCE CHECK: flight-watchdog/${LOCK_FAILED_PREFIX}0 is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)\n`);
   // a FATAL note over the bound is said once, as that bound
   const bigFatalDir = testInfo.outputPath('own-big-fatal');
   mkdirSync(join(bigFatalDir, 'flight-watchdog'), { recursive: true });
@@ -1994,4 +2039,73 @@ test('the browser\'s input path is the last input events of the trace, with the 
   expect(inputPathOf(many).length, 'the last hundred').toBe(100);
   expect(traceEvents('{"traceEvents":[{"name":"a"}]}'), 'the object form').toEqual([{ name: 'a' }]);
   expect(traceEvents('[{"name":"b"}]'), 'the array form').toEqual([{ name: 'b' }]);
+});
+
+test('what V8 ran is read from the CPU profiler\'s chunks of each thread and the wasm events of each process, busiest first, a lost node said (quire#1422)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const frame = (functionName, url, codeType = 'JS') => ({ codeType, functionName, ...(url ? { url, lineNumber: 0 } : {}) });
+  const events = [
+    { name: 'Profile', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 7, tid: 7, args: { data: { startTime: 0 } } },
+    { name: 'Profile', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 8, tid: 8, args: { data: { startTime: 0 } } },
+    // the chunks are written by the profiler's thread (tid 9), the profile is the main thread's (tid 7)
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 7, tid: 9, args: { data: { cpuProfile: {
+      nodes: [{ id: 1, callFrame: frame('(root)') }, { id: 2, parent: 1, callFrame: frame('(idle)', null, 'other') }, { id: 3, parent: 1, callFrame: frame('open', 'http://x/bridge.js') },
+        { id: 4, parent: 3, callFrame: frame('js-to-wasm') }, { id: 5, parent: 4, callFrame: frame('wasm-function[12]', 'wasm://wasm/ab', 'wasm') }],
+      samples: [5, 5, 2, 5] }, timeDeltas: [200, 200, 200, 400] } } },
+    // a later chunk: a node the ring kept, and a sample of a node whose chunk the ring overwrote (99)
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 7, tid: 9, args: { data: { cpuProfile: { nodes: [{ id: 6, parent: 3, callFrame: frame('layout', 'http://x/bridge.js') }], samples: [6, 99] }, timeDeltas: [200, 200] } } },
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 8, tid: 10, args: { data: { cpuProfile: { nodes: [{ id: 1, callFrame: frame('(root)') }, { id: 2, parent: 1, callFrame: frame('(idle)', null, 'other') }], samples: [2, 2, 2] }, timeDeltas: [1000, 1000, 1000] } } },
+    // V8's other chunks (CpuProfile::StreamPendingTraceEvents, FinishProfile): nodes and no new sample, neither, and a profile's last (endTime)
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 8, tid: 10, args: { data: { source: 'Inspector', cpuProfile: { nodes: [{ id: 3, parent: 1, callFrame: frame('later') }] } } } },
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 8, tid: 10, args: { data: { source: 'Inspector' } } },
+    { name: 'ProfileChunk', cat: 'disabled-by-default-v8.cpu_profiler', id: '0x1', pid: 8, tid: 10, args: { data: { source: 'Inspector', endTime: 4000 } } },
+    { name: 'wasm.CompileBaseline', cat: 'disabled-by-default-v8.wasm.detailed', pid: 7, tid: 7 },
+    { name: 'wasm.TopTierCompilation', cat: 'v8.wasm', pid: 7, tid: 11 },
+    { name: 'wasm.TopTierCompilation', cat: 'v8.wasm', pid: 7, tid: 11 },
+    { name: 'RunTask', cat: 'toplevel', pid: 7, tid: 7 },
+  ];
+  expect(scriptOf(events)).toEqual({
+    threads: [
+      { pid: 7, tid: 7, samples: 6, idle: 1, sampledMs: 1, stacks: [
+        { stack: 'open http://x/bridge.js:0 > js-to-wasm > wasm-function[12] wasm://wasm/ab:0', samples: 3 },
+        { stack: '(idle)', samples: 1 },
+        { stack: 'open http://x/bridge.js:0 > layout http://x/bridge.js:0', samples: 1 },
+        { stack: '(node not kept)', samples: 1 },
+      ] },
+      { pid: 8, tid: 8, samples: 3, idle: 3, sampledMs: 3, stacks: [{ stack: '(idle)', samples: 3 }] },
+    ],
+    wasm: { 7: { 'wasm.CompileBaseline': 1, 'wasm.TopTierCompilation': 2 } },
+  });
+  const many = [{ name: 'ProfileChunk', id: '0x1', pid: 1, tid: 2, args: { data: { cpuProfile: { nodes: Array.from({ length: 30 }, (_, index) => ({ id: index + 1, callFrame: frame(`f${index}`) })), samples: Array.from({ length: 30 }, (_, index) => index + 1) }, timeDeltas: Array(30).fill(1) } } }];
+  expect(scriptOf(many).threads[0].stacks.length, 'the stacks sampled most').toBe(SCRIPT_STACKS_MOST);
+  const threads = Array.from({ length: 50 }, (_, index) => ({ name: 'ProfileChunk', id: '0x1', pid: index, tid: 1, args: { data: { cpuProfile: { nodes: [{ id: 1, callFrame: frame('f') }], samples: Array(index + 1).fill(1) }, timeDeltas: Array(index + 1).fill(1) } } }));
+  const busiest = scriptOf(threads).threads;
+  expect(busiest.length, 'the threads that ran most').toBe(SCRIPT_THREADS_MOST);
+  expect(busiest[0].pid, 'busiest first').toBe(49);
+});
+
+// run 48924361996 (stall-capture.spec.js:530): the freeze stopped renderer 12891's main thread as V8's profiler's SIGPROF (27) had just interrupted its futex
+// wait, so its syscall line held the handler's arguments (the signal, the siginfo, the ucontext) and the word was read at 0x1b (EIO, quire#1427)
+test('a thread stopped as a signal handler began is read as the call it was in: the registers its signal frame saved (quire#1427)', async () => {
+  const line = '202 0x1b 0x7ffd36784a30 0x7ffd36784900 0x7ffd36785768 0x0 0xffffffff 0x7ffd367848f8 0x5570fdde2920';
+  // the sigcontext's registers in the kernel's order: r8 to r15, rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp, rip
+  const saved = { r8: 0n, r9: 0xffffffffn, r10: 0n, rdi: 0x7e0000001000n, rsi: 0x80n, rdx: 0n, rsp: 0x7ffd36784e00n, rip: 0x7f7e5e298e31n };
+  const order = ['r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15', 'rdi', 'rsi', 'rbp', 'rbx', 'rdx', 'rax', 'rcx', 'rsp', 'rip'];
+  const registers = Buffer.alloc(order.length * 8);
+  order.forEach((name, index) => registers.writeBigUInt64LE(saved[name] ?? 0n, index * 8));
+  const asked = [];
+  const read = async (address, length) => { asked.push([address, length]); return { address, bytes: registers.toString('hex') }; };
+  const call = await callOfThread(line, read);
+  expect(asked, 'the sigcontext, 40 bytes into the ucontext').toEqual([['0x7ffd36784928', order.length * 8]]);
+  expect(call.syscall).toBe('202 0x7e0000001000 0x80 0x0 0x0 0x0 0xffffffff 0x7ffd36784e00 0x7f7e5e298e31');
+  expect(call.signalFrame).toEqual({ signal: 27, line });
+  expect(parseFutexSyscall(call.syscall), 'the word is the one the wait was on').toMatchObject({ address: '7e0000001000', wait: true, untimed: true });
+  // a frame whose registers cannot be read says so and keeps the line
+  expect(await callOfThread(line, async (address) => ({ address, error: 'EIO' }))).toEqual({ syscall: line, signalFrame: { signal: 27, line, error: 'EIO' } });
+  // a call that is no signal frame is as read, an epoll_wait whose descriptor is a signal's number too, and nothing is read for it
+  asked.length = 0;
+  for (const other of ['232 0x13 0x7f7dc4dee330 0x10 0x3a6 0x0 0x28cc002ba408 0x7f7dc4dee2d0 0x7f7e5e32a292', '202 0x7f7e59dfc478 0x89 0x0 0x7f7e59dfc3d8 0x0 0xffffffff 0x7f7e59dfc250 0x7f7e5e298e31', 'running', '-1 0x7ffd367848f8 0x5570fdde2920']) {
+    expect(await callOfThread(other, read)).toEqual({ syscall: other });
+  }
+  expect(asked, 'no memory read for a line that is no signal frame').toEqual([]);
 });

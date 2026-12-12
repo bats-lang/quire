@@ -8,7 +8,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync, chmodSync, rmSync, unlinkSync, watch } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -396,33 +396,44 @@ test('heartbeat: a ring that is on and takes no events fails the job at that mom
   } finally { run.child.kill('SIGKILL'); }
 });
 
-// The ring lock (flight-tracefs.js): a lock that stays held past its limit is a record and the job's failure, not a silent go-ahead.
-test('a ring lock that is held past its limit leaves a record: the capture goes on, and the job fails by name', async ({}, testInfo) => {
+// The ring lock (flight-tracefs.js; quire#1441): a lock that its holder keeps renewing is waited for, past the stale limit, and the capture is made with the lock
+// once it is given back. The holder gives it back when the capture has been seen trying the lock RING_LOCK_TRIES times: each try is a file of the waiter's own
+// beside the lock, and two tries are at least 2 ms apart, so that many tries (from at most two waiters, the capture and the watchdog) are more than LOCK_STALE_MS.
+const RING_LOCK_TRIES = 3000;
+test('a ring lock that its holder keeps renewing is waited for: the capture is made with the lock once it is given back, and nothing is missing', async ({}, testInfo) => {
   desktopOnly(testInfo);
   needRecorder();
   test.setTimeout(testInfo.timeout + 60000);
-  // QUIRE_FLIGHT_LOCK_MOST_MS: the capture's patience for the lock is shortened to 5 s (its real limit is 40 s); the lock and what is done at its end are the real ones
-  const run = nested(testInfo, 'plain', { QUIRE_NESTED_GO: '1', QUIRE_NESTED_TIMEOUT: '60000', QUIRE_FLIGHT_MONITOR: 'off', QUIRE_FLIGHT_LOCK_MOST_MS: '5000' });
+  const run = nested(testInfo, 'plain', { QUIRE_NESTED_GO: '1', QUIRE_NESTED_TIMEOUT: '60000', QUIRE_FLIGHT_MONITOR: 'off' });
   let holder = null;
+  let watcher = null;
+  let released = false;
   try {
     await run.until(/ring (\/sys\/kernel\/tracing\/instances\/quire-\d+) recording/);
-    // another capture that never lets go: the lock's time is renewed every 200 ms, so it is never stale
-    const lock = join(run.directory, 'flight-watchdog', 'ring-lock');
-    holder = setInterval(() => { try { writeFileSync(lock, `${new Date().toISOString()} holder-in-the-test\n`); } catch (gone) { /* the run ended */ } }, 200);
+    const out = join(run.directory, 'flight-watchdog');
+    const lock = join(out, 'ring-lock');
+    // another capture that holds the lock and renews its time every 200 ms, so it is never stale
+    const renew = () => { try { writeFileSync(lock, `${new Date().toISOString()} holder-in-the-test\n`); } catch (gone) { /* the run ended */ } };
+    renew();
+    holder = setInterval(renew, 200);
+    const tries = new Set();
+    watcher = watch(out, (kind, name) => {
+      if (released || !name || !/^ring-lock\.[0-9a-f-]{36}$/.test(name)) return;
+      tries.add(name);
+      if (tries.size < RING_LOCK_TRIES) return;
+      released = true;
+      clearInterval(holder);
+      try { unlinkSync(lock); } catch (gone) { /* the run ended */ }
+    });
     // and now the case may fail: its capture finds the lock held
     writeFileSync(join(run.directory, 'go'), 'go\n');
     const { code } = await run.finished;
     expect(code, run.output()).toBe(1);
-    expect(run.output(), 'the line the capture printed').toMatch(/\[ring lock\] .* did not get the ring lock in \d+ ms \(limit 5000 ms; the lock said: .*holder-in-the-test\)/);
-    const records = readdirSync(join(run.directory, 'flight-watchdog')).filter((name) => name.startsWith('ring-lock-failed-'));
-    expect(records.length, 'the record in the output directory').toBeGreaterThan(0);
-    // the capture was still made (a capture without the lock is worth more than none)
+    expect(released, `the capture tried the lock ${tries.size} times`).toBe(true);
     expect(attachmentsOf(run.report()).map((each) => each.name)).toEqual(expect.arrayContaining(['flight-kernel']));
-    clearInterval(holder);
     const check = evidenceCheck(run);
-    expect(check.code, check.text).toBe(1);
-    expect(check.text).toMatch(/EVIDENCE MISSING: ring lock \(.*did not get the ring lock/);
-  } finally { if (holder) clearInterval(holder); run.child.kill('SIGKILL'); }
+    expect(check.code, check.text).toBe(0);
+  } finally { if (holder) clearInterval(holder); if (watcher) watcher.close(); run.child.kill('SIGKILL'); }
 });
 
 // "A freeze is recorded with the stall watch off": the stall watch does nothing (QUIRE_NO_STALL_WATCH: no arming, no probe, no capture, no trace

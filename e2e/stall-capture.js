@@ -41,9 +41,10 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { bindAttempts } from './attempt-log.js';
 import { lasting } from './preflight.js';
 import { keepHistory } from './page-history.js';
-import { keepBoth, keepBothStaged, startBrowserTrace, traceReady, wanted, ROOT_MOST_MS, TRACE_COMPLETE_MS, TRACE_END_MS } from './flight-recorder.js';
-import { diskEvidence, futexEvidence, futexWordMemory, missingEvidence, pageProbes, sanitizerReports, symbolEvidence } from './evidence.js';
+import { keepBoth, keepBothStaged, readMemory, startBrowserTrace, traceReady, wanted, ROOT_MOST_MS, TRACE_COMPLETE_MS, TRACE_END_MS } from './flight-recorder.js';
+import { callOfThread, diskEvidence, futexEvidence, futexWordMemory, missingEvidence, pageProbes, sanitizerReports, symbolEvidence } from './evidence.js';
 import { runnerLoad, sampleRunner } from './runner-load.js';
+import { waitedCall } from './flight-watchdog.js';
 import { pressRecord } from './press-record.js';
 
 // the duration of an instrument (the CPU window, the probe's cadence) is `lasting` of preflight.js, the one span helper (quire#976, keyword: window)
@@ -249,6 +250,9 @@ function threadStates(pid) {
   }
 }
 
+/** A file's text, or its error code in parentheses, as the kernel views here write a file that cannot be read. */
+const readOrCode = (path) => { try { return readFileSync(path, 'utf8'); } catch (error) { return `(${error.code || error.message})`; } };
+
 /**
  * What a process's main thread is blocked in (#591): the system call it
  * sleeps in and its arguments (`syscall`: for a futex, the address it
@@ -260,7 +264,8 @@ function threadStates(pid) {
  */
 function mainThreadWait(pid) {
   const read = (file) => { try { return readFileSync(`/proc/${pid}/${file}`, 'utf8').trim(); } catch (error) { return `(${error.code || error.message})`; } };
-  return { syscall: read('syscall'), kernelStack: read('stack') };
+  // read past the signals of V8's profiler (keyword: flight recorder, quire#1427)
+  return { syscall: waitedCall(pid, { read: readOrCode }).trim(), kernelStack: read('stack') };
 }
 
 /**
@@ -360,8 +365,36 @@ export async function kernelEvidence(pids, scope = nativeScope(), roots = {}) {
   return { cgroups: pids.map((pid) => cgroupEvidence(pid, roots)), kernelLog: await kernelLog(scope) };
 }
 
-/** Each renderer process's CPU time (s) over `ms`, from the browser's own session. */
-async function rendererCpu(browser, ms) {
+const TICKS_PER_SECOND = 100; // USER_HZ, 100 on Linux for every architecture the runners use
+// V8's CPU profiler thread (`v8:ProfEvntProc`) samples every thread of a renderer while Chrome's ring holds the profiler's category (quire#1422, TRACE_CATEGORIES
+// of flight-recorder.js): about 0.1 to 0.15 s of CPU a second in a renderer that does nothing. That is the recorder's own cost, not the page's, so it is not the
+// page's CPU: a renderer that used only that is idle (a frozen page, a page that waits), as it was before the recorder held the category.
+const PROFILER_THREAD = /^v8:Prof/;
+
+/** Each thread of a process, tid -> { comm, ticks } (user + system), from /proc/<pid>/task (`root` is /proc). A process that is gone throws. */
+export function threadTicks(pid, root = '/proc') {
+  const threads = new Map();
+  for (const tid of readdirSync(`${root}/${pid}/task`)) {
+    try {
+      const stat = readFileSync(`${root}/${pid}/task/${tid}/stat`, 'utf8');
+      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      threads.set(tid, { comm: readFileSync(`${root}/${pid}/task/${tid}/comm`, 'utf8').trim(), ticks: +fields[11] + +fields[12] });
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ESRCH') throw error; // a thread that ended between the listing and the read; any other error is real
+    }
+  }
+  return threads;
+}
+
+/** The seconds of CPU the profiler threads used between two reads of `threadTicks`; a thread the first read does not have (the profiler's starts with the trace) used all its ticks. */
+export function profilerSeconds(before, after) {
+  let ticks = 0;
+  for (const [tid, thread] of after) if (PROFILER_THREAD.test(thread.comm)) ticks += thread.ticks - (before.has(tid) ? before.get(tid).ticks : 0);
+  return ticks / TICKS_PER_SECOND;
+}
+
+/** Each renderer process's CPU time (s) over `ms`, from the browser's own session, less what the recorder's profiler thread used (`profilerSeconds`). */
+export async function rendererCpu(browser, ms) {
   let session;
   try {
     session = (await within(browser.newBrowserCDPSession(), COMMAND_MS)).value;
@@ -374,12 +407,17 @@ async function rendererCpu(browser, ms) {
       return result.value ? result.value.processInfo : null;
     };
     const before = await read();
+    const threadsBefore = new Map((before || []).filter((process) => process.type === 'renderer').map((process) => [process.id, threadTicks(process.id)]));
     await lasting(ms);
     const after = await read();
     if (!before || !after) return { error: 'SystemInfo.getProcessInfo did not answer' };
     return after.map((process) => {
       const earlier = before.find((other) => other.id === process.id);
-      return { pid: process.id, type: process.type, cpuSeconds: earlier ? +(process.cpuTime - earlier.cpuTime).toFixed(3) : null, overSeconds: ms / 1000 };
+      // a renderer that began after the first read has no earlier CPU (null) and no earlier threads; the clamp is the ticks' 10 ms against cpuTime's exact seconds
+      const profiler = earlier && process.type === 'renderer' ? profilerSeconds(threadsBefore.get(process.id), threadTicks(process.id)) : 0;
+      const result = { pid: process.id, type: process.type, cpuSeconds: earlier ? +Math.max(0, process.cpuTime - earlier.cpuTime - profiler).toFixed(3) : null, overSeconds: ms / 1000 };
+      if (profiler) result.profilerSeconds = profiler;
+      return result;
     });
   } catch (error) {
     return { error: String(error && error.message || error) };
@@ -640,7 +678,9 @@ async function kernelTasks(pid, scope) {
   const read = (tid, file) => { try { return readFileSync(`/proc/${pid}/task/${tid}/${file}`, 'utf8').trim(); } catch (error) { return `(${error.code || error.message})`; } };
   const tasks = tids.map((tid) => {
     const stat = read(tid, 'stat');
-    return { tid: +tid, comm: read(tid, 'comm'), state: stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3), wchan: read(tid, 'wchan'), syscall: read(tid, 'syscall'), kernelStack: read(tid, 'stack') };
+    // the main thread's call is read past the signals of V8's profiler, which sample that thread (keyword: flight recorder, quire#1427)
+    const syscall = +tid === pid ? waitedCall(pid, { read: readOrCode }).trim() : read(tid, 'syscall');
+    return { tid: +tid, comm: read(tid, 'comm'), state: stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3), wchan: read(tid, 'wchan'), syscall, kernelStack: read(tid, 'stack') };
   });
   const denied = tasks.filter((task) => /^\((EACCES|EPERM)\b/.test(task.kernelStack));
   if (denied.length) {
@@ -654,6 +694,8 @@ async function kernelTasks(pid, scope) {
     }
     for (const task of denied) if (/^\(E/.test(task.kernelStack)) task.kernelStackError = out.error || cap(out.stderr, 200) || 'not read';
   }
+  // a thread the freeze stopped as a signal's handler began shows that handler's arguments, not its call's (keyword: signal frame, quire#1427)
+  for (const task of tasks) Object.assign(task, await callOfThread(task.syscall, (address, length) => readMemory(pid, address, length).catch((error) => ({ error: String(error) }))));
   return { tasks };
 }
 
@@ -1368,6 +1410,9 @@ async function attachFlight(testInfo, flight) {
     if (entry && entry.file) await testInfo.attach(name, { path: entry.file, contentType: 'application/gzip' }).catch(() => {});
   }
   // whether the kernel ring reaches the red (the job-level check reads it)
+  // what V8 ran, read from the browser's trace (quire#1422)
+  const script = flight && flight.browserTrace && flight.browserTrace.scriptFile;
+  if (script) await testInfo.attach('flight-browser-script', { path: script, contentType: 'application/json' });
   const reach = flight && flight.kernel && flight.kernel.reachFile;
   if (reach) await testInfo.attach('flight-kernel-reach', { path: reach, contentType: 'application/json' }).catch(() => {});
 }
