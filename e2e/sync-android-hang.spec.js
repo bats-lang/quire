@@ -25,7 +25,7 @@ async function device(browser, server) {
   await page.clock.install();
   await page.goto('/');
   await expect(libraryShown(page)).toBeVisible();
-  // and only by the test: an installed clock runs on with the real one, so a second of the runner's between a call and a fastForward was a second of the 30 (keyword: paused clock)
+  // and only by the test: an installed clock runs on with the real one, so a second of the runner's between a call and a fastForward was a second of the 30 (the fake clock, quire#1427)
   await page.clock.pauseAt((await clockNow(page)) + 1000);
   return { context, page, google, errors };
 }

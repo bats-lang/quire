@@ -380,7 +380,7 @@ export function readmem({ pid, address, length = 64 }) {
   } catch (error) { return { address, error: String((error && error.code) || (error && error.message) || error) }; } finally { if (descriptor !== undefined) closeSync(descriptor); }
 }
 
-// V8's CPU profiler (quire#1422) signals the thread it samples, so a read finds a thread that waits running its handler now and then (keyword: signal handler)
+// V8's CPU profiler (quire#1422) signals the thread it samples, so a read finds a thread that waits running its handler now and then (keyword: flight recorder, quire#1427)
 export const SIGNAL_HANDLER_MOST_MS = 20;
 
 /** A thread's syscall file (`read` gives a path's text), read again while it says `running`, for up to `mostMs`: the call it waits in, or `running` for a thread that runs. */

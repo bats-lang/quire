@@ -650,7 +650,7 @@ test('the watchdog counts the CPU of the main thread, not of the process: a froz
   expect(await profiled.scan(11000), 'twelve ticks in 11 s are waiting: reported').toHaveLength(1);
 });
 
-test('a main thread found running a signal handler of V8\'s profiler is read again: the wait it goes back to is kept, in the scan and in the report (quire#1427, keyword: signal handler)', async ({}, testInfo) => {
+test('a main thread found running a signal handler of V8\'s profiler is read again: the wait it goes back to is kept, in the scan and in the report (quire#1427)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   // a /proc of its own: the runner (100) and its renderer (200), whose main thread waits in an untimed futex and is found in a signal handler now and then
   const proc = testInfo.outputPath('proc');

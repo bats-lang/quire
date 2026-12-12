@@ -180,7 +180,7 @@ const run = (command, args, ms) => new Promise((resolve) => {
 
 export class Watchdog {
   constructor({ root, out, instance, proc = '/proc', sustainMs = SUSTAIN_MS, gapMs = GAP_MS, stacks = true, match = '--type=renderer\\b', ringDir = null, env = process.env, chown = chownSync, read = text }) {
-    // read: a file's text (a thread's syscall file is read with it, so a test can play what a sampled thread says read after read, keyword: signal handler)
+    // read: a file's text (a thread's syscall file is read with it, so a test can play what a sampled thread says read after read, keyword: flight recorder, quire#1427)
     Object.assign(this, { root, out, instance, proc, sustainMs, gapMs, stacks, ringDir: ringDir || out, owner: ownerOf(env), chown, read });
     this.written = false;       // a file was written since own() last walked (owner)
     this.listed = '';           // the names in the output and the ring's directory at that walk

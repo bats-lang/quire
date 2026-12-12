@@ -55,11 +55,6 @@ it does not hang on the machine's fonts.
   `settled` and `rested` (`e2e/relaunch.js`) do it for the relaunch and
   stability specs. Real time stays for the `@serial` budgets, the stall watch,
   media playback and anything that waits for a font or the network.
-  An installed clock runs on with the real one (Playwright's `clock.install()`: time flows until
-  `pauseAt`), so a test that asserts a moment has not come yet pauses it first (keyword: paused clock):
-  `sync-android-hang.spec.js` ran a 30 s timeout to 29 s after the call was seen and found it past,
-  because the runner took more than a second between the call and the check (merge-queue run
-  48913871827, quire#1427); `device()` there pauses the clock once the library shows.
 * Playwright 1.58 or later is required (the fake clock; the reason and the check are pwa's:
   `gen-pwa test` and its `e2e-setup` action, bats-lang/pwa's CLAUDE.md). That floor is the
   fake clock's and stays 1.58 (`playwright-minimum`); the version quire is pinned to is
@@ -338,15 +333,6 @@ the machine's load and pressure, native stacks and a core, each renderer's cgrou
 Keyword: flight recorder. The freeze of #575 (a fresh job's renderer, main thread in an untimed futex wait, about
 1 in 900 fresh jobs) is not waited for: the history is recorded in rings during every CI e2e job and written out
 only for a red. The design, with the research and what each means cannot find, is on quire#575.
-
-* **A thread found in a signal handler** (keyword: signal handler, quire#1427): V8's CPU profiler, which Chrome's ring
-  records (quire#1422), signals the thread it samples, so a renderer's main thread that waits is now and then running the
-  handler, and a read of its `/proc/<pid>/task/<tid>/syscall` says `running` (merge-queue run 48913871827: the watchdog's
-  report gave the frozen main thread as state R, `running`, with `v8:ProfEvntProc` running). `syscallBetweenSignals`
-  (`e2e/flight-tracefs.js`) reads the file again while it says `running`, for up to `SIGNAL_HANDLER_MOST_MS` (20 ms): the
-  wait the thread goes back to, or `running` for a thread that runs script. The watchdog's scan and report and the root
-  helper's `readsyscall` read with it; a test plays the reads through the Watchdog's `read`
-  (`evidence.spec.js`, "a main thread found running a signal handler").
 
 * **Kernel ring** (`e2e/flight-tracefs.js`, `e2e/flight-recorder.js`): `globalSetup` makes an ftrace instance of its
   own (`/sys/kernel/tracing/instances/quire-<pid>`, root: in-process as root, else `sudo -n node`), scoped to the run's process
