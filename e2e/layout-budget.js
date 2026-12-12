@@ -85,37 +85,3 @@ export async function layoutBudget(page, testInfo, startedAt, { floorExpectMs = 
   budget.follow = (pageNow, left) => follow(pageNow, { layouts: left.layouts ?? 0, markedLayouts: left.markedLayouts ?? 0 }, 1);
   return budget;
 }
-
-// ---- the opening of a chapter of many short paragraphs (quire#1422, keyword: open-reference) ----
-//
-// An opening is Chrome's layout of the DOM and the app's script that builds it (the archive read, the
-// elements made through the bridge). Chrome's own time for the layout is read in the page (bareFrameMs), so
-// a slow runner is slow in it as in the app. The script has no such reading: the budget gave it a second,
-// and three runs of the queue (2026-12-10 and 11) opened the chapter in 3.5 to 4.6 s with the layout at its
-// usual size and the page's script 2.4 to 2.6 times slower than in the other renderers of the same job,
-// from its first task on (the cause is not named: the slowness is a state of one renderer, not of the app).
-// So the script's allowance is read from the same page: the app opens a reference chapter of the same
-// kind first, half of the paragraphs, and what it took there (less Chrome's layout of it) is scaled by
-// the paragraphs, with SCRIPT_TIMES of room (the script of the opening over the scaled reference was 1.2, 1.7
-// and 1.6 in three runs here, 2026-12-12). A renderer whose script is slow is slow for both openings and the budget follows it; an opening
-// that costs more than the layout and the scaled reference is still over. Nothing waits for a time to pass.
-// At the script's usual speed the budget of ten thousand paragraphs is 2.7 s at a layout of 0.6 s, where it was 2.8 s.
-
-/** How many times Chrome's own time to lay out and draw the DOM an opening may take */
-export const OPEN_TIMES = 3;
-/** What an opening that is not measured against a reference may take besides (the archive read, parsed and put in the DOM) */
-export const OPEN_ALLOWANCE_MS = 1000;
-/** The paragraphs of the reference chapter an opening of many is scaled from */
-export const REFERENCE_PARAGRAPHS = 5000;
-/** The room the scaled reference gets: the opening's script was 1.2 to 1.7 times the reference's scaled (the reference is the first chapter
-    opened in the page and carries what a first opening costs) */
-export const SCRIPT_TIMES = 1.5;
-
-/** The script's allowance for an opening of `paragraphs`, from what the reference chapter of `referenceParagraphs`
-    took in the same page: `referenceMs` from the tap to the indicator, `referenceBaseMs` Chrome's time to lay it out */
-export function scriptAllowanceMs({ referenceMs, referenceBaseMs, paragraphs, referenceParagraphs = REFERENCE_PARAGRAPHS }) {
-  return OPEN_ALLOWANCE_MS; // the second of main: the reference is not read yet
-}
-
-/** The most an opening may take: OPEN_TIMES times Chrome's time for its layout, and the allowance */
-export const openBudgetMs = (baseMs, allowanceMs = OPEN_ALLOWANCE_MS) => OPEN_TIMES * baseMs + allowanceMs;

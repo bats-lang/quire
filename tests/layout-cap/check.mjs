@@ -9,9 +9,7 @@ import assert from 'node:assert/strict';
 import {
   LAYOUT_CAP_MS, layoutCapped, stepExpectMs, clickAllowanceMs, triesAllowanceMs,
 } from '../../e2e/helpers.js';
-import {
-  layoutBudget, testBudgetMs, MARKED_TIMES, FIXED_MS, OPEN_TIMES, OPEN_ALLOWANCE_MS, SCRIPT_TIMES, REFERENCE_PARAGRAPHS, scriptAllowanceMs, openBudgetMs,
-} from '../../e2e/layout-budget.js';
+import { layoutBudget, testBudgetMs, MARKED_TIMES, FIXED_MS } from '../../e2e/layout-budget.js';
 
 // bareFrameMs asks the page once per read, and the readings come in order
 const pageReading = (...readings) => ({ evaluate: async () => readings.shift() });
@@ -134,25 +132,3 @@ assert.equal(testBudgetMs({ currentMs: 0, elapsedMs: 0, layoutMs: 60000, layouts
 }
 
 console.log(`layout-cap: ok (cap ${LAYOUT_CAP_MS} ms)`);
-
-// quire#1422 (keyword: open-reference), the merge group of #1246 (2026-12-10, run 48622329185): the opening of ten
-// thousand paragraphs took 3625 ms against Chrome's 600 ms for the layout, the page's script 2.4 times slower than in
-// the other renderers of the job. The measure was OPEN_TIMES x Chrome's time and a second: 2800 ms.
-{
-  const SHORT_PARAGRAPHS = 10000;
-  assert.equal(OPEN_TIMES, 3);
-  assert.equal(openBudgetMs(600), OPEN_TIMES * 600 + OPEN_ALLOWANCE_MS, 'the budget without a reference is the old one');
-  assert.equal(openBudgetMs(600), 2800);
-  assert.ok(3625 > openBudgetMs(600), 'the old budget was over');
-  // the reference chapter in a page whose script is at the usual speed (500 ms against Chrome's 200 ms, as measured
-  // 2026-12-12), and in the page of the failed run, whose script took 2.4 times as long (the layout the same)
-  const usual = { referenceMs: 500, referenceBaseMs: 200 };
-  const slow = { referenceMs: 200 + 2.4 * 300, referenceBaseMs: 200 };
-  const allowance = (reference) => scriptAllowanceMs({ ...reference, paragraphs: SHORT_PARAGRAPHS });
-  assert.equal(allowance(usual), SCRIPT_TIMES * (SHORT_PARAGRAPHS / REFERENCE_PARAGRAPHS) * 300, 'the script of the reference, scaled by the paragraphs');
-  assert.ok(openBudgetMs(600, allowance(usual)) < 3625, 'a page whose script is at the usual speed: an opening of 3625 ms is over');
-  assert.ok(openBudgetMs(600, allowance(usual)) >= 2700, 'and its budget is not tighter than 2.7 s, the old one being 2.8 s');
-  assert.ok(openBudgetMs(600, allowance(slow)) >= 3625, 'a page whose script is 2.4 times slower, for the reference too: the same opening is within');
-  assert.equal(scriptAllowanceMs({ referenceMs: 100, referenceBaseMs: 300, paragraphs: SHORT_PARAGRAPHS }), 0, 'a reference quicker than Chrome gives no negative allowance');
-  assert.equal(scriptAllowanceMs({ referenceMs: 100, referenceBaseMs: 0, paragraphs: 1000, referenceParagraphs: 1000 }), SCRIPT_TIMES * 100, 'the reference given its own paragraphs');
-}
