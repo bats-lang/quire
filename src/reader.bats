@@ -3880,7 +3880,7 @@ val _slice_skip = ref<int>(0)
 val _slice_next = ref<int>(~1)
 val _slice_resuming = ref<bool>(false)
 
-(* Whether the next chapter loaded is to be built in slices: its target is its first page (_goto) *)
+(* Whether the next chapter loaded is to be built in slices: a jump to a place in it (_goto) *)
 val _slice_wanted = ref<bool>(false)
 
 (* The first slice and the later ones, in content nodes: the first fills a screen with room to spare, the later ones are
@@ -6790,6 +6790,28 @@ fun _slice_all {fuel:nat} .<fuel>. (fuel: int fuel): void =
 (* The chapter all in the page now, for what needs all its pages: a move past the pages counted so far, a layout anew (keyword: render-slice) *)
 fn _complete_now (): void = if !_count_pending then _slice_all(100000000) else ()
 
+(* Slices, one after another with no task between them, until the chapter in the page holds the node (content node number) *)
+fun _slice_to_node {fuel:nat} .<fuel>. (fuel: int fuel, node: Int): void =
+  if fuel <= 0 then ()
+  else if !_count_pending && !_content_count <= node then (if _slice_run() > 0 then _slice_to_node(fuel - 1, node) else ())
+  else ()
+
+(* The same until the page is laid out, from the first slice, to a page (from 0) *)
+fun _slice_to_page {fuel:nat} .<fuel>. (fuel: int fuel, page: Int): void =
+  if fuel <= 0 then ()
+  else if !_count_pending && _pages_now() <= page then (if _slice_run() > 0 then _slice_to_page(fuel - 1, page) else ())
+  else ()
+
+(* A jump's target is in the page before it is shown: its node, its page, the end (page < 0) the whole chapter; the rest
+   of the chapter follows in slices after it (keyword: render-slice) *)
+fn _slice_to_target (page: Int, anchor: Int): void =
+  if !_count_pending then let
+    val () = (if anchor >= 0 then _slice_to_node(100000000, anchor)
+      else if page < 0 then _complete_now()
+      else _slice_to_page(100000000, page))
+  in _measure_pagination() end
+  else ()
+
 (* The slices after the first, each in a task of its own: the browser paints and answers input between them *)
 fun _slice_tick {fuel:nat} .<fuel>. (fuel: int fuel): void =
   if fuel <= 0 then ()
@@ -6882,7 +6904,7 @@ fn _goto (chapter: Int, page: Int, anchor: Int): $P.promise(load_outcome, $P.Cha
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
   val token = _jump_begin()
   (* the chapter at its first page is made in slices (keyword: render-slice) *)
-  val () = !_slice_wanted := (if page = 0 then anchor < 0 else false)
+  val () = !_slice_wanted := true
 in
   $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
     val @(wish, delta) = _jump_land(token)
@@ -6891,6 +6913,8 @@ in
     else let
       (* settling from the first page shown, which records its position *)
       val () = !_settling := true
+      (* the page a pages-on move lands on is laid out too *)
+      val () = _slice_to_target((if delta > 0 && _land_page(wish, page) >= 0 then _land_page(wish, page) + delta else _land_page(wish, page)), _land_anchor(wish, anchor))
       val () = _show_target(_land_page(wish, page), _land_anchor(wish, anchor))
       val () = _land_delta(delta)
       val () = _settle_start(_settle_anchor(wish, delta, anchor))

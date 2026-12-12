@@ -69,7 +69,11 @@ export async function openTimed(page, opts) {
   await card(page, opts.title).click();
   await slow(bookPage(page)).toBeVisible();
   await slow(indicator(page)).toContainText('in chapter');
-  return Date.now() - started;
+  const elapsed = Date.now() - started;
+  // the rest of the chapter follows the first page in slices (quire#1422): what the steps after the open read, the chapter's
+  // pages, are there once the count is whole, which is not what the open is measured by
+  await slow(indicator(page)).toHaveText(/ of \d+ in chapter|% of chapter/);
+  return elapsed;
 }
 
 /** Where the reader is, in one shape for every arrangement: the chapter,
