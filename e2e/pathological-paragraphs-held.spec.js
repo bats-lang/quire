@@ -5,12 +5,15 @@
 
 import { test, expect } from './fixtures.js';
 import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome } from './helpers.js';
-import { shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
+import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
 import { arrange, closeSearch, goToResult, heldTools, openTimed, screens, searchFor, settled, where } from './pathological-steps.js';
 
 // Playwright's trace and screenshots snapshot the whole DOM at every action, 2 to 3 s on a long chapter (pathological.spec.js
 // says why): the trace keeps the actions and no snapshot, and a screenshot is taken for a failure only
 test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screenshot: 'only-on-failure' });
+
+// a short first chapter and then the chapter of ten thousand paragraphs: a jump from the first to a place in the second loads it
+const secondChapterBook = () => book('Short Second', [{ body: '<h1>First</h1><p>A first chapter.</p>' }, manyParagraphsChapter(SHORT_PARAGRAPHS)]);
 
 test.describe('ten thousand short paragraphs in one chapter', () => {
   // quire#1318: the window narrowed, its relayout not yet made (the page's clock is paused to hold it), and a move made: the
@@ -121,6 +124,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
   // chapter is all in the page only later
   test('the first page is shown with the chapter not yet all in the page', async ({ page }) => {
     test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
     const book = shortParagraphsBook();
     await importFiles(page, [epubFile(book)], (await cards(page).count()) + 1);
@@ -149,6 +153,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
   // by the page's own DOM, no clock)
   test('the reader answers a key before the chapter is all in the page, and states no total before it is', async ({ page }) => {
     test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
     const book = shortParagraphsBook();
     await importFiles(page, [epubFile(book)], (await cards(page).count()) + 1);
@@ -165,34 +170,36 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     await card(page, book.title).click();
     await expect.poll(() => page.evaluate(() => document.querySelectorAll('[role="document"] p').length), { message: 'the first paragraphs are in the page' }).toBeGreaterThan(0);
     await page.keyboard.press('ArrowRight');
-    await expect(indicator(page)).toHaveText(/^2 of \d+ in chapter/, { timeout: 200000 });
+    await expect(indicator(page)).toHaveText(/ pages? (2|3–4) of \d+ in chapter$/, { timeout: 200000 });
     expect(await page.evaluate(() => window.openedTotals.early), 'a total was stated before the chapter was all in the page').toEqual([]);
     expect(errors).toEqual([]);
   });
 
   // quire#1422: a jump to a place deep in the chapter (a search hit) puts the chapter in the page up to the place, shows it, and
-  // puts the rest in after: the paragraphs in the page when the jump first shows are the place's and those before it, not all
+  // puts the rest in after: the paragraphs in the page when the place's own paragraph first is there are the ones before it
+  // and a slice, not all of the chapter
   test('a jump to a place in the chapter shows it with the rest of the chapter not yet in the page', async ({ page }) => {
     test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, shortParagraphsBook());
+    await openTimed(page, secondChapterBook(), slow);
     await settled(page);
     await page.evaluate(() => {
-      const seen = { low: -1, high: -1 };
+      const seen = { atPlace: -1, high: -1 };
       window.jumpedParagraphs = seen;
       const count = () => document.querySelectorAll('[role="document"] p').length;
       new MutationObserver(() => {
         const now = count();
-        if (now > 0 && (seen.low < 0 || now < seen.low)) seen.low = now;
+        if (seen.atPlace < 0 && [...document.querySelectorAll('[role="document"] p')].some(p => p.textContent === 'Short 2500')) seen.atPlace = now;
         if (now > seen.high) seen.high = now;
       }).observe(document.body, { childList: true, subtree: true });
     });
     await searchFor(page, 'Short 2500');
-    await goToResult(page);
+    await goToResult(page, slow);
     await closeSearch(page);
-    const { low, high } = await page.evaluate(() => window.jumpedParagraphs);
-    expect(low, `the jump's first sight held ${low} paragraphs: the place's, 2500 of ${high}`).toBeGreaterThan(2500);
-    expect(low, `the jump's first sight held ${low} paragraphs of ${high}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
+    const { atPlace, high } = await page.evaluate(() => window.jumpedParagraphs);
+    expect(atPlace, `the place's paragraph was first seen with ${atPlace} paragraphs in the page`).toBeGreaterThan(2500);
+    expect(atPlace, `the place's paragraph was first seen with ${atPlace} paragraphs of ${high}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
     await settled(page);
     expect(errors).toEqual([]);
   });
@@ -201,8 +208,9 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
   // and lands on the middle when the chapter is all in the page: the paragraphs in the page when the jump first shows are not all
   test('a jump by the scrubber shows the chapter before it is all in the page, and lands on its middle after', async ({ page }) => {
     test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, shortParagraphsBook());
+    await openTimed(page, secondChapterBook(), slow);
     await settled(page);
     await showChrome(page);
     await page.evaluate(() => {
@@ -211,7 +219,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       const count = () => document.querySelectorAll('[role="document"] p').length;
       new MutationObserver(() => {
         const now = count();
-        if (now > 0 && (seen.low < 0 || now < seen.low)) seen.low = now;
+        if (now > 1 && (seen.low < 0 || now < seen.low)) seen.low = now;
       }).observe(document.body, { childList: true, subtree: true });
     });
     const scrubber = page.getByRole('slider', { name: 'Place in book' });

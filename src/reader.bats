@@ -6388,6 +6388,8 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = (if stopped then let
                       val () = !_slice_serial := serial
                       val () = !_slice_generation := generation
+                      (* the container is kept for the sheets, and is the sink again in the next slice *)
+                      val () = outside_sink_close()
                       val () = !_slice_skip := !_slice_next
                       val () = !_slice_budget := SLICE_NEXT_NODES
                       val () = !_slice_resuming := true
@@ -6772,6 +6774,7 @@ in
       val () = _render_pending_free(RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index))
     in 0 end
     else let
+      val _ = outside_sink_reopen()
       val doc = $D.open_document($A.text_lit("bats-root"), 9)
       val fragment = _fragment_take()
       val () = !_slice_made := 0
@@ -6781,6 +6784,7 @@ in
       val () = _load_images(serial, file_size, name_offset, dir_len, bytes, size, found, generation, chapter_index)
     in
       if !_slice_next >= 0 then let
+        val () = outside_sink_close()
         val () = !_slice_skip := !_slice_next
       in
         _render_pending_put(RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index));

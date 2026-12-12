@@ -490,6 +490,18 @@ implement outside_sink_close () =
       val () = $DB.close_book_document(doc)
     in _held_put(HeldOpen(container, layout)) end
 
+(* The container kept after a slice of the chapter is the sink again, for the next slice's elements to be made in it (keyword: render-slice,
+   quire#1422); false when the chapter has none *)
+#pub fn outside_sink_reopen (): bool
+
+implement outside_sink_reopen () =
+  case+ _held_take() of
+  | ~HeldNone() => false
+  | ~HeldOpen(container, layout) => let
+      val doc = $DB.open_book_document(layout)
+      val () = _sink_put(BookSinkOpen(doc, container, layout))
+    in true end
+
 (* The chapter last shown has its container still *)
 #pub fn outside_sheet_ready (): bool
 
