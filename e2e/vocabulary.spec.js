@@ -505,29 +505,29 @@ const wordsBackup = (count, name) => JSON.stringify({
   })),
 });
 
-/** Restores the words of a backup file and returns to the library */
-async function restoreWords(page, json) {
+/** Restores the words of a backup file and returns to the library; `slow` is the test's `expect` with the limit it allows the restored dialog */
+async function restoreWords(page, json, slow) {
   await librarySettings(page);
   await restoreInput(page).setInputFiles(rawFile('quire-backup.json', json));
-  await expect(dialog(page, 'Backup restored')).toBeVisible({ timeout: 200000 });
+  await slow(dialog(page, 'Backup restored')).toBeVisible();
   await dialog(page, 'Backup restored').getByRole('button', { name: 'Done' }).click();
   await page.keyboard.press('Escape');
   await expect(settingsScreen(page)).toBeHidden();
 }
 
-/** The Words screen, opened once the store holds count words: the restore puts them into the store after it has reported, and the store is
-    read through a backup, not through this screen, which opened over and over holds the store's updates back (quire#565, keyword: vocabulary) */
-async function openWordsHolding(page, count) {
-  await expect(async () => {
-    await librarySettings(page);
-    const held = JSON.parse(await exportedBackup(page)).words.length;
-    await page.keyboard.press('Escape');
-    await expect(settingsScreen(page)).toBeHidden();
-    expect(held).toBe(count);
-  }).toPass({ timeout: 400000, intervals: [20000] });
-  await openWords(page);
-  await expect(wordsScreen(page).getByRole('status')).toContainText(`${count} due, ${count} learning, 0 mastered`, { timeout: 180000 });
+/** Checks that the store holds count words, through a backup: the restore puts them into the store after it has reported, and the store is
+    read through a backup, not through the Words screen, which opened over and over holds the store's updates back (quire#565, keyword: vocabulary).
+    The test repeats it with `toPass`, and opens the Words screen once the store holds them */
+async function wordsHeld(page, count) {
+  await librarySettings(page);
+  const held = JSON.parse(await exportedBackup(page)).words.length;
+  await page.keyboard.press('Escape');
+  await expect(settingsScreen(page)).toBeHidden();
+  expect(held).toBe(count);
 }
+
+/** What the Words screen says of count words, all due */
+const wordsDue = (count) => `${count} due, ${count} learning, 0 mastered`;
 
 const ALERT_TIMEOUT = { timeout: 30000 };
 
@@ -562,8 +562,11 @@ test('a sentence longer than the list keeps is cut at a character: the word is i
 test('past 500 words the screen draws the newest 500 and says the rest are not shown, until a book is chosen', async ({ page }) => {
   test.setTimeout(240000);
   await start(page);
-  await restoreWords(page, wordsBackup(501, 'many'));
-  await openWordsHolding(page, 501);
+  const slow = expect.configure({ timeout: 200000 });
+  await restoreWords(page, wordsBackup(501, 'many'), slow);
+  await expect(() => wordsHeld(page, 501)).toPass({ timeout: 200000, intervals: [20000] });
+  await openWords(page);
+  await expect(wordsScreen(page).getByRole('status')).toContainText(wordsDue(501), { timeout: 180000 });
   const rows = wordsScreen(page).locator('.hrow');
   await expect(rows).toHaveCount(500);
   await expect(wordsScreen(page).getByText('More words are not shown here. Choose a book to see them.')).toBeVisible();
@@ -572,8 +575,11 @@ test('past 500 words the screen draws the newest 500 and says the rest are not s
 test('500 words or fewer are all drawn, with no line about words not shown', async ({ page }) => {
   test.setTimeout(240000);
   await start(page);
-  await restoreWords(page, wordsBackup(500, 'few'));
-  await openWordsHolding(page, 500);
+  const slow = expect.configure({ timeout: 200000 });
+  await restoreWords(page, wordsBackup(500, 'few'), slow);
+  await expect(() => wordsHeld(page, 500)).toPass({ timeout: 200000, intervals: [20000] });
+  await openWords(page);
+  await expect(wordsScreen(page).getByRole('status')).toContainText(wordsDue(500), { timeout: 180000 });
   await expect(wordsScreen(page).locator('.hrow')).toHaveCount(500);
   await expect(wordsScreen(page).getByText('More words are not shown here')).toBeHidden();
 });
@@ -583,8 +589,11 @@ test('when 10000 words are kept a new word is not kept, and the reader is told w
   await start(page);
   await importDictionary(page, english, 'en');
   await importFiles(page, [epubFile(novel('Vocabulary Full'))], 1);
-  await restoreWords(page, wordsBackup(10000, 'full'));
-  await openWordsHolding(page, 10000);
+  const slow = expect.configure({ timeout: 200000 });
+  await restoreWords(page, wordsBackup(10000, 'full'), slow);
+  await expect(() => wordsHeld(page, 10000)).toPass({ timeout: 400000, intervals: [20000] });
+  await openWords(page);
+  await expect(wordsScreen(page).getByRole('status')).toContainText(wordsDue(10000), { timeout: 180000 });
   await closeWords(page);
   await openBook(page, 'Vocabulary Full');
   await lookUp(page, 'Ephemeral');
