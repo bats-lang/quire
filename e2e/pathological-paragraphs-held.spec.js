@@ -4,8 +4,8 @@
 // the perf group (quire#1332): pathological.spec.js times the same chapter.
 
 import { test, expect } from './fixtures.js';
-import { start, bookPage, rawMouse } from './helpers.js';
-import { shortParagraphsBook } from './pathological-books.js';
+import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse } from './helpers.js';
+import { shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
 import { arrange, heldTools, openTimed, screens, settled, where } from './pathological-steps.js';
 
 // Playwright's trace and screenshots snapshot the whole DOM at every action, 2 to 3 s on a long chapter (pathological.spec.js
@@ -111,6 +111,34 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     expect(Math.abs(seen - expected) * count, `the wheel's screen on, ${seen} against ${expected} (screens of ${count}): the same place`).toBeLessThan(0.5);
     await settled(page);
     expect((await where(page)).fraction, 'stays where it is').toBeCloseTo(seen, 6);
+    expect(errors).toEqual([]);
+  });
+  // quire#1422: a chapter opens at its first page, the rest of the chapter put in the page after it (the reader waits for
+  // what it can show, not for the count). The page's own DOM is the witness: no time is read, so no machine's speed is in it.
+  // The first paragraph the reader can see is on the page when the observer first finds a paragraph in the book; the
+  // chapter is all in the page only later
+  test('the first page is shown with the chapter not yet all in the page', async ({ page }) => {
+    test.setTimeout(240000);
+    const errors = await start(page);
+    const book = shortParagraphsBook();
+    await importFiles(page, [epubFile(book)], (await cards(page).count()) + 1);
+    await page.evaluate(() => {
+      const seen = { atFirst: -1, atLast: -1 };
+      window.openedParagraphs = seen;
+      const count = () => document.querySelectorAll('[role="document"] p').length;
+      new MutationObserver(() => {
+        const now = count();
+        if (now > 0 && seen.atFirst < 0) seen.atFirst = now;
+        seen.atLast = now;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await card(page, book.title).click();
+    await expect.poll(() => page.evaluate(() => window.openedParagraphs.atFirst), { message: 'the first paragraphs are in the page' }).toBeGreaterThan(0);
+    const first = await page.evaluate(() => window.openedParagraphs.atFirst);
+    await expect(indicator(page)).toContainText('in chapter', { timeout: 200000 });
+    const last = await page.evaluate(() => window.openedParagraphs.atLast);
+    expect(last, 'the whole chapter is in the page in the end').toBeGreaterThanOrEqual(SHORT_PARAGRAPHS);
+    expect(first, `the page showed ${first} paragraphs when the first ones were put in it, of ${last}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
     expect(errors).toEqual([]);
   });
 });
