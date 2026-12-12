@@ -11,7 +11,9 @@ import {
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
 
-export const slow = expect.configure({ timeout: 240000 });
+/** The limit of one step of a long chapter, in ms: a step the runner answers late (a layout of seconds), within the budget of the test that takes it (quire#1420, keyword: e2e waits) */
+export const SLOW_STEP_MS = 240000;
+export const slow = expect.configure({ timeout: SLOW_STEP_MS });
 
 /** How much of a long book a window shows as many columns as the desktop's
     1024 x 768 does: its area against that. Chrome's cost of drawing a page

@@ -37,7 +37,7 @@ test('a click during the search of a book of many chapters is handled before the
   await expect(summary(page)).toHaveText('Searching…');
   // an input made while it goes on
   await box(page).click();
-  await expect(summary(page)).toHaveText('No results', { timeout: 120000 });
+  await expect(summary(page)).toHaveText('No results', { timeout: 0 }); // the test's own budget ends the wait (quire#1420: a limit of 120 s was past the 90 s of the config)
   const times = await page.evaluate(() => window.searchTimes);
   expect(times.click).not.toBeNull();
   expect(times.done).not.toBeNull();
