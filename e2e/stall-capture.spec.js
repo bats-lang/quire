@@ -191,7 +191,7 @@ function expectLibraryFramesNamed(frames) {
   expect(library.some((frame) => namedFrame(frame.text)), `a named frame among ${library.map((frame) => frame.text.slice(0, 60)).join(' | ')}`).toBe(true);
 }
 
-test('a page in an endless script loop is captured, and gdb is not attached to it', async ({ page, stallWatch }) => {
+test('a page in an endless script loop is captured, and gdb is not attached to it', { tag: '@serial' }, async ({ page, stallWatch }) => {
   await startLoop(page, stallWatch, 'setTimeout(spinForever, 0)');
   const capture = await stallWatch.next(page, 20000);
   expect(capture.reason).toContain('did not answer');
@@ -233,7 +233,7 @@ test('the pointer calls of the client: a click in flight, a button held, a move 
   expect(inputCalls(undefined).pressing()).toBe(false);
 });
 
-test('a page\'s recent console messages, errors and requests are in its capture, with the requests in flight (#575)', async ({ page, stallWatch }) => {
+test('a page\'s recent console messages, errors and requests are in its capture, with the requests in flight (#575)', { tag: '@serial' }, async ({ page, stallWatch }) => {
   await page.route('**/history-never-answered', () => {});
   await page.route('**/history-refused', (route) => route.abort('failed'));
   await page.setContent('<!doctype html><title>History</title><p>History</p>');
@@ -297,7 +297,7 @@ test('the history takes its listeners off when its page closes (#575)', async ({
   await other.close();
 });
 
-test('a page busy for 12 s that then recovers is captured, not attached to, and runs on', async ({ page, stallWatch }, testInfo) => {
+test('a page busy for 12 s that then recovers is captured, not attached to, and runs on', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await page.setContent('<!doctype html><title>Busy</title>');
   const session = await stallWatch.session(page);
@@ -309,7 +309,7 @@ test('a page busy for 12 s that then recovers is captured, not attached to, and 
   await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
 });
 
-test('a renderer that is frozen (no CPU, no answer) has its native stacks captured', async ({ page, browser, stallWatch }, testInfo) => {
+test('a renderer that is frozen (no CPU, no answer) has its native stacks captured', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
@@ -391,7 +391,7 @@ test('a browser that never completes its trace is given up on at TRACE_COMPLETE_
 
 // Keyword: flight recorder (#575). Where the rings run (CI, or QUIRE_FLIGHT=1 for the worker) a frozen
 // renderer's capture holds both written out; where they do not it says why, and nothing fails.
-test('a frozen renderer\'s capture holds the flight recorder\'s kernel ring and Chrome\'s trace, or says why not (#575)', async ({ page, browser, stallWatch }, testInfo) => {
+test('a frozen renderer\'s capture holds the flight recorder\'s kernel ring and Chrome\'s trace, or says why not (#575)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
@@ -577,7 +577,7 @@ test('the run of the serial tests is told from the other by its command line, as
   expect(serialRun(['test', '--grep'])).toBe(false);
 });
 
-test('without gdb the capture of a frozen renderer says so and carries on', async ({ page, browser, stallWatch }, testInfo) => {
+test('without gdb the capture of a frozen renderer says so and carries on', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   const kept = process.env.QUIRE_STALL_GDB;
@@ -881,7 +881,7 @@ test('a signal that reaches a process in gdb\'s call leaves it as it was, and th
   }
 });
 
-test('the core of a really hung renderer is bounded, kept compressed and opens in gdb with the stack the capture gave', async ({ page, stallWatch }, testInfo) => {
+test('the core of a really hung renderer is bounded, kept compressed and opens in gdb with the stack the capture gave', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   // the hang the real freeze is (idle, no answer, an untimed futex wait; seen on a hosted runner as the
@@ -933,7 +933,7 @@ async function otherPage(browser, title) {
   return { context, page, pids };
 }
 
-test('a busy page next to an idle healthy one: nothing is attached, the idle page answers throughout', async ({ page, browser, stallWatch }, testInfo) => {
+test('a busy page next to an idle healthy one: nothing is attached, the idle page answers throughout', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await page.setContent('<!doctype html><title>Busy</title>');
   const other = await otherPage(browser, 'Idle');
@@ -961,7 +961,7 @@ test('a busy page next to an idle healthy one: nothing is attached, the idle pag
   }
 });
 
-test('a frozen page next to an idle healthy one: every idle renderer is attached to (collateral)', async ({ page, browser, stallWatch }, testInfo) => {
+test('a frozen page next to an idle healthy one: every idle renderer is attached to (collateral)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
@@ -1075,7 +1075,7 @@ test('teardown ends a gdb attached to a hung renderer: gdb lets go and the rende
   }
 });
 
-test('teardown does not wait for a native capture to end: stop() returns within its bound', async ({ page, browser, stallWatch }, testInfo) => {
+test('teardown does not wait for a native capture to end: stop() returns within its bound', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   stallWatch.state.cutOnPurpose = 'whole capture'; // the teardown here ends the whole capture, before it keeps anything: nothing of it is owed
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
@@ -1135,7 +1135,7 @@ test('the watch makes no DevTools client of its own', async ({ browser, stallWat
 
 const NEAR_TIMEOUT_MS = 30000;
 
-test('every page of a test about to time out is captured', async ({ page, stallWatch }, testInfo) => {
+test('every page of a test about to time out is captured', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   // the answering page's capture (CAPTURE_MOST_MS) must end within twice that, once it has begun
   test.setTimeout(NEAR_TIMEOUT_MS);
   await page.setContent('<!doctype html><title>Idle</title><p>Idle</p>');
@@ -1380,7 +1380,7 @@ test('an attempt says the metrics are not available, as the watch makes no DevTo
   expect(watched.timing.snapshot().notAvailable).toMatch(/^not available: /);
 });
 
-test('crashRecorded: a record that is not made says why', async ({ stallWatch }) => {
+test('crashRecorded: a record that is not made says why', { tag: '@serial' }, async ({ stallWatch }) => {
   // the watch never records (nothing crashes), and the pid is this process, which is there: the message names the stage, not just the wait
   const error = await stallWatch.crashRecorded(process.pid, 300).then(() => null, (thrown) => thrown);
   expect(error, 'a record that is not made throws').not.toBeNull();

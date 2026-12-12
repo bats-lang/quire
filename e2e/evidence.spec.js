@@ -31,6 +31,7 @@ import { startBlockedProcess } from './blocked-process.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
+import { machineNow, redLine } from './evidence-reporter.js';
 
 /**
  * The job's last step on `reports` (parsed JSON), run as the bats program `tools/evidence-check` runs it (quire#1193): the reports are
@@ -91,7 +92,7 @@ async function hangPage(page, stallWatch) {
   return { reached, release() { for (const socket of held) socket.destroy(); server.close(); } };
 }
 
-test('an untimed futex wait in the renderer\'s main thread: the word, its neighbours, the waker candidates, the kernel ring, the trace and the symbols land', async ({ page, stallWatch }, testInfo) => {
+test('an untimed futex wait in the renderer\'s main thread: the word, its neighbours, the waker candidates, the kernel ring, the trace and the symbols land', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
@@ -137,7 +138,7 @@ test('an untimed futex wait in the renderer\'s main thread: the word, its neighb
   expect(found.disk.length).toBeGreaterThanOrEqual(3);
 });
 
-test('a script spin: the page answers no evaluate, and no native attach is made to a busy renderer', async ({ page, stallWatch }, testInfo) => {
+test('a script spin: the page answers no evaluate, and no native attach is made to a busy renderer', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS);
@@ -152,7 +153,7 @@ test('a script spin: the page answers no evaluate, and no native attach is made 
   await expect.poll(() => page.evaluate(() => 1)).toBe(1);
 });
 
-test('a renderer that crashes: the browser reports it, and the ring holds the signal and the exit', async ({ browser, stallWatch }, testInfo) => {
+test('a renderer that crashes: the browser reports it, and the ring holds the signal and the exit', { tag: '@serial' }, async ({ browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // a live browser's trace may use all of its limits, so the record may take CRASH_RECORD_MOST_MS, and a record that is not made says why (quire#1055)
@@ -177,7 +178,7 @@ test('a renderer that crashes: the browser reports it, and the ring holds the si
   await context.close();
 });
 
-test('a memory error a sanitizer finds in a process of the run: its report is in the crash capture', async ({ browser, stallWatch }, testInfo) => {
+test('a memory error a sanitizer finds in a process of the run: its report is in the crash capture', { tag: '@serial' }, async ({ browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // a live browser's trace may use all of its limits, so the record may take CRASH_RECORD_MOST_MS, and a record that is not made says why (quire#1055)
@@ -411,6 +412,17 @@ test('a missing symbol file: the frames stay unnamed, and the capture says why a
   expect(symbolEvidence({ renderers: [renderer] }, { QUIRE_SYMBOLS_DIR: testInfo.outputPath('symbols') })[0].state).toMatch(/^debug file found: /);
 });
 
+test('a red test prints, in the job log, the assertion that failed, where, and the machine\'s load and pressure (quire#1445)', async ({}, testInfo) => {
+  const files = { '/proc/loadavg': '14.28 6.69 2.64 9/700 123\n', '/proc/pressure/cpu': 'some avg10=87.31 avg60=40.00 avg300=10.00 total=5\n', '/proc/pressure/io': 'some avg10=1.50 avg60=0.10 avg300=0.00 total=5\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' };
+  const machine = machineNow((file) => { if (file in files) return files[file]; return ''; });
+  expect(machine).toBe('load 14.28 6.69 2.64, pressure cpu some avg10=87.31 avg60=40.00, io some avg10=1.50 avg60=0.10, memory none');
+  const error = { message: '\u001b[2mexpect(\u001b[22mreceived\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22mexpected\u001b[2m)\u001b[22m\n\nExpected: true\nReceived: false', location: { file: '/work/quire/e2e/evidence.spec.js', line: 108 } };
+  const line = redLine('evidence > a futex', 'failed', error, machine);
+  expect(line).toBe('[red] failed: evidence > a futex at e2e/evidence.spec.js:108: expect(received).toBe(expected) | Expected: true | Received: false; machine: ' + machine);
+  expect(redLine('t', 'timedOut', undefined, machine)).toContain('no error was reported');
+  expect(redLine('t', 'failed', { message: 'x'.repeat(5000) }, machine).length).toBeLessThan(1000);
+});
+
 test('a recorder that does not start is said, and the rule that names what a red is missing', async ({}, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
@@ -438,7 +450,7 @@ test('a recorder that does not start is said, and the rule that names what a red
   expect(await missingEvidence({ ...cut, cutOnPurpose: 'native step', flight: { kernel: { file: ring }, browserTrace: {} } }, { CI: 'true' }), 'the browser trace is owed').toEqual([expect.stringMatching(/^browser trace/)]);
   expect(await missingEvidence({ ...cut, cutOnPurpose: 'native step', flight: null }, { CI: 'true' }), 'a record at all is owed').toEqual([expect.stringMatching(/^flight recorder/)]);
 });
-test('the watchdog, outside every worker and browser, sees a renderer frozen in an untimed futex wait and writes it out', async ({ page, stallWatch }, testInfo) => {
+test('the watchdog, outside every worker and browser, sees a renderer frozen in an untimed futex wait and writes it out', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS + 120000);
@@ -476,7 +488,7 @@ test('the watchdog, outside every worker and browser, sees a renderer frozen in 
   }
 });
 
-test('a page closed while the stall watch is still capturing its frozen renderer: the capture reads the renderer before it goes (quire#575)', async ({ page, stallWatch }, testInfo) => {
+test('a page closed while the stall watch is still capturing its frozen renderer: the capture reads the renderer before it goes (quire#575)', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
