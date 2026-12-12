@@ -384,20 +384,9 @@ export function readmem({ pid, address, length = 64 }) {
   } catch (error) { return { address, error: String((error && error.code) || (error && error.message) || error) }; } finally { if (descriptor !== undefined) closeSync(descriptor); }
 }
 
-// V8's CPU profiler (quire#1422) signals the thread it samples, so a read finds a thread that waits running its handler now and then (keyword: flight recorder, quire#1427)
-export const SIGNAL_HANDLER_MOST_MS = 20;
-
-/** A thread's syscall file (`read` gives a path's text), read again while it says `running`, for up to `mostMs`: the call it waits in, or `running` for a thread that runs. */
-export function syscallBetweenSignals(read, path, mostMs = SIGNAL_HANDLER_MOST_MS) {
-  let text = read(path);
-  const until = Date.now() + mostMs;
-  while (text.trim() === 'running' && Date.now() < until) text = read(path);
-  return text;
-}
-
 /** What the main thread of process `pid` is in right now (/proc/<pid>/task/<pid>/syscall, root reads it): { syscall } or { error }. */
 export function readsyscall({ pid }) {
-  try { return { syscall: syscallBetweenSignals((path) => readFileSync(path, 'utf8'), `/proc/${Number(pid)}/task/${Number(pid)}/syscall`).trim() }; } catch (error) { return { error: String((error && error.code) || (error && error.message) || error) }; }
+  try { return { syscall: readFileSync(`/proc/${Number(pid)}/task/${Number(pid)}/syscall`, 'utf8').trim() }; } catch (error) { return { error: String((error && error.code) || (error && error.message) || error) }; }
 }
 
 /** How many events the ring has taken so far, and whether it records: the heartbeat's reading. { on, written } or { error }. */

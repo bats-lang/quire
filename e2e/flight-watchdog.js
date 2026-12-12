@@ -292,7 +292,10 @@ export class Watchdog {
     for (const pid of below) {
       const entry = table.get(pid);
       if (!entry || pid === process.pid || !this.match.test(entry.cmdline)) continue;
-      const syscall = tracefs.syscallBetweenSignals(this.read, `${this.proc}/${pid}/task/${pid}/syscall`);
+      const syscall = this.read(`${this.proc}/${pid}/task/${pid}/syscall`);
+      // V8's CPU profiler signals the thread it samples, so a thread that waits is read `running` in its handler, for as long as the scheduler keeps it there: the
+      // wait is kept, and the next read in it decides by the CPU used since, as for any tick (keyword: flight recorder, quire#1427)
+      if (syscall.trim() === 'running') continue;
       const blocked = parseBlocked(syscall);
       if (!blocked || !blocked.untimed) { this.seen.delete(pid); continue; }
       const seen = this.seen.get(pid);
@@ -312,9 +315,10 @@ export class Watchdog {
     const name = `watchdog-${this.root}-${process.pid}-${this.count}`;
     const threads = (() => {
       try {
+        // the main thread's call is the scan's read of it, which found the wait (a read now may find it in a signal handler, quire#1427)
         return readdirSync(`${this.proc}/${pid}/task`).map((tid) => ({
           tid: Number(tid), comm: text(`${this.proc}/${pid}/task/${tid}/comm`).trim(), state: text(`${this.proc}/${pid}/task/${tid}/stat`).split(') ')[1]?.[0],
-          wchan: text(`${this.proc}/${pid}/task/${tid}/wchan`).trim(), syscall: tracefs.syscallBetweenSignals(this.read, `${this.proc}/${pid}/task/${tid}/syscall`).trim(), kernelStack: text(`${this.proc}/${pid}/task/${tid}/stack`).trim(),
+          wchan: text(`${this.proc}/${pid}/task/${tid}/wchan`).trim(), syscall: Number(tid) === pid ? syscall.trim() : this.read(`${this.proc}/${pid}/task/${tid}/syscall`).trim(), kernelStack: text(`${this.proc}/${pid}/task/${tid}/stack`).trim(),
         }));
       } catch (error) { return `unreadable: ${error.code}`; }
     })();
