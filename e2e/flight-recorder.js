@@ -49,10 +49,16 @@ export function wanted(env = process.env) {
 }
 
 // as root in this process, else through sudo (the runners allow it without a password)
+// The snapshot has no clock (quire#1445, keyword: snapshot no clock): its call ends when its own process ends. Every step of it ends by itself (its readers are ended on
+// every outcome, "ring readers"; a lock held by a live holder is waited for and a dead holder's is taken), and the time it takes follows the size of the ring and the
+// load of the machine (run 49016302957: 3.9M events at load 14 on 4 cores ran past 60 s and was killed, so its capture had no kernel ring). The other steps are small, and keep ROOT_MS.
+export const rootLimit = (op) => (op === 'snapshot' ? null : ROOT_MS);
+export const rootOptions = (op) => ({ ...(rootLimit(op) === null ? {} : { timeout: rootLimit(op), killSignal: 'SIGKILL' }), maxBuffer: 1 << 20, encoding: 'utf8' });
+
 function asRoot(op, args) {
   if (isRoot) return Promise.resolve(tracefs[op](args));
   return new Promise((resolve) => {
-    execFile('sudo', ['-n', process.execPath, ROOT_SCRIPT, op, JSON.stringify(args)], { timeout: ROOT_MS, killSignal: 'SIGKILL', maxBuffer: 1 << 20, encoding: 'utf8' }, (error, stdout, stderr) => {
+    execFile('sudo', ['-n', process.execPath, ROOT_SCRIPT, op, JSON.stringify(args)], rootOptions(op), (error, stdout, stderr) => {
       // what the root step said on stderr is said here as it is by the in-process path of a root runner: the runner on CI is not root
       if (stderr) process.stderr.write(String(stderr));
       const last = String(stdout).trim().split('\n').pop();

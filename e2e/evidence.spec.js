@@ -31,6 +31,7 @@ import { startBlockedProcess } from './blocked-process.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
+import { rootLimit, rootOptions } from './flight-recorder.js';
 import { machineNow, redLine } from './evidence-reporter.js';
 
 /**
@@ -421,6 +422,13 @@ test('a red test prints, in the job log, the assertion that failed, where, and t
   expect(line).toBe('[red] failed: evidence > a futex at e2e/evidence.spec.js:108: expect(received).toBe(expected) | Expected: true | Received: false; machine: ' + machine);
   expect(redLine('t', 'timedOut', undefined, machine)).toContain('no error was reported');
   expect(redLine('t', 'failed', { message: 'x'.repeat(5000) }, machine).length).toBeLessThan(1000);
+});
+
+test('the ring snapshot\'s call has no clock, and the other root steps keep theirs (quire#1445, snapshot no clock)', async ({}, testInfo) => {
+  expect(rootLimit('snapshot'), 'a snapshot ends when its process ends').toBeNull();
+  expect(rootOptions('snapshot')).not.toHaveProperty('timeout');
+  expect(rootOptions('snapshot')).not.toHaveProperty('killSignal');
+  for (const op of ['start', 'stop', 'stats', 'state', 'readmem', 'readsyscall', 'pause', 'resume', 'silence']) expect(rootOptions(op), op).toMatchObject({ timeout: 60000, killSignal: 'SIGKILL' });
 });
 
 test('a recorder that does not start is said, and the rule that names what a red is missing', async ({}, testInfo) => {
