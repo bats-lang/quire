@@ -8024,6 +8024,8 @@ implement reader_open_at (chapter, page, pages, anchor, unread) = let
   val () = !_dated_chapter := chapter
   val () = !_dated_page := page
   val () = !_dated_pages := pages
+  (* a book opened is laid out anew: its annotations were just loaded, which the inputs held do not name (keyword: layout-held) *)
+  val () = _held_drop()
 in
   if unread then
     $P.and_then<int><load_outcome>(_book_prepare(), llam(_) =>
