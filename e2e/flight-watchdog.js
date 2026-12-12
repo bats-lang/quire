@@ -292,7 +292,7 @@ export class Watchdog {
     for (const pid of below) {
       const entry = table.get(pid);
       if (!entry || pid === process.pid || !this.match.test(entry.cmdline)) continue;
-      const syscall = this.read(`${this.proc}/${pid}/task/${pid}/syscall`);
+      const syscall = tracefs.syscallBetweenSignals(this.read, `${this.proc}/${pid}/task/${pid}/syscall`);
       const blocked = parseBlocked(syscall);
       if (!blocked || !blocked.untimed) { this.seen.delete(pid); continue; }
       const seen = this.seen.get(pid);
@@ -314,7 +314,7 @@ export class Watchdog {
       try {
         return readdirSync(`${this.proc}/${pid}/task`).map((tid) => ({
           tid: Number(tid), comm: text(`${this.proc}/${pid}/task/${tid}/comm`).trim(), state: text(`${this.proc}/${pid}/task/${tid}/stat`).split(') ')[1]?.[0],
-          wchan: text(`${this.proc}/${pid}/task/${tid}/wchan`).trim(), syscall: this.read(`${this.proc}/${pid}/task/${tid}/syscall`).trim(), kernelStack: text(`${this.proc}/${pid}/task/${tid}/stack`).trim(),
+          wchan: text(`${this.proc}/${pid}/task/${tid}/wchan`).trim(), syscall: tracefs.syscallBetweenSignals(this.read, `${this.proc}/${pid}/task/${tid}/syscall`).trim(), kernelStack: text(`${this.proc}/${pid}/task/${tid}/stack`).trim(),
         }));
       } catch (error) { return `unreadable: ${error.code}`; }
     })();
