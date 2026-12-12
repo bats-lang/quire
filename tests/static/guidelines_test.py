@@ -1582,6 +1582,24 @@ class StallSerial(unittest.TestCase):
         self.assertEqual(self.found("test('x', { tag: '@serial' }, async ({ stallWatch }) => {\n  await stallWatch.next(page, 1);\n});\n"), [])
         self.assertEqual(self.found("test('x', async ({ page }) => {\n  await page.goto('/');\n});\n"), [])
 
+    def found_in(self, text, name):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        os.makedirs(os.path.join(directory.name, 'e2e'))
+        with open(os.path.join(directory.name, 'e2e', name), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        return gl.lint_stall_serial(directory.name)
+
+    def test_in_a_recorder_spec_a_test_with_a_fixture_or_the_shared_ring_is_found(self):
+        for text in ("test('x', async ({ page }, testInfo) => {\n});\n", "test('x', async ({ stallWatch }) => {\n});\n",
+                     "test('x', async ({}, testInfo) => {\n  startWatchdog(process.env[INSTANCE_VARIABLE]);\n});\n",
+                     "test('x', async ({}, testInfo) => {\n  await recorderOn();\n});\n"):
+            self.assertEqual(len(self.found_in(text, 'evidence.spec.js')), 1, text)
+
+    def test_in_a_recorder_spec_a_test_of_its_own_directory_is_not_found_and_another_spec_is_left_to_the_capture_rule(self):
+        self.assertEqual(self.found_in("test('x', async ({}, testInfo) => {\n  parse(testInfo.outputPath('a'));\n});\ntest('y', () => {});\n", 'stall-capture.spec.js'), [])
+        self.assertEqual(self.found_in("test('x', async ({ page }) => {\n});\n", 'other.spec.js'), [])
+
     def test_a_tag_on_another_test_does_not_cover_the_next(self):
         text = "test('a', { tag: '@serial' }, async () => {});\ntest('b', async ({ stallWatch }) => {\n  await stallWatch.next(page, 1);\n});\n"
         self.assertEqual(len(self.found(text)), 1)

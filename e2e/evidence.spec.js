@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { Worker } from 'node:worker_threads';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, watch, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -237,7 +237,7 @@ test('a browser process killed: the ring holds the signal and the exit, and the 
   }
 });
 
-test('a frozen compositor (the GPU process stopped): the page answers but makes no frame, and the capture shows the stopped process', async ({ page, browser }, testInfo) => {
+test('a frozen compositor (the GPU process stopped): the page answers but makes no frame, and the capture shows the stopped process', { tag: '@serial' }, async ({ page, browser }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS);
@@ -431,7 +431,7 @@ test('the ring snapshot\'s call has no clock, and the other root steps keep thei
   for (const op of ['start', 'stop', 'stats', 'state', 'readmem', 'readsyscall', 'pause', 'resume', 'silence']) expect(rootOptions(op), op).toMatchObject({ timeout: 60000, killSignal: 'SIGKILL' });
 });
 
-test('a recorder that does not start is said, and the rule that names what a red is missing', async ({}, testInfo) => {
+test('a recorder that does not start is said, and the rule that names what a red is missing', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // the ring cannot start where there is no tracefs
@@ -1059,7 +1059,7 @@ test('a ring lock that its holder keeps renewing is waited for however long it i
   expect.soft(said, 'and says nothing').toEqual([]);
 });
 
-test('a capture leaves the ring recording on every outcome, and a ring a fault stopped is not the record of the next red (ring snapshot)', async ({}, testInfo) => {
+test('a capture leaves the ring recording on every outcome, and a ring a fault stopped is not the record of the next red (ring snapshot)', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // a ring of its own, so the fault made here does not stop the one the run records into
@@ -1554,7 +1554,7 @@ test('what a system call that waits for ever looks like: the table reads epoll, 
   expect(parseBlocked('-1 0x7ffd1000 0x7f0010')).toBeNull();
 });
 
-test('a main thread blocked in a call that is not a futex (a read on a pipe, a write to a full pipe): the watchdog names the call, the file and the other end', async ({}, testInfo) => {
+test('a main thread blocked in a call that is not a futex (a read on a pipe, a write to a full pipe): the watchdog names the call, the file and the other end', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   const out = testInfo.outputPath('blocked');
@@ -1571,7 +1571,13 @@ test('a main thread blocked in a call that is not a futex (a read on a pipe, a w
   const watchdog = startWatchdog(process.env[INSTANCE_VARIABLE], process.env, out, 3000, '^(cat|yes)$');
   try {
     const reports = () => (existsSync(out) ? readdirSync(out).filter((name) => /^watchdog-\d+-\d+-\d+\.json$/.test(name)).flatMap((name) => { try { return [JSON.parse(readFileSync(join(out, name), 'utf8'))]; } catch (partial) { return []; } }) : []);
-    await expect.poll(() => reports().map((each) => each.blocked.name).sort(), { timeout: 60000 }).toEqual(['read', 'write']);
+    // the watchdog's own event: a report written into the directory (quire#1445: a clock of 60 s ran out at load 14, the watchdog being slow to scan /proc); the test's own limit ends a watchdog that never reports
+    await new Promise((resolve) => {
+      const watcher = watch(out, () => check());
+      const check = () => { if (reports().map((each) => each.blocked.name).sort().join() === 'read,write') { watcher.close(); resolve(); } };
+      check();
+    });
+    expect(reports().map((each) => each.blocked.name).sort()).toEqual(['read', 'write']);
     for (const report of reports()) {
       expect(report.blocked.untimed).toBe(true);
       // a named pipe is told by its path, an anonymous one by pipe:[inode]
@@ -1587,7 +1593,7 @@ test('a main thread blocked in a call that is not a futex (a read on a pipe, a w
 const asRootCommand = (command, args, input) => spawnSync(isRootUser ? command : 'sudo', isRootUser ? args : ['-n', command, ...args], { encoding: 'utf8', input });
 const isRootUser = typeof process.getuid === 'function' && process.getuid() === 0;
 
-test('a renderer killed by the kernel for want of memory: the OOM killer\'s choice is in the ring and its line in the kernel log of the crash capture', async ({ browser, stallWatch }, testInfo) => {
+test('a renderer killed by the kernel for want of memory: the OOM killer\'s choice is in the ring and its line in the kernel log of the crash capture', { tag: '@serial' }, async ({ browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + 120000);
@@ -1621,7 +1627,7 @@ test('a renderer killed by the kernel for want of memory: the OOM killer\'s choi
   }
 });
 
-test('a jump of the wall clock: the watchdog keeps the jump, against the monotonic clock the ring and the trace use', async ({}, testInfo) => {
+test('a jump of the wall clock: the watchdog keeps the jump, against the monotonic clock the ring and the trace use', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   const set = (milliseconds) => asRootCommand('date', ['-s', `@${(milliseconds / 1000).toFixed(3)}`]);
@@ -1694,7 +1700,7 @@ test('a page that is slow, not frozen (quire#600): the long task, the page\'s at
   expect((trace.traceEvents || trace).some((event) => event.dur >= 1000000 && /FunctionCall|EvaluateScript|RunTask|TimerFire/.test(event.name)), 'a task of a second or more in Chrome\'s trace').toBe(true);
 });
 
-test('a banner or a toast over a control (quire#556): what is on the page, with the box of each overlay, and what Playwright says intercepted the click', async ({ page }, testInfo) => {
+test('a banner or a toast over a control (quire#556): what is on the page, with the box of each overlay, and what Playwright says intercepted the click', { tag: '@serial' }, async ({ page }, testInfo) => {
   desktopOnly(testInfo);
   await page.setContent('<style>.banner { position: fixed; top: 0; left: 0; width: 300px; height: 60px; background: #fdd; z-index: 5 } #menu { position: absolute; top: 10px; left: 10px }</style><div class="banner" role="alert" id="error-banner">Could not read the chapter</div><button id="menu">More options</button>');
   const clicked = await page.click('#menu', { timeout: 1500 }).then(() => 'clicked', (error) => String(error.message));
@@ -1707,7 +1713,7 @@ test('a banner or a toast over a control (quire#556): what is on the page, with 
   expect(state.alerts[0]).toContain('Could not read the chapter');
 });
 
-test('two screens that differ by a pixel (quire#546): where it is, both colours and the elements there', async ({ page }, testInfo) => {
+test('two screens that differ by a pixel (quire#546): where it is, both colours and the elements there', { tag: '@serial' }, async ({ page }, testInfo) => {
   desktopOnly(testInfo);
   await page.setContent('<style>body { margin: 0; background: #fff } #dot { position: absolute; left: 300px; top: 200px; width: 1px; height: 1px; background: #000; display: none }</style><div id="dot"></div>');
   const before = { screen: await page.screenshot({ animations: 'disabled' }) };
@@ -1719,7 +1725,7 @@ test('two screens that differ by a pixel (quire#546): where it is, both colours 
   expect(found.dom[0].stack.join(' ')).toContain('div#dot');
 });
 
-test('what the recorder costs: the job\'s own measurement of a loop of page cycles with the rings on against off, made before the first test, and the numbers in the log', async ({}, testInfo) => {
+test('what the recorder costs: the job\'s own measurement of a loop of page cycles with the rings on against off, made before the first test, and the numbers in the log', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // The measurement needs the kernel ring off, which only the preflight can do: it pauses the ring before any worker records, and no capture ever
@@ -1731,7 +1737,7 @@ test('what the recorder costs: the job\'s own measurement of a loop of page cycl
   expect(measured.ratio, 'both rings together stay under 75% extra on a loop of nothing but IPC').toBeLessThan(1.75);
 });
 
-test('what the runner can do that bears on the classes the record cannot see is read each run and a change is a notice', async ({}, testInfo) => {
+test('what the runner can do that bears on the classes the record cannot see is read each run and a change is a notice', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   const no = async () => ({ ok: false, stdout: '', stderr: 'No supported events found.' });
   const yes = async () => ({ ok: true, stdout: ' 1,000 cycles', stderr: '' });
@@ -1769,7 +1775,7 @@ test('what the runner can do that bears on the classes the record cannot see is 
 
 // A watchdog blocked in the kernel (state D) is told apart from one that is quiet (keyword: blocked watchdog, quire#972; the outer monitor ended a run on
 // beats 6052, 7744 and 9580 ms old, the watchdog in `tracing_check_open_get_tr`, `submit_bio_wait` and `folio_wait_bit_common`).
-test('the limit of a silent heartbeat is longer for a watchdog in state D and the same for every other state (quire#972)', async () => {
+test('the limit of a silent heartbeat is longer for a watchdog in state D and the same for every other state (quire#972)', { tag: '@serial' }, async () => {
   const limits = { staleMs: 6000, blockedStaleMs: 30000 };
   expect(heartbeatLimitMs({ watchdogState: 'D', ...limits }), 'blocked in the kernel').toBe(30000);
   for (const state of ['S', 'R', 'T', 't', 'Z', null]) expect(heartbeatLimitMs({ watchdogState: state, ...limits }), `state ${state}`).toBe(6000);
@@ -1781,7 +1787,7 @@ test('the limit of a silent heartbeat is longer for a watchdog in state D and th
   expect(30001 > heartbeatLimitMs({ watchdogState: 'D', ...limits }), 'blocked past the longer limit: ended').toBe(true);
 });
 
-test('the monitor lateness comes off a beat age before the limit of a watchdog in state D is applied (quire#908 with quire#972)', async () => {
+test('the monitor lateness comes off a beat age before the limit of a watchdog in state D is applied (quire#908 with quire#972)', { tag: '@serial' }, async () => {
   const limits = { staleMs: 6000, blockedStaleMs: 30000 };
   const quiet = (beatAgeMs, monitorLateMs, watchdogState) => heartbeatQuiet({ beatAgeMs, monitorLateMs, staleMs: heartbeatLimitMs({ watchdogState, ...limits }) });
   expect(quiet(7846, 7900, 'S'), 'the machine stopped: not quiet').toBe(false);
@@ -1855,13 +1861,13 @@ test('a real process in state D, silent past the plain limit, is let live to the
   expect(processState(blocked.pid), 'released: gone or no longer D').not.toBe('D');
 });
 
-test('the monitor does not take a stop of the whole machine for a watchdog gone quiet (quire#908, run 40232296271: a beat 7846 ms old, the machine stopped 7965 ms)', async () => {
+test('the monitor does not take a stop of the whole machine for a watchdog gone quiet (quire#908, run 40232296271: a beat 7846 ms old, the machine stopped 7965 ms)', { tag: '@serial' }, async () => {
   expect(heartbeatQuiet({ beatAgeMs: 7846, monitorLateMs: 7900, staleMs: 6000 }), 'the monitor was as late as the beat is old').toBe(false);
   expect(heartbeatQuiet({ beatAgeMs: 7846, monitorLateMs: 0, staleMs: 6000 }), 'a watchdog quiet while the monitor was on time').toBe(true);
   expect(heartbeatQuiet({ beatAgeMs: 14000, monitorLateMs: 7900, staleMs: 6000 }), 'quiet for longer than the monitor was late').toBe(true);
 });
 
-test('a process that stops itself again after its first SIGCONT (a sudo that saw its command stopped) is continued until it runs (quire#908, run 40705566021: the nested run never closed)', async () => {
+test('a process that stops itself again after its first SIGCONT (a sudo that saw its command stopped) is continued until it runs (quire#908, run 40705566021: the nested run never closed)', { tag: '@serial' }, async () => {
   // the stand-in stops itself the first time it is continued, as sudo does on seeing its command stopped; a second SIGCONT runs it
   const standIn = spawn(process.execPath, ['-e', "let again = true; process.on('SIGCONT', () => { if (again) { again = false; process.kill(process.pid, 'SIGSTOP'); } }); setInterval(() => {}, 1000); console.log('up');"], { stdio: ['ignore', 'pipe', 'ignore'] });
   try {
@@ -2106,7 +2112,7 @@ test('what V8 ran is read from the CPU profiler\'s chunks of each thread and the
 
 // run 48924361996 (stall-capture.spec.js:530): the freeze stopped renderer 12891's main thread as V8's profiler's SIGPROF (27) had just interrupted its futex
 // wait, so its syscall line held the handler's arguments (the signal, the siginfo, the ucontext) and the word was read at 0x1b (EIO, quire#1427)
-test('a thread stopped as a signal handler began is read as the call it was in: the registers its signal frame saved (quire#1427)', async () => {
+test('a thread stopped as a signal handler began is read as the call it was in: the registers its signal frame saved (quire#1427)', { tag: '@serial' }, async () => {
   const line = '202 0x1b 0x7ffd36784a30 0x7ffd36784900 0x7ffd36785768 0x0 0xffffffff 0x7ffd367848f8 0x5570fdde2920';
   // the sigcontext's registers in the kernel's order: r8 to r15, rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp, rip
   const saved = { r8: 0n, r9: 0xffffffffn, r10: 0n, rdi: 0x7e0000001000n, rsi: 0x80n, rdx: 0n, rsp: 0x7ffd36784e00n, rip: 0x7f7e5e298e31n };

@@ -482,10 +482,18 @@ STALL_WAIT = re.compile(r'\bstallWatch\.(?:next|crashRecorded|started|ringing)\(
 TEST_START = re.compile(r'^\s*test\(', re.M)
 
 
+RECORDER_SPECS = ('evidence.spec.js', 'stall-capture.spec.js')
+RECORDER_FIXTURES = re.compile(r'async \(\{([^}]*)\}')
+SHARED_RECORDER = re.compile(r'\bINSTANCE_VARIABLE\b|\bOUT_VARIABLE\b|\brecorderOn\(')
+
+
 def lint_stall_serial(root):
-    """quire#1445 (keyword: stall serial): a test that waits on a stall capture or takes a snapshot of the shared ring (a hung renderer, a gdb core, the kernel ring's snapshot, the browser trace) is
-    tagged @serial, so it runs alone and first: run beside three other workers at load 14 on 4 cores its ring snapshot ran past its limit and
-    the shard's other tests went red (run 49016302957). The tag is on the line that opens the test."""
+    """quire#1445 (keyword: stall serial): the recorder's shared things, the one ring and the one watchdog, are slow and load-sensitive by construction
+    (a snapshot reads the whole ring, a watchdog scans /proc, a capture holds the ring lock): run beside three other workers at load 14 on 4 cores,
+    three different evidence tests failed in three runs (49016302957, 49023872945, 49027807997). So in the two specs that test the recorder a test is
+    tagged @serial unless it provably touches neither: it takes no fixture (`async ({}, testInfo)`: no page, browser or stall watch) and does not name the
+    shared ring or the shared output directory (`INSTANCE_VARIABLE`, `OUT_VARIABLE`, `recorderOn`). In every other spec a test that waits on a stall
+    capture or takes a snapshot of the shared ring is tagged too. The tag is on the line that opens the test."""
     findings = []
     directory = os.path.join(root, 'e2e')
     for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
@@ -497,9 +505,14 @@ def lint_stall_serial(root):
         for begin, end in zip(starts, starts[1:]):
             block = text[begin:end]
             opening = block.lstrip().split('\n', 1)[0]
-            if STALL_WAIT.search(block) and "tag: '@serial'" not in opening:
+            if name in RECORDER_SPECS:
+                taken = RECORDER_FIXTURES.search(block)
+                shared = (taken is not None and taken.group(1).strip() != '') or SHARED_RECORDER.search(block)
+            else:
+                shared = STALL_WAIT.search(block)
+            if shared and "tag: '@serial'" not in opening:
                 number = text.count('\n', 0, begin + len(block) - len(block.lstrip())) + 1
-                findings.append(f"e2e/{name}:{number}: a test that waits on a stall capture is tagged {{ tag: '@serial' }} (quire#1445)")
+                findings.append(f"e2e/{name}:{number}: a test that uses the shared ring or watchdog (or a fixture that does) is tagged {{ tag: '@serial' }} (quire#1445)")
     return findings
 
 
