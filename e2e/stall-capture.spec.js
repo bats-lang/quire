@@ -526,10 +526,15 @@ test('the kernel ring leaves out what V8\'s profiler thread does, and keeps a th
     const out = testInfo.outputPath('kernel.txt.gz');
     const kept = await keepKernel(out, env);
     expect(kept.error, JSON.stringify(kept)).toBeUndefined();
+    // read by what each event recorded, the names of a switch and of the woken task, and the sender of a signal (sent once the thread has its name):
+    // a line's task is printed with the name its pid has when the ring is read, so a switch made before the thread took its name (`prev_comm=python3`)
+    // is printed as the thread's (run 48931276275)
     const count = { 'v8:ProfEvntProc': 0, 'v8:Control': 0 };
     for (const line of gunzipSync(readFileSync(out)).toString('utf8').split('\n')) {
-      if (!/sched_switch|sched_wakeup|signal_generate/.test(line)) continue;
-      for (const name of Object.keys(count)) if (line.includes(name)) count[name] += 1;
+      for (const name of Object.keys(count)) {
+        const recorded = new RegExp(`(prev_comm|next_comm)=${name} |sched_wakeup: comm=${name} |^\\s*${name}-\\d+ .*signal_generate:`);
+        if (recorded.test(line)) count[name] += 1;
+      }
     }
     expect(count['v8:Control'], 'the other thread\'s switches, wakeups and signals are kept').toBeGreaterThan(300);
     expect(count['v8:ProfEvntProc'], 'the profiler thread\'s are not').toBe(0);
