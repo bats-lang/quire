@@ -1003,13 +1003,6 @@ class GitHub(unittest.TestCase):
         self.assertIn(('DELETE', 'repos/o/r/issues/comments/77'), [call[:2] for call in api.calls])
 
 
-SLOT_STEPS = [
-    '(1) a fix, by an author (any author, not necessarily the one who wrote the PR), for a review that asked for changes, a red CI, or a merge conflict',
-    '(2) a review of a PR green on its exact head',
-    '(3) the oldest ticket of the highest priority (pitboss rules.md, Tickets)',
-]
-
-
 OLD_FILING_CHECK = re.compile(r'(?i)filed\s+before')
 
 
@@ -1130,12 +1123,23 @@ class GhRetry(unittest.TestCase):
 
 
 class FreeSlotOrder(unittest.TestCase):
-    """quire#751, row 14 and finding 3: the order a free slot is filled in is the same words in every file that states it."""
+    """quire#1376: the one order for a free slot is pitboss next's, which qsweep prints; no file of quire states another."""
 
-    def test_slots_states_the_order(self):
+    def test_slots_says_fill_the_empty_slot_and_states_no_order(self):
         text = read_root('.claude', 'skills', 'sweep', 'slots')
-        for step in SLOT_STEPS:
-            self.assertIn(step, text, f'slots does not state: {step}')
+        self.assertIn('fill it NOW; never hold it', text)
+        for order in ('(1) a fix', '(2) a review', '(3) the oldest ticket', 'in the order of'):
+            self.assertNotIn(order, text, f'slots states an order of its own: {order}')
+
+    def test_no_instruction_states_an_order_by_creation_date(self):
+        found = []
+        for base, _, names in os.walk(os.path.join(gl.ROOT, '.claude')):
+            found += [os.path.join(base, name) for name in names if not name.endswith('.md')]
+        for path in found:
+            with open(path, encoding='utf-8', errors='replace') as handle:
+                text = handle.read()
+            for order in ('oldest first', 'creation date'):
+                self.assertNotIn(order, text, f'{os.path.relpath(path, gl.ROOT)} states an order of its own: {order}')
 
     def test_the_hourly_trigger_reads_the_section_that_states_the_order(self):
         text = read_root('.claude', 'orchestration.md')
