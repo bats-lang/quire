@@ -99,7 +99,7 @@ test('an untimed futex wait in the renderer\'s main thread: the word, its neighb
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   const hang = await hangPage(page, stallWatch);
   let found;
-  try { found = await stallWatch.next(page, 20000 + NATIVE_MOST_MS); } finally { hang.release(); }
+  try { found = await stallWatch.next(page); } finally { hang.release(); }
   expect(found.flight.error).toBeUndefined();
   const word = (found.futex || []).find((each) => each.untimed);
   expect(word, `a renderer waits in an untimed futex: ${JSON.stringify(found.futex)}`).toBeTruthy();
@@ -146,7 +146,7 @@ test('a script spin: the page answers no evaluate, and no native attach is made 
   await page.setContent('<!doctype html><p>spin</p>');
   const session = await stallWatch.session(page);
   await session.send('Runtime.evaluate', { expression: 'setTimeout(function spinForeverForEvidence() { for (;;) {} }, 0)' });
-  const found = await stallWatch.next(page, 30000 + CAPTURE_MOST_MS);
+  const found = await stallWatch.next(page);
   expect(found.evaluate.answered).toBe(false);
   expect(found.presumedBusy).toBeTruthy();
   expect(found.native).toBeUndefined();
@@ -202,7 +202,7 @@ test('a memory error a sanitizer finds in a process of the run: its report is in
     const browserPid = (await processes(browser)).find((each) => each.type === 'browser').id;
     crashing.goto('chrome://crash').catch(() => {});
     await stallWatch.crashRecorded(browserPid);
-    await expect.poll(() => readdirSync(testInfo.outputDir).some((name) => /^crash-\d+\.json$/.test(name)), { timeout: 30000 }).toBe(true);
+    await expect.poll(() => readdirSync(testInfo.outputDir).some((name) => /^crash-\d+\.json$/.test(name)), { timeout: 0 }).toBe(true);
     const body = JSON.parse(readFileSync(join(testInfo.outputDir, readdirSync(testInfo.outputDir).find((name) => /^crash-\d+\.json$/.test(name))), 'utf8'));
     expect(body.sanitizer[0].summary).toMatch(/AddressSanitizer: heap-use-after-free/);
     expect(body.sanitizer[0].head).toContain('use-after-free.c');
@@ -390,7 +390,7 @@ test('a ring file that is not valid gzip is a rejection of its reader, and the p
   for (const [name, bytes] of Object.entries(files)) {
     const file = testInfo.outputPath(`ring-${name.replace(' ', '-')}.txt.gz`);
     writeFileSync(file, bytes);
-    const ran = spawnSync(process.execPath, ['-e', script, file], { encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL' });
+    const ran = spawnSync(process.execPath, ['-e', script, file], { encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL' }); // clock: a synchronous child can only be ended by its own limit
     expect(ran.status, `${name}: the reading process goes on to its end: ${ran.stderr.slice(0, 400)}`).toBe(0);
     const answer = JSON.parse(ran.stdout.trim().split('\n').pop());
     expect(answer.futex, `${name}: futexAnalysis rejects with zlib's error, which the watchdog's catch keeps in its report`).toEqual({ error: 'incorrect header check' });
@@ -428,7 +428,7 @@ test('the ring snapshot\'s call has no clock, and the other root steps keep thei
   expect(rootLimit('snapshot'), 'a snapshot ends when its process ends').toBeNull();
   expect(rootOptions('snapshot')).not.toHaveProperty('timeout');
   expect(rootOptions('snapshot')).not.toHaveProperty('killSignal');
-  for (const op of ['start', 'stop', 'stats', 'state', 'readmem', 'readsyscall', 'pause', 'resume', 'silence']) expect(rootOptions(op), op).toMatchObject({ timeout: 60000, killSignal: 'SIGKILL' });
+  for (const op of ['start', 'stop', 'stats', 'state', 'readmem', 'readsyscall', 'pause', 'resume', 'silence']) expect(rootOptions(op), op).toMatchObject({ timeout: 60000, killSignal: 'SIGKILL' }); // clock: the value of the root steps' limits, which this test reads
 });
 
 test('a recorder that does not start is said, and the rule that names what a red is missing', { tag: '@serial' }, async ({}, testInfo) => {
@@ -465,12 +465,12 @@ test('the watchdog, outside every worker and browser, sees a renderer frozen in 
   const out = testInfo.outputPath('watchdog');
   const watchdog = startWatchdog(process.env[INSTANCE_VARIABLE], process.env, out, 4000);
   // the watchdog has looked at the tree once before the renderer freezes, so the wait's entry has a scan before it (ring reach)
-  await expect.poll(() => existsSync(out) && readdirSync(out).some((name) => /^heartbeat-/.test(name)), { timeout: 30000 }).toBe(true);
+  await expect.poll(() => existsSync(out) && readdirSync(out).some((name) => /^heartbeat-/.test(name)), { timeout: 0 }).toBe(true);
   const hang = await hangPage(page, stallWatch);
   try {
     // a report is whole when it parses (the file is written again once the stacks are in)
     const reports = () => (existsSync(out) ? readdirSync(out).filter((name) => /^watchdog-\d+-\d+-\d+\.json$/.test(name)).flatMap((name) => { try { return [JSON.parse(readFileSync(join(out, name), 'utf8'))]; } catch (partial) { return []; } }) : []);
-    await expect.poll(() => reports().length, { timeout: 150000 }).toBeGreaterThan(0);
+    await expect.poll(() => reports().length, { timeout: 0 }).toBeGreaterThan(0);
     const report = reports()[0];
     expect(report.reason).toMatch(/untimed wait \(futex\)/);
     expect(report.futex.untimed).toBe(true);
@@ -489,7 +489,7 @@ test('the watchdog, outside every worker and browser, sees a renderer frozen in 
     expect(report.processes.some((each) => /--type=renderer/.test(each.cmdline))).toBe(true);
     // the stall watch sees the same freeze (its capture begins about 5 s into the hang, in the Playwright worker) and is not cut short by this
     // test ending: the hang is held until that capture has read the renderer, as the test above does (a loaded run ended the test under it, quire#575)
-    await stallWatch.next(page, 20000 + NATIVE_MOST_MS);
+    await stallWatch.next(page);
   } finally {
     hang.release();
     stopWatchdog(watchdog);
@@ -502,9 +502,9 @@ test('a page closed while the stall watch is still capturing its frozen renderer
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   const hang = await hangPage(page, stallWatch);
   try {
-    await stallWatch.started(page, 20000);
+    await stallWatch.started(page);
     // past the capture's questions to the page: it is in the rings now, and the test ends under it
-    await stallWatch.ringing(page, 40000);
+    await stallWatch.ringing(page);
   } finally { hang.release(); }
 });
 
@@ -523,7 +523,7 @@ test('a renderer gone when the capture has finished its rings: what /proc held o
       // test): here the step kills every renderer and returns when /proc has lost them, so the capture reads what is left after the rings, every run
       const rings = async () => {
         for (const each of (await processes(own)).filter((process) => process.type === 'renderer')) process.kill(each.id, 'SIGKILL');
-        await expect.poll(() => (processes(own).then((list) => list.filter((process) => process.type === 'renderer' && existsSync(`/proc/${process.id}`)).length)), { timeout: 20000 }).toBe(0);
+        await expect.poll(() => (processes(own).then((list) => list.filter((process) => process.type === 'renderer' && existsSync(`/proc/${process.id}`)).length)), { timeout: 0 }).toBe(0);
         return { rings: 'killed' };
       };
       await hang.reached;
@@ -558,9 +558,9 @@ test('a stall of the machine, seen from inside: a tick that comes late is kept w
   let ticks = 0;
   const timer = setInterval(() => { ticks += 1; real.tick(Date.now()); }, 100);
   // the ticks are coming in time, then the loop keeps this process from its timer, then the late tick is kept
-  await expect.poll(() => ticks, { timeout: 20000 }).toBeGreaterThanOrEqual(3);
+  await expect.poll(() => ticks, { timeout: 0 }).toBeGreaterThanOrEqual(3);
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
-  await expect.poll(() => real.stalls.length, { timeout: 20000 }).toBeGreaterThan(0);
+  await expect.poll(() => real.stalls.length, { timeout: 0 }).toBeGreaterThan(0);
   clearInterval(timer);
   expect(real.stalls.some((each) => each.gapMs >= 900)).toBe(true);
 });
@@ -1161,7 +1161,7 @@ test('a capture whose file cannot be written ends at once, with no reader of the
   // The swap is the stand-in's (there is no kernel snapshot to swap): the snapshot file is as the swap left it
   const script = `import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'flight-tracefs.js')).href)}).then(async ({ snapshot }) => { const answer = await snapshot({ ...JSON.parse(process.argv[1]), swap: () => ({ swapped: true }), clear: () => ({ cleared: true }) }); process.stdout.write(JSON.stringify(answer) + '\\n'); });`;
   const answer = await new Promise((resolve) => {
-    execFile(process.execPath, ['-e', script, args], { timeout: 20000, killSignal: 'SIGKILL', encoding: 'utf8' }, (error, stdout) => resolve({ error, stdout, ms: Date.now() - began }));
+    execFile(process.execPath, ['-e', script, args], { timeout: 20000, killSignal: 'SIGKILL', encoding: 'utf8' }, (error, stdout) => resolve({ error, stdout, ms: Date.now() - began })); // clock: the test of a call that ends at once: its own limit is what a hang would hit
   });
   const left = readdirSync('/proc').filter((name) => /^\d+$/.test(name)).filter((name) => { try { return readFileSync(`/proc/${name}/cmdline`, 'utf8').includes(instance); } catch (gone) { return false; } });
   for (const pid of left) { try { process.kill(Number(pid), 'SIGKILL'); } catch (gone) { /* it ended */ } }
@@ -1274,7 +1274,7 @@ test('a capture is reading the ring while a renderer in another page begins an u
     let capturing = true;
     reading = keepKernel(pipe, process.env).finally(() => { capturing = false; });
     // the capture has taken its snapshot when its segment is begun (flight-tracefs.js writes the segment's file right after the swap)
-    await expect.poll(() => [...segmentsBegun()].some((name) => !before.has(name)), { timeout: 30000, message: 'the capture took its snapshot' }).toBe(true);
+    await expect.poll(() => [...segmentsBegun()].some((name) => !before.has(name)), { timeout: 0, message: 'the capture took its snapshot' }).toBe(true);
     // node's hrtime is CLOCK_MONOTONIC, the clock of the ring: the window of the checks below begins here, after the swap and before the wait
     const snapshotAt = Number(process.hrtime.bigint()) / 1e9;
     const written = (await ringStats(process.env)).written;
@@ -1286,15 +1286,15 @@ test('a capture is reading the ring while a renderer in another page begins an u
     // server, so the renderer is read after that. Before it, an untimed wait of a renderer's main thread that is not the hang (or one that began before the snapshot) was taken for it
     let arrived = false;
     void hang.reached.then(() => { arrived = true; });
-    await expect.poll(() => arrived, { timeout: 30000, message: 'the page\'s synchronous request reached the server' }).toBe(true);
+    await expect.poll(() => arrived, { timeout: 0, message: 'the page\'s synchronous request reached the server' }).toBe(true);
     const arrivedAt = Number(process.hrtime.bigint()) / 1e9;
     let early = [];
-    await expect.poll(async () => { early = await untimedWaits(own); return early.length > 0; }, { timeout: 30000, message: 'a renderer is in an untimed futex wait' }).toBe(true);
+    await expect.poll(async () => { early = await untimedWaits(own); return early.length > 0; }, { timeout: 0, message: 'a renderer is in an untimed futex wait' }).toBe(true);
     record.early = early;
     const waiting = early[0];
     expect(capturing, 'the capture is still reading when the wait has begun (else this test shows nothing)').toBe(true);
     // the ring recorded all the while: events came in during the capture
-    await expect.poll(async () => (await ringStats(process.env)).written, { timeout: 30000, message: 'the ring takes events while a capture reads it' }).toBeGreaterThan(written);
+    await expect.poll(async () => (await ringStats(process.env)).written, { timeout: 0, message: 'the ring takes events while a capture reads it' }).toBeGreaterThan(written);
     const during = await ringStats(process.env);
     expect.soft(during.on, 'the ring records while a capture reads it').toBe('1');
     // the capture ends: its pipe is read
@@ -1307,7 +1307,7 @@ test('a capture is reading the ring while a renderer in another page begins an u
     expect(next.file, JSON.stringify(next)).toBeTruthy();
     // #1129: the first read can be a wait that ended (a renderer's main thread waits untimed for a moment while it starts); the hang is the wait still held after both captures
     let held = null;
-    await expect.poll(async () => { held = stillBlocked(early, await untimedWaits(own)); return held !== null; }, { timeout: 30000, message: `a renderer is still in the untimed wait it was in before the captures: ${JSON.stringify(early)}` }).toBe(true);
+    await expect.poll(async () => { held = stillBlocked(early, await untimedWaits(own)); return held !== null; }, { timeout: 0, message: `a renderer is still in the untimed wait it was in before the captures: ${JSON.stringify(early)}` }).toBe(true);
     record.taken = held;
     const history = await futexAnalysis(next.file, { address: held.address, tid: held.pid });
     record.waiter = history.waiter;
@@ -1614,8 +1614,8 @@ test('a renderer killed by the kernel for want of memory: the OOM killer\'s choi
     if (unified) asRootCommand('tee', [`${group}/memory.swap.max`], '0');
     expect(asRootCommand('tee', [`${group}/cgroup.procs`], String(victim)).status, 'the renderer joins it').toBe(0);
     hog.evaluate(() => { const held = []; for (let i = 0; i < 60; i += 1) held.push(new Uint8Array(20e6).fill(1)); return held.length; }).catch(() => {});
-    await expect.poll(() => stallWatch.state.flight, { timeout: 90000 }).toBeTruthy();
-    await expect.poll(() => readdirSync(testInfo.outputDir).some((name) => /^crash-\d+\.json$/.test(name)), { timeout: 60000 }).toBe(true);
+    await expect.poll(() => stallWatch.state.flight, { timeout: 0 }).toBeTruthy();
+    await expect.poll(() => readdirSync(testInfo.outputDir).some((name) => /^crash-\d+\.json$/.test(name)), { timeout: 0 }).toBe(true);
     const seenOom = await ringHas(stallWatch.state.flight.kernel.file, { marked: new RegExp(`mark_victim.*pid=${victim}`), killed: new RegExp(`signal_generate: sig=9 .*pid=${victim} `) });
     expect(seenOom.marked, 'the OOM killer marked the renderer').not.toBeNull();
     expect(seenOom.killed, 'and the kill is in the ring').not.toBeNull();
@@ -1637,9 +1637,9 @@ test('a jump of the wall clock: the watchdog keeps the jump, against the monoton
   const jumps = () => readdirSync(out).filter((name) => /^clock-jumps-/.test(name)).flatMap((name) => JSON.parse(readFileSync(join(out, name), 'utf8')));
   expect(set(wall + 700).status, 'the clock can be set').toBe(0);
   // the clock is put back when the watchdog has kept the jump forward (its tick wrote it), not after a time
-  await expect.poll(() => jumps().some((each) => each.jumpMs > 400 && each.jumpMs < 1000), { timeout: 20000 }).toBe(true);
+  await expect.poll(() => jumps().some((each) => each.jumpMs > 400 && each.jumpMs < 1000), { timeout: 0 }).toBe(true);
   expect(set(wall + (performance.now() - mono)).status).toBe(0);
-  await expect.poll(() => { const seen = jumps().map((each) => each.jumpMs); return seen.some((jump) => jump > 400 && jump < 1000) && seen.some((jump) => jump < -400 && jump > -1000); }, { timeout: 20000 }).toBe(true);
+  await expect.poll(() => { const seen = jumps().map((each) => each.jumpMs); return seen.some((jump) => jump > 400 && jump < 1000) && seen.some((jump) => jump < -400 && jump > -1000); }, { timeout: 0 }).toBe(true);
   // and the unit: a wall clock that moves 5 s while the monotonic one moves 100 ms
   const dog = new Watchdog({ root: process.pid, out: testInfo.outputPath('jumps') });
   dog.tick(0, 1000);
@@ -1663,7 +1663,7 @@ test('a network stall (a fetch to a server that never answers, the page free): t
     const armed = await arm(page);
     await page.evaluate((target) => { fetch(target, { mode: 'no-cors' }).catch(() => {}); }, url);
     // the request is in flight for 2 s (the age the capture is to say): the history, which is the page's own, says when it is
-    await expect.poll(() => armed.history.snapshot().inFlight.some((each) => each.url === url && each.ageMs >= 2000), { timeout: 20000 }).toBe(true);
+    await expect.poll(() => armed.history.snapshot().inFlight.some((each) => each.url === url && each.ageMs >= 2000), { timeout: 0 }).toBe(true);
     const found = await capture(page, armed, 'induced: a fetch nobody answers', browser);
     expect(found.evaluate.answered, 'the page is free').toBe(true);
     expect(found.history.inFlight.some((each) => each.url === url && each.ageMs >= 2000)).toBe(true);
@@ -1686,7 +1686,7 @@ test('a page that is slow, not frozen (quire#600): the long task, the page\'s at
   // 1.5 s of script on the main thread, as a heavy layout is
   await page.evaluate(() => new Promise((resolve) => setTimeout(() => { const start = performance.now(); while (performance.now() - start < 1500) { /* a long task */ } resolve(1); }, 0)));
   // the page's observer has the long task (it is delivered after the task, not with it)
-  await expect.poll(() => page.evaluate(() => (globalThis.__quireStall || []).some((each) => each.ms >= 1000)), { timeout: 20000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => (globalThis.__quireStall || []).some((each) => each.ms >= 1000)), { timeout: 0 }).toBe(true);
   const found = await capture(page, armed, 'induced: a slow page', browser);
   expect(found.evaluate.answered).toBe(true);
   // the page's tasks are taken by whichever session harvests first (the test's own, here, and the watch's probe every 2 s): between them they hold the task
@@ -1703,7 +1703,7 @@ test('a page that is slow, not frozen (quire#600): the long task, the page\'s at
 test('a banner or a toast over a control (quire#556): what is on the page, with the box of each overlay, and what Playwright says intercepted the click', { tag: '@serial' }, async ({ page }, testInfo) => {
   desktopOnly(testInfo);
   await page.setContent('<style>.banner { position: fixed; top: 0; left: 0; width: 300px; height: 60px; background: #fdd; z-index: 5 } #menu { position: absolute; top: 10px; left: 10px }</style><div class="banner" role="alert" id="error-banner">Could not read the chapter</div><button id="menu">More options</button>');
-  const clicked = await page.click('#menu', { timeout: 1500 }).then(() => 'clicked', (error) => String(error.message));
+  const clicked = await page.click('#menu', { timeout: 1500 }).then(() => 'clicked', (error) => String(error.message)); // clock: the click of a test of an overlay that intercepts it: how long a click waits is the subject
   expect(clicked).toMatch(/intercepts pointer events/);
   expect(clicked).toMatch(/error-banner/);
   const state = await pageState(page);
@@ -1808,7 +1808,7 @@ test('the state of a process is read from its stat file, a name with brackets an
   try {
     spawnSync('kill', ['-STOP', String(sleeper.pid)]);
     // kill returns when the signal is queued; the stop happens when the kernel next schedules the process, so on a loaded runner the first read is still R
-    await expect.poll(() => processState(sleeper.pid), { message: 'a stopped process is T, not D', timeout: 10000 }).toBe('T');
+    await expect.poll(() => processState(sleeper.pid), { message: 'a stopped process is T, not D', timeout: 0 }).toBe('T');
   } finally { sleeper.kill('SIGKILL'); }
 });
 
@@ -1825,12 +1825,13 @@ async function monitorOn(testInfo, name, state, { pid = 4242, blockedStaleMs = 6
     writeFileSync(${JSON.stringify(out)} + '/heartbeat-' + process.pid + '-1.json', JSON.stringify({ at: Date.now(), pid: ${pid}, scans: 1, ring: { on: '1', written: 5 } }));
     startMonitor({ watchdog: { exited: null, child: { pid: ${pid} } }, kernel: { instance: 'x' }, out: ${JSON.stringify(out)} },
       { ...process.env, QUIRE_FLIGHT_BEAT_STALE_MS: '1000', QUIRE_FLIGHT_BLOCKED_STALE_MS: '${blockedStaleMs}', QUIRE_FLIGHT_RING_QUIET_MS: '600000' }, ${state === undefined ? '' : `() => ${JSON.stringify(state)}`});
+    // clock: the child's own duration, ended by the test (an instrument, as the span helper)
     setTimeout(() => {}, 20000);`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', script],{ stdio: ['ignore', 'pipe', 'pipe'], cwd: process.cwd() });
   let text = '';
   child.stdout.on('data', (chunk) => { text += chunk; });
   child.stderr.on('data', (chunk) => { text += chunk; });
-  const code = await new Promise((resolve) => { child.on('exit', resolve); setTimeout(() => { child.kill('SIGKILL'); }, 15000); });
+  const code = await new Promise((resolve) => { child.on('exit', resolve); setTimeout(() => { child.kill('SIGKILL'); }, 15000); }); // clock: a child the test ends by exit; this is its guard, a synchronous kill
   return { code, text, afterMs: Date.now() - began };
 }
 

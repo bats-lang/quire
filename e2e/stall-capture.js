@@ -1271,17 +1271,16 @@ export function stallWatch(browser, testInfo) {
   scan();
   const scanTimer = setInterval(() => { scan(); nearTimeout(); }, SCAN_EVERY_MS);
 
-  // what `found` gives once it gives anything, woken by a capture's start
-  // or end; it fails, saying `missing`, when `ms` pass first
+  // what `found` gives once it gives anything, woken by a capture's start or end (an event). With no `ms` there is no limit but the test's own budget (quire#1445:
+  // a fixed limit ran out at load 14 on 4 cores whatever the capture did); a test of the limit itself passes `ms`, and it fails, saying `missing`, when `ms` pass first
   const waitFor = async (found, ms, missing) => {
-    const deadline = Date.now() + ms;
+    const deadline = ms === undefined ? Infinity : Date.now() + ms;
     for (;;) {
       const value = found();
       if (value !== undefined) return value;
       if (Date.now() >= deadline) throw new Error(`${missing} within ${ms} ms`);
-      // a capture's start or end wakes it; the deadline is the limit
       let limit;
-      const over = new Promise((resolve) => { limit = setTimeout(() => { resolve(); }, Math.max(deadline - Date.now(), 0)); });
+      const over = deadline === Infinity ? new Promise(() => {}) : new Promise((resolve) => { limit = setTimeout(() => { resolve(); }, Math.max(deadline - Date.now(), 0)); });
       await Promise.race([new Promise((resolve) => { waiters.push(resolve); }), over]);
       clearTimeout(limit);
     }
@@ -1324,7 +1323,7 @@ export function stallWatch(browser, testInfo) {
      * names why: whether the browser is still connected and its process still there (`pid`), whether the record began (the browser's `disconnected`
      * event came) and the step it is in and for how long (quire#1055).
      */
-    async crashRecorded(pid, ms = CRASH_RECORD_MOST_MS) {
+    async crashRecorded(pid, ms) {
       try {
         return await waitFor(() => state.flight || undefined, ms, 'no crash record');
       } catch (error) {
