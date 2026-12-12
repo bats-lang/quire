@@ -28,7 +28,7 @@ import { RING_LINES, Watchdog } from './flight-watchdog.js';
 import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } from './preflight.js';
 import { startBlockedProcess } from './blocked-process.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
-import { LINES_KEPT, LOCK_NAME, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, LOCK_FAILED_PREFIX, lockFailuresIn, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
+import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, LOCK_FAILED_PREFIX, lockFailuresIn, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
 
 /**
@@ -948,6 +948,7 @@ const RECREATED_GIVEN_BACK_AT_MS = RECREATED_AT_MS + RECREATED_VALID_AFTER_MS + 
 // 'write' writes `content` ('NEW' with an exclusive create; 'NOW' becomes the test's time and this process), 'swap' puts another holder's lock in the first
 // one's place at one instant, 'recreate' makes the lock again with the first one's inode and content (`reused` is its outcome), and 'unlink' gives it back.
 // Answers the test's time at which the waiter had the lock (`elapsed`) and the records of a lock not had.
+const WAITER_BOUND_MS = 300000;
 const playAgainstWaiter = (dir, steps, limits) => {
   const path = join(dir, LOCK_NAME);
   const begun = Date.now();
@@ -963,7 +964,9 @@ const playAgainstWaiter = (dir, steps, limits) => {
     }
   };
   play();
-  const ran = withRingLock(dir, () => ({ elapsed: clock - begun }), { ...limits, now: () => clock, pause: (ms) => { clock += ms; play(); } });
+  // a waiter that never gets the lock ends the test on the test's clock, never in a loop that does not end
+  const pause = (ms) => { clock += ms; if (clock - begun > WAITER_BOUND_MS) throw new Error(`the waiter had no lock in ${clock - begun} ms of the test's clock`); play(); };
+  const ran = withRingLock(dir, () => ({ elapsed: clock - begun }), { ...limits, now: () => clock, pause });
   return { ...ran, ...played, records: lockFailuresIn(dir) };
 };
 
@@ -1019,6 +1022,28 @@ test('a ring lock re-created with the same inode and still unreadable when the f
   expect(ran.reused, `the lock was made again with the inode of the first (${ran.probes})`).toBe('reused');
   expect.soft(ran.elapsed, 'the re-created lock is not taken down while its holder is live: the waiter has it only once it is given back').toBeGreaterThanOrEqual(RECREATED_GIVEN_BACK_AT_MS);
   expect.soft(ran.records, 'and no record').toEqual([]);
+});
+
+// CI's run 48933408890 (quire#1427): the stall capture of a freeze read a snapshot of 4,694,542 events for 44 s, renewing its lock every LOCK_RENEW_MS; the watchdog
+// gave up waiting at the old limit of 40 s, swapped and read the snapshot without the lock, and the two captures' renames of one segment crossed (ENOENT).
+// A holder that renews is live however long it holds: the waiter waits for it on the test's clock, past that limit, and has the lock once it is given back.
+const RENEWED_FOR_MS = 45000;
+
+test('a ring lock that its holder keeps renewing is waited for however long it is held, with no record (ring lock, renewing holder)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const dir = testInfo.outputPath('renewing');
+  mkdirSync(dir, { recursive: true });
+  const steps = [];
+  for (let at = 0; at < RENEWED_FOR_MS; at += LOCK_RENEW_MS) steps.push([at, 'write', 'NOW']);
+  steps.push([RENEWED_FOR_MS, 'unlink']);
+  const said = [];
+  const write = console.error;
+  console.error = (...line) => said.push(line.join(' '));
+  let ran;
+  try { ran = playAgainstWaiter(dir, steps, {}); } finally { console.error = write; }
+  expect.soft(ran.elapsed, 'the waiter has the lock only once the renewing holder gives it back').toBeGreaterThanOrEqual(RENEWED_FOR_MS);
+  expect.soft(ran.records, 'and leaves no record').toEqual([]);
+  expect.soft(said, 'and says nothing').toEqual([]);
 });
 
 test('a capture leaves the ring recording on every outcome, and a ring a fault stopped is not the record of the next red (ring snapshot)', async ({}, testInfo) => {
