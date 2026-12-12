@@ -1000,7 +1000,7 @@ function stateOf(pid) {
   try { const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3); } catch (gone) { return null; }
 }
 
-test('teardown ends a gdb attached to a hung renderer: gdb lets go and the renderer runs again', async ({ page, browser, stallWatch }, testInfo) => {
+test('teardown ends a gdb attached to a hung renderer: gdb lets go and the renderer runs again', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   stallWatch.state.cutOnPurpose = 'whole capture'; // this test ends the whole capture itself (a gdb that stays), before it keeps anything: nothing of it is owed
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);

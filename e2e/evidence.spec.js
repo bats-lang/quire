@@ -212,7 +212,7 @@ test('a memory error a sanitizer finds in a process of the run: its report is in
   }
 });
 
-test('a browser process killed: the ring holds the signal and the exit, and the trace says why it is not there', async ({ playwright, launchOptions }, testInfo) => {
+test('a browser process killed: the ring holds the signal and the exit, and the trace says why it is not there', { tag: '@serial' }, async ({ playwright, launchOptions }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // the record of a dead browser may take as long as its own limits (CRASH_RECORD_MOST_MS), and a record that is not made says why (quire#1055)
@@ -253,7 +253,7 @@ test('a frozen compositor (the GPU process stopped): the page answers but makes 
   expect(stopped.threads.join(' '), 'the GPU process is stopped').toMatch(/ T /);
 });
 
-test('a service worker that never answers a fetch: its state is in the capture and the request, which reaches no network layer, in the browser trace', async ({ page, browser }, testInfo) => {
+test('a service worker that never answers a fetch: its state is in the capture and the request, which reaches no network layer, in the browser trace', { tag: '@serial' }, async ({ page, browser }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS);
@@ -294,7 +294,7 @@ test('a service worker that never answers a fetch: its state is in the capture a
   }
 });
 
-test('a full disk and a disk that is slow: the free space is in the capture, and the ring holds the block requests', async ({ page, browser }, testInfo) => {
+test('a full disk and a disk that is slow: the free space is in the capture, and the ring holds the block requests', { tag: '@serial' }, async ({ page, browser }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // a 1 MiB tmpfs filled to its last block (mount needs root: the runners' sudo)
@@ -508,7 +508,7 @@ test('a page closed while the stall watch is still capturing its frozen renderer
   } finally { hang.release(); }
 });
 
-test('a renderer gone when the capture has finished its rings: what /proc held of it was read before them (quire#575, capture before close)', async ({ playwright, launchOptions }, testInfo) => {
+test('a renderer gone when the capture has finished its rings: what /proc held of it was read before them (quire#575, capture before close)', { tag: '@serial' }, async ({ playwright, launchOptions }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS + NATIVE_MOST_MS);
@@ -1244,7 +1244,7 @@ function wrappedPast(segments, notBefore) {
 // The ticket's event (#910, run 40313494155): a capture of one worker held the ring paused for 13 s, a renderer in the other worker began its untimed
 // wait in that window, and the ring never held the wait. The capture here is real (keepKernel, the root step and all) and cannot end: its file is a pipe
 // that nobody reads, so it holds the ring lock and has taken its snapshot, and stays in the middle of reading the ring until the test reads the pipe.
-test('a capture is reading the ring while a renderer in another page begins an untimed futex wait: the wait is in the ring (#910)', async ({ page, playwright, launchOptions }, testInfo) => {
+test('a capture is reading the ring while a renderer in another page begins an untimed futex wait: the wait is in the ring (#910)', { tag: '@serial' }, async ({ page, playwright, launchOptions }, testInfo) => {
   // `page` is asked for so that a failure of this test has the capture of every test (Playwright's screenshot, the fixture's page-dom and page-history, #1008): a test that
   // takes no page fixture left none of the three (CI's run 41621724921: "failed and left no screenshot, no page-dom, no page-history"). The page that hangs is the one of
   // the browser made below, which the stall watch of the fixture does not watch; this one stays idle.
@@ -1642,7 +1642,7 @@ test('a jump of the wall clock: the watchdog keeps the jump, against the monoton
   expect(dog.clockJumps[0].jumpMs).toBe(5000);
 });
 
-test('a network stall (a fetch to a server that never answers, the page free): the request is in the capture and in Chrome\'s trace, with its age', async ({ page, browser }, testInfo) => {
+test('a network stall (a fetch to a server that never answers, the page free): the request is in the capture and in Chrome\'s trace, with its age', { tag: '@serial' }, async ({ page, browser }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS);
@@ -1671,7 +1671,7 @@ test('a network stall (a fetch to a server that never answers, the page free): t
   }
 });
 
-test('a page that is slow, not frozen (quire#600): the long task, the page\'s attempts and the runner\'s load are in the capture, and the task is in Chrome\'s trace', async ({ page, browser, stallWatch }, testInfo) => {
+test('a page that is slow, not frozen (quire#600): the long task, the page\'s attempts and the runner\'s load are in the capture, and the task is in Chrome\'s trace', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS);

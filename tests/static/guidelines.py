@@ -478,12 +478,12 @@ def lint_workflow_comments(text, name):
     return findings
 
 
-STALL_WAIT = re.compile(r'\bstallWatch\.(?:next|crashRecorded|started|ringing)\(')
+STALL_WAIT = re.compile(r'\bstallWatch\.(?:next|crashRecorded|started|ringing)\(|(?<!function )\bhangPage\(|\bkeepBoth\(|\bkeepKernel\((?:(?:[^,()\n]|\([^()\n]*\))*\)|[^\n]*process\.env)|\bcrashRecorded\(')
 TEST_START = re.compile(r'^\s*test\(', re.M)
 
 
 def lint_stall_serial(root):
-    """quire#1445 (keyword: stall serial): a test that waits on a stall capture (a gdb core, the kernel ring's snapshot, the browser trace) is
+    """quire#1445 (keyword: stall serial): a test that waits on a stall capture or takes a snapshot of the shared ring (a hung renderer, a gdb core, the kernel ring's snapshot, the browser trace) is
     tagged @serial, so it runs alone and first: run beside three other workers at load 14 on 4 cores its ring snapshot ran past its limit and
     the shard's other tests went red (run 49016302957). The tag is on the line that opens the test."""
     findings = []
