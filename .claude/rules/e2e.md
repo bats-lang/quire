@@ -55,6 +55,11 @@ it does not hang on the machine's fonts.
   `settled` and `rested` (`e2e/relaunch.js`) do it for the relaunch and
   stability specs. Real time stays for the `@serial` budgets, the stall watch,
   media playback and anything that waits for a font or the network.
+  An installed clock runs on with the real one (Playwright's `clock.install()`: time flows until
+  `pauseAt`), so a test that asserts a moment has not come yet pauses it first (keyword: paused clock):
+  `sync-android-hang.spec.js` ran a 30 s timeout to 29 s after the call was seen and found it past,
+  because the runner took more than a second between the call and the check (merge-queue run
+  48913871827, quire#1427); `device()` there pauses the clock once the library shows.
 * Playwright 1.58 or later is required (the fake clock; the reason and the check are pwa's:
   `gen-pwa test` and its `e2e-setup` action, bats-lang/pwa's CLAUDE.md). That floor is the
   fake clock's and stays 1.58 (`playwright-minimum`); the version quire is pinned to is
