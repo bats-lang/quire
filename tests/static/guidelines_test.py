@@ -1558,6 +1558,35 @@ class SweepFiles(unittest.TestCase):
             self.assertIn('STRAY-WORK ' + repo, run())
 
 
+class StallSerial(unittest.TestCase):
+    """quire#1445: a test that waits on a stall capture is tagged @serial, so it runs alone and first."""
+
+    def found(self, text):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        os.makedirs(os.path.join(directory.name, 'e2e'))
+        with open(os.path.join(directory.name, 'e2e', 'sample.spec.js'), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        return gl.lint_stall_serial(directory.name)
+
+    def test_the_repository_has_none(self):
+        self.assertEqual(gl.lint_stall_serial(gl.ROOT), [])
+
+    def test_an_untagged_test_that_waits_on_a_capture_is_found_with_its_line(self):
+        for call in ('stallWatch.next(page, 1)', 'stallWatch.crashRecorded(1)', 'stallWatch.started(page, 1)', 'stallWatch.ringing(page, 1)'):
+            found = self.found("test('a', async () => {});\ntest('x', async ({ page, stallWatch }) => {\n  await " + call + ";\n});\n")
+            self.assertEqual(len(found), 1, call)
+            self.assertIn('e2e/sample.spec.js:2:', found[0])
+
+    def test_a_tagged_test_and_a_test_with_no_capture_wait_are_not_found(self):
+        self.assertEqual(self.found("test('x', { tag: '@serial' }, async ({ stallWatch }) => {\n  await stallWatch.next(page, 1);\n});\n"), [])
+        self.assertEqual(self.found("test('x', async ({ page }) => {\n  await page.goto('/');\n});\n"), [])
+
+    def test_a_tag_on_another_test_does_not_cover_the_next(self):
+        text = "test('a', { tag: '@serial' }, async () => {});\ntest('b', async ({ stallWatch }) => {\n  await stallWatch.next(page, 1);\n});\n"
+        self.assertEqual(len(self.found(text)), 1)
+
+
 class NoBackgroundNoSleep(unittest.TestCase):
     """quire#911: a brief, and a line of a brief template, that tells an agent to run a command in the background or to loop with sleep is refused."""
     DIR = os.path.join(HERE, 'guidelines', 'reject', 'brief-runs-in-background')

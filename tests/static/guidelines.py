@@ -478,8 +478,33 @@ def lint_workflow_comments(text, name):
     return findings
 
 
+STALL_WAIT = re.compile(r'\bstallWatch\.(?:next|crashRecorded|started|ringing)\(')
+TEST_START = re.compile(r'^\s*test\(', re.M)
+
+
+def lint_stall_serial(root):
+    """quire#1445 (keyword: stall serial): a test that waits on a stall capture (a gdb core, the kernel ring's snapshot, the browser trace) is
+    tagged @serial, so it runs alone and first: run beside three other workers at load 14 on 4 cores its ring snapshot ran past its limit and
+    the shard's other tests went red (run 49016302957). The tag is on the line that opens the test."""
+    findings = []
+    directory = os.path.join(root, 'e2e')
+    for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
+        if not name.endswith('.spec.js'):
+            continue
+        with open(os.path.join(directory, name), encoding='utf-8') as handle:
+            text = handle.read()
+        starts = [found.start() for found in TEST_START.finditer(text)] + [len(text)]
+        for begin, end in zip(starts, starts[1:]):
+            block = text[begin:end]
+            opening = block.lstrip().split('\n', 1)[0]
+            if STALL_WAIT.search(block) and "tag: '@serial'" not in opening:
+                number = text.count('\n', 0, begin + len(block) - len(block.lstrip())) + 1
+                findings.append(f"e2e/{name}:{number}: a test that waits on a stall capture is tagged {{ tag: '@serial' }} (quire#1445)")
+    return findings
+
+
 def lint_guidelines(root, phrases):
-    findings = lint_version_code(root) + lint_raw_mouse(root)
+    findings = lint_version_code(root) + lint_raw_mouse(root) + lint_stall_serial(root)
     for relative in workflow_files(root):
         with open(os.path.join(root, relative), encoding='utf-8') as handle:
             findings += lint_workflow_comments(handle.read(), relative)
