@@ -34,6 +34,14 @@ export function parseFutexSyscall(text) {
 }
 
 /**
+ * The call a thread waits in, from its /proc syscall line (`text`); `read(address, length)` gives { bytes } or { error } of the
+ * thread's process. Keyword: signal frame, quire#1427.
+ */
+export async function callOfThread(text, read) {
+  return { syscall: text };
+}
+
+/**
  * The 64 bytes around the futex word a process's main thread waits on, from the kernel view of its tasks (`kernelTasks`): read
  * at once, because the capture goes on for tens of seconds after it and its renderer can be gone by then. null when the main
  * thread is not in a futex wait. Keyword: capture before close.

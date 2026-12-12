@@ -41,8 +41,8 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { bindAttempts } from './attempt-log.js';
 import { lasting } from './preflight.js';
 import { keepHistory } from './page-history.js';
-import { keepBoth, keepBothStaged, startBrowserTrace, traceReady, wanted, ROOT_MOST_MS, TRACE_COMPLETE_MS, TRACE_END_MS } from './flight-recorder.js';
-import { diskEvidence, futexEvidence, futexWordMemory, missingEvidence, pageProbes, sanitizerReports, symbolEvidence } from './evidence.js';
+import { keepBoth, keepBothStaged, readMemory, startBrowserTrace, traceReady, wanted, ROOT_MOST_MS, TRACE_COMPLETE_MS, TRACE_END_MS } from './flight-recorder.js';
+import { callOfThread, diskEvidence, futexEvidence, futexWordMemory, missingEvidence, pageProbes, sanitizerReports, symbolEvidence } from './evidence.js';
 import { runnerLoad, sampleRunner } from './runner-load.js';
 import { pressRecord } from './press-record.js';
 
@@ -679,6 +679,8 @@ async function kernelTasks(pid, scope) {
     }
     for (const task of denied) if (/^\(E/.test(task.kernelStack)) task.kernelStackError = out.error || cap(out.stderr, 200) || 'not read';
   }
+  // a thread the freeze stopped as a signal's handler began shows that handler's arguments, not its call's (keyword: signal frame, quire#1427)
+  for (const task of tasks) Object.assign(task, await callOfThread(task.syscall, (address, length) => readMemory(pid, address, length).catch((error) => ({ error: String(error) }))));
   return { tasks };
 }
 

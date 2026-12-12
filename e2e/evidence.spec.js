@@ -19,7 +19,7 @@ import { createGunzip, createGzip, gunzipSync, gzipSync } from 'node:zlib';
 import { createInterface } from 'node:readline';
 import { test, expect } from './fixtures.js';
 import { arm, capture, CAPTURE_MOST_MS, CRASH_RECORD_MOST_MS, NATIVE_MOST_MS, stallWatch as makeWatch } from './stall-capture.js';
-import { capabilities, diskEvidence, evidenceCheckBinary, evidenceCheckRun, incompleteCapture, missingEvidence, pageState, parseBlocked, symbolEvidence } from './evidence.js';
+import { callOfThread, capabilities, diskEvidence, evidenceCheckBinary, evidenceCheckRun, incompleteCapture, missingEvidence, pageState, parseBlocked, parseFutexSyscall, symbolEvidence } from './evidence.js';
 import { pixelDiff } from './relaunch.js';
 import { futexAnalysis, inputPathOf, ringContent, ringReach, scriptOf, traceEvents, SCRIPT_STACKS_MOST, SCRIPT_THREADS_MOST } from './flight-recorder.js';
 import { callerOf, pressesOf } from './press-record.js';
@@ -2074,4 +2074,30 @@ test('what V8 ran is read from the CPU profiler\'s chunks of each thread and the
   const busiest = scriptOf(threads).threads;
   expect(busiest.length, 'the threads that ran most').toBe(SCRIPT_THREADS_MOST);
   expect(busiest[0].pid, 'busiest first').toBe(49);
+});
+
+// run 48924361996 (stall-capture.spec.js:530): the freeze stopped renderer 12891's main thread as V8's profiler's SIGPROF (27) had just interrupted its futex
+// wait, so its syscall line held the handler's arguments (the signal, the siginfo, the ucontext) and the word was read at 0x1b (EIO, quire#1427)
+test('a thread stopped as a signal handler began is read as the call it was in: the registers its signal frame saved (quire#1427)', async () => {
+  const line = '202 0x1b 0x7ffd36784a30 0x7ffd36784900 0x7ffd36785768 0x0 0xffffffff 0x7ffd367848f8 0x5570fdde2920';
+  // the sigcontext's registers in the kernel's order: r8 to r15, rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp, rip
+  const saved = { r8: 0n, r9: 0xffffffffn, r10: 0n, rdi: 0x7e0000001000n, rsi: 0x80n, rdx: 0n, rsp: 0x7ffd36784e00n, rip: 0x7f7e5e298e31n };
+  const order = ['r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15', 'rdi', 'rsi', 'rbp', 'rbx', 'rdx', 'rax', 'rcx', 'rsp', 'rip'];
+  const registers = Buffer.alloc(order.length * 8);
+  order.forEach((name, index) => registers.writeBigUInt64LE(saved[name] ?? 0n, index * 8));
+  const asked = [];
+  const read = async (address, length) => { asked.push([address, length]); return { address, bytes: registers.toString('hex') }; };
+  const call = await callOfThread(line, read);
+  expect(asked, 'the sigcontext, 40 bytes into the ucontext').toEqual([['0x7ffd36784928', order.length * 8]]);
+  expect(call.syscall).toBe('202 0x7e0000001000 0x80 0x0 0x0 0x0 0xffffffff 0x7ffd36784e00 0x7f7e5e298e31');
+  expect(call.signalFrame).toEqual({ signal: 27, line });
+  expect(parseFutexSyscall(call.syscall), 'the word is the one the wait was on').toMatchObject({ address: '7e0000001000', wait: true, untimed: true });
+  // a frame whose registers cannot be read says so and keeps the line
+  expect(await callOfThread(line, async (address) => ({ address, error: 'EIO' }))).toEqual({ syscall: line, signalFrame: { signal: 27, line, error: 'EIO' } });
+  // a call that is no signal frame is as read, an epoll_wait whose descriptor is a signal's number too, and nothing is read for it
+  asked.length = 0;
+  for (const other of ['232 0x13 0x7f7dc4dee330 0x10 0x3a6 0x0 0x28cc002ba408 0x7f7dc4dee2d0 0x7f7e5e32a292', '202 0x7f7e59dfc478 0x89 0x0 0x7f7e59dfc3d8 0x0 0xffffffff 0x7f7e59dfc250 0x7f7e5e298e31', 'running', '-1 0x7ffd367848f8 0x5570fdde2920']) {
+    expect(await callOfThread(other, read)).toEqual({ syscall: other });
+  }
+  expect(asked, 'no memory read for a line that is no signal frame').toEqual([]);
 });
