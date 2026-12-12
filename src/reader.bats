@@ -3883,6 +3883,10 @@ val _slice_resuming = ref<bool>(false)
 (* Whether the next chapter loaded is to be built in slices: a jump to a place in it (_goto) *)
 val _slice_wanted = ref<bool>(false)
 
+(* The thousandth of the chapter a jump (the scrubber) is for, landed on once the chapter is all in the page, -1 when none: the
+   chapter is shown at its first page at once, and the reader's own move before then cancels it (keyword: render-slice) *)
+val _part_wanted = ref<Int>(~1)
+
 (* The first slice and the later ones, in content nodes: the first fills a screen with room to spare, the later ones are
    as many as a task of a few tens of milliseconds makes *)
 #define SLICE_FIRST_NODES 120
@@ -6775,6 +6779,12 @@ in
         val () = annot_chapter_shown(!_content_count)
         val () = annot_marks()
         val () = _recount_once()
+        val () = (if !_part_wanted >= 0 then let
+            val thousandth = !_part_wanted
+            val () = !_part_wanted := ~1
+          in (case+ reading_get() of
+            | @(_, page_count, _, _) => _show_target(thousandth * page_count / 1000, ~1)) end
+          else ())
       in 0 end
     end
   end
@@ -6905,6 +6915,7 @@ fn _goto (chapter: Int, page: Int, anchor: Int): $P.promise(load_outcome, $P.Cha
   val token = _jump_begin()
   (* the chapter at its first page is made in slices (keyword: render-slice) *)
   val () = !_slice_wanted := true
+  val () = !_part_wanted := ~1
 in
   $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
     val @(wish, delta) = _jump_land(token)
@@ -7115,15 +7126,21 @@ end
 fn _goto_part (chapter: Int, thousandth: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
   val token = _jump_begin()
+  val () = !_part_wanted := ~1
+  val () = !_slice_wanted := true
 in
   $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
     val @(wish, delta) = _jump_land(token)
   in
     if ~load_shown(result) then $P.ret<load_outcome>(result)
     else let
-      val () = (case+ reading_get() of
-        | @(_, page_count, _, _) => _show_target(_land_page(wish, thousandth * page_count / 1000), ~1))
+      (* the chapter's pages are not all known: it is shown at its first page, and the thousandth is landed on when they are
+         (unless the reader moved: wish, delta) *)
+      val () = (if !_count_pending then (if wish < 0 && delta = 0 then !_part_wanted := thousandth else ())
+        else (case+ reading_get() of
+          | @(_, page_count, _, _) => _show_target(_land_page(wish, thousandth * page_count / 1000), ~1)))
       val () = _land_delta(delta)
+      val () = _slice_kick()
     in $P.ret<load_outcome>(result) end
   end)
 end
@@ -7245,6 +7262,7 @@ in if kind = 1 then _relayout(false) else if kind = 2 then _relayout_for_bars() 
    (a relayout may begin a jump of its own, whose landing the move is for, so the move is told last). page >= 0 is the page
    of a Home or an End, -1 a move on or back by delta pages *)
 fn _reader_moved (page: Int, delta: Int): void = let
+  val () = !_part_wanted := ~1
   val () = _relayout_now()
   val () = !_anchor_kept := ~1
 in _jump_note(page, delta) end
