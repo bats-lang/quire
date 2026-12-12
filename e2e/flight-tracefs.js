@@ -35,6 +35,19 @@ export const OPTIONAL_EVENTS = [
   'oom/mark_victim',
 ];
 export const EVENTS = [...REQUIRED_EVENTS, ...OPTIONAL_EVENTS];
+// V8's CPU profiler (quire#1422) runs a thread in each renderer that wakes about every millisecond to signal the thread it samples: its futex waits, signals,
+// switches and wakeups made the ring take 3 times main's events (run 48927501328: 233,907,248 in 1071 s; 70,501,846 in 726 s on main's queue), so it held
+// seconds, not minutes, and a snapshot outlasted its limit. That thread is not what the ring is for, so its own events are filtered out in the kernel
+// (`comm` is an event's own field where it has one, `COMM` the current task's). Keyword: profiler thread, quire#1427
+export const PROFILER_THREAD = 'v8:ProfEvntProc';
+/** The kernel's filter of an event of the ring (its `filter` file), or null for none. */
+export function eventFilter(event) {
+  const not = (field) => `${field} != "${PROFILER_THREAD}"`;
+  if (event === 'sched/sched_switch') return `${not('prev_comm')} && ${not('next_comm')}`;
+  if (event === 'sched/sched_wakeup') return `${not('comm')} && ${not('COMM')}`;
+  if (event.startsWith('syscalls/') || event === 'signal/signal_generate') return not('COMM');
+  return null;
+}
 export const BUFFER_KB = 65536; // for each CPU: 4 CPUs hold about 100 s at the measured rate
 // the whole ring, not its tail: a wait that began before the tail would be lost (the CI run of a futex capture kept 1.5 of 2.1 million lines)
 export const LINES_KEPT = 12000000;
@@ -206,7 +219,11 @@ export function start({ tracefs = TRACEFS, name, pid, bufferKb = BUFFER_KB, even
   const snapshotProbe = probe ? { available: false, why: probe.endsWith('ENOENT') ? 'the instance has no snapshot file: the kernel is built without CONFIG_TRACER_SNAPSHOT' : probe.replace(/^snapshot: /, '') } : { available: true };
   // the same clock as Chrome's trace events (CLOCK_MONOTONIC), so the two records line up
   set('trace_clock', 'mono');
-  for (const event of [...events, ...alsoRequired]) set(`events/${event}/enable`, 1);
+  for (const event of [...events, ...alsoRequired]) {
+    const filter = eventFilter(event);
+    if (filter) set(`events/${event}/filter`, filter);
+    set(`events/${event}/enable`, 1);
+  }
   set('options/event-fork', 1);
   set('set_event_pid', pid);
   set('tracing_on', 1);
