@@ -1209,16 +1209,20 @@ test('the runner\'s samples taken under the name of an earlier test remain after
 
 // quire#1422: a renderer that ran the app 2.4 times slower than the others left a runner-load.json that said it used a core, and not whether in user
 // or system time or what it faulted: a process in a state of its own (memory, pages) shows in those, a slow script does not.
-test('each browser process of a sample says its user and system seconds and its page faults (quire#1422)', async ({ page }) => {
+test('each browser process of a sample says its user and system seconds and its page faults (quire#1422)', async ({ page, browser }) => {
+  await page.setContent('<!doctype html><title>Busy</title><p>Busy</p>');
+  // this page's renderer, in this test's samples: the window holds the worker's earlier renderers too, and one that only ran the profiler's
+  // signal handlers used system time alone (run 48924361996, quire#1427)
+  const pids = await rendererPids(browser);
   const leave = sampleRunner('user and system');
   try {
+    const mine = () => runnerLoad(60000).samples.filter((each) => each.test === 'user and system').flatMap((each) => each.browserProcesses || [])
+      .filter((each) => each.kind === 'renderer' && pids.includes(each.pid) && typeof each.userSeconds === 'number');
     await expect.poll(async () => {
       await page.evaluate(() => { const until = performance.now() + 300; let sum = 0; while (performance.now() < until) sum = (sum + 1) | 0; return sum; });
-      const taken = runnerLoad(60000).samples.filter((each) => each.test === 'user and system');
-      return taken.flatMap((each) => each.browserProcesses || []).filter((each) => each.kind === 'renderer' && typeof each.userSeconds === 'number');
-    }, { timeout: 30000 }).not.toHaveLength(0);
-    const renderer = runnerLoad(60000).samples.flatMap((each) => each.browserProcesses || []).find((each) => each.kind === 'renderer' && typeof each.userSeconds === 'number');
-    expect(renderer.userSeconds, 'the script ran in user time').toBeGreaterThan(0);
+      return mine().some((each) => each.userSeconds > 0);
+    }, { message: 'the script ran in user time', timeout: 30000 }).toBe(true);
+    const renderer = mine().find((each) => each.userSeconds > 0);
     expect(renderer.userSeconds + renderer.systemSeconds, 'the two are the process\'s CPU time').toBeCloseTo(renderer.cpuSeconds, 2);
     expect(Number.isInteger(renderer.minorFaults) && renderer.minorFaults >= 0, `minor faults ${renderer.minorFaults}`).toBe(true);
     expect(Number.isInteger(renderer.majorFaults) && renderer.majorFaults >= 0, `major faults ${renderer.majorFaults}`).toBe(true);
