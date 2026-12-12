@@ -1692,5 +1692,63 @@ class UploadRetry(unittest.TestCase):
         text = re.sub(r'artifact-upload@[0-9a-f]{40}', 'artifact-upload@main', self.committed(), count=1)
         self.assertTrue(self.found(text))
 
+class WorkflowComments(unittest.TestCase):
+    """quire#728: a step has at most one comment line, fewer than 20% of the steps have one, and a block is one line."""
+    STEPS = '\n'.join(f'      - name: Step {n}\n        run: echo {n}\n' for n in range(10))
+    BASE = 'name: x\non: push\njobs:\n  one:\n    runs-on: ubuntu-24.04\n    steps:\n' + STEPS
+
+    def found(self, text):
+        return gl.lint_workflow_comments(text, 'x.yml')
+
+    def test_a_file_with_no_comment_passes(self):
+        self.assertEqual(self.found(self.BASE), [])
+
+    def test_the_committed_files_pass_and_are_all_read(self):
+        files = gl.workflow_files(gl.ROOT)
+        self.assertIn('.github/workflows/check.yml', files)
+        self.assertIn('.github/actions/build-cache/action.yml', files)
+        for relative in files:
+            with self.subTest(relative=relative):
+                self.assertEqual(self.found(read_root(*relative.split('/'))), [])
+
+    def test_one_comment_line_above_a_step_passes(self):
+        self.assertEqual(self.found(self.BASE.replace('      - name: Step 3\n', '      # why\n      - name: Step 3\n')), [])
+
+    def test_two_comment_lines_above_a_step_are_refused(self):
+        found = self.found(self.BASE.replace('      - name: Step 3\n', '      # why\n      # and more\n      - name: Step 3\n'))
+        self.assertTrue(any('Step 3' in finding and '2 comment lines' in finding for finding in found), found)
+
+    def test_one_above_and_one_inside_are_two_lines_of_one_step(self):
+        text = self.BASE.replace('      - name: Step 3\n        run: echo 3\n', '      # why\n      - name: Step 3\n        # inside\n        run: echo 3\n')
+        self.assertTrue(any('Step 3' in finding for finding in self.found(text)))
+
+    def test_a_comment_inside_a_run_block_counts_for_its_step(self):
+        text = self.BASE.replace('        run: echo 3\n', '        run: |\n          # a\n          echo 3\n          # b\n')
+        self.assertTrue(any('Step 3' in finding for finding in self.found(text)))
+
+    def test_a_fifth_of_the_steps_commented_is_refused(self):
+        text = self.BASE
+        for n in (1, 2):
+            text = text.replace(f'      - name: Step {n}\n', f'      # why\n      - name: Step {n}\n')
+        self.assertTrue(any('fewer than 20%' in finding for finding in self.found(text)))
+        text = self.BASE.replace('      - name: Step 1\n', '      # why\n      - name: Step 1\n')
+        self.assertEqual(self.found(text), [])
+
+    def test_a_long_block_outside_the_steps_is_refused(self):
+        self.assertTrue(any('more than one line' in finding for finding in self.found(self.BASE.replace('jobs:\n', '# a\n# b\njobs:\n'))))
+
+    def test_the_header_may_be_five_lines_and_not_six(self):
+        header = ''.join(f'# line {n}\n' for n in range(5))
+        self.assertEqual(self.found(header + self.BASE), [])
+        self.assertTrue(any('header' in finding for finding in self.found(header + '# six\n' + self.BASE)))
+
+    def test_a_trailing_pin_comment_is_not_a_comment_line(self):
+        self.assertEqual(self.found(self.BASE.replace('run: echo 3', 'uses: a/b@' + 'c' * 40 + ' # v1')), [])
+
+    def test_an_action_file_is_read_by_its_composite_steps(self):
+        action = 'name: a\nruns:\n  using: composite\n  steps:\n    # one\n    # two\n    - name: s\n      run: x\n'
+        self.assertTrue(self.found(action))
+
+
 if __name__ == '__main__':
     unittest.main(argv=[sys.argv[0], '-q'])

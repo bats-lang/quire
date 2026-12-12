@@ -1,7 +1,3 @@
-# A merge queue group that is requested replaces the groups of the same pull request that the queue
-# built before it (bats-lang/repository-prototype#520, quire#729). The work is the shared
-# supersede-check.yml, called by commit; tools-ref is the same commit (a reusable workflow cannot read
-# its own).
 name: supersede
 
 on:
