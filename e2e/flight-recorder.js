@@ -53,7 +53,7 @@ function asRoot(op, args) {
   if (isRoot) return Promise.resolve(tracefs[op](args));
   return new Promise((resolve) => {
     execFile('sudo', ['-n', process.execPath, ROOT_SCRIPT, op, JSON.stringify(args)], { timeout: ROOT_MS, killSignal: 'SIGKILL', maxBuffer: 1 << 20, encoding: 'utf8' }, (error, stdout, stderr) => {
-      // what the root step said on stderr (a `[ring lock]` line) is said here as it is by the in-process path of a root runner: the runner on CI is not root
+      // what the root step said on stderr is said here as it is by the in-process path of a root runner: the runner on CI is not root
       if (stderr) process.stderr.write(String(stderr));
       const last = String(stdout).trim().split('\n').pop();
       try { resolve(JSON.parse(last)); } catch (bad) { resolve({ error: `sudo node ${op} gave no answer (exit ${error && error.code}${error && error.killed ? ', killed after its limit' : ''}): stderr ${String(stderr).slice(0, 300)}; stdout ${String(stdout).slice(0, 200)}` }); }

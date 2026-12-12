@@ -89,24 +89,11 @@ export const LOCK_NAME = 'ring-lock';
 export const LOCK_STALE_MS = 2000;
 export const LOCK_RENEW_MS = 200;
 export const LOCK_UNREADABLE_MS = 500;
-export const LOCK_FAILED_PREFIX = 'ring-lock-failed-';
 // Which lock a read was of: its inode, the nanosecond its file was born and its content. An inode number is reused at once by ext4 (not by tmpfs),
 // so a lock re-created in a removed lock's place has the same inode and, while it is still empty, the same content; its birth is new.
 // The birth is only compared for equality, never against the clock (ring lock, unreadable lock; #870).
 const lockIdentity = (path) => { const found = statSync(path, { bigint: true }); return `${found.ino}:${found.birthtimeNs}:${readFileSync(path, 'utf8')}`; };
 const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-/** The records of locks that were not had: [{ name, text }], in the output directory `dir` (none since a live holder is waited for, quire#1441). */
-export function lockFailuresIn(dir) {
-  if (!dir) return [];
-  try {
-    return readdirSync(dir).filter((name) => name.startsWith(LOCK_FAILED_PREFIX)).map((name) => {
-      let text = '';
-      try { text = readFileSync(`${dir}/${name}`, 'utf8').trim(); } catch (gone) { /* taken down meanwhile */ }
-      return { name, text };
-    });
-  } catch (error) { return []; }
-}
 
 // The lock is a file that holds its text at every instant it is there (#1386): the text is written to a file of the holder's own, which is then linked to the
 // lock's path (`link` fails with EEXIST while another holds it, as `wx` did) or renamed over it (a renewal); a write made at the lock's own path is an empty file

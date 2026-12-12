@@ -28,7 +28,7 @@ import { RING_LINES, Watchdog } from './flight-watchdog.js';
 import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } from './preflight.js';
 import { startBlockedProcess } from './blocked-process.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
-import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, LOCK_FAILED_PREFIX, lockFailuresIn, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
+import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
 
 /**
@@ -36,16 +36,15 @@ import { COST_FILE } from './preflight.js';
  * written as files, `sidecar` as the runner's records, `fatal` as the monitor's note, and the program runs in a directory of its own.
  * Answers the fields it names missing, its exit status and its whole text (its summary too, on standard output).
  */
-function jobCheck(testInfo, reports, sidecar = [], { requireReport = false, fatal = [], unlocked = [], requireCapture = false, summary = null, group = '', relativeTo = null } = {}) {
+function jobCheck(testInfo, reports, sidecar = [], { requireReport = false, fatal = [], requireCapture = false, summary = null, group = '', relativeTo = null } = {}) {
   const base = testInfo.outputPath(`job-${(jobCheck.count = (jobCheck.count || 0) + 1)}`);
   const cwd = relativeTo || join(base, 'cwd');
   mkdirSync(join(base, 'cwd', 'test-results', 'runner-evidence'), { recursive: true });
   mkdirSync(cwd, { recursive: true });
   const files = reports.map((report, at) => { const path = join(base, `report-${at}.json`); writeFileSync(path, JSON.stringify(report)); return path; });
   if (sidecar.length) writeFileSync(join(base, 'cwd', 'test-results', 'runner-evidence', 'runner-evidence-1.json'), JSON.stringify(sidecar));
-  if (fatal.length || unlocked.length) mkdirSync(join(cwd, 'flight-watchdog'), { recursive: true });
+  if (fatal.length) mkdirSync(join(cwd, 'flight-watchdog'), { recursive: true });
   if (fatal.length) writeFileSync(join(cwd, 'flight-watchdog', 'FATAL.txt'), `EVIDENCE MISSING: ${fatal[0]}\n`);
-  for (const [at, text] of unlocked.entries()) writeFileSync(join(cwd, 'flight-watchdog', `${LOCK_FAILED_PREFIX}${at}`), `${text}\n`);
   const args = [...files, '--results', join(base, 'cwd', 'test-results')];
   if (requireReport) args.push('--require-report');
   if (requireCapture) args.push('--require-capture');
@@ -787,12 +786,11 @@ test('a chown that fails for good is said once for its path and kept in a bounde
   expect(said.length, 'each path is said once').toBe(new Set(said).size);
 });
 
-test('a ring lock that is free is had at once, with no record, and given back (ring lock)', async ({}, testInfo) => {
+test('a ring lock that is free is had at once, and given back (ring lock)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   const free = testInfo.outputPath('free');
   mkdirSync(free, { recursive: true });
   expect(withRingLock(free, () => 'ran')).toBe('ran');
-  expect(lockFailuresIn(free)).toEqual([]);
   expect(existsSync(join(free, LOCK_NAME)), 'and given back').toBe(false);
 });
 
@@ -803,20 +801,19 @@ test('a ring lock that is empty, is not a time, or is older than the stale limit
     const dir = testInfo.outputPath(name);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, LOCK_NAME), content);
-    const result = { ran: withRingLock(dir, () => 'ran', limits), records: lockFailuresIn(dir) };
+    const result = { ran: withRingLock(dir, () => 'ran', limits) };
     return { ...result, left: existsSync(join(dir, LOCK_NAME)) };
   };
   // a run that hit ENOSPC while writing the lock leaves it empty
-  expect.soft(taken('empty', ''), 'an empty lock is taken, with no record').toEqual({ ran: 'ran', records: [], left: false });
-  expect.soft(taken('text', 'not-a-time 99\n'), 'a lock with text that is not a number is taken').toEqual({ ran: 'ran', records: [], left: false });
+  expect.soft(taken('empty', ''), 'an empty lock is taken').toEqual({ ran: 'ran', left: false });
+  expect.soft(taken('text', 'not-a-time 99\n'), 'a lock with text that is not a number is taken').toEqual({ ran: 'ran', left: false });
   const old = new Date(Date.now() - 120000).toISOString();
-  expect.soft(taken('old', `${old} 4242\n`), 'a lock older than the stale limit is taken').toEqual({ ran: 'ran', records: [], left: false });
-  // a live lock that is not renewed is waited for, on the test's clock, until it is older than the stale limit, and then taken, with no record
+  expect.soft(taken('old', `${old} 4242\n`), 'a lock older than the stale limit is taken').toEqual({ ran: 'ran', left: false });
+  // a live lock that is not renewed is waited for, on the test's clock, until it is older than the stale limit, and then taken
   const dir = testInfo.outputPath('live-again');
   mkdirSync(dir, { recursive: true });
   const live = playAgainstWaiter(dir, [[0, 'write', 'NOW']], limits);
   expect.soft(live.elapsed, 'a live lock is not taken while it is younger than the stale limit').toBeGreaterThan(limits.stale);
-  expect.soft(live.records, 'and no record').toEqual([]);
 });
 
 // CI's run 48404368280 (#1386): the watchdog held the lock for its capture and its loop stood still for 669 ms with the disk stalled (host-stalls: io full 739 ms); the
@@ -920,7 +917,7 @@ const RECREATED_GIVEN_BACK_AT_MS = RECREATED_AT_MS + RECREATED_VALID_AFTER_MS + 
 // unreadable past its window.) `steps` is [[ms, action, content]], `ms` on the test's clock from the start; the steps at 0 are played before the first read.
 // 'write' writes `content` ('NEW' with an exclusive create; 'NOW' becomes the test's time and this process), 'swap' puts another holder's lock in the first
 // one's place at one instant, 'recreate' makes the lock again with the first one's inode and content (`reused` is its outcome), and 'unlink' gives it back.
-// Answers the test's time at which the waiter had the lock (`elapsed`) and the records of a lock not had.
+// Answers the test's time at which the waiter had the lock (`elapsed`).
 const WAITER_BOUND_MS = 300000;
 const playAgainstWaiter = (dir, steps, limits) => {
   const path = join(dir, LOCK_NAME);
@@ -940,7 +937,7 @@ const playAgainstWaiter = (dir, steps, limits) => {
   // a waiter that never gets the lock ends the test on the test's clock, never in a loop that does not end
   const pause = (ms) => { clock += ms; if (clock - begun > WAITER_BOUND_MS) throw new Error(`the waiter had no lock in ${clock - begun} ms of the test's clock`); play(); };
   const ran = withRingLock(dir, () => ({ elapsed: clock - begun }), { ...limits, now: () => clock, pause });
-  return { ...ran, ...played, records: lockFailuresIn(dir) };
+  return { ...ran, ...played };
 };
 
 test('a ring lock that is unreadable only briefly, or that another holder replaced while its timer ran, is not taken (ring lock, unreadable lock)', async ({}, testInfo) => {
@@ -954,14 +951,12 @@ test('a ring lock that is unreadable only briefly, or that another holder replac
   // a live holder that has made its lock and has not written it yet (empty for 40 ms): the waiter waits for its release
   const brief = outcome('brief', [[0, 'write', 'NEW'], [UNREADABLE_BRIEF_MS, 'write', 'NOW'], [REPLACEMENT_GIVEN_BACK_AT_MS, 'unlink']]);
   expect.soft(brief.elapsed, 'a lock unreadable for less than the window is waited for, not taken').toBeGreaterThanOrEqual(REPLACEMENT_GIVEN_BACK_AT_MS);
-  expect.soft(brief.records, 'and no record').toEqual([]);
   // one unreadable lock is seen, given back, and another holder's lock begins unreadable: that is a new lock, its timer starts again
   const replaced = outcome('replaced', [
     [0, 'write', 'NEW'],
     [REPLACED_AT_MS, 'swap', 'partial'], [REPLACEMENT_VALID_AT_MS, 'write', 'NOW'], [REPLACEMENT_GIVEN_BACK_AT_MS, 'unlink'],
   ]);
   expect.soft(replaced.elapsed, 'the other holder\'s lock is not taken down while it is live').toBeGreaterThanOrEqual(REPLACEMENT_GIVEN_BACK_AT_MS);
-  expect.soft(replaced.records, 'and no record').toEqual([]);
 });
 
 test('a waiter that takes the lock whenever it finds the path free is let in by the old re-creation and never by the new one (ring lock, unreadable lock)', async ({}, testInfo) => {
@@ -994,7 +989,6 @@ test('a ring lock re-created with the same inode and still unreadable when the f
   ], { stale: 60000 });
   expect(ran.reused, `the lock was made again with the inode of the first (${ran.probes})`).toBe('reused');
   expect.soft(ran.elapsed, 'the re-created lock is not taken down while its holder is live: the waiter has it only once it is given back').toBeGreaterThanOrEqual(RECREATED_GIVEN_BACK_AT_MS);
-  expect.soft(ran.records, 'and no record').toEqual([]);
 });
 
 // CI's run 48933408890 (quire#1427): the stall capture of a freeze read a snapshot of 4,694,542 events for 44 s, renewing its lock every LOCK_RENEW_MS; the watchdog
@@ -1002,7 +996,7 @@ test('a ring lock re-created with the same inode and still unreadable when the f
 // A holder that renews is live however long it holds: the waiter waits for it on the test's clock, past that limit, and has the lock once it is given back.
 const RENEWED_FOR_MS = 45000;
 
-test('a ring lock that its holder keeps renewing is waited for however long it is held, with no record (ring lock, renewing holder)', async ({}, testInfo) => {
+test('a ring lock that its holder keeps renewing is waited for however long it is held (ring lock, renewing holder)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   const dir = testInfo.outputPath('renewing');
   mkdirSync(dir, { recursive: true });
@@ -1015,7 +1009,6 @@ test('a ring lock that its holder keeps renewing is waited for however long it i
   let ran;
   try { ran = playAgainstWaiter(dir, steps, {}); } finally { console.error = write; }
   expect.soft(ran.elapsed, 'the waiter has the lock only once the renewing holder gives it back').toBeGreaterThanOrEqual(RENEWED_FOR_MS);
-  expect.soft(ran.records, 'and leaves no record').toEqual([]);
   expect.soft(said, 'and says nothing').toEqual([]);
 });
 
@@ -1100,7 +1093,6 @@ test('four captures at once on one ring: each reads the snapshot it took and no 
   expect(answers.map((each) => each.mixed), `captures that read another's events or none: ${JSON.stringify(answers)}`).toEqual([0, 0, 0, 0]);
   expect(readdirSync(directory), 'the lock is given back').not.toContain(LOCK_NAME);
   expect(readdirSync(directory).filter((name) => name.endsWith('.tmp')), 'no half segment').toEqual([]);
-  expect(lockFailuresIn(directory), 'no capture went without the lock').toEqual([]);
   expect(segmentsIn(directory).at(-1).seq, 'one segment for each swap: 4 captures of 6 rounds, the newest kept').toBe(24);
 });
 
@@ -1451,15 +1443,6 @@ test('the job-level check names its own outcomes: argv[0] is no argument, argume
   const after = evidenceCheckRun([big, report, '--require-report'], { cwd: dir });
   expect(after.code).toBe(1);
   expect(after.text, 'only the outcome').toBe(`::error title=EVIDENCE CHECK::EVIDENCE CHECK: ${big} is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)\n`);
-  // a ring-lock note over the bound: no field of the note, nor of the report after it
-  const lockDir = testInfo.outputPath('own-lock');
-  mkdirSync(join(lockDir, 'flight-watchdog'), { recursive: true });
-  const lockNote = join(lockDir, 'flight-watchdog', `${LOCK_FAILED_PREFIX}0`);
-  writeFileSync(lockNote, '');
-  truncateSync(lockNote, 16777216);
-  const locked = evidenceCheckRun([report, '--require-report'], { cwd: lockDir });
-  expect(locked.code).toBe(1);
-  expect(locked.text, 'only the outcome').toBe(`::error title=EVIDENCE CHECK::EVIDENCE CHECK: flight-watchdog/${LOCK_FAILED_PREFIX}0 is 16777216 bytes or more, over the largest file this program reads (16777215 bytes, an arena of array's largest class)\n`);
   // a FATAL note over the bound is said once, as that bound
   const bigFatalDir = testInfo.outputPath('own-big-fatal');
   mkdirSync(join(bigFatalDir, 'flight-watchdog'), { recursive: true });
