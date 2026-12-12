@@ -785,39 +785,18 @@ test('a chown that fails for good is said once for its path and kept in a bounde
   expect(said.length, 'each path is said once').toBe(new Set(said).size);
 });
 
-test('a ring lock that cannot be had in its limit leaves a record, runs the action, and is the job\'s failure', async ({}, testInfo) => {
+test('a ring lock that is free is had at once, with no record, and given back (ring lock)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  const dir = testInfo.outputPath('lock');
-  mkdirSync(dir, { recursive: true });
-  // another capture holds the lock, and renewed it just now: it is not stale, so it is waited for until the limit
-  writeFileSync(join(dir, LOCK_NAME), `${new Date().toISOString()} 4242\n`);
-  const began = Date.now();
-  const said = [];
-  const write = console.error;
-  console.error = (...line) => said.push(line.join(' '));
-  let ran;
-  try { ran = withRingLock(dir, () => 'ran', { most: 300, stale: 60000 }); } finally { console.error = write; }
-  expect(ran, 'the action runs without the lock').toBe('ran');
-  expect(Date.now() - began, 'it waited for the limit and no longer').toBeGreaterThanOrEqual(290);
-  const records = lockFailuresIn(dir);
-  expect(records).toHaveLength(1);
-  expect(records[0].text).toMatch(/did not get the ring lock in \d+ ms \(limit 300 ms; the lock said: .* 4242\)/);
-  expect(said.join('\n'), 'and a line says so').toMatch(/^\[ring lock\] .*did not get the ring lock/);
-  expect(existsSync(join(dir, LOCK_NAME)), 'the other holder\'s lock is not taken down').toBe(true);
-  // the job-level check names it, with no report needed to hold it
-  const unlocked = lockFailuresIn(dir).map((each) => each.text);
-  expect(fieldsOf(testInfo, [], [], { unlocked })[0]).toMatch(/^ring lock \(.*did not get the ring lock/);
-  // and a lock that is free is had at once, with no record
   const free = testInfo.outputPath('free');
   mkdirSync(free, { recursive: true });
-  expect(withRingLock(free, () => 'ran', { most: 300 })).toBe('ran');
+  expect(withRingLock(free, () => 'ran')).toBe('ran');
   expect(lockFailuresIn(free)).toEqual([]);
   expect(existsSync(join(free, LOCK_NAME)), 'and given back').toBe(false);
 });
 
-test('a ring lock that is empty, is not a time, or is older than the stale limit is taken; a live one is refused (ring lock, unreadable lock)', async ({}, testInfo) => {
+test('a ring lock that is empty, is not a time, or is older than the stale limit is taken; a live one is waited for until it is stale (ring lock, unreadable lock)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  const limits = { most: 1500, stale: 60000 };
+  const limits = { stale: 60000 };
   const taken = (name, content) => {
     const dir = testInfo.outputPath(name);
     mkdirSync(dir, { recursive: true });
@@ -830,20 +809,12 @@ test('a ring lock that is empty, is not a time, or is older than the stale limit
   expect.soft(taken('text', 'not-a-time 99\n'), 'a lock with text that is not a number is taken').toEqual({ ran: 'ran', records: [], left: false });
   const old = new Date(Date.now() - 120000).toISOString();
   expect.soft(taken('old', `${old} 4242\n`), 'a lock older than the stale limit is taken').toEqual({ ran: 'ran', records: [], left: false });
-  // a live lock (younger than the limit) is still refused: the limit passes, a record is left, and the lock stays
-  const write = console.error;
-  console.error = () => {};
-  let refused;
-  try {
-    const dir = testInfo.outputPath('live-again');
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, LOCK_NAME), `${new Date().toISOString()} 4242\n`);
-    refused = { ran: withRingLock(dir, () => 'ran', { most: 300, stale: 60000 }), records: lockFailuresIn(dir), left: existsSync(join(dir, LOCK_NAME)) };
-  } finally { console.error = write; }
-  expect(refused.ran, 'the action still runs').toBe('ran');
-  expect(refused.records, 'a live lock is not taken: a record says it was not had').toHaveLength(1);
-  expect(refused.records[0].text).toMatch(/did not get the ring lock .*4242\)/);
-  expect(refused.left, 'and the live holder\'s lock stays').toBe(true);
+  // a live lock that is not renewed is waited for, on the test's clock, until it is older than the stale limit, and then taken, with no record
+  const dir = testInfo.outputPath('live-again');
+  mkdirSync(dir, { recursive: true });
+  const live = playAgainstWaiter(dir, [[0, 'write', 'NOW']], limits);
+  expect.soft(live.elapsed, 'a live lock is not taken while it is younger than the stale limit').toBeGreaterThan(limits.stale);
+  expect.soft(live.records, 'and no record').toEqual([]);
 });
 
 // CI's run 48404368280 (#1386): the watchdog held the lock for its capture and its loop stood still for 669 ms with the disk stalled (host-stalls: io full 739 ms); the
@@ -972,7 +943,7 @@ const playAgainstWaiter = (dir, steps, limits) => {
 
 test('a ring lock that is unreadable only briefly, or that another holder replaced while its timer ran, is not taken (ring lock, unreadable lock)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  const limits = { most: 3000, stale: 60000 };
+  const limits = { stale: 60000 };
   const outcome = (name, steps) => {
     const dir = testInfo.outputPath(name);
     mkdirSync(dir, { recursive: true });
@@ -1018,7 +989,7 @@ test('a ring lock re-created with the same inode and still unreadable when the f
   const ran = playAgainstWaiter(dir, [
     [0, 'write', 'NEW'], [RECREATED_AT_MS, 'recreate'],
     [RECREATED_AT_MS + RECREATED_VALID_AFTER_MS, 'write', 'NOW'], [RECREATED_GIVEN_BACK_AT_MS, 'unlink'],
-  ], { most: 3000, stale: 60000 });
+  ], { stale: 60000 });
   expect(ran.reused, `the lock was made again with the inode of the first (${ran.probes})`).toBe('reused');
   expect.soft(ran.elapsed, 'the re-created lock is not taken down while its holder is live: the waiter has it only once it is given back').toBeGreaterThanOrEqual(RECREATED_GIVEN_BACK_AT_MS);
   expect.soft(ran.records, 'and no record').toEqual([]);

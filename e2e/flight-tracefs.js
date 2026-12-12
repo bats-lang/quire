@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { setTimeout as sleep } from 'node:timers/promises'; // the pause between two tries of a poll that ends at its limit (`most`), not a wait for a duration
+import { setTimeout as sleep } from 'node:timers/promises'; // the pause between two tries of the ring lock, which ends when the lock is had, not a wait for a duration
 
 export const TRACEFS = '/sys/kernel/tracing';
 // What is recorded, by what the question is: who woke whom and who slept (sched), which futex a thread waited on or woke
@@ -79,16 +79,14 @@ export function leaveRing({ instance, pid }) {
 // the other captures, because there is one snapshot buffer: a second swap while the first is read would swap the unread snapshot back into the
 // live ring. A lock file made with `wx` (the time as its content, no file time is read) serialises them. A capture reads for seconds, so its
 // holder renews the lock's time every LOCK_RENEW_MS while it works; a lock older than LOCK_STALE_MS is a dead holder's and is taken over. A lock
-// that cannot be had in LOCK_MOST_MS is not waited for any longer: the action runs without it (a capture is worth more than none) and the failure
-// is a record, `ring-lock-failed-*` in the output directory and a line on stderr, which the run's monitor and the job's check turn into
-// `EVIDENCE MISSING: ring lock`. LOCK_MOST_MS is under the 60 s that the sudo call of a capture lives (ROOT_MS in flight-recorder.js) and over the
-// seconds that two captures take one after the other (13 s for a ring of 12,000,000 lines, quire#910). Keyword: ring lock.
+// that a live holder keeps renewing is waited for however long it is held, never taken on a timeout: a read of a large snapshot takes more than
+// 40 s (quire#1441: the watchdog gave up at a limit of 40 s, read the snapshot without the lock, and its rename of a segment crossed the holder's).
+// A capture under sudo that waits past ROOT_MS (flight-recorder.js) is ended before it touches the snapshot. Keyword: ring lock.
 // A lock whose content is not a time (empty after a write that hit ENOSPC, or text) is a dead holder's too: it is taken over once it has
 // been seen as the same unreadable lock (same file, same content) for LOCK_UNREADABLE_MS, a window measured against a live holder's write
 // (ring lock, unreadable lock; #844; the measurement and the research are in .claude/rules/e2e.md).
 export const LOCK_NAME = 'ring-lock';
 export const LOCK_STALE_MS = 2000;
-export const LOCK_MOST_MS = 40000;
 export const LOCK_RENEW_MS = 200;
 export const LOCK_UNREADABLE_MS = 500;
 export const LOCK_FAILED_PREFIX = 'ring-lock-failed-';
@@ -98,7 +96,7 @@ export const LOCK_FAILED_PREFIX = 'ring-lock-failed-';
 const lockIdentity = (path) => { const found = statSync(path, { bigint: true }); return `${found.ino}:${found.birthtimeNs}:${readFileSync(path, 'utf8')}`; };
 const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** The records of locks that were not had: [{ name, text }], in the output directory `dir`. */
+/** The records of locks that were not had: [{ name, text }], in the output directory `dir` (none since a live holder is waited for, quire#1441). */
 export function lockFailuresIn(dir) {
   if (!dir) return [];
   try {
@@ -141,34 +139,25 @@ function tryLock(path, state, stale, now, write) {
 
 const freshState = () => ({ holder: '', unreadableSince: 0, unreadableSeen: null });
 
-/** The record and the line of a lock that was not had. */
-function lockFailed(dir, begun, most, state, now = Date.now) {
-  const text = `${new Date().toISOString()} process ${process.pid} did not get the ring lock in ${now() - begun} ms (limit ${most} ms; the lock said: ${state.holder || 'nothing readable'}); its action ran without the lock, so its swap of the snapshot may have crossed another capture's read`;
-  attempt('lock-failed', () => writeFileSync(`${dir}/${LOCK_FAILED_PREFIX}${process.pid}-${Date.now()}`, `${text}\n`));
-  console.error(`[ring lock] ${text}`);
-}
-
 /**
- * Runs `action` while holding the ring's lock in `dir` (no lock without a directory), and answers what it answers. `most` and `stale` (ms) are
- * the limits, the constants above unless a test shortens them. A lock not had within `most` leaves a record (see above) and the action runs.
+ * Runs `action` while holding the ring's lock in `dir` (no lock without a directory), and answers what it answers. `stale` (ms) is the age of a
+ * dead holder's lock, LOCK_STALE_MS unless a test changes it; a live holder's lock is waited for until it is given back or goes stale (ring lock).
  * The action is synchronous; a capture, which waits for the processes that read the ring, uses `withRingLockAsync`.
  * `now` is the clock the limits and the unreadable lock's window are read on, and `pause(ms)` the wait between two tries: a test gives both, so
  * another holder's steps run between the waiter's reads at the times it names, whenever its process is scheduled (ring lock, #1373).
  * `write` puts a lock's text into a file (`writeFileSync`); a test's stand-in stops half way, where a stalled disk holds the real one (#1386).
  */
-export function withRingLock(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS, now = Date.now, pause = nap, write = writeFileSync } = {}) {
+export function withRingLock(dir, action, { stale = LOCK_STALE_MS, now = Date.now, pause = nap, write = writeFileSync } = {}) {
   if (!dir) return action();
   const path = `${dir}/${LOCK_NAME}`;
-  const begun = now();
   const state = freshState();
   let locked = false;
-  while (!locked && now() - begun < most) {
+  while (!locked) {
     const step = tryLock(path, state, stale, now, write);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
     else if (step === 'wait') pause(2);
   }
-  if (!locked) lockFailed(dir, begun, most, state, now);
   try { return action(); } finally { if (locked) attempt('unlock', () => unlinkSync(path)); }
 }
 
@@ -177,19 +166,17 @@ export function withRingLock(dir, action, { most = LOCK_MOST_MS, stale = LOCK_ST
  * own) keeps running, and the holder renews the lock's time every LOCK_RENEW_MS while the action runs, so a read of seconds is not a dead holder's.
  * The renewal writes only a lock that is still its own (the pid it holds is in the text).
  */
-export async function withRingLockAsync(dir, action, { most = LOCK_MOST_MS, stale = LOCK_STALE_MS, write = writeFileSync } = {}) {
+export async function withRingLockAsync(dir, action, { stale = LOCK_STALE_MS, write = writeFileSync } = {}) {
   if (!dir) return action();
   const path = `${dir}/${LOCK_NAME}`;
-  const begun = Date.now();
   const state = freshState();
   let locked = false;
-  while (!locked && Date.now() - begun < most) {
+  while (!locked) {
     const step = tryLock(path, state, stale, Date.now, write);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
     else if (step === 'wait') await sleep(2);
   }
-  if (!locked) lockFailed(dir, begun, most, state);
   const renewing = locked ? setInterval(() => attempt('renew', () => {
     if (!readFileSync(path, 'utf8').trim().endsWith(` ${process.pid}`)) return;
     const mine = privateLock(path);
@@ -300,10 +287,10 @@ async function copyInto(file, sink, failed) {
  * 600 MB must not pass through node's lines. The snapshot is kept as a segment for the next capture; the segments before it are chosen up to `lines`
  * events (the whole ring, not its tail: a wait that began before the tail would be lost). Answers `lastAt`, the time (CLOCK_MONOTONIC, seconds) of the
  * last event in the file, `lines` (the events in it), `seen` (the events the ring had written) and `segments` (how many earlier captures' it begins with).
- * `lockMost` is the lock's patience (ms). `swap` and `clear` are the kernel's two steps, a test's stand-in where there is no snapshot.
+ * `swap` and `clear` are the kernel's two steps, a test's stand-in where there is no snapshot.
  */
-export async function snapshot({ instance, out, lines = LINES_KEPT, dir, lockMost = LOCK_MOST_MS, swap = takeSnapshot, clear = clearSnapshot }) {
-  return withRingLockAsync(dir, () => capture({ instance, out, lines, dir, swap, clear }), { most: lockMost });
+export async function snapshot({ instance, out, lines = LINES_KEPT, dir, swap = takeSnapshot, clear = clearSnapshot }) {
+  return withRingLockAsync(dir, () => capture({ instance, out, lines, dir, swap, clear }));
 }
 
 async function capture({ instance, out, lines, dir, swap, clear }) {

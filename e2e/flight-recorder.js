@@ -92,16 +92,14 @@ export const REACH_SLACK_S = 0.5;
  * The answer has `reach` (the red's time, the last event's time, whether the file reaches the red).
  * `clock` is the time the red is taken at, in the ring's seconds (a test of a ring a fault stopped gives a clock later than the
  * ring's last event, so that no time is waited for the gap, quire#985).
- * QUIRE_FLIGHT_LOCK_MOST_MS: the spec's way to see a lock that is not had without waiting its whole limit; nothing else sets it.
  */
 export async function keepKernel(out, env = process.env, clock = nowSeconds) {
   const instance = env[INSTANCE_VARIABLE];
   if (!instance) return { unavailable: wanted(env) ? 'the kernel ring did not start (no tracefs, or sudo refused: see the run\'s first lines)' : 'not recording (neither CI nor QUIRE_FLIGHT=1, or QUIRE_NO_RECORDER)' };
   const dir = env[OUT_VARIABLE];
-  const lockMost = Number(env.QUIRE_FLIGHT_LOCK_MOST_MS) > 0 ? Number(env.QUIRE_FLIGHT_LOCK_MOST_MS) : null;
   const redAt = clock();
   let kept;
-  try { kept = await asRoot('snapshot', { instance, out, dir, ...(lockMost ? { lockMost } : {}) }); } catch (error) { kept = { error: String((error && error.message) || error) }; }
+  try { kept = await asRoot('snapshot', { instance, out, dir }); } catch (error) { kept = { error: String((error && error.message) || error) }; }
   if (kept.file) {
     try { kept.bytes = statSync(kept.file).size; } catch (gone) { /* kept.file is not there */ }
     const lastAt = typeof kept.lastAt === 'number' ? kept.lastAt : null;
@@ -184,7 +182,7 @@ export async function keepBoth(browser, pathFor, env = process.env) {
 }
 
 /**
- * keepBoth that says which step it is in: `stage('kernel ring')` before the ring's snapshot (which waits for the ring lock, up to LOCK_MOST_MS, and then
+ * keepBoth that says which step it is in: `stage('kernel ring')` before the ring's snapshot (which waits for the ring lock while its holder is live, and then
  * reads the ring) and `stage('browser trace')` before the browser's trace (up to TRACE_END_MS and TRACE_COMPLETE_MS), so a caller that waits for the record can name the step
  * that held it (quire#1055: a record not made in 60 s after a browser was killed said nothing of why).
  */
