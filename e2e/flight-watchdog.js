@@ -179,8 +179,9 @@ const run = (command, args, ms) => new Promise((resolve) => {
 });
 
 export class Watchdog {
-  constructor({ root, out, instance, proc = '/proc', sustainMs = SUSTAIN_MS, gapMs = GAP_MS, stacks = true, match = '--type=renderer\\b', ringDir = null, env = process.env, chown = chownSync }) {
-    Object.assign(this, { root, out, instance, proc, sustainMs, gapMs, stacks, ringDir: ringDir || out, owner: ownerOf(env), chown });
+  constructor({ root, out, instance, proc = '/proc', sustainMs = SUSTAIN_MS, gapMs = GAP_MS, stacks = true, match = '--type=renderer\\b', ringDir = null, env = process.env, chown = chownSync, read = text }) {
+    // read: a file's text (a thread's syscall file is read with it, so a test can play what a sampled thread says read after read, keyword: signal handler)
+    Object.assign(this, { root, out, instance, proc, sustainMs, gapMs, stacks, ringDir: ringDir || out, owner: ownerOf(env), chown, read });
     this.written = false;       // a file was written since own() last walked (owner)
     this.listed = '';           // the names in the output and the ring's directory at that walk
     this.walks = 0;
@@ -291,7 +292,7 @@ export class Watchdog {
     for (const pid of below) {
       const entry = table.get(pid);
       if (!entry || pid === process.pid || !this.match.test(entry.cmdline)) continue;
-      const syscall = text(`${this.proc}/${pid}/task/${pid}/syscall`);
+      const syscall = this.read(`${this.proc}/${pid}/task/${pid}/syscall`);
       const blocked = parseBlocked(syscall);
       if (!blocked || !blocked.untimed) { this.seen.delete(pid); continue; }
       const seen = this.seen.get(pid);
@@ -313,7 +314,7 @@ export class Watchdog {
       try {
         return readdirSync(`${this.proc}/${pid}/task`).map((tid) => ({
           tid: Number(tid), comm: text(`${this.proc}/${pid}/task/${tid}/comm`).trim(), state: text(`${this.proc}/${pid}/task/${tid}/stat`).split(') ')[1]?.[0],
-          wchan: text(`${this.proc}/${pid}/task/${tid}/wchan`).trim(), syscall: text(`${this.proc}/${pid}/task/${tid}/syscall`).trim(), kernelStack: text(`${this.proc}/${pid}/task/${tid}/stack`).trim(),
+          wchan: text(`${this.proc}/${pid}/task/${tid}/wchan`).trim(), syscall: this.read(`${this.proc}/${pid}/task/${tid}/syscall`).trim(), kernelStack: text(`${this.proc}/${pid}/task/${tid}/stack`).trim(),
         }));
       } catch (error) { return `unreadable: ${error.code}`; }
     })();
