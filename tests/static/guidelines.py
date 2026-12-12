@@ -516,8 +516,39 @@ def lint_stall_serial(root):
     return findings
 
 
+CLOCK_SPECS = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js')
+CLOCK_MARK = re.compile(r'//\s*clock:\s*\S')
+CLOCK_WAIT = re.compile(
+    r'(?<!\.setTimeout\()\btimeout:\s*(?!0\b)'  # a step's own limit: expect.poll, a child, a click (0 is the test's budget)
+    r'|\bstallWatch\.(?:next|started|ringing|crashRecorded)\([^()]*,'  # the watch's waits take no time
+    r'|\bstallWatch\.answered\([^(),]*,[^(),]*,'
+    r'|(?<![.\w])setTimeout\([^\n]*,\s*[1-9]\d*\s*\)'  # a timer with a delay: a sleep or a limit
+)
+
+
+def lint_recorder_clocks(root):
+    """quire#1445 (keyword: recorder clocks): a step of the two specs that test the recorder waits for an event (a process's exit, a file written, a capture
+    done) and is limited by the test's own budget alone (`test.setTimeout`, or `timeout: 0` in a poll, which is that budget): a fixed limit of a step runs out
+    at load 14 on 4 cores whatever the recorder did (runs 49016302957, 49023872945, 49027807997: the snapshot's 60 s, a 30 s poll, a 60 s poll). A wait that
+    cannot be an event (a test of elapsed time itself, a child only its own limit can end) says why in a comment `// clock: <reason>` on its line or the line above."""
+    findings = []
+    for relative in CLOCK_SPECS:
+        path = os.path.join(root, relative)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding='utf-8') as handle:
+            lines = handle.read().split('\n')
+        for index, line in enumerate(lines):
+            if line.lstrip().startswith(('//', '*', '/*')) or not CLOCK_WAIT.search(line):
+                continue
+            if CLOCK_MARK.search(line) or (index > 0 and CLOCK_MARK.search(lines[index - 1])):
+                continue
+            findings.append(f'{relative}:{index + 1}: a fixed wall-clock wait: wait for an event under the test\'s budget (timeout: 0), or say why not in `// clock: <reason>` (quire#1445)')
+    return findings
+
+
 def lint_guidelines(root, phrases):
-    findings = lint_version_code(root) + lint_raw_mouse(root) + lint_stall_serial(root)
+    findings = lint_version_code(root) + lint_raw_mouse(root) + lint_stall_serial(root) + lint_recorder_clocks(root)
     for relative in workflow_files(root):
         with open(os.path.join(root, relative), encoding='utf-8') as handle:
             findings += lint_workflow_comments(handle.read(), relative)

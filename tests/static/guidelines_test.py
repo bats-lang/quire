@@ -1605,6 +1605,36 @@ class StallSerial(unittest.TestCase):
         self.assertEqual(len(self.found(text)), 1)
 
 
+class RecorderClocks(unittest.TestCase):
+    """quire#1445: a fixed wall-clock wait in the recorder's specs is a finding unless it says why in `// clock:`."""
+
+    def found(self, text):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        os.makedirs(os.path.join(directory.name, 'e2e'))
+        with open(os.path.join(directory.name, 'e2e', 'evidence.spec.js'), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        return gl.lint_recorder_clocks(directory.name)
+
+    def test_the_repository_has_none(self):
+        self.assertEqual(gl.lint_recorder_clocks(gl.ROOT), [])
+
+    def test_each_form_of_a_fixed_wait_is_found_with_its_line(self):
+        for line in ("await expect.poll(() => x, { timeout: 30000 }).toBe(1);", "await expect.poll(() => x, { timeout: LIMIT_MS }).toBe(1);",
+                     "spawnSync('a', [], { timeout: 20000 });", "await stallWatch.next(page, 20000);", "await stallWatch.crashRecorded(pid, 5);",
+                     "await stallWatch.answered(page, 2, 5000);", "setTimeout(() => { child.kill(); }, 15000);"):
+            found = self.found('test(1);\n' + line + '\n')
+            self.assertEqual(len(found), 1, line)
+            self.assertIn('e2e/evidence.spec.js:2:', found[0])
+
+    def test_the_budget_an_event_and_a_stated_reason_are_not_found(self):
+        for text in ("test.setTimeout(testInfo.timeout + 5000);", "await expect.poll(() => x, { timeout: 0 }).toBe(1);", "await stallWatch.next(page);",
+                     "await stallWatch.answered(page, 2);", "setTimeout(spin, 0);", "// a timeout: 5000 in a comment",
+                     "// clock: a test of the elapsed time itself\nspawnSync('a', [], { timeout: 20000 });",
+                     "spawnSync('a', [], { timeout: 20000 }); // clock: a synchronous child only its own limit ends"):
+            self.assertEqual(self.found(text + '\n'), [], text)
+
+
 class NoBackgroundNoSleep(unittest.TestCase):
     """quire#911: a brief, and a line of a brief template, that tells an agent to run a command in the background or to loop with sleep is refused."""
     DIR = os.path.join(HERE, 'guidelines', 'reject', 'brief-runs-in-background')
