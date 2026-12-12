@@ -398,6 +398,23 @@ implement look_choice_code (choice) = _look_code(choice)
 #pub fn look_choice_of_code (code: int): look_choice
 implement look_choice_of_code (code) = _look_of_code(code)
 
+(* The bookshelf's look, the reader's decoration of it: the plank its books stand on (keyword: bookshelf) *)
+#pub datatype shelf_look = ShelfDarkWood | ShelfPaleWood | ShelfPainted
+
+fn _shelf_look_code (look: shelf_look): [code:nat | code <= 2] int code =
+  case+ look of ShelfDarkWood() => 0 | ShelfPaleWood() => 1 | ShelfPainted() => 2
+
+(* A stored byte's look: checked here, once; dark wood for any other *)
+fn _shelf_look_of_code (code: int): shelf_look =
+  if code = 1 then ShelfPaleWood() else if code = 2 then ShelfPainted() else ShelfDarkWood()
+
+val _shelf_look = ref<shelf_look>(ShelfDarkWood())
+
+#pub fn set_shelf_look_get (): shelf_look
+implement set_shelf_look_get () = !_shelf_look
+#pub fn set_shelf_look_set (look: shelf_look): void
+implement set_shelf_look_set (look) = !_shelf_look := look
+
 (* The reading ruler's style, a band that holds the eye to one line: off to begin with, the device's own (keyword: reading ruler, #566) *)
 #pub datatype reading_ruler = RulerOff | RulerUnderline | RulerGreyBar | RulerShade | RulerLightbox
 
@@ -868,6 +885,19 @@ fn _ruler_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at
     val () = !_ruler := _ruler_of_code(byte2int0($A.get<byte>(record, at + 1)))
   in !_ruler_lines := _ruler_lines_of_code(byte2int0($A.get<byte>(record, at + 2))) end
 
+(* "D" (68) and the bookshelf's look at record[at, at + 2) (keyword: bookshelf) *)
+fn _shelf_look_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
+  if at + 2 > n then ()
+  else let
+    val () = $A.write_byte(record, at, 68)
+  in $A.write_byte(record, at + 1, _shelf_look_code(!_shelf_look)) end
+
+(* The bookshelf's look after "D" at record[at]: dark wood when there is none (a record written before it) (keyword: bookshelf) *)
+fn _shelf_look_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
+  if at + 2 > n then !_shelf_look := ShelfDarkWood()
+  else if byte2int0($A.get<byte>(record, at)) <> 68 then !_shelf_look := ShelfDarkWood()
+  else !_shelf_look := _shelf_look_of_code(byte2int0($A.get<byte>(record, at + 1)))
+
 (* ============================================================
    Applying
    ============================================================ *)
@@ -1215,7 +1245,8 @@ in ui_text_buf("word-value", buf, next) end
    whether a book's sizes are the publisher's (quire#431), then "R" (82)
    and the reading ruler's style and lines, a byte each (quire#566), "K" and the
    words' byte, then "B" (66) and the byte of whether a book's styles are shown (keyword: book styles),
-   then "L" (76) and the byte of the look chosen (keyword: platform look).
+   then "L" (76) and the byte of the look chosen (keyword: platform look),
+   then "D" (68) and the bookshelf's look (keyword: bookshelf).
    ("S1" was the first 8; a record of "S2" without the last bytes has
    their defaults.) *)
 fn _save (sort: int): void = let
@@ -1223,7 +1254,7 @@ fn _save (sort: int): void = let
   val voices = _voices_take()
   val+ @VoicesCell(choices, voice_count) = voices
   val voices_size = _voices_size(choices)
-  val record_size = 24 + voices_size + 3 + 2 + 2 + 3 + 2 + 2 + 2
+  val record_size = 24 + voices_size + 3 + 2 + 2 + 3 + 2 + 2 + 2 + 2
   val record = $A.alloc<byte>(record_size)
   val () = _voices_write(choices, record, record_size, 24)
   val () = $A.write_byte(record, 23, voice_count)
@@ -1234,6 +1265,7 @@ fn _save (sort: int): void = let
   val () = _words_write(record, record_size, 24 + voices_size + 10)
   val () = _book_styles_write(record, record_size, 24 + voices_size + 12)
   val () = _look_write(record, record_size, 24 + voices_size + 14)
+  val () = _shelf_look_write(record, record_size, 24 + voices_size + 16)
   prval () = fold@(voices)
   val () = _voices_put(voices)
   val () = $A.write_byte(record, 20, _rate_code(!_speech_rate))
@@ -1670,6 +1702,7 @@ in
         val () = _words_read(record, n, voices_end + 10)
         val () = _book_styles_read(record, n, voices_end + 12)
         val () = _look_read(record, n, voices_end + 14)
+        val () = _shelf_look_read(record, n, voices_end + 16)
         val () = _voices_put(VoicesCell(voices_read, voices_read_count))
         val () = $A.free<byte>(record)
         val () = !_set := @{ size = size, line_height = line_height, margin = margin, font = font,

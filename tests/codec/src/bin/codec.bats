@@ -49,7 +49,8 @@ fn numbers_with (value: Int, progress: Int, directions: Int, series: Int): book_
   pages_elsewhere = value, finished_at = value, finished_modified = value, chapter = value, chapters = value,
   page = value, pages = value, anchor = value, place_modified = value, place_declined = value, position = value,
   series_number = value, shelf = value, added = value, opened = value, shelf_modified = value, file_size = value,
-  cover = value, done = value, minutes_read = value, pages_read = value, progress_weighted = progress, text_directions = directions, series_position = series
+  cover = value, done = value, minutes_read = value, pages_read = value, progress_weighted = progress, text_directions = directions, series_position = series,
+  want_to_read = value, want_modified = value
 }
 
 fn numbers_of (value: Int): book_numbers = numbers_with(value, value, value, value)
@@ -186,23 +187,24 @@ fn put_span_unless {l:agz}{n:pos}{dl:agz}{dn:pos}{from,to,at:nat | from <= to; t
   if drop then at else put_span(bytes, n, dst, dn, from, to, at)
 
 (* the size of the record without the groups dropped, each 16 bytes *)
-fn kept_size {n:pos | n >= 60} (n: int n, drop_prog: bool, drop_snum: bool, drop_tdir: bool): [k:int | k >= 12; k <= n] int k =
+fn kept_size {n:pos | n >= 80} (n: int n, drop_prog: bool, drop_snum: bool, drop_tdir: bool): [k:int | k >= 12; k <= n] int k =
   if drop_prog then
     (if drop_snum then (if drop_tdir then n - 48 else n - 32) else (if drop_tdir then n - 32 else n - 16))
   else
     (if drop_snum then (if drop_tdir then n - 32 else n - 16) else (if drop_tdir then n - 16 else n))
 
-(* the record without the added groups it is told to drop. The groups are the last three before the end chunk
-   (prog, snum, tdir, each 16 bytes: a four byte number), and the end chunk is 12 bytes. *)
-fn without_added {l:agz}{n:pos | n >= 60; n <= 1048576} (bytes: !$A.arr(byte, l, n), n: int n, drop_prog: bool, drop_snum: bool, drop_tdir: bool)
+(* the record without the added groups it is told to drop. The groups are the last four before the end chunk
+   (prog, snum, tdir, each 16 bytes: a four byte number, then want, 20 bytes, which is always kept), and the end chunk
+   is 12 bytes. *)
+fn without_added {l:agz}{n:pos | n >= 80; n <= 1048576} (bytes: !$A.arr(byte, l, n), n: int n, drop_prog: bool, drop_snum: bool, drop_tdir: bool)
   : [m:pos | m <= 1048576] @([copy_l:agz] $A.arr(byte, copy_l, m), int m) = let
   val kept = kept_size(n, drop_prog, drop_snum, drop_tdir)
   val copy = $A.alloc<byte>(kept)
-  val at = put_span(bytes, n, copy, kept, 0, n - 60, 0)
-  val at = put_span_unless(drop_prog, bytes, n, copy, kept, n - 60, n - 44, at)
-  val at = put_span_unless(drop_snum, bytes, n, copy, kept, n - 44, n - 28, at)
-  val at = put_span_unless(drop_tdir, bytes, n, copy, kept, n - 28, n - 12, at)
-  val _ = put_span(bytes, n, copy, kept, n - 12, n, at)
+  val at = put_span(bytes, n, copy, kept, 0, n - 80, 0)
+  val at = put_span_unless(drop_prog, bytes, n, copy, kept, n - 80, n - 64, at)
+  val at = put_span_unless(drop_snum, bytes, n, copy, kept, n - 64, n - 48, at)
+  val at = put_span_unless(drop_tdir, bytes, n, copy, kept, n - 48, n - 32, at)
+  val _ = put_span(bytes, n, copy, kept, n - 32, n, at)
 in @(copy, kept) end
 
 fn image_defaulted (drop_prog: bool, drop_snum: bool, drop_tdir: bool): tested = let
@@ -225,9 +227,9 @@ fn check_absent_added (drop_prog: bool, drop_snum: bool, drop_tdir: bool): void 
          val @(bytes, n) = encode(full)
          val @(expected_bytes, expected_n) = encode(expected)
          val any = (drop_prog || drop_snum || drop_tdir)
-         val () = (if n >= 60 then (if n <= 1048576 then let
-             (* the layout this relies on: prog, snum, tdir, then IEND *)
-             val () = expect(byte_at(bytes, n, n - 60 + 4) = 112 && byte_at(bytes, n, n - 44 + 4) = 115 && byte_at(bytes, n, n - 28 + 4) = 116 && byte_at(bytes, n, n - 12 + 4) = 73, "the added groups are the last before IEND")
+         val () = (if n >= 80 then (if n <= 1048576 then let
+             (* the layout this relies on: prog, snum, tdir, want, then IEND *)
+             val () = expect(byte_at(bytes, n, n - 80 + 4) = 112 && byte_at(bytes, n, n - 64 + 4) = 115 && byte_at(bytes, n, n - 48 + 4) = 116 && byte_at(bytes, n, n - 32 + 4) = 119 && byte_at(bytes, n, n - 12 + 4) = 73, "the added groups are the last before IEND")
              val @(cut, m) = without_added(bytes, n, drop_prog, drop_snum, drop_tdir)
              val @(code, written) = classify(cut, m, expected)
              val () = expect(code = 0, "a record without added groups is read whole, with their defaults")
@@ -252,41 +254,42 @@ in check_absent_added(true, true, true) end
 
 (* ---------------- chunks in any order, a tag twice (#510) ---------------- *)
 
-(* The record of image_of(_, 9, 7, 5) is 339 bytes: a header of 7, then the chunks AUTH BOOK COLL ELSE FNSH (20 each),
-   ORDR 16, PLCE 40, SERI 22, SHLF 28, SIZE 24, TIME 20, TITL 22, prog snum tdir (16 each) and the end chunk, 12; they
-   start at 7 27 47 67 87 107 123 163 185 213 237 257 279 295 311 327. *)
+(* The record of image_of(_, 9, 7, 5) is 359 bytes: a header of 7, then the chunks AUTH BOOK COLL ELSE FNSH (20 each),
+   ORDR 16, PLCE 40, SERI 22, SHLF 28, SIZE 24, TIME 20, TITL 22, prog snum tdir (16 each), want 20 and the end chunk, 12;
+   they start at 7 27 47 67 87 107 123 163 185 213 237 257 279 295 311 327 347. *)
 
 (* the record with the chunks between its header and its end chunk in the opposite order *)
-fn reversed_chunks {l:agz}{n:pos | n == 339} (bytes: !$A.arr(byte, l, n), n: int n): [copy_l:agz] $A.arr(byte, copy_l, n) = let
+fn reversed_chunks {l:agz}{n:pos | n == 359} (bytes: !$A.arr(byte, l, n), n: int n): [copy_l:agz] $A.arr(byte, copy_l, n) = let
   val copy = $A.alloc<byte>(n)
   (* a chunk [from, to) goes where the same distance from the end of the chunks is *)
   val _ = put_span(bytes, n, copy, n, 0, 7, 0)
-  val _ = put_span(bytes, n, copy, n, 327, 339, 327)
-  val _ = put_span(bytes, n, copy, n, 7, 27, 307)
-  val _ = put_span(bytes, n, copy, n, 27, 47, 287)
-  val _ = put_span(bytes, n, copy, n, 47, 67, 267)
-  val _ = put_span(bytes, n, copy, n, 67, 87, 247)
-  val _ = put_span(bytes, n, copy, n, 87, 107, 227)
-  val _ = put_span(bytes, n, copy, n, 107, 123, 211)
-  val _ = put_span(bytes, n, copy, n, 123, 163, 171)
-  val _ = put_span(bytes, n, copy, n, 163, 185, 149)
-  val _ = put_span(bytes, n, copy, n, 185, 213, 121)
-  val _ = put_span(bytes, n, copy, n, 213, 237, 97)
-  val _ = put_span(bytes, n, copy, n, 237, 257, 77)
-  val _ = put_span(bytes, n, copy, n, 257, 279, 55)
-  val _ = put_span(bytes, n, copy, n, 279, 295, 39)
-  val _ = put_span(bytes, n, copy, n, 295, 311, 23)
-  val _ = put_span(bytes, n, copy, n, 311, 327, 7)
+  val _ = put_span(bytes, n, copy, n, 347, 359, 347)
+  val _ = put_span(bytes, n, copy, n, 7, 27, 327)
+  val _ = put_span(bytes, n, copy, n, 27, 47, 307)
+  val _ = put_span(bytes, n, copy, n, 47, 67, 287)
+  val _ = put_span(bytes, n, copy, n, 67, 87, 267)
+  val _ = put_span(bytes, n, copy, n, 87, 107, 247)
+  val _ = put_span(bytes, n, copy, n, 107, 123, 231)
+  val _ = put_span(bytes, n, copy, n, 123, 163, 191)
+  val _ = put_span(bytes, n, copy, n, 163, 185, 169)
+  val _ = put_span(bytes, n, copy, n, 185, 213, 141)
+  val _ = put_span(bytes, n, copy, n, 213, 237, 117)
+  val _ = put_span(bytes, n, copy, n, 237, 257, 97)
+  val _ = put_span(bytes, n, copy, n, 257, 279, 75)
+  val _ = put_span(bytes, n, copy, n, 279, 295, 59)
+  val _ = put_span(bytes, n, copy, n, 295, 311, 43)
+  val _ = put_span(bytes, n, copy, n, 311, 327, 27)
+  val _ = put_span(bytes, n, copy, n, 327, 347, 7)
 in copy end
 
 (* the record with the BOOK chunk (the second) of another record of the same shape put in front of its own chunks: a
    tag twice, the later one the record's own *)
-fn with_stale_chunk_first {l:agz}{other_l:agz}{n:pos | n == 339} (bytes: !$A.arr(byte, l, n), other: !$A.arr(byte, other_l, n), n: int n)
-  : [copy_l:agz] $A.arr(byte, copy_l, 359) = let
-  val copy = $A.alloc<byte>(359)
-  val _ = put_span(bytes, n, copy, 359, 0, 7, 0)
-  val _ = put_span(other, n, copy, 359, 27, 47, 7)
-  val _ = put_span(bytes, n, copy, 359, 7, 339, 27)
+fn with_stale_chunk_first {l:agz}{other_l:agz}{n:pos | n == 359} (bytes: !$A.arr(byte, l, n), other: !$A.arr(byte, other_l, n), n: int n)
+  : [copy_l:agz] $A.arr(byte, copy_l, 379) = let
+  val copy = $A.alloc<byte>(379)
+  val _ = put_span(bytes, n, copy, 379, 0, 7, 0)
+  val _ = put_span(other, n, copy, 379, 27, 47, 7)
+  val _ = put_span(bytes, n, copy, 379, 7, 359, 27)
 in copy end
 
 (* a record read whole or with a loss, and the image it is: 0 whole and the same, 1 whole and another, 2 with a loss and the same,
@@ -338,8 +341,8 @@ fn check_any_order (): void =
      | ~Tested(other_image) => let
          val @(bytes, n) = encode(image)
          val @(other_bytes, other_n) = encode(other_image)
-         val () = (if n = 339 then (if other_n = 339 then let
-             val () = expect(byte_at(bytes, n, 7 + 4) = 65 && byte_at(bytes, n, 327 + 4) = 73 && byte_at(bytes, n, 311 + 4) = 116, "the layout the order tests rely on")
+         val () = (if n = 359 then (if other_n = 359 then let
+             val () = expect(byte_at(bytes, n, 7 + 4) = 65 && byte_at(bytes, n, 347 + 4) = 73 && byte_at(bytes, n, 327 + 4) = 119 && byte_at(bytes, n, 311 + 4) = 116, "the layout the order tests rely on")
              (* the chunks in the opposite order are the same record, and saving writes them in ascending order *)
              val reversed = reversed_chunks(bytes, n)
              val @(code, written) = classify_same(reversed, n, image, bytes, n)
@@ -348,13 +351,13 @@ fn check_any_order (): void =
              val () = $A.free<byte>(reversed)
              (* a tag twice: the later chunk wins, the record is read with a loss, and written once for each tag *)
              val doubled = with_stale_chunk_first(bytes, other_bytes, n)
-             val @(code, written) = classify_same(doubled, 359, image, bytes, n)
+             val @(code, written) = classify_same(doubled, 379, image, bytes, n)
              val () = expect(code = 2, "a group twice: the record is read with a loss, as the same record (the later chunk wins)")
              val () = expect(written, "a group twice is written once")
              val () = $A.free<byte>(doubled)
              (* and whichever it is that comes last wins *)
              val doubled_other = with_stale_chunk_first(other_bytes, bytes, n)
-             val @(code, written) = classify_same(doubled_other, 359, other_image, other_bytes, n)
+             val @(code, written) = classify_same(doubled_other, 379, other_image, other_bytes, n)
              val () = expect(code = 2, "a group twice: the later chunk wins, whichever it is")
              val () = expect(written, "a group twice, the other way, is written once")
              val () = $A.free<byte>(doubled_other)
@@ -367,15 +370,15 @@ fn check_any_order (): void =
 (* ---------------- a group the record needs, lost (#510) ---------------- *)
 
 (* the size of the record without the chunks of the groups it is told to drop (AUTH 20 bytes, BOOK 20, TITL 22) *)
-fn needed_size (drop_auth: bool, drop_book: bool, drop_titl: bool): [k:pos | k <= 339] int k =
+fn needed_size (drop_auth: bool, drop_book: bool, drop_titl: bool): [k:pos | k <= 359] int k =
   if drop_auth then
-    (if drop_book then (if drop_titl then 277 else 299) else (if drop_titl then 297 else 319))
-  else
     (if drop_book then (if drop_titl then 297 else 319) else (if drop_titl then 317 else 339))
+  else
+    (if drop_book then (if drop_titl then 317 else 339) else (if drop_titl then 337 else 359))
 
 (* the record without the chunks of the groups it is told to drop (AUTH 7..27, BOOK 27..47, TITL 257..279) *)
-fn without_needed {l:agz}{n:pos | n == 339} (bytes: !$A.arr(byte, l, n), n: int n, drop_auth: bool, drop_book: bool, drop_titl: bool)
-  : [m:pos | m <= 339] @([copy_l:agz] $A.arr(byte, copy_l, m), int m) = let
+fn without_needed {l:agz}{n:pos | n == 359} (bytes: !$A.arr(byte, l, n), n: int n, drop_auth: bool, drop_book: bool, drop_titl: bool)
+  : [m:pos | m <= 359] @([copy_l:agz] $A.arr(byte, copy_l, m), int m) = let
   val kept = needed_size(drop_auth, drop_book, drop_titl)
   val copy = $A.alloc<byte>(kept)
   val at = put_span(bytes, n, copy, kept, 0, 7, 0)
@@ -383,17 +386,17 @@ fn without_needed {l:agz}{n:pos | n == 339} (bytes: !$A.arr(byte, l, n), n: int 
   val at = put_span_unless(drop_book, bytes, n, copy, kept, 27, 47, at)
   val at = put_span(bytes, n, copy, kept, 47, 257, at)
   val at = put_span_unless(drop_titl, bytes, n, copy, kept, 257, 279, at)
-  val _ = put_span(bytes, n, copy, kept, 279, 339, at)
+  val _ = put_span(bytes, n, copy, kept, 279, 359, at)
 in @(copy, kept) end
 
 (* a copy of the record, with the byte at a place changed (so that the CRC of its chunk no longer holds) when it is told to *)
-fn copy_spoiled {l:agz}{n:pos | n == 339}{at:nat | at < 339} (bytes: !$A.arr(byte, l, n), n: int n, spoil: bool, at: int at): [copy_l:agz] $A.arr(byte, copy_l, n) = let
+fn copy_spoiled {l:agz}{n:pos | n == 359}{at:nat | at < 359} (bytes: !$A.arr(byte, l, n), n: int n, spoil: bool, at: int at): [copy_l:agz] $A.arr(byte, copy_l, n) = let
   val copy = copy_of(bytes, n)
   val () = (if spoil then $A.set<byte>(copy, at, $A.int2byte($AR.band_g1($AR.add_g1($AR.low_byte(byte2int0($A.get<byte>(bytes, at))), 90), 255))) else ())
 in copy end
 
 (* the record with a byte of the data of each group it is told to damage changed (AUTH, BOOK, TITL) *)
-fn damaged_needed {l:agz}{n:pos | n == 339} (bytes: !$A.arr(byte, l, n), n: int n, damage_auth: bool, damage_book: bool, damage_titl: bool)
+fn damaged_needed {l:agz}{n:pos | n == 359} (bytes: !$A.arr(byte, l, n), n: int n, damage_auth: bool, damage_book: bool, damage_titl: bool)
   : [copy_l:agz] $A.arr(byte, copy_l, n) = let
   val first = copy_spoiled(bytes, n, damage_auth, 15)
   val second = copy_spoiled(first, n, damage_book, 35)
@@ -416,7 +419,8 @@ fn image_lacking (drop_auth: bool, drop_book: bool, drop_titl: bool): tested = l
     page = numbers.page, pages = numbers.pages, anchor = numbers.anchor, place_modified = numbers.place_modified, place_declined = numbers.place_declined,
     position = numbers.position, series_number = numbers.series_number, shelf = numbers.shelf, added = numbers.added, opened = numbers.opened,
     shelf_modified = numbers.shelf_modified, file_size = numbers.file_size, cover = numbers.cover, done = numbers.done, minutes_read = numbers.minutes_read,
-    pages_read = numbers.pages_read, progress_weighted = numbers.progress_weighted, text_directions = numbers.text_directions, series_position = numbers.series_position}: book_numbers
+    pages_read = numbers.pages_read, progress_weighted = numbers.progress_weighted, text_directions = numbers.text_directions, series_position = numbers.series_position,
+    want_to_read = numbers.want_to_read, want_modified = numbers.want_modified}: book_numbers
   val untitled = $A.alloc<byte>(9)
   val () = $A.set<byte>(untitled, 0, $A.int2byte(85))
   val () = $A.set<byte>(untitled, 1, $A.int2byte(110))
@@ -455,7 +459,7 @@ fn check_needed_lost_with (drop_auth: bool, drop_book: bool, drop_titl: bool, da
      | ~Tested(expected) => let
          val @(bytes, n) = encode(full)
          val @(expected_bytes, expected_n) = encode(expected)
-         val () = (if n = 339 then let
+         val () = (if n = 359 then let
              val () = (if damage then let
                  val spoiled = damaged_needed(bytes, n, drop_auth, drop_book, drop_titl)
                  val @(code, written) = classify_same(spoiled, n, expected, expected_bytes, expected_n)
@@ -483,7 +487,7 @@ in check_needed_lost_with(true, true, true, true) end
 
 (* ---------------- a record cut in its framing (#614) ---------------- *)
 
-(* The record of image_of(31337, 9, 7, 5) is 339 bytes: the 7 byte header, the chunks, and the end chunk, 12 bytes. A record cut anywhere
+(* The record of image_of(31337, 9, 7, 5) is 359 bytes: the 7 byte header, the chunks, and the end chunk, 12 bytes. A record cut anywhere
    after its header (bytes missing, a length past the end or over the limit, bytes after the end chunk) keeps the chunks that were whole
    before the cut, loses the groups after them (their substitutes stand in) and is used: it reads as the record of its whole chunks
    and the end chunk, with a loss said. *)
@@ -500,10 +504,10 @@ fun chunk_boundary {l:agz}{n:pos | n <= 1048576}{o:nat | o <= n} .<n - o>.
   end
 
 (* the chunks of the record before b, and its end chunk *)
-fn closed_at {l:agz}{n:pos | n == 339}{b:nat | b <= 327} (bytes: !$A.arr(byte, l, n), n: int n, b: int b): [copy_l:agz] $A.arr(byte, copy_l, b + 12) = let
+fn closed_at {l:agz}{n:pos | n == 359}{b:nat | b <= 347} (bytes: !$A.arr(byte, l, n), n: int n, b: int b): [copy_l:agz] $A.arr(byte, copy_l, b + 12) = let
   val copy = $A.alloc<byte>(b + 12)
   val at = put_span(bytes, n, copy, b + 12, 0, b, 0)
-  val _ = put_span(bytes, n, copy, b + 12, 327, 339, at)
+  val _ = put_span(bytes, n, copy, b + 12, 347, 359, at)
 in copy end
 
 (* the first length bytes of the record *)
@@ -562,10 +566,10 @@ fn check_cut_like {l:agz}{n:pos | n <= 1048576}{closed_l:agz}{closed_n:pos | clo
       val () = $A.free<byte>(kept_bytes)
     in book_image_free(kept) end
 
-fn check_cut_at {l:agz}{n:pos | n == 339}{length:nat | 7 <= length; length < n} (bytes: !$A.arr(byte, l, n), n: int n, length: int length): void = let
+fn check_cut_at {l:agz}{n:pos | n == 359}{length:nat | 7 <= length; length < n} (bytes: !$A.arr(byte, l, n), n: int n, length: int length): void = let
   val boundary = chunk_boundary(bytes, n, length, 7)
 in
-  if boundary <= 327 then let
+  if boundary <= 347 then let
     val closed = closed_at(bytes, n, boundary)
     val shortened = prefix_of(bytes, n, length)
     val () = check_cut_like(shortened, length, closed, boundary + 12, "a record cut short keeps the chunks before the cut and loses the groups after them")
@@ -574,7 +578,7 @@ in
   else fail("a cut inside the chunks")
 end
 
-fun check_cuts {l:agz}{n:pos | n == 339}{length:nat | length <= n} .<n - length>. (bytes: !$A.arr(byte, l, n), n: int n, length: int length): void =
+fun check_cuts {l:agz}{n:pos | n == 359}{length:nat | length <= n} .<n - length>. (bytes: !$A.arr(byte, l, n), n: int n, length: int length): void =
   if length >= n then ()
   else if length < 7 then check_cuts(bytes, n, 7)
   else let
@@ -588,7 +592,7 @@ fn check_cut (): void =
       val @(bytes, n) = encode(image)
       val () = book_image_free(image)
     in
-      if n = 339 then let
+      if n = 359 then let
         (* cut anywhere after the header (the end chunk missing or part of a chunk gone too): the chunks before the cut are kept *)
         val () = check_cuts(bytes, n, 0)
         (* a length past the end of the record: the chunk and what follows it are lost (TITL begins at 257) *)

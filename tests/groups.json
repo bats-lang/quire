@@ -124,7 +124,8 @@
       "book-css-settings.spec.js",
       "book-css-stacking.spec.js",
       "book-css-fixed.spec.js",
-      "book-css-body.spec.js"
+      "book-css-body.spec.js",
+      "bookshelf.spec.js"
     ],
     "perf": [
       "pathological.spec.js"

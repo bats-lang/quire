@@ -102,7 +102,11 @@ export async function walkEveryScreen(page, { look, back }) {
   await libraryMenu(page);
   await check('the library menu');
   await back();
-  for (const name of ['Reading statistics', 'Catalogues', 'About Quire']) {
+  // a book marked Want to read, so the bookshelf walked below shows a spine (keyword: bookshelf)
+  await bookMenu(page, 'Short');
+  await menuItem(page, 'Add to Want to read').click();
+  await expect(page.getByRole('menu', { name: 'Book menu' })).toBeHidden();
+  for (const name of ['Reading statistics', 'Catalogues', 'Bookshelf', 'About Quire']) {
     await libraryMenu(page);
     await menuItem(page, name).click();
     await expect(page.getByRole('dialog', { name: name === 'About Quire' ? 'About Quire' : name, exact: true })).toBeVisible();

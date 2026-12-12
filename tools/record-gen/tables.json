@@ -34,7 +34,8 @@
         ["TITL", "req", [["title", "s"]]],
         ["prog", "added", [["progress_weighted", "i"]], "lower case first letter: ancillary, so a Quire that does not know it keeps it and still reads the record"],
         ["snum", "added", [["series_position", "i"]], "a series position kept in hundredths (quire#434): 0 none, else the hundredths plus 10000001; with no such chunk the position is the whole number of SERI, which an older Quire reads and writes"],
-        ["tdir", "added", [["text_directions", "i"]], "the direction of the title and of the author as the package gives them (quire#419): two codes in one number"]
+        ["tdir", "added", [["text_directions", "i"]], "the direction of the title and of the author as the package gives them (quire#419): two codes in one number"],
+        ["want", "added", [["want_to_read", "i"], ["want_modified", "i"]], "the reader's want-to-read mark (quire#1275): 1 marked, 0 not, and when it last changed (a stamp, 0 never), which sync compares as it does the finished mark"]
       ]
     },
     {
@@ -66,5 +67,5 @@
       ]
     }
   ],
-  "releases": [["prog", "bb473e5"], ["tdir", "04dcf63"], ["snum", "6002bcf"]]
+  "releases": [["prog", "bb473e5"], ["tdir", "04dcf63"], ["snum", "6002bcf"], ["want", "9d0da5e"]]
 }
