@@ -169,9 +169,17 @@ const OBSERVE_LONG_TASKS = `(() => { try {
   const kept = [];
   Object.defineProperty(globalThis, '__quireStall', { value: kept });
   const note = (entry) => { if (kept.length >= 200) return;
-    const scripts = (entry.scripts || []).slice(0, 3).map((script) => ({ source: String(script.sourceURL || '').slice(-80), invoker: String(script.invoker || '').slice(0, 80), ms: Math.round(script.duration) }));
+    // which entry of the app took the time (quire#1438, the opening of quire#1422; area: a page that was slow, not frozen): its invoker's type, char position, start
+    const scripts = (entry.scripts || []).slice(0, 3).map((script) => ({ source: String(script.sourceURL || '').slice(-80), invoker: String(script.invoker || '').slice(0, 80), ms: Math.round(script.duration),
+      ...(script.invokerType ? { invokerType: String(script.invokerType).slice(0, 40) } : {}),
+      ...(script.sourceFunctionName ? { function: String(script.sourceFunctionName).slice(0, 80) } : {}),
+      ...(typeof script.sourceCharPosition === 'number' ? { charPosition: script.sourceCharPosition } : {}),
+      ...(typeof script.executionStart === 'number' ? { startOffsetMs: Math.round(script.executionStart - entry.startTime) } : {}),
+      ...(typeof script.forcedStyleAndLayoutDuration === 'number' ? { layoutMs: Math.round(script.forcedStyleAndLayoutDuration) } : {}),
+      ...(typeof script.pauseDuration === 'number' ? { pauseMs: Math.round(script.pauseDuration) } : {}) }));
     kept.push({ type: entry.entryType, at: Math.round(performance.timeOrigin + entry.startTime), ms: Math.round(entry.duration),
       ...(entry.blockingDuration !== undefined ? { blockingMs: Math.round(entry.blockingDuration) } : {}),
+      ...(entry.renderStart ? { renderStartMs: Math.round(entry.renderStart - entry.startTime) } : {}),
       ...(entry.styleAndLayoutStart ? { styleAndLayoutStartMs: Math.round(entry.styleAndLayoutStart - entry.startTime) } : {}),
       ...(scripts.length ? { scripts } : {}) }); };
   for (const type of ['longtask', 'long-animation-frame']) {
@@ -203,7 +211,7 @@ async function watchTiming(page, armed) {
     }
   };
   timing.snapshot = () => ({
-    note: 'long tasks are the page\'s PerformanceObserver entries (longtask: a task over 50 ms; long-animation-frame: a frame over 50 ms, with its blocking time and where style and layout began), `at` in epoch ms, the same clock as an attempt\'s startedAt; devtools is not available: this watch makes no DevTools client',
+    note: 'long tasks are the page\'s PerformanceObserver entries (longtask: a task over 50 ms; long-animation-frame: a frame over 50 ms, with its blocking time, where rendering and style and layout began, and each script\'s source, invoker and its type, function, char position, start in the frame, forced layout and pause), `at` in epoch ms, the same clock as an attempt\'s startedAt; devtools is not available: this watch makes no DevTools client',
     notAvailable: timing.unavailable,
     attempts: timing.entries,
     longTasks: timing.longTasks,
