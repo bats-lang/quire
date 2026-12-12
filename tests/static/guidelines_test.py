@@ -12,6 +12,9 @@ of a comment or of a markdown file, so the lint and its tests are Python until b
 usage: python3 tests/static/guidelines_test.py
 """
 import os
+import pathlib
+import shutil
+import subprocess
 import re
 import sys
 import tempfile
@@ -1607,6 +1610,32 @@ class StallSerial(unittest.TestCase):
     def test_a_tag_on_another_test_does_not_cover_the_next(self):
         text = "test('a', { tag: '@serial' }, async () => {});\ntest('b', async ({ stallWatch }) => {\n  await stallWatch.next(page, 1);\n});\n"
         self.assertEqual(len(self.found(text)), 1)
+
+
+class BudgetWait(unittest.TestCase):
+    """The wait of the recorder specs is given what Playwright's TestInfo has (`timeout`, `duration`, no start time), as the fixture gives it (quire#1445)."""
+
+    SCRIPT = """
+import { testBegan, budgetEnd, untilEvent } from './e2e/budget-wait.js';
+const testInfo = { timeout: 3100, duration: 0, title: 'a test' };
+testBegan(testInfo);
+const end = budgetEnd(testInfo);
+if (!Number.isFinite(end)) throw new Error('the end of the budget is ' + end);
+try {
+  await untilEvent(testInfo, { ready: () => undefined, subscribe: () => () => {}, what: 'nothing came', describe: () => 'empty' });
+  throw new Error('the wait did not end');
+} catch (error) {
+  if (!/nothing came: the test's budget of 3100 ms is nearly over; state: empty/.test(error.message)) throw error;
+}
+console.log('ok');
+"""
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_wait_ends_by_the_budget_with_a_test_info_that_has_no_start_time(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        done = subprocess.run(["node", "--input-type=module", "-e", self.SCRIPT], cwd=root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("ok", done.stdout)
 
 
 class RecorderClocks(unittest.TestCase):

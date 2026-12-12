@@ -7,8 +7,19 @@
 /** How long before the test's budget a wait gives up: the time its diagnosis needs to be written and the test's teardown to start. */
 export const BUDGET_MARGIN_MS = 3000;
 
+const began = new WeakMap();
+
+/**
+ * Notes when the test began (Date.now() scale), once, and answers it. Playwright's TestInfo has no start time (`duration` is 0 until the test ends), so the
+ * first call is the start: the auto fixture of fixtures.js makes it before any step of the test, and a later call answers the same time.
+ */
+export const testBegan = (testInfo) => {
+  if (!began.has(testInfo)) began.set(testInfo, Date.now());
+  return began.get(testInfo);
+};
+
 /** The time (Date.now() scale) at which the test's budget ends, less the margin; it follows `test.setTimeout`, which a test may call after it began. */
-export const budgetEnd = (testInfo) => testInfo.startTime.getTime() + testInfo.timeout - BUDGET_MARGIN_MS;
+export const budgetEnd = (testInfo) => testBegan(testInfo) + testInfo.timeout - BUDGET_MARGIN_MS;
 
 /**
  * Waits until `ready()` gives a value other than undefined, woken by `subscribe(wake)` (an event: a file written, a capture ended; it returns the function
