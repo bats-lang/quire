@@ -114,7 +114,7 @@ export const SCRIPT_TIMES = 1.5;
 /** The script's allowance for an opening of `paragraphs`, from what the reference chapter of `referenceParagraphs`
     took in the same page: `referenceMs` from the tap to the indicator, `referenceBaseMs` Chrome's time to lay it out */
 export function scriptAllowanceMs({ referenceMs, referenceBaseMs, paragraphs, referenceParagraphs = REFERENCE_PARAGRAPHS }) {
-  return OPEN_ALLOWANCE_MS; // the second of main: the reference is not read yet
+  return SCRIPT_TIMES * (paragraphs / referenceParagraphs) * Math.max(0, referenceMs - referenceBaseMs);
 }
 
 /** The most an opening may take: OPEN_TIMES times Chrome's time for its layout, and the allowance */

@@ -587,6 +587,8 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       const calibration = await calibrate(page);
       console.log(`calibration: script ${calibration.scriptMs} ms, wasm ${calibration.wasmMs} ms (first call ${calibration.wasmFirstMs} ms)`);
       test.info().annotations.push({ type: 'calibration', description: JSON.stringify(calibration) });
+      // the script's allowance is read from this page (quire#1422, keyword: open-reference): a chapter of the same kind, half the size
+      const reference = await openReference(page);
       const openMs = await openTimed(page, shortParagraphsBook());
       const openBase = await openedBaseMs(page);
       const arrangeMs = await arrange(page, mode);
@@ -612,7 +614,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       await goToResult(page);
       expect((await marks(page)).text).toBe(TAIL_WORD);
       await expect.poll(async () => (await where(page)).end).toBe(true);
-      await expectOpenBudget(page, [['opening', openMs, openBase, undefined], [`choosing ${mode}`, arrangeMs]]);
+      await expectOpenBudget(page, [['opening', openMs, openBase, scriptAllowanceMs({ ...reference, paragraphs: SHORT_PARAGRAPHS })], [`choosing ${mode}`, arrangeMs]]);
       expect(errors).toEqual([]);
     });
   }
