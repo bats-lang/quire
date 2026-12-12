@@ -1481,41 +1481,6 @@ in
   ; text_free(path)
 end
 
-(* The records of captures that went on without the ring lock (flight-tracefs.js, ring lock) *)
-fn lock_notes (): void = let
-  val dir = text_of_string("flight-watchdog")
-  fun loop {n:nat}{i:nat | i <= n} .<n - i>.
-    (dir: !text, es: !$F.entries(n), n: int n, i: int i): void =
-    if i >= n then ()
-    else if !g_failed then ()
-    else let
-      val name = entry_text(es, i)
-      val () = (if text_has_at(name, 0, "ring-lock-failed-") then let
-          val path = path_join(dir, name)
-          val () = (case+ read_trimmed(path, false) of
-            | ~mt_none() => let
-                var b : $B.builder_v = $B.create()
-                val () = put_string_v(b, "ring lock (; files ring-lock-failed-*)")
-              in say_field(b) end
-            | ~mt_some(t) => let
-                var b : $B.builder_v = $B.create()
-                val () = put_string_v(b, "ring lock (")
-                val () = put_text(b, t)
-                val () = put_string_v(b, "; files ring-lock-failed-*)")
-                val () = text_free(t)
-              in say_field(b) end)
-        in text_free(path) end else ())
-      val () = text_free(name)
-    in loop(dir, es, n, i + 1) end
-in
-  (case+ list_dir(dir) of
-  | ~$R.err(_) => ()
-  | ~$R.ok(es) => let
-      val () = loop(dir, es, $F.entries_count(es), 0)
-    in $F.entries_free(es) end)
-  ; text_free(dir)
-end
-
 (* "ERROR: " or "WARNING: " at q of bv[0, n), then a run of word characters that holds "Sanitizer" *)
 fn sanitizer_line_at {l:agz}{m:pos}{n:nat | n < m}{q:nat | q <= n} (bv: !$A.borrow(byte, l, m), n: int n, q: int q): bool = let
   (* "Sanitizer" from a position of [j, stop): it is all word characters, so it is in the run or not at all *)
@@ -1757,7 +1722,6 @@ fn missing_pass {l:agz}{am:nat | am <= 4096}{nside:nat}
 in
   if !g_failed then ()
   else let
-    val () = lock_notes()
     var out : $B.builder_v = $B.create()
     val () = parse_args(bv, am, args_start(bv, am), 0, true, cwd, out, side)
     val () = $B.builder_free(out)

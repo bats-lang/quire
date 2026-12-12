@@ -29,6 +29,7 @@ import {
   bareFrameMs, rawMouse,
 } from './helpers.js';
 import { pageMargins } from './page-margins.js';
+import { calibrate } from './calibration.js';
 import {
   tableBook, novelBook, nestedBook, shortParagraphsBook, unbrokenBook, singleFileChapter, plainChapter, book,
   TAIL_WORD, DEEP_WORD, NEEDLE_WORD, CELL_PARAGRAPHS, SHORT_PARAGRAPHS, NOVEL_BYTES, NOVEL_SMALL_BYTES,
@@ -571,6 +572,10 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     test(`${mode}: shown, paged, turned within budget and searchable`, { tag: '@serial' }, async ({ page }) => {
       test.setTimeout(85000);
       const errors = await start(page);
+      // what a fixed script loop and a fixed wasm loop cost in this renderer, beside the opening (quire#1422: one renderer ran the app 2.4 times slower)
+      const calibration = await calibrate(page);
+      console.log(`calibration: script ${calibration.scriptMs} ms, wasm ${calibration.wasmMs} ms (first call ${calibration.wasmFirstMs} ms)`);
+      test.info().annotations.push({ type: 'calibration', description: JSON.stringify(calibration) });
       const openMs = await openTimed(page, shortParagraphsBook());
       const openBase = await openedBaseMs(page);
       const arrangeMs = await arrange(page, mode);

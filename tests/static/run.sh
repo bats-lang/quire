@@ -84,6 +84,8 @@ else
   trap 'exit 130' INT
   trap 'exit 129' HUP
 fi
+# the fixtures' memo: QUIRE_STATIC_MEMO when CI keeps every group's memo in one directory (#1408), else $TMP/memo
+memo=${QUIRE_STATIC_MEMO:-$TMP/memo}
 cold=""
 if [ "${1:-}" = --cold ]; then cold=--cold; shift; fi
 repository=$1
@@ -412,7 +414,7 @@ if (cd "$native" && bats test --only native --repository "$repository") > "$TMP/
 else echo "FAIL native tests:"; cat "$TMP/native-tests.log"; fail=1; fi
 fi
 
-# The solver's own fixtures (solver.py, quire#594): true and false statements
+# The solver's own fixtures (the bats program of tests/static/solver/runner, quire#594, quire#1209): true and false statements
 # of the shapes the proofs use, run by the patsopt on the machine (CI's is the
 # infinite-precision build; the -int build is known to accept 5 of the false
 # ones), so a move back to a solver that cannot be trusted fails here. Each reject fixture says how it is
@@ -420,7 +422,9 @@ fi
 # constants, the lemmas no mutation reaches, the guard of each dataprop constructor, the contexts the audit
 # flags) are written again from the modules and the locked packages and must be what is committed
 if named solver; then
-  if python3 "$ROOT/tests/static/solver.py" > "$TMP/solver.log" 2>&1; then echo "ok   solver: $(tail -1 "$TMP/solver.log")"
+  if ! (cd "$ROOT/tests/static/solver/runner" && bats build --only debug --repository "$repository") > "$TMP/solver-build.log" 2>&1; then
+    echo "FAIL solver: the runner does not build:"; cat "$TMP/solver-build.log"; fail=1
+  elif "$ROOT/tests/static/solver/runner/dist/debug/solver" --ats-home "$HOME/.bats/ats2" --dir "$ROOT/tests/static/solver" --work "$TMP" > "$TMP/solver.log" 2>&1; then echo "ok   solver: $(tail -1 "$TMP/solver.log")"
   else echo "FAIL solver:"; grep -v '^ok' "$TMP/solver.log"; fail=1; fi
   tool="$ROOT/tools/solver-fixtures"
   if (cd "$tool" && bats build --repository "$repository") > "$TMP/solver-fixtures-build.log" 2>&1; then
@@ -434,13 +438,13 @@ fi
 
 # The fixtures (bats-lang/bats#267): `bats fixtures` copies the checkout to
 # $TMP/app, which the check above left its build in, and keeps its memo in
-# $TMP/memo. With none named, every fixture
+# $memo. With none named, every fixture
 if [ -n "$fixtures" ]; then
   only=""
   if [ $all = no ]; then
     for member in $fixtures; do only="$only --only $member"; done
   fi
-  if (cd "$ROOT" && bats fixtures tests/static $only $cold --work "$TMP" --memo "$TMP/memo" \
+  if (cd "$ROOT" && bats fixtures tests/static $only $cold --work "$TMP" --memo "$memo" \
         --repository "$repository"); then :
   else fail=1; fi
 fi
@@ -450,7 +454,7 @@ fi
 # fixtures (it leaves its build changed) and puts each module back.
 for member in $mutation_run; do
   # the compiler's answers are kept in the group's memo (#1113, keyword: mutation memo)
-  if (cd "$app" && QUIRE_MUTATION_MEMO="$TMP/memo" BATS_CHECK="bats check --repository $repository" python3 "$ROOT/tests/static/mutation_check.py" \
+  if (cd "$app" && QUIRE_MUTATION_MEMO="$memo" BATS_CHECK="bats check --repository $repository" python3 "$ROOT/tests/static/mutation_check.py" \
         --run "$app" --root "$ROOT" $mutation_diff --known "$ROOT/tests/static/mutation_known.txt" \
         --member "$member") > "$TMP/mutation.log" 2>&1; then echo "ok   $member: $(tail -1 "$TMP/mutation.log")"
   else echo "FAIL $member:"; cat "$TMP/mutation.log"; fail=1; fi

@@ -41,9 +41,10 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { bindAttempts } from './attempt-log.js';
 import { lasting } from './preflight.js';
 import { keepHistory } from './page-history.js';
-import { keepBoth, keepBothStaged, startBrowserTrace, traceReady, wanted, ROOT_MOST_MS, TRACE_END_MS } from './flight-recorder.js';
-import { diskEvidence, futexEvidence, futexWordMemory, missingEvidence, pageProbes, sanitizerReports, symbolEvidence } from './evidence.js';
+import { keepBoth, keepBothStaged, readMemory, startBrowserTrace, traceReady, wanted, ROOT_MOST_MS, TRACE_COMPLETE_MS, TRACE_END_MS } from './flight-recorder.js';
+import { callOfThread, diskEvidence, futexEvidence, futexWordMemory, missingEvidence, pageProbes, sanitizerReports, symbolEvidence } from './evidence.js';
 import { runnerLoad, sampleRunner } from './runner-load.js';
+import { waitedCall } from './flight-watchdog.js';
 import { pressRecord } from './press-record.js';
 
 // the duration of an instrument (the CPU window, the probe's cadence) is `lasting` of preflight.js, the one span helper (quire#976, keyword: window)
@@ -113,10 +114,10 @@ export const TEARDOWN_MOST_MS = TEARDOWN_MS + HELPER_MS + 1500;
 export const CAPTURE_MOST_MS = 2 * COMMAND_MS + HELPER_MS;
 /**
  * The most a crash's record takes after the browser is gone (quire#1055): the kernel ring's snapshot (its sudo call lives ROOT_MOST_MS, the ring lock
- * inside it up to 40 s, then the read of the whole ring) and the browser's trace (TRACE_END_MS for the end and again for its completion). The test waits
+ * inside it up to 40 s, then the read of the whole ring) and the browser's trace (TRACE_END_MS for the end and TRACE_COMPLETE_MS for its completion). The test waits
  * for the record as long as the record may take; the 60 s it waited before was under the sum of the record's own limits.
  */
-export const CRASH_RECORD_MOST_MS = ROOT_MOST_MS + 2 * TRACE_END_MS;
+export const CRASH_RECORD_MOST_MS = ROOT_MOST_MS + TRACE_END_MS + TRACE_COMPLETE_MS;
 
 /**
  * What the native stacks of a frozen page add, every wait run out: an
@@ -127,7 +128,7 @@ export const CRASH_RECORD_MOST_MS = ROOT_MOST_MS + 2 * TRACE_END_MS;
  * notes, sections and version, the system libraries' notes, dpkg), `sudo tail` for the kernel stacks, gdb (backtraces and core), the two fallback stack tools when gdb gave none, the two fallback tools again for the browser and GPU processes (after the renderers'), and gzip. A capture of a frozen page takes at most
  * CAPTURE_MOST_MS and this.
  */
-export const FLIGHT_MOST_MS = ROOT_MOST_MS + 2 * TRACE_END_MS; // the kernel's ring written, Chrome's trace ended and its completion awaited
+export const FLIGHT_MOST_MS = ROOT_MOST_MS + TRACE_END_MS + TRACE_COMPLETE_MS; // the kernel's ring written, Chrome's trace ended and its completion awaited
 export const NATIVE_MOST_MS = FLIGHT_MOST_MS + COMMAND_MS + (3 * COMMAND_MS + CPU_WINDOW_MS) + HELPER_MS + 8 * HELPER_MS + GDB_MS + GZIP_MS + 2 * FALLBACK_MS
   + 2 * FALLBACK_MS; // the browser's and the GPU's fallback tools
 
@@ -169,9 +170,17 @@ const OBSERVE_LONG_TASKS = `(() => { try {
   const kept = [];
   Object.defineProperty(globalThis, '__quireStall', { value: kept });
   const note = (entry) => { if (kept.length >= 200) return;
-    const scripts = (entry.scripts || []).slice(0, 3).map((script) => ({ source: String(script.sourceURL || '').slice(-80), invoker: String(script.invoker || '').slice(0, 80), ms: Math.round(script.duration) }));
+    // which entry of the app took the time (quire#1438, the opening of quire#1422; area: a page that was slow, not frozen): its invoker's type, char position, start
+    const scripts = (entry.scripts || []).slice(0, 3).map((script) => ({ source: String(script.sourceURL || '').slice(-80), invoker: String(script.invoker || '').slice(0, 80), ms: Math.round(script.duration),
+      ...(script.invokerType ? { invokerType: String(script.invokerType).slice(0, 40) } : {}),
+      ...(script.sourceFunctionName ? { function: String(script.sourceFunctionName).slice(0, 80) } : {}),
+      ...(typeof script.sourceCharPosition === 'number' ? { charPosition: script.sourceCharPosition } : {}),
+      ...(typeof script.executionStart === 'number' ? { startOffsetMs: Math.round(script.executionStart - entry.startTime) } : {}),
+      ...(typeof script.forcedStyleAndLayoutDuration === 'number' ? { layoutMs: Math.round(script.forcedStyleAndLayoutDuration) } : {}),
+      ...(typeof script.pauseDuration === 'number' ? { pauseMs: Math.round(script.pauseDuration) } : {}) }));
     kept.push({ type: entry.entryType, at: Math.round(performance.timeOrigin + entry.startTime), ms: Math.round(entry.duration),
       ...(entry.blockingDuration !== undefined ? { blockingMs: Math.round(entry.blockingDuration) } : {}),
+      ...(entry.renderStart ? { renderStartMs: Math.round(entry.renderStart - entry.startTime) } : {}),
       ...(entry.styleAndLayoutStart ? { styleAndLayoutStartMs: Math.round(entry.styleAndLayoutStart - entry.startTime) } : {}),
       ...(scripts.length ? { scripts } : {}) }); };
   for (const type of ['longtask', 'long-animation-frame']) {
@@ -203,7 +212,7 @@ async function watchTiming(page, armed) {
     }
   };
   timing.snapshot = () => ({
-    note: 'long tasks are the page\'s PerformanceObserver entries (longtask: a task over 50 ms; long-animation-frame: a frame over 50 ms, with its blocking time and where style and layout began), `at` in epoch ms, the same clock as an attempt\'s startedAt; devtools is not available: this watch makes no DevTools client',
+    note: 'long tasks are the page\'s PerformanceObserver entries (longtask: a task over 50 ms; long-animation-frame: a frame over 50 ms, with its blocking time, where rendering and style and layout began, and each script\'s source, invoker and its type, function, char position, start in the frame, forced layout and pause), `at` in epoch ms, the same clock as an attempt\'s startedAt; devtools is not available: this watch makes no DevTools client',
     notAvailable: timing.unavailable,
     attempts: timing.entries,
     longTasks: timing.longTasks,
@@ -241,6 +250,9 @@ function threadStates(pid) {
   }
 }
 
+/** A file's text, or its error code in parentheses, as the kernel views here write a file that cannot be read. */
+const readOrCode = (path) => { try { return readFileSync(path, 'utf8'); } catch (error) { return `(${error.code || error.message})`; } };
+
 /**
  * What a process's main thread is blocked in (#591): the system call it
  * sleeps in and its arguments (`syscall`: for a futex, the address it
@@ -252,7 +264,8 @@ function threadStates(pid) {
  */
 function mainThreadWait(pid) {
   const read = (file) => { try { return readFileSync(`/proc/${pid}/${file}`, 'utf8').trim(); } catch (error) { return `(${error.code || error.message})`; } };
-  return { syscall: read('syscall'), kernelStack: read('stack') };
+  // read past the signals of V8's profiler (keyword: flight recorder, quire#1427)
+  return { syscall: waitedCall(pid, { read: readOrCode }).trim(), kernelStack: read('stack') };
 }
 
 /**
@@ -352,8 +365,36 @@ export async function kernelEvidence(pids, scope = nativeScope(), roots = {}) {
   return { cgroups: pids.map((pid) => cgroupEvidence(pid, roots)), kernelLog: await kernelLog(scope) };
 }
 
-/** Each renderer process's CPU time (s) over `ms`, from the browser's own session. */
-async function rendererCpu(browser, ms) {
+const TICKS_PER_SECOND = 100; // USER_HZ, 100 on Linux for every architecture the runners use
+// V8's CPU profiler thread (`v8:ProfEvntProc`) samples every thread of a renderer while Chrome's ring holds the profiler's category (quire#1422, TRACE_CATEGORIES
+// of flight-recorder.js): about 0.1 to 0.15 s of CPU a second in a renderer that does nothing. That is the recorder's own cost, not the page's, so it is not the
+// page's CPU: a renderer that used only that is idle (a frozen page, a page that waits), as it was before the recorder held the category.
+const PROFILER_THREAD = /^v8:Prof/;
+
+/** Each thread of a process, tid -> { comm, ticks } (user + system), from /proc/<pid>/task (`root` is /proc). A process that is gone throws. */
+export function threadTicks(pid, root = '/proc') {
+  const threads = new Map();
+  for (const tid of readdirSync(`${root}/${pid}/task`)) {
+    try {
+      const stat = readFileSync(`${root}/${pid}/task/${tid}/stat`, 'utf8');
+      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      threads.set(tid, { comm: readFileSync(`${root}/${pid}/task/${tid}/comm`, 'utf8').trim(), ticks: +fields[11] + +fields[12] });
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ESRCH') throw error; // a thread that ended between the listing and the read; any other error is real
+    }
+  }
+  return threads;
+}
+
+/** The seconds of CPU the profiler threads used between two reads of `threadTicks`; a thread the first read does not have (the profiler's starts with the trace) used all its ticks. */
+export function profilerSeconds(before, after) {
+  let ticks = 0;
+  for (const [tid, thread] of after) if (PROFILER_THREAD.test(thread.comm)) ticks += thread.ticks - (before.has(tid) ? before.get(tid).ticks : 0);
+  return ticks / TICKS_PER_SECOND;
+}
+
+/** Each renderer process's CPU time (s) over `ms`, from the browser's own session, less what the recorder's profiler thread used (`profilerSeconds`). */
+export async function rendererCpu(browser, ms) {
   let session;
   try {
     session = (await within(browser.newBrowserCDPSession(), COMMAND_MS)).value;
@@ -366,12 +407,17 @@ async function rendererCpu(browser, ms) {
       return result.value ? result.value.processInfo : null;
     };
     const before = await read();
+    const threadsBefore = new Map((before || []).filter((process) => process.type === 'renderer').map((process) => [process.id, threadTicks(process.id)]));
     await lasting(ms);
     const after = await read();
     if (!before || !after) return { error: 'SystemInfo.getProcessInfo did not answer' };
     return after.map((process) => {
       const earlier = before.find((other) => other.id === process.id);
-      return { pid: process.id, type: process.type, cpuSeconds: earlier ? +(process.cpuTime - earlier.cpuTime).toFixed(3) : null, overSeconds: ms / 1000 };
+      // a renderer that began after the first read has no earlier CPU (null) and no earlier threads; the clamp is the ticks' 10 ms against cpuTime's exact seconds
+      const profiler = earlier && process.type === 'renderer' ? profilerSeconds(threadsBefore.get(process.id), threadTicks(process.id)) : 0;
+      const result = { pid: process.id, type: process.type, cpuSeconds: earlier ? +Math.max(0, process.cpuTime - earlier.cpuTime - profiler).toFixed(3) : null, overSeconds: ms / 1000 };
+      if (profiler) result.profilerSeconds = profiler;
+      return result;
     });
   } catch (error) {
     return { error: String(error && error.message || error) };
@@ -632,7 +678,9 @@ async function kernelTasks(pid, scope) {
   const read = (tid, file) => { try { return readFileSync(`/proc/${pid}/task/${tid}/${file}`, 'utf8').trim(); } catch (error) { return `(${error.code || error.message})`; } };
   const tasks = tids.map((tid) => {
     const stat = read(tid, 'stat');
-    return { tid: +tid, comm: read(tid, 'comm'), state: stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3), wchan: read(tid, 'wchan'), syscall: read(tid, 'syscall'), kernelStack: read(tid, 'stack') };
+    // the main thread's call is read past the signals of V8's profiler, which sample that thread (keyword: flight recorder, quire#1427)
+    const syscall = +tid === pid ? waitedCall(pid, { read: readOrCode }).trim() : read(tid, 'syscall');
+    return { tid: +tid, comm: read(tid, 'comm'), state: stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3), wchan: read(tid, 'wchan'), syscall, kernelStack: read(tid, 'stack') };
   });
   const denied = tasks.filter((task) => /^\((EACCES|EPERM)\b/.test(task.kernelStack));
   if (denied.length) {
@@ -646,6 +694,8 @@ async function kernelTasks(pid, scope) {
     }
     for (const task of denied) if (/^\(E/.test(task.kernelStack)) task.kernelStackError = out.error || cap(out.stderr, 200) || 'not read';
   }
+  // a thread the freeze stopped as a signal's handler began shows that handler's arguments, not its call's (keyword: signal frame, quire#1427)
+  for (const task of tasks) Object.assign(task, await callOfThread(task.syscall, (address, length) => readMemory(pid, address, length).catch((error) => ({ error: String(error) }))));
   return { tasks };
 }
 
@@ -733,6 +783,10 @@ async function backtrace(pid, maps, scope, gdbPath, corePath) {
     // an address on every frame: gdb leaves it out of a frame whose pc is the start of a source line, and the
     // frame's module and offset (and the core's comparison with it) come from the address
     '-iex', 'set print frame-info location-and-address',
+    // a signal that reaches the process in a call gdb made (a SIGCONT from a stack tool's detach or a resume) stops gdb in the called function;
+    // by default gdb leaves the process there and detaches, and the process runs on from a frame no code made and dies: the renderer of a test
+    // under its timeout ended it `failed` ("Target crashed", quire#1424). Unwound, the process is as it was and the call is counted as failed.
+    '-iex', 'set unwind-on-signal on',
     // the watch's token on the command line, so teardown can find this command by it (`abort`)
     ...(scope ? ['-iex', `echo ${scope.token}\\n`] : []),
     '-ex', 'info threads', '-ex', `thread apply all bt ${STACK_FRAMES}`,
@@ -759,7 +813,7 @@ async function backtrace(pid, maps, scope, gdbPath, corePath) {
     coreEndedEarly: stacksBeforeEnd,
     coreSaved: !!core && out.stdout.includes('Saved corefile'),
     // a call into the process that could not run (a process in a group stop cannot run one): the reservations stay in the dump
-    coreCallsFailed: (out.stderr.match(/Evaluation of the expression containing the function/g) || []).length,
+    coreCallsFailed: (out.stderr.match(/Evaluation of the expression containing\s+the function/g) || []).length,
     coreAsked: !!core,
     exitCode: out.code,
     timedOut,
@@ -783,7 +837,7 @@ async function keepCore(corePath, scope, saved, callsFailed) {
   const gz = `${corePath}.gz`;
   const remove = (path) => { try { unlinkSync(path); } catch (gone) { /* not there */ } };
   try {
-    if (!existsSync(corePath)) return { written: false, reason: 'gdb wrote no core (it failed, or was ended first)' };
+    if (!existsSync(corePath)) return { written: false, kept: false, reason: 'gdb wrote no core (it failed, or was ended first)' };
     if (!saved) { const partial = statSync(corePath).size; remove(corePath); return { written: false, kept: false, bytes: partial, reason: 'gdb did not finish the core (ended by the size or time limit, or failed): a partial core is useless and was removed' }; }
     if (callsFailed) { const partial = statSync(corePath).size; remove(corePath); return { written: true, kept: false, bytes: partial, reason: `${callsFailed} call(s) into the process failed (it is in a group stop, SIGSTOPped, and cannot run one), so the empty reservations could not be left out and the dump is not a core of its memory` }; }
     const bytes = statSync(corePath).size;
@@ -1356,6 +1410,9 @@ async function attachFlight(testInfo, flight) {
     if (entry && entry.file) await testInfo.attach(name, { path: entry.file, contentType: 'application/gzip' }).catch(() => {});
   }
   // whether the kernel ring reaches the red (the job-level check reads it)
+  // what V8 ran, read from the browser's trace (quire#1422)
+  const script = flight && flight.browserTrace && flight.browserTrace.scriptFile;
+  if (script) await testInfo.attach('flight-browser-script', { path: script, contentType: 'application/json' });
   const reach = flight && flight.kernel && flight.kernel.reachFile;
   if (reach) await testInfo.attach('flight-kernel-reach', { path: reach, contentType: 'application/json' }).catch(() => {});
 }
