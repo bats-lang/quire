@@ -24,6 +24,7 @@ import { pixelDiff } from './relaunch.js';
 import { futexAnalysis, inputPathOf, ringContent, ringReach, scriptOf, traceEvents, SCRIPT_STACKS_MOST, SCRIPT_THREADS_MOST } from './flight-recorder.js';
 import { callerOf, pressesOf } from './press-record.js';
 import { INSTANCE_VARIABLE, OUT_VARIABLE, keepBoth, keepKernel, nowSeconds, pauseInstance, readSyscall, ringSeen, ringState, ringStats, startBrowserTrace, startKernel, startWatchdog, stopKernel, stopWatchdog, wanted } from './flight-recorder.js';
+import * as watchdogModule from './flight-watchdog.js';
 import { RING_LINES, Watchdog } from './flight-watchdog.js';
 import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } from './preflight.js';
 import { startBlockedProcess } from './blocked-process.js';
@@ -678,6 +679,32 @@ test('a main thread found running a signal handler of V8\'s profiler, however lo
   const report = JSON.parse(readFileSync(join(out, written[0]), 'utf8'));
   expect(report.reason).toMatch(/process 200: the main thread has been in an untimed wait \(futex\) with no CPU used for 11000 ms/);
   expect(report.threads.find((thread) => thread.tid === 200).syscall, 'the report\'s main thread is the scan\'s read of it').toBe(futex.trim());
+});
+
+test('the call a main thread waits in is read past the signals of V8\'s profiler, however long the scheduler keeps it in a handler: only a thread that used CPU over a wait reads running (quire#1427)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const futex = '202 0x7ffe9ead5e30 0x189 0x0 0x0 0x0 0xffffffff 0x7ffe9ead5ba0 0x7fdeb3e98e51';
+  // a thread played read by read: `lines` its syscall file, `count(clock)` its ticks, and the clock moving 1 ms at each read
+  const play = (lines, count) => {
+    let clock = 0;
+    const reads = [];
+    const read = (path) => { reads.push(path); clock += 1; return lines.length ? lines.shift() : 'running\n'; };
+    return { reads, call: () => watchdogModule.waitedCall(200, { proc: '/fake', read, ticks: () => count(clock), now: () => clock }) };
+  };
+  // the queue's red (run 48946168166): a renderer hung in a synchronous XHR, read while its main thread ran a SIGPROF handler
+  const queue = play(['running\n', 'running\n', `${futex}\n`], () => 40);
+  expect(queue.call().trim(), 'the wait after the handler').toBe(futex);
+  expect(queue.reads, 'the main thread\'s file, read until it waits').toEqual(Array(3).fill('/fake/200/task/200/syscall'));
+  // a loaded runner: the thread waits 2 s for a CPU to run its handler on, and is charged no tick meanwhile
+  const loaded = play([...Array(2000).fill('running\n'), `${futex}\n`], () => 40);
+  expect(loaded.call().trim(), 'a thread kept runnable but off the CPU is still the thread that waits').toBe(futex);
+  // a tick charged to the handler right away is not a thread that runs
+  const charged = play(['running\n', 'running\n', `${futex}\n`], (clock) => 40 + (clock > 1 ? 1 : 0));
+  expect(charged.call().trim(), 'one tick is within what a read in whole ticks can be over').toBe(futex);
+  // a main thread that runs script: a tick each 10 ms, and its file says running at every read
+  const busy = play([], (clock) => 40 + Math.floor(clock / 10));
+  expect(busy.call().trim(), 'a thread that used CPU over a wait runs').toBe('running');
+  expect(busy.reads.length, 'it is known to run once two ticks are over the wait\'s share').toBeLessThan(40);
 });
 
 test('a watchdog run under sudo gives its output to the invoking user: the directories it makes, the heartbeat, a stall and a report (quire#767)', async ({}, testInfo) => {
