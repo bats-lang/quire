@@ -6,7 +6,7 @@ import { test, expect } from './fixtures.js';
 import { start, bookPage, indicator, openReadingSettings, readingSettings } from './helpers.js';
 import { unbrokenBook, NEEDLE_WORD } from './pathological-books.js';
 import {
-  closeSearch, goToResult, heldTools, openTimed, searchFor, searchPanel, settled, sizedTo, slow, where,
+  closeSearch, goToResult, heldTools, openTimed, searchFor, searchPanel, settled, sizedTo, where,
 } from './pathological-steps.js';
 
 // Playwright's trace and screenshots snapshot the whole DOM at every action, 2 to 3 s on a long chapter (pathological.spec.js
@@ -20,8 +20,9 @@ test.describe('one paragraph of a megabyte without a space', () => {
   // already be made when the script ends, and the layout then follows
   test('Close takes effect before the layout of the columns just chosen', async ({ page }) => {
     test.setTimeout(sizedTo(page) < 0.5 ? 420000 : 300000);
+    const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, unbrokenBook());
+    await openTimed(page, unbrokenBook(), slow);
     await settled(page);
     await openReadingSettings(page, 'Page');
     const hide = await page.evaluate(() => {
@@ -49,8 +50,9 @@ const HELD_PAGES_LEAST = 6;
 test.describe(`one paragraph of ${HELD_BYTES / 1024} KB without a space`, () => {
   for (const held of ['jump', 'search']) test(`every move made while a ${held === 'search' ? 'search result\'s jump' : held} is held is where the reader ends, and stays`, async ({ page }) => {
     test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, unbrokenBook(HELD_BYTES));
+    await openTimed(page, unbrokenBook(HELD_BYTES), slow);
     await settled(page);
     await slow(bookPage(page)).toContainText('Unbroken chapter');
     // from page 4, a move on has a page of its own and so has the move back
@@ -63,7 +65,7 @@ test.describe(`one paragraph of ${HELD_BYTES / 1024} KB without a space`, () => 
       for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
       await settled(page);
       await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
-      await goToResult(page);
+      await goToResult(page, slow);
       await settled(page);
       await closeSearch(page);
       await settled(page);
@@ -76,7 +78,7 @@ test.describe(`one paragraph of ${HELD_BYTES / 1024} KB without a space`, () => 
       await settled(page);
       const from = returned;
       await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
-      await goToResult(page);
+      await goToResult(page, slow);
       await settled(page);
       await holdLoad();
       await closeSearch(page);
@@ -87,7 +89,7 @@ test.describe(`one paragraph of ${HELD_BYTES / 1024} KB without a space`, () => 
     // a jump to a result's node (the jump's page is 0 and the node it shows is on another): on and back are by the page of the node
     if (held === 'search') {
       await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
-      await goToResult(page);
+      await goToResult(page, slow);
       await settled(page);
       const hit = (await where(page)).p;
       await closeSearch(page);

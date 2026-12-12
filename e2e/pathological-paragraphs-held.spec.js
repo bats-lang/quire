@@ -19,8 +19,9 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
   // the chapter's pages are many, so that place has pages on both sides
   test('every move made while a relayout is held is where the reader ends, and stays', async ({ page }) => {
     test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, shortParagraphsBook());
+    await openTimed(page, shortParagraphsBook(), slow);
     await settled(page);
     await expect(bookPage(page)).toContainText('Short chapter');
     const { moves, hold, release, expectEnd } = await heldTools(page);
@@ -58,9 +59,10 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
   // a screenful on from the place in the layout the area has now
   test('a wheel turn made while a relayout is held ends a screen on, and stays', async ({ page }) => {
     test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, shortParagraphsBook());
-    await arrange(page, 'scrolled');
+    await openTimed(page, shortParagraphsBook(), slow);
+    await arrange(page, 'scrolled', slow);
     await settled(page);
     await expect(bookPage(page)).toContainText('Short chapter');
     const { hold, release } = await heldTools(page);

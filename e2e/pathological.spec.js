@@ -34,7 +34,7 @@ import {
   tableBook, novelBook, nestedBook, shortParagraphsBook, unbrokenBook, singleFileChapter, plainChapter, book,
   TAIL_WORD, DEEP_WORD, NEEDLE_WORD, CELL_PARAGRAPHS, SHORT_PARAGRAPHS, NOVEL_BYTES, NOVEL_SMALL_BYTES,
 } from './pathological-books.js';
-import { arrange, closeSearch, goToResult, heldTools, openTimed, screens, searchFor, searchPanel, settled, sizedTo, slow, where } from './pathological-steps.js';
+import { arrange, closeSearch, goToResult, heldTools, openTimed, screens, searchFor, searchPanel, settled, sizedTo, where } from './pathological-steps.js';
 
 const MODES = ['pages', 'scrolled', 'columns'];
 
@@ -192,9 +192,10 @@ test.describe('a table cell over many pages', () => {
   for (const mode of MODES) {
     test(`${mode}: turns across the cell cost what a plain chapter's do, and every page has its place and footer`, { tag: '@serial' }, async ({ page }) => {
       test.setTimeout(85000);
+      const slow = expect.configure({ timeout: 80000 });
       const errors = await start(page);
       await readBook(page, tableBook());
-      await arrange(page, mode);
+      await arrange(page, mode, slow);
       await settled(page);
       // the plain chapter first (chapter 1): its turns are the yardstick
       const plain = await turnBudget(page);
@@ -353,7 +354,7 @@ const opened = (page, title, heading) => elapsedUntil(page,
     ms: a turn (first frame, instant and animated), a jump to the end, a
     search for the word on the last page (found, then gone to) and a
     highlight near the end */
-async function operations(page) {
+async function operations(page, slow) {
   const phases = {};
   let phaseStart = Date.now();
   const phase = (name) => { phases[name] = Date.now() - phaseStart; phaseStart = Date.now(); };
@@ -372,7 +373,7 @@ async function operations(page) {
     await expect(status).toHaveText('1 result');
     return Date.now() - started;
   })();
-  const found = await elapsedUntil(page, () => goToResult(page).catch(() => {}), oneMark);
+  const found = await elapsedUntil(page, () => goToResult(page, slow).catch(() => {}), oneMark);
   await expect.poll(async () => (await marks(page)).text).toBe(TAIL_WORD);
   await expect.poll(async () => (await where(page)).end).toBe(true);
   phase('search');
@@ -416,17 +417,18 @@ test.describe('a single-file book of 5 MB', () => {
       // columns and 30 s scrolled on the desktop, so paged and in columns
       // 120 s is 1.4 times the slowest; scrolled it is a minute
       test.setTimeout(mode === 'scrolled' ? 60000 : 120000);
+      const slow = expect.configure({ timeout: 60000 });
       const testStarted = Date.now();
       const errors = await start(page);
       // the arrangement is chosen on the small book, and kept for the big one
       await readBook(page, smallBook());
-      await arrange(page, mode);
+      await arrange(page, mode, slow);
       await settled(page);
       await toLibrary(page);
       const smallSetupMs = Date.now() - testStarted;
       const smallOpen = await opened(page, 'Small Novel', 'Novel chapter');
       await settled(page);
-      const small = await operations(page);
+      const small = await operations(page, slow);
       await toLibrary(page);
       const importStarted = Date.now();
       const bigBytes = Math.round(NOVEL_BYTES * sizedTo(page));
@@ -435,7 +437,7 @@ test.describe('a single-file book of 5 MB', () => {
       const importMs = Date.now() - importStarted;
       const bigOpen = await opened(page, 'Single File', 'Novel chapter');
       await settled(page);
-      const big = await operations(page);
+      const big = await operations(page, slow);
       // the same turns with the error banner up (#538): a selector that asks
       // :has() of the root re-evaluates over the chapter at each change of
       // the page's chrome, and turns are where it was found (#423)
@@ -516,10 +518,11 @@ test.describe('a thousand nested elements', () => {
   for (const mode of MODES) {
     test(`${mode}: divs, spans and both are shown, found by search and read aloud`, async ({ page }) => {
       test.setTimeout(85000);
+      const slow = expect.configure({ timeout: 80000 });
       await fakeSpeech(page);
       const errors = await start(page);
       await readBook(page, nestedBook());
-      await arrange(page, mode);
+      await arrange(page, mode, slow);
       await settled(page);
       // shown: chapter 1's heading and its last paragraph are in the document
       await expect(bookPage(page)).toContainText('Divs chapter');
@@ -527,7 +530,7 @@ test.describe('a thousand nested elements', () => {
       // searched: the word at the bottom of each is found, in all three chapters
       const summary = await searchFor(page, DEEP_WORD);
       await expect(summary).toHaveText('3 results');
-      await goToResult(page);
+      await goToResult(page, slow);
       for (const chapter of [1, 2, 3]) {
         await expect(indicator(page)).toContainText(`Chapter ${chapter}`);
         await expect.poll(async () => (await marks(page)).text).toBe(DEEP_WORD);
@@ -571,14 +574,15 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
   for (const mode of MODES) {
     test(`${mode}: shown, paged, turned within budget and searchable`, { tag: '@serial' }, async ({ page }) => {
       test.setTimeout(85000);
+      const slow = expect.configure({ timeout: 80000 });
       const errors = await start(page);
       // what a fixed script loop and a fixed wasm loop cost in this renderer, beside the opening (quire#1422: one renderer ran the app 2.4 times slower)
       const calibration = await calibrate(page);
       console.log(`calibration: script ${calibration.scriptMs} ms, wasm ${calibration.wasmMs} ms (first call ${calibration.wasmFirstMs} ms)`);
       test.info().annotations.push({ type: 'calibration', description: JSON.stringify(calibration) });
-      const openMs = await openTimed(page, shortParagraphsBook());
+      const openMs = await openTimed(page, shortParagraphsBook(), slow);
       const openBase = await openedBaseMs(page);
-      const arrangeMs = await arrange(page, mode);
+      const arrangeMs = await arrange(page, mode, slow);
       await settled(page);
       // shown and paged: the first paragraphs are on the page and the chapter fills many screens
       await expect(bookPage(page)).toContainText('Short chapter');
@@ -590,7 +594,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       // searched: a paragraph in the middle, and the closing one
       const middle = await searchFor(page, `Short ${SHORT_PARAGRAPHS / 2}`);
       await expect(middle).toHaveText('1 result');
-      await goToResult(page);
+      await goToResult(page, slow);
       expect((await marks(page)).text).toBe(`Short ${SHORT_PARAGRAPHS / 2}`);
       const half = (await where(page)).fraction;
       expect(half, `the middle paragraph is about half way: ${(await where(page)).text}`).toBeGreaterThan(0.4);
@@ -598,7 +602,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       await closeSearch(page);
       await searchFor(page, TAIL_WORD);
       await expect(searchPanel(page).getByRole('status')).toHaveText('1 result');
-      await goToResult(page);
+      await goToResult(page, slow);
       expect((await marks(page)).text).toBe(TAIL_WORD);
       await expect.poll(async () => (await where(page)).end).toBe(true);
       await expectOpenBudget(page, [['opening', openMs, openBase], [`choosing ${mode}`, arrangeMs]]);
@@ -614,12 +618,13 @@ test.describe('one paragraph of a megabyte without a space', () => {
       // times the columns and Chrome takes about 2 s to draw each page of it
       // (six turns instant and six animated, then the search): twice the time
       test.setTimeout(sizedTo(page) < 0.5 ? 420000 : 300000);
+      const slow = expect.configure({ timeout: 240000 });
       const errors = await start(page);
       // a hosted runner takes a minute to lay out a megabyte of one word:
       // the waits of this test are as long as the test itself
-      const openMs = await openTimed(page, unbrokenBook());
+      const openMs = await openTimed(page, unbrokenBook(), slow);
       const openBase = await openedBaseMs(page);
-      const arrangeMs = await arrange(page, mode);
+      const arrangeMs = await arrange(page, mode, slow);
       await settled(page);
       await slow(bookPage(page)).toContainText('Unbroken chapter');
       // the run is broken to the page's width, as a line with no place to
@@ -632,7 +637,7 @@ test.describe('one paragraph of a megabyte without a space', () => {
       // searched: the word in the middle of the run, which is half way through the chapter
       const found = await searchFor(page, NEEDLE_WORD);
       await slow(found).toHaveText('1 result');
-      await goToResult(page);
+      await goToResult(page, slow);
       expect((await marks(page)).text).toBe(NEEDLE_WORD);
       const half = (await where(page)).fraction;
       expect(half, `half way: ${(await where(page)).text}`).toBeGreaterThan(0.4);
@@ -654,14 +659,15 @@ test.describe('one paragraph of a megabyte without a space', () => {
   // that it runs after both changes
   test('the layouts one End after a closed search makes: none of the inputs held', async ({ page }) => {
     test.setTimeout(sizedTo(page) < 0.5 ? 420000 : 300000);
+    const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, unbrokenBook());
-    await arrange(page, 'pages');
+    await openTimed(page, unbrokenBook(), slow);
+    await arrange(page, 'pages', slow);
     await settled(page);
     const layouts = () => page.locator('#reader').getAttribute('data-layouts');
     expect(await layouts(), 'the chapter is laid out once in the arrangement chosen').toBe('1');
     await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
-    await goToResult(page);
+    await goToResult(page, slow);
     await settled(page);
     await closeSearch(page);
     await page.keyboard.press('End');

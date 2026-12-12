@@ -11,9 +11,6 @@ import {
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
 
-/** The limit of one step of a long chapter, in ms: a step the runner answers late (a layout of seconds), within the budget of the test that takes it (quire#1420, keyword: e2e waits) */
-export const SLOW_STEP_MS = 240000;
-export const slow = expect.configure({ timeout: SLOW_STEP_MS });
 
 /** How much of a long book a window shows as many columns as the desktop's
     1024 x 768 does: its area against that. Chrome's cost of drawing a page
@@ -28,7 +25,7 @@ export const sizedTo = (page) => {
 };
 
 /** The reading arrangement: Pages (the default), Scroll, or Two columns */
-export async function arrange(page, mode) {
+export async function arrange(page, mode, slow) {
   // the click that opens the sheet is answered after the chapter's layout, a task of seconds on a loaded runner: a
   // click given the fixed 2 s is made all the same, opens the sheet, and the tries after it find the bars inert under
   // it (#863's CI, e2e (reading-tools), run 48336374178). So it waits as long as the layout the page is in (#600)
@@ -65,7 +62,7 @@ export async function arrange(page, mode) {
 
 /** Imports a book and opens it from its card: the time from the tap to
     the chapter's indicator, in ms */
-export async function openTimed(page, opts) {
+export async function openTimed(page, opts, slow) {
   await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
   const started = Date.now();
   await card(page, opts.title).click();
@@ -123,7 +120,7 @@ export async function searchFor(page, word) {
 
 /** Goes to the first result of the search just made, and waits for the
     match to be marked on the page */
-export async function goToResult(page) {
+export async function goToResult(page, slow) {
   await searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first().click();
   await expect(searchPanel(page)).toBeHidden();
   // the jump shows its chapter again (the megabyte laid out anew: 16 s on a hosted runner, quire#1314), and the mark is made after it
