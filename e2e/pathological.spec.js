@@ -30,8 +30,9 @@ import {
 } from './helpers.js';
 import { pageMargins } from './page-margins.js';
 import { calibrate } from './calibration.js';
+import { openBudgetMs, REFERENCE_PARAGRAPHS, scriptAllowanceMs } from './layout-budget.js';
 import {
-  tableBook, novelBook, nestedBook, shortParagraphsBook, unbrokenBook, singleFileChapter, plainChapter, book,
+  tableBook, novelBook, nestedBook, shortParagraphsBook, manyParagraphsChapter, unbrokenBook, singleFileChapter, plainChapter, book,
   TAIL_WORD, DEEP_WORD, NEEDLE_WORD, CELL_PARAGRAPHS, SHORT_PARAGRAPHS, NOVEL_BYTES, NOVEL_SMALL_BYTES,
 } from './pathological-books.js';
 import { arrange, closeSearch, goToResult, heldTools, openTimed, screens, searchFor, searchPanel, settled, sizedTo, slow, where } from './pathological-steps.js';
@@ -52,22 +53,22 @@ test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screensh
     lay out and draw that DOM, and a second more for what is not layout
     (the archive read, parsed and put in the DOM: it has no window to be
     slow in). Three, by the user's measure of a chapter that opens as
-    the browser would open the same page (#423) */
-const OPEN_TIMES = 3;
-const OPEN_ALLOWANCE_MS = 1000;
+    the browser would open the same page (#423; OPEN_TIMES and OPEN_ALLOWANCE_MS in layout-budget.js,
+    where an opening of many paragraphs reads the second from a reference chapter, #1422). */
 /** notes: [what, the app's ms, Chrome's ms for the arrangement it laid out,
-    or none for the arrangement shown now] */
+    or none for the arrangement shown now, the allowance besides the layout (OPEN_ALLOWANCE_MS when none)] */
 // Each step is held to Chrome's time for the arrangement it laid out, since a scrolled column costs Chrome half a paged chapter (quire#1237)
 async function expectOpenBudget(page, notes) {
   // Chrome's time for the arrangement shown is taken last, after the turns the
   // test times: the copy it makes is garbage afterwards, and a collection must
   // not fall in a turn
   const now = notes.some(([, , base]) => base === undefined) ? await bareFrameMs(page) : 0;
-  for (const [what, tookMs, measured] of notes) {
+  for (const [what, tookMs, measured, allowanceMs] of notes) {
     const base = measured === undefined ? now : measured;
-    const log = `${what}: ${Math.round(tookMs)} ms against Chrome's ${Math.round(base)} ms to lay out and draw the same DOM`;
+    const log = `${what}: ${Math.round(tookMs)} ms against Chrome's ${Math.round(base)} ms to lay out and draw the same DOM`
+      + (allowanceMs === undefined ? '' : ` and ${Math.round(allowanceMs)} ms of script scaled from the reference chapter`);
     console.log(log);
-    expect.soft(tookMs, log).toBeLessThanOrEqual(OPEN_TIMES * base + OPEN_ALLOWANCE_MS);
+    expect.soft(tookMs, log).toBeLessThanOrEqual(openBudgetMs(base, allowanceMs));
   }
 }
 
@@ -561,6 +562,16 @@ test.describe('a thousand nested elements', () => {
 
 // ---- a chapter of ten thousand paragraphs, and one of a megabyte without a space ----
 
+/** Opens the reference chapter of the opening's script allowance (keyword: open-reference) and goes back to the library:
+    what it took and Chrome's time to lay it out, for `scriptAllowanceMs` */
+async function openReference(page, paragraphs = REFERENCE_PARAGRAPHS, title = 'Reference Paragraphs') {
+  const referenceMs = await openTimed(page, book(title, [manyParagraphsChapter(paragraphs)]));
+  const referenceBaseMs = await openedBaseMs(page);
+  console.log(`reference: ${paragraphs} paragraphs opened in ${Math.round(referenceMs)} ms against Chrome's ${Math.round(referenceBaseMs)} ms`);
+  await toLibrary(page);
+  return { referenceMs, referenceBaseMs, referenceParagraphs: paragraphs };
+}
+
 /** How many screens the chapter fills, once it fills more than one */
 async function screensOf(page) {
   await expect.poll(() => screens(page), { message: 'the chapter fills more than one screen: text that has no place to break must be broken, or the rest of it is out of reach' }).toBeGreaterThan(1);
@@ -601,10 +612,60 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       await goToResult(page);
       expect((await marks(page)).text).toBe(TAIL_WORD);
       await expect.poll(async () => (await where(page)).end).toBe(true);
-      await expectOpenBudget(page, [['opening', openMs, openBase], [`choosing ${mode}`, arrangeMs]]);
+      await expectOpenBudget(page, [['opening', openMs, openBase, undefined], [`choosing ${mode}`, arrangeMs]]);
       expect(errors).toEqual([]);
     });
   }
+});
+
+// quire#1422 (keyword: open-reference): three opens of the chapter of ten thousand paragraphs went over the budget with Chrome's layout at its
+// usual size and the page's script 2.4 to 2.6 times slower than in the job's other renderers, from its first task on. The cause of that state
+// is not named, so the slowness is made here, in the page's script only: the debugger evaluates a condition, false each time, at every call of
+// getElementById, which the bridge makes for each element it builds (the page counts the calls, so the slowness is shown to have run). The
+// reference opening of a slowness it shares is within the budget it gives; the opening of one that came after the reference is over it. The
+// two are two tests, each with a page of its own: a page whose script ran slow does not go back to the usual speed when the condition is taken away.
+test.describe('a page whose script is slow', () => {
+  const PARAGRAPHS = 4000;
+  const REFERENCE = 1000;
+
+  /** Opens a reference chapter and then the chapter of PARAGRAPHS in `page`, the script slowed before the first
+      (`slowAt` 'start') or between them ('between'): what the opening took, Chrome's time for it, the allowance
+      the reference gives and the calls the condition counted */
+  async function opened(page, slowAt, word) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Debugger.enable');
+    const errors = await start(page);
+    const slowScript = async () => {
+      const { result } = await cdp.send('Runtime.evaluate', { expression: 'Document.prototype.getElementById' });
+      await cdp.send('Debugger.setBreakpointOnFunctionCall', { objectId: result.objectId, condition: '(window.slowCalls = (window.slowCalls | 0) + 1, (function () { for (var i = 0; i < 1000; i++); return false; })())' });
+    };
+    if (slowAt === 'start') await slowScript();
+    const reference = await openReference(page, REFERENCE, `${word} reference`);
+    if (slowAt === 'between') await slowScript();
+    const openMs = await openTimed(page, book(`${word} opening`, [manyParagraphsChapter(PARAGRAPHS)]));
+    const baseMs = await openedBaseMs(page);
+    const allowanceMs = scriptAllowanceMs({ ...reference, paragraphs: PARAGRAPHS });
+    const calls = await page.evaluate(() => window.slowCalls | 0);
+    console.log(`slow script ${slowAt}: ${Math.round(openMs)} ms against Chrome's ${Math.round(baseMs)} ms and ${Math.round(allowanceMs)} ms of script (${calls} calls counted)`);
+    await cdp.detach();
+    return { openMs, baseMs, allowanceMs, calls, errors };
+  }
+
+  test('the opening budget is over for a slowness the reference does not share', { tag: '@serial' }, async ({ page }) => {
+    test.setTimeout(85000);
+    const { openMs, baseMs, allowanceMs, calls, errors } = await opened(page, 'between', 'Unshared');
+    expect(calls, 'the slowness ran').toBeGreaterThan(PARAGRAPHS);
+    expect.soft(openMs, 'the reference was at the usual speed: the budget stays what that gives, and the opening is over it').toBeGreaterThan(openBudgetMs(baseMs, allowanceMs));
+    expect(errors).toEqual([]);
+  });
+
+  test('the opening budget is within for a slowness the reference shares', { tag: '@serial' }, async ({ page }) => {
+    test.setTimeout(85000);
+    const { openMs, baseMs, allowanceMs, calls, errors } = await opened(page, 'start', 'Shared');
+    expect(calls, 'the slowness ran').toBeGreaterThan(PARAGRAPHS + REFERENCE);
+    expect.soft(openMs, 'the reference was as slow as the opening: its allowance follows').toBeLessThanOrEqual(openBudgetMs(baseMs, allowanceMs));
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe('one paragraph of a megabyte without a space', () => {
