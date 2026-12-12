@@ -30,9 +30,10 @@ import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } fr
 import { startBlockedProcess } from './blocked-process.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
-import { COST_FILE } from './preflight.js';
+import { COST_FILE, lasting } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
-import { machineNow, redLine } from './evidence-reporter.js';
+import { untilEvent } from './budget-wait.js';
+import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
 
 /**
  * The job's last step on `reports` (parsed JSON), run as the bats program `tools/evidence-check` runs it (quire#1193): the reports are
@@ -421,14 +422,51 @@ test('a red test prints, in the job log, the assertion that failed, where, and t
   const line = redLine('evidence > a futex', 'failed', error, machine);
   expect(line).toBe('[red] failed: evidence > a futex at e2e/evidence.spec.js:108: expect(received).toBe(expected) | Expected: true | Received: false; machine: ' + machine);
   expect(redLine('t', 'timedOut', undefined, machine)).toContain('no error was reported');
+  expect(redLine('t', 'timedOut', { message: 'Test timeout of 90000ms exceeded.' }, machine, 'expect.poll: the capture took its snapshot')).toContain('(in the step: expect.poll: the capture took its snapshot)');
+  // the reporter, as Playwright calls it: the step that ended in an error is named, and the line goes to the job log (console.error, which the runner's log has)
+  const said = [];
+  const real = console.error;
+  const recorder = process.env.QUIRE_NO_RECORDER;
+  process.env.QUIRE_NO_RECORDER = '1'; // the reporter writes the ring only when the recorder is wanted: not here
+  console.error = (line) => { said.push(String(line)); };
+  try {
+    const reporter = new EvidenceReporter();
+    const result = { status: 'timedOut', attachments: [], error: { message: 'Test timeout of 90000ms exceeded.' } };
+    reporter.onStepEnd({}, result, { title: 'expect.poll: a renderer is in an untimed futex wait', error: { message: 'x' } });
+    reporter.onStepEnd({}, result, { title: 'outer step', error: { message: 'x' } });
+    reporter.onTestEnd({ expectedStatus: 'passed', titlePath: () => ['', 'desktop', 'evidence.spec.js', 'a test'] }, result);
+  } finally { console.error = real; if (recorder === undefined) delete process.env.QUIRE_NO_RECORDER; else process.env.QUIRE_NO_RECORDER = recorder; }
+  expect(said.filter((line) => line.startsWith('[red] timedOut: evidence.spec.js > a test')).join('\n')).toContain('(in the step: expect.poll: a renderer is in an untimed futex wait)');
   expect(redLine('t', 'failed', { message: 'x'.repeat(5000) }, machine).length).toBeLessThan(1000);
 });
 
-test('the ring snapshot\'s call has no clock, and the other root steps keep theirs (quire#1445, snapshot no clock)', async ({}, testInfo) => {
-  expect(rootLimit('snapshot'), 'a snapshot ends when its process ends').toBeNull();
-  expect(rootOptions('snapshot')).not.toHaveProperty('timeout');
-  expect(rootOptions('snapshot')).not.toHaveProperty('killSignal');
-  for (const op of ['start', 'stop', 'stats', 'state', 'readmem', 'readsyscall', 'pause', 'resume', 'silence']) expect(rootOptions(op), op).toMatchObject({ timeout: 60000, killSignal: 'SIGKILL' }); // clock: the value of the root steps' limits, which this test reads
+test('a root step ends with its process, but a read of a frozen renderer keeps its limit (quire#1445, snapshot no clock)', async ({}, testInfo) => {
+  for (const op of ['snapshot', 'start', 'stop', 'stats', 'state', 'pause', 'resume', 'silence']) {
+    expect(rootLimit(op), `${op} ends when its process ends`).toBeNull();
+    expect(rootOptions(op), op).not.toHaveProperty('timeout');
+    expect(rootOptions(op), op).not.toHaveProperty('killSignal');
+  }
+  for (const op of ['readmem', 'readsyscall']) expect(rootOptions(op), op).toMatchObject({ timeout: 60000, killSignal: 'SIGKILL' }); // clock: the read of a renderer that is frozen may never return
+});
+
+test('a ring snapshot held by another capture for longer than the old limit of a root call waits, and answers what its own swap said (quire#1445, snapshot no clock)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  test.setTimeout(testInfo.timeout + 120000);
+  // a ring of its own (a directory and an instance that is not there): the capture takes the ring lock, which this test holds 65 s, past ROOT_MS of 60 s, and then
+  // its swap fails for want of an instance. On main its sudo call was killed at 60 s: "sudo node snapshot gave no answer (exit null, killed after its limit)"
+  const dir = testInfo.outputPath('ring');
+  mkdirSync(dir, { recursive: true });
+  const script = `import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'flight-recorder.js')).href)}).then(async (recorder) => { const kept = await recorder.keepKernel(process.argv[1], { QUIRE_FLIGHT_INSTANCE: process.argv[2], QUIRE_FLIGHT_OUT: process.argv[3] }); process.stdout.write(JSON.stringify(kept) + '\\n'); });`;
+  // QUIRE_FLIGHT_VIA_SUDO=1: the runner's path, every root step through sudo, as on CI's non-root user
+  const child = spawn(process.execPath, ['-e', script, join(dir, 'out.txt.gz'), join(dir, 'no-instance'), dir], { env: { ...process.env, QUIRE_FLIGHT_VIA_SUDO: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  let said = '';
+  child.stdout.on('data', (piece) => { said += piece; });
+  const ended = new Promise((resolve) => { child.on('close', resolve); });
+  const held = withRingLockAsync(dir, () => lasting(65000));
+  await Promise.all([held, ended]);
+  const kept = JSON.parse(said.trim().split('\n').pop());
+  expect(kept.error, JSON.stringify(kept)).toBeTruthy();
+  expect(kept.error, 'the snapshot was waited for, not killed at the limit of the root call').not.toMatch(/no answer|killed after its limit/);
 });
 
 test('a recorder that does not start is said, and the rule that names what a red is missing', { tag: '@serial' }, async ({}, testInfo) => {
@@ -1571,11 +1609,12 @@ test('a main thread blocked in a call that is not a futex (a read on a pipe, a w
   const watchdog = startWatchdog(process.env[INSTANCE_VARIABLE], process.env, out, 3000, '^(cat|yes)$');
   try {
     const reports = () => (existsSync(out) ? readdirSync(out).filter((name) => /^watchdog-\d+-\d+-\d+\.json$/.test(name)).flatMap((name) => { try { return [JSON.parse(readFileSync(join(out, name), 'utf8'))]; } catch (partial) { return []; } }) : []);
-    // the watchdog's own event: a report written into the directory (quire#1445: a clock of 60 s ran out at load 14, the watchdog being slow to scan /proc); the test's own limit ends a watchdog that never reports
-    await new Promise((resolve) => {
-      const watcher = watch(out, () => check());
-      const check = () => { if (reports().map((each) => each.blocked.name).sort().join() === 'read,write') { watcher.close(); resolve(); } };
-      check();
+    // the watchdog's own event: a report written into the directory (quire#1445: a clock of 60 s ran out at load 14, the watchdog being slow to scan /proc); the test's budget ends a watchdog that never reports, saying what it had
+    await untilEvent(testInfo, {
+      ready: () => (reports().map((each) => each.blocked.name).sort().join() === 'read,write' ? true : undefined),
+      subscribe: (wake) => { const watcher = watch(out, wake); return () => watcher.close(); },
+      what: 'the watchdog wrote no report for both the read and the write of the blocked processes',
+      describe: () => `reports ${JSON.stringify(reports().map((each) => each.blocked && each.blocked.name))}, files ${JSON.stringify(readdirSync(out))}`,
     });
     expect(reports().map((each) => each.blocked.name).sort()).toEqual(['read', 'write']);
     for (const report of reports()) {
@@ -1700,7 +1739,7 @@ test('a page that is slow, not frozen (quire#600): the long task, the page\'s at
   expect((trace.traceEvents || trace).some((event) => event.dur >= 1000000 && /FunctionCall|EvaluateScript|RunTask|TimerFire/.test(event.name)), 'a task of a second or more in Chrome\'s trace').toBe(true);
 });
 
-test('a banner or a toast over a control (quire#556): what is on the page, with the box of each overlay, and what Playwright says intercepted the click', { tag: '@serial' }, async ({ page }, testInfo) => {
+test('a banner or a toast over a control (quire#556): what is on the page, with the box of each overlay, and what Playwright says intercepted the click', async ({ page }, testInfo) => {
   desktopOnly(testInfo);
   await page.setContent('<style>.banner { position: fixed; top: 0; left: 0; width: 300px; height: 60px; background: #fdd; z-index: 5 } #menu { position: absolute; top: 10px; left: 10px }</style><div class="banner" role="alert" id="error-banner">Could not read the chapter</div><button id="menu">More options</button>');
   const clicked = await page.click('#menu', { timeout: 1500 }).then(() => 'clicked', (error) => String(error.message)); // clock: the click of a test of an overlay that intercepts it: how long a click waits is the subject
@@ -1713,7 +1752,7 @@ test('a banner or a toast over a control (quire#556): what is on the page, with 
   expect(state.alerts[0]).toContain('Could not read the chapter');
 });
 
-test('two screens that differ by a pixel (quire#546): where it is, both colours and the elements there', { tag: '@serial' }, async ({ page }, testInfo) => {
+test('two screens that differ by a pixel (quire#546): where it is, both colours and the elements there', async ({ page }, testInfo) => {
   desktopOnly(testInfo);
   await page.setContent('<style>body { margin: 0; background: #fff } #dot { position: absolute; left: 300px; top: 200px; width: 1px; height: 1px; background: #000; display: none }</style><div id="dot"></div>');
   const before = { screen: await page.screenshot({ animations: 'disabled' }) };
@@ -1775,7 +1814,7 @@ test('what the runner can do that bears on the classes the record cannot see is 
 
 // A watchdog blocked in the kernel (state D) is told apart from one that is quiet (keyword: blocked watchdog, quire#972; the outer monitor ended a run on
 // beats 6052, 7744 and 9580 ms old, the watchdog in `tracing_check_open_get_tr`, `submit_bio_wait` and `folio_wait_bit_common`).
-test('the limit of a silent heartbeat is longer for a watchdog in state D and the same for every other state (quire#972)', { tag: '@serial' }, async () => {
+test('the limit of a silent heartbeat is longer for a watchdog in state D and the same for every other state (quire#972)', async () => {
   const limits = { staleMs: 6000, blockedStaleMs: 30000 };
   expect(heartbeatLimitMs({ watchdogState: 'D', ...limits }), 'blocked in the kernel').toBe(30000);
   for (const state of ['S', 'R', 'T', 't', 'Z', null]) expect(heartbeatLimitMs({ watchdogState: state, ...limits }), `state ${state}`).toBe(6000);
@@ -1787,7 +1826,7 @@ test('the limit of a silent heartbeat is longer for a watchdog in state D and th
   expect(30001 > heartbeatLimitMs({ watchdogState: 'D', ...limits }), 'blocked past the longer limit: ended').toBe(true);
 });
 
-test('the monitor lateness comes off a beat age before the limit of a watchdog in state D is applied (quire#908 with quire#972)', { tag: '@serial' }, async () => {
+test('the monitor lateness comes off a beat age before the limit of a watchdog in state D is applied (quire#908 with quire#972)', async () => {
   const limits = { staleMs: 6000, blockedStaleMs: 30000 };
   const quiet = (beatAgeMs, monitorLateMs, watchdogState) => heartbeatQuiet({ beatAgeMs, monitorLateMs, staleMs: heartbeatLimitMs({ watchdogState, ...limits }) });
   expect(quiet(7846, 7900, 'S'), 'the machine stopped: not quiet').toBe(false);
@@ -1831,7 +1870,7 @@ async function monitorOn(testInfo, name, state, { pid = 4242, blockedStaleMs = 6
   let text = '';
   child.stdout.on('data', (chunk) => { text += chunk; });
   child.stderr.on('data', (chunk) => { text += chunk; });
-  const code = await new Promise((resolve) => { child.on('exit', resolve); setTimeout(() => { child.kill('SIGKILL'); }, 15000); }); // clock: a child the test ends by exit; this is its guard, a synchronous kill
+  const code = await new Promise((resolve) => { child.on('exit', resolve); setTimeout(() => { child.kill('SIGKILL'); }, 15000); }); // clock: the guard of a child the test waits to exit by itself: an asynchronous kill 15 s after it began, for a child that never exits
   return { code, text, afterMs: Date.now() - began };
 }
 
@@ -1862,13 +1901,13 @@ test('a real process in state D, silent past the plain limit, is let live to the
   expect(processState(blocked.pid), 'released: gone or no longer D').not.toBe('D');
 });
 
-test('the monitor does not take a stop of the whole machine for a watchdog gone quiet (quire#908, run 40232296271: a beat 7846 ms old, the machine stopped 7965 ms)', { tag: '@serial' }, async () => {
+test('the monitor does not take a stop of the whole machine for a watchdog gone quiet (quire#908, run 40232296271: a beat 7846 ms old, the machine stopped 7965 ms)', async () => {
   expect(heartbeatQuiet({ beatAgeMs: 7846, monitorLateMs: 7900, staleMs: 6000 }), 'the monitor was as late as the beat is old').toBe(false);
   expect(heartbeatQuiet({ beatAgeMs: 7846, monitorLateMs: 0, staleMs: 6000 }), 'a watchdog quiet while the monitor was on time').toBe(true);
   expect(heartbeatQuiet({ beatAgeMs: 14000, monitorLateMs: 7900, staleMs: 6000 }), 'quiet for longer than the monitor was late').toBe(true);
 });
 
-test('a process that stops itself again after its first SIGCONT (a sudo that saw its command stopped) is continued until it runs (quire#908, run 40705566021: the nested run never closed)', { tag: '@serial' }, async () => {
+test('a process that stops itself again after its first SIGCONT (a sudo that saw its command stopped) is continued until it runs (quire#908, run 40705566021: the nested run never closed)', async () => {
   // the stand-in stops itself the first time it is continued, as sudo does on seeing its command stopped; a second SIGCONT runs it
   const standIn = spawn(process.execPath, ['-e', "let again = true; process.on('SIGCONT', () => { if (again) { again = false; process.kill(process.pid, 'SIGSTOP'); } }); setInterval(() => {}, 1000); console.log('up');"], { stdio: ['ignore', 'pipe', 'ignore'] });
   try {
@@ -2113,7 +2152,7 @@ test('what V8 ran is read from the CPU profiler\'s chunks of each thread and the
 
 // run 48924361996 (stall-capture.spec.js:530): the freeze stopped renderer 12891's main thread as V8's profiler's SIGPROF (27) had just interrupted its futex
 // wait, so its syscall line held the handler's arguments (the signal, the siginfo, the ucontext) and the word was read at 0x1b (EIO, quire#1427)
-test('a thread stopped as a signal handler began is read as the call it was in: the registers its signal frame saved (quire#1427)', { tag: '@serial' }, async () => {
+test('a thread stopped as a signal handler began is read as the call it was in: the registers its signal frame saved (quire#1427)', async () => {
   const line = '202 0x1b 0x7ffd36784a30 0x7ffd36784900 0x7ffd36785768 0x0 0xffffffff 0x7ffd367848f8 0x5570fdde2920';
   // the sigcontext's registers in the kernel's order: r8 to r15, rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp, rip
   const saved = { r8: 0n, r9: 0xffffffffn, r10: 0n, rdi: 0x7e0000001000n, rsi: 0x80n, rdx: 0n, rsp: 0x7ffd36784e00n, rip: 0x7f7e5e298e31n };

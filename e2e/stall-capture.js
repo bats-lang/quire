@@ -46,6 +46,7 @@ import { callOfThread, diskEvidence, futexEvidence, futexWordMemory, missingEvid
 import { runnerLoad, sampleRunner } from './runner-load.js';
 import { waitedCall } from './flight-watchdog.js';
 import { pressRecord } from './press-record.js';
+import { budgetEnd } from './budget-wait.js';
 
 // the duration of an instrument (the CPU window, the probe's cadence) is `lasting` of preflight.js, the one span helper (quire#976, keyword: window)
 export { lasting };
@@ -89,7 +90,7 @@ const CORE_SECONDS = 15;
 // Limits on what is kept: the core as gdb writes it, and gzipped (what is uploaded)
 export const CORE_MAX_BYTES = 1024 * 1024 * 1024;
 export const CORE_GZ_MAX_BYTES = 200 * 1024 * 1024;
-const GZIP_MS = 60000;
+const GZIP_MS = 60000; // the budget a test is given for gzip of a core (the call itself has no limit: it ends with the process, quire#1445)
 const CORE_QUIET_MIN_BYTES = 16 * 1024 * 1024; // an empty mapping at least this large is left out of the core
 const CORE_QUIET_MOST = 200;
 const GDB_MS = (GDB_SECONDS + CORE_SECONDS) * 1000 + 2000; // node's own limit on the same command: after `timeout -s KILL`, so a backstop
@@ -427,7 +428,7 @@ export async function rendererCpu(browser, ms) {
 }
 
 /**
- * An external command, run to its end or to `ms`, whichever is first, and
+ * An external command, run to its end or to `ms` (none when `ms` is null: to its exit, or the watch's teardown), whichever is first, and
  * never rejected: { ok, code, stdout, stderr, ms, timedOut, error }. It runs
  * in a process group of its own, which is killed (SIGKILL) at `ms`, so no
  * capture waits on one for ever. A command that needs root and so runs
@@ -442,7 +443,7 @@ function run(command, args, ms, env, scope) {
     let child;
     if (scope && scope.aborted) return done({ ok: false, code: 'aborted', error: 'not started: the watch was stopped' });
     try {
-      child = execFile(command, args, { timeout: ms, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...env }, encoding: 'utf8', detached: true },
+      child = execFile(command, args, { timeout: ms == null ? 0 : ms, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...env }, encoding: 'utf8', detached: true },
         (error, stdout, stderr) => {
           // whatever is left in the group (a grandchild that kept running) goes too
           if (scope && child) scope.children.delete(child);
@@ -472,7 +473,8 @@ const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
 function privileged(args, ms) {
   // KILL, not TERM then KILL: a gdb that is ended with TERM or INT leaves the process it is attached to
   // stopped for good (measured by the review), and a killed gdb is detached from it by the kernel
-  const limited = ['timeout', '-s', 'KILL', String(Math.max(1, Math.floor(ms / 1000) - 2)), ...args];
+  // no `ms` (null): a command that ends by itself is waited for to its exit, and the watch's teardown (scope.abort) ends it with the test
+  const limited = ms == null ? args : ['timeout', '-s', 'KILL', String(Math.max(1, Math.floor(ms / 1000) - 2)), ...args];
   return isRoot ? limited : ['sudo', '-n', ...limited];
 }
 const runPrivileged = (args, ms, env, scope) => { const full = privileged(args, ms); return run(full[0], full.slice(1), ms, env, scope); };
@@ -507,7 +509,7 @@ export function nativeScope() {
       for (const group of groups) { try { process.kill(-group, 'SIGKILL'); } catch (gone) { /* it ended, or it is root's */ } }
       // the pattern matches the token in gdb's command line and not pkill's own
       const pattern = `[${token[0]}]${token.slice(1)}`;
-      await runPrivileged(['pkill', '-KILL', '-f', pattern], HELPER_MS);
+      await runPrivileged(['pkill', '-KILL', '-f', pattern], null);
       await Promise.all([...this.attached].map((pid) => resume(pid)));
       return groups.length;
     },
@@ -517,7 +519,7 @@ export function nativeScope() {
 /** SIGCONT, as root through sudo where this user cannot: a renderer a gdb let go of stopped runs again. */
 async function resume(pid) {
   try { process.kill(pid, 'SIGCONT'); return true; } catch (error) { /* not ours to signal: root's? try sudo */ }
-  const out = await runPrivileged(['kill', '-CONT', String(pid)], HELPER_MS);
+  const out = await runPrivileged(['kill', '-CONT', String(pid)], null);
   return out.ok;
 }
 
@@ -549,7 +551,7 @@ export function whichExecutable(name) {
 async function findGdb(scope) {
   const path = whichExecutable(process.env[GDB_PATH_VARIABLE] || 'gdb');
   if (!path) return { available: false, version: null, path: null, error: 'gdb is not installed' };
-  const version = await run(path, ['--version'], HELPER_MS, undefined, scope);
+  const version = await run(path, ['--version'], null, undefined, scope);
   return { available: version.ok, version: version.ok ? version.stdout.split('\n')[0] : null, path, error: version.ok ? undefined : (version.error || 'gdb does not answer --version') };
 }
 
@@ -632,13 +634,13 @@ async function identity(pid, scope) {
     Object.assign(result, maps.info);
   } catch (error) { result.mapsError = String(error.code || error.message); }
   if (exe) {
-    const notes = await run('readelf', ['-n', exe], HELPER_MS, undefined, scope);
+    const notes = await run('readelf', ['-n', exe], null, undefined, scope);
     const id = /Build ID:\s*([0-9a-f]+)/.exec(notes.stdout);
     result.buildId = id ? id[1] : null;
     if (!id) result.buildIdError = notes.error || cap(notes.stderr || notes.stdout, 300) || 'no build id note';
     // what the browser binary is, so a core or an address can be matched to symbols later
-    const sections = await run('readelf', ['-S', '-W', exe], HELPER_MS, undefined, scope);
-    const version = await run(exe, ['--version'], HELPER_MS, undefined, scope);
+    const sections = await run('readelf', ['-S', '-W', exe], null, undefined, scope);
+    const version = await run(exe, ['--version'], null, undefined, scope);
     let size = null;
     try { size = statSync(exe).size; } catch (gone) { /* the binary was replaced */ }
     result.binary = {
@@ -655,13 +657,13 @@ async function identity(pid, scope) {
     // Ubuntu's debuginfod, libc6-dbg) later, when this machine is gone
     const wanted = maps.info.modules.filter((module) => /\/(libc|ld-linux[^/]*|libpthread|libstdc\+\+|libm)\.so/.test(module.path)).slice(0, 6);
     result.libraries = await Promise.all(wanted.map(async (module) => {
-      const notes = await run('readelf', ['-n', module.path], HELPER_MS, undefined, scope);
+      const notes = await run('readelf', ['-n', module.path], null, undefined, scope);
       const id = /Build ID:\s*([0-9a-f]+)/.exec(notes.stdout);
       return { path: module.path, base: module.base, buildId: id ? id[1] : null };
     }));
     const release = (() => { try { return /^PRETTY_NAME="?([^"\n]*)/m.exec(readFileSync('/etc/os-release', 'utf8'))[1]; } catch (error) { return null; } })();
-    const libc = await run('dpkg-query', ['-W', '-f', '${Version}', 'libc6'], HELPER_MS, undefined, scope);
-    const libcDebug = await run('dpkg-query', ['-W', '-f', '${Version}', 'libc6-dbg'], HELPER_MS, undefined, scope);
+    const libc = await run('dpkg-query', ['-W', '-f', '${Version}', 'libc6'], null, undefined, scope);
+    const libcDebug = await run('dpkg-query', ['-W', '-f', '${Version}', 'libc6-dbg'], null, undefined, scope);
     result.system = { os: release, libc6: libc.ok ? libc.stdout : null, libc6Dbg: libcDebug.ok ? libcDebug.stdout : null };
   }
   return { result, maps };
@@ -842,7 +844,7 @@ async function keepCore(corePath, scope, saved, callsFailed) {
     if (callsFailed) { const partial = statSync(corePath).size; remove(corePath); return { written: true, kept: false, bytes: partial, reason: `${callsFailed} call(s) into the process failed (it is in a group stop, SIGSTOPped, and cannot run one), so the empty reservations could not be left out and the dump is not a core of its memory` }; }
     const bytes = statSync(corePath).size;
     if (bytes > CORE_MAX_BYTES) { remove(corePath); return { written: true, kept: false, bytes, reason: `over the cap of ${CORE_MAX_BYTES} bytes` }; }
-    const packed = await run('gzip', ['-1', '-f', corePath], GZIP_MS, undefined, scope);
+    const packed = await run('gzip', ['-1', '-f', corePath], null, undefined, scope);
     remove(corePath);
     if (!packed.ok || !existsSync(gz)) { remove(gz); return { written: true, kept: false, bytes, reason: `gzip failed: ${packed.error || packed.stderr}` }; }
     const gzBytes = statSync(gz).size;
@@ -1271,16 +1273,20 @@ export function stallWatch(browser, testInfo) {
   scan();
   const scanTimer = setInterval(() => { scan(); nearTimeout(); }, SCAN_EVERY_MS);
 
-  // what `found` gives once it gives anything, woken by a capture's start or end (an event). With no `ms` there is no limit but the test's own budget (quire#1445:
-  // a fixed limit ran out at load 14 on 4 cores whatever the capture did); a test of the limit itself passes `ms`, and it fails, saying `missing`, when `ms` pass first
+  // what `found` gives once it gives anything, woken by a capture's start or end (an event). With no `ms` the only limit is the test's own budget, and the wait
+  // fails a little before it, saying `missing` and the watch's state (quire#1445: a fixed limit ran out at load 14 on 4 cores whatever the capture did, and a wait
+  // with no limit ended as "Test timeout" with no diagnosis); a test of the limit itself passes `ms`, and it fails, saying `missing`, when `ms` pass first
+  const describeWatch = () => `captures ${captures.length} (${captures.filter((each) => each.result).length} with a result), starts ${starts.length}, at the rings ${ringing.length}, probes answered ${[...answers.values()].join(',') || 'none'}, flight ${state.flight ? 'kept' : 'none'}, crashing ${state.crashing ? `${state.crashing.stage} for ${((Date.now() - state.crashing.stageAt) / 1000).toFixed(1)} s` : 'no'}`;
   const waitFor = async (found, ms, missing) => {
     const deadline = ms === undefined ? Infinity : Date.now() + ms;
     for (;;) {
       const value = found();
       if (value !== undefined) return value;
       if (Date.now() >= deadline) throw new Error(`${missing} within ${ms} ms`);
+      const budget = budgetEnd(testInfo);
+      if (Date.now() >= budget) throw new Error(`${missing}: the test's budget of ${testInfo.timeout} ms is nearly over; state: ${describeWatch()}`);
       let limit;
-      const over = deadline === Infinity ? new Promise(() => {}) : new Promise((resolve) => { limit = setTimeout(() => { resolve(); }, Math.max(deadline - Date.now(), 0)); });
+      const over = new Promise((resolve) => { limit = setTimeout(() => { resolve(); }, Math.max(Math.min(deadline, budget) - Date.now(), 0)); });
       await Promise.race([new Promise((resolve) => { waiters.push(resolve); }), over]);
       clearTimeout(limit);
     }

@@ -483,16 +483,21 @@ TEST_START = re.compile(r'^\s*test\(', re.M)
 
 
 RECORDER_SPECS = ('evidence.spec.js', 'stall-capture.spec.js')
-RECORDER_FIXTURES = re.compile(r'async \(\{([^}]*)\}')
-SHARED_RECORDER = re.compile(r'\bINSTANCE_VARIABLE\b|\bOUT_VARIABLE\b|\brecorderOn\(')
+SHARED_RECORDER = re.compile(
+    r'\bINSTANCE_VARIABLE\b|\bOUT_VARIABLE\b|\brecorderOn\(|\bstartWatchdog\(|(?<!function )\bhangPage\(|\bstallWatch\.\w|\bmakeWatch\('
+    r'|\bkeepBoth\(|\bcrashRecorded\('
+    r'|\bkeepKernel\((?:(?:[^,()\n]|\([^()\n]*\))*\)|[^\n]*process\.env)'  # a capture of the shared ring: no env given, or process.env; not a ring the test started
+)
+TEST_END = re.compile(r'\n\}\);?\s*$')
 
 
 def lint_stall_serial(root):
     """quire#1445 (keyword: stall serial): the recorder's shared things, the one ring and the one watchdog, are slow and load-sensitive by construction
     (a snapshot reads the whole ring, a watchdog scans /proc, a capture holds the ring lock): run beside three other workers at load 14 on 4 cores,
     three different evidence tests failed in three runs (49016302957, 49023872945, 49027807997). So in the two specs that test the recorder a test is
-    tagged @serial unless it provably touches neither: it takes no fixture (`async ({}, testInfo)`: no page, browser or stall watch) and does not name the
-    shared ring or the shared output directory (`INSTANCE_VARIABLE`, `OUT_VARIABLE`, `recorderOn`). In every other spec a test that waits on a stall
+    tagged @serial when it names one of them: the ring or its output directory (`INSTANCE_VARIABLE`, `OUT_VARIABLE`, `recorderOn`), the watchdog
+    (`startWatchdog`), the stall watch's captures (`stallWatch.<anything>`, `crashRecorded`), a capture of the ring (`keepKernel`, `keepBoth`) or a hung real
+    renderer (`hangPage`); a test that names none of them (a page-only test, a unit test of a parser) is not tagged. In every other spec a test that waits on a stall
     capture or takes a snapshot of the shared ring is tagged too. The tag is on the line that opens the test."""
     findings = []
     directory = os.path.join(root, 'e2e')
@@ -506,13 +511,12 @@ def lint_stall_serial(root):
             block = text[begin:end]
             opening = block.lstrip().split('\n', 1)[0]
             if name in RECORDER_SPECS:
-                taken = RECORDER_FIXTURES.search(block)
-                shared = (taken is not None and taken.group(1).strip() != '') or SHARED_RECORDER.search(block)
+                shared = SHARED_RECORDER.search(block)
             else:
                 shared = STALL_WAIT.search(block)
             if shared and "tag: '@serial'" not in opening:
                 number = text.count('\n', 0, begin + len(block) - len(block.lstrip())) + 1
-                findings.append(f"e2e/{name}:{number}: a test that uses the shared ring or watchdog (or a fixture that does) is tagged {{ tag: '@serial' }} (quire#1445)")
+                findings.append(f"e2e/{name}:{number}: a test that uses the shared ring, watchdog or stall watch is tagged {{ tag: '@serial' }} (quire#1445)")
     return findings
 
 

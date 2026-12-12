@@ -1590,14 +1590,18 @@ class StallSerial(unittest.TestCase):
             handle.write(text)
         return gl.lint_stall_serial(directory.name)
 
-    def test_in_a_recorder_spec_a_test_with_a_fixture_or_the_shared_ring_is_found(self):
-        for text in ("test('x', async ({ page }, testInfo) => {\n});\n", "test('x', async ({ stallWatch }) => {\n});\n",
-                     "test('x', async ({}, testInfo) => {\n  startWatchdog(process.env[INSTANCE_VARIABLE]);\n});\n",
-                     "test('x', async ({}, testInfo) => {\n  await recorderOn();\n});\n"):
-            self.assertEqual(len(self.found_in(text, 'evidence.spec.js')), 1, text)
+    def test_in_a_recorder_spec_a_test_that_names_the_shared_ring_watchdog_or_watch_is_found(self):
+        for body in ("await stallWatch.session(page);", "startWatchdog(process.env[INSTANCE_VARIABLE]);", "await recorderOn();", "await hangPage(page, stallWatch);",
+                     "await keepKernel(testInfo.outputPath('a.gz'));", "await keepKernel(out, process.env);", "await keepBoth(browser, name, process.env);",
+                     "await stallWatch.crashRecorded(pid);", "const w = makeWatch(browser, testInfo);"):
+            text = "test('x', async ({ page, stallWatch }, testInfo) => {\n  " + body + "\n});\n"
+            self.assertEqual(len(self.found_in(text, 'evidence.spec.js')), 1, body)
 
-    def test_in_a_recorder_spec_a_test_of_its_own_directory_is_not_found_and_another_spec_is_left_to_the_capture_rule(self):
-        self.assertEqual(self.found_in("test('x', async ({}, testInfo) => {\n  parse(testInfo.outputPath('a'));\n});\ntest('y', () => {});\n", 'stall-capture.spec.js'), [])
+    def test_in_a_recorder_spec_a_page_only_test_a_unit_test_and_a_ring_of_its_own_are_not_found(self):
+        for text in ("test('x', async ({ page }, testInfo) => {\n  await page.goto('/');\n  parse(testInfo.outputPath('a'));\n});\n",
+                     "test('x', async ({}, testInfo) => {\n  const inner = async ({ a }) => a;\n});\ntest('y', () => {});\n",
+                     "test('x', async ({}, testInfo) => {\n  const kept = await keepKernel(out, env);\n});\n"):
+            self.assertEqual(self.found_in(text, 'stall-capture.spec.js'), [], text)
         self.assertEqual(self.found_in("test('x', async ({ page }) => {\n});\n", 'other.spec.js'), [])
 
     def test_a_tag_on_another_test_does_not_cover_the_next(self):

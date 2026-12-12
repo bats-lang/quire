@@ -20,10 +20,10 @@ export function machineNow(read = (file) => { try { return readFileSync(file, 'u
 }
 
 /** The line a red test prints in the job log (quire#1445, keyword: red line): the test, how it ended, where, the assertion's own words and the machine's pressure when it ended. */
-export function redLine(title, status, error, machine) {
+export function redLine(title, status, error, machine, step = null) {
   const words = String((error && error.message) || 'no error was reported').replace(ANSI, '').trim().slice(0, RED_ERROR_MAX).replace(/\s*\n\s*/g, ' | ');
   const at = error && error.location ? ` at ${error.location.file.split('/').slice(-2).join('/')}:${error.location.line}` : '';
-  return `[red] ${status}: ${title}${at}: ${words}; machine: ${machine}`;
+  return `[red] ${status}: ${title}${at}: ${words}${step ? ` (in the step: ${String(step).replace(ANSI, '').slice(0, 300)})` : ''}; machine: ${machine}`;
 }
 
 const HOLDS = (attachment) => attachment.name === 'flight-kernel' && attachment.path && existsSync(attachment.path) && statSync(attachment.path).size > 0;
@@ -34,13 +34,17 @@ export default class EvidenceReporter {
     this.work = Promise.resolve();
     this.records = [];
     this.count = 0;
+    this.steps = new Map();
   }
 
   printsToStdio() { return false; }
 
+  // the step that was running when a test ended in an error is the first to end with one (the deepest ends first): a test that runs out of its budget says nothing else
+  onStepEnd(test, result, step) { if (step.error && !this.steps.has(result)) this.steps.set(result, step.title); }
+
   onTestEnd(test, result) {
     if (['passed', 'skipped'].includes(result.status) || result.status === test.expectedStatus) return;
-    console.error(redLine(test.titlePath().slice(2).join(' > '), result.status, result.error, machineNow()));
+    console.error(redLine(test.titlePath().slice(2).join(' > '), result.status, result.error, machineNow(), this.steps.get(result)));
     if (!wanted()) return;
     if (result.attachments.some(HOLDS)) { this.records.push({ test: test.titlePath().join(' > '), status: result.status, source: 'the worker' }); return; }
     // the worker left nothing: the runner writes the ring now, one at a time (each takes seconds and the ring is shared)

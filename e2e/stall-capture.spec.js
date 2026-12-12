@@ -261,7 +261,7 @@ test('a page\'s recent console messages, errors and requests are in its capture,
   expect(Object.keys(history).sort()).toEqual(['console', 'inFlight', 'note', 'pageerror', 'request', 'requestfailed', 'requestfinished']);
 });
 
-test('a very long console message, error and URL are kept as their first 300 characters, each a copy (#575)', { tag: '@serial' }, async ({ page }) => {
+test('a very long console message, error and URL are kept as their first 300 characters, each a copy (#575)', async ({ page }) => {
   const history = keepHistory(page);
   await page.route('**/long-url/**', (route) => route.fulfill({ body: 'ok' }));
   const longUrl = `http://history.test/long-url/${'u'.repeat(1_000_000)}`;
@@ -281,7 +281,7 @@ test('a very long console message, error and URL are kept as their first 300 cha
   expect(snap.requestfinished[0].url).toBe(longUrl.slice(0, 300));
 });
 
-test('the history takes its listeners off when its page closes (#575)', { tag: '@serial' }, async ({ browser }) => {
+test('the history takes its listeners off when its page closes (#575)', async ({ browser }) => {
   const events = ['console', 'pageerror', 'request', 'requestfinished', 'requestfailed', 'close'];
   const listeners = (page) => events.reduce((count, event) => count + page.listenerCount(event), 0);
   const other = await browser.newPage();
@@ -427,7 +427,7 @@ test('a frozen renderer\'s capture holds the flight recorder\'s kernel ring and 
 // say what V8 ran (no V8 category). The ring holds the CPU profiler's samples (the stacks of the JS and wasm functions each renderer ran) and the
 // wasm module's compiles, so the trace kept for the next slow opening names what its time went to. The browser is one of the test's own, so the
 // ring of the run's browser goes on as it was.
-test('Chrome\'s ring holds what V8 ran: the samples of a page\'s script and of its wasm, and the wasm module\'s compile (quire#1422)', { tag: '@serial' }, async ({ playwright, launchOptions }, testInfo) => {
+test('Chrome\'s ring holds what V8 ran: the samples of a page\'s script and of its wasm, and the wasm module\'s compile (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
   desktopOnly(testInfo);
   const browser = await playwright.chromium.launch(launchOptions);
   try {
@@ -552,7 +552,7 @@ async function page_free_work() {
   await worker.terminate();
 }
 
-test('with neither CI nor QUIRE_FLIGHT, or with QUIRE_NO_RECORDER, nothing is recorded and the capture says so (#575)', { tag: '@serial' }, async ({ browser }, testInfo) => {
+test('with neither CI nor QUIRE_FLIGHT, or with QUIRE_NO_RECORDER, nothing is recorded and the capture says so (#575)', async ({ browser }, testInfo) => {
   desktopOnly(testInfo);
   for (const env of [{}, { CI: 'true', QUIRE_NO_RECORDER: '1' }, { QUIRE_FLIGHT: '1', QUIRE_NO_RECORDER: '1' }]) {
     expect(wanted(env), JSON.stringify(env)).toBe(false);
@@ -1161,7 +1161,7 @@ test('every page of a test about to time out is captured', { tag: '@serial' }, a
 // (page-timing.json). These tests check the fields are there, and that
 // taking them never fails or hangs a test.
 
-test('a capture holds the runner\'s load over the last minute and the page\'s attempts', { tag: '@serial' }, async ({ page, browser, stallWatch }) => {
+test('a capture holds the runner\'s load over the last minute and the page\'s attempts', async ({ page, browser, stallWatch }) => {
   await page.setContent('<!doctype html><title>Idle</title><p>Idle</p>');
   const armed = await arm(page);
   // two samples at least, 2 s apart: the sampler has taken them
@@ -1218,7 +1218,7 @@ test('an attempt is noted with its duration, why its metrics are not available a
   expect(kept.runnerLoad.summary.samples).toBeGreaterThan(0);
 });
 
-test('a long animation frame names where in its source the script that ran it began, its invoker\'s type and where in the frame it ran (quire#1438)', { tag: '@serial' }, async ({ page }) => {
+test('a long animation frame names where in its source the script that ran it began, its invoker\'s type and where in the frame it ran (quire#1438)', async ({ page }) => {
   // the shape of quire#1422's slow opening: a script of the page's own file, run by the then of Response.arrayBuffer (a function the
   // page evaluated from DevTools has no source, so its name is not given: the file is served here, never reaching the network)
   const SCRIPT = 'globalThis.quireOpen = () => new Promise((done) => setTimeout(() => new Response(\'book\').arrayBuffer().then(function quireLongOpening() {\n'
@@ -1272,7 +1272,7 @@ test('taking the evidence never fails or hangs a test, and says why when it cann
   }
 });
 
-test('the runner\'s samples taken under the name of an earlier test remain after that test left (#715)', { tag: '@serial' }, async ({ page }) => {
+test('the runner\'s samples taken under the name of an earlier test remain after that test left (#715)', async ({ page }) => {
   const leave = sampleRunner('an earlier test');
   // the sampler has taken a sample under the name
   await expect.poll(() => runnerLoad(60000).samples.some((each) => each.test === 'an earlier test'), { timeout: 0 }).toBe(true);
@@ -1286,7 +1286,7 @@ test('the runner\'s samples taken under the name of an earlier test remain after
 
 // quire#1422: a renderer that ran the app 2.4 times slower than the others left a runner-load.json that said it used a core, and not whether in user
 // or system time or what it faulted: a process in a state of its own (memory, pages) shows in those, a slow script does not.
-test('each browser process of a sample says its user and system seconds and its page faults (quire#1422)', { tag: '@serial' }, async ({ page, browser }) => {
+test('each browser process of a sample says its user and system seconds and its page faults (quire#1422)', async ({ page, browser }) => {
   await page.setContent('<!doctype html><title>Busy</title><p>Busy</p>');
   // this page's renderer, in this test's samples: the window holds the worker's earlier renderers too, and one that only ran the profiler's
   // signal handlers used system time alone (run 48924361996, quire#1427)
@@ -1311,7 +1311,7 @@ test('each browser process of a sample says its user and system seconds and its 
 // quire#1422: the profiler's category made V8's profiler thread (v8:ProfEvntProc) sample every renderer, 0.13 to 0.15 s of CPU a second in one that did nothing, over
 // FROZEN_CPU_SECONDS, so a hung or idle renderer was presumed busy (run 48716876378: stall-capture.spec.js:725, :777, :805 and :844). A reading is of /proc's threads
 // here, a tree written for it, so no speed of a runner is in it.
-test('the CPU the profiler thread used is not the renderer\'s: a renderer that only profiled is idle, one that ran script is not (quire#1422)', { tag: '@serial' }, async () => {
+test('the CPU the profiler thread used is not the renderer\'s: a renderer that only profiled is idle, one that ran script is not (quire#1422)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'proc-'));
   const write = (pid, threads) => {
     for (const [tid, comm, ticks] of threads) {
@@ -1340,7 +1340,7 @@ test('the CPU the profiler thread used is not the renderer\'s: a renderer that o
 // quire#1422, red first: the ring's profiler category starts V8's profiler thread in every renderer; the CPU of a renderer that does nothing must not hold it.
 // The browser is one of the test's own, with the ring's categories on; `rendererCpu` is what the stall watch reads. A rendererCpu that does not take the
 // profiler thread off reads the 0.1 to 0.15 s a second the profiler used as the page's, and an idle renderer is over FROZEN_CPU_SECONDS.
-test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running, uses less CPU than a renderer that is busy (quire#1422)', { tag: '@serial' }, async ({ playwright, launchOptions }, testInfo) => {
+test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running, uses less CPU than a renderer that is busy (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
   desktopOnly(testInfo);
   const browser = await playwright.chromium.launch(launchOptions);
   try {
@@ -1361,7 +1361,7 @@ test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running,
   }
 });
 
-test('the calibration times a script loop and a wasm loop in the page and gives the same sum each time (quire#1422)', { tag: '@serial' }, async ({ page }) => {
+test('the calibration times a script loop and a wasm loop in the page and gives the same sum each time (quire#1422)', async ({ page }) => {
   const first = await calibrate(page);
   const second = await calibrate(page);
   for (const each of [first, second]) {
@@ -1371,7 +1371,7 @@ test('the calibration times a script loop and a wasm loop in the page and gives 
   expect(second.checksum, 'the loops are the same work each time').toBe(first.checksum);
 });
 
-test('an attempt says the metrics are not available, as the watch makes no DevTools client', { tag: '@serial' }, async ({ page }) => {
+test('an attempt says the metrics are not available, as the watch makes no DevTools client', async ({ page }) => {
   const watched = await arm(page);
   const log = attemptsOf(page);
   await attempted(page, 'plain', 1, async () => 1);
