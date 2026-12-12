@@ -17,7 +17,8 @@
 import { createServer } from 'node:http';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { mock } from 'node:test';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test, expect } from './fixtures.js';
@@ -26,7 +27,7 @@ import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
-import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, wanted } from './flight-recorder.js';
+import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, wanted } from './flight-recorder.js';
 import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, READ_MOST, TEARDOWN_MOST_MS, whichExecutable } from './stall-capture.js';
 
 /** Resolves when the child has been started (its program is running). */
@@ -322,6 +323,69 @@ test('a renderer that is frozen (no CPU, no answer) has its native stacks captur
   expect(capture.kernel.cgroups.map((each) => each.pid)).toEqual(expect.arrayContaining(pids));
   expect(capture.kernel.kernelLog).toBeTruthy();
   await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
+});
+
+// Keyword: trace end of a frozen renderer. Chrome ends its trace only after every process has handed over what it holds, and a SIGSTOPped
+// renderer hands over nothing: Chrome gives up on it by its own 5 s timeout (measured: 5.1 s with one stopped renderer in an idle browser, 6.3 s with
+// fifteen, 9.7 s with fifteen whose pages had just made traffic; the passing frozen captures of run 48717870072 took 5.7 s, 5.9 s and 7.1 s), and the
+// export of the ring comes after it, so how long `Tracing.tracingComplete` takes is Chrome's and the runner's, not a number the recorder may fix at 15 s.
+// The browser here is a stand-in whose trace completes after the test has seen the recorder wait, and the time is virtual (node:test's mock timers):
+// 20 s pass at once, so nothing depends on a runner's speed and nothing sleeps.
+test('the wait for Chrome\'s trace to complete is not given up after 15 s, the time a frozen renderer and a loaded runner can take', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const env = { CI: 'true' };
+  const session = new EventEmitter();
+  let sawEnd;
+  const ended = new Promise((resolve) => { sawEnd = resolve; });
+  session.send = async (method) => {
+    if (method === 'Tracing.end') { sawEnd(); return {}; }
+    if (method === 'IO.read') return { data: '{"traceEvents":[]}', eof: true, base64Encoded: false };
+    return {};
+  };
+  const browser = { newBrowserCDPSession: async () => session, isConnected: () => true };
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await startBrowserTrace(browser, env);
+    const kept = keepBrowserTrace(browser, testInfo.outputPath('virtual-trace.json.gz'));
+    await ended;
+    await settled();
+    mock.timers.tick(20000);
+    await settled();
+    session.emit('Tracing.tracingComplete', { stream: 'stream-1', dataLossOccurred: false });
+    const result = await kept;
+    expect(result.unavailable, 'the browser finished the trace 20 s after it was asked to end it').toBeUndefined();
+    expect(result.file, JSON.stringify(result)).toBeTruthy();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a browser that never completes its trace is given up on at TRACE_COMPLETE_MS, not before, and the record says how long it waited', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const session = new EventEmitter();
+  let sawEnd;
+  const ended = new Promise((resolve) => { sawEnd = resolve; });
+  session.send = async (method) => { if (method === 'Tracing.end') sawEnd(); return {}; };
+  const browser = { newBrowserCDPSession: async () => session, isConnected: () => true };
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await startBrowserTrace(browser, { CI: 'true' });
+    const kept = keepBrowserTrace(browser, testInfo.outputPath('never-trace.json.gz'));
+    await ended;
+    await settled();
+    mock.timers.tick(TRACE_COMPLETE_MS - 1);
+    await settled();
+    const pending = Symbol('pending');
+    expect(await Promise.race([kept, Promise.resolve(pending)]), `still waiting 1 ms before ${TRACE_COMPLETE_MS} ms`).toBe(pending);
+    mock.timers.tick(1);
+    const result = await kept;
+    expect(result.file).toBeUndefined();
+    expect(result.unavailable).toBe(`the browser did not finish the trace within ${TRACE_COMPLETE_MS} ms`);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 // Keyword: flight recorder (#575). Where the rings run (CI, or QUIRE_FLIGHT=1 for the worker) a frozen
@@ -674,6 +738,51 @@ test('a hung stand-in process is read through the same path: its library frames 
     expect(stacks.mainThread.frames[0].text, 'the first frame is the sleep').toMatch(/nanosleep/);
   } finally {
     hung.kill('SIGKILL');
+  }
+});
+
+// quire#1424: a signal that reaches a process while gdb runs a call in it (here a SIGCONT, which a stack tool's detach or a resume sends)
+// stops gdb inside the call. gdb's default leaves the process in the called function, detaches, and the process runs on from a frame no
+// code made: it died, and a renderer under a test's timeout ended the test `failed` ("Target crashed") before the timeout. The signal is
+// made by gdb itself at the one call the capture makes, a hook of generate-core-file in a gdb stand-in, so no time decides the order.
+test('a signal that reaches a process in gdb\'s call leaves it as it was, and the call is counted as failed (quire#1424)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const real = whichExecutable('gdb');
+  if (!real || !whichExecutable('prlimit')) unavailable('gdb or prlimit is not installed');
+  const directory = mkdtempSync(join(tmpdir(), 'gdb-signal-'));
+  const hook = join(directory, 'hook.gdb');
+  const stand = join(directory, 'gdb');
+  // SIGCONT is 18 on Linux, the platform the capture runs on (it reads /proc)
+  writeFileSync(hook, 'define hook-generate-core-file\ncall (int)raise(18)\nend\n');
+  writeFileSync(stand, `#!/bin/sh\nexec ${real} -iex 'source ${hook}' "$@"\n`);
+  chmodSync(stand, 0o755);
+  const kept = process.env.QUIRE_STALL_GDB;
+  process.env.QUIRE_STALL_GDB = stand;
+  // a process that answers a line it is given, so that what is left of it is asked of it, not slept on
+  const target = spawn(process.execPath, ['-e', "process.stdin.on('data', (line) => process.stdout.write('echo ' + line)); console.log('ready')"], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const lines = [];
+  const waiters = [];
+  target.stdout.on('data', (chunk) => { lines.push(...chunk.toString().split('\n').filter(Boolean)); for (const wake of waiters.splice(0)) wake(); });
+  const ended = new Promise((resolve) => target.on('exit', (code, signal) => resolve(`exited (code ${code}, signal ${signal})`)));
+  const lineWith = async (text) => {
+    while (!lines.includes(text)) await Promise.race([new Promise((resolve) => waiters.push(resolve)), ended.then((how) => { throw new Error(`the process ${how} while the test waited for "${text}"`); })]);
+  };
+  try {
+    await lineWith('ready');
+    const found = await nativeStacks([{ pid: target.pid }], nativeScope(), (pid) => join(directory, `core-${pid}`));
+    if (found.unavailable) unavailable(found.unavailable);
+    const stacks = found.renderers[0].gdbStacks;
+    if (!stacks.ok && CANNOT_ATTACH.test(`${stacks.stderr}\n${stacks.text}\n${stacks.error}`)) unavailable(`gdb cannot attach on this machine: ${stacks.stderr}`);
+    expect(stacks.ok, `${stacks.error} ${stacks.stderr}`).toBe(true);
+    expect(stacks.coreCallsFailed, `the call the signal stopped is counted: ${stacks.stderr}`).toBe(1);
+    expect(found.renderers[0].core.kept, 'a core made with the call failed is not kept').toBe(false);
+    // the process is as it was: it takes a line and answers it
+    target.stdin.write('ping\n');
+    await lineWith('echo ping');
+  } finally {
+    if (kept === undefined) delete process.env.QUIRE_STALL_GDB; else process.env.QUIRE_STALL_GDB = kept;
+    target.kill('SIGKILL');
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 

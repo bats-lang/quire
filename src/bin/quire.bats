@@ -38,6 +38,7 @@ staload "sync.sats"
 staload "catalogue.sats"
 staload "catalogues.sats"
 staload "platform.sats"
+staload "look.sats"
 staload "screen_controls.sats"
 staload "reading_ruler.sats"
 staload "sharing.sats"
@@ -2063,6 +2064,10 @@ fn _typography_chosen (control: typography_control): bool =
   | ThemeDark() => let val () = set_theme_set(Fixed(Dark())) in true end
   | ThemeNight() => let val () = set_theme_set(Fixed(Night())) in true end
   | ThemeGrey() => let val () = set_theme_set(Fixed(Grey())) in true end
+  (* the look: the device's, or one whatever the device (keyword: platform look) *)
+  | DesignDevice() => let val () = set_look_set(LookAsDevice()) in true end
+  | DesignMaterial() => let val () = set_look_set(LookAlwaysMaterial()) in true end
+  | DesignApple() => let val () = set_look_set(LookAlwaysHig()) in true end
   | LayoutPages() => let val () = set_flow_set(Paged()) in true end
   | LayoutScroll() => let val () = set_flow_set(Scrolled()) in true end
   | ColumnsAuto() => let val () = set_cols_set(AutoColumns()) in true end

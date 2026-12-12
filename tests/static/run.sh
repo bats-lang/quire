@@ -13,7 +13,7 @@
 # With members named, it runs only those (CI's static groups, in
 # tests/groups.json, each run by a job of its own): `check` (bats check of
 # the app itself), `checkers` (ids.py, case_plus.py, groups.py, with their
-# fixtures, the bats lints anchors, among, pre_push_test, page_state_no_value and proofs_audit with its cases (tests/static/lints, tests/static/proofs-audit), affected_test.py, guidelines.py with its test, e2e_waits.py with its test, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
+# fixtures, the bats lints anchors, among, pre_push_test, page_state_no_value, proofs_audit and e2e_waits with their cases (tests/static/lints, tests/static/proofs-audit, tests/static/e2e_waits), affected_test.py, guidelines.py with its test, and the app's native tests), `solver`, `mutation/<module>`, and fixtures, `accept/<name>` or `reject/<name>`. With none,
 # it runs the checkers and every fixture (the mutation members, which take
 # minutes a module, only when named: mutation/<module>, see below).
 #
@@ -84,6 +84,8 @@ else
   trap 'exit 130' INT
   trap 'exit 129' HUP
 fi
+# the fixtures' memo: QUIRE_STATIC_MEMO when CI keeps every group's memo in one directory (#1408), else $TMP/memo
+memo=${QUIRE_STATIC_MEMO:-$TMP/memo}
 cold=""
 if [ "${1:-}" = --cold ]; then cold=--cold; shift; fi
 repository=$1
@@ -231,12 +233,30 @@ if env -u GIT_DIR TMPDIR="$TMP/scratch" "$lints/dist/debug/pre_push_test" "$lint
 else echo "FAIL pre_push_test:"; cat "$TMP/pre_push_test.log"; fail=1; fi
 rm -rf "$TMP/scratch"
 
-# The fixed waits of the e2e specs and the quarantine marks (e2e_waits.py, quire#976): no new
-# waitForTimeout or sleep, every old one listed with its ticket; the lint's own cases
-if python3 "$ROOT/tests/static/e2e_waits.py" "$ROOT" > "$TMP/e2e_waits.log" 2>&1; then echo "ok   e2e_waits: $(tail -1 "$TMP/e2e_waits.log")"
+# The fixed waits of the e2e specs and the quarantine marks (lints/e2e_waits, quire#976, quire#1205): no new
+# waitForTimeout or sleep and every mark names its ticket; the lint's own cases are trees under
+# tests/static/e2e_waits/ (accept/ must pass, and say its `expect` if it has one; reject/ must fail with its
+# `expect`, and with `count` findings (default 1)); the last line is `<n> fixed waits in <k> files of e2e/, <m> refused`, and
+# it exits 1 when m > 0
+if "$lints/dist/debug/e2e_waits" "$ROOT" > "$TMP/e2e_waits.log" 2>&1; then echo "ok   e2e_waits: $(tail -n 1 "$TMP/e2e_waits.log")"
 else echo "FAIL e2e_waits:"; cat "$TMP/e2e_waits.log"; fail=1; fi
-if python3 "$ROOT/tests/static/e2e_waits_test.py" > "$TMP/e2e_waits_test.log" 2>&1; then echo "ok   e2e_waits_test: $(tail -1 "$TMP/e2e_waits_test.log")"
-else echo "FAIL e2e_waits_test:"; cat "$TMP/e2e_waits_test.log"; fail=1; fi
+for d in "$ROOT"/tests/static/e2e_waits/accept/*/; do
+  [ -d "$d" ] || continue
+  n=$(basename "$d")
+  if "$lints/dist/debug/e2e_waits" "$d" > "$TMP/e2e_waits-$n.log" 2>&1 \
+     && { [ ! -f "$d/expect" ] || grep -qF -- "$(cat "$d/expect")" "$TMP/e2e_waits-$n.log"; }; then echo "ok   e2e_waits/accept/$n"
+  else echo "FAIL e2e_waits/accept/$n: should pass"; cat "$TMP/e2e_waits-$n.log"; fail=1; fi
+done
+for d in "$ROOT"/tests/static/e2e_waits/reject/*/; do
+  [ -d "$d" ] || continue
+  n=$(basename "$d")
+  count=1
+  [ ! -f "$d/count" ] || count=$(cat "$d/count")
+  if "$lints/dist/debug/e2e_waits" "$d" > "$TMP/e2e_waits-$n.log" 2>&1; then echo "FAIL e2e_waits/reject/$n: should be rejected"; fail=1
+  elif ! tail -n 1 "$TMP/e2e_waits-$n.log" | grep -q ", $count refused$"; then echo "FAIL e2e_waits/reject/$n: not $count refused"; cat "$TMP/e2e_waits-$n.log"; fail=1
+  elif grep -qF -- "$(cat "$d/expect")" "$TMP/e2e_waits-$n.log"; then echo "ok   e2e_waits/reject/$n"
+  else echo "FAIL e2e_waits/reject/$n: rejected, but not with: $(cat "$d/expect")"; cat "$TMP/e2e_waits-$n.log"; fail=1; fi
+done
 
 # The page-state script of the locked pwa package names a DevTools answer with no value
 # (lints/page_state_no_value, quire#1141, pwa#335, quire#1215; keyword: android-smoke): the cases of
@@ -334,6 +354,19 @@ for d in "$ROOT"/tests/static/glyphs/reject/*/; do
   else echo "FAIL glyphs/reject/$n: rejected, but not with: $(cat "$d/expect")"; cat "$TMP/glyphs-$n.log"; fail=1; fi
 done
 
+# The reader's stylesheet names a bundled math font for math (math_font.py,
+# quire#867, keyword: math font): the app's own root, and the checker's
+# fixtures, each a root that must fail it with its `expect`
+if python3 -B -I "$ROOT/tests/static/math_font.py" "$ROOT" > "$TMP/math_font.log" 2>&1; then echo "ok   math_font: $(tail -1 "$TMP/math_font.log")"
+else echo "FAIL math_font:"; cat "$TMP/math_font.log"; fail=1; fi
+for d in "$ROOT"/tests/static/math_font/reject/*/; do
+  [ -d "$d" ] || continue
+  n=$(basename "$d")
+  if python3 -B -I "$ROOT/tests/static/math_font.py" "$d" > "$TMP/math_font-$n.log" 2>&1; then echo "FAIL math_font/reject/$n: should be rejected"; fail=1
+  elif grep -qF -- "$(cat "$d/expect")" "$TMP/math_font-$n.log"; then echo "ok   math_font/reject/$n"
+  else echo "FAIL math_font/reject/$n: rejected, but not with: $(cat "$d/expect")"; cat "$TMP/math_font-$n.log"; fail=1; fi
+done
+
 # No :has() on an ancestor of the chapter (has_root.py, quire#538): the
 # app's own, and the checker's fixtures
 if python3 "$ROOT/tests/static/has_root.py" "$ROOT/src" > "$TMP/has_root.log" 2>&1; then echo "ok   has_root: $(tail -1 "$TMP/has_root.log")"
@@ -381,7 +414,7 @@ if (cd "$native" && bats test --only native --repository "$repository") > "$TMP/
 else echo "FAIL native tests:"; cat "$TMP/native-tests.log"; fail=1; fi
 fi
 
-# The solver's own fixtures (solver.py, quire#594): true and false statements
+# The solver's own fixtures (the bats program of tests/static/solver/runner, quire#594, quire#1209): true and false statements
 # of the shapes the proofs use, run by the patsopt on the machine (CI's is the
 # infinite-precision build; the -int build is known to accept 5 of the false
 # ones), so a move back to a solver that cannot be trusted fails here. Each reject fixture says how it is
@@ -389,7 +422,9 @@ fi
 # constants, the lemmas no mutation reaches, the guard of each dataprop constructor, the contexts the audit
 # flags) are written again from the modules and the locked packages and must be what is committed
 if named solver; then
-  if python3 "$ROOT/tests/static/solver.py" > "$TMP/solver.log" 2>&1; then echo "ok   solver: $(tail -1 "$TMP/solver.log")"
+  if ! (cd "$ROOT/tests/static/solver/runner" && bats build --only debug --repository "$repository") > "$TMP/solver-build.log" 2>&1; then
+    echo "FAIL solver: the runner does not build:"; cat "$TMP/solver-build.log"; fail=1
+  elif "$ROOT/tests/static/solver/runner/dist/debug/solver" --ats-home "$HOME/.bats/ats2" --dir "$ROOT/tests/static/solver" --work "$TMP" > "$TMP/solver.log" 2>&1; then echo "ok   solver: $(tail -1 "$TMP/solver.log")"
   else echo "FAIL solver:"; grep -v '^ok' "$TMP/solver.log"; fail=1; fi
   tool="$ROOT/tools/solver-fixtures"
   if (cd "$tool" && bats build --repository "$repository") > "$TMP/solver-fixtures-build.log" 2>&1; then
@@ -403,13 +438,13 @@ fi
 
 # The fixtures (bats-lang/bats#267): `bats fixtures` copies the checkout to
 # $TMP/app, which the check above left its build in, and keeps its memo in
-# $TMP/memo. With none named, every fixture
+# $memo. With none named, every fixture
 if [ -n "$fixtures" ]; then
   only=""
   if [ $all = no ]; then
     for member in $fixtures; do only="$only --only $member"; done
   fi
-  if (cd "$ROOT" && bats fixtures tests/static $only $cold --work "$TMP" --memo "$TMP/memo" \
+  if (cd "$ROOT" && bats fixtures tests/static $only $cold --work "$TMP" --memo "$memo" \
         --repository "$repository"); then :
   else fail=1; fi
 fi
@@ -419,7 +454,7 @@ fi
 # fixtures (it leaves its build changed) and puts each module back.
 for member in $mutation_run; do
   # the compiler's answers are kept in the group's memo (#1113, keyword: mutation memo)
-  if (cd "$app" && QUIRE_MUTATION_MEMO="$TMP/memo" BATS_CHECK="bats check --repository $repository" python3 "$ROOT/tests/static/mutation_check.py" \
+  if (cd "$app" && QUIRE_MUTATION_MEMO="$memo" BATS_CHECK="bats check --repository $repository" python3 "$ROOT/tests/static/mutation_check.py" \
         --run "$app" --root "$ROOT" $mutation_diff --known "$ROOT/tests/static/mutation_known.txt" \
         --member "$member") > "$TMP/mutation.log" 2>&1; then echo "ok   $member: $(tail -1 "$TMP/mutation.log")"
   else echo "FAIL $member:"; cat "$TMP/mutation.log"; fail=1; fi
