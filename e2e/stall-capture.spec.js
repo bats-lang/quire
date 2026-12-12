@@ -494,6 +494,51 @@ test('the kernel ring starts for a process tree, keeps its futex calls and wakeu
   }
 });
 
+// run 48927501328 (evidence-real.spec.js:695): V8's profiler thread in every renderer (quire#1422) made the ring take 3 times main's events, so a snapshot
+// outlasted its limit; its own switches, wakeups, signals and futex calls are not recorded, and a thread of another name doing the same is (quire#1427)
+test('the kernel ring leaves out what V8\'s profiler thread does, and keeps a thread of another name doing the same (quire#1427, profiler thread)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const env = { CI: 'true' };
+  const started = await startKernel(env);
+  if (!started.instance) {
+    expect(started.error, 'the ring says why it did not start').toMatch(/\w{4}/);
+    return;
+  }
+  try {
+    // two threads of a child (the ring follows this process's children), each named, each a timed futex wait and a signal to the main thread 300 times
+    const threads = [
+      'import ctypes, signal, threading',
+      'libc = ctypes.CDLL(None)',
+      'signal.signal(signal.SIGPROF, lambda *each: None)',
+      'main = threading.get_ident()',
+      'def run(name):',
+      '    libc.prctl(15, name.encode(), 0, 0, 0)',
+      '    event = threading.Event()',
+      '    for _ in range(300):',
+      '        event.wait(0.001)',
+      '        signal.pthread_kill(main, signal.SIGPROF)',
+      'each = [threading.Thread(target=run, args=(name,)) for name in ("v8:ProfEvntProc", "v8:Control")]',
+      'for thread in each: thread.start()',
+      'for thread in each: thread.join()',
+    ].join('\n');
+    const child = spawnSync('python3', ['-c', threads], { timeout: 30000 });
+    expect(child.status, String(child.stderr)).toBe(0);
+    const out = testInfo.outputPath('kernel.txt.gz');
+    const kept = await keepKernel(out, env);
+    expect(kept.error, JSON.stringify(kept)).toBeUndefined();
+    const count = { 'v8:ProfEvntProc': 0, 'v8:Control': 0 };
+    for (const line of gunzipSync(readFileSync(out)).toString('utf8').split('\n')) {
+      if (!/sched_switch|sched_wakeup|signal_generate/.test(line)) continue;
+      for (const name of Object.keys(count)) if (line.includes(name)) count[name] += 1;
+    }
+    expect(count['v8:Control'], 'the other thread\'s switches, wakeups and signals are kept').toBeGreaterThan(300);
+    expect(count['v8:ProfEvntProc'], 'the profiler thread\'s are not').toBe(0);
+  } finally {
+    const stopped = await stopKernel(started);
+    expect(stopped.removed, JSON.stringify(stopped)).toBe(true);
+  }
+});
+
 // a little work in this process: timers and a worker thread's messages are futex waits and wakes
 async function page_free_work() {
   const { Worker } = await import('node:worker_threads');
