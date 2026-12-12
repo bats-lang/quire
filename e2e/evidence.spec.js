@@ -650,7 +650,7 @@ test('the watchdog counts the CPU of the main thread, not of the process: a froz
   expect(await profiled.scan(11000), 'twelve ticks in 11 s are waiting: reported').toHaveLength(1);
 });
 
-test('a main thread found running a signal handler of V8\'s profiler is read again: the wait it goes back to is kept, in the scan and in the report (quire#1427)', async ({}, testInfo) => {
+test('a main thread found running a signal handler of V8\'s profiler, however long, keeps its wait: the tick rate decides, and the report has the scan\'s read (quire#1427)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   // a /proc of its own: the runner (100) and its renderer (200), whose main thread waits in an untimed futex and is found in a signal handler now and then
   const proc = testInfo.outputPath('proc');
@@ -663,20 +663,22 @@ test('a main thread found running a signal handler of V8\'s profiler is read aga
     writeFileSync(join(proc, String(pid), 'task', String(pid), 'syscall'), '0 0x0\n');
   }
   const futex = '202 0x7ffe9ead5e30 0x189 0x0 0x0 0x0 0xffffffff 0x7ffe9ead5ba0 0x7fdeb3e98e51\n';
-  // what the main thread's syscall file says, one text a read: the scan at 0, the scan at 5 s (running, then the futex), the scan at 11 s, the report's read of the thread (running, then the futex)
-  const said = [futex, 'running\n', futex, futex, 'running\n', futex];
+  // what the main thread's syscall file says in each scan: the futex at its first read (none at 5 s), and `running` on every read after it, however many:
+  // a handler that the scheduler keeps the thread in for as long as any re-read takes
+  const firsts = { 0: [futex], 5000: [], 11000: [futex] };
+  let answers = [];
   const main = join(proc, '200', 'task', '200', 'syscall');
-  const read = (path) => (path === main ? said.shift() ?? 'running\n' : readFileSync(path, 'utf8'));
+  const read = (path) => (path === main ? answers.shift() ?? 'running\n' : readFileSync(path, 'utf8'));
   const out = testInfo.outputPath('reports');
   const dog = new Watchdog({ root: 100, out, proc, sustainMs: 10000, stacks: false, read });
-  expect(await dog.scan(0)).toEqual([]);
-  expect(await dog.scan(5000), 'a read in the handler does not end the wait').toEqual([]);
-  const written = await dog.scan(11000);
+  const scan = (now) => { answers = [...firsts[now]]; return dog.scan(now); };
+  expect(await scan(0)).toEqual([]);
+  expect(await scan(5000), 'a scan that finds the thread in the handler on every read does not end the wait: no CPU was used').toEqual([]);
+  const written = await scan(11000);
   expect(written, 'the main thread has waited since 0').toHaveLength(1);
   const report = JSON.parse(readFileSync(join(out, written[0]), 'utf8'));
   expect(report.reason).toMatch(/process 200: the main thread has been in an untimed wait \(futex\) with no CPU used for 11000 ms/);
-  expect(report.threads.find((thread) => thread.tid === 200).syscall, 'the report\'s read of the thread is the wait it went back to').toBe(futex.trim());
-  expect(said, 'every text was read, none twice').toEqual([]);
+  expect(report.threads.find((thread) => thread.tid === 200).syscall, 'the report\'s main thread is the scan\'s read of it').toBe(futex.trim());
 });
 
 test('a watchdog run under sudo gives its output to the invoking user: the directories it makes, the heartbeat, a stall and a report (quire#767)', async ({}, testInfo) => {
