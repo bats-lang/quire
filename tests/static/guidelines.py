@@ -519,7 +519,7 @@ def lint_stall_serial(root):
 CLOCK_SPECS = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js')
 CLOCK_MARK = re.compile(r'//\s*clock:\s*\S')
 CLOCK_WAIT = re.compile(
-    r'(?<!\.setTimeout\()\btimeout:\s*(?!0\b)'  # a step's own limit: expect.poll, a child, a click (0 is the test's budget)
+    r'(?<!\.setTimeout\()\btimeout:[ \t]*(?!0\b)\S'  # a step's own limit: expect.poll, a child, a click (0 is the test's budget)
     r'|\bstallWatch\.(?:next|started|ringing|crashRecorded)\([^()]*,'  # the watch's waits take no time
     r'|\bstallWatch\.answered\([^(),]*,[^(),]*,'
     r'|(?<![.\w])setTimeout\([^\n]*,\s*[1-9]\d*\s*\)'  # a timer with a delay: a sleep or a limit
