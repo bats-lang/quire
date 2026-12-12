@@ -34,7 +34,7 @@ import {
   tableBook, novelBook, nestedBook, shortParagraphsBook, unbrokenBook, singleFileChapter, plainChapter, book,
   TAIL_WORD, DEEP_WORD, NEEDLE_WORD, CELL_PARAGRAPHS, SHORT_PARAGRAPHS, NOVEL_BYTES, NOVEL_SMALL_BYTES,
 } from './pathological-books.js';
-import { arrange, closeSearch, goToResult, openTimed, screens, searchFor, searchPanel, settled, sizedTo, slow, where } from './pathological-steps.js';
+import { arrange, closeSearch, goToResult, heldTools, openTimed, screens, searchFor, searchPanel, settled, sizedTo, slow, where } from './pathological-steps.js';
 
 const MODES = ['pages', 'scrolled', 'columns'];
 
@@ -646,4 +646,36 @@ test.describe('one paragraph of a megabyte without a space', () => {
       expect(errors).toEqual([]);
     });
   }
+
+  // quire#1326: a layout whose inputs (the chapter, the area, the settings it is rendered with) are those of the layout
+  // the reader holds is not made again. The reader's data-layouts counts the layouts made of the inputs held: closing a
+  // search that jumped returns to a place in the chapter shown, and End turns to its last page, so neither lays the
+  // megabyte out again; nor does the relayout of an area that changed and changed back, held by the page's clock so
+  // that it runs after both changes
+  test('the layouts one End after a closed search makes: none of the inputs held', async ({ page }) => {
+    test.setTimeout(sizedTo(page) < 0.5 ? 420000 : 300000);
+    const errors = await start(page);
+    await openTimed(page, unbrokenBook());
+    await arrange(page, 'pages');
+    await settled(page);
+    const layouts = () => page.locator('#reader').getAttribute('data-layouts');
+    expect(await layouts(), 'the chapter is laid out once in the arrangement chosen').toBe('1');
+    await slow(await searchFor(page, NEEDLE_WORD)).toHaveText('1 result');
+    await goToResult(page);
+    await settled(page);
+    await closeSearch(page);
+    await page.keyboard.press('End');
+    await slow.poll(async () => (await where(page)).end).toBe(true);
+    await settled(page);
+    expect(await layouts(), 'a jump to the result, the jump back and End lay the chapter out no more').toBe('1');
+    const { hold, release } = await heldTools(page);
+    const size = page.viewportSize();
+    await hold();
+    await page.setViewportSize({ width: size.width - 100, height: size.height });
+    await page.setViewportSize(size);
+    await release();
+    expect(await layouts(), 'the area as it was: the relayout keeps the layout held').toBe('1');
+    expect((await where(page)).end, 'still on the last page').toBe(true);
+    expect(errors).toEqual([]);
+  });
 });

@@ -2622,6 +2622,13 @@ fn _fragment_put (fragment: fragment): void = let
   val () = ref_exch_elt<fragment>(_fragment, cell)
 in _fragment_free(cell) end
 
+(* Whether a load is to find a fragment: its content node is found only by
+   a render (keyword: layout-held) *)
+fn _fragment_asked (): bool = let
+  val fragment = _fragment_take()
+  val asked = (case+ fragment of FragmentSome(_, _) => true | FragmentNone() => false): bool
+in let val () = _fragment_put(fragment) in asked end end
+
 (* target[j, id_len) := source[j, id_len) *)
 fun _fragment_duplicate {source_location,target_location:agz}{source_size,target_size:pos}{id_len:nat | id_len <= source_size; id_len <= target_size}{j:nat | j <= id_len} .<id_len - j>.
   (source: !$A.arr(byte, source_location, source_size), target: !$A.arr(byte, target_location, target_size), id_len: int id_len, j: int j): void =
@@ -6019,6 +6026,120 @@ fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index,
       | ~TextEitherNoRoom() => $P.ret<load_outcome>(NoRoomForChapter())
       | ~TextEitherNone() => $P.ret<load_outcome>(if generation <> !_load_generation then ChapterSuperseded() else ChapterNotRead()))
 
+(* ============================================================
+   The layout held (keyword: layout-held, quire#1326): a layout of a
+   chapter is made only when its inputs are not those of the layout the
+   reader holds, whatever asked for it (a jump back to the place shown,
+   a relayout once the area changed and changed back). Its inputs: the
+   book, the chapter, what its render takes from the settings (the
+   publisher's sizes and the reader's size, the book's styles, spreads)
+   and the area it is laid out in. A relayout asked because something
+   they do not name changed (the type, a face come in) makes new ones
+   ============================================================ *)
+
+(* The inputs of the last layout made; chapter 0 when none was. Whether
+   the page holds it: not while a render replaces the page, nor after a
+   spread's, whose facing page is loaded after it *)
+val _held_shown = ref<bool>(false)
+val _held_serial = ref<int>(0)
+val _held_chapter = ref<int>(0)
+val _held_sizes = ref<int>(0)
+val _held_size = ref<int>(0)
+val _held_styles = ref<int>(0)
+val _held_spreads = ref<bool>(false)
+val _held_width = ref<int>(0)
+val _held_height = ref<int>(0)
+
+(* How many layouts were made of the inputs held, 1 when each is made
+   once: the reader's data-layouts *)
+val _held_layouts = ref<Nat>(0)
+
+fn _sizes_code (): int = case+ set_sizes_get() of SizesInProportion() => 1 | SizesAsPublished() => 2
+
+fn _styles_code (): int = case+ set_book_styles_get() of BookStylesOn() => 1 | BookStylesOff() => 2
+
+(* Whether a layout of chapter (from 1) of the open book in an area of
+   width by height, with the settings as they are, has the inputs of the
+   last one made *)
+fn _held_is (chapter: int, width: int, height: int): bool = let
+  val size = (set_size_get()): int
+in
+  if !_held_chapter <= 0 then false
+  else if chapter <> !_held_chapter then false
+  else if book_serial() <> !_held_serial then false
+  else if _sizes_code() <> !_held_sizes then false
+  else if size <> !_held_size then false
+  else if _styles_code() <> !_held_styles then false
+  else if width <> !_held_width then false
+  else if height <> !_held_height then false
+  else if _spreads_wanted() then !_held_spreads
+  else ~(!_held_spreads)
+end
+
+(* Whether chapter (from 1) is the one shown and laid out with the inputs
+   it would be laid out with now, in the area as it is now *)
+fn _held_now (chapter: int): bool = let
+  val shown = (case+ reading_get() of @(_, _, shown, _) => shown): int
+in
+  if ~(!_held_shown) then false
+  else if shown <> chapter then false
+  else let
+    val () = _measure_literal("page")
+    val width = $DR.get_measure_w()
+    val height = $DR.get_measure_h()
+  in _held_is(chapter, width, height) end
+end
+
+(* The page does not hold the last layout made: a render replaces it, or a
+   spread's facing page is still to come *)
+fn _held_drop (): void = !_held_shown := false
+
+fn _held_layouts_show (): void = let
+  val buf = $A.alloc<byte>(16)
+  val offset = $S.int_to_str(buf, 0, 16, !_held_layouts)
+in ui_attr_buf("reader", ALayouts, buf, offset) end
+
+(* A layout made by a render and just measured (_measure_pagination): its inputs are held, and it is counted with
+   the layouts made of the same before it *)
+fn _layout_made (): void = let
+  val chapter = (case+ reading_get() of @(_, _, chapter, _) => chapter): int
+  val width = !_page_width
+  val height = !_page_height
+  val again = _held_is(chapter, width, height)
+  val count = (if again then !_held_layouts + 1 else 1): Nat
+  val () = !_held_layouts := count
+  val () = !_held_shown := true
+  val () = !_held_serial := book_serial()
+  val () = !_held_chapter := chapter
+  val () = !_held_sizes := _sizes_code()
+  val size = set_size_get()
+  val () = !_held_size := size
+  val () = !_held_styles := _styles_code()
+  val () = !_held_spreads := _spreads_wanted()
+  val () = !_held_width := width
+  val () = !_held_height := height
+in _held_layouts_show() end
+
+(* A relayout just measured the chapter shown (anew: the type or a face changed). The render's inputs stay those the
+   render took: the settings may be others now, and a relayout does not render again (the publisher's sizes were given
+   by the render; a reload asked after the settings changed makes it again, keyword: layout-held); only the area is
+   the new one *)
+fn _layout_measured (anew: bool): void = let
+  val chapter = (case+ reading_get() of @(_, _, chapter, _) => chapter): int
+  val width = !_page_width
+  val height = !_page_height
+in
+  if (if !_held_chapter <> chapter then true else book_serial() <> !_held_serial) then !_held_shown := false
+  else let
+    val again = (if anew then false else (if width = !_held_width then height = !_held_height else false)): bool
+    val count = (if again then !_held_layouts + 1 else 1): Nat
+    val () = !_held_layouts := count
+    val () = !_held_shown := true
+    val () = !_held_width := width
+    val () = !_held_height := height
+  in _held_layouts_show() end
+end
+
 (* The document's queued operations are applied, and a new document is opened: what was written is there for what follows *)
 fn _document_again {doc_location:agz} (doc: $D.document(doc_location)): [fresh:agz] $D.document(fresh) = let
   val () = $D.destroy(doc)
@@ -6073,6 +6194,7 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val @(page_id, page_id_len) = _node_id(~1)
                   val @(page_id_frozen, page_id_bytes) = $A.freeze<byte>(page_id)
                   val () = $D.remove_children(doc, page_id_bytes, page_id_len)
+                  val () = _held_drop()
                   val () = release_bytes(page_id_frozen, page_id_bytes)
                   (* the page is empty before the book's container is made in it (keyword: book container) *)
                   val () = $D.destroy(doc)
@@ -6168,6 +6290,9 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   $P.and_then<int><load_outcome>(_sheets_load(serial, file_size, chapter_name_offset, dir_len, generation), llam(_) => let
                   val () = _tcy_refit()
                   val () = _measure_pagination()
+                  val () = _layout_made()
+                  (* a spread's facing page is loaded after it: not held (keyword: layout-held) *)
+                  val () = (case+ shape of WithNext() => _held_drop() | WithPrevious() => _held_drop() | Single() => () | AloneLeft() => () | AloneRight() => ())
                   in
                   (* the facing page, on the other side; the page is
                      shown whatever becomes of it *)
@@ -6351,7 +6476,8 @@ val _chapter_asked = ref<int>(0)
 
 implement reader_chapter_asked () = !_chapter_asked
 
-fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) = let
+(* Loads chapter chapter_index and renders it (_load_chapter) *)
+fn _chapter_load {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) = let
   val () = !_chapter_asked := chapter_index + 1
   val serial = book_serial()
   val () = !_load_generation := !_load_generation + 1
@@ -6371,6 +6497,15 @@ in
   | ~ChapterNone(_) => _chapter_open(serial, chapter_index, generation)
   | ~ChapterGot(_, _, _, _, _, _, _, _, _) => _chapter_open(serial, chapter_index, generation)
 end
+
+fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) =
+  (* the chapter shown, laid out with the inputs a load would lay it out with: shown as it is, a load under way
+     superseded (keyword: layout-held, quire#1326) *)
+  if (if _fragment_asked() then false else _held_now(chapter_index + 1)) then let
+    val () = !_chapter_asked := chapter_index + 1
+    val () = !_load_generation := !_load_generation + 1
+  in $P.ret<load_outcome>(ChapterShown()) end
+  else _chapter_load(chapter_index)
 
 (* Shows the page of the chapter just loaded that target names: the
    page content node anchor is on (anchor >= 0), else page page (the last
@@ -6830,8 +6965,9 @@ in
 end
 
 (* Lays the chapter out again (the window or the type changed), keeping
-   the page on which the content at the page's top is *)
-fn _relayout (): void = let
+   the page on which the content at the page's top is; anew: the type or
+   a face changed, which the inputs of the layout held do not name *)
+fn _relayout (anew: bool): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
 in
@@ -6845,8 +6981,13 @@ in
   else let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
     (* the place is read before anything is laid out anew *)
-    val () = _tcy_refit()
-    val () = _measure_pagination()
+    (* the area as the layout held was made in (it changed and changed back): that layout is kept, its page shown
+       again (keyword: layout-held, quire#1326) *)
+    val held = (if anew then false else (case+ reading_get() of @(_, _, chapter, _) => _held_now(chapter))): bool
+    val () = (if held then () else let
+        val () = _tcy_refit()
+        val () = _measure_pagination()
+      in _layout_measured(anew) end)
     val count_now = (case+ reading_get() of @(_, page_count, _, _) => (page_count: Int)): Int
   in
     (* opening, laid out as when the place was kept: that very page, its node kept again (settle) *)
@@ -6859,7 +7000,7 @@ end
    bars the system brought back are not hidden again by it *)
 fn _relayout_for_bars (): void = let
   val () = !_bars_left_alone := true
-  val () = _relayout()
+  val () = _relayout(false)
 in !_bars_left_alone := false end
 
 (* The relayout an area's change waits out (a resize, the app's bars shown or hidden: 200 ms, the latest asks and the
@@ -6872,7 +7013,7 @@ fn _relayout_now (): void = let
   val kind = !_relayout_wait
   val () = !_relayout_generation := !_relayout_generation + 1
   val () = !_relayout_wait := 0
-in if kind = 1 then _relayout() else if kind = 2 then _relayout_for_bars() else () end
+in if kind = 1 then _relayout(false) else if kind = 2 then _relayout_for_bars() else () end
 
 (* The reader moves the page, by a key, a tap, a swipe, a hand scroll, any turn: the one place a move of the page begins
    (keyword: reader-moved, quire#1318). The relayout that waits is done first, so the move acts on the layout the area has
@@ -7883,6 +8024,8 @@ implement reader_open_at (chapter, page, pages, anchor, unread) = let
   val () = !_dated_chapter := chapter
   val () = !_dated_page := page
   val () = !_dated_pages := pages
+  (* a book opened is laid out anew: its annotations were just loaded, which the inputs held do not name (keyword: layout-held) *)
+  val () = _held_drop()
 in
   if unread then
     $P.and_then<int><load_outcome>(_book_prepare(), llam(_) =>
@@ -8666,7 +8809,7 @@ in
 end
 
 #pub fun reader_relayout (): void
-implement reader_relayout () = _relayout()
+implement reader_relayout () = _relayout(true)
 
 (* A relayout asked for after the area changed (bars: by the app's bars): its number, which the wait's end gives back
    (reader_relayout_due); a move of the reader's before the end does it at once (keyword: reader-moved) *)
