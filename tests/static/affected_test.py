@@ -298,8 +298,9 @@ class Workflow(unittest.TestCase):
 
     def test_every_job_of_this_workflow_prints_how_long_it_took_in_its_last_step(self):
         """#1113 (keyword: job clock), #1195: the last step of a job, which runs always, calls the
-        bats program tools/job-clock, which prints `job took N s` (the seconds since the runner wrote
-        the event file at the job's start), so a grep of the log of each job shows the cold run of a
+        bats program tools/job-clock, which prints `job took N s` (the seconds since the job's first
+        step: the time of the event file's directory, which the runner makes then; the file itself is
+        written again as each step starts, #1437), so a grep of the log of each job shows the cold run of a
         pin move under 1800 s. No job has shell of its own for the clock. A static group or an e2e
         group the plan ended after its first step has no compiler and prints no line. The android and
         play-internal jobs call pwa's workflows and have no steps of their own."""
