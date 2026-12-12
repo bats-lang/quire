@@ -33,12 +33,33 @@ export function parseFutexSyscall(text) {
   return { address: found[1], op: `0x${found[2]}`, timeoutPointer: `0x${found[3]}`, wait: [0, 9].includes(op & 0x7f), untimed: [0, 9].includes(op & 0x7f) && /^0+$/.test(found[3]) };
 }
 
+// x86-64's rt_sigframe: the return address at the stack pointer, the ucontext (uc_flags, uc_link, uc_stack, then the sigcontext's
+// registers in this order) and the siginfo after it; Linux's signals are 1 to 64
+const UCONTEXT_BYTES = 304n;
+const SIGCONTEXT_AT = 40n;
+const SIGCONTEXT = ['r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15', 'rdi', 'rsi', 'rbp', 'rbx', 'rdx', 'rax', 'rcx', 'rsp', 'rip'];
+const SIGNAL_MOST = 64n;
+
 /**
  * The call a thread waits in, from its /proc syscall line (`text`); `read(address, length)` gives { bytes } or { error } of the
- * thread's process. Keyword: signal frame, quire#1427.
+ * thread's process. A thread stopped (the freeze's SIGSTOP) right after the kernel set up a signal's handler, as V8's profiler
+ * signals a renderer's main thread (quire#1422), keeps the number of the call it was in but holds the handler's arguments: the
+ * signal, the siginfo and the ucontext, which lies 8 bytes above the stack pointer and 304 bytes below the siginfo. The call's
+ * arguments are then the registers the ucontext saved: { syscall, signalFrame: { signal, line } }, with the frame's error and the
+ * line as read when they cannot be read. Any other line is as read. Keyword: signal frame, quire#1427.
  */
 export async function callOfThread(text, read) {
-  return { syscall: text };
+  const words = String(text).trim().split(/\s+/);
+  if (words.length !== 9 || !/^\d+$/.test(words[0]) || !words.slice(1).every((word) => /^0x[0-9a-f]+$/.test(word))) return { syscall: text };
+  const [signal, info, context] = words.slice(1, 4).map((word) => BigInt(word));
+  if (!(signal >= 1n && signal <= SIGNAL_MOST && context === BigInt(words[7]) + 8n && info === context + UCONTEXT_BYTES)) return { syscall: text };
+  const frame = { signal: Number(signal), line: text };
+  const length = SIGCONTEXT.length * 8;
+  const saved = await read(`0x${(context + SIGCONTEXT_AT).toString(16)}`, length);
+  const bytes = saved && !saved.error && typeof saved.bytes === 'string' ? Buffer.from(saved.bytes, 'hex') : null;
+  if (!bytes || bytes.length < length) return { syscall: text, signalFrame: { ...frame, error: (saved && saved.error) || `${bytes ? bytes.length : 0} of ${length} bytes read` } };
+  const register = (name) => `0x${bytes.readBigUInt64LE(SIGCONTEXT.indexOf(name) * 8).toString(16)}`;
+  return { syscall: [words[0], ...['rdi', 'rsi', 'rdx', 'r10', 'r8', 'r9', 'rsp', 'rip'].map(register)].join(' '), signalFrame: frame };
 }
 
 /**
