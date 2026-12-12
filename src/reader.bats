@@ -420,9 +420,21 @@ in
   else (size_after / chapter_size) * page_count + (size_after - (size_after / chapter_size) * chapter_size) * page_count / chapter_size
 end
 
+(* Whether slices of the chapter shown are still to be made: its pages are those of what is in the page so far *)
+(* keyword: render-slice *)
+val _count_pending = ref<bool>(false)
+
 (* The footer's readouts (the setting rd), each naming its scope. The
    times are there only once the reading speed is known. *)
 fn _readout_ok (readout: readout, page: Int, page_count: Int, chapter_index: Int): bool =
+  (* the chapter's pages are not all known while slices are to come: only the readouts that need no total (keyword: render-slice) *)
+  if !_count_pending then (case+ readout of
+    | PageOfPages() => true
+    | ChapterOfChapters() => true
+    | PagesLeft() => false
+    | TimeLeftInChapter() => false
+    | TimeLeftInBook() => false)
+  else
   case+ readout of
   | TimeLeftInChapter() => _speed_known()
   | TimeLeftInBook() => (if _speed_known() then _rest_pages(chapter_index, page_count) >= 0 else false)
@@ -430,10 +442,13 @@ fn _readout_ok (readout: readout, page: Int, page_count: Int, chapter_index: Int
   | PageOfPages() => true
   | ChapterOfChapters() => true
 
+(* The readout that can always be shown: pages left, or the page's place while the chapter's pages are not all known *)
+fn _readout_floor (): readout = if !_count_pending then PageOfPages() else PagesLeft()
+
 (* The readout shown: the one chosen, or pages left when it cannot be *)
 fn _readout_shown (page: Int, page_count: Int, chapter_index: Int): readout = let
   val readout = set_rd_get()
-in if _readout_ok(readout, page, page_count, chapter_index) then readout else PagesLeft() end
+in if _readout_ok(readout, page, page_count, chapter_index) then readout else _readout_floor() end
 
 (* The readout a tap turns to from the one given, in the footer's order *)
 fn _readout_next (readout: readout): readout =
@@ -451,7 +466,7 @@ in
   if _readout_ok(next, page, page_count, chapter_index) then next
   else let
     val after_next = _readout_next(next)
-  in if _readout_ok(after_next, page, page_count, chapter_index) then after_next else PagesLeft() end
+  in if _readout_ok(after_next, page, page_count, chapter_index) then after_next else _readout_floor() end
 end
 
 (* " · " (5 bytes, from a no-break space, 0xC2 0xA0, since a space
@@ -509,6 +524,10 @@ fn _put_page_of {l:agz}{at:nat | at + 55 <= 96}
         val offset = _put(buf, offset, " of ")
         val offset = $S.int_to_str(buf, offset, 96, chapter_count)
       in _put(buf, offset, " in book") end)
+  else if !_count_pending then let
+    (* the total is not known yet: the place alone, "3 in chapter" (keyword: render-slice) *)
+    val offset = $S.int_to_str(buf, at, 96, (if _spread() then 2 * page + 1 else page + 1): Int)
+  in _put(buf, offset, " in chapter") end
   else if _spread() then let
     val offset = $S.int_to_str(buf, at, 96, 2 * page + 1)
     (* an en dash *)
@@ -526,7 +545,9 @@ fn _put_page_of {l:agz}{at:nat | at + 55 <= 96}
 (* "34% of chapter", for a page (from 0) of page_count, at buf[at, end_at): scrolled,
    where the screenful shown is in the chapter *)
 fn _put_chapter_percent {l:agz}{at:nat | at + 40 <= 96}
-  (buf: !$A.arr(byte, l, 96), at: int at, page: Int, page_count: Int): [end_at:nat | end_at <= at + 26] int end_at = let
+  (buf: !$A.arr(byte, l, 96), at: int at, page: Int, page_count: Int): [end_at:nat | end_at <= at + 26] int end_at =
+  (* the chapter's length is not known yet: no percentage (keyword: render-slice) *)
+  if !_count_pending then _put(buf, at, "opening chapter") else let
   val percent = (if page_count <= 1 then 100 else if page <= 0 then 0 else if page >= page_count - 1 then 100 else page * 100 / (page_count - 1)): Int
   val offset = $S.int_to_str(buf, at, 96, percent)
 in _put(buf, offset, "% of chapter") end
@@ -625,7 +646,8 @@ fn _show_footer {current_page,total,chapter,chapter_count:nat} (current_page: in
   val offset = _put_separator(buf, 0)
   val offset = _put_readout(buf, offset, _readout_shown(current_page, total, chapter_index), current_page, total, chapter, chapter_count)
   val () = _set_text_of("footer-readout", buf, offset)
-  val thousandth = _permille(chapter_index, current_page, total)
+  (* the chapter's pages are not all known: the book's percentage is the chapter's start (keyword: render-slice) *)
+  val thousandth = (if !_count_pending then _permille(chapter_index, 0, 1) else _permille(chapter_index, current_page, total)): [thousandth:nat | thousandth <= 1000] int thousandth
   (* " · ", the percentage (at most 11) and "% of book" *)
   val buf = $A.alloc<byte>(32)
   val offset = _put_separator(buf, 0)
@@ -3861,9 +3883,6 @@ val _slice_resuming = ref<bool>(false)
 (* Whether the next chapter loaded is to be built in slices: its target is its first page (_goto) *)
 val _slice_wanted = ref<bool>(false)
 
-(* Whether slices of the chapter shown are still to be made: its pages are those of what is in the page so far *)
-val _count_pending = ref<bool>(false)
-
 (* The first slice and the later ones, in content nodes: the first fills a screen with room to spare, the later ones are
    as many as a task of a few tens of milliseconds makes *)
 #define SLICE_FIRST_NODES 120
@@ -6768,6 +6787,9 @@ fun _slice_all {fuel:nat} .<fuel>. (fuel: int fuel): void =
   else if _slice_run() > 0 then _slice_all(fuel - 1)
   else ()
 
+(* The chapter all in the page now, for what needs all its pages: a move past the pages counted so far, a layout anew (keyword: render-slice) *)
+fn _complete_now (): void = if !_count_pending then _slice_all(100000000) else ()
+
 (* The slices after the first, each in a task of its own: the browser paints and answers input between them *)
 fun _slice_tick {fuel:nat} .<fuel>. (fuel: int fuel): void =
   if fuel <= 0 then ()
@@ -7085,6 +7107,8 @@ end
 (* The next page: in this chapter, else the next chapter's first *)
 fn _page_next(): void = let
   val () = !_anchor_kept := ~1
+  (* on the last page counted so far, the rest of the chapter is put in the page first (keyword: render-slice) *)
+  val () = (case+ reading_get() of @(page, page_count, _, _) => if page + 1 >= page_count then _complete_now() else ())
 in
   case+ reading_get() of
   | @(page, page_count, chapter, chapter_count) =>
@@ -7144,6 +7168,7 @@ end
 fn _relayout (anew: bool): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
+  val () = _complete_now()
 in
   (* no chapter shown yet (a reload, a first open): nothing is laid out, and the chapter measures itself as it is shown;
      a layout now painted an empty place in the indicator (keyword: indicator-titled, quire#1227) *)
