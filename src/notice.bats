@@ -972,19 +972,20 @@ implement notice_view_found (found) = !_view_found := found
 (* A stored book's file is gone; records is how many records the library holds *)
 #pub fn notice_say_book_lost (records: int): void
 
-fn _store_word (found: store_found): string =
+fn _put_found {l:agz}{at:nat | at <= DETAILS_MAX}
+  (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, found: store_found): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop =
   case+ found of
-  | StoreHeld() => "held"
-  | StoreEmpty() => "empty"
-  | StoreUnread() => "unread"
+  | StoreHeld() => _put_detail(out, at, "held")
+  | StoreEmpty() => _put_detail(out, at, "empty")
+  | StoreUnread() => _put_detail(out, at, "unread")
 
 fn _put_stores {l:agz}{at:nat | at <= DETAILS_MAX}
   (out: !$A.arr(byte, l, DETAILS_MAX), at: int at): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop = let
   val at = _put_counted(out, at, "\nLibrary records:", !_records_held, true)
   val at = _put_detail(out, at, "\nSettings: ")
-  val at = _put_detail(out, at, _store_word(!_settings_found))
+  val at = _put_found(out, at, !_settings_found)
   val at = _put_detail(out, at, "\nKept view: ")
-in _put_detail(out, at, _store_word(!_view_found)) end
+in _put_found(out, at, !_view_found) end
 
 fn _put_records {l:agz}{at:nat | at <= DETAILS_MAX}
   (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, source: detail_source)
