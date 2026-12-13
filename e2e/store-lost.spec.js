@@ -44,6 +44,6 @@ test('a book whose file is gone, with the records, settings and view kept: the r
   expect(report).toMatch(/\nLibrary records: 1\n/);
   // the record exists only once a setting was changed or saved: the line says which, whichever it is
   expect(report).toMatch(/\nSettings: (held|empty)\n/);
-  expect(report).toMatch(/\nKept view: held\n/);
+  expect(report).toMatch(/\nKept view: held$/);
   await expect(card(page, 'Vanished')).toBeVisible();
 });
