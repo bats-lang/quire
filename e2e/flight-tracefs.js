@@ -259,12 +259,15 @@ function newestWithin(segments, budget) {
   return chosen;
 }
 
+// clock: a stream of the capture that runs as root outside any test: its 'finish' or 'error' ends it, and the readers and writers are ended on every outcome
 const closed = (stream) => new Promise((resolve, reject) => { stream.once('finish', resolve); stream.once('error', reject); });
+// clock: a reader of the ring that ends with its pipe or when the capture ends it on every outcome (ring readers); the capture runs as root outside any test
 const ended = (child) => new Promise((resolve) => child.on('close', (code) => resolve(code)));
 
 /** Writes the bytes of `file` into `sink`, waiting for it when it is full (a sink that is a pipe nobody reads yet holds this up, as it should). */
 async function copyInto(file, sink, failed) {
   // `failed` rejects when the sink errors: a sink that cannot be written never drains, and waiting for 'drain' alone would wait for ever
+  // clock: a sink nobody reads yet holds the copy until it is read, and `failed` ends it when the sink errors: the capture runs as root outside any test
   for await (const chunk of createReadStream(file)) { if (!sink.write(chunk)) await Promise.race([once(sink, 'drain'), failed]); }
 }
 
@@ -328,6 +331,7 @@ async function capture({ instance, out, lines, dir, swap, clear }) {
     reader.stdout.on('data', (piece) => { end = Buffer.concat([end, piece]).subarray(-16384); });
     reader.stdout.pipe(gzip.stdin);
     // a sink or a segment that cannot be written ends the wait at once (the finally ends the readers)
+    // clock: the capture's own pipeline, ended by its readers' exits or by a sink that cannot be written; it runs as root outside any test and its caller's wait is the test's budget (rootLimit is null)
     const codes = await Promise.race([Promise.all([ended(reader), ended(gzip)]), sinkClosed.then(() => new Promise(() => {})), teeClosed.then(() => new Promise(() => {}))]);
     if (codes[0] !== 0 || codes[1] !== 0) return { error: `cat exited ${codes[0]}, gzip exited ${codes[1]}` };
     if (tee) tee.end();

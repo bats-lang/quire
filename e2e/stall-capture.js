@@ -142,6 +142,7 @@ export const NATIVE_MOST_MS = FLIGHT_MOST_MS + COMMAND_MS + (3 * COMMAND_MS + CP
 async function within(promise, ms) {
   const started = Date.now();
   let timer;
+  // clock: a DevTools command or a page's evaluate that a frozen page may never answer: COMMAND_MS and ANSWER_MS end the wait (the watch's own, outside the test's steps)
   const silent = new Promise((resolve) => { timer = setTimeout(() => resolve({ answered: false, ms }), ms); });
   const outcome = Promise.resolve(promise).then(
     (value) => ({ answered: true, ms: Date.now() - started, value }),
@@ -440,6 +441,7 @@ export async function rendererCpu(browser, ms) {
  * `timeout` is the one that ends the command, `ms` being the later backstop.
  */
 function run(command, args, ms, env, scope) {
+  // clock: a child that ends by itself, or at `ms` where it has one (a frozen renderer's gdb and stack tools); the watch's teardown (`scope.abort`) ends the rest
   return new Promise((resolve) => {
     const started = Date.now();
     const done = (outcome) => resolve({ stdout: '', stderr: '', timedOut: false, ...outcome, ms: Date.now() - started });

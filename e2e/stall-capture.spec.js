@@ -17,7 +17,7 @@
 import { createServer } from 'node:http';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
-import { EventEmitter, once } from 'node:events';
+import { EventEmitter } from 'node:events';
 import { mock } from 'node:test';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -29,11 +29,11 @@ import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
-import { ended } from './budget-wait.js';
+import { ended, eventOf, gate, untilEvent, whenEnded } from './budget-wait.js';
 import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
 
-/** Resolves when the child has been started (its program is running). */
-const started = (child) => once(child, 'spawn');
+/** Resolves when the child has been started (its program is running): a wait of untilEvent, under the test's budget. */
+const started = (testInfo, child) => eventOf(testInfo, child, 'spawn', 'the child did not start');
 
 const LOOPS = `<!doctype html><title>Endless loops</title><script>
 function spinForever() { let turns = 0; for (;;) { turns += 1; } }
@@ -337,10 +337,9 @@ test('the wait for Chrome\'s trace to complete is not given up after 15 s, the t
   desktopOnly(testInfo);
   const env = { CI: 'true' };
   const session = new EventEmitter();
-  let sawEnd;
-  const ended = new Promise((resolve) => { sawEnd = resolve; });
+  const traceEnded = gate(testInfo, 'Tracing.end was sent');
   session.send = async (method) => {
-    if (method === 'Tracing.end') { sawEnd(); return {}; }
+    if (method === 'Tracing.end') { traceEnded.open(); return {}; }
     if (method === 'IO.read') return { data: '{"traceEvents":[]}', eof: true, base64Encoded: false };
     return {};
   };
@@ -350,7 +349,7 @@ test('the wait for Chrome\'s trace to complete is not given up after 15 s, the t
   try {
     await startBrowserTrace(browser, env);
     const kept = keepBrowserTrace(browser, testInfo.outputPath('virtual-trace.json.gz'));
-    await ended;
+    await traceEnded.wait();
     await settled();
     mock.timers.tick(20000);
     await settled();
@@ -366,16 +365,15 @@ test('the wait for Chrome\'s trace to complete is not given up after 15 s, the t
 test('a browser that never completes its trace is given up on at TRACE_COMPLETE_MS, not before, and the record says how long it waited', async ({}, testInfo) => {
   desktopOnly(testInfo);
   const session = new EventEmitter();
-  let sawEnd;
-  const ended = new Promise((resolve) => { sawEnd = resolve; });
-  session.send = async (method) => { if (method === 'Tracing.end') sawEnd(); return {}; };
+  const traceEnded = gate(testInfo, 'Tracing.end was sent');
+  session.send = async (method) => { if (method === 'Tracing.end') traceEnded.open(); return {}; };
   const browser = { newBrowserCDPSession: async () => session, isConnected: () => true };
   const settled = () => new Promise((resolve) => setImmediate(resolve));
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     await startBrowserTrace(browser, { CI: 'true' });
     const kept = keepBrowserTrace(browser, testInfo.outputPath('never-trace.json.gz'));
-    await ended;
+    await traceEnded.wait();
     await settled();
     mock.timers.tick(TRACE_COMPLETE_MS - 1);
     await settled();
@@ -480,7 +478,7 @@ test('the kernel ring starts for a process tree, keeps its futex calls and wakeu
   try {
     expect(env.QUIRE_FLIGHT_INSTANCE).toBe(started.instance);
     // this process is the tree's root: its own waits and wakeups are the record (a worker's message is both)
-    await page_free_work();
+    await page_free_work(testInfo);
     const out = testInfo.outputPath('kernel.txt.gz');
     const kept = await keepKernel(out, env);
     expect(kept.error, JSON.stringify(kept)).toBeUndefined();
@@ -546,10 +544,10 @@ test('the kernel ring leaves out what V8\'s profiler thread does, and keeps a th
 });
 
 // a little work in this process: timers and a worker thread's messages are futex waits and wakes
-async function page_free_work() {
+async function page_free_work(testInfo) {
   const { Worker } = await import('node:worker_threads');
   const worker = new Worker('require("worker_threads").parentPort.postMessage(1)', { eval: true });
-  await new Promise((resolve) => worker.once('message', resolve));
+  await eventOf(testInfo, worker, 'message', 'the worker answered');
   await worker.terminate();
 }
 
@@ -634,7 +632,7 @@ test('without gdb the stacks come from eu-stack, else pstack, else the capture s
   const kept = process.env.QUIRE_STALL_GDB;
   process.env.QUIRE_STALL_GDB = NO_GDB;
   try {
-    await started(hung);   // the program is running, not on its way to it
+    await started(testInfo, hung);   // the program is running, not on its way to it
     const FRAMES = 'echo "PID $2 - process"; echo "TID $2:"; echo "#0  0x00007f0000001000 - /lib/libc.so.6 + 0x1000 nanosleep"; echo "#1  0x0000555500002000 - /usr/bin/sleep + 0x2000 main"';
     // eu-stack answers: it is used, pstack is not asked
     const first = await withTools({ 'eu-stack': FRAMES, pstack: 'echo "#0 pstack should not run"' }, () => nativeStacks([{ pid: hung.pid }], nativeScope()));
@@ -671,7 +669,7 @@ test('a stack tool that prints frames and exits 1, or prints pstack\'s lines, ha
   const kept = process.env.QUIRE_STALL_GDB;
   process.env.QUIRE_STALL_GDB = NO_GDB;
   try {
-    await started(hung);   // the program is running, not on its way to it
+    await started(testInfo, hung);   // the program is running, not on its way to it
     const UNWOUND = 'echo "TID $2:"; echo "#0  0x00007f0000001000 nanosleep - /lib/libc.so.6"; echo "eu-stack: tid 9: no matching address range" >&2; exit 1';
     const partial = await withTools({ 'eu-stack': UNWOUND, pstack: 'echo "#0 pstack should not run"' }, () => nativeStacks([{ pid: hung.pid }], nativeScope()));
     expect(partial.renderers[0].userSpaceStacks, 'frames with exit code 1 are stacks').toBe('eu-stack');
@@ -694,7 +692,7 @@ test('the real eu-stack and pstack give the stacks of a hung process when gdb do
   const kept = process.env.QUIRE_STALL_GDB;
   process.env.QUIRE_STALL_GDB = NO_GDB;
   try {
-    await started(hung);   // the program is running, not on its way to it
+    await started(testInfo, hung);   // the program is running, not on its way to it
     const real = await nativeStacks([{ pid: hung.pid }], nativeScope());
     if (real.renderers[0].userSpaceStacks.startsWith('not available') && CANNOT_ATTACH.test(real.renderers[0].fallbackStacks.tried.map((each) => each.stderr).join('\n'))) unavailable('the kernel does not let this user attach');
     expect(real.renderers[0].userSpaceStacks).toBe('eu-stack');
@@ -717,7 +715,7 @@ test('the browser and GPU processes are asked for their stacks by the fallback t
   const kept = process.env.QUIRE_STALL_GDB;
   process.env.QUIRE_STALL_GDB = NO_GDB;
   try {
-    await started(utility);   // the program is running, not on its way to it
+    await started(testInfo, utility);   // the program is running, not on its way to it
     const FRAMES = 'echo "TID $2:"; echo "#0  0x00007f0000001000 nanosleep - /lib/libc.so.6"; echo "#1  0x0000555500002000 main - /usr/bin/sleep"';
     const others = [
       { pid: browser.pid, type: 'browser', cpuSeconds: 0 },
@@ -753,7 +751,7 @@ test('the real eu-stack gives a browser or GPU process\'s stacks, and leaves the
   const kept = process.env.QUIRE_STALL_GDB;
   process.env.QUIRE_STALL_GDB = NO_GDB;
   try {
-    await started(gpu);   // the program is running, not on its way to it
+    await started(testInfo, gpu);   // the program is running, not on its way to it
     const found = await nativeStacks([], nativeScope(), null, [{ pid: browser.pid, type: 'browser', cpuSeconds: 0 }, { pid: gpu.pid, type: 'GPU', cpuSeconds: 0 }]);
     expect(found.browserProcesses.length).toBe(2);
     for (const other of found.browserProcesses) {
@@ -824,7 +822,7 @@ test('a hung stand-in process is read through the same path: its library frames 
   // a process that is hung for good (it sleeps), in the same sudo and gdb path as a renderer
   const hung = spawn('sleep', ['300'], { stdio: 'ignore' });
   try {
-    await started(hung);   // the program is running, not on its way to it
+    await started(testInfo, hung);   // the program is running, not on its way to it
     const found = await nativeStacks([{ pid: hung.pid }], nativeScope());
     if (found.unavailable) unavailable(found.unavailable);
     const stacks = found.renderers[0].gdbStacks;
@@ -859,10 +857,14 @@ test('a signal that reaches a process in gdb\'s call leaves it as it was, and th
   const lines = [];
   const waiters = [];
   target.stdout.on('data', (chunk) => { lines.push(...chunk.toString().split('\n').filter(Boolean)); for (const wake of waiters.splice(0)) wake(); });
-  const ended = new Promise((resolve) => target.on('exit', (code, signal) => resolve(`exited (code ${code}, signal ${signal})`)));
-  const lineWith = async (text) => {
-    while (!lines.includes(text)) await Promise.race([new Promise((resolve) => waiters.push(resolve)), ended.then((how) => { throw new Error(`the process ${how} while the test waited for "${text}"`); })]);
-  };
+  let exitedHow;
+  whenEnded(target, (code, signal) => { exitedHow = `exited (code ${code}, signal ${signal})`; for (const wake of waiters.splice(0)) wake(); });
+  const lineWith = (text) => untilEvent(testInfo, {
+    ready: () => { if (lines.includes(text)) return true; if (exitedHow) throw new Error(`the process ${exitedHow} while the test waited for "${text}"`); return undefined; },
+    subscribe: (wake) => { let live = true; const hook = () => { if (live) { wake(); waiters.push(hook); } }; waiters.push(hook); return () => { live = false; }; },
+    what: `the process wrote "${text}"`,
+    describe: () => `lines ${JSON.stringify(lines)}`,
+  });
   try {
     await lineWith('ready');
     const found = await nativeStacks([{ pid: target.pid }], nativeScope(), (pid) => join(directory, `core-${pid}`));
@@ -1005,7 +1007,7 @@ test('teardown ends a gdb attached to a hung renderer: gdb lets go and the rende
   desktopOnly(testInfo);
   stallWatch.state.cutOnPurpose = 'whole capture'; // this test ends the whole capture itself (a gdb that stays), before it keeps anything: nothing of it is owed
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
-  const real = spawnSync('sh', ['-c', 'command -v gdb'], { encoding: 'utf8' }).stdout.trim();
+  const real = (await ended(testInfo, 'sh', ['-c', 'command -v gdb'])).stdout.trim();
   if (!real) unavailable('gdb is not installed on this machine');
   // A gdb that is the real one, attached to the renderer, and then stays (a `shell sleep` after its
   // commands), named by QUIRE_STALL_GDB (an absolute path: the capture runs it under sudo, whose PATH is
@@ -1042,6 +1044,7 @@ test('teardown ends a gdb attached to a hung renderer: gdb lets go and the rende
     ''].join('\n'));
   chmodSync(standIn, 0o755);
   const kept = process.env.QUIRE_STALL_GDB;
+  // clock: ps ends by itself at once and is read in the polls of the test, under its budget; it is no wait for anything that may never answer
   const processes = () => spawnSync('ps', ['-eo', 'stat=,args='], { encoding: 'utf8' }).stdout.split('\n').map((line) => line.trim());
   const staying = () => processes().filter((line) => new RegExp(`^[^Z]\\S*\\s+sleep ${marker}$`).test(line)).join('\n');
   // gdb (its command ends in the stay's `shell sleep <marker>`) and the `timeout` that runs the stand-in (its path)
@@ -1071,6 +1074,7 @@ test('teardown ends a gdb attached to a hung renderer: gdb lets go and the rende
     await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
   } finally {
     if (hung) hung.release();
+    // clock: pkill ends by itself at once, in the cleanup of a test whose budget may be over (an untilEvent there would hide the failure)
     spawnSync('pkill', ['-KILL', '-f', `sleep ${marker}`]);
     if (kept === undefined) delete process.env.QUIRE_STALL_GDB; else process.env.QUIRE_STALL_GDB = kept;
   }

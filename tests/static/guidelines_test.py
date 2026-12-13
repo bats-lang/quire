@@ -1625,7 +1625,7 @@ class BudgetWait(unittest.TestCase):
     """The wait of the recorder specs is given what Playwright's TestInfo has (`timeout`, `duration`, no start time), as the fixture gives it (quire#1445)."""
 
     SCRIPT = """
-import { testBegan, budgetEnd, untilEvent, ended } from './e2e/budget-wait.js';
+import { testBegan, budgetEnd, untilEvent, ended, gate, eventOf } from './e2e/budget-wait.js';
 const testInfo = { timeout: 3100, duration: 0, title: 'a test' };
 testBegan(testInfo);
 const end = budgetEnd(testInfo);
@@ -1661,6 +1661,19 @@ try {
 } catch (error) {
   if (!/the child .*process\.stdout\.write.* did not end: the test's budget of 3200 ms is nearly over; state: pid \d+, stdout so far "half"/.test(error.message)) throw error;
 }
+// a gate is opened by the event the test arranges, and an event of an emitter is a wait too
+const gated = gate(roomy, 'the gate');
+setTimeout(() => gated.open(), 20);
+await gated.wait();
+const { EventEmitter } = await import('node:events');
+const emitter = new EventEmitter();
+setTimeout(() => emitter.emit('said', 4, 5), 20);
+const [first, second] = await eventOf(roomy, emitter, 'said', 'the emitter said');
+if (first !== 4 || second !== 5) throw new Error('the event was not answered');
+setTimeout(() => emitter.emit('error', new Error('worker failed')), 20);
+try { await eventOf(roomy, emitter, 'message', 'a message', 'error'); throw new Error('the failure did not reject'); } catch (error) { if (error.message !== 'worker failed') throw error; }
+// a gate nobody opens fails at the budget and says what it waited for
+try { await gate(short, 'the gate nobody opens').wait(); throw new Error('the gate did not fail'); } catch (error) { if (!/the gate nobody opens: the test's budget of 3200 ms is nearly over/.test(error.message)) throw error; }
 console.log('ok');
 """
 
@@ -1670,6 +1683,54 @@ console.log('ok');
         done = subprocess.run(["node", "--input-type=module", "-e", self.SCRIPT], cwd=root, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("ok", done.stdout)
+
+
+class BareWaits(unittest.TestCase):
+    """quire#1445 (keyword: bare wait): a wait of the recorder's files that is not untilEvent or ended is found unless it says why; a limit no call uses is found."""
+
+    def scratch(self, files):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        os.makedirs(os.path.join(directory.name, 'e2e'))
+        for name, text in files.items():
+            with open(os.path.join(directory.name, 'e2e', name), 'w', encoding='utf-8') as handle:
+                handle.write(text)
+        return directory.name
+
+    def test_the_repository_has_none(self):
+        self.assertEqual(gl.lint_bare_waits(gl.ROOT), [])
+        self.assertEqual(gl.lint_unused_limits(gl.ROOT), [])
+
+    def test_each_form_of_a_bare_wait_is_found_with_its_line(self):
+        for line in ("await new Promise((resolve) => { child.on('close', resolve); });", "child.on('exit', (code) => done(code));", "await once(child, 'spawn');",
+                     "worker.once('message', resolve);", "const built = spawnSync('gcc', args);", "execFileSync('x', []);", "execSync('x');", "await page.waitForTimeout(100);"):
+            root = self.scratch({'evidence.spec.js': 'test(1);\n' + line + '\n'})
+            found = gl.lint_bare_waits(root)
+            self.assertEqual(len(found), 1, line)
+            self.assertIn('e2e/evidence.spec.js:2:', found[0])
+
+    def test_a_wait_with_its_reason_a_listening_server_and_page_code_are_not_found(self):
+        for text in ("// clock: ps ends by itself at once\nspawnSync('ps', []);\n", "spawnSync('ps', []); // clock: ends by itself at once\n",
+                     "await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));\n", "await page.evaluate(() => new Promise((done) => setTimeout(done, 1)));\n",
+                     "await ended(testInfo, 'gcc', []);\n", "await untilEvent(testInfo, { ready, subscribe, what });\n", "// spawnSync(\n"):
+            root = self.scratch({'stall-capture.spec.js': text})
+            self.assertEqual(gl.lint_bare_waits(root), [], text)
+
+    def test_a_wait_of_the_other_recorder_files_is_found_and_budget_wait_is_not_looked_at(self):
+        root = self.scratch({'flight-tracefs.js': 'const a = new Promise(() => {});\n', 'budget-wait.js': 'const b = new Promise(() => {});\n'})
+        found = gl.lint_bare_waits(root)
+        self.assertEqual(len(found), 1)
+        self.assertIn('e2e/flight-tracefs.js:1:', found[0])
+
+    def test_a_limit_constant_no_call_uses_is_found_and_one_used_through_another_is_not(self):
+        root = self.scratch({'stall-capture.js': 'const LEFT_MS = 5000;\nconst ROOM_MS = 60000;\nexport const MOST_MS = ROOM_MS + 1;\nawait within(p, ROOM_MS);\n',
+                             'evidence.spec.js': 'test.setTimeout(testInfo.timeout + MOST_MS);\n'})
+        found = gl.lint_unused_limits(root)
+        self.assertEqual(len(found), 1)
+        self.assertIn('LEFT_MS is used by no call', found[0])
+        self.assertIn('e2e/stall-capture.js:1:', found[0])
+        used = self.scratch({'stall-capture.js': 'const ONLY_MS = 5;\nexport const SUM_MS = ONLY_MS + 1;\n', 'evidence.spec.js': 'test.setTimeout(SUM_MS);\n'})
+        self.assertEqual(gl.lint_unused_limits(used), [])
 
 
 class RecorderClocks(unittest.TestCase):

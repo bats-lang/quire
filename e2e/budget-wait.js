@@ -76,3 +76,48 @@ export async function ended(testInfo, command, args, options = {}) {
     if (!outcome) child.kill('SIGKILL');
   }
 }
+
+/**
+ * A gate the test opens by an event it arranges (a server got its connection, a write was made): `open()` from the event, `wait()` for it, which is a wait of
+ * `untilEvent` (the test's budget is the only limit and a wait that reaches it says `what`).
+ */
+export function gate(testInfo, what) {
+  let opened = false;
+  let wake = () => {};
+  return {
+    open() { opened = true; wake(); },
+    wait: () => untilEvent(testInfo, { ready: () => (opened ? true : undefined), subscribe: (woken) => { wake = woken; return () => { wake = () => {}; }; }, what, describe: () => 'not opened' }),
+  };
+}
+
+/**
+ * The first `event` of an emitter (its arguments, as an array), as a wait of `untilEvent`; when `failOn` is an event name that comes first, the wait rejects with its
+ * first argument (a worker's `error`).
+ */
+export async function eventOf(testInfo, emitter, event, what, failOn) {
+  let got;
+  let failure;
+  let wake = () => {};
+  const arrived = (...args) => { got = { args }; wake(); };
+  const failed = (error) => { failure = { error }; wake(); };
+  emitter.once(event, arrived);
+  if (failOn) emitter.once(failOn, failed);
+  try {
+    const value = await untilEvent(testInfo, {
+      ready: () => got || failure,
+      subscribe: (woken) => { wake = woken; return () => { wake = () => {}; }; },
+      what,
+      describe: () => `no ${event}${failOn ? ` or ${failOn}` : ''} came`,
+    });
+    if (value.error !== undefined) throw value.error;
+    return value.args;
+  } finally {
+    emitter.off(event, arrived);
+    if (failOn) emitter.off(failOn, failed);
+  }
+}
+
+/** Calls `done(status, signal)` when the child has closed: the event a caller turns into a wait with `gate` or `untilEvent`. */
+export function whenEnded(child, done) {
+  child.on('close', done);
+}

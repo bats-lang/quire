@@ -555,8 +555,81 @@ def lint_recorder_clocks(root):
     return findings
 
 
+BARE_WAIT_FILES = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js', 'e2e/flight-recorder.js', 'e2e/flight-tracefs.js', 'e2e/stall-capture.js')
+BARE_WAIT = re.compile(
+    r"\bnew Promise\("  # a promise resolved by something the code arranges
+    r"|\.on\(\s*'(?:close|exit)'"  # a child's end
+    r"|\bonce\(|\.once\("  # one event of an emitter
+    r"|\b(?:spawnSync|execFileSync|execSync)\("  # a call that holds the thread until a child ends
+    r"|\bwaitForTimeout\("
+)
+# code that runs in the page or in a child (a string), and the two promises that end by themselves in this process at once (a listening socket, a turn of the event loop)
+BARE_WAIT_SKIP = re.compile(r"expression:|page\.evaluate|addInitScript|evaluateOnNewDocument|\bSCRIPT\b|response\.end\(|server\.listen\(|setImmediate\(|^\s*(?:\/\/|\*|\/\*)")
+MS_CONSTANT = re.compile(r'^(?:export\s+)?const\s+([A-Z][A-Z0-9_]*_MS)\s*=', re.M)
+
+
+def lint_bare_waits(root):
+    """quire#1445 (keyword: bare wait): the recorder's specs and helpers wait for a child or an event through `untilEvent` or `ended` (e2e/budget-wait.js), whose only
+    limit is the test's budget, which names what it waited for and the state when it is reached. A wait written another way (a `new Promise` resolved by an event, a
+    child's `close` or `exit`, `once(...)`, `spawnSync`, `execFileSync`, `execSync`, `waitForTimeout`) ends as Playwright's "Test timeout" with no step when it never
+    ends, so it says why in `// clock: <reason>` on its line or the line above: the process that may never answer and what ends it. Four rounds of review each found one
+    more instance of this class. Not lintable, and not claimed: a comment that says "limit" or "killed at" next to a call whose limit is null, and the page code in a string."""
+    findings = []
+    for relative in BARE_WAIT_FILES:
+        path = os.path.join(root, relative)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding='utf-8') as handle:
+            lines = handle.read().split('\n')
+        for index, line in enumerate(lines):
+            if BARE_WAIT_SKIP.search(line) or not BARE_WAIT.search(line):
+                continue
+            if CLOCK_MARK.search(line) or (index > 0 and CLOCK_MARK.search(lines[index - 1])):
+                continue
+            findings.append(f'{relative}:{index + 1}: a wait that is not untilEvent or ended (e2e/budget-wait.js): use them, or say which process may never answer in `// clock: <reason>` (quire#1445)')
+    return findings
+
+
+def lint_unused_limits(root):
+    """quire#1445 (keyword: unused limit): a `*_MS` constant of the recorder's files that no call uses is a limit that was removed and left behind (it still reads as one).
+    A constant used only to define another counts as used when that one is (a sum of room for a test's budget ends in `test.setTimeout`)."""
+    texts = {}
+    for name in sorted(os.listdir(os.path.join(root, 'e2e'))) if os.path.isdir(os.path.join(root, 'e2e')) else []:
+        if name.endswith('.js'):
+            with open(os.path.join(root, 'e2e', name), encoding='utf-8') as handle:
+                texts[name] = handle.read().split('\n')
+    defined = {}
+    for relative in BARE_WAIT_FILES:
+        name = relative.split('/')[-1]
+        for number, line in enumerate(texts.get(name, []), 1):
+            found = MS_CONSTANT.match(line)
+            if found:
+                defined[found.group(1)] = (relative, number)
+    uses = {constant: [] for constant in defined}  # the constants whose definition names it, and whether a line that is no definition uses it
+    direct = set()
+    for name, lines in texts.items():
+        for line in lines:
+            if line.lstrip().startswith(('//', '*', '/*')):
+                continue
+            code = line.split(' // ')[0]
+            owner = MS_CONSTANT.match(code)
+            for constant in defined:
+                if re.search(r'\b' + constant + r'\b', code) and not (owner and owner.group(1) == constant):
+                    if owner and owner.group(1) in defined:
+                        uses[constant].append(owner.group(1))
+                    else:
+                        direct.add(constant)
+    live = set(direct)
+    while True:
+        more = {constant for constant, owners in uses.items() if constant not in live and any(owner in live for owner in owners)}
+        if not more:
+            break
+        live |= more
+    return [f'{defined[constant][0]}:{defined[constant][1]}: {constant} is used by no call: a limit that was removed and left behind (quire#1445)' for constant in sorted(defined) if constant not in live]
+
+
 def lint_guidelines(root, phrases):
-    findings = lint_version_code(root) + lint_raw_mouse(root) + lint_stall_serial(root) + lint_recorder_clocks(root)
+    findings = lint_version_code(root) + lint_raw_mouse(root) + lint_stall_serial(root) + lint_recorder_clocks(root) + lint_bare_waits(root) + lint_unused_limits(root)
     for relative in workflow_files(root):
         with open(os.path.join(root, relative), encoding='utf-8') as handle:
             findings += lint_workflow_comments(handle.read(), relative)

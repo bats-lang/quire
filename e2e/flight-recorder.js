@@ -58,6 +58,7 @@ export const rootOptions = (op) => ({ ...(rootLimit(op) === null ? {} : { timeou
 
 function asRoot(op, args) {
   if (isRoot) return Promise.resolve(tracefs[op](args));
+  // clock: the sudo step of the recorder (it runs outside any test): readmem and readsyscall read a frozen renderer and may never answer, so rootLimit gives them ROOT_MS; every other step ends with its process
   return new Promise((resolve) => {
     execFile('sudo', ['-n', process.execPath, ROOT_SCRIPT, op, JSON.stringify(args)], rootOptions(op), (error, stdout, stderr) => {
       // what the root step said on stderr is said here as it is by the in-process path of a root runner: the runner on CI is not root
@@ -118,6 +119,7 @@ export async function keepKernel(out, env = process.env, clock = nowSeconds) {
 }
 
 export const OUT_VARIABLE = 'QUIRE_FLIGHT_OUT';
+// clock: a browser's Tracing.end and its completion may never answer from a frozen renderer: TRACE_END_MS and TRACE_COMPLETE_MS end the wait (the recorder's own, outside any test)
 const within = (promise, ms) => new Promise((resolve) => {
   const timer = setTimeout(() => resolve({ timedOut: true }), ms);
   promise.then((value) => { clearTimeout(timer); resolve({ value }); }, (error) => { clearTimeout(timer); resolve({ error: String((error && error.message) || error) }); });
@@ -153,6 +155,7 @@ export async function keepBrowserTrace(browser, out) {
   const { session } = started;
   const began = Date.now();
   try {
+    // clock: Chrome's tracingComplete may never come from a frozen renderer: the `within` below ends the wait at TRACE_COMPLETE_MS
     const complete = new Promise((resolve) => session.once('Tracing.tracingComplete', resolve));
     const ended = await within(session.send('Tracing.end'), TRACE_END_MS);
     if (ended.timedOut || ended.error) return { unavailable: `Tracing.end ${ended.error || `was not answered within ${TRACE_END_MS} ms`}` };
@@ -383,6 +386,7 @@ export function startWatchdog(instance, env = process.env, out = join(process.cw
   try {
     const child = isRoot ? spawn(process.execPath, args, { stdio: ['pipe', 'inherit', 'inherit'] }) : spawn('sudo', ['-n', process.execPath, ...args], { stdio: ['pipe', 'inherit', 'inherit'] });
     child.on('error', (error) => { started.error = String((error && error.message) || error); });
+    // clock: a record of how the watchdog's process ended, read by the diagnosis; nothing waits for it
     child.on('exit', (code, signal) => { started.exited = { code, signal }; });
     started.child = child;
   } catch (error) { started.error = String((error && error.message) || error); }
