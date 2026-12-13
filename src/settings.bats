@@ -1636,18 +1636,24 @@ implement set_load () = let
 in
   $P.and_then<$IDB.lookup><int>(pending, llam(found) =>
     case+ lookup_bytes(found) of
-    | ~NothingStored() => let val () = set_show() in $P.ret<int>(0) end
+    | ~NothingStored() => let
+        val () = notice_settings_found(StoreEmpty())
+        val () = set_show()
+      in $P.ret<int>(0) end
     (* the defaults this session, and the settings stored are kept *)
     | ~StoredUnreadable() => let
+        val () = notice_settings_found(StoreUnread())
         val () = storage_unreadable(SettingsRecord())
         val () = set_show()
       in $P.ret<int>(0) end
     | ~StoredBytes(record, n) =>
       if n < 8 then let
+        val () = notice_settings_found(StoreHeld())
         val () = $A.free<byte>(record)
         val () = set_show()
       in $P.ret<int>(0) end
       else let
+        val () = notice_settings_found(StoreHeld())
         val size = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 2))), 12, 32, 18)
         val line_height = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 3))), 12, 24, 16)
         val margin = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 4))), 0, 4, 2)

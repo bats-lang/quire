@@ -688,6 +688,7 @@ fn named_remedy_of (failed: named_failure): remedy =
 datatype detail_source =
   | FromFailureAlone
   | FromRecordNotes
+  | FromStores
   | NothingToReport
 
 fn detail_source_of (failed: failure): detail_source =
@@ -698,7 +699,7 @@ fn detail_source_of (failed: failure): detail_source =
   | CataloguesNotRead() => FromFailureAlone()
   | DictionariesNotRead() => FromFailureAlone()
   | AnnotationsNotRead() => FromFailureAlone()
-  | BookFileLost() => FromFailureAlone()
+  | BookFileLost() => FromStores()
   | BookStorageFailed() => FromFailureAlone()
   | BookReplacedElsewhere() => FromFailureAlone()
   | PartNotRead() => FromFailureAlone()
@@ -951,6 +952,40 @@ fn _put_listed {l:agz}{at:nat | at <= DETAILS_MAX}
       val () = $A.free<byte>(text)
     in stop end
 
+(* Which stores held anything when a book's file was found gone (keyword:
+   store-lost, quire#1449): the library's records as many as are loaded, and
+   what the start's reads of the settings and of the kept view found. A
+   whole store lost shows as none of them held; one book's file lost as all
+   of them held *)
+#pub datatype store_found = StoreHeld | StoreEmpty | StoreUnread
+
+val _settings_found = ref<store_found>(StoreUnread())
+val _view_found = ref<store_found>(StoreUnread())
+val _records_held = ref<int>(0)
+
+#pub fn notice_settings_found (found: store_found): void
+implement notice_settings_found (found) = !_settings_found := found
+
+#pub fn notice_view_found (found: store_found): void
+implement notice_view_found (found) = !_view_found := found
+
+(* A stored book's file is gone; records is how many records the library holds *)
+#pub fn notice_say_book_lost (records: int): void
+
+fn _store_word (found: store_found): string =
+  case+ found of
+  | StoreHeld() => "held"
+  | StoreEmpty() => "empty"
+  | StoreUnread() => "unread"
+
+fn _put_stores {l:agz}{at:nat | at <= DETAILS_MAX}
+  (out: !$A.arr(byte, l, DETAILS_MAX), at: int at): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop = let
+  val at = _put_counted(out, at, "\nLibrary records:", !_records_held, true)
+  val at = _put_detail(out, at, "\nSettings: ")
+  val at = _put_detail(out, at, _store_word(!_settings_found))
+  val at = _put_detail(out, at, "\nKept view: ")
+in _put_detail(out, at, _store_word(!_view_found)) end
+
 fn _put_records {l:agz}{at:nat | at <= DETAILS_MAX}
   (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, source: detail_source)
   : [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop =
@@ -963,6 +998,7 @@ fn _put_records {l:agz}{at:nat | at <= DETAILS_MAX}
       val at = _put_unlisted(out, at, seen)
       val () = !_notes_seen := 0
     in at end
+  | FromStores() => _put_stores(out, at)
   | FromFailureAlone() => at
   | NothingToReport() => at
 
@@ -980,7 +1016,8 @@ fn _report_make {name_len:pos | name_len < 64}
   if (case+ source of
     | NothingToReport() => true
     | FromFailureAlone() => false
-    | FromRecordNotes() => false): bool then false
+    | FromRecordNotes() => false
+    | FromStores() => false): bool then false
   else let
       val out = $A.alloc<byte>(DETAILS_MAX)
       val at = _put_detail(out, 0, "Quire ")
@@ -1017,6 +1054,10 @@ fn _say (failed: failure, part: int): void = let
 in _error_buf_with(out, at, _reopens(next), reported) end
 
 implement notice_say (failed) = _say(failed, 0)
+
+implement notice_say_book_lost (records) = let
+  val () = !_records_held := records
+in _say(BookFileLost(), 0) end
 
 implement notice_say_part (chapter) = _say(PartNotRead(), chapter)
 

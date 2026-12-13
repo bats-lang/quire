@@ -831,7 +831,7 @@ fn _open_book {book:int} (book: int book, cause: opening_cause): void =
           case+ opening of
           | BookFileMissing() => let
               val () = _show_library()
-              val () = notice_say(BookFileLost())
+              val () = notice_say_book_lost(lib_count())
             in $P.ret<opened>(OpenedInLibrary()) end
           (* a passing failure of storage: importing again is not the fix *)
           | BookFileUnreadable() => let
@@ -869,10 +869,12 @@ in
        this session, and a library read again gives other numbers; a view
        kept before the id was (4 bytes) is found by its key *)
     val book = (case+ lookup_bytes(found) of
-      | ~NothingStored() => ~1
+      | ~NothingStored() => let val () = notice_view_found(StoreEmpty()) in ~1 end
       (* the library, as when none is kept: only where it opens is lost *)
-      | ~StoredUnreadable() => ~1
-      | ~StoredBytes(value_bytes, n) =>
+      | ~StoredUnreadable() => let val () = notice_view_found(StoreUnread()) in ~1 end
+      | ~StoredBytes(value_bytes, n) => let
+        val () = notice_view_found(StoreHeld())
+      in
         if n < 4 then let val () = $A.free<byte>(value_bytes) in ~1 end
         else let
           val stored_key = _int32_at(value_bytes, 0)
@@ -883,7 +885,8 @@ in
           if stored_key < 0 then ~1
           else if n >= 12 then lib_index_of_id(stored_high, stored_low)
           else lib_index_of_key(stored_key)
-        end): [index:int | index >= ~1] int index
+        end
+      end): [index:int | index >= ~1] int index
     val readable = (if book < 0 then false else (case+ lib_nums(book) of
       | ~$R.none() => false
       | ~$R.some(book_numbers) => (case+ book_numbers.shelf of OnShelf() => true | Hidden() => true | _ => false))): bool
