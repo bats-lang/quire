@@ -283,7 +283,7 @@ export async function snapshot({ instance, out, lines = LINES_KEPT, dir, swap = 
 
 async function capture({ instance, out, lines, dir, swap, clear }) {
   // the readers of the ring and the files they write: ended on every outcome. A file that cannot be written (a directory that is gone) left cat and gzip
-  // blocked on pipes nobody read, holding the caller's stderr, so the root call ran its whole limit (ROOT_MS, 60 s; CI's 'lost' capture). Keyword: ring readers.
+  // blocked on pipes nobody read, holding the caller's stderr, so the root call never ended (its 60 s limit ended it before quire#1445: CI's 'lost' capture); the readers are ended on every outcome for that reason. Keyword: ring readers.
   let reader = null;
   let gzip = null;
   let sink = null;

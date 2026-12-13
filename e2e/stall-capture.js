@@ -72,7 +72,8 @@ const LOAD_WINDOW_MS = 60000; // the runner's load, as far back as a capture rep
 const TIMEOUT_MARGIN_MS = 15000;
 
 // The native stacks (#575, #591) of a page judged frozen. Every external
-// command has a hard limit, so a capture never hangs the run
+// command that can never answer (a frozen renderer's gdb, stack tools, /proc reads) has a limit, so a capture never hangs the run; a command that ends by itself (dmesg,
+// readelf, dpkg, the version calls, gzip) has none: its exit is the event (quire#1445)
 const CPU_WINDOW_MS = 1000;             // the renderers' CPU time is read over this long
 // A renderer is frozen, not busy, when it used less CPU than this over
 // CPU_WINDOW_MS. Measured here (a 2 s window, Chrome headless shell): a
@@ -94,7 +95,7 @@ const GZIP_MS = 60000; // the budget a test is given for gzip of a core (the cal
 const CORE_QUIET_MIN_BYTES = 16 * 1024 * 1024; // an empty mapping at least this large is left out of the core
 const CORE_QUIET_MOST = 200;
 const GDB_MS = (GDB_SECONDS + CORE_SECONDS) * 1000 + 2000; // node's own limit on the same command: after `timeout -s KILL`, so a backstop
-const HELPER_MS = 5000;                 // readelf, sudo tail, the gdb version check
+const HELPER_MS = 5000;                 // the sudo tail of /proc (it can block on a frozen process) and the teardown's abort; readelf, dpkg, the version calls and gzip end by themselves and have none
 const NATIVE_MOST = 6;                  // renderers whose stacks are taken, at once
 const CORE_MOST = 2;                    // and whose core is written too (a core is up to CORE_MAX_BYTES of disk until it is gzipped)
 const STACK_FRAMES = 40;
@@ -112,11 +113,9 @@ export const TEARDOWN_MOST_MS = TEARDOWN_MS + HELPER_MS + 1500;
  */
 const SNAPSHOT_ALLOWANCE_MS = 60000;
 /**
- * The longest a capture of a page that answers can take, every wait in
- * `record` and `captureArmed` run out one after another: the arming
- * waited for (1 command); the page's evaluate (1); the kernel's log (dmesg, which ends by itself and has no limit; the room is
- * HELPER_MS). The renderers' CPU time (a session, two reads and 1 s between
- * them) is taken alongside, and is shorter. 2 x 2 s + 5 s = 9 s.
+ * The room a test's budget is given for the capture of a page that answers; not a bound of the capture (quire#1445): the DevTools waits in `record` and
+ * `captureArmed` have limits (the arming (1 command) and the page's evaluate (1)), the kernel's log (dmesg) ends by itself and has none, and a test that waits
+ * for the capture waits for its end, with the test's budget as the only limit. The renderers' CPU time is taken alongside. 2 x 2 s + 5 s = 9 s.
  */
 export const CAPTURE_MOST_MS = 2 * COMMAND_MS + HELPER_MS;
 /**
@@ -127,13 +126,12 @@ export const CAPTURE_MOST_MS = 2 * COMMAND_MS + HELPER_MS;
 export const CRASH_RECORD_MOST_MS = SNAPSHOT_ALLOWANCE_MS + TRACE_END_MS + TRACE_COMPLETE_MS;
 
 /**
- * What the native stacks of a frozen page add, every wait run out: an
- * evaluate of the page (1 command); the renderers' CPU time awaited
- * (the browser session, two reads and CPU_WINDOW_MS: 3 commands and the
- * window, all of it counted, though it began alongside the probes above);
- * gdb's version; per renderer (side by side) readelf (the binary's
- * notes, sections and version, the system libraries' notes, dpkg), `sudo tail` for the kernel stacks, gdb (backtraces and core), the two fallback stack tools when gdb gave none, the two fallback tools again for the browser and GPU processes (after the renderers'), and gzip. A capture of a frozen page takes at most
- * CAPTURE_MOST_MS and this.
+ * The room a test's budget is given for what the native stacks of a frozen page add; not a bound of the capture (quire#1445). The steps that keep a limit: an
+ * evaluate of the page (1 command); the renderers' CPU time awaited (the browser session, two reads and CPU_WINDOW_MS); the kernel ring's snapshot and Chrome's
+ * trace (FLIGHT_MOST_MS); `sudo tail` for the kernel stacks (HELPER_MS); gdb on the stopped renderer (GDB_MS); the two fallback stack tools when gdb gave none
+ * (FALLBACK_MS), again for the browser and GPU processes. The steps that end by themselves have none and are in the room only as what a test is given: gdb's
+ * version, readelf (the binary's notes, sections and version, the system libraries' notes), dpkg, dmesg and gzip of the core (GZIP_MS). The test waits for the
+ * capture's end, and the test's budget is its only limit.
  */
 export const FLIGHT_MOST_MS = SNAPSHOT_ALLOWANCE_MS + TRACE_END_MS + TRACE_COMPLETE_MS; // the kernel's ring written, Chrome's trace ended and its completion awaited
 export const NATIVE_MOST_MS = FLIGHT_MOST_MS + COMMAND_MS + (3 * COMMAND_MS + CPU_WINDOW_MS) + HELPER_MS + 8 * HELPER_MS + GDB_MS + GZIP_MS + 2 * FALLBACK_MS
@@ -434,10 +432,9 @@ export async function rendererCpu(browser, ms) {
 }
 
 /**
- * An external command, run to its end or to `ms` (none when `ms` is null: to its exit, or the watch's teardown), whichever is first, and
- * never rejected: { ok, code, stdout, stderr, ms, timedOut, error }. It runs
- * in a process group of its own, which is killed (SIGKILL) at `ms`, so no
- * capture waits on one for ever. A command that needs root and so runs
+ * An external command, run to its end or to `ms` (none when `ms` is null: it ends with its own exit, or the watch's teardown (`scope.abort`) kills it),
+ * whichever is first, and never rejected: { ok, code, stdout, stderr, ms, timedOut, error }. It runs
+ * in a process group of its own, which is killed (SIGKILL) at `ms` when there is one; a command with none is one that ends by itself. A command that needs root and so runs
  * through sudo is also wrapped, inside sudo, in `timeout -s KILL` (see
  * `privileged`), because a SIGKILL of sudo reaches no process of root's:
  * `timeout` is the one that ends the command, `ms` being the later backstop.
@@ -864,7 +861,7 @@ async function keepCore(corePath, scope, saved, callsFailed) {
 
 /**
  * The native stacks of these renderers (a page judged stalled: see the top
- * of this file). Nothing here throws, and every command is limited.
+ * of this file). Nothing here throws, and every command that may never answer is limited (the ones that end by themselves are not, quire#1445).
  */
 export async function nativeStacks(renderers, scope, corePathFor, others = [], before = new Map()) {
   const result = { ptraceScope: '(absent)' };
@@ -1102,9 +1099,9 @@ export function summary(result) {
  * given to watchContext, is watched at once, any other within 1 s), probes
  * each, captures a page that stops answering (once) and every page when
  * the test is about to time out. `captures` holds what it took;
- * `next(page, ms)` waits for a capture of that page, and
- * `started(page, ms)` for one to begin, `ringing(page, ms)` for it to come to the rings, `answered(page, count, ms)` for
- * its probes to be answered.
+ * `next(page)` waits for a capture of that page, and
+ * `started(page)` for one to begin, `ringing(page)` for it to come to the rings, `answered(page, count)` for
+ * its probes to be answered; each waits for its event, with the test's budget as its only limit (`ms` is for a test of a limit, budget-wait.js).
  */
 export function stallWatch(browser, testInfo) {
   const armed = new Map();     // page -> its watch (a promise)

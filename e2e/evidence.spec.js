@@ -393,7 +393,7 @@ test('a ring file that is not valid gzip is a rejection of its reader, and the p
   for (const [name, bytes] of Object.entries(files)) {
     const file = testInfo.outputPath(`ring-${name.replace(' ', '-')}.txt.gz`);
     writeFileSync(file, bytes);
-    const ran = await ended(process.execPath, ['-e', script, file]);
+    const ran = await test.step(`the reader of ${name} runs to its end`, () => ended(testInfo, process.execPath, ['-e', script, file]));
     expect(ran.status, `${name}: the reading process goes on to its end: ${ran.stderr.slice(0, 400)}`).toBe(0);
     const answer = JSON.parse(ran.stdout.trim().split('\n').pop());
     expect(answer.futex, `${name}: futexAnalysis rejects with zlib's error, which the watchdog's catch keeps in its report`).toEqual({ error: 'incorrect header check' });

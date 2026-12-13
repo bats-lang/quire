@@ -1650,8 +1650,17 @@ let value;
 const waiting = untilEvent(roomy, { ready: () => value, subscribe: (wake) => { woke = wake; return () => {}; }, what: 'x' });
 setTimeout(() => { value = 7; woke(); }, 20);
 if ((await waiting) !== 7) throw new Error('the wake did not end the wait');
-const child = await ended(process.execPath, ['-e', 'console.log(5); process.exit(3)']);
+const child = await ended(roomy, process.execPath, ['-e', 'console.log(5); process.exit(3)']);
 if (child.status !== 3 || child.stdout.trim() !== '5') throw new Error('the child was not answered: ' + JSON.stringify(child));
+// a child that does not end before the budget fails the wait, naming the command and what it had written, and is killed
+const short = { timeout: 3200, duration: 0 };
+testBegan(short);
+try {
+  await ended(short, process.execPath, ['-e', 'process.stdout.write("half"); setTimeout(() => {}, 60000)']);
+  throw new Error('the child that never ends did not fail the wait');
+} catch (error) {
+  if (!/the child .*process\.stdout\.write.* did not end: the test's budget of 3200 ms is nearly over; state: pid \d+, stdout so far "half"/.test(error.message)) throw error;
+}
 console.log('ok');
 """
 

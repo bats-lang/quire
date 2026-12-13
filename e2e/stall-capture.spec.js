@@ -522,7 +522,7 @@ test('the kernel ring leaves out what V8\'s profiler thread does, and keeps a th
       'for thread in each: thread.start()',
       'for thread in each: thread.join()',
     ].join('\n');
-    const child = await ended('python3', ['-c', threads]);
+    const child = await test.step('the profiler threads run to their end', () => ended(testInfo, 'python3', ['-c', threads]));
     expect(child.status, String(child.stderr)).toBe(0);
     const out = testInfo.outputPath('kernel.txt.gz');
     const kept = await keepKernel(out, env);
@@ -912,9 +912,9 @@ test('the core of a really hung renderer is bounded, kept compressed and opens i
   // the core opens later with the binary it names, its thread 1 is the process's main thread (the pid is
   // its LWP), and it gives the stack the live gdb gave
   const raw = testInfo.outputPath('opened.core');
-  const unpacked = await ended('sh', ['-c', 'gzip -dc "$1" > "$2"', 'sh', renderer.core.file, raw]);
+  const unpacked = await test.step('gzip -dc of the core', () => ended(testInfo, 'sh', ['-c', 'gzip -dc "$1" > "$2"', 'sh', renderer.core.file, raw]));
   expect(unpacked.status).toBe(0);
-  const opened = await ended('gdb', ['-batch', '-nx', '-q', '-iex', 'set debuginfod enabled off', '-ex', 'thread 1', '-ex', 'info threads', '-ex', 'bt 3', renderer.exe, raw]);
+  const opened = await test.step('gdb opens the core', () => ended(testInfo, 'gdb', ['-batch', '-nx', '-q', '-iex', 'set debuginfod enabled off', '-ex', 'thread 1', '-ex', 'info threads', '-ex', 'bt 3', renderer.exe, raw]));
   unlinkSync(raw);
   expect(opened.stdout + opened.stderr).toContain('#0');
   expect(opened.stdout, 'thread 1 of the core is the main thread').toMatch(new RegExp(`\\* 1\\s+Thread \\S+ \\(LWP ${renderer.pid}\\)`));
@@ -1137,13 +1137,13 @@ test('the watch makes no DevTools client of its own', { tag: '@serial' }, async 
 const NEAR_TIMEOUT_MS = 30000;
 
 test('every page of a test about to time out is captured', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
-  // the answering page's capture (CAPTURE_MOST_MS) must end within twice that, once it has begun
+  // the answering page's capture begins before the test's timeout, and ends: the test waits for its end
   test.setTimeout(NEAR_TIMEOUT_MS);
   await page.setContent('<!doctype html><title>Idle</title><p>Idle</p>');
-  await stallWatch.started(page, NEAR_TIMEOUT_MS); // clock: a test of the watch's own limit near the test's timeout
-  const headroom = 2 * CAPTURE_MOST_MS;
-  test.setTimeout(testInfo.timeout + headroom);
-  const capture = await stallWatch.next(page, headroom); // clock: a test of the watch's own limit near the test's timeout
+  await stallWatch.started(page);
+  // the room the capture's end is given in the test's budget (its dmesg has no limit of its own): the wait is for the capture's end and ends there
+  test.setTimeout(testInfo.timeout + 2 * CAPTURE_MOST_MS);
+  const capture = await stallWatch.next(page);
   expect(capture.reason).toBe('test about to time out');
   expect(capture.evaluate.answered).toBe(true);
   expect(capture.verdict).toContain('free');

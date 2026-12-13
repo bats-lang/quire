@@ -50,18 +50,29 @@ export async function untilEvent(testInfo, { ready, subscribe, what, describe = 
 }
 
 /**
- * Runs a child that ends by itself and answers when it has: its exit status, its output as text and the error that kept it from starting, if any. The exit is the
- * event; the test's own budget is the only limit, as for `untilEvent` (quire#1445: a synchronous call with a limit of its own ran out under load, and a limit
- * of its own is what a child that may never exit needs, which none of these is).
+ * Runs a child that ends by itself and answers when it has: its exit status, its output as text and the error that kept it from starting, if any. The exit is
+ * the event, so it is a wait of `untilEvent` (quire#1445): the test's own budget is the only limit, and a child still running a little before it fails the wait
+ * with the command and what it had written so far (and is killed), instead of Playwright's "Test timeout" with no step. `testInfo` is the test's.
  */
-export function ended(command, args, options = {}) {
-  return new Promise((resolve) => {
-    const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.setEncoding('utf8').on('data', (piece) => { stdout += piece; });
-    child.stderr.setEncoding('utf8').on('data', (piece) => { stderr += piece; });
-    child.on('error', (error) => resolve({ status: null, stdout, stderr, error }));
-    child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr }));
-  });
+export async function ended(testInfo, command, args, options = {}) {
+  const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  let outcome;
+  let wake = () => {};
+  child.stdout.setEncoding('utf8').on('data', (piece) => { stdout += piece; });
+  child.stderr.setEncoding('utf8').on('data', (piece) => { stderr += piece; });
+  child.on('error', (error) => { outcome = { status: null, stdout, stderr, error }; wake(); });
+  child.on('close', (status, signal) => { outcome = { status, signal, stdout, stderr }; wake(); });
+  const tail = (text) => JSON.stringify(text.slice(-300));
+  try {
+    return await untilEvent(testInfo, {
+      ready: () => outcome,
+      subscribe: (woken) => { wake = woken; return () => { wake = () => {}; }; },
+      what: `the child ${command} ${args.map(String).join(' ').slice(0, 120)} did not end`,
+      describe: () => `pid ${child.pid}, stdout so far ${tail(stdout)}, stderr so far ${tail(stderr)}`,
+    });
+  } finally {
+    if (!outcome) child.kill('SIGKILL');
+  }
 }
