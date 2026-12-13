@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+// clock: the pause between two tries of the ring lock: 2 ms, then the lock is had or its holder is waited for as the caller's step; the capture runs as root outside any test
 import { setTimeout as sleep } from 'node:timers/promises'; // the pause between two tries of the ring lock, which ends when the lock is had, not a wait for a duration
 
 export const TRACEFS = '/sys/kernel/tracing';
@@ -94,6 +95,7 @@ export const LOCK_UNREADABLE_MS = 500;
 // so a lock re-created in a removed lock's place has the same inode and, while it is still empty, the same content; its birth is new.
 // The birth is only compared for equality, never against the clock (ring lock, unreadable lock; #870).
 const lockIdentity = (path) => { const found = statSync(path, { bigint: true }); return `${found.ino}:${found.birthtimeNs}:${readFileSync(path, 'utf8')}`; };
+// clock: the pause of the lock's retry, a few ms: a thread of the capture runs as root outside any test
 const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 // The lock is a file that holds its text at every instant it is there (#1386): the text is written to a file of the holder's own, which is then linked to the
@@ -163,8 +165,10 @@ export async function withRingLockAsync(dir, action, { stale = LOCK_STALE_MS, wr
     const step = tryLock(path, state, stale, Date.now, write);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
+    // clock: the 2 ms pause between two tries of the ring lock (the import above)
     else if (step === 'wait') await sleep(2);
   }
+  // clock: the lock holder's renewal, a period (LOCK_RENEW_MS) at which the holder says it is alive: not a wait for anything
   const renewing = locked ? setInterval(() => attempt('renew', () => {
     if (!readFileSync(path, 'utf8').trim().endsWith(` ${process.pid}`)) return;
     const mine = privateLock(path);
@@ -296,6 +300,7 @@ async function capture({ instance, out, lines, dir, swap, clear }) {
     const swapped = swap({ instance });
     if (swapped.error) return { error: swapped.error }; // nothing was taken; the live ring is as it was
     let header = '';
+    // clock: a regular file the swap has just written: opening and reading it ends by itself
     const descriptor = openSync(`${instance}/snapshot`, 'r');
     try {
       const chunk = Buffer.alloc(4096);
@@ -369,6 +374,7 @@ export function stop({ instance, dir }) {
 export function readmem({ pid, address, length = 64 }) {
   let descriptor;
   try {
+    // clock: a read of the process's memory at an address: the kernel answers at once, with bytes or an error
     descriptor = openSync(`/proc/${pid}/mem`, 'r');
     const buffer = Buffer.alloc(length);
     const got = readSync(descriptor, buffer, 0, length, BigInt(address));

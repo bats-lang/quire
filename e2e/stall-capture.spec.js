@@ -52,9 +52,9 @@ async function startLoop(page, stallWatch, expression) {
 }
 
 /** startLoop, resolved when the page is in the loop: it says so (a console message reaches this process while the page loops). */
-async function startLoopHeard(page, stallWatch) {
+async function startLoopHeard(page, stallWatch, testInfo) {
   await page.setContent(LOOPS);
-  const heard = page.waitForEvent('console', (message) => message.text() === 'spinning');
+  const heard = eventOf(testInfo, page, 'console', 'the page said spinning', undefined, (message) => message.text() === 'spinning');
   const session = await stallWatch.session(page);
   await session.send('Runtime.evaluate', { expression: 'setTimeout(spinForeverAnnounced, 0)' });
   await heard;
@@ -69,7 +69,7 @@ async function endLoop(page, stallWatch) {
   const session = await stallWatch.session(page);
   // the terminate command interrupts running script, so it is answered
   await session.send('Runtime.terminateExecution');
-  await expect.poll(() => page.evaluate(() => 1)).toBe(1);
+  await expect.poll(() => page.evaluate(() => 1), { timeout: 0 }).toBe(1);
 }
 
 /**
@@ -234,14 +234,15 @@ test('the pointer calls of the client: a click in flight, a button held, a move 
   expect(inputCalls(undefined).pressing()).toBe(false);
 });
 
-test('a page\'s recent console messages, errors and requests are in its capture, with the requests in flight (#575)', { tag: '@serial' }, async ({ page, stallWatch }) => {
+test('a page\'s recent console messages, errors and requests are in its capture, with the requests in flight (#575)', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   await page.route('**/history-never-answered', () => {});
   await page.route('**/history-refused', (route) => route.abort('failed'));
   await page.setContent('<!doctype html><title>History</title><p>History</p>');
   // the page's error and its unanswered request reach this process as events: they are in the history when both have been heard
-  const heard = Promise.all([page.waitForEvent('pageerror'), page.waitForEvent('request', (request) => /\/history-never-answered$/.test(request.url()))]);
+  const heard = Promise.all([eventOf(testInfo, page, 'pageerror', 'the page\'s error reached this process'), eventOf(testInfo, page, 'request', 'the unanswered request reached this process', undefined, (request) => /\/history-never-answered$/.test(request.url()))]);
   await page.evaluate(async () => {
     console.warn('history-marker');
+    // clock: a turn of the page's own loop (0 ms) that throws, the source of the page error the test hears; not a wait
     setTimeout(() => { throw new Error('history-error'); }, 0);
     await fetch('http://history.test/history-refused').catch(() => {});
     fetch('http://history.test/history-never-answered').catch(() => {});
@@ -269,13 +270,14 @@ test('a very long console message, error and URL are kept as their first 300 cha
   await page.setContent('<!doctype html><title>Long</title><p>Long</p>');
   await page.evaluate((url) => {
     console.log('c'.repeat(1_000_000));
+    // clock: a turn of the page's own loop (0 ms) that throws, the source of the page error the test hears; not a wait
     setTimeout(() => { throw new Error('e'.repeat(1_000_000)); }, 0);
     fetch(url).catch(() => {});
   }, longUrl);
   await expect.poll(() => {
     const snap = history.snapshot();
     return snap.console.length + snap.pageerror.length + snap.requestfinished.length;
-  }).toBe(3);
+  }, { timeout: 0 }).toBe(3);
   const snap = history.snapshot();
   expect(snap.console[0].text).toBe('c'.repeat(300));
   expect(snap.pageerror[0].message).toBe('e'.repeat(300));
@@ -378,6 +380,7 @@ test('a browser that never completes its trace is given up on at TRACE_COMPLETE_
     mock.timers.tick(TRACE_COMPLETE_MS - 1);
     await settled();
     const pending = Symbol('pending');
+    // clock: a race against a promise that is already settled: it answers in one turn of the microtask queue whether `kept` is still pending, a check of state and not a wait
     expect(await Promise.race([kept, Promise.resolve(pending)]), `still waiting 1 ms before ${TRACE_COMPLETE_MS} ms`).toBe(pending);
     mock.timers.tick(1);
     const result = await kept;
@@ -548,6 +551,7 @@ async function page_free_work(testInfo) {
   const { Worker } = await import('node:worker_threads');
   const worker = new Worker('require("worker_threads").parentPort.postMessage(1)', { eval: true });
   await eventOf(testInfo, worker, 'message', 'the worker answered');
+  // clock: the worker has answered and is idle, so its thread stops at once: nothing in it can hold the stop
   await worker.terminate();
 }
 
@@ -1250,7 +1254,7 @@ test('a long animation frame names where in its source the script that ran it be
   expect(frame.renderStartMs === undefined || frame.renderStartMs >= 0, JSON.stringify(frame)).toBe(true);
 });
 
-test('taking the evidence never fails or hangs a test, and says why when it cannot', { tag: '@serial' }, async ({ page, stallWatch }) => {
+test('taking the evidence never fails or hangs a test, and says why when it cannot', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   // no log bound to a page: the work runs as it always did
   expect(await attempted({}, 'plain', 1, async () => 7)).toBe(7);
   noted({}, 'plain', 1, { why: 'nothing to note in' });
@@ -1259,7 +1263,7 @@ test('taking the evidence never fails or hangs a test, and says why when it cann
   expect(metricsBetween(null, {}, 5).unavailable).toMatch(/^not available: /);
   expect(metricsBetween({ unavailable: 'no page' }, {}, 5).unavailable).toBe('not available: no page');
   // a page that is stuck in a loop: the attempt ends, its metrics are given or said to be unavailable, and it all takes seconds
-  await startLoopHeard(page, stallWatch);   // the loop is running; the watch captures it only at 5 s
+  await startLoopHeard(page, stallWatch, testInfo);   // the loop is running; the watch captures it only at 5 s
   try {
     const began = Date.now();
     const log = attemptsOf(page);

@@ -147,6 +147,7 @@ async function within(promise, ms) {
   const outcome = Promise.resolve(promise).then(
     (value) => ({ answered: true, ms: Date.now() - started, value }),
     (error) => ({ answered: true, ms: Date.now() - started, error: String(error && error.message || error).slice(0, 300) }));
+  // clock: the limit of a step the caller names (`within(promise, ms)`): the test of a limit itself, and the recorder's own steps whose peer may never answer
   try { return await Promise.race([outcome, silent]); } finally { clearTimeout(timer); }
 }
 
@@ -313,6 +314,7 @@ export const READ_MOST = 16384;
 
 /** A file's text, at most READ_MOST bytes of it, trimmed. Throws as a read does. */
 function readBounded(file) {
+  // clock: a regular file or a /proc file read once: it ends by itself
   const descriptor = openSync(file, 'r');
   try {
     const buffer = Buffer.alloc(READ_MOST);
@@ -448,6 +450,7 @@ function run(command, args, ms, env, scope) {
     let child;
     if (scope && scope.aborted) return done({ ok: false, code: 'aborted', error: 'not started: the watch was stopped' });
     try {
+      // clock: the child of the promise above: it ends by itself or at `ms`, and the watch's teardown ends the rest
       child = execFile(command, args, { timeout: ms == null ? 0 : ms, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...env }, encoding: 'utf8', detached: true },
         (error, stdout, stderr) => {
           // whatever is left in the group (a grandchild that kept running) goes too
@@ -1276,6 +1279,7 @@ export function stallWatch(browser, testInfo) {
   startBrowserTrace(browser);
   browser.on('disconnected', onDisconnected);
   scan();
+  // clock: the watch's scan period, a period at which it looks at the browser: not a wait of a test (the tests' waits are the events below)
   const scanTimer = setInterval(() => { scan(); nearTimeout(); }, SCAN_EVERY_MS);
 
   // what `found` gives once it gives anything, woken by a capture's start or end (an event). With no `ms` the only limit is the test's own budget, and the wait

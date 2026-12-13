@@ -94,14 +94,14 @@ export function gate(testInfo, what) {
  * The first `event` of an emitter (its arguments, as an array), as a wait of `untilEvent`; when `failOn` is an event name that comes first, the wait rejects with its
  * first argument (a worker's `error`).
  */
-export async function eventOf(testInfo, emitter, event, what, failOn) {
+export async function eventOf(testInfo, emitter, event, what, failOn, where) {
   let got;
   let failure;
   let wake = () => {};
-  const arrived = (...args) => { got = { args }; wake(); };
+  const arrived = (...args) => { if (!got && (!where || where(...args))) { got = { args }; wake(); } };
   const failed = (error) => { failure = { error }; wake(); };
-  emitter.once(event, arrived);
-  if (failOn) emitter.once(failOn, failed);
+  emitter.on(event, arrived);
+  if (failOn) emitter.on(failOn, failed);
   try {
     const value = await untilEvent(testInfo, {
       ready: () => got || failure,

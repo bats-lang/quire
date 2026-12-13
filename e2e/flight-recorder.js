@@ -60,6 +60,7 @@ function asRoot(op, args) {
   if (isRoot) return Promise.resolve(tracefs[op](args));
   // clock: the sudo step of the recorder (it runs outside any test): readmem and readsyscall read a frozen renderer and may never answer, so rootLimit gives them ROOT_MS; every other step ends with its process
   return new Promise((resolve) => {
+    // clock: the sudo call of the promise above: readmem and readsyscall have ROOT_MS, every other step ends with its process
     execFile('sudo', ['-n', process.execPath, ROOT_SCRIPT, op, JSON.stringify(args)], rootOptions(op), (error, stdout, stderr) => {
       // what the root step said on stderr is said here as it is by the in-process path of a root runner: the runner on CI is not root
       if (stderr) process.stderr.write(String(stderr));
@@ -121,6 +122,7 @@ export async function keepKernel(out, env = process.env, clock = nowSeconds) {
 export const OUT_VARIABLE = 'QUIRE_FLIGHT_OUT';
 // clock: a browser's Tracing.end and its completion may never answer from a frozen renderer: TRACE_END_MS and TRACE_COMPLETE_MS end the wait (the recorder's own, outside any test)
 const within = (promise, ms) => new Promise((resolve) => {
+  // clock: the limit of a browser's Tracing step that may never answer from a frozen renderer (see above); the recorder's own, outside any test
   const timer = setTimeout(() => resolve({ timedOut: true }), ms);
   promise.then((value) => { clearTimeout(timer); resolve({ value }); }, (error) => { clearTimeout(timer); resolve({ error: String((error && error.message) || error) }); });
 });
@@ -173,6 +175,7 @@ export async function keepBrowserTrace(browser, out) {
         if (part.eof) break;
       }
     })();
+    // clock: the browser trace written from memory to a file: ends by itself, nothing outside this process is waited for
     await pipeline(Readable.from(chunks), createGzip({ level: 6 }), createWriteStream(out));
     // the text is parsed once for both readings (the requests no one answered, the input events that went through the browser)
     let events = null;
@@ -252,10 +255,13 @@ export function ringReach({ ringStart, ringCompleteFrom, waitBegan }) {
  */
 async function* ringLines(file) {
   const gunzip = createGunzip();
+  // clock: a ring file read through gunzip to its end: ends by itself, and an error of either stream ends it (ringLines is read by lines below)
   const ended = pipeline(createReadStream(file), gunzip).then(() => null, (error) => error);
+  // clock: the lines of the file above, to its end
   const reader = createInterface({ input: gunzip, crlfDelay: Infinity });
   let whole = false;
   try {
+    // clock: the lines of the file above, to its end
     for await (const line of reader) yield line;
     whole = true;
   } finally {
@@ -287,6 +293,7 @@ export async function futexAnalysis(ringFile, { address, tid }) {
   let lastWait = null, wokenLast = null, switchedOut = null, ringStart = null, ringEnd = 0, cpuStarts = new Map(), lines = 0, onAddress = 0;
   const segments = [];
   let counted = { entries: null, written: null }, segment = null;
+  // clock: a ring file read by lines to its end: ends by itself (ringLines)
   for await (const line of ringLines(ringFile)) {
     if (line.startsWith('#')) {
       const counts = SEGMENT_COUNTS.exec(line);
@@ -355,6 +362,7 @@ export async function futexAnalysis(ringFile, { address, tid }) {
 export async function ringSeen(file, patterns) {
   const seen = Object.fromEntries(Object.keys(patterns).map((name) => [name, null]));
   let open = Object.keys(patterns).length;
+  // clock: a ring file read by lines to its end: ends by itself (ringLines)
   for await (const line of ringLines(file)) {
     for (const [name, pattern] of Object.entries(patterns)) {
       if (seen[name] === null && pattern.test(line)) { seen[name] = line; open -= 1; }
@@ -368,6 +376,7 @@ export async function ringContent(file) {
   if (!existsSync(file)) return { ok: false, why: `unreadable: ${file} is not there` };
   try {
     let header = false, lines = 0;
+    // clock: a ring file read by lines to its end: ends by itself (ringLines)
     for await (const line of ringLines(file)) { if (line.includes('entries-in-buffer')) header = true; else if (!line.startsWith('#') && line.trim()) lines += 1; if (lines > 0 && header) break; }
     return lines > 0 && header ? { ok: true, lines } : { ok: false, why: `the ring file holds ${lines} events${header ? '' : ' and no header'}` };
   } catch (error) { return { ok: false, why: `unreadable: ${String((error && error.message) || error).slice(0, 200)}` }; }

@@ -534,6 +534,28 @@ CLOCK_WAIT = re.compile(
 )
 
 
+# playwright.config.js gives every expect that polls or retries (`expect.poll`, `toPass`, a web-first matcher) a limit of 15 s when the call names none
+EXPECT_RETRIES = re.compile(
+    r"\bexpect\s*\.\s*poll\s*\(|\.\s*toPass\s*\("
+    r"|\.\s*(?:toBe(?:Visible|Hidden|Attached|Checked|Enabled|Disabled|Empty|Focused|Editable|InViewport)|toContainText|toHaveText|toHaveURL|toHaveTitle"
+    r"|toHaveAttribute|toHaveClass|toHaveCSS|toHaveValue|toHaveValues|toHaveCount|toHaveId|toHaveScreenshot|toHaveAccessible\w+)\s*\(")
+
+
+def retrying_expects_without_timeout(text):
+    """The line numbers of the `expect.poll(...)`, `.toPass(...)` and web-first matcher calls of `text` (code only) that name no `timeout`: for `expect.poll` the
+    options are in the poll call, for a matcher in its own call, so the text looked at is the call that follows the match."""
+    mask = code_mask(text)
+    found_lines = []
+    for found in EXPECT_RETRIES.finditer(text):
+        if not mask[found.start()]:
+            continue
+        opening = text.index('(', found.start())
+        call = call_text(text, opening)
+        if 'timeout' not in call:
+            found_lines.append(text.count('\n', 0, found.start()) + 1)
+    return found_lines
+
+
 def lint_recorder_clocks(root):
     """quire#1445 (keyword: recorder clocks): a step of the two specs that test the recorder waits for an event (a process's exit, a file written, a capture
     done) and is limited by the test's own budget alone (`test.setTimeout`, or `timeout: 0` in a poll, which is that budget): a fixed limit of a step runs out
@@ -552,41 +574,143 @@ def lint_recorder_clocks(root):
             if CLOCK_MARK.search(line) or (index > 0 and CLOCK_MARK.search(lines[index - 1])):
                 continue
             findings.append(f'{relative}:{index + 1}: a fixed wall-clock wait: wait for an event under the test\'s budget (timeout: 0), or say why not in `// clock: <reason>` (quire#1445)')
+        # a poll or a retrying matcher with no timeout is playwright.config.js's 15 s (expect.timeout), a fixed limit that is not written where it is read
+        text = '\n'.join(lines)
+        for number in retrying_expects_without_timeout(text):
+            if CLOCK_MARK.search(lines[number - 1]) or (number > 1 and CLOCK_MARK.search(lines[number - 2])):
+                continue
+            findings.append(f'{relative}:{number}: a poll or a retrying matcher with no `timeout:` has the 15 s of playwright.config.js (expect.timeout): give it `timeout: 0` (the test\'s budget), or say why not in `// clock: <reason>` (quire#1445)')
     return findings
 
 
 BARE_WAIT_FILES = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js', 'e2e/flight-recorder.js', 'e2e/flight-tracefs.js', 'e2e/stall-capture.js')
-BARE_WAIT = re.compile(
-    r"\bnew Promise\("  # a promise resolved by something the code arranges
-    r"|\.on\(\s*'(?:close|exit)'"  # a child's end
-    r"|\bonce\(|\.once\("  # one event of an emitter
-    r"|\b(?:spawnSync|execFileSync|execSync)\("  # a call that holds the thread until a child ends
-    r"|\bwaitForTimeout\("
-)
-# code that runs in the page or in a child (a string), and the two promises that end by themselves in this process at once (a listening socket, a turn of the event loop)
-BARE_WAIT_SKIP = re.compile(r"expression:|page\.evaluate|addInitScript|evaluateOnNewDocument|\bSCRIPT\b|response\.end\(|server\.listen\(|setImmediate\(|^\s*(?:\/\/|\*|\/\*)")
+_QUOTE = r'''['"`]'''
+# every way these files can wait for a child, an event, a stream, a timer or the machine, matched by token (any spacing, any quote) in code and never in a string or a comment
+BARE_WAIT = re.compile('|'.join([
+    r"\bnew\s+Promise\s*\(",  # a promise resolved by something the code arranges
+    r"\.\s*(?:on|once|addListener|prependListener|prependOnceListener)\s*\(\s*" + _QUOTE + r"(?:close|exit|end|finish|drain|spawn|disconnect|message|listening|connect)" + _QUOTE,  # an event of a child, a stream or a worker
+    r"(?<![.\w])once\s*\(|\.\s*once\s*\(",  # events.once, or a one-time listener
+    r"(?<![.\w])(?:exec|execFile|execSync|execFileSync|spawnSync)\s*\(|\.\s*(?:execFile|execFileSync|execSync|spawnSync)\s*\(",  # a call that runs a child to its end, with a callback or holding the thread
+    r"\bwaitForTimeout\s*\(|\.\s*waitFor\w*\s*\(",  # Playwright's own waits
+    r"\bAtomics\s*\.\s*wait(?:Async)?\s*\(",  # a pause of the thread
+    r"(?<![.\w])(?:sleep|setTimeout|delay)\s*\([^)]*\)\s*(?:;|\))\s*$|\bawait\s+(?:sleep|delay)\s*\(",  # a timer awaited, however it is imported
+    r"\bfrom\s+" + _QUOTE + r"node:timers/promises" + _QUOTE,  # the timers that are promises
+    r"\bfor\s+await\s*\(",  # a stream read to its end
+    r"(?<![.\w])(?:pipeline|finished|createInterface)\s*\(",  # a stream pipeline, a stream's end, a line reader
+    r"(?<![.\w])watch\s*\(|\.\s*watch\s*\(",  # a file watched for a change
+    r"(?<![.\w])(?:setTimeout|setInterval)\s*\(|\bglobalThis\s*\.\s*(?:setTimeout|setInterval)\s*\(",  # a timer: a limit, a sleep or a tick that something waits for
+    r"\bPromise\s*\.\s*(?:race|any)\s*\(",  # the first of several waits, which is the earliest limit among them
+    r"\.\s*terminate\s*\(",  # a worker's end is a promise
+    r"(?<![.\w])(?:openSync|openAsync)\s*\(|\bfs\s*\.\s*open(?:Sync)?\s*\(",  # an open of a fifo waits for its other end
+]))
+# the two promises that end by themselves at once in this process: a server that is listening, and a turn of the event loop
+BARE_WAIT_BY_ITSELF = re.compile(r"new\s+Promise\s*\(\s*\(?\s*(\w+)\s*\)?\s*=>\s*(?:\w+\.listen\s*\([^()]*\b\1\s*\)|setImmediate\s*\(\s*\1\s*\))\s*\)")
 MS_CONSTANT = re.compile(r'^(?:export\s+)?const\s+([A-Z][A-Z0-9_]*_MS)\s*=', re.M)
 
 
+def code_mask(text):
+    """True for each character of `text` that is code: not in a comment, a string, a template or a regular expression literal (JavaScript, by the usual
+    rule that a slash after an operator, an opening bracket or a keyword starts a regular expression)."""
+    mask = [True] * len(text)
+    i = 0
+    last = ''  # the last significant code character
+    word = ''
+    n = len(text)
+    while i < n:
+        c = text[i]
+        two = text[i:i + 2]
+        if two == '//':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                mask[k] = False
+            i = j
+            continue
+        if two == '/*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            for k in range(i, j):
+                mask[k] = False
+            i = j
+            continue
+        if c in '\'"`':
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if text[j] == '\\' else 1
+            for k in range(i, min(j + 1, n)):
+                mask[k] = False
+            i = j + 1
+            last = c
+            word = ''
+            continue
+        if c == '/' and (last == '' or last in '(,=:[!&|?{};+-*%<>~^' or word in ('return', 'typeof', 'case', 'in', 'of', 'await', 'yield')):
+            j = i + 1
+            in_class = False
+            while j < n and (text[j] != '/' or in_class) and text[j] != '\n':
+                if text[j] == '\\':
+                    j += 1
+                elif text[j] == '[':
+                    in_class = True
+                elif text[j] == ']':
+                    in_class = False
+                j += 1
+            for k in range(i, min(j + 1, n)):
+                mask[k] = False
+            i = j + 1
+            last = '/'
+            word = ''
+            continue
+        if not c.isspace():
+            last = c
+            word = word + c if (c.isalnum() or c == '_') else ''
+        else:
+            pass
+        i += 1
+    return mask
+
+
+def call_text(text, open_paren):
+    """The text from the parenthesis at `open_paren` to its match (strings and comments are not told apart: the calls looked at hold none with an unbalanced bracket)."""
+    depth = 0
+    for index in range(open_paren, len(text)):
+        depth += (text[index] == '(') - (text[index] == ')')
+        if depth == 0:
+            return text[open_paren:index + 1]
+    return text[open_paren:]
+
+
 def lint_bare_waits(root):
-    """quire#1445 (keyword: bare wait): the recorder's specs and helpers wait for a child or an event through `untilEvent` or `ended` (e2e/budget-wait.js), whose only
-    limit is the test's budget, which names what it waited for and the state when it is reached. A wait written another way (a `new Promise` resolved by an event, a
-    child's `close` or `exit`, `once(...)`, `spawnSync`, `execFileSync`, `execSync`, `waitForTimeout`) ends as Playwright's "Test timeout" with no step when it never
-    ends, so it says why in `// clock: <reason>` on its line or the line above: the process that may never answer and what ends it. Four rounds of review each found one
-    more instance of this class. Not lintable, and not claimed: a comment that says "limit" or "killed at" next to a call whose limit is null, and the page code in a string."""
+    """quire#1445 (keyword: bare wait): the recorder's specs and helpers wait for a child, an event, a stream or a timer through `untilEvent`, `ended`, `gate` or
+    `eventOf` (e2e/budget-wait.js), whose only limit is the test's budget, which names what it waited for and the state when it is reached. A wait written another way
+    ends as Playwright's "Test timeout" with no step when it never ends, so it says why in `// clock: <reason>` on its line or the line above: the process that may
+    never answer and what ends it. Found by token, in code only (never in a string or a comment), with any spacing and quote: a `new Promise`, a child's or a stream's
+    `close`, `exit`, `end`, `finish`, `drain`, `spawn`, `message` (`on`, `once`, `addListener`), `once(`, `exec`, `execFile`, `execSync`, `execFileSync`, `spawnSync`,
+    `waitForTimeout` and Playwright's `waitFor...`, `Atomics.wait`, an awaited `sleep` or `delay`, the import of `node:timers/promises`, `for await`, `pipeline`, `finished`,
+    `createInterface`, `watch`, `setTimeout`, `setInterval`, `Promise.race` and `any`, a worker's `terminate` and an `openSync` (a fifo's open waits for its other end). The only line skipped is a `new Promise` that is a listening server or a turn of the event loop (they end by themselves at once).
+    Four rounds of review each found one more instance of this class (the fourth: a list of forms is not a lint, so the forms are tokens, not strings). Not lintable, and not claimed: a comment that says "limit" or "killed at" next to a call whose
+    limit is null; a wait that is a method of an object a helper returns (`gate(...).wait()` is the budget's; one written by hand is a `new Promise` or an event above)."""
     findings = []
     for relative in BARE_WAIT_FILES:
         path = os.path.join(root, relative)
         if not os.path.exists(path):
             continue
         with open(path, encoding='utf-8') as handle:
-            lines = handle.read().split('\n')
-        for index, line in enumerate(lines):
-            if BARE_WAIT_SKIP.search(line) or not BARE_WAIT.search(line):
+            text = handle.read()
+        mask = code_mask(text)
+        lines = text.split('\n')
+        seen = set()
+        for found in BARE_WAIT.finditer(text):
+            if not mask[found.start()]:
                 continue
-            if CLOCK_MARK.search(line) or (index > 0 and CLOCK_MARK.search(lines[index - 1])):
+            if BARE_WAIT_BY_ITSELF.match(text, found.start()):
                 continue
-            findings.append(f'{relative}:{index + 1}: a wait that is not untilEvent or ended (e2e/budget-wait.js): use them, or say which process may never answer in `// clock: <reason>` (quire#1445)')
+            number = text.count('\n', 0, found.start()) + 1
+            if number in seen:
+                continue
+            seen.add(number)
+            if CLOCK_MARK.search(lines[number - 1]) or (number > 1 and CLOCK_MARK.search(lines[number - 2])):
+                continue
+            findings.append(f'{relative}:{number}: a wait that is not untilEvent, ended, gate or eventOf (e2e/budget-wait.js): use them, or say which process may never answer in `// clock: <reason>` (quire#1445)')
     return findings
 
 

@@ -1701,20 +1701,61 @@ class BareWaits(unittest.TestCase):
         self.assertEqual(gl.lint_bare_waits(gl.ROOT), [])
         self.assertEqual(gl.lint_unused_limits(gl.ROOT), [])
 
+    FORMS = (
+        "await new Promise((resolve) => { child.on('close', resolve); });", "await new Promise ((resolve) => { child.on('close', resolve); });",
+        "child.on('exit', (code) => done(code));", 'child.on("exit", (code) => done(code));', "child.on(`close`, done);", "child.on ( 'close' , done);",
+        "child.addListener('close', done);", "child.prependOnceListener('exit', done);", "stream.on('end', done);", "stream.once('finish', done);",
+        "await once(child, 'spawn');", "await events.once(child, 'exit');", "worker.once('message', resolve);",
+        "const built = spawnSync('gcc', args);", "execFileSync('x', []);", "execSync('x');", "cp.execFileSync('x', []);",
+        "execFile('ls', [], (error, out) => done(out));", "exec('ls', (error, out) => done(out));", "execFile ('ls', [], done);",
+        "await page.waitForTimeout(100);", "await page.waitForTimeout (100);", "await page.waitForFunction(() => 1);", "await locator.waitFor();",
+        "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);", "Atomics .wait(cell, 0, 0, 100);",
+        "import { setTimeout as sleep } from 'node:timers/promises';", 'import { setTimeout } from "node:timers/promises";', "await sleep(60000);", "await delay(5);",
+        "for await (const line of reader) seen.push(line);", "await pipeline(source, sink);", "const reader = createInterface({ input });",
+        "const stop = watch(directory, wake);", "const stop = fs.watch(directory, wake);",
+        "await page.evaluate(() => new Promise((done) => setTimeout(done, 1)));",
+        "const timer = setTimeout(() => stop(), 5000);", "const tick = setInterval(() => {}, 100);", "const first = await Promise.race([a, b]);", "await Promise.any([a, b]);",
+        "await worker.terminate();", "const held = openSync(fifo, 'r');", "const held = fs.openSync(fifo, 'r');",
+        "await new Promise((resolve) => child.on('close', resolve)); server.listen(0);",
+        "page.evaluate(() => 1); await once(child, 'exit');",
+        "await new Promise((resolve) => child.on('close', resolve)); // not a clock reason",
+    )
+
     def test_each_form_of_a_bare_wait_is_found_with_its_line(self):
-        for line in ("await new Promise((resolve) => { child.on('close', resolve); });", "child.on('exit', (code) => done(code));", "await once(child, 'spawn');",
-                     "worker.once('message', resolve);", "const built = spawnSync('gcc', args);", "execFileSync('x', []);", "execSync('x');", "await page.waitForTimeout(100);"):
+        for line in self.FORMS:
             root = self.scratch({'evidence.spec.js': 'test(1);\n' + line + '\n'})
             found = gl.lint_bare_waits(root)
             self.assertEqual(len(found), 1, line)
             self.assertIn('e2e/evidence.spec.js:2:', found[0])
 
-    def test_a_wait_with_its_reason_a_listening_server_and_page_code_are_not_found(self):
+    def test_every_form_is_found_in_each_of_the_five_files(self):
+        for name in ('evidence.spec.js', 'stall-capture.spec.js', 'flight-recorder.js', 'flight-tracefs.js', 'stall-capture.js'):
+            root = self.scratch({name: "child.on(\"close\", done);\nexecFile('a', [], done);\nawait sleep(5);\n"})
+            self.assertEqual(len(gl.lint_bare_waits(root)), 3, name)
+
+    def test_a_wait_with_its_reason_a_listening_server_and_text_are_not_found(self):
         for text in ("// clock: ps ends by itself at once\nspawnSync('ps', []);\n", "spawnSync('ps', []); // clock: ends by itself at once\n",
-                     "await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));\n", "await page.evaluate(() => new Promise((done) => setTimeout(done, 1)));\n",
-                     "await ended(testInfo, 'gcc', []);\n", "await untilEvent(testInfo, { ready, subscribe, what });\n", "// spawnSync(\n"):
+                     "await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));\n",
+                     "await new Promise((resolve) => setImmediate(resolve));\n",
+                     "// clock: the child ends by itself\nawait new Promise((resolve) => child.on('close', resolve));\n",
+                     "await ended(testInfo, 'gcc', []);\n", "await untilEvent(testInfo, { ready, subscribe, what });\n", "// spawnSync(\n",
+                     "/* child.on('exit', f) */\n", "const text = \"child.on('exit', f)\";\n", "const text = 'execFile(a)';\n", "const text = `await sleep(5)`;\n",
+                     "const pattern = /new Promise\\(/;\n", "expect(text).toContain('waitForTimeout(');\n"):
             root = self.scratch({'stall-capture.spec.js': text})
             self.assertEqual(gl.lint_bare_waits(root), [], text)
+
+    def test_a_listening_server_does_not_hide_a_wait_on_its_line(self):
+        for line in ("await new Promise((r) => server.listen(0, r)); await new Promise((r) => child.on('close', r));",
+                     "await new Promise((r) => server.listen(0, r)); // SCRIPT\nawait once(child, 'exit');"):
+            self.assertEqual(len(gl.lint_bare_waits(self.scratch({'evidence.spec.js': line + '\n'}))), 1, line)
+
+    def test_the_code_mask_tells_code_from_a_string_a_comment_a_template_and_a_regular_expression(self):
+        text = "a('x'); // cmt\n/* blk */ b(`tpl ${u('v')}`); const r = /rx'/g; k();"
+        mask = gl.code_mask(text)
+        for code in ("a(", "b(", "k();", "const r"):
+            self.assertTrue(mask[text.index(code)], code)
+        for hidden in ("x'", "cmt", "blk", "tpl", "v'", "rx"):
+            self.assertFalse(mask[text.index(hidden)], hidden)
 
     def test_a_wait_of_the_other_recorder_files_is_found_and_budget_wait_is_not_looked_at(self):
         root = self.scratch({'flight-tracefs.js': 'const a = new Promise(() => {});\n', 'budget-wait.js': 'const b = new Promise(() => {});\n'})
@@ -1760,6 +1801,21 @@ class RecorderClocks(unittest.TestCase):
                      "await stallWatch.answered(page, 2);", "setTimeout(spin, 0);", "// a timeout: 5000 in a comment",
                      "// clock: a test of the elapsed time itself\nspawnSync('a', [], { timeout: 20000 });",
                      "spawnSync('a', [], { timeout: 20000 }); // clock: a synchronous child only its own limit ends"):
+            self.assertEqual(self.found(text + '\n'), [], text)
+
+    def test_a_poll_or_a_retrying_matcher_with_no_timeout_is_the_15_s_of_the_config_and_is_found(self):
+        for text in ("await expect.poll(() => x).toBe(1);", "await expect.poll(() => x, { message: 'm' }).toBe(1);", "await expect.poll(\n  () => x,\n  { message: 'm' },\n).toBe(1);",
+                     "await expect.poll (() => x).toBe(1);", "await expect(async () => { await a(); }).toPass();", "await expect(page.locator('a')).toBeVisible();",
+                     "await expect(page.locator('a')).toHaveText('x');", "await expect(page).toHaveURL(/x/);"):
+            found = self.found('test(1);\n' + text + '\n')
+            self.assertEqual(len(found), 1, text)
+            self.assertIn('e2e/evidence.spec.js:2:', found[0])
+
+    def test_a_poll_with_the_budget_a_stated_reason_and_plain_matchers_are_not_found(self):
+        for text in ("await expect.poll(() => x, { timeout: 0 }).toBe(1);", "await expect.poll(\n  () => x,\n  { message: 'm', timeout: 0 },\n).toBe(1);",
+                     "await expect(page.locator('a')).toBeVisible({ timeout: 0 });", "await expect(async () => { await a(); }).toPass({ timeout: 0 });",
+                     "expect(list).toHaveLength(1);", "expect(object).toHaveProperty('a');", "await expect(promise).rejects.toThrow('x');",
+                     "// clock: the page paints on its own\nawait expect(page.locator('a')).toBeVisible();", "// expect.poll(() => x) in a comment"):
             self.assertEqual(self.found(text + '\n'), [], text)
 
 
