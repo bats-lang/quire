@@ -6815,7 +6815,10 @@ in
         val () = annot_marks()
         val () = _recount_once()
         (* the count is whole now: the indicator says it, whether or not the count changed *)
-        val () = (case+ reading_get() of @(page, _, _, _) => _show_target(page, ~1))
+        (* scrolled, the node the place is kept by is shown again: the page alone is the screenful's start, and a hand scroll within
+           the screenful is where that node is (keyword: render-slice, quire#1443) *)
+        val () = (case+ reading_get() of @(page, _, _, _) =>
+          if !_anchor_kept >= 0 then _show_kept(page, !_anchor_kept) else _show_target(page, ~1))
         val () = (if !_mark_node >= 0 then let
             val node = !_mark_node
             val () = !_mark_node := ~1
