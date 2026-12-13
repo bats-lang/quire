@@ -1337,7 +1337,7 @@ vtypedef fresh_copy = fresh_copy_
    the place's page when it shows the page, else one made now *)
 fn _copy_ready (): fresh_copy = let
   val () = (case+ !_copy of
-    | CopyKept() => _copy_place()
+    | CopyKept() => _copy_make()
     | CopyStale() => _copy_make()
     | CopyMissing() => _copy_make())
 in FreshCopy() end
