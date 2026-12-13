@@ -205,35 +205,45 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
   });
 
   // quire#1422: a drag of the scrubber to the middle of the chapter shows the chapter at once (its first page, the count pending)
-  // and lands on the middle when the chapter is all in the page: the paragraphs in the page when the jump first shows are not all
-  test('a jump by the scrubber shows the chapter before it is all in the page, and lands on its middle after', async ({ page }) => {
-    test.setTimeout(240000);
-    const slow = expect.configure({ timeout: 240000 });
-    const errors = await start(page);
-    await openTimed(page, secondChapterBook(), slow);
-    await settled(page);
-    await showChrome(page);
-    await page.evaluate(() => {
-      const seen = { low: -1 };
-      window.scrubbedParagraphs = seen;
-      const count = () => document.querySelectorAll('[role="document"] p').length;
-      new MutationObserver(() => {
-        const now = count();
-        if (now > 1 && (seen.low < 0 || now < seen.low)) seen.low = now;
-      }).observe(document.body, { childList: true, subtree: true });
+  // and lands on the middle when the chapter is all in the page: the paragraphs in the page when the jump first shows are not all,
+  // and the indicator states no count of pages (nor a percent of the chapter) before they are, in pages, scrolled and two
+  // columns alike (the page's own DOM is the witness, no clock)
+  for (const mode of ['pages', 'scrolled', 'columns']) {
+    test(`${mode}: a jump by the scrubber shows the chapter before it is all in the page, states no count before it is, and lands on its middle after`, async ({ page }) => {
+      test.setTimeout(240000);
+      const slow = expect.configure({ timeout: 240000 });
+      const errors = await start(page);
+      await openTimed(page, secondChapterBook(), slow);
+      await settled(page);
+      await arrange(page, mode, slow);
+      await settled(page);
+      await showChrome(page);
+      await page.evaluate((all) => {
+        const seen = { low: -1, early: [] };
+        window.scrubbedParagraphs = seen;
+        const count = () => document.querySelectorAll('[role="document"] p').length;
+        const pages = () => document.getElementById('indicator-pages');
+        new MutationObserver(() => {
+          const now = count();
+          if (now > 1 && (seen.low < 0 || now < seen.low)) seen.low = now;
+          const text = pages() ? pages().textContent : '';
+          if (/ of \d+ in chapter|% of chapter/.test(text) && now > 1 && now < all) seen.early.push(`${text} with ${now} paragraphs`);
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      }, SHORT_PARAGRAPHS);
+      const scrubber = page.getByRole('slider', { name: 'Place in book' });
+      const box = await scrubber.boundingBox();
+      await rawMouse(page, 'move', box.x + box.width * 0.5, box.y + box.height / 2);
+      await rawMouse(page, 'down');
+      await rawMouse(page, 'up');
+      await expect.poll(async () => (await where(page)).fraction, { timeout: 200000 }).toBeGreaterThan(0.35);
+      await settled(page);
+      const { low, early } = await page.evaluate(() => window.scrubbedParagraphs);
+      expect(low, `the jump's first sight held ${low} paragraphs of ${SHORT_PARAGRAPHS}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
+      expect(early, 'a count was stated before the chapter was all in the page').toEqual([]);
+      const at = (await where(page)).fraction;
+      expect(at, 'the place is the middle of the chapter').toBeGreaterThan(0.35);
+      expect(at, 'the place is the middle of the chapter').toBeLessThan(0.65);
+      expect(errors).toEqual([]);
     });
-    const scrubber = page.getByRole('slider', { name: 'Place in book' });
-    const box = await scrubber.boundingBox();
-    await rawMouse(page, 'move', box.x + box.width * 0.5, box.y + box.height / 2);
-    await rawMouse(page, 'down');
-    await rawMouse(page, 'up');
-    await expect.poll(async () => (await where(page)).fraction, { timeout: 200000 }).toBeGreaterThan(0.35);
-    await settled(page);
-    const { low } = await page.evaluate(() => window.scrubbedParagraphs);
-    expect(low, `the jump's first sight held ${low} paragraphs of ${SHORT_PARAGRAPHS}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
-    const at = (await where(page)).fraction;
-    expect(at, 'the place is the middle of the chapter').toBeGreaterThan(0.35);
-    expect(at, 'the place is the middle of the chapter').toBeLessThan(0.65);
-    expect(errors).toEqual([]);
-  });
+  }
 });
