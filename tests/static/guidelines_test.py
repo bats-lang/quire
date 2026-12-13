@@ -1686,7 +1686,7 @@ console.log('ok');
 
 
 class BareWaits(unittest.TestCase):
-    """quire#1445 (keyword: bare wait): a wait of the recorder's files that is not untilEvent or ended is found unless it says why; a limit no call uses is found."""
+    """quire#1445: a wait of the recorder's files that is not untilEvent or ended is found unless it says why; a limit no call uses is found."""
 
     def scratch(self, files):
         directory = tempfile.TemporaryDirectory()
@@ -1715,7 +1715,9 @@ class BareWaits(unittest.TestCase):
         "const stop = watch(directory, wake);", "const stop = fs.watch(directory, wake);",
         "await page.evaluate(() => new Promise((done) => setTimeout(done, 1)));",
         "const timer = setTimeout(() => stop(), 5000);", "const tick = setInterval(() => {}, 100);", "const first = await Promise.race([a, b]);", "await Promise.any([a, b]);",
-        "await worker.terminate();", "const held = openSync(fifo, 'r');", "const held = fs.openSync(fifo, 'r');",
+        "await worker.terminate();", "const run = promisify(execFile);", "const run = util.promisify(cp.execFile);", "const run = execFile;", "cp['execFile'](a, done);",
+        "const signal = AbortSignal.timeout(5000);", "const worker = new Worker(code, { eval: true });", "await Promise.allSettled(list);", "Atomics['wait'](cell, 0, 0, 5);",
+        'Atomics["wait"](cell, 0, 0, 5);', "const held = openSync(fifo, 'r');", "const held = fs.openSync(fifo, 'r');",
         "await new Promise((resolve) => child.on('close', resolve)); server.listen(0);",
         "page.evaluate(() => 1); await once(child, 'exit');",
         "await new Promise((resolve) => child.on('close', resolve)); // not a clock reason",
@@ -1729,7 +1731,7 @@ class BareWaits(unittest.TestCase):
             self.assertIn('e2e/evidence.spec.js:2:', found[0])
 
     def test_every_form_is_found_in_each_of_the_five_files(self):
-        for name in ('evidence.spec.js', 'stall-capture.spec.js', 'flight-recorder.js', 'flight-tracefs.js', 'stall-capture.js'):
+        for name in ('evidence.spec.js', 'stall-capture.spec.js', 'evidence-real.spec.js', 'flight-recorder.js', 'flight-tracefs.js', 'stall-capture.js'):
             root = self.scratch({name: "child.on(\"close\", done);\nexecFile('a', [], done);\nawait sleep(5);\n"})
             self.assertEqual(len(gl.lint_bare_waits(root)), 3, name)
 
@@ -1740,7 +1742,7 @@ class BareWaits(unittest.TestCase):
                      "// clock: the child ends by itself\nawait new Promise((resolve) => child.on('close', resolve));\n",
                      "await ended(testInfo, 'gcc', []);\n", "await untilEvent(testInfo, { ready, subscribe, what });\n", "// spawnSync(\n",
                      "/* child.on('exit', f) */\n", "const text = \"child.on('exit', f)\";\n", "const text = 'execFile(a)';\n", "const text = `await sleep(5)`;\n",
-                     "const pattern = /new Promise\\(/;\n", "expect(text).toContain('waitForTimeout(');\n"):
+                     "const pattern = /new Promise\\(/;\n", "import { execFile, spawn } from 'node:child_process';\n", "mock.timers.enable({ apis: ['setTimeout'] });\n", "const list = ['setInterval'];\n", "expect(text).toContain('waitForTimeout(');\n"):
             root = self.scratch({'stall-capture.spec.js': text})
             self.assertEqual(gl.lint_bare_waits(root), [], text)
 
@@ -1810,6 +1812,23 @@ class RecorderClocks(unittest.TestCase):
             found = self.found('test(1);\n' + text + '\n')
             self.assertEqual(len(found), 1, text)
             self.assertIn('e2e/evidence.spec.js:2:', found[0])
+
+    def helper(self, name, text):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        os.makedirs(os.path.join(directory.name, 'e2e'))
+        with open(os.path.join(directory.name, 'e2e', name), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        return gl.lint_recorder_clocks(directory.name)
+
+    def test_a_timeout_option_in_a_helper_file_is_found_unless_it_is_the_budget_or_says_why(self):
+        for name in ('stall-capture.js', 'flight-recorder.js', 'flight-tracefs.js', 'evidence-real.spec.js'):
+            for line in ("execFile(a, b, { timeout: 60000 });", "execFile(a, b, { timeout: LIMIT_MS, killSignal: 'SIGKILL' });", "execFile(a, b, { timeout });", "options.timeout = 5;"):
+                found = self.helper(name, 'x();\n' + line + '\n')
+                self.assertEqual(len(found), 1, (name, line))
+                self.assertIn(f'e2e/{name}:2:', found[0])
+            for text in ("execFile(a, b, { timeout: 0 });", "// clock: a frozen renderer's read may never answer\nexecFile(a, b, { timeout: 60000 });", "// a timeout: 5 in a comment"):
+                self.assertEqual(self.helper(name, text + '\n'), [], (name, text))
 
     def test_a_poll_with_the_budget_a_stated_reason_and_plain_matchers_are_not_found(self):
         for text in ("await expect.poll(() => x, { timeout: 0 }).toBe(1);", "await expect.poll(\n  () => x,\n  { message: 'm', timeout: 0 },\n).toBe(1);",

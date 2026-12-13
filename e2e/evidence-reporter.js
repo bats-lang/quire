@@ -13,13 +13,13 @@ import { keepKernel, track, wanted } from './flight-recorder.js';
 const ANSI = /\u001b\[[0-9;]*m/g;
 const RED_ERROR_MAX = 700;
 
-/** The machine's load and CPU, IO and memory pressure now (keyword: red line). */
+/** The machine's load and CPU, IO and memory pressure now. */
 export function machineNow(read = (file) => { try { return readFileSync(file, 'utf8'); } catch (unreadable) { return ''; } }) {
   const some = (resource) => { const found = /^some avg10=([\d.]+) avg60=([\d.]+)/m.exec(read(`/proc/pressure/${resource}`)); return found ? `${resource} some avg10=${found[1]} avg60=${found[2]}` : `${resource} none`; };
   return `load ${read('/proc/loadavg').trim().split(' ').slice(0, 3).join(' ') || 'unknown'}, pressure ${['cpu', 'io', 'memory'].map(some).join(', ')}`;
 }
 
-/** The line a red test prints in the job log (quire#1445, keyword: red line): the test, how it ended, where, the assertion's own words and the machine's pressure when it ended. */
+/** The line a red test prints in the job log (quire#1445): the test, how it ended, where, the assertion's own words and the machine's pressure when it ended. */
 export function redLine(title, status, error, machine, step = null) {
   const words = String((error && error.message) || 'no error was reported').replace(ANSI, '').trim().slice(0, RED_ERROR_MAX).replace(/\s*\n\s*/g, ' | ');
   const at = error && error.location ? ` at ${error.location.file.split('/').slice(-2).join('/')}:${error.location.line}` : '';

@@ -492,7 +492,7 @@ TEST_END = re.compile(r'\n\}\);?\s*$')
 
 
 def lint_stall_serial(root):
-    """quire#1445 (keyword: stall serial): the recorder's shared things, the one ring and the one watchdog, are slow and load-sensitive by construction
+    """quire#1445: the recorder's shared things, the one ring and the one watchdog, are slow and load-sensitive by construction
     (a snapshot reads the whole ring, a watchdog scans /proc, a capture holds the ring lock): run beside three other workers at load 14 on 4 cores,
     three different evidence tests failed in three runs (49016302957, 49023872945, 49027807997). So in the two specs that test the recorder a test is
     tagged @serial when it names one of them: the ring or its output directory (`INSTANCE_VARIABLE`, `OUT_VARIABLE`, `recorderOn`), the watchdog
@@ -524,7 +524,7 @@ def lint_stall_serial(root):
     return findings
 
 
-CLOCK_SPECS = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js')
+CLOCK_SPECS = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js', 'e2e/evidence-real.spec.js')
 CLOCK_MARK = re.compile(r'//\s*clock:\s*\S')
 CLOCK_WAIT = re.compile(
     r'(?<!\.setTimeout\()\btimeout:[ \t]*(?!0\b)\S'  # a step's own limit: expect.poll, a child, a click (0 is the test's budget)
@@ -556,8 +556,15 @@ def retrying_expects_without_timeout(text):
     return found_lines
 
 
+# the three helper files hold the limits of the steps they run: a timeout option there is a fixed limit like a spec's, so it says why or is the budget (0)
+CLOCK_HELPER_FILES = ('e2e/stall-capture.js', 'e2e/flight-recorder.js', 'e2e/flight-tracefs.js', 'e2e/evidence-real.spec.js')
+TIMEOUT_SHORT = r'[{,]\s*timeout\s*[,}]|\.\s*timeout\s*=(?!=)'  # the shorthand and the assignment, the forms a line-by-line spec check does not see
+TIMEOUT_OPTION = re.compile(r'\btimeout\s*:[ \t]*(?!0\b)\S|' + TIMEOUT_SHORT)
+TIMEOUT_SHORT_ONLY = re.compile(TIMEOUT_SHORT)
+
+
 def lint_recorder_clocks(root):
-    """quire#1445 (keyword: recorder clocks): a step of the two specs that test the recorder waits for an event (a process's exit, a file written, a capture
+    """quire#1445: a step of the two specs that test the recorder waits for an event (a process's exit, a file written, a capture
     done) and is limited by the test's own budget alone (`test.setTimeout`, or `timeout: 0` in a poll, which is that budget): a fixed limit of a step runs out
     at load 14 on 4 cores whatever the recorder did (runs 49016302957, 49023872945, 49027807997: the snapshot's 60 s, a 30 s poll, a 60 s poll). A wait that
     cannot be an event (a test of elapsed time itself, a child only its own limit can end) says why in a comment `// clock: <reason>` on its line or the line above."""
@@ -580,26 +587,44 @@ def lint_recorder_clocks(root):
             if CLOCK_MARK.search(lines[number - 1]) or (number > 1 and CLOCK_MARK.search(lines[number - 2])):
                 continue
             findings.append(f'{relative}:{number}: a poll or a retrying matcher with no `timeout:` has the 15 s of playwright.config.js (expect.timeout): give it `timeout: 0` (the test\'s budget), or say why not in `// clock: <reason>` (quire#1445)')
+    for relative in CLOCK_HELPER_FILES:
+        path = os.path.join(root, relative)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding='utf-8') as handle:
+            text = handle.read()
+        mask = code_mask(text)
+        lines = text.split('\n')
+        for found in (TIMEOUT_SHORT_ONLY if relative in CLOCK_SPECS else TIMEOUT_OPTION).finditer(text):
+            if not mask[found.start()]:
+                continue
+            number = text.count('\n', 0, found.start()) + 1
+            if CLOCK_MARK.search(lines[number - 1]) or (number > 1 and CLOCK_MARK.search(lines[number - 2])):
+                continue
+            findings.append(f'{relative}:{number}: a timeout option is a fixed limit of a step: it is 0 (the test\'s budget) or says why in `// clock: <reason>` (quire#1445)')
     return findings
 
 
-BARE_WAIT_FILES = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js', 'e2e/flight-recorder.js', 'e2e/flight-tracefs.js', 'e2e/stall-capture.js')
+BARE_WAIT_FILES = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js', 'e2e/evidence-real.spec.js', 'e2e/flight-recorder.js', 'e2e/flight-tracefs.js', 'e2e/stall-capture.js')
 _QUOTE = r'''['"`]'''
 # every way these files can wait for a child, an event, a stream, a timer or the machine, matched by token (any spacing, any quote) in code and never in a string or a comment
 BARE_WAIT = re.compile('|'.join([
     r"\bnew\s+Promise\s*\(",  # a promise resolved by something the code arranges
     r"\.\s*(?:on|once|addListener|prependListener|prependOnceListener)\s*\(\s*" + _QUOTE + r"(?:close|exit|end|finish|drain|spawn|disconnect|message|listening|connect)" + _QUOTE,  # an event of a child, a stream or a worker
     r"(?<![.\w])once\s*\(|\.\s*once\s*\(",  # events.once, or a one-time listener
-    r"(?<![.\w])(?:exec|execFile|execSync|execFileSync|spawnSync)\s*\(|\.\s*(?:execFile|execFileSync|execSync|spawnSync)\s*\(",  # a call that runs a child to its end, with a callback or holding the thread
+    r"(?<![.\w])(?:exec|execFile|execSync|execFileSync|spawnSync)\b(?!\s*:)|\.\s*(?:execFile|execFileSync|execSync|spawnSync)\b|\bpromisify\s*\(",  # a call that runs a child, named alone too (promisify(execFile), an alias)
     r"\bwaitForTimeout\s*\(|\.\s*waitFor\w*\s*\(",  # Playwright's own waits
-    r"\bAtomics\s*\.\s*wait(?:Async)?\s*\(",  # a pause of the thread
+    r"\bAtomics\s*\.\s*wait(?:Async)?\s*\(|\bAtomics\s*\[\s*" + _QUOTE + r"wait(?:Async)?" + _QUOTE,  # a pause of the thread
+    r"(?<=[\w)\]])\[\s*" + _QUOTE + r"(?:exec|execFile|execSync|execFileSync|spawnSync|setTimeout|setInterval|waitForTimeout)" + _QUOTE + r"\s*\]",  # a wait named by a string
+    r"\bAbortSignal\s*\.\s*(?:timeout|any)\s*\(",  # a signal that fires by itself after a time
+    r"\bnew\s+Worker\s*\(",  # a worker is a thread that answers or never does
     r"(?<![.\w])(?:sleep|setTimeout|delay)\s*\([^)]*\)\s*(?:;|\))\s*$|\bawait\s+(?:sleep|delay)\s*\(",  # a timer awaited, however it is imported
     r"\bfrom\s+" + _QUOTE + r"node:timers/promises" + _QUOTE,  # the timers that are promises
     r"\bfor\s+await\s*\(",  # a stream read to its end
     r"(?<![.\w])(?:pipeline|finished|createInterface)\s*\(",  # a stream pipeline, a stream's end, a line reader
     r"(?<![.\w])watch\s*\(|\.\s*watch\s*\(",  # a file watched for a change
     r"(?<![.\w])(?:setTimeout|setInterval)\s*\(|\bglobalThis\s*\.\s*(?:setTimeout|setInterval)\s*\(",  # a timer: a limit, a sleep or a tick that something waits for
-    r"\bPromise\s*\.\s*(?:race|any)\s*\(",  # the first of several waits, which is the earliest limit among them
+    r"\bPromise\s*\.\s*(?:race|any|allSettled)\s*\(",  # the first of several waits, which is the earliest limit among them
     r"\.\s*terminate\s*\(",  # a worker's end is a promise
     r"(?<![.\w])(?:openSync|openAsync)\s*\(|\bfs\s*\.\s*open(?:Sync)?\s*\(",  # an open of a fifo waits for its other end
 ]))
@@ -680,13 +705,13 @@ def call_text(text, open_paren):
 
 
 def lint_bare_waits(root):
-    """quire#1445 (keyword: bare wait): the recorder's specs and helpers wait for a child, an event, a stream or a timer through `untilEvent`, `ended`, `gate` or
+    """quire#1445: the recorder's specs and helpers wait for a child, an event, a stream or a timer through `untilEvent`, `ended`, `gate` or
     `eventOf` (e2e/budget-wait.js), whose only limit is the test's budget, which names what it waited for and the state when it is reached. A wait written another way
     ends as Playwright's "Test timeout" with no step when it never ends, so it says why in `// clock: <reason>` on its line or the line above: the process that may
     never answer and what ends it. Found by token, in code only (never in a string or a comment), with any spacing and quote: a `new Promise`, a child's or a stream's
     `close`, `exit`, `end`, `finish`, `drain`, `spawn`, `message` (`on`, `once`, `addListener`), `once(`, `exec`, `execFile`, `execSync`, `execFileSync`, `spawnSync`,
     `waitForTimeout` and Playwright's `waitFor...`, `Atomics.wait`, an awaited `sleep` or `delay`, the import of `node:timers/promises`, `for await`, `pipeline`, `finished`,
-    `createInterface`, `watch`, `setTimeout`, `setInterval`, `Promise.race` and `any`, a worker's `terminate` and an `openSync` (a fifo's open waits for its other end). The only line skipped is a `new Promise` that is a listening server or a turn of the event loop (they end by themselves at once).
+    `createInterface`, `watch`, `setTimeout`, `setInterval`, `Promise.race`, `any` and `allSettled`, `promisify` and any other use of the name of `exec`, `execFile`, `execSync`, `execFileSync` or `spawnSync` (an alias is a use), a string subscript naming one of them or `Atomics['wait']`, `AbortSignal.timeout`, `new Worker`, a worker's `terminate` and an `openSync` (a fifo's open waits for its other end). A `timeout` option in the helper files is found by lint_recorder_clocks. The only line skipped is a `new Promise` that is a listening server or a turn of the event loop (they end by themselves at once).
     Four rounds of review each found one more instance of this class (the fourth: a list of forms is not a lint, so the forms are tokens, not strings). Not lintable, and not claimed: a comment that says "limit" or "killed at" next to a call whose
     limit is null; a wait that is a method of an object a helper returns (`gate(...).wait()` is the budget's; one written by hand is a `new Promise` or an event above)."""
     findings = []
@@ -705,6 +730,9 @@ def lint_bare_waits(root):
             if BARE_WAIT_BY_ITSELF.match(text, found.start()):
                 continue
             number = text.count('\n', 0, found.start()) + 1
+            # naming a child-process function in an import is not a wait: the calls, and every other use of the name, are
+            if lines[number - 1].lstrip().startswith('import ') and re.fullmatch(r'exec|execFile|execSync|execFileSync|spawnSync', found.group(0)):
+                continue
             if number in seen:
                 continue
             seen.add(number)
@@ -715,7 +743,7 @@ def lint_bare_waits(root):
 
 
 def lint_unused_limits(root):
-    """quire#1445 (keyword: unused limit): a `*_MS` constant of the recorder's files that no call uses is a limit that was removed and left behind (it still reads as one).
+    """quire#1445: a `*_MS` constant of the recorder's files that no call uses is a limit that was removed and left behind (it still reads as one).
     A constant used only to define another counts as used when that one is (a sum of room for a test's budget ends in `test.setTimeout`)."""
     texts = {}
     for name in sorted(os.listdir(os.path.join(root, 'e2e'))) if os.path.isdir(os.path.join(root, 'e2e')) else []:

@@ -549,6 +549,7 @@ test('the kernel ring leaves out what V8\'s profiler thread does, and keeps a th
 // a little work in this process: timers and a worker thread's messages are futex waits and wakes
 async function page_free_work(testInfo) {
   const { Worker } = await import('node:worker_threads');
+  // clock: the worker's answer is awaited by eventOf on the next line, under the test's budget
   const worker = new Worker('require("worker_threads").parentPort.postMessage(1)', { eval: true });
   await eventOf(testInfo, worker, 'message', 'the worker answered');
   // clock: the worker has answered and is idle, so its thread stops at once: nothing in it can hold the stop

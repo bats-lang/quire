@@ -451,6 +451,7 @@ function run(command, args, ms, env, scope) {
     if (scope && scope.aborted) return done({ ok: false, code: 'aborted', error: 'not started: the watch was stopped' });
     try {
       // clock: the child of the promise above: it ends by itself or at `ms`, and the watch's teardown ends the rest
+      // clock: the limit is the caller's `ms`, null (none) for every step that ends by itself; a number only for a step whose peer may never answer (a frozen renderer's stack)
       child = execFile(command, args, { timeout: ms == null ? 0 : ms, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...env }, encoding: 'utf8', detached: true },
         (error, stdout, stderr) => {
           // whatever is left in the group (a grandchild that kept running) goes too

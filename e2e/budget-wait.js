@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 
 /**
  * A wait for an event that is limited by the test's own budget alone, and says what it waited for and in what state when that budget is about to end
- * (quire#1445, keyword: budget wait). Playwright ends a test that runs out of its budget with "Test timeout of N ms exceeded" and nothing else, so a
+ * (quire#1445). Playwright ends a test that runs out of its budget with "Test timeout of N ms exceeded" and nothing else, so a
  * wait with no limit of its own would end with no diagnosis; this one fails a little before the budget does, with the reason and the state.
  */
 

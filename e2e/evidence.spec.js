@@ -444,7 +444,7 @@ test('a red test prints, in the job log, the assertion that failed, where, and t
   expect(redLine('t', 'failed', { message: 'x'.repeat(5000) }, machine).length).toBeLessThan(1000);
 });
 
-test('a root step ends with its process, but a read of a frozen renderer keeps its limit (quire#1445, snapshot no clock)', async ({}, testInfo) => {
+test('a root step ends with its process, but a read of a frozen renderer keeps its limit (quire#1445)', async ({}, testInfo) => {
   for (const op of ['snapshot', 'start', 'stop', 'stats', 'state', 'pause', 'resume', 'silence']) {
     expect(rootLimit(op), `${op} ends when its process ends`).toBeNull();
     expect(rootOptions(op), op).not.toHaveProperty('timeout');
@@ -453,7 +453,7 @@ test('a root step ends with its process, but a read of a frozen renderer keeps i
   for (const op of ['readmem', 'readsyscall']) expect(rootOptions(op), op).toMatchObject({ timeout: 60000, killSignal: 'SIGKILL' }); // clock: the read of a renderer that is frozen may never return
 });
 
-test('a ring snapshot held by another capture waits for it, and answers what its own swap said (quire#1445, snapshot no clock)', async ({}, testInfo) => {
+test('a ring snapshot held by another capture waits for it, and answers what its own swap said (quire#1445)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   // a ring of its own (a directory and an instance that is not there): the capture takes the ring lock, which this test holds until the snapshot's process is
   // there and waiting (an event: its command line names the directory), then gives it back; the snapshot's swap then fails for want of an instance. The root call
@@ -1183,6 +1183,7 @@ test('four captures at once on one ring: each reads the snapshot it took and no 
       parentPort.postMessage({ holder, mixed, captures });
     });`;
   const answers = await Promise.all(['a', 'b', 'c', 'd'].map(async (holder) => {
+    // clock: the worker's answer and its error are awaited by eventOf on the next line, under the test's budget
     const worker = new Worker(code, { eval: true, workerData: { module, instance, dir: directory, holder, rounds: 6, events } });
     const [answer] = await eventOf(testInfo, worker, 'message', `the worker ${holder} answered`, 'error');
     return answer;
@@ -1882,7 +1883,7 @@ async function monitorOn(testInfo, name, state, { pid = 4242, blockedStaleMs = 6
     writeFileSync(${JSON.stringify(out)} + '/heartbeat-' + process.pid + '-1.json', JSON.stringify({ at: Date.now(), pid: ${pid}, scans: 1, ring: { on: '1', written: 5 } }));
     startMonitor({ watchdog: { exited: null, child: { pid: ${pid} } }, kernel: { instance: 'x' }, out: ${JSON.stringify(out)} },
       { ...process.env, QUIRE_FLIGHT_BEAT_STALE_MS: '1000', QUIRE_FLIGHT_BLOCKED_STALE_MS: '${blockedStaleMs}', QUIRE_FLIGHT_RING_QUIET_MS: '600000' }, ${state === undefined ? '' : `() => ${JSON.stringify(state)}`});
-    // clock: the child's own duration, ended by the test (an instrument, as the span helper)
+    // clock: the child stays alive for at most 20 s so that a monitor that never ends the run leaves no process behind; the test waits for its exit (ended), not for this time
     setTimeout(() => {}, 20000);`;
   // the exit is the event: the monitor ends the run by itself (process.exit), and the test's own budget is the only limit
   const answer = await ended(testInfo, process.execPath, ['--input-type=module', '-e', script], { cwd: process.cwd() });
