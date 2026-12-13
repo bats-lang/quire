@@ -1770,7 +1770,18 @@ in
   end
 end
 
+(* How many times the open chapter's pages were counted whole (every _measure_pagination), shown as the reader's
+   data-counted: a test reads it to see what ran before a page was shown (quire#1450) *)
+val _counted = ref<Nat>(0)
+
+fn _counted_show (): void = let
+  val () = !_counted := !_counted + 1
+  val buf = $A.alloc<byte>(16)
+  val offset = $S.int_to_str(buf, 0, 16, !_counted)
+in ui_attr_buf("reader", ACounted, buf, offset) end
+
 fn _measure_pagination(): void = let
+  val () = _counted_show()
   val () = _fixed_fit()
   val page_id = $A.alloc<byte>(4)
   val () = $A.write_text(page_id, 0, $A.text_lit("page"), 4)
