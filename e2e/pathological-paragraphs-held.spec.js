@@ -222,9 +222,12 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
         const seen = { low: -1, early: [] };
         window.scrubbedParagraphs = seen;
         const count = () => document.querySelectorAll('[role="document"] p').length;
+        // the short first chapter is whole before the jump: only what the indicator says of the second chapter is the jump's
+        const second = () => (document.getElementById('page-indicator')?.textContent ?? '').startsWith('Chapter 2');
         const pages = () => document.getElementById('indicator-pages');
         new MutationObserver(() => {
           const now = count();
+          if (!second()) return;
           if (now > 1 && (seen.low < 0 || now < seen.low)) seen.low = now;
           const text = pages() ? pages().textContent : '';
           if (/ of \d+ in chapter|% of chapter/.test(text) && now > 1 && now < all) seen.early.push(`${text} with ${now} paragraphs`);
@@ -235,7 +238,19 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       await rawMouse(page, 'move', box.x + box.width * 0.5, box.y + box.height / 2);
       await rawMouse(page, 'down');
       await rawMouse(page, 'up');
-      await expect.poll(async () => (await where(page)).fraction, { timeout: 200000 }).toBeGreaterThan(0.35);
+      // read once, as the indicator is: -1 while the count is pending (where() waits for a count and parses a second read)
+      const fractionNow = async () => {
+        const text = (await indicator(page).textContent()).trim();
+        const percent = /(\d+)% of chapter$/.exec(text);
+        if (percent) return bookPage(page).evaluate(doc => doc.scrollTop / Math.max(1, doc.scrollHeight - doc.clientHeight));
+        const spread = /pages (\d+)–\d+ of (\d+) in chapter$/.exec(text);
+        const single = /page (\d+) of (\d+) in chapter$/.exec(text);
+        const m = spread ?? single;
+        if (!m) return -1;
+        const total = spread ? +m[2] / 2 : +m[2], at = spread ? (+m[1] + 1) / 2 : +m[1];
+        return total > 1 ? (at - 1) / (total - 1) : 1;
+      };
+      await expect.poll(fractionNow, { timeout: 200000 }).toBeGreaterThan(0.35);
       await settled(page);
       const { low, early } = await page.evaluate(() => window.scrubbedParagraphs);
       expect(low, `the jump's first sight held ${low} paragraphs of ${SHORT_PARAGRAPHS}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
