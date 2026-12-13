@@ -9,7 +9,7 @@
   {"name": "several notes", "changes": [["M", "README.md"], ["A", "ux-review/new.md"], ["M", "reports/quire-w3c-epub-tests.md"], ["M", "plan.txt"]], "e2e": "none", "static": "none"},
   {"name": "another workflow", "changes": [["M", ".github/workflows/deploy.yml"]], "e2e": "none", "static": "none"},
   {"name": "a spec only", "changes": [["M", "e2e/folders.spec.js"]], "e2e": ["library"], "static": ["checkers"]},
-  {"name": "two specs", "changes": [["M", "e2e/folders.spec.js"], ["M", "e2e/about.spec.js"]], "e2e": ["library", "settings"], "static": ["checkers"]},
+  {"name": "two specs", "changes": [["M", "e2e/folders.spec.js"], ["M", "e2e/about.spec.js"]], "e2e": ["library", "settings-2"], "static": ["checkers"]},
   {"name": "a books module, imported by its spec", "changes": [["M", "e2e/folder-books.js"]], "e2e": ["library"], "static": ["checkers"]},
   {"name": "the helpers every spec imports", "changes": [["M", "e2e/helpers.js"]], "e2e": "all", "static": ["checkers"]},
   {"name": "playwright loads this one by name, no spec imports it", "changes": [["M", "e2e/global-setup.js"]], "e2e": "all", "static": ["checkers"]},
