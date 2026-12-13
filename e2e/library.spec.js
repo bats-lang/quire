@@ -854,7 +854,7 @@ test('the book menu leads with Read, groups its items and sets Move to Trash apa
   await importFiles(page, [epubFile({ title: 'Menu Book', author: 'M', rawChapters: chapters(2) })], 1);
   await bookMenu(page, 'Menu Book');
   const menu = page.getByRole('menu', { name: 'Book menu' });
-  await expect(menu.getByRole('menuitem')).toHaveText(['Read', 'Book info', 'Collections', 'Hide', 'Archive', 'Move to Trash']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Read', 'Book info', 'Collections', 'Add to Want to read', 'Hide', 'Archive', 'Move to Trash']);
   await expect(menu.getByRole('separator')).toHaveCount(1);
   expect(await menuItem(page, 'Move to Trash').evaluate(e => getComputedStyle(e).borderTopWidth)).toBe('1px');
   expect(await menuItem(page, 'Archive').evaluate(e => getComputedStyle(e).borderTopWidth)).toBe('0px');
