@@ -223,35 +223,48 @@ test.describe('a page turn on a long chapter', () => {
   });
 });
 
-// The same timing with a book whose sheet styles every paragraph (quire#1131, keyword: book css):
-// the rules of the book are in the restyle each time the kept copy is shown (a pseudo-element
-// selector in an always-on rule cost 24 to 31 ms there, #1128)
+// The cost the styled first frame guards, as work done and not as time (quire#1455, #1128, #1131; keyword: book css): a rule
+// for a pseudo-element (::first-line, ::first-letter) of every element of the book makes the restyle each time the kept copy
+// is shown compute that pseudo-element's style for every element of the copy (3.5 ms in 1800 paragraphs, #1128). The work is
+// counted in the page: the pseudo-element rules of the book's layout that are always on, times the elements of the book they
+// apply to. A book whose sheet names neither has none (reader.bats writes the rule only for a book that names it). No clock
+const pseudoWork = (page) => page.evaluate(() => {
+  const layout = document.querySelector('[data-book-layout]')?.getAttribute('data-book-layout');
+  const rules = [];
+  const walk = (list) => {
+    for (const rule of list) {
+      if (rule.cssRules) walk(rule.cssRules);
+      if (typeof rule.selectorText !== 'string') continue;
+      for (const part of rule.selectorText.split(',')) {
+        if (/::first-(line|letter)/.test(part) && part.includes(`[data-book-layout="${layout}"]`)) rules.push(part.trim());
+      }
+    }
+  };
+  for (const sheet of document.styleSheets) { try { walk(sheet.cssRules); } catch (e) { /* a sheet of another origin */ } }
+  const elements = document.querySelectorAll('[data-book-element]').length;
+  return { layout, rules, elements, work: rules.length * elements };
+});
+
 test.describe('a page turn on a long chapter of a styled book', () => {
-  test('a styled book starts within 30 ms of an instant turn\'s first frame', { tag: '@serial' }, async ({ page }) => {
+  test('a styled book computes no pseudo-element style for every element when the kept copy is shown', { tag: '@serial' }, async ({ page }) => {
     await start(page);
     const opts = styledLong('A Long Styled Chapter', 2, 900);
     await readBook(page, { ...opts, author: 'Turn Tests' });
     await expect.poll(() => page.locator('[aria-hidden="true"] p').count()).toBeGreaterThan(0);
-    const turns = async () => {
-      const times = [];
-      for (let i = 0; i < 6; i++) {
-        await watchFirstFrame(page);
+    // the turns that show the kept copy, animated and instant, on and back
+    for (const motion of ['reduce', 'no-preference']) {
+      await page.emulateMedia({ reducedMotion: motion });
+      for (let i = 0; i < 4; i++) {
         await page.keyboard.press(i % 2 ? 'ArrowLeft' : 'ArrowRight');
-        times.push(await firstFrame(page));
         await expect.poll(async () => (await place(page)).p).toBe(i % 2 ? 1 : 2);
         await expect.poll(() => copies(page)).toBe(1);
       }
-      times.sort((x, y) => x - y);
-      return times;
-    };
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    const instant = await turns();
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    const animated = await turns();
-    const ms = (times) => times.map(Math.round).join(', ');
-    console.log(`styled first frames: animated ${ms(animated)} ms, instant ${ms(instant)} ms`);
-    expect(animated[2], `first frames: animated ${ms(animated)} ms, instant ${ms(instant)} ms`)
-      .toBeLessThanOrEqual(instant[2] + 30);
+    }
+    const counted = await pseudoWork(page);
+    // the count sees the book (a chapter of layout 1, with its elements), so a zero is not for want of a look
+    expect(counted.layout, JSON.stringify(counted)).toBe('1');
+    expect(counted.elements, JSON.stringify(counted)).toBeGreaterThan(100);
+    expect(counted.work, `pseudo-element rules always on: ${JSON.stringify(counted)}`).toBe(0);
   });
 });
 
