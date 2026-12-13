@@ -1,6 +1,6 @@
 /**
- * The injection harness of quire#1445, run by hand against a checkout (`node e2e/ring-hold.js <repository root>`, `HOLD_MS` more milliseconds of hold, default 0): a ring
- * capture is made behind the ring lock, which this process holds until the capture's snapshot process is waiting for it and then `HOLD_MS` longer, and the answer says
+ * The injection harness of quire#1445, run by hand against a checkout (`node e2e/ring-hold.js <repository root>`; the hold ends when standard input ends, so `<command that ends when the hold should> | node e2e/ring-hold.js <root>` holds as long as that command runs, and `</dev/null` holds not at all): a ring
+ * capture is made behind the ring lock, which this process holds until the capture's snapshot process is waiting for it and then until its standard input ends, and the answer says
  * whether the snapshot was KILLED AT THE LIMIT of its root call or WAITED. It imports the recorder of the root it is given, so it runs the same code against main and
  * against the head: with the root limit shortened to 3 s in a scratch copy of each (the one number ROOT_MS) a hold of 6 s kills the snapshot on main and not at the head.
  * A stand-alone script (nothing here is a test): it ends when the capture's child closes.
@@ -27,7 +27,7 @@ const waiting = () => readdirSync('/proc').some((entry) => {
 });
 const held = withRingLockAsync(directory, async () => {
   while (!waiting()) await new Promise((next) => setImmediate(next));
-  await new Promise((done) => setTimeout(done, Number(process.env.HOLD_MS || 0)));
+  await new Promise((done) => { process.stdin.on('end', done); process.stdin.resume(); });
 });
 await Promise.all([held, closed]);
 const kept = JSON.parse(said.trim().split('\n').pop());
