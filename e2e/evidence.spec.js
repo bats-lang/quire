@@ -30,7 +30,7 @@ import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } fr
 import { startBlockedProcess } from './blocked-process.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
-import { COST_FILE, lasting } from './preflight.js';
+import { COST_FILE } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
 import { untilEvent } from './budget-wait.js';
 import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
@@ -327,6 +327,8 @@ test('a full disk and a disk that is slow: the free space is in the capture, and
 });
 
 test('a ring larger than a string can be (a whole run recorded, as the segments of several captures) is read a line at a time by every reader', async ({}, testInfo) => {
+  // no page is used: 640 million characters are written and read once, not once for each project (quire#1445, the job's time)
+  desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + 240000);
   const file = testInfo.outputPath('huge-ring.txt.gz');
   const line = `   Compositor-4242  [001] .... 1000.000001: sys_enter_futex: ${'x'.repeat(900)}\n`;
@@ -449,11 +451,12 @@ test('a root step ends with its process, but a read of a frozen renderer keeps i
   for (const op of ['readmem', 'readsyscall']) expect(rootOptions(op), op).toMatchObject({ timeout: 60000, killSignal: 'SIGKILL' }); // clock: the read of a renderer that is frozen may never return
 });
 
-test('a ring snapshot held by another capture for longer than the old limit of a root call waits, and answers what its own swap said (quire#1445, snapshot no clock)', async ({}, testInfo) => {
+test('a ring snapshot held by another capture waits for it, and answers what its own swap said (quire#1445, snapshot no clock)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  test.setTimeout(testInfo.timeout + 120000);
-  // a ring of its own (a directory and an instance that is not there): the capture takes the ring lock, which this test holds 65 s, past ROOT_MS of 60 s, and then
-  // its swap fails for want of an instance. On main its sudo call was killed at 60 s: "sudo node snapshot gave no answer (exit null, killed after its limit)"
+  // a ring of its own (a directory and an instance that is not there): the capture takes the ring lock, which this test holds until the snapshot's process is
+  // there and waiting (an event: its command line names the directory), then gives it back; the snapshot's swap then fails for want of an instance. The root call
+  // of a snapshot has no limit (rootLimit, in the test above), so what the hold lasts is nothing it answers to: on main its sudo call was killed at the limit
+  // ("sudo node snapshot gave no answer (exit null, killed after its limit)") whenever a holder kept the lock past it.
   const dir = testInfo.outputPath('ring');
   mkdirSync(dir, { recursive: true });
   const script = `import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'flight-recorder.js')).href)}).then(async (recorder) => { const kept = await recorder.keepKernel(process.argv[1], { QUIRE_FLIGHT_INSTANCE: process.argv[2], QUIRE_FLIGHT_OUT: process.argv[3] }); process.stdout.write(JSON.stringify(kept) + '\\n'); });`;
@@ -462,11 +465,16 @@ test('a ring snapshot held by another capture for longer than the old limit of a
   let said = '';
   child.stdout.on('data', (piece) => { said += piece; });
   const ended = new Promise((resolve) => { child.on('close', resolve); });
-  const held = withRingLockAsync(dir, () => lasting(65000));
+  // the snapshot's process, which is in the lock's wait while this test holds it: its arguments are the snapshot's JSON, which names the directory
+  const snapshotWaiting = () => readdirSync('/proc').some((entry) => {
+    if (!/^\d+$/.test(entry) || Number(entry) === process.pid || Number(entry) === child.pid) return false;
+    try { const line = readFileSync(`/proc/${entry}/cmdline`, 'utf8'); return line.includes('snapshot') && line.includes(dir); } catch (gone) { return false; }
+  });
+  const held = withRingLockAsync(dir, () => expect.poll(snapshotWaiting, { timeout: 0, message: 'the snapshot of the capture was never seen waiting for the ring lock' }).toBe(true));
   await Promise.all([held, ended]);
   const kept = JSON.parse(said.trim().split('\n').pop());
   expect(kept.error, JSON.stringify(kept)).toBeTruthy();
-  expect(kept.error, 'the snapshot was waited for, not killed at the limit of the root call').not.toMatch(/no answer|killed after its limit/);
+  expect(kept.error, 'the snapshot was waited for, not killed at a limit of the root call').not.toMatch(/no answer|killed after its limit/);
 });
 
 test('a recorder that does not start is said, and the rule that names what a red is missing', { tag: '@serial' }, async ({}, testInfo) => {
