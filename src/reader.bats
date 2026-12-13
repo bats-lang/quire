@@ -3879,6 +3879,9 @@ val _slice_generation = ref<int>(0)
 val _slice_skip = ref<int>(0)
 val _slice_next = ref<int>(~1)
 val _slice_resuming = ref<bool>(false)
+(* the content count where a slice stopped: the next one's walk numbers the white space before the body again, so the body's children go on from here
+   (keyword: render-slice, the numbers of a search hit and of a mark are the unsliced ones) *)
+val _slice_resume_count = ref<[count:nat] int count>(0)
 
 (* Whether the next chapter loaded is to be built in slices: a jump to a place in it (_goto) *)
 val _slice_wanted = ref<bool>(false)
@@ -3952,7 +3955,11 @@ and _render_node
       val () = (if !_slice_resuming then () else _root_lang(doc, data, attrs))
       val () = (if !_slice_resuming then () else _root_direction(data, attrs))
       val () = (if !_slice_resuming then () else _body_make(own | doc, bytes, as_book, name_offset, name_len))
-    in _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment, 0) end
+      val () = (if !_slice_resuming then !_content_count := !_slice_resume_count else ())
+      val found = _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment, 0)
+      (* the next slice goes on from here: what follows the body (its white space) takes numbers in each walk, and in none of them before the body's children *)
+      val () = !_slice_resume_count := !_content_count
+    in found end
     (* Void: br, hr, img *)
     | ContentBreak() => let
       val content_node = _next_content_node()
@@ -6800,6 +6807,9 @@ in
         val () = $A.cborrow_drop(frozen, cells)
         val () = text_give_back(owner, $A.barr_thaw(frozen))
         val () = !_slice_resuming := false
+        (* a walk of another chapter (a facing box) counts every node: no skip and no budget are left over (keyword: render-slice) *)
+        val () = !_slice_skip := 0
+        val () = !_slice_budget := ~1
         val () = !_count_pending := false
         val () = annot_chapter_shown(!_content_count)
         val () = annot_marks()
