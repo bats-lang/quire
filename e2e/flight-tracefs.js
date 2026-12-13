@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+// clock: the pause between two tries of the ring lock: 2 ms, then the lock is had or its holder is waited for as the caller's step; the capture runs as root outside any test
 import { setTimeout as sleep } from 'node:timers/promises'; // the pause between two tries of the ring lock, which ends when the lock is had, not a wait for a duration
 
 export const TRACEFS = '/sys/kernel/tracing';
@@ -81,7 +82,8 @@ export function leaveRing({ instance, pid }) {
 // holder renews the lock's time every LOCK_RENEW_MS while it works; a lock older than LOCK_STALE_MS is a dead holder's and is taken over. A lock
 // that a live holder keeps renewing is waited for however long it is held, never taken on a timeout: a read of a large snapshot takes more than
 // 40 s (quire#1441: the watchdog gave up at a limit of 40 s, read the snapshot without the lock, and its rename of a segment crossed the holder's).
-// A capture under sudo that waits past ROOT_MS (flight-recorder.js) is ended before it touches the snapshot. Keyword: ring lock.
+// A capture under sudo has no limit of its own (rootLimit in flight-recorder.js, quire#1445: the 60 s it had killed a snapshot that waited for a holder at load 14):
+// it waits for the lock until the holder gives it back, and the test's budget ends one that never is. Keyword: ring lock.
 // A lock whose content is not a time (empty after a write that hit ENOSPC, or text) is a dead holder's too: it is taken over once it has
 // been seen as the same unreadable lock (same file, same content) for LOCK_UNREADABLE_MS, a window measured against a live holder's write
 // (ring lock, unreadable lock; #844; the measurement and the research are in .claude/rules/e2e.md).
@@ -93,6 +95,7 @@ export const LOCK_UNREADABLE_MS = 500;
 // so a lock re-created in a removed lock's place has the same inode and, while it is still empty, the same content; its birth is new.
 // The birth is only compared for equality, never against the clock (ring lock, unreadable lock; #870).
 const lockIdentity = (path) => { const found = statSync(path, { bigint: true }); return `${found.ino}:${found.birthtimeNs}:${readFileSync(path, 'utf8')}`; };
+// clock: the pause of the lock's retry, a few ms: a thread of the capture runs as root outside any test
 const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 // The lock is a file that holds its text at every instant it is there (#1386): the text is written to a file of the holder's own, which is then linked to the
@@ -162,8 +165,10 @@ export async function withRingLockAsync(dir, action, { stale = LOCK_STALE_MS, wr
     const step = tryLock(path, state, stale, Date.now, write);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
+    // clock: the 2 ms pause between two tries of the ring lock (the import above)
     else if (step === 'wait') await sleep(2);
   }
+  // clock: the lock holder's renewal, a period (LOCK_RENEW_MS) at which the holder says it is alive: not a wait for anything
   const renewing = locked ? setInterval(() => attempt('renew', () => {
     if (!readFileSync(path, 'utf8').trim().endsWith(` ${process.pid}`)) return;
     const mine = privateLock(path);
@@ -258,12 +263,15 @@ function newestWithin(segments, budget) {
   return chosen;
 }
 
+// clock: a stream of the capture that runs as root outside any test: its 'finish' or 'error' ends it, and the readers and writers are ended on every outcome
 const closed = (stream) => new Promise((resolve, reject) => { stream.once('finish', resolve); stream.once('error', reject); });
+// clock: a reader of the ring that ends with its pipe or when the capture ends it on every outcome (ring readers); the capture runs as root outside any test
 const ended = (child) => new Promise((resolve) => child.on('close', (code) => resolve(code)));
 
 /** Writes the bytes of `file` into `sink`, waiting for it when it is full (a sink that is a pipe nobody reads yet holds this up, as it should). */
 async function copyInto(file, sink, failed) {
   // `failed` rejects when the sink errors: a sink that cannot be written never drains, and waiting for 'drain' alone would wait for ever
+  // clock: a sink nobody reads yet holds the copy until it is read, and `failed` ends it when the sink errors: the capture runs as root outside any test
   for await (const chunk of createReadStream(file)) { if (!sink.write(chunk)) await Promise.race([once(sink, 'drain'), failed]); }
 }
 
@@ -282,7 +290,7 @@ export async function snapshot({ instance, out, lines = LINES_KEPT, dir, swap = 
 
 async function capture({ instance, out, lines, dir, swap, clear }) {
   // the readers of the ring and the files they write: ended on every outcome. A file that cannot be written (a directory that is gone) left cat and gzip
-  // blocked on pipes nobody read, holding the caller's stderr, so the root call ran its whole limit (ROOT_MS, 60 s; CI's 'lost' capture). Keyword: ring readers.
+  // blocked on pipes nobody read, holding the caller's stderr, so the root call never ended (its 60 s limit ended it before quire#1445: CI's 'lost' capture); the readers are ended on every outcome for that reason. Keyword: ring readers.
   let reader = null;
   let gzip = null;
   let sink = null;
@@ -292,6 +300,7 @@ async function capture({ instance, out, lines, dir, swap, clear }) {
     const swapped = swap({ instance });
     if (swapped.error) return { error: swapped.error }; // nothing was taken; the live ring is as it was
     let header = '';
+    // clock: a regular file the swap has just written: opening and reading it ends by itself
     const descriptor = openSync(`${instance}/snapshot`, 'r');
     try {
       const chunk = Buffer.alloc(4096);
@@ -327,6 +336,7 @@ async function capture({ instance, out, lines, dir, swap, clear }) {
     reader.stdout.on('data', (piece) => { end = Buffer.concat([end, piece]).subarray(-16384); });
     reader.stdout.pipe(gzip.stdin);
     // a sink or a segment that cannot be written ends the wait at once (the finally ends the readers)
+    // clock: the capture's own pipeline, ended by its readers' exits or by a sink that cannot be written; it runs as root outside any test and its caller's wait is the test's budget (rootLimit is null)
     const codes = await Promise.race([Promise.all([ended(reader), ended(gzip)]), sinkClosed.then(() => new Promise(() => {})), teeClosed.then(() => new Promise(() => {}))]);
     if (codes[0] !== 0 || codes[1] !== 0) return { error: `cat exited ${codes[0]}, gzip exited ${codes[1]}` };
     if (tee) tee.end();
@@ -364,6 +374,7 @@ export function stop({ instance, dir }) {
 export function readmem({ pid, address, length = 64 }) {
   let descriptor;
   try {
+    // clock: a read of the process's memory at an address: the kernel answers at once, with bytes or an error
     descriptor = openSync(`/proc/${pid}/mem`, 'r');
     const buffer = Buffer.alloc(length);
     const got = readSync(descriptor, buffer, 0, length, BigInt(address));

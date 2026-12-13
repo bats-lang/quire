@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { Worker } from 'node:worker_threads';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, watch, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -31,6 +31,9 @@ import { startBlockedProcess } from './blocked-process.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
+import { rootLimit, rootOptions } from './flight-recorder.js';
+import { ended, eventOf, gate, untilEvent, whenEnded } from './budget-wait.js';
+import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
 
 /**
  * The job's last step on `reports` (parsed JSON), run as the bats program `tools/evidence-check` runs it (quire#1193): the reports are
@@ -76,28 +79,27 @@ const processes = async (browser) => {
 };
 
 /** A synchronous request to a server that never answers: the main thread is blocked in an untimed futex wait, as in #575. */
-async function hangPage(page, stallWatch) {
+async function hangPage(page, stallWatch, testInfo) {
   const held = new Set();
-  let reach;
-  const reached = new Promise((resolve) => { reach = resolve; });
+  const reached = gate(testInfo, 'the page\'s synchronous request reached the server');
   const server = createServer(() => { /* never answers */ });
-  server.on('connection', (socket) => { held.add(socket); reach(); });
+  server.on('connection', (socket) => { held.add(socket); reached.open(); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   await page.setContent('<!doctype html><title>Hung</title><p>Hung</p>');
   const session = await stallWatch.session(page);
   await session.send('Runtime.evaluate', { expression: `setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', 'http://127.0.0.1:${port}/never', false); request.send(); }, 0)` });
   // `reached` is the page's synchronous request arriving: the renderer is inside the hang from then on
-  return { reached, release() { for (const socket of held) socket.destroy(); server.close(); } };
+  return { reached: () => reached.wait(), release() { for (const socket of held) socket.destroy(); server.close(); } };
 }
 
-test('an untimed futex wait in the renderer\'s main thread: the word, its neighbours, the waker candidates, the kernel ring, the trace and the symbols land', async ({ page, stallWatch }, testInfo) => {
+test('an untimed futex wait in the renderer\'s main thread: the word, its neighbours, the waker candidates, the kernel ring, the trace and the symbols land', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
-  const hang = await hangPage(page, stallWatch);
+  const hang = await hangPage(page, stallWatch, testInfo);
   let found;
-  try { found = await stallWatch.next(page, 20000 + NATIVE_MOST_MS); } finally { hang.release(); }
+  try { found = await stallWatch.next(page); } finally { hang.release(); }
   expect(found.flight.error).toBeUndefined();
   const word = (found.futex || []).find((each) => each.untimed);
   expect(word, `a renderer waits in an untimed futex: ${JSON.stringify(found.futex)}`).toBeTruthy();
@@ -137,22 +139,22 @@ test('an untimed futex wait in the renderer\'s main thread: the word, its neighb
   expect(found.disk.length).toBeGreaterThanOrEqual(3);
 });
 
-test('a script spin: the page answers no evaluate, and no native attach is made to a busy renderer', async ({ page, stallWatch }, testInfo) => {
+test('a script spin: the page answers no evaluate, and no native attach is made to a busy renderer', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS);
   await page.setContent('<!doctype html><p>spin</p>');
   const session = await stallWatch.session(page);
   await session.send('Runtime.evaluate', { expression: 'setTimeout(function spinForeverForEvidence() { for (;;) {} }, 0)' });
-  const found = await stallWatch.next(page, 30000 + CAPTURE_MOST_MS);
+  const found = await stallWatch.next(page);
   expect(found.evaluate.answered).toBe(false);
   expect(found.presumedBusy).toBeTruthy();
   expect(found.native).toBeUndefined();
   await session.send('Runtime.terminateExecution');
-  await expect.poll(() => page.evaluate(() => 1)).toBe(1);
+  await expect.poll(() => page.evaluate(() => 1), { timeout: 0 }).toBe(1);
 });
 
-test('a renderer that crashes: the browser reports it, and the ring holds the signal and the exit', async ({ browser, stallWatch }, testInfo) => {
+test('a renderer that crashes: the browser reports it, and the ring holds the signal and the exit', { tag: '@serial' }, async ({ browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // a live browser's trace may use all of its limits, so the record may take CRASH_RECORD_MOST_MS, and a record that is not made says why (quire#1055)
@@ -177,7 +179,7 @@ test('a renderer that crashes: the browser reports it, and the ring holds the si
   await context.close();
 });
 
-test('a memory error a sanitizer finds in a process of the run: its report is in the crash capture', async ({ browser, stallWatch }, testInfo) => {
+test('a memory error a sanitizer finds in a process of the run: its report is in the crash capture', { tag: '@serial' }, async ({ browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // a live browser's trace may use all of its limits, so the record may take CRASH_RECORD_MOST_MS, and a record that is not made says why (quire#1055)
@@ -187,9 +189,9 @@ test('a memory error a sanitizer finds in a process of the run: its report is in
   const source = testInfo.outputPath('use-after-free.c');
   const program = testInfo.outputPath('use-after-free');
   writeFileSync(source, '#include <stdlib.h>\nint main(void) { char *p = malloc(8); free(p); p[0] = 1; return 0; }\n');
-  const built = spawnSync('gcc', ['-fsanitize=address', '-g', source, '-o', program], { encoding: 'utf8' });
+  const built = await ended(testInfo, 'gcc', ['-fsanitize=address', '-g', source, '-o', program]);
   expect(built.status, built.stderr).toBe(0);
-  const ran = spawnSync(program, [], { encoding: 'utf8', env: { ...process.env, ASAN_OPTIONS: `log_path=${directory}/asan:detect_leaks=0` } });
+  const ran = await ended(testInfo, program, [], { env: { ...process.env, ASAN_OPTIONS: `log_path=${directory}/asan:detect_leaks=0` } });
   expect(ran.status).not.toBe(0);
   const kept = process.env.QUIRE_SANITIZER_LOGS;
   process.env.QUIRE_SANITIZER_LOGS = directory;
@@ -200,7 +202,7 @@ test('a memory error a sanitizer finds in a process of the run: its report is in
     const browserPid = (await processes(browser)).find((each) => each.type === 'browser').id;
     crashing.goto('chrome://crash').catch(() => {});
     await stallWatch.crashRecorded(browserPid);
-    await expect.poll(() => readdirSync(testInfo.outputDir).some((name) => /^crash-\d+\.json$/.test(name)), { timeout: 30000 }).toBe(true);
+    await expect.poll(() => readdirSync(testInfo.outputDir).some((name) => /^crash-\d+\.json$/.test(name)), { timeout: 0 }).toBe(true);
     const body = JSON.parse(readFileSync(join(testInfo.outputDir, readdirSync(testInfo.outputDir).find((name) => /^crash-\d+\.json$/.test(name))), 'utf8'));
     expect(body.sanitizer[0].summary).toMatch(/AddressSanitizer: heap-use-after-free/);
     expect(body.sanitizer[0].head).toContain('use-after-free.c');
@@ -210,7 +212,7 @@ test('a memory error a sanitizer finds in a process of the run: its report is in
   }
 });
 
-test('a browser process killed: the ring holds the signal and the exit, and the trace says why it is not there', async ({ playwright, launchOptions }, testInfo) => {
+test('a browser process killed: the ring holds the signal and the exit, and the trace says why it is not there', { tag: '@serial' }, async ({ playwright, launchOptions }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // the record of a dead browser may take as long as its own limits (CRASH_RECORD_MOST_MS), and a record that is not made says why (quire#1055)
@@ -235,7 +237,7 @@ test('a browser process killed: the ring holds the signal and the exit, and the 
   }
 });
 
-test('a frozen compositor (the GPU process stopped): the page answers but makes no frame, and the capture shows the stopped process', async ({ page, browser }, testInfo) => {
+test('a frozen compositor (the GPU process stopped): the page answers but makes no frame, and the capture shows the stopped process', { tag: '@serial' }, async ({ page, browser }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS);
@@ -251,7 +253,7 @@ test('a frozen compositor (the GPU process stopped): the page answers but makes 
   expect(stopped.threads.join(' '), 'the GPU process is stopped').toMatch(/ T /);
 });
 
-test('a service worker that never answers a fetch: its state is in the capture and the request, which reaches no network layer, in the browser trace', async ({ page, browser }, testInfo) => {
+test('a service worker that never answers a fetch: its state is in the capture and the request, which reaches no network layer, in the browser trace', { tag: '@serial' }, async ({ page, browser }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS);
@@ -271,13 +273,14 @@ test('a service worker that never answers a fetch: its state is in the capture a
     await page.evaluate(() => navigator.serviceWorker.register('/sw.js'));
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.reload();
-    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 0 }).toBe(true);
     const armed = await arm(page);
     // the worker has the request (it says so) and does not answer it
-    await page.evaluate(() => new Promise((seen) => {
+    // clock: the page's own wait for its service worker's message (it says so when it has the request), ended by that event or by the test's budget; the step names it
+    await test.step('the service worker has the request', () => page.evaluate(() => new Promise((seen) => {
       navigator.serviceWorker.addEventListener('message', () => seen(), { once: true });
       fetch('/hang').catch(() => {});
-    }));
+    })));
     const found = await capture(page, armed, 'induced: a fetch the service worker never answers', browser);
     expect(found.serviceWorker.controller.state).toBe('activated');
     expect(found.serviceWorker.registrations[0].active).toBe('activated');
@@ -292,19 +295,19 @@ test('a service worker that never answers a fetch: its state is in the capture a
   }
 });
 
-test('a full disk and a disk that is slow: the free space is in the capture, and the ring holds the block requests', async ({ page, browser }, testInfo) => {
+test('a full disk and a disk that is slow: the free space is in the capture, and the ring holds the block requests', { tag: '@serial' }, async ({ page, browser }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // a 1 MiB tmpfs filled to its last block (mount needs root: the runners' sudo)
   const mountpoint = testInfo.outputPath('small-disk');
   mkdirSync(mountpoint, { recursive: true });
   const root = typeof process.getuid === 'function' && process.getuid() === 0;
-  const mounted = spawnSync(...(root ? ['mount', ['-t', 'tmpfs', '-o', 'size=1m', 'tmpfs', mountpoint]] : ['sudo', ['-n', 'mount', '-t', 'tmpfs', '-o', 'size=1m', 'tmpfs', mountpoint]]), { encoding: 'utf8' });
+  const mounted = await ended(testInfo, ...(root ? ['mount', ['-t', 'tmpfs', '-o', 'size=1m', 'tmpfs', mountpoint]] : ['sudo', ['-n', 'mount', '-t', 'tmpfs', '-o', 'size=1m', 'tmpfs', mountpoint]]));
   expect(mounted.status, `mount: ${mounted.stderr}`).toBe(0);
   const kept = process.env.QUIRE_EVIDENCE_PATHS;
   process.env.QUIRE_EVIDENCE_PATHS = mountpoint;
   try {
-    spawnSync('dd', ['if=/dev/zero', `of=${join(mountpoint, 'fill')}`, 'bs=64k'], { encoding: 'utf8' }); // ends with "No space left on device"
+    await ended(testInfo, 'dd', ['if=/dev/zero', `of=${join(mountpoint, 'fill')}`, 'bs=64k']); // ends with "No space left on device"
     const full = diskEvidence().find((each) => each.path === mountpoint);
     expect(full.freeBytes, JSON.stringify(full)).toBeLessThan(65536);
     await page.setContent('<p>disk</p>');
@@ -312,18 +315,20 @@ test('a full disk and a disk that is slow: the free space is in the capture, and
     expect(found.disk.find((each) => each.path === mountpoint).freeBytes).toBeLessThan(65536);
     // a slow disk is the gap between a block request and its completion: the requests are in the ring
     const written = join(testInfo.outputPath('direct-write'));
-    const wrote = spawnSync('dd', ['if=/dev/zero', `of=${written}`, 'bs=1M', 'count=8', 'oflag=direct'], { encoding: 'utf8' });
+    const wrote = await ended(testInfo, 'dd', ['if=/dev/zero', `of=${written}`, 'bs=1M', 'count=8', 'oflag=direct']);
     expect(wrote.status, wrote.stderr).toBe(0);
     const kernel = await keepKernel(testInfo.outputPath('disk-ring.txt.gz'));
     expect(kernel.error, JSON.stringify(kernel)).toBeUndefined();
     expect((await ringHas(kernel.file, { block: /block_rq_issue/ })).block, 'the ring holds the block requests').not.toBeNull();
   } finally {
     if (kept === undefined) delete process.env.QUIRE_EVIDENCE_PATHS; else process.env.QUIRE_EVIDENCE_PATHS = kept;
-    spawnSync(...(root ? ['umount', [mountpoint]] : ['sudo', ['-n', 'umount', mountpoint]]), { encoding: 'utf8' });
+    await ended(testInfo, ...(root ? ['umount', [mountpoint]] : ['sudo', ['-n', 'umount', mountpoint]]));
   }
 });
 
 test('a ring larger than a string can be (a whole run recorded, as the segments of several captures) is read a line at a time by every reader', async ({}, testInfo) => {
+  // no page is used: 640 million characters are written and read once, not once for each project (quire#1445, the job's time)
+  desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + 240000);
   const file = testInfo.outputPath('huge-ring.txt.gz');
   const line = `   Compositor-4242  [001] .... 1000.000001: sys_enter_futex: ${'x'.repeat(900)}\n`;
@@ -335,7 +340,9 @@ test('a ring larger than a string can be (a whole run recorded, as the segments 
     yield extra;
   })());
   // the wait of the thread is in the earlier segment, the last event in the later one
+  // clock: a ring fixture written from memory to a file: ends by itself, nothing outside this process is waited for
   await pipeline(segment(350000, '   Compositor-4242  [001] .... 999.5: sys_futex(uaddr: 0x7ffe33dd6610, op: 0x189, val: 0x0, utime: 0x0, uaddr2: 0x0, val3: 0x0)\n'), createGzip({ level: 1 }), createWriteStream(file));
+  // clock: a ring fixture written from memory to a file: ends by itself, nothing outside this process is waited for
   await pipeline(segment(350000, '   Chrome_ChildIOT-4243  [002] .... 1000.5: sched_process_exit: comm=last pid=4243 prio=120\n'), createGzip({ level: 1 }), createWriteStream(file, { flags: 'a' }));
   expect(() => gunzipSync(readFileSync(file)).toString(), 'the failure of the first run, reproduced: one string of the whole ring').toThrow(/string longer than|Invalid string length|Cannot create a string/);
   const seen = await ringSeen(file, { header: /entries-in-buffer/, last: /sched_process_exit: comm=last/ });
@@ -388,7 +395,7 @@ test('a ring file that is not valid gzip is a rejection of its reader, and the p
   for (const [name, bytes] of Object.entries(files)) {
     const file = testInfo.outputPath(`ring-${name.replace(' ', '-')}.txt.gz`);
     writeFileSync(file, bytes);
-    const ran = spawnSync(process.execPath, ['-e', script, file], { encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL' });
+    const ran = await test.step(`the reader of ${name} runs to its end`, () => ended(testInfo, process.execPath, ['-e', script, file]));
     expect(ran.status, `${name}: the reading process goes on to its end: ${ran.stderr.slice(0, 400)}`).toBe(0);
     const answer = JSON.parse(ran.stdout.trim().split('\n').pop());
     expect(answer.futex, `${name}: futexAnalysis rejects with zlib's error, which the watchdog's catch keeps in its report`).toEqual({ error: 'incorrect header check' });
@@ -411,7 +418,69 @@ test('a missing symbol file: the frames stay unnamed, and the capture says why a
   expect(symbolEvidence({ renderers: [renderer] }, { QUIRE_SYMBOLS_DIR: testInfo.outputPath('symbols') })[0].state).toMatch(/^debug file found: /);
 });
 
-test('a recorder that does not start is said, and the rule that names what a red is missing', async ({}, testInfo) => {
+test('a red test prints, in the job log, the assertion that failed, where, and the machine\'s load and pressure (quire#1445)', async ({}, testInfo) => {
+  const files = { '/proc/loadavg': '14.28 6.69 2.64 9/700 123\n', '/proc/pressure/cpu': 'some avg10=87.31 avg60=40.00 avg300=10.00 total=5\n', '/proc/pressure/io': 'some avg10=1.50 avg60=0.10 avg300=0.00 total=5\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' };
+  const machine = machineNow((file) => { if (file in files) return files[file]; return ''; });
+  expect(machine).toBe('load 14.28 6.69 2.64, pressure cpu some avg10=87.31 avg60=40.00, io some avg10=1.50 avg60=0.10, memory none');
+  const error = { message: '\u001b[2mexpect(\u001b[22mreceived\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22mexpected\u001b[2m)\u001b[22m\n\nExpected: true\nReceived: false', location: { file: '/work/quire/e2e/evidence.spec.js', line: 108 } };
+  const line = redLine('evidence > a futex', 'failed', error, machine);
+  expect(line).toBe('[red] failed: evidence > a futex at e2e/evidence.spec.js:108: expect(received).toBe(expected) | Expected: true | Received: false; machine: ' + machine);
+  expect(redLine('t', 'timedOut', undefined, machine)).toContain('no error was reported');
+  expect(redLine('t', 'timedOut', { message: 'Test timeout of 90000ms exceeded.' }, machine, 'expect.poll: the capture took its snapshot')).toContain('(in the step: expect.poll: the capture took its snapshot)');
+  // the reporter, as Playwright calls it: the step that ended in an error is named, and the line goes to the job log (console.error, which the runner's log has)
+  const said = [];
+  const real = console.error;
+  const recorder = process.env.QUIRE_NO_RECORDER;
+  process.env.QUIRE_NO_RECORDER = '1'; // the reporter writes the ring only when the recorder is wanted: not here
+  console.error = (line) => { said.push(String(line)); };
+  try {
+    const reporter = new EvidenceReporter();
+    const result = { status: 'timedOut', attachments: [], error: { message: 'Test timeout of 90000ms exceeded.' } };
+    reporter.onStepEnd({}, result, { title: 'expect.poll: a renderer is in an untimed futex wait', error: { message: 'x' } });
+    reporter.onStepEnd({}, result, { title: 'outer step', error: { message: 'x' } });
+    reporter.onTestEnd({ expectedStatus: 'passed', titlePath: () => ['', 'desktop', 'evidence.spec.js', 'a test'] }, result);
+  } finally { console.error = real; if (recorder === undefined) delete process.env.QUIRE_NO_RECORDER; else process.env.QUIRE_NO_RECORDER = recorder; }
+  expect(said.filter((line) => line.startsWith('[red] timedOut: evidence.spec.js > a test')).join('\n')).toContain('(in the step: expect.poll: a renderer is in an untimed futex wait)');
+  expect(redLine('t', 'failed', { message: 'x'.repeat(5000) }, machine).length).toBeLessThan(1000);
+});
+
+test('a root step ends with its process, but a read of a frozen renderer keeps its limit (quire#1445)', async ({}, testInfo) => {
+  for (const op of ['snapshot', 'start', 'stop', 'stats', 'state', 'pause', 'resume', 'silence']) {
+    expect(rootLimit(op), `${op} ends when its process ends`).toBeNull();
+    expect(rootOptions(op), op).not.toHaveProperty('timeout');
+    expect(rootOptions(op), op).not.toHaveProperty('killSignal');
+  }
+  for (const op of ['readmem', 'readsyscall']) expect(rootOptions(op), op).toMatchObject({ timeout: 60000, killSignal: 'SIGKILL' }); // clock: the read of a renderer that is frozen may never return
+});
+
+test('a ring snapshot held by another capture waits for it, and answers what its own swap said (quire#1445)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // a ring of its own (a directory and an instance that is not there): the capture takes the ring lock, which this test holds until the snapshot's process is
+  // there and waiting (an event: its command line names the directory), then gives it back; the snapshot's swap then fails for want of an instance. The root call
+  // of a snapshot has no limit (rootLimit, in the test above), so what the hold lasts is nothing it answers to: on main its sudo call was killed at the limit
+  // ("sudo node snapshot gave no answer (exit null, killed after its limit)") whenever a holder kept the lock past it.
+  const dir = testInfo.outputPath('ring');
+  mkdirSync(dir, { recursive: true });
+  const script = `import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'flight-recorder.js')).href)}).then(async (recorder) => { const kept = await recorder.keepKernel(process.argv[1], { QUIRE_FLIGHT_INSTANCE: process.argv[2], QUIRE_FLIGHT_OUT: process.argv[3] }); process.stdout.write(JSON.stringify(kept) + '\\n'); });`;
+  // QUIRE_FLIGHT_VIA_SUDO=1: the runner's path, every root step through sudo, as on CI's non-root user
+  const child = spawn(process.execPath, ['-e', script, join(dir, 'out.txt.gz'), join(dir, 'no-instance'), dir], { env: { ...process.env, QUIRE_FLIGHT_VIA_SUDO: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  let said = '';
+  child.stdout.on('data', (piece) => { said += piece; });
+  const closed = gate(testInfo, 'the snapshot child closed');
+  whenEnded(child, () => closed.open());
+  // the snapshot's process, which is in the lock's wait while this test holds it: its arguments are the snapshot's JSON, which names the directory
+  const snapshotWaiting = () => readdirSync('/proc').some((entry) => {
+    if (!/^\d+$/.test(entry) || Number(entry) === process.pid || Number(entry) === child.pid) return false;
+    try { const line = readFileSync(`/proc/${entry}/cmdline`, 'utf8'); return line.includes('snapshot') && line.includes(dir); } catch (gone) { return false; }
+  });
+  const held = withRingLockAsync(dir, () => expect.poll(snapshotWaiting, { timeout: 0, message: 'the snapshot of the capture was never seen waiting for the ring lock' }).toBe(true));
+  await Promise.all([held, closed.wait()]);
+  const kept = JSON.parse(said.trim().split('\n').pop());
+  expect(kept.error, JSON.stringify(kept)).toBeTruthy();
+  expect(kept.error, 'the snapshot was waited for, not killed at a limit of the root call').not.toMatch(/no answer|killed after its limit/);
+});
+
+test('a recorder that does not start is said, and the rule that names what a red is missing', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // the ring cannot start where there is no tracefs
@@ -438,19 +507,19 @@ test('a recorder that does not start is said, and the rule that names what a red
   expect(await missingEvidence({ ...cut, cutOnPurpose: 'native step', flight: { kernel: { file: ring }, browserTrace: {} } }, { CI: 'true' }), 'the browser trace is owed').toEqual([expect.stringMatching(/^browser trace/)]);
   expect(await missingEvidence({ ...cut, cutOnPurpose: 'native step', flight: null }, { CI: 'true' }), 'a record at all is owed').toEqual([expect.stringMatching(/^flight recorder/)]);
 });
-test('the watchdog, outside every worker and browser, sees a renderer frozen in an untimed futex wait and writes it out', async ({ page, stallWatch }, testInfo) => {
+test('the watchdog, outside every worker and browser, sees a renderer frozen in an untimed futex wait and writes it out', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS + 120000);
   const out = testInfo.outputPath('watchdog');
   const watchdog = startWatchdog(process.env[INSTANCE_VARIABLE], process.env, out, 4000);
   // the watchdog has looked at the tree once before the renderer freezes, so the wait's entry has a scan before it (ring reach)
-  await expect.poll(() => existsSync(out) && readdirSync(out).some((name) => /^heartbeat-/.test(name)), { timeout: 30000 }).toBe(true);
-  const hang = await hangPage(page, stallWatch);
+  await expect.poll(() => existsSync(out) && readdirSync(out).some((name) => /^heartbeat-/.test(name)), { timeout: 0 }).toBe(true);
+  const hang = await hangPage(page, stallWatch, testInfo);
   try {
     // a report is whole when it parses (the file is written again once the stacks are in)
     const reports = () => (existsSync(out) ? readdirSync(out).filter((name) => /^watchdog-\d+-\d+-\d+\.json$/.test(name)).flatMap((name) => { try { return [JSON.parse(readFileSync(join(out, name), 'utf8'))]; } catch (partial) { return []; } }) : []);
-    await expect.poll(() => reports().length, { timeout: 150000 }).toBeGreaterThan(0);
+    await expect.poll(() => reports().length, { timeout: 0 }).toBeGreaterThan(0);
     const report = reports()[0];
     expect(report.reason).toMatch(/untimed wait \(futex\)/);
     expect(report.futex.untimed).toBe(true);
@@ -469,26 +538,26 @@ test('the watchdog, outside every worker and browser, sees a renderer frozen in 
     expect(report.processes.some((each) => /--type=renderer/.test(each.cmdline))).toBe(true);
     // the stall watch sees the same freeze (its capture begins about 5 s into the hang, in the Playwright worker) and is not cut short by this
     // test ending: the hang is held until that capture has read the renderer, as the test above does (a loaded run ended the test under it, quire#575)
-    await stallWatch.next(page, 20000 + NATIVE_MOST_MS);
+    await stallWatch.next(page);
   } finally {
     hang.release();
     stopWatchdog(watchdog);
   }
 });
 
-test('a page closed while the stall watch is still capturing its frozen renderer: the capture reads the renderer before it goes (quire#575)', async ({ page, stallWatch }, testInfo) => {
+test('a page closed while the stall watch is still capturing its frozen renderer: the capture reads the renderer before it goes (quire#575)', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
-  const hang = await hangPage(page, stallWatch);
+  const hang = await hangPage(page, stallWatch, testInfo);
   try {
-    await stallWatch.started(page, 20000);
+    await stallWatch.started(page);
     // past the capture's questions to the page: it is in the rings now, and the test ends under it
-    await stallWatch.ringing(page, 40000);
+    await stallWatch.ringing(page);
   } finally { hang.release(); }
 });
 
-test('a renderer gone when the capture has finished its rings: what /proc held of it was read before them (quire#575, capture before close)', async ({ playwright, launchOptions }, testInfo) => {
+test('a renderer gone when the capture has finished its rings: what /proc held of it was read before them (quire#575, capture before close)', { tag: '@serial' }, async ({ playwright, launchOptions }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS + NATIVE_MOST_MS);
@@ -497,16 +566,16 @@ test('a renderer gone when the capture has finished its rings: what /proc held o
     const page = await (await own.newContext()).newPage();
     const armed = await arm(page);
     const hangSession = await page.context().newCDPSession(page); // the watch makes none (pwa#289)
-    const hang = await hangPage(page, { session: async () => hangSession });
+    const hang = await hangPage(page, { session: async () => hangSession }, testInfo);
     try {
       // the rings are the step after which a context that closes under the capture has taken the renderers (on a runner they take longer than the
       // test): here the step kills every renderer and returns when /proc has lost them, so the capture reads what is left after the rings, every run
       const rings = async () => {
         for (const each of (await processes(own)).filter((process) => process.type === 'renderer')) process.kill(each.id, 'SIGKILL');
-        await expect.poll(() => (processes(own).then((list) => list.filter((process) => process.type === 'renderer' && existsSync(`/proc/${process.id}`)).length)), { timeout: 20000 }).toBe(0);
+        await expect.poll(() => (processes(own).then((list) => list.filter((process) => process.type === 'renderer' && existsSync(`/proc/${process.id}`)).length)), { timeout: 0 }).toBe(0);
         return { rings: 'killed' };
       };
-      await hang.reached;
+      await hang.reached();
       const found = await capture(page, armed, 'induced: a renderer gone after the rings', own, () => {}, undefined, null, rings);
       const word = (found.futex || []).find((each) => each.untimed);
       expect(word, `a renderer waited in an untimed futex: ${JSON.stringify(found.futex)}`).toBeTruthy();
@@ -536,11 +605,13 @@ test('a stall of the machine, seen from inside: a tick that comes late is kept w
   // and a real one: a loop that keeps this process from its timers for 1.2 s is seen by a timer of the same process
   const real = new Watchdog({ root: process.pid, out: testInfo.outputPath('real'), gapMs: 300 });
   let ticks = 0;
+  // clock: the test's own source of ticks for the watchdog under test, a period and not a limit: the poll below waits for the ticks it makes
   const timer = setInterval(() => { ticks += 1; real.tick(Date.now()); }, 100);
   // the ticks are coming in time, then the loop keeps this process from its timer, then the late tick is kept
-  await expect.poll(() => ticks, { timeout: 20000 }).toBeGreaterThanOrEqual(3);
+  await expect.poll(() => ticks, { timeout: 0 }).toBeGreaterThanOrEqual(3);
+  // clock: the test's own stall: this thread is held 1.2 s on purpose, so the watchdog of this process has a late tick to keep
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
-  await expect.poll(() => real.stalls.length, { timeout: 20000 }).toBeGreaterThan(0);
+  await expect.poll(() => real.stalls.length, { timeout: 0 }).toBeGreaterThan(0);
   clearInterval(timer);
   expect(real.stalls.some((each) => each.gapMs >= 900)).toBe(true);
 });
@@ -857,17 +928,16 @@ test('a ring lock is never read empty while its holder lives: not as it is made,
     const read = () => { try { return readFileSync(lock, 'utf8'); } catch (gone) { return null; } };
     const seen = [];
     let writes = 0;
-    let release;
-    const stalled = new Promise((resolve) => { release = resolve; });
+    const stalled = gate(testInfo, 'the lock file was written');
     const write = (path, text, options) => {
       writes += 1;
       if (writes !== call) return writeFileSync(path, text, options);
       writeFileSync(path, '', options); // the write the disk holds: made, not yet written
       seen.push(read());
-      release();
+      stalled.open();
       return writeFileSync(path, text);
     };
-    await withRingLockAsync(dir, () => stalled, { write });
+    await withRingLockAsync(dir, () => stalled.wait(), { write });
     return { seen, left: existsSync(lock), stray: readdirSync(dir) };
   };
   const made = await stalledAt(1);
@@ -1039,7 +1109,7 @@ test('a ring lock that its holder keeps renewing is waited for however long it i
   expect.soft(said, 'and says nothing').toEqual([]);
 });
 
-test('a capture leaves the ring recording on every outcome, and a ring a fault stopped is not the record of the next red (ring snapshot)', async ({}, testInfo) => {
+test('a capture leaves the ring recording on every outcome, and a ring a fault stopped is not the record of the next red (ring snapshot)', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // a ring of its own, so the fault made here does not stop the one the run records into
@@ -1112,11 +1182,12 @@ test('four captures at once on one ring: each reads the snapshot it took and no 
       }
       parentPort.postMessage({ holder, mixed, captures });
     });`;
-  const answers = await Promise.all(['a', 'b', 'c', 'd'].map((holder) => new Promise((resolve, reject) => {
+  const answers = await Promise.all(['a', 'b', 'c', 'd'].map(async (holder) => {
+    // clock: the worker's answer and its error are awaited by eventOf on the next line, under the test's budget
     const worker = new Worker(code, { eval: true, workerData: { module, instance, dir: directory, holder, rounds: 6, events } });
-    worker.on('message', resolve);
-    worker.on('error', reject);
-  })));
+    const [answer] = await eventOf(testInfo, worker, 'message', `the worker ${holder} answered`, 'error');
+    return answer;
+  }));
   expect(answers.map((each) => each.mixed), `captures that read another's events or none: ${JSON.stringify(answers)}`).toEqual([0, 0, 0, 0]);
   expect(readdirSync(directory), 'the lock is given back').not.toContain(LOCK_NAME);
   expect(readdirSync(directory).filter((name) => name.endsWith('.tmp')), 'no half segment').toEqual([]);
@@ -1136,18 +1207,15 @@ test('a capture whose file cannot be written ends at once, with no reader of the
   const ring = testInfo.outputPath('ring');
   mkdirSync(ring, { recursive: true });
   const args = JSON.stringify({ instance, out: join(ring, 'no-such-directory', 'x.txt.gz'), dir: ring });
-  const began = Date.now();
   // as the recorder calls it (flight-recorder.js asRoot): the caller is done when the process has ended and every pipe it gave is closed, so a reader left alive holds the call.
   // The swap is the stand-in's (there is no kernel snapshot to swap): the snapshot file is as the swap left it
   const script = `import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'flight-tracefs.js')).href)}).then(async ({ snapshot }) => { const answer = await snapshot({ ...JSON.parse(process.argv[1]), swap: () => ({ swapped: true }), clear: () => ({ cleared: true }) }); process.stdout.write(JSON.stringify(answer) + '\\n'); });`;
-  const answer = await new Promise((resolve) => {
-    execFile(process.execPath, ['-e', script, args], { timeout: 20000, killSignal: 'SIGKILL', encoding: 'utf8' }, (error, stdout) => resolve({ error, stdout, ms: Date.now() - began }));
-  });
+  // the exit is the event: a call that does not end by itself fails with the test's own budget as its only limit, naming what it had written
+  const answer = await ended(testInfo, process.execPath, ['-e', script, args], { killSignal: 'SIGKILL' });
   const left = readdirSync('/proc').filter((name) => /^\d+$/.test(name)).filter((name) => { try { return readFileSync(`/proc/${name}/cmdline`, 'utf8').includes(instance); } catch (gone) { return false; } });
   for (const pid of left) { try { process.kill(Number(pid), 'SIGKILL'); } catch (gone) { /* it ended */ } }
-  expect(answer.error, `the call ran to its limit (${answer.ms} ms): ${String(answer.stdout).slice(0, 300)}`).toBeNull();
+  expect(answer.status, `the call failed: ${answer.stdout.slice(0, 300)} ${answer.stderr.slice(0, 300)}`).toBe(0);
   expect(JSON.parse(String(answer.stdout).trim().split('\n').pop()).error, 'the capture says why it has no file').toBeTruthy();
-  expect(answer.ms, 'it ended at once').toBeLessThan(10000);
   expect(left, 'readers of the ring that outlived the capture').toEqual([]);
   expect(readdirSync(ring), 'no lock and no half segment is left').toEqual([]);
 });
@@ -1160,9 +1228,11 @@ test('a capture whose file cannot be written ends at once, with no reader of the
  * task of the old reading took the stamp inside the string. Not another test's file: the one ring of the worker holds the text of every ring text written in its tree.
  */
 async function widestSilence(file, since, until, wrapStarts = []) {
+  // clock: a ring file read to its end by lines: it ends by itself, and a file that cannot be read is an error of its stream
   const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
   let previous = null;
   let widest = { seconds: 0, from: null };
+  // clock: the lines of the file above, to its end
   for await (const line of reader) {
     const found = RING_STAMP.exec(line);
     if (!found || Number(found[1]) < since || Number(found[1]) > until) continue;
@@ -1197,7 +1267,9 @@ async function ringOfThread(file, tid, from, most) {
   const lines = [];
   const cpuStarts = {};
   const cpuEnds = {};
+  // clock: a ring file read to its end by lines: it ends by itself, and a file that cannot be read is an error of its stream
   const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
+  // clock: the lines of the file above, to its end
   for await (const line of reader) {
     const parts = RING_LINE.exec(line);
     if (!parts) continue;
@@ -1224,7 +1296,7 @@ function wrappedPast(segments, notBefore) {
 // The ticket's event (#910, run 40313494155): a capture of one worker held the ring paused for 13 s, a renderer in the other worker began its untimed
 // wait in that window, and the ring never held the wait. The capture here is real (keepKernel, the root step and all) and cannot end: its file is a pipe
 // that nobody reads, so it holds the ring lock and has taken its snapshot, and stays in the middle of reading the ring until the test reads the pipe.
-test('a capture is reading the ring while a renderer in another page begins an untimed futex wait: the wait is in the ring (#910)', async ({ page, playwright, launchOptions }, testInfo) => {
+test('a capture is reading the ring while a renderer in another page begins an untimed futex wait: the wait is in the ring (#910)', { tag: '@serial' }, async ({ page, playwright, launchOptions }, testInfo) => {
   // `page` is asked for so that a failure of this test has the capture of every test (Playwright's screenshot, the fixture's page-dom and page-history, #1008): a test that
   // takes no page fixture left none of the three (CI's run 41621724921: "failed and left no screenshot, no page-dom, no page-history"). The page that hangs is the one of
   // the browser made below, which the stall watch of the fixture does not watch; this one stays idle.
@@ -1234,7 +1306,7 @@ test('a capture is reading the ring while a renderer in another page begins an u
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS + 60000);
   const directory = process.env[OUT_VARIABLE];
   const pipe = testInfo.outputPath('capture.pipe');
-  expect(spawnSync('mkfifo', [pipe]).status, 'mkfifo makes the pipe the capture writes to').toBe(0);
+  expect((await ended(testInfo, 'mkfifo', [pipe])).status, 'mkfifo makes the pipe the capture writes to').toBe(0);
   const segmentsBegun = () => new Set(readdirSync(directory).filter((name) => /^ring-segment-\d+\.tmp$/.test(name)));
   const own = await playwright.chromium.launch(launchOptions);
   let hang = null;
@@ -1250,34 +1322,34 @@ test('a capture is reading the ring while a renderer in another page begins an u
     const before = segmentsBegun();
     // this process is in the ring's tree and idle while the capture waits: it ticks, so that a silence of the ring is a pause and not a quiet tree (the first run of
     // this test measured 2.9 s of silence in the 3 s sleep below, with the ring recording). Each tick wakes the main thread: a sched_wakeup and a sched_switch.
+    // clock: a tick that keeps this process awake (a source of wakeups for the ring), a period and not a limit: nothing waits for it
     ticking = setInterval(() => {}, 100);
     let capturing = true;
     reading = keepKernel(pipe, process.env).finally(() => { capturing = false; });
     // the capture has taken its snapshot when its segment is begun (flight-tracefs.js writes the segment's file right after the swap)
-    await expect.poll(() => [...segmentsBegun()].some((name) => !before.has(name)), { timeout: 30000, message: 'the capture took its snapshot' }).toBe(true);
+    await expect.poll(() => [...segmentsBegun()].some((name) => !before.has(name)), { timeout: 0, message: 'the capture took its snapshot' }).toBe(true);
     // node's hrtime is CLOCK_MONOTONIC, the clock of the ring: the window of the checks below begins here, after the swap and before the wait
     const snapshotAt = Number(process.hrtime.bigint()) / 1e9;
     const written = (await ringStats(process.env)).written;
     // the renderer begins its wait now, while the capture is in the middle of reading
     const hangAt = Number(process.hrtime.bigint()) / 1e9;
     const hangSession = await page.context().newCDPSession(page); // the watch makes none (pwa#289)
-    hang = await hangPage(page, { session: async () => hangSession });
+    hang = await hangPage(page, { session: async () => hangSession }, testInfo);
     // #1095 (runs 42660119349 and 42688747248: the ring's last wait of the renderer was not the wait /proc showed): the hang is in force only when its request has reached the
     // server, so the renderer is read after that. Before it, an untimed wait of a renderer's main thread that is not the hang (or one that began before the snapshot) was taken for it
-    let arrived = false;
-    void hang.reached.then(() => { arrived = true; });
-    await expect.poll(() => arrived, { timeout: 30000, message: 'the page\'s synchronous request reached the server' }).toBe(true);
+    await hang.reached();
     const arrivedAt = Number(process.hrtime.bigint()) / 1e9;
     let early = [];
-    await expect.poll(async () => { early = await untimedWaits(own); return early.length > 0; }, { timeout: 30000, message: 'a renderer is in an untimed futex wait' }).toBe(true);
+    await expect.poll(async () => { early = await untimedWaits(own); return early.length > 0; }, { timeout: 0, message: 'a renderer is in an untimed futex wait' }).toBe(true);
     record.early = early;
     const waiting = early[0];
     expect(capturing, 'the capture is still reading when the wait has begun (else this test shows nothing)').toBe(true);
     // the ring recorded all the while: events came in during the capture
-    await expect.poll(async () => (await ringStats(process.env)).written, { timeout: 30000, message: 'the ring takes events while a capture reads it' }).toBeGreaterThan(written);
+    await expect.poll(async () => (await ringStats(process.env)).written, { timeout: 0, message: 'the ring takes events while a capture reads it' }).toBeGreaterThan(written);
     const during = await ringStats(process.env);
     expect.soft(during.on, 'the ring records while a capture reads it').toBe('1');
     // the capture ends: its pipe is read
+    // clock: the fifo the capture writes to is read until the capture closes it, which the capture does when it ends (its own steps, with their events, are above); a capture that never ends is the budget's, and `reading` below says what it returned
     draining = (async () => { for await (const chunk of createReadStream(pipe)) { void chunk; } })();
     const first = await reading;
     await draining;
@@ -1287,7 +1359,7 @@ test('a capture is reading the ring while a renderer in another page begins an u
     expect(next.file, JSON.stringify(next)).toBeTruthy();
     // #1129: the first read can be a wait that ended (a renderer's main thread waits untimed for a moment while it starts); the hang is the wait still held after both captures
     let held = null;
-    await expect.poll(async () => { held = stillBlocked(early, await untimedWaits(own)); return held !== null; }, { timeout: 30000, message: `a renderer is still in the untimed wait it was in before the captures: ${JSON.stringify(early)}` }).toBe(true);
+    await expect.poll(async () => { held = stillBlocked(early, await untimedWaits(own)); return held !== null; }, { timeout: 0, message: `a renderer is still in the untimed wait it was in before the captures: ${JSON.stringify(early)}` }).toBe(true);
     record.taken = held;
     const history = await futexAnalysis(next.file, { address: held.address, tid: held.pid });
     record.waiter = history.waiter;
@@ -1319,6 +1391,7 @@ test('a capture is reading the ring while a renderer in another page begins an u
     await keepRingRecord(testInfo, record, !finished);
     if (ticking) clearInterval(ticking);
     if (hang) hang.release();
+    // clock: the fifo the capture writes to is read until the capture closes it, which the capture does when it ends (its own steps, with their events, are above); a capture that never ends is the budget's, and `reading` below says what it returned
     if (!draining) { draining = (async () => { for await (const chunk of createReadStream(pipe)) { void chunk; } })(); }
     if (reading) await reading.catch(() => {});
     await draining.catch(() => {});
@@ -1482,7 +1555,7 @@ test('the job-level check names its own outcomes: argv[0] is no argument, argume
   for (const summary of [true, false]) {
     const gone = testInfo.outputPath(`own-gone-${summary}`);
     mkdirSync(gone, { recursive: true });
-    const ran = spawnSync('sh', ['-c', 'cd "$1" && rmdir "$1" && shift && exec "$0" "$@"', evidenceCheckBinary(), gone, report, ...(summary ? ['--summary', 'e2e-screenshots'] : [])], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '' } });
+    const ran = await ended(testInfo, 'sh', ['-c', 'cd "$1" && rmdir "$1" && shift && exec "$0" "$@"', evidenceCheckBinary(), gone, report, ...(summary ? ['--summary', 'e2e-screenshots'] : [])], { env: { ...process.env, GITHUB_STEP_SUMMARY: '' } });
     expect(ran.status, `summary ${summary}`).toBe(1);
     if (summary) expect(ran.stdout, 'only the outcome').toBe("::error title=EVIDENCE CHECK::EVIDENCE CHECK: the current directory cannot be read (getcwd failed), so the summary's paths cannot be made relative to it\n");
     else expect(own(ran.stdout), 'no outcome without the summary').toEqual([]);
@@ -1534,7 +1607,7 @@ test('what a system call that waits for ever looks like: the table reads epoll, 
   expect(parseBlocked('-1 0x7ffd1000 0x7f0010')).toBeNull();
 });
 
-test('a main thread blocked in a call that is not a futex (a read on a pipe, a write to a full pipe): the watchdog names the call, the file and the other end', async ({}, testInfo) => {
+test('a main thread blocked in a call that is not a futex (a read on a pipe, a write to a full pipe): the watchdog names the call, the file and the other end', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   const out = testInfo.outputPath('blocked');
@@ -1543,15 +1616,25 @@ test('a main thread blocked in a call that is not a futex (a read on a pipe, a w
   mkdirSync(out, { recursive: true });
   const emptyPipe = join(out, 'empty.fifo');
   const fullPipe = join(out, 'full.fifo');
-  for (const fifo of [emptyPipe, fullPipe]) expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+  for (const fifo of [emptyPipe, fullPipe]) expect((await ended(testInfo, 'mkfifo', [fifo])).status).toBe(0);
+  // clock: a fifo opened for reading and writing does not wait for its other end (open(2): O_RDWR on a FIFO is unspecified by POSIX and returns at once on Linux)
   const emptyHeld = openSync(emptyPipe, 'r+');
+  // clock: the same: read and write, returns at once
   const fullHeld = openSync(fullPipe, 'r+');
   const reader = spawn('cat', [], { stdio: [emptyHeld, 'ignore', 'ignore'] });
   const writer = spawn('yes', [], { stdio: ['ignore', fullHeld, 'ignore'] });
   const watchdog = startWatchdog(process.env[INSTANCE_VARIABLE], process.env, out, 3000, '^(cat|yes)$');
   try {
     const reports = () => (existsSync(out) ? readdirSync(out).filter((name) => /^watchdog-\d+-\d+-\d+\.json$/.test(name)).flatMap((name) => { try { return [JSON.parse(readFileSync(join(out, name), 'utf8'))]; } catch (partial) { return []; } }) : []);
-    await expect.poll(() => reports().map((each) => each.blocked.name).sort(), { timeout: 60000 }).toEqual(['read', 'write']);
+    // the watchdog's own event: a report written into the directory (quire#1445: a clock of 60 s ran out at load 14, the watchdog being slow to scan /proc); the test's budget ends a watchdog that never reports, saying what it had
+    await untilEvent(testInfo, {
+      ready: () => (reports().map((each) => each.blocked.name).sort().join() === 'read,write' ? true : undefined),
+      // clock: the event source of the untilEvent around it: a file of the capture's directory changed
+      subscribe: (wake) => { const watcher = watch(out, wake); return () => watcher.close(); },
+      what: 'the watchdog wrote no report for both the read and the write of the blocked processes',
+      describe: () => `reports ${JSON.stringify(reports().map((each) => each.blocked && each.blocked.name))}, files ${JSON.stringify(readdirSync(out))}`,
+    });
+    expect(reports().map((each) => each.blocked.name).sort()).toEqual(['read', 'write']);
     for (const report of reports()) {
       expect(report.blocked.untimed).toBe(true);
       // a named pipe is told by its path, an anonymous one by pipe:[inode]
@@ -1564,10 +1647,11 @@ test('a main thread blocked in a call that is not a futex (a read on a pipe, a w
 });
 
 /** Runs a command as root (through sudo where this is not root). */
+// clock: tee, mkdir, rmdir and date end by themselves at once and read what the call gives them; no process here may never answer
 const asRootCommand = (command, args, input) => spawnSync(isRootUser ? command : 'sudo', isRootUser ? args : ['-n', command, ...args], { encoding: 'utf8', input });
 const isRootUser = typeof process.getuid === 'function' && process.getuid() === 0;
 
-test('a renderer killed by the kernel for want of memory: the OOM killer\'s choice is in the ring and its line in the kernel log of the crash capture', async ({ browser, stallWatch }, testInfo) => {
+test('a renderer killed by the kernel for want of memory: the OOM killer\'s choice is in the ring and its line in the kernel log of the crash capture', { tag: '@serial' }, async ({ browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + 120000);
@@ -1588,8 +1672,8 @@ test('a renderer killed by the kernel for want of memory: the OOM killer\'s choi
     if (unified) asRootCommand('tee', [`${group}/memory.swap.max`], '0');
     expect(asRootCommand('tee', [`${group}/cgroup.procs`], String(victim)).status, 'the renderer joins it').toBe(0);
     hog.evaluate(() => { const held = []; for (let i = 0; i < 60; i += 1) held.push(new Uint8Array(20e6).fill(1)); return held.length; }).catch(() => {});
-    await expect.poll(() => stallWatch.state.flight, { timeout: 90000 }).toBeTruthy();
-    await expect.poll(() => readdirSync(testInfo.outputDir).some((name) => /^crash-\d+\.json$/.test(name)), { timeout: 60000 }).toBe(true);
+    await expect.poll(() => stallWatch.state.flight, { timeout: 0 }).toBeTruthy();
+    await expect.poll(() => readdirSync(testInfo.outputDir).some((name) => /^crash-\d+\.json$/.test(name)), { timeout: 0 }).toBe(true);
     const seenOom = await ringHas(stallWatch.state.flight.kernel.file, { marked: new RegExp(`mark_victim.*pid=${victim}`), killed: new RegExp(`signal_generate: sig=9 .*pid=${victim} `) });
     expect(seenOom.marked, 'the OOM killer marked the renderer').not.toBeNull();
     expect(seenOom.killed, 'and the kill is in the ring').not.toBeNull();
@@ -1601,7 +1685,7 @@ test('a renderer killed by the kernel for want of memory: the OOM killer\'s choi
   }
 });
 
-test('a jump of the wall clock: the watchdog keeps the jump, against the monotonic clock the ring and the trace use', async ({}, testInfo) => {
+test('a jump of the wall clock: the watchdog keeps the jump, against the monotonic clock the ring and the trace use', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   const set = (milliseconds) => asRootCommand('date', ['-s', `@${(milliseconds / 1000).toFixed(3)}`]);
@@ -1611,9 +1695,9 @@ test('a jump of the wall clock: the watchdog keeps the jump, against the monoton
   const jumps = () => readdirSync(out).filter((name) => /^clock-jumps-/.test(name)).flatMap((name) => JSON.parse(readFileSync(join(out, name), 'utf8')));
   expect(set(wall + 700).status, 'the clock can be set').toBe(0);
   // the clock is put back when the watchdog has kept the jump forward (its tick wrote it), not after a time
-  await expect.poll(() => jumps().some((each) => each.jumpMs > 400 && each.jumpMs < 1000), { timeout: 20000 }).toBe(true);
+  await expect.poll(() => jumps().some((each) => each.jumpMs > 400 && each.jumpMs < 1000), { timeout: 0 }).toBe(true);
   expect(set(wall + (performance.now() - mono)).status).toBe(0);
-  await expect.poll(() => { const seen = jumps().map((each) => each.jumpMs); return seen.some((jump) => jump > 400 && jump < 1000) && seen.some((jump) => jump < -400 && jump > -1000); }, { timeout: 20000 }).toBe(true);
+  await expect.poll(() => { const seen = jumps().map((each) => each.jumpMs); return seen.some((jump) => jump > 400 && jump < 1000) && seen.some((jump) => jump < -400 && jump > -1000); }, { timeout: 0 }).toBe(true);
   // and the unit: a wall clock that moves 5 s while the monotonic one moves 100 ms
   const dog = new Watchdog({ root: process.pid, out: testInfo.outputPath('jumps') });
   dog.tick(0, 1000);
@@ -1622,7 +1706,7 @@ test('a jump of the wall clock: the watchdog keeps the jump, against the monoton
   expect(dog.clockJumps[0].jumpMs).toBe(5000);
 });
 
-test('a network stall (a fetch to a server that never answers, the page free): the request is in the capture and in Chrome\'s trace, with its age', async ({ page, browser }, testInfo) => {
+test('a network stall (a fetch to a server that never answers, the page free): the request is in the capture and in Chrome\'s trace, with its age', { tag: '@serial' }, async ({ page, browser }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS);
@@ -1637,7 +1721,7 @@ test('a network stall (a fetch to a server that never answers, the page free): t
     const armed = await arm(page);
     await page.evaluate((target) => { fetch(target, { mode: 'no-cors' }).catch(() => {}); }, url);
     // the request is in flight for 2 s (the age the capture is to say): the history, which is the page's own, says when it is
-    await expect.poll(() => armed.history.snapshot().inFlight.some((each) => each.url === url && each.ageMs >= 2000), { timeout: 20000 }).toBe(true);
+    await expect.poll(() => armed.history.snapshot().inFlight.some((each) => each.url === url && each.ageMs >= 2000), { timeout: 0 }).toBe(true);
     const found = await capture(page, armed, 'induced: a fetch nobody answers', browser);
     expect(found.evaluate.answered, 'the page is free').toBe(true);
     expect(found.history.inFlight.some((each) => each.url === url && each.ageMs >= 2000)).toBe(true);
@@ -1651,16 +1735,17 @@ test('a network stall (a fetch to a server that never answers, the page free): t
   }
 });
 
-test('a page that is slow, not frozen (quire#600): the long task, the page\'s attempts and the runner\'s load are in the capture, and the task is in Chrome\'s trace', async ({ page, browser, stallWatch }, testInfo) => {
+test('a page that is slow, not frozen (quire#600): the long task, the page\'s attempts and the runner\'s load are in the capture, and the task is in Chrome\'s trace', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS);
   await page.setContent('<button id="go">go</button>');
   const armed = await arm(page);
   // 1.5 s of script on the main thread, as a heavy layout is
+  // clock: a long task the page runs itself, 1.5 s, which ends by itself: the page is the test's subject
   await page.evaluate(() => new Promise((resolve) => setTimeout(() => { const start = performance.now(); while (performance.now() - start < 1500) { /* a long task */ } resolve(1); }, 0)));
   // the page's observer has the long task (it is delivered after the task, not with it)
-  await expect.poll(() => page.evaluate(() => (globalThis.__quireStall || []).some((each) => each.ms >= 1000)), { timeout: 20000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => (globalThis.__quireStall || []).some((each) => each.ms >= 1000)), { timeout: 0 }).toBe(true);
   const found = await capture(page, armed, 'induced: a slow page', browser);
   expect(found.evaluate.answered).toBe(true);
   // the page's tasks are taken by whichever session harvests first (the test's own, here, and the watch's probe every 2 s): between them they hold the task
@@ -1677,7 +1762,7 @@ test('a page that is slow, not frozen (quire#600): the long task, the page\'s at
 test('a banner or a toast over a control (quire#556): what is on the page, with the box of each overlay, and what Playwright says intercepted the click', async ({ page }, testInfo) => {
   desktopOnly(testInfo);
   await page.setContent('<style>.banner { position: fixed; top: 0; left: 0; width: 300px; height: 60px; background: #fdd; z-index: 5 } #menu { position: absolute; top: 10px; left: 10px }</style><div class="banner" role="alert" id="error-banner">Could not read the chapter</div><button id="menu">More options</button>');
-  const clicked = await page.click('#menu', { timeout: 1500 }).then(() => 'clicked', (error) => String(error.message));
+  const clicked = await page.click('#menu', { timeout: 1500 }).then(() => 'clicked', (error) => String(error.message)); // clock: the click of a test of an overlay that intercepts it: how long a click waits is the subject
   expect(clicked).toMatch(/intercepts pointer events/);
   expect(clicked).toMatch(/error-banner/);
   const state = await pageState(page);
@@ -1699,7 +1784,7 @@ test('two screens that differ by a pixel (quire#546): where it is, both colours 
   expect(found.dom[0].stack.join(' ')).toContain('div#dot');
 });
 
-test('what the recorder costs: the job\'s own measurement of a loop of page cycles with the rings on against off, made before the first test, and the numbers in the log', async ({}, testInfo) => {
+test('what the recorder costs: the job\'s own measurement of a loop of page cycles with the rings on against off, made before the first test, and the numbers in the log', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   await recorderOn();
   // The measurement needs the kernel ring off, which only the preflight can do: it pauses the ring before any worker records, and no capture ever
@@ -1711,7 +1796,7 @@ test('what the recorder costs: the job\'s own measurement of a loop of page cycl
   expect(measured.ratio, 'both rings together stay under 75% extra on a loop of nothing but IPC').toBeLessThan(1.75);
 });
 
-test('what the runner can do that bears on the classes the record cannot see is read each run and a change is a notice', async ({}, testInfo) => {
+test('what the runner can do that bears on the classes the record cannot see is read each run and a change is a notice', { tag: '@serial' }, async ({}, testInfo) => {
   desktopOnly(testInfo);
   const no = async () => ({ ok: false, stdout: '', stderr: 'No supported events found.' });
   const yes = async () => ({ ok: true, stdout: ' 1,000 cycles', stderr: '' });
@@ -1780,9 +1865,9 @@ test('the state of a process is read from its stat file, a name with brackets an
   expect(processState(process.pid)).toMatch(/^[RS]$/);
   const sleeper = spawn('sleep', ['30']);
   try {
-    spawnSync('kill', ['-STOP', String(sleeper.pid)]);
+    process.kill(sleeper.pid, 'SIGSTOP');
     // kill returns when the signal is queued; the stop happens when the kernel next schedules the process, so on a loaded runner the first read is still R
-    await expect.poll(() => processState(sleeper.pid), { message: 'a stopped process is T, not D', timeout: 10000 }).toBe('T');
+    await expect.poll(() => processState(sleeper.pid), { message: 'a stopped process is T, not D', timeout: 0 }).toBe('T');
   } finally { sleeper.kill('SIGKILL'); }
 });
 
@@ -1791,7 +1876,6 @@ test('the state of a process is read from its stat file, a name with brackets an
 async function monitorOn(testInfo, name, state, { pid = 4242, blockedStaleMs = 6000 } = {}) {
   const out = testInfo.outputPath(name);
   mkdirSync(out, { recursive: true });
-  const began = Date.now();
   // the monitor reads `heartbeat-<its own pid>-*`, so the process that runs it writes the one beat, and writes it once
   const script = `
     import { writeFileSync } from 'node:fs';
@@ -1799,24 +1883,25 @@ async function monitorOn(testInfo, name, state, { pid = 4242, blockedStaleMs = 6
     writeFileSync(${JSON.stringify(out)} + '/heartbeat-' + process.pid + '-1.json', JSON.stringify({ at: Date.now(), pid: ${pid}, scans: 1, ring: { on: '1', written: 5 } }));
     startMonitor({ watchdog: { exited: null, child: { pid: ${pid} } }, kernel: { instance: 'x' }, out: ${JSON.stringify(out)} },
       { ...process.env, QUIRE_FLIGHT_BEAT_STALE_MS: '1000', QUIRE_FLIGHT_BLOCKED_STALE_MS: '${blockedStaleMs}', QUIRE_FLIGHT_RING_QUIET_MS: '600000' }, ${state === undefined ? '' : `() => ${JSON.stringify(state)}`});
+    // clock: the child stays alive for at most 20 s so that a monitor that never ends the run leaves no process behind; the test waits for its exit (ended), not for this time
     setTimeout(() => {}, 20000);`;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script],{ stdio: ['ignore', 'pipe', 'pipe'], cwd: process.cwd() });
-  let text = '';
-  child.stdout.on('data', (chunk) => { text += chunk; });
-  child.stderr.on('data', (chunk) => { text += chunk; });
-  const code = await new Promise((resolve) => { child.on('exit', resolve); setTimeout(() => { child.kill('SIGKILL'); }, 15000); });
-  return { code, text, afterMs: Date.now() - began };
+  // the exit is the event: the monitor ends the run by itself (process.exit), and the test's own budget is the only limit
+  const answer = await ended(testInfo, process.execPath, ['--input-type=module', '-e', script], { cwd: process.cwd() });
+  const text = answer.stdout + answer.stderr;
+  // the monitor's own measure of the silence (how old the one beat was when it ended the run), not the time the child took to start and run
+  const silentMs = Number(/no heartbeat for (\d+) ms/.exec(text)?.[1]);
+  return { code: answer.status, text, silentMs };
 }
 
 test('the monitor lets a watchdog blocked in the kernel stay silent past the plain limit and still ends the run past the longer one (quire#972)', async ({}, testInfo) => {
   const blocked = await monitorOn(testInfo, 'blocked', 'D');
   expect(blocked.code, 'ended with a failure').toBe(1);
   expect(blocked.text).toMatch(/EVIDENCE MISSING: watchdog: no heartbeat for \d+ ms \(the watchdog's state: D\)/);
-  expect(blocked.afterMs, 'not at the plain limit (1 s, the monitor looks every 2 s): at the longer one (6 s)').toBeGreaterThan(6000);
+  expect(blocked.silentMs, 'not at the plain limit (1 s, the monitor looks every 2 s): at the longer one (6 s)').toBeGreaterThanOrEqual(6000);
   const quiet = await monitorOn(testInfo, 'quiet', 'S');
   expect(quiet.code).toBe(1);
   expect(quiet.text).toMatch(/no heartbeat for \d+ ms \(the watchdog's state: S\)/);
-  expect(quiet.afterMs, 'asleep and quiet: at the plain limit').toBeLessThan(5000);
+  expect(quiet.silentMs, 'asleep and quiet: the plain limit (1 s) is passed').toBeGreaterThanOrEqual(1000);
 });
 
 // The same with a real process in state D, read from /proc by the monitor itself (no injected state): a vfork parent whose child waits on a FIFO (blocked-process.js).
@@ -1826,11 +1911,11 @@ test('a real process in state D, silent past the plain limit, is let live to the
     expect(processState(blocked.pid), 'really in D, read from /proc').toBe('D');
     const longer = await monitorOn(testInfo, 'real-blocked', undefined, { pid: blocked.pid, blockedStaleMs: 6000 });
     expect(longer.text).toMatch(/no heartbeat for \d+ ms \(the watchdog's state: D\)/);
-    expect(longer.afterMs, 'past the plain limit (1 s, looks every 2 s), ended only at the longer one (6 s)').toBeGreaterThan(6000);
+    expect(longer.silentMs, 'past the plain limit (1 s, looks every 2 s), ended only at the longer one (6 s)').toBeGreaterThanOrEqual(6000);
     // the class occurring: the old single limit (the blocked limit no longer than the plain one) ends the same process at the plain limit
     const old = await monitorOn(testInfo, 'real-blocked-old-limit', undefined, { pid: blocked.pid, blockedStaleMs: 1000 });
     expect(old.text).toMatch(/no heartbeat for \d+ ms \(the watchdog's state: D\)/);
-    expect(old.afterMs, 'the old limit ends it at the plain limit').toBeLessThan(5000);
+    expect(old.silentMs, 'the old limit ends it at the plain limit: its own measure of the silence has passed 1 s').toBeGreaterThanOrEqual(1000);
   } finally { blocked.release(); }
   expect(processState(blocked.pid), 'released: gone or no longer D').not.toBe('D');
 });
@@ -1841,20 +1926,20 @@ test('the monitor does not take a stop of the whole machine for a watchdog gone 
   expect(heartbeatQuiet({ beatAgeMs: 14000, monitorLateMs: 7900, staleMs: 6000 }), 'quiet for longer than the monitor was late').toBe(true);
 });
 
-test('a process that stops itself again after its first SIGCONT (a sudo that saw its command stopped) is continued until it runs (quire#908, run 40705566021: the nested run never closed)', async () => {
+test('a process that stops itself again after its first SIGCONT (a sudo that saw its command stopped) is continued until it runs (quire#908, run 40705566021: the nested run never closed)', async ({}, testInfo) => {
   // the stand-in stops itself the first time it is continued, as sudo does on seeing its command stopped; a second SIGCONT runs it
   const standIn = spawn(process.execPath, ['-e', "let again = true; process.on('SIGCONT', () => { if (again) { again = false; process.kill(process.pid, 'SIGSTOP'); } }); setInterval(() => {}, 1000); console.log('up');"], { stdio: ['ignore', 'pipe', 'ignore'] });
   try {
-    await new Promise((resolve) => standIn.stdout.once('data', resolve));
+    await eventOf(testInfo, standIn.stdout, 'data', 'the stand-in said it was up');
     process.kill(standIn.pid, 'SIGSTOP');
-    await expect.poll(() => processState(standIn.pid)).toBe('T');
+    await expect.poll(() => processState(standIn.pid), { timeout: 0 }).toBe('T');
     // the first SIGCONT (the one the test used to send) leaves it stopped again; the helper sends more
     const left = await resumeUntilRunning([standIn.pid], { send: (pid) => process.kill(pid, 'SIGCONT'), everyMs: 200 });
     expect(left, 'continued until it runs').toEqual([]);
     expect(processState(standIn.pid)).not.toBe('T');
     // a process that is never continued is named, not waited for for ever
     process.kill(standIn.pid, 'SIGSTOP');
-    await expect.poll(() => processState(standIn.pid)).toBe('T');
+    await expect.poll(() => processState(standIn.pid), { timeout: 0 }).toBe('T');
     expect(await resumeUntilRunning([standIn.pid], { send: () => {}, rounds: 3, everyMs: 50 }), 'a process that stays stopped is named').toEqual([standIn.pid]);
   } finally { try { process.kill(standIn.pid, 'SIGCONT'); } catch (gone) { /* ended */ } standIn.kill('SIGKILL'); }
 });

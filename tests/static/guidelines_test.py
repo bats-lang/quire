@@ -12,6 +12,9 @@ of a comment or of a markdown file, so the lint and its tests are Python until b
 usage: python3 tests/static/guidelines_test.py
 """
 import os
+import pathlib
+import shutil
+import subprocess
 import re
 import sys
 import tempfile
@@ -1556,6 +1559,281 @@ class SweepFiles(unittest.TestCase):
             os.remove(os.path.join(repo, 'stray'))
             subprocess.run(git + ['checkout', '-q', '-b', 'feature'], check=True, env=clean_env)
             self.assertIn('STRAY-WORK ' + repo, run())
+
+
+class StallSerial(unittest.TestCase):
+    """quire#1445: a test that waits on a stall capture is tagged @serial, so it runs alone and first."""
+
+    def found(self, text):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        os.makedirs(os.path.join(directory.name, 'e2e'))
+        with open(os.path.join(directory.name, 'e2e', 'sample.spec.js'), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        return gl.lint_stall_serial(directory.name)
+
+    def test_the_repository_has_none(self):
+        self.assertEqual(gl.lint_stall_serial(gl.ROOT), [])
+
+    def test_an_untagged_test_that_waits_on_a_capture_is_found_with_its_line(self):
+        for call in ('stallWatch.next(page, 1)', 'stallWatch.crashRecorded(1)', 'stallWatch.started(page, 1)', 'stallWatch.ringing(page, 1)'):
+            found = self.found("test('a', async () => {});\ntest('x', async ({ page, stallWatch }) => {\n  await " + call + ";\n});\n")
+            self.assertEqual(len(found), 1, call)
+            self.assertIn('e2e/sample.spec.js:2:', found[0])
+
+    def test_a_tagged_test_and_a_test_with_no_capture_wait_are_not_found(self):
+        self.assertEqual(self.found("test('x', { tag: '@serial' }, async ({ stallWatch }) => {\n  await stallWatch.next(page, 1);\n});\n"), [])
+        self.assertEqual(self.found("test('x', async ({ page }) => {\n  await page.goto('/');\n});\n"), [])
+
+    def found_in(self, text, name):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        os.makedirs(os.path.join(directory.name, 'e2e'))
+        with open(os.path.join(directory.name, 'e2e', name), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        return gl.lint_stall_serial(directory.name)
+
+    def test_in_a_recorder_spec_a_test_that_names_the_shared_ring_watchdog_or_watch_is_found(self):
+        for body in ("await stallWatch.session(page);", "startWatchdog(process.env[INSTANCE_VARIABLE]);", "await recorderOn();", "await hangPage(page, stallWatch);",
+                     "await keepKernel(testInfo.outputPath('a.gz'));", "await keepKernel(out, process.env);", "await keepBoth(browser, name, process.env);",
+                     "await stallWatch.crashRecorded(pid);", "const w = makeWatch(browser, testInfo);"):
+            text = "test('x', async ({ page, stallWatch }, testInfo) => {\n  " + body + "\n});\n"
+            self.assertEqual(len(self.found_in(text, 'evidence.spec.js')), 1, body)
+
+    def test_in_a_recorder_spec_a_tagged_test_that_names_none_of_them_is_found_and_one_that_names_one_is_not(self):
+        found = self.found_in("test('x', { tag: '@serial' }, async () => {\n  expect(1).toBe(1);\n});\n", 'evidence.spec.js')
+        self.assertEqual(len(found), 1)
+        self.assertIn('is not tagged', found[0])
+        self.assertIn('e2e/evidence.spec.js:1:', found[0])
+        self.assertEqual(self.found_in("test('x', { tag: '@serial' }, async ({ stallWatch }) => {\n  await stallWatch.next(page);\n});\n", 'evidence.spec.js'), [])
+        # in another spec the tag stays the author's choice
+        self.assertEqual(self.found_in("test('x', { tag: '@serial' }, async () => {\n  expect(1).toBe(1);\n});\n", 'other.spec.js'), [])
+
+    def test_in_a_recorder_spec_a_page_only_test_a_unit_test_and_a_ring_of_its_own_are_not_found(self):
+        for text in ("test('x', async ({ page }, testInfo) => {\n  await page.goto('/');\n  parse(testInfo.outputPath('a'));\n});\n",
+                     "test('x', async ({}, testInfo) => {\n  const inner = async ({ a }) => a;\n});\ntest('y', () => {});\n",
+                     "test('x', async ({}, testInfo) => {\n  const kept = await keepKernel(out, env);\n});\n"):
+            self.assertEqual(self.found_in(text, 'stall-capture.spec.js'), [], text)
+        self.assertEqual(self.found_in("test('x', async ({ page }) => {\n});\n", 'other.spec.js'), [])
+
+    def test_a_tag_on_another_test_does_not_cover_the_next(self):
+        text = "test('a', { tag: '@serial' }, async () => {});\ntest('b', async ({ stallWatch }) => {\n  await stallWatch.next(page, 1);\n});\n"
+        self.assertEqual(len(self.found(text)), 1)
+
+
+class BudgetWait(unittest.TestCase):
+    """The wait of the recorder specs is given what Playwright's TestInfo has (`timeout`, `duration`, no start time), as the fixture gives it (quire#1445)."""
+
+    SCRIPT = """
+import { testBegan, budgetEnd, untilEvent, ended, gate, eventOf } from './e2e/budget-wait.js';
+const testInfo = { timeout: 3100, duration: 0, title: 'a test' };
+testBegan(testInfo);
+const end = budgetEnd(testInfo);
+if (!Number.isFinite(end)) throw new Error('the end of the budget is ' + end);
+try {
+  await untilEvent(testInfo, { ready: () => undefined, subscribe: () => () => {}, what: 'nothing came', describe: () => 'empty' });
+  throw new Error('the wait did not end');
+} catch (error) {
+  if (!/nothing came: the test's budget of 3100 ms is nearly over; state: empty/.test(error.message)) throw error;
+}
+// a test of a limit passes ms, and a wake by an event ends the wait at once
+const roomy = { timeout: 100000, duration: 0 };
+testBegan(roomy);
+try {
+  await untilEvent(roomy, { ready: () => undefined, subscribe: () => () => {}, what: 'nothing came', ms: 50 });
+  throw new Error('the wait with a limit did not end');
+} catch (error) {
+  if (!/^nothing came within 50 ms$/.test(error.message)) throw error;
+}
+let woke = () => {};
+let value;
+const waiting = untilEvent(roomy, { ready: () => value, subscribe: (wake) => { woke = wake; return () => {}; }, what: 'x' });
+setTimeout(() => { value = 7; woke(); }, 20);
+if ((await waiting) !== 7) throw new Error('the wake did not end the wait');
+const child = await ended(roomy, process.execPath, ['-e', 'console.log(5); process.exit(3)']);
+if (child.status !== 3 || child.stdout.trim() !== '5') throw new Error('the child was not answered: ' + JSON.stringify(child));
+// a child that does not end before the budget fails the wait, naming the command and what it had written, and is killed
+const short = { timeout: 3200, duration: 0 };
+testBegan(short);
+try {
+  await ended(short, process.execPath, ['-e', 'process.stdout.write("half"); setTimeout(() => {}, 60000)']);
+  throw new Error('the child that never ends did not fail the wait');
+} catch (error) {
+  if (!/the child .*process\.stdout\.write.* did not end: the test's budget of 3200 ms is nearly over; state: pid \d+, stdout so far "half"/.test(error.message)) throw error;
+}
+// a gate is opened by the event the test arranges, and an event of an emitter is a wait too
+const gated = gate(roomy, 'the gate');
+setTimeout(() => gated.open(), 20);
+await gated.wait();
+const { EventEmitter } = await import('node:events');
+const emitter = new EventEmitter();
+setTimeout(() => emitter.emit('said', 4, 5), 20);
+const [first, second] = await eventOf(roomy, emitter, 'said', 'the emitter said');
+if (first !== 4 || second !== 5) throw new Error('the event was not answered');
+setTimeout(() => emitter.emit('error', new Error('worker failed')), 20);
+try { await eventOf(roomy, emitter, 'message', 'a message', 'error'); throw new Error('the failure did not reject'); } catch (error) { if (error.message !== 'worker failed') throw error; }
+// a gate nobody opens fails at the budget and says what it waited for
+try { await gate(short, 'the gate nobody opens').wait(); throw new Error('the gate did not fail'); } catch (error) { if (!/the gate nobody opens: the test's budget of 3200 ms is nearly over/.test(error.message)) throw error; }
+console.log('ok');
+"""
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_wait_ends_by_the_budget_with_a_test_info_that_has_no_start_time(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        done = subprocess.run(["node", "--input-type=module", "-e", self.SCRIPT], cwd=root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("ok", done.stdout)
+
+
+class BareWaits(unittest.TestCase):
+    """quire#1445: a wait of the recorder's files that is not untilEvent or ended is found unless it says why; a limit no call uses is found."""
+
+    def scratch(self, files):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        os.makedirs(os.path.join(directory.name, 'e2e'))
+        for name, text in files.items():
+            with open(os.path.join(directory.name, 'e2e', name), 'w', encoding='utf-8') as handle:
+                handle.write(text)
+        return directory.name
+
+    def test_the_repository_has_none(self):
+        self.assertEqual(gl.lint_bare_waits(gl.ROOT), [])
+        self.assertEqual(gl.lint_unused_limits(gl.ROOT), [])
+
+    FORMS = (
+        "await new Promise((resolve) => { child.on('close', resolve); });", "await new Promise ((resolve) => { child.on('close', resolve); });",
+        "child.on('exit', (code) => done(code));", 'child.on("exit", (code) => done(code));', "child.on(`close`, done);", "child.on ( 'close' , done);",
+        "child.addListener('close', done);", "child.prependOnceListener('exit', done);", "stream.on('end', done);", "stream.once('finish', done);",
+        "await once(child, 'spawn');", "await events.once(child, 'exit');", "worker.once('message', resolve);",
+        "const built = spawnSync('gcc', args);", "execFileSync('x', []);", "execSync('x');", "cp.execFileSync('x', []);",
+        "execFile('ls', [], (error, out) => done(out));", "exec('ls', (error, out) => done(out));", "execFile ('ls', [], done);",
+        "await page.waitForTimeout(100);", "await page.waitForTimeout (100);", "await page.waitForFunction(() => 1);", "await locator.waitFor();",
+        "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);", "Atomics .wait(cell, 0, 0, 100);",
+        "import { setTimeout as sleep } from 'node:timers/promises';", 'import { setTimeout } from "node:timers/promises";', "await sleep(60000);", "await delay(5);",
+        "for await (const line of reader) seen.push(line);", "await pipeline(source, sink);", "const reader = createInterface({ input });",
+        "const stop = watch(directory, wake);", "const stop = fs.watch(directory, wake);",
+        "await page.evaluate(() => new Promise((done) => setTimeout(done, 1)));",
+        "const timer = setTimeout(() => stop(), 5000);", "const tick = setInterval(() => {}, 100);", "const first = await Promise.race([a, b]);", "await Promise.any([a, b]);",
+        "await worker.terminate();", "const worker = new Worker(code, { eval: true });", "await Promise.allSettled(list);",  "const held = openSync(fifo, 'r');", "const held = fs.openSync(fifo, 'r');",
+        "await new Promise((resolve) => child.on('close', resolve)); server.listen(0);",
+        "page.evaluate(() => 1); await once(child, 'exit');",
+        "await new Promise((resolve) => child.on('close', resolve)); // not a clock reason",
+    )
+
+    def test_each_form_of_a_bare_wait_is_found_with_its_line(self):
+        for line in self.FORMS:
+            root = self.scratch({'evidence.spec.js': 'test(1);\n' + line + '\n'})
+            found = gl.lint_bare_waits(root)
+            self.assertEqual(len(found), 1, line)
+            self.assertIn('e2e/evidence.spec.js:2:', found[0])
+
+    def test_every_form_is_found_in_each_of_the_five_files(self):
+        for name in ('evidence.spec.js', 'stall-capture.spec.js', 'flight-recorder.js', 'flight-tracefs.js', 'stall-capture.js'):
+            root = self.scratch({name: "child.on(\"close\", done);\nexecFile('a', [], done);\nawait sleep(5);\n"})
+            self.assertEqual(len(gl.lint_bare_waits(root)), 3, name)
+
+    def test_a_wait_with_its_reason_a_listening_server_and_text_are_not_found(self):
+        for text in ("// clock: ps ends by itself at once\nspawnSync('ps', []);\n", "spawnSync('ps', []); // clock: ends by itself at once\n",
+                     "await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));\n",
+                     "await new Promise((resolve) => setImmediate(resolve));\n",
+                     "// clock: the child ends by itself\nawait new Promise((resolve) => child.on('close', resolve));\n",
+                     "await ended(testInfo, 'gcc', []);\n", "await untilEvent(testInfo, { ready, subscribe, what });\n", "// spawnSync(\n",
+                     "/* child.on('exit', f) */\n", "const text = \"child.on('exit', f)\";\n", "const text = 'execFile(a)';\n", "const text = `await sleep(5)`;\n",
+                     "const pattern = /new Promise\\(/;\n", "import { execFile, spawn } from 'node:child_process';\n", "mock.timers.enable({ apis: ['setTimeout'] });\n", "const list = ['setInterval'];\n", "expect(text).toContain('waitForTimeout(');\n"):
+            root = self.scratch({'stall-capture.spec.js': text})
+            self.assertEqual(gl.lint_bare_waits(root), [], text)
+
+    def test_a_listening_server_does_not_hide_a_wait_on_its_line(self):
+        for line in ("await new Promise((r) => server.listen(0, r)); await new Promise((r) => child.on('close', r));",
+                     "await new Promise((r) => server.listen(0, r)); // SCRIPT\nawait once(child, 'exit');"):
+            self.assertEqual(len(gl.lint_bare_waits(self.scratch({'evidence.spec.js': line + '\n'}))), 1, line)
+
+    def test_the_code_mask_tells_code_from_a_string_a_comment_a_template_and_a_regular_expression(self):
+        text = "a('x'); // cmt\n/* blk */ b(`tpl ${u('v')}`); const r = /rx'/g; k();"
+        mask = gl.code_mask(text)
+        for code in ("a(", "b(", "k();", "const r"):
+            self.assertTrue(mask[text.index(code)], code)
+        for hidden in ("x'", "cmt", "blk", "tpl", "v'", "rx"):
+            self.assertFalse(mask[text.index(hidden)], hidden)
+
+    def test_a_wait_of_the_other_recorder_files_is_found_and_budget_wait_is_not_looked_at(self):
+        root = self.scratch({'flight-tracefs.js': 'const a = new Promise(() => {});\n', 'budget-wait.js': 'const b = new Promise(() => {});\n'})
+        found = gl.lint_bare_waits(root)
+        self.assertEqual(len(found), 1)
+        self.assertIn('e2e/flight-tracefs.js:1:', found[0])
+
+    def test_a_limit_constant_no_call_uses_is_found_and_one_used_through_another_is_not(self):
+        root = self.scratch({'stall-capture.js': 'const LEFT_MS = 5000;\nconst ROOM_MS = 60000;\nexport const MOST_MS = ROOM_MS + 1;\nawait within(p, ROOM_MS);\n',
+                             'evidence.spec.js': 'test.setTimeout(testInfo.timeout + MOST_MS);\n'})
+        found = gl.lint_unused_limits(root)
+        self.assertEqual(len(found), 1)
+        self.assertIn('LEFT_MS is used by no call', found[0])
+        self.assertIn('e2e/stall-capture.js:1:', found[0])
+        used = self.scratch({'stall-capture.js': 'const ONLY_MS = 5;\nexport const SUM_MS = ONLY_MS + 1;\n', 'evidence.spec.js': 'test.setTimeout(SUM_MS);\n'})
+        self.assertEqual(gl.lint_unused_limits(used), [])
+
+
+class RecorderClocks(unittest.TestCase):
+    """quire#1445: a fixed wall-clock wait in the recorder's specs is a finding unless it says why in `// clock:`."""
+
+    def found(self, text):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        os.makedirs(os.path.join(directory.name, 'e2e'))
+        with open(os.path.join(directory.name, 'e2e', 'evidence.spec.js'), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        return gl.lint_recorder_clocks(directory.name)
+
+    def test_the_repository_has_none(self):
+        self.assertEqual(gl.lint_recorder_clocks(gl.ROOT), [])
+
+    def test_each_form_of_a_fixed_wait_is_found_with_its_line(self):
+        for line in ("await expect.poll(() => x, { timeout: 30000 }).toBe(1);", "await expect.poll(() => x, { timeout: LIMIT_MS }).toBe(1);",
+                     "spawnSync('a', [], { timeout: 20000 });", "await stallWatch.next(page, 20000);", "await stallWatch.crashRecorded(pid, 5);",
+                     "await stallWatch.answered(page, 2, 5000);", "setTimeout(() => { child.kill(); }, 15000);"):
+            found = self.found('test(1);\n' + line + '\n')
+            self.assertEqual(len(found), 1, line)
+            self.assertIn('e2e/evidence.spec.js:2:', found[0])
+
+    def test_the_budget_an_event_and_a_stated_reason_are_not_found(self):
+        for text in ("test.setTimeout(testInfo.timeout + 5000);", "await expect.poll(() => x, { timeout: 0 }).toBe(1);", "await stallWatch.next(page);",
+                     "await stallWatch.answered(page, 2);", "setTimeout(spin, 0);", "// a timeout: 5000 in a comment",
+                     "// clock: a test of the elapsed time itself\nspawnSync('a', [], { timeout: 20000 });",
+                     "spawnSync('a', [], { timeout: 20000 }); // clock: a synchronous child only its own limit ends"):
+            self.assertEqual(self.found(text + '\n'), [], text)
+
+    def test_a_poll_or_a_retrying_matcher_with_no_timeout_is_the_15_s_of_the_config_and_is_found(self):
+        for text in ("await expect.poll(() => x).toBe(1);", "await expect.poll(() => x, { message: 'm' }).toBe(1);", "await expect.poll(\n  () => x,\n  { message: 'm' },\n).toBe(1);",
+                     "await expect.poll (() => x).toBe(1);", "await expect(async () => { await a(); }).toPass();", "await expect(page.locator('a')).toBeVisible();",
+                     "await expect(page.locator('a')).toHaveText('x');", "await expect(page).toHaveURL(/x/);"):
+            found = self.found('test(1);\n' + text + '\n')
+            self.assertEqual(len(found), 1, text)
+            self.assertIn('e2e/evidence.spec.js:2:', found[0])
+
+    def helper(self, name, text):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        os.makedirs(os.path.join(directory.name, 'e2e'))
+        with open(os.path.join(directory.name, 'e2e', name), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        return gl.lint_recorder_clocks(directory.name)
+
+    def test_a_timeout_option_in_a_helper_file_is_found_unless_it_is_the_budget_or_says_why(self):
+        for name in ('stall-capture.js', 'flight-recorder.js', 'flight-tracefs.js'):
+            for line in ("execFile(a, b, { timeout: 60000 });", "execFile(a, b, { timeout: LIMIT_MS, killSignal: 'SIGKILL' });", "execFile(a, b, { timeout });", "options.timeout = 5;"):
+                found = self.helper(name, 'x();\n' + line + '\n')
+                self.assertEqual(len(found), 1, (name, line))
+                self.assertIn(f'e2e/{name}:2:', found[0])
+            for text in ("execFile(a, b, { timeout: 0 });", "// clock: a frozen renderer's read may never answer\nexecFile(a, b, { timeout: 60000 });", "// a timeout: 5 in a comment"):
+                self.assertEqual(self.helper(name, text + '\n'), [], (name, text))
+
+    def test_a_poll_with_the_budget_a_stated_reason_and_plain_matchers_are_not_found(self):
+        for text in ("await expect.poll(() => x, { timeout: 0 }).toBe(1);", "await expect.poll(\n  () => x,\n  { message: 'm', timeout: 0 },\n).toBe(1);",
+                     "await expect(page.locator('a')).toBeVisible({ timeout: 0 });", "await expect(async () => { await a(); }).toPass({ timeout: 0 });",
+                     "expect(list).toHaveLength(1);", "expect(object).toHaveProperty('a');", "await expect(promise).rejects.toThrow('x');",
+                     "// clock: the page paints on its own\nawait expect(page.locator('a')).toBeVisible();", "// expect.poll(() => x) in a comment"):
+            self.assertEqual(self.found(text + '\n'), [], text)
 
 
 class NoBackgroundNoSleep(unittest.TestCase):
