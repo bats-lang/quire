@@ -215,9 +215,7 @@ jobs:
       - name: Check the version
         run: tests/version/same.sh
 
-      # A book for the Android smoke test to open the app with (keyword: smoke-share): e2e/smoke-share.epub, a committed
-      # test input (quire#1343), made once at ea4a19143e09879be988b17476e15eb4e3905c72 by e2e/create-epub.js's createEpub({ title: 'Shared With Quire',
-      # author: 'Smoke Test', chapters: 2, storeChapters: true }) (the program quire#1199 ran here)
+      # keyword: smoke-share (quire#1343): e2e/smoke-share.epub is a committed test input, made at ea4a19143e09879be988b17476e15eb4e3905c72 by e2e/create-epub.js's createEpub({ title: 'Shared With Quire', author: 'Smoke Test', chapters: 2, storeChapters: true })
       - name: Copy the book to share
         run: cp e2e/smoke-share.epub dist/android/smoke-share.epub
 
