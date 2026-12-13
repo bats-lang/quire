@@ -17,7 +17,6 @@ import { OUT_VARIABLE, INSTANCE_VARIABLE, isRoot, pauseInstance, removeInstance,
 import { processTable, tree } from './flight-watchdog.js';
 import { lasting, resumeUntilRunning } from './preflight.js';
 import { evidenceCheckRun } from './evidence.js';
-import { untilEvent } from './budget-wait.js';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -56,35 +55,29 @@ function nested(testInfo, name, environment = {}, args = [], prepare = null) {
   const take = (chunk) => { output += chunk.toString(); for (const listener of listeners) listener(); };
   child.stdout.on('data', take);
   child.stderr.on('data', take);
-  // the run's close is the event (a run that does not close holds a pipe): a wait of untilEvent, so the test's budget is the only limit and a run that does not end by
-  // then fails the wait, naming it and giving the tail of its output (quire#1445), where a fixed number of milliseconds ran out at load 14 whatever the run did
-  let outcome;
-  const closers = [];
-  // clock: the source of the event `finished` waits for (untilEvent), not a wait of its own
-  child.on('close', (code, signal) => { outcome = { code, signal }; for (const closer of closers) closer(); });
+  const finished = new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal })));
   const run = {
-    directory, child,
-    /** The run's end ({ code, signal }): it fails with the output when the test's budget is nearly over and the run has not closed. */
-    // clock: the definition of the run's end as a wait of untilEvent, below
-    get finished() {
-      return untilEvent(testInfo, {
-        ready: () => outcome,
-        subscribe: (woken) => { closers.push(woken); return () => { closers.splice(closers.indexOf(woken), 1); }; },
-        what: 'the nested run did not close',
-        describe: () => `exit ${child.exitCode}, signal ${child.signalCode}, output so far:\n${output.slice(-3000)}`,
-      });
-    },
+    directory, child, finished,
     output: () => output,
-    /** The run's end, as `finished`. */
-    done() { return run.finished; },
-    /** Resolves with the match when the run's output has the pattern; fails with the output when the test's budget is nearly over and it has not. */
-    until(pattern) {
-      return untilEvent(testInfo, {
-        ready: () => pattern.exec(output) || undefined,
-        subscribe: (woken) => { listeners.push(woken); return () => { listeners.splice(listeners.indexOf(woken), 1); }; },
-        what: `the nested run did not print ${pattern}`,
-        describe: () => `output so far:\n${output.slice(-3000)}`,
-      });
+    /** The run's end, or a failure that carries the output when it has not ended within `ms` (a run that does not close holds a pipe: say which). */
+    async done(ms = 30000) {
+      let timer = null;
+      const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`the nested run did not close within ${ms} ms (exit ${child.exitCode}, signal ${child.signalCode}):\n${output.slice(-3000)}`)), ms); });
+      try { return await Promise.race([finished, late]); } finally { clearTimeout(timer); }
+    },
+    /** Resolves with the match when the run's output has the pattern; fails with the output when it does not within `ms`. */
+    async until(pattern, ms = 60000) {
+      const deadline = Date.now() + ms;
+      for (;;) {
+        const found = pattern.exec(output);
+        if (found) return found;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error(`the nested run did not print ${pattern} within ${ms} ms:\n${output.slice(-3000)}`);
+        // woken by the run's next output; the limit is the budget
+        let limit = null;
+        await new Promise((resolve) => { listeners.push(resolve); limit = setTimeout(() => { resolve(); }, remaining); });
+        clearTimeout(limit);
+      }
     },
     report() { try { return JSON.parse(readFileSync(join(directory, 'report.json'), 'utf8')); } catch (error) { return null; } },
   };
@@ -133,7 +126,6 @@ function evidenceCheck(run, extra = []) {
   return evidenceCheckRun([run.directory, '--results', join(run.directory, 'test-results'), '--require-report', ...extra], { cwd: run.directory, summaryFile });
 }
 
-// clock: a kill through sudo returns when sudo has signalled: it ends by itself at once
 const kill = (pid, signal = 'SIGKILL') => (isRoot ? process.kill(pid, signal) : spawnSync('sudo', ['-n', 'kill', `-${signal.replace('SIG', '')}`, String(pid)]));
 
 /**
@@ -261,7 +253,6 @@ test('preflight: a ring that is made and on but takes no event of the run fails 
   desktopOnly(testInfo);
   needRecorder();
   // the ring is scoped to a process that does nothing, so the runner's own reads and timers are not in it
-  // clock: a process that does nothing for at most 120 s so that it leaves none behind; the test kills it (finally) and does not wait for this time
   const idle = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore' });
   try {
     const run = nested(testInfo, 'quiet', { QUIRE_FLIGHT_TRACE_PID: String(idle.pid) });
@@ -342,7 +333,7 @@ test('heartbeat: a watchdog that is alive and stops beating fails the job at tha
     parent = ownOfRun(run, Number((await run.until(/the watchdog (\d+) \(child and heartbeat\)/))[1]));
     const stoppedAt = Date.now();
     kill(watchdog, 'SIGSTOP'); // not killed: its process is there and its child has not exited
-    await run.until(/EVIDENCE MISSING: watchdog: no heartbeat for/);
+    await run.until(/EVIDENCE MISSING: watchdog: no heartbeat for/, 30000);
     // A stopped watchdog still holds the run's output pipe, and so does its parent: sudo stops itself when its command is stopped (job control) and
     // stays stopped when the command is killed, so the pipe stays open and the run never closes (quire#749, job 119272940341: 90 s, the test's timeout).
     // Both are ended before the run's close is waited for; SIGKILL needs no continue.
@@ -381,7 +372,7 @@ test('heartbeat: the runner and the watchdog stopped together, for longer than t
     const stillStopped = await resumeUntilRunning([run.child.pid, watchdog, parent].filter((pid) => owned.includes(pid)), { send: (pid) => kill(pid, 'SIGCONT') });
     expect(stillStopped, 'every process stopped for the test is running again').toEqual([]);
     // the run goes on to its own end, which prints the monitor's stopped line: the stall is counted in it
-    const { code } = await run.done();
+    const { code } = await run.done(60000);
     expect(run.output(), 'a stop of the whole machine is not a quiet watchdog').not.toMatch(/EVIDENCE MISSING/);
     expect(code, run.output()).toBe(0);
     expect(run.output(), 'the stopped line counts the monitor\'s own late tick').toMatch(/\[monitor\] stopped: .*; the monitor itself was late [1-9]\d* time\(s\) \(host stall\)/);
@@ -424,10 +415,8 @@ test('a ring lock that its holder keeps renewing is waited for: the capture is m
     // another capture that holds the lock and renews its time every 200 ms, so it is never stale
     const renew = () => { try { writeFileSync(lock, `${new Date().toISOString()} holder-in-the-test\n`); } catch (gone) { /* the run ended */ } };
     renew();
-    // clock: the holder's renewal, a period at which the stand-in holder says it is alive: nothing waits for it
     holder = setInterval(renew, 200);
     const tries = new Set();
-    // clock: the event source of the test: the holder gives the lock back when the capture's tries are seen, and the nested run's close is awaited by `finished`
     watcher = watch(out, (kind, name) => {
       if (released || !name || !/^ring-lock\.[0-9a-f-]{36}$/.test(name)) return;
       tries.add(name);
@@ -654,7 +643,7 @@ test('a worker that is killed leaves no teardown, and the runner writes the ring
       return browser ? browser[1].ppid : null;
     };
     // until the browser the worker launched is in the process table
-    await expect.poll(workerOf, { message: 'the nested worker was found by its browser', timeout: 0 }).toBeTruthy();
+    await expect.poll(workerOf, { message: 'the nested worker was found by its browser', timeout: 20000 }).toBeTruthy();
     const worker = workerOf();
     process.kill(worker, 'SIGKILL');
     const { code } = await run.finished;

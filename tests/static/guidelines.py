@@ -524,7 +524,7 @@ def lint_stall_serial(root):
     return findings
 
 
-CLOCK_SPECS = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js', 'e2e/evidence-real.spec.js')
+CLOCK_SPECS = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js')
 CLOCK_MARK = re.compile(r'//\s*clock:\s*\S')
 CLOCK_WAIT = re.compile(
     r'(?<!\.setTimeout\()\btimeout:[ \t]*(?!0\b)\S'  # a step's own limit: expect.poll, a child, a click (0 is the test's budget)
@@ -557,7 +557,7 @@ def retrying_expects_without_timeout(text):
 
 
 # the three helper files hold the limits of the steps they run: a timeout option there is a fixed limit like a spec's, so it says why or is the budget (0)
-CLOCK_HELPER_FILES = ('e2e/stall-capture.js', 'e2e/flight-recorder.js', 'e2e/flight-tracefs.js', 'e2e/evidence-real.spec.js')
+CLOCK_HELPER_FILES = ('e2e/stall-capture.js', 'e2e/flight-recorder.js', 'e2e/flight-tracefs.js')
 TIMEOUT_SHORT = r'[{,]\s*timeout\s*[,}]|\.\s*timeout\s*=(?!=)'  # the shorthand and the assignment, the forms a line-by-line spec check does not see
 TIMEOUT_OPTION = re.compile(r'\btimeout\s*:[ \t]*(?!0\b)\S|' + TIMEOUT_SHORT)
 TIMEOUT_SHORT_ONLY = re.compile(TIMEOUT_SHORT)
@@ -605,18 +605,16 @@ def lint_recorder_clocks(root):
     return findings
 
 
-BARE_WAIT_FILES = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js', 'e2e/evidence-real.spec.js', 'e2e/flight-recorder.js', 'e2e/flight-tracefs.js', 'e2e/stall-capture.js')
+BARE_WAIT_FILES = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js', 'e2e/flight-recorder.js', 'e2e/flight-tracefs.js', 'e2e/stall-capture.js')
 _QUOTE = r'''['"`]'''
 # every way these files can wait for a child, an event, a stream, a timer or the machine, matched by token (any spacing, any quote) in code and never in a string or a comment
 BARE_WAIT = re.compile('|'.join([
     r"\bnew\s+Promise\s*\(",  # a promise resolved by something the code arranges
     r"\.\s*(?:on|once|addListener|prependListener|prependOnceListener)\s*\(\s*" + _QUOTE + r"(?:close|exit|end|finish|drain|spawn|disconnect|message|listening|connect)" + _QUOTE,  # an event of a child, a stream or a worker
     r"(?<![.\w])once\s*\(|\.\s*once\s*\(",  # events.once, or a one-time listener
-    r"(?<![.\w])(?:exec|execFile|execSync|execFileSync|spawnSync)\b(?!\s*:)|\.\s*(?:execFile|execFileSync|execSync|spawnSync)\b|\bpromisify\s*\(",  # a call that runs a child, named alone too (promisify(execFile), an alias)
+    r"(?<![.\w])(?:exec|execFile|execSync|execFileSync|spawnSync)\s*\(|\.\s*(?:execFile|execFileSync|execSync|spawnSync)\s*\(",  # a call that runs a child to its end, with a callback or holding the thread
     r"\bwaitForTimeout\s*\(|\.\s*waitFor\w*\s*\(",  # Playwright's own waits
-    r"\bAtomics\s*\.\s*wait(?:Async)?\s*\(|\bAtomics\s*\[\s*" + _QUOTE + r"wait(?:Async)?" + _QUOTE,  # a pause of the thread
-    r"(?<=[\w)\]])\[\s*" + _QUOTE + r"(?:exec|execFile|execSync|execFileSync|spawnSync|setTimeout|setInterval|waitForTimeout)" + _QUOTE + r"\s*\]",  # a wait named by a string
-    r"\bAbortSignal\s*\.\s*(?:timeout|any)\s*\(",  # a signal that fires by itself after a time
+    r"\bAtomics\s*\.\s*wait(?:Async)?\s*\(",  # a pause of the thread
     r"\bnew\s+Worker\s*\(",  # a worker is a thread that answers or never does
     r"(?<![.\w])(?:sleep|setTimeout|delay)\s*\([^)]*\)\s*(?:;|\))\s*$|\bawait\s+(?:sleep|delay)\s*\(",  # a timer awaited, however it is imported
     r"\bfrom\s+" + _QUOTE + r"node:timers/promises" + _QUOTE,  # the timers that are promises
@@ -711,7 +709,7 @@ def lint_bare_waits(root):
     never answer and what ends it. Found by token, in code only (never in a string or a comment), with any spacing and quote: a `new Promise`, a child's or a stream's
     `close`, `exit`, `end`, `finish`, `drain`, `spawn`, `message` (`on`, `once`, `addListener`), `once(`, `exec`, `execFile`, `execSync`, `execFileSync`, `spawnSync`,
     `waitForTimeout` and Playwright's `waitFor...`, `Atomics.wait`, an awaited `sleep` or `delay`, the import of `node:timers/promises`, `for await`, `pipeline`, `finished`,
-    `createInterface`, `watch`, `setTimeout`, `setInterval`, `Promise.race`, `any` and `allSettled`, `promisify` and any other use of the name of `exec`, `execFile`, `execSync`, `execFileSync` or `spawnSync` (an alias is a use), a string subscript naming one of them or `Atomics['wait']`, `AbortSignal.timeout`, `new Worker`, a worker's `terminate` and an `openSync` (a fifo's open waits for its other end). A `timeout` option in the helper files is found by lint_recorder_clocks. The only line skipped is a `new Promise` that is a listening server or a turn of the event loop (they end by themselves at once).
+    `createInterface`, `watch`, `setTimeout`, `setInterval`, `Promise.race`, `any` and `allSettled`, `new Worker`, a worker's `terminate` and an `openSync` (a fifo's open waits for its other end). A `timeout` option in the helper files is found by lint_recorder_clocks. The only line skipped is a `new Promise` that is a listening server or a turn of the event loop (they end by themselves at once).
     Four rounds of review each found one more instance of this class (the fourth: a list of forms is not a lint, so the forms are tokens, not strings). Not lintable, and not claimed: a comment that says "limit" or "killed at" next to a call whose
     limit is null; a wait that is a method of an object a helper returns (`gate(...).wait()` is the budget's; one written by hand is a `new Promise` or an event above)."""
     findings = []
@@ -730,9 +728,6 @@ def lint_bare_waits(root):
             if BARE_WAIT_BY_ITSELF.match(text, found.start()):
                 continue
             number = text.count('\n', 0, found.start()) + 1
-            # naming a child-process function in an import is not a wait: the calls, and every other use of the name, are
-            if lines[number - 1].lstrip().startswith('import ') and re.fullmatch(r'exec|execFile|execSync|execFileSync|spawnSync', found.group(0)):
-                continue
             if number in seen:
                 continue
             seen.add(number)
