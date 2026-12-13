@@ -1600,6 +1600,15 @@ class StallSerial(unittest.TestCase):
             text = "test('x', async ({ page, stallWatch }, testInfo) => {\n  " + body + "\n});\n"
             self.assertEqual(len(self.found_in(text, 'evidence.spec.js')), 1, body)
 
+    def test_in_a_recorder_spec_a_tagged_test_that_names_none_of_them_is_found_and_one_that_names_one_is_not(self):
+        found = self.found_in("test('x', { tag: '@serial' }, async () => {\n  expect(1).toBe(1);\n});\n", 'evidence.spec.js')
+        self.assertEqual(len(found), 1)
+        self.assertIn('is not tagged', found[0])
+        self.assertIn('e2e/evidence.spec.js:1:', found[0])
+        self.assertEqual(self.found_in("test('x', { tag: '@serial' }, async ({ stallWatch }) => {\n  await stallWatch.next(page);\n});\n", 'evidence.spec.js'), [])
+        # in another spec the tag stays the author's choice
+        self.assertEqual(self.found_in("test('x', { tag: '@serial' }, async () => {\n  expect(1).toBe(1);\n});\n", 'other.spec.js'), [])
+
     def test_in_a_recorder_spec_a_page_only_test_a_unit_test_and_a_ring_of_its_own_are_not_found(self):
         for text in ("test('x', async ({ page }, testInfo) => {\n  await page.goto('/');\n  parse(testInfo.outputPath('a'));\n});\n",
                      "test('x', async ({}, testInfo) => {\n  const inner = async ({ a }) => a;\n});\ntest('y', () => {});\n",
@@ -1616,7 +1625,7 @@ class BudgetWait(unittest.TestCase):
     """The wait of the recorder specs is given what Playwright's TestInfo has (`timeout`, `duration`, no start time), as the fixture gives it (quire#1445)."""
 
     SCRIPT = """
-import { testBegan, budgetEnd, untilEvent } from './e2e/budget-wait.js';
+import { testBegan, budgetEnd, untilEvent, ended } from './e2e/budget-wait.js';
 const testInfo = { timeout: 3100, duration: 0, title: 'a test' };
 testBegan(testInfo);
 const end = budgetEnd(testInfo);
@@ -1627,6 +1636,22 @@ try {
 } catch (error) {
   if (!/nothing came: the test's budget of 3100 ms is nearly over; state: empty/.test(error.message)) throw error;
 }
+// a test of a limit passes ms, and a wake by an event ends the wait at once
+const roomy = { timeout: 100000, duration: 0 };
+testBegan(roomy);
+try {
+  await untilEvent(roomy, { ready: () => undefined, subscribe: () => () => {}, what: 'nothing came', ms: 50 });
+  throw new Error('the wait with a limit did not end');
+} catch (error) {
+  if (!/^nothing came within 50 ms$/.test(error.message)) throw error;
+}
+let woke = () => {};
+let value;
+const waiting = untilEvent(roomy, { ready: () => value, subscribe: (wake) => { woke = wake; return () => {}; }, what: 'x' });
+setTimeout(() => { value = 7; woke(); }, 20);
+if ((await waiting) !== 7) throw new Error('the wake did not end the wait');
+const child = await ended(process.execPath, ['-e', 'console.log(5); process.exit(3)']);
+if (child.status !== 3 || child.stdout.trim() !== '5') throw new Error('the child was not answered: ' + JSON.stringify(child));
 console.log('ok');
 """
 

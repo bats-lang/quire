@@ -32,7 +32,7 @@ import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
-import { untilEvent } from './budget-wait.js';
+import { ended, untilEvent } from './budget-wait.js';
 import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
 
 /**
@@ -393,7 +393,7 @@ test('a ring file that is not valid gzip is a rejection of its reader, and the p
   for (const [name, bytes] of Object.entries(files)) {
     const file = testInfo.outputPath(`ring-${name.replace(' ', '-')}.txt.gz`);
     writeFileSync(file, bytes);
-    const ran = spawnSync(process.execPath, ['-e', script, file], { encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL' }); // clock: a synchronous child can only be ended by its own limit
+    const ran = await ended(process.execPath, ['-e', script, file]);
     expect(ran.status, `${name}: the reading process goes on to its end: ${ran.stderr.slice(0, 400)}`).toBe(0);
     const answer = JSON.parse(ran.stdout.trim().split('\n').pop());
     expect(answer.futex, `${name}: futexAnalysis rejects with zlib's error, which the watchdog's catch keeps in its report`).toEqual({ error: 'incorrect header check' });

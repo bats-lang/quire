@@ -21,7 +21,6 @@ import * as tracefs from './flight-tracefs.js';
 export const INSTANCE_VARIABLE = 'QUIRE_FLIGHT_INSTANCE';
 const ROOT_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'flight-tracefs.js');
 const ROOT_MS = 60000;
-export const ROOT_MOST_MS = ROOT_MS;
 export const TRACE_END_MS = 15000; // for Chrome to answer `Tracing.end` (a command of the DevTools protocol)
 // For `Tracing.tracingComplete` after it: an event Chrome always sends, so the wait is for Chrome, not a guess at its speed. A renderer in a group stop (the
 // frozen renderer this recorder exists for) hands over nothing, and Chrome gives up on it by its own timeout of 5 s before it exports the ring (measured: 5.1 s

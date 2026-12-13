@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+
 /**
  * A wait for an event that is limited by the test's own budget alone, and says what it waited for and in what state when that budget is about to end
  * (quire#1445, keyword: budget wait). Playwright ends a test that runs out of its budget with "Test timeout of N ms exceeded" and nothing else, so a
@@ -23,23 +25,43 @@ export const budgetEnd = (testInfo) => testBegan(testInfo) + testInfo.timeout - 
 
 /**
  * Waits until `ready()` gives a value other than undefined, woken by `subscribe(wake)` (an event: a file written, a capture ended; it returns the function
- * that unsubscribes). Fails at the end of the test's budget with `what` and `describe()` (the state then).
+ * that unsubscribes). With no `ms` the only limit is the test's budget: the wait fails a little before it, with `what` and `describe()` (the state then), so a
+ * wait that never ends is told and not left as Playwright's "Test timeout". A test of a limit passes `ms`, and the wait fails with `what within ms ms` when that
+ * passes first. This is the one wait of the recorder's specs: the stall watch's `waitFor` (stall-capture.js) calls it.
  */
-export async function untilEvent(testInfo, { ready, subscribe, what, describe = () => '' }) {
+export async function untilEvent(testInfo, { ready, subscribe, what, describe = () => '', ms }) {
+  const deadline = ms === undefined ? Infinity : Date.now() + ms;
   let wake = () => {};
-  let woken = Promise.resolve();
   const unsubscribe = subscribe(() => wake());
   try {
     for (;;) {
       const value = ready();
       if (value !== undefined) return value;
-      const left = budgetEnd(testInfo) - Date.now();
-      if (left <= 0) throw new Error(`${what}: the test's budget of ${testInfo.timeout} ms is nearly over; state: ${describe()}`);
+      if (Date.now() >= deadline) throw new Error(`${what} within ${ms} ms`);
+      const budget = budgetEnd(testInfo);
+      if (Date.now() >= budget) throw new Error(`${what}: the test's budget of ${testInfo.timeout} ms is nearly over; state: ${describe()}`);
       let limit;
-      const over = new Promise((resolve) => { limit = setTimeout(resolve, left); });
-      woken = new Promise((resolve) => { wake = resolve; });
+      const over = new Promise((resolve) => { limit = setTimeout(resolve, Math.max(Math.min(deadline, budget) - Date.now(), 0)); });
+      const woken = new Promise((resolve) => { wake = resolve; });
       await Promise.race([woken, over]);
       clearTimeout(limit);
     }
   } finally { unsubscribe(); }
+}
+
+/**
+ * Runs a child that ends by itself and answers when it has: its exit status, its output as text and the error that kept it from starting, if any. The exit is the
+ * event; the test's own budget is the only limit, as for `untilEvent` (quire#1445: a synchronous call with a limit of its own ran out under load, and a limit
+ * of its own is what a child that may never exit needs, which none of these is).
+ */
+export function ended(command, args, options = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (piece) => { stdout += piece; });
+    child.stderr.setEncoding('utf8').on('data', (piece) => { stderr += piece; });
+    child.on('error', (error) => resolve({ status: null, stdout, stderr, error }));
+    child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr }));
+  });
 }

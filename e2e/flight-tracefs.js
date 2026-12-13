@@ -81,7 +81,8 @@ export function leaveRing({ instance, pid }) {
 // holder renews the lock's time every LOCK_RENEW_MS while it works; a lock older than LOCK_STALE_MS is a dead holder's and is taken over. A lock
 // that a live holder keeps renewing is waited for however long it is held, never taken on a timeout: a read of a large snapshot takes more than
 // 40 s (quire#1441: the watchdog gave up at a limit of 40 s, read the snapshot without the lock, and its rename of a segment crossed the holder's).
-// A capture under sudo that waits past ROOT_MS (flight-recorder.js) is ended before it touches the snapshot. Keyword: ring lock.
+// A capture under sudo has no limit of its own (rootLimit in flight-recorder.js, quire#1445: the 60 s it had killed a snapshot that waited for a holder at load 14):
+// it waits for the lock until the holder gives it back, and the test's budget ends one that never is. Keyword: ring lock.
 // A lock whose content is not a time (empty after a write that hit ENOSPC, or text) is a dead holder's too: it is taken over once it has
 // been seen as the same unreadable lock (same file, same content) for LOCK_UNREADABLE_MS, a window measured against a live holder's write
 // (ring lock, unreadable lock; #844; the measurement and the research are in .claude/rules/e2e.md).

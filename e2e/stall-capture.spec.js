@@ -29,6 +29,7 @@ import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
+import { ended } from './budget-wait.js';
 import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
 
 /** Resolves when the child has been started (its program is running). */
@@ -521,7 +522,7 @@ test('the kernel ring leaves out what V8\'s profiler thread does, and keeps a th
       'for thread in each: thread.start()',
       'for thread in each: thread.join()',
     ].join('\n');
-    const child = spawnSync('python3', ['-c', threads], { timeout: 30000 }); // clock: a synchronous child can only be ended by its own limit
+    const child = await ended('python3', ['-c', threads]);
     expect(child.status, String(child.stderr)).toBe(0);
     const out = testInfo.outputPath('kernel.txt.gz');
     const kept = await keepKernel(out, env);
@@ -911,9 +912,9 @@ test('the core of a really hung renderer is bounded, kept compressed and opens i
   // the core opens later with the binary it names, its thread 1 is the process's main thread (the pid is
   // its LWP), and it gives the stack the live gdb gave
   const raw = testInfo.outputPath('opened.core');
-  const unpacked = spawnSync('sh', ['-c', 'gzip -dc "$1" > "$2"', 'sh', renderer.core.file, raw], { timeout: 300000 }); // clock: a synchronous child can only be ended by its own limit
+  const unpacked = await ended('sh', ['-c', 'gzip -dc "$1" > "$2"', 'sh', renderer.core.file, raw]);
   expect(unpacked.status).toBe(0);
-  const opened = spawnSync('gdb', ['-batch', '-nx', '-q', '-iex', 'set debuginfod enabled off', '-ex', 'thread 1', '-ex', 'info threads', '-ex', 'bt 3', renderer.exe, raw], { encoding: 'utf8', timeout: 300000 }); // clock: a synchronous child can only be ended by its own limit
+  const opened = await ended('gdb', ['-batch', '-nx', '-q', '-iex', 'set debuginfod enabled off', '-ex', 'thread 1', '-ex', 'info threads', '-ex', 'bt 3', renderer.exe, raw]);
   unlinkSync(raw);
   expect(opened.stdout + opened.stderr).toContain('#0');
   expect(opened.stdout, 'thread 1 of the core is the main thread').toMatch(new RegExp(`\\* 1\\s+Thread \\S+ \\(LWP ${renderer.pid}\\)`));

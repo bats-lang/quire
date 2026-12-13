@@ -41,12 +41,12 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { bindAttempts } from './attempt-log.js';
 import { lasting } from './preflight.js';
 import { keepHistory } from './page-history.js';
-import { keepBoth, keepBothStaged, readMemory, startBrowserTrace, traceReady, wanted, ROOT_MOST_MS, TRACE_COMPLETE_MS, TRACE_END_MS } from './flight-recorder.js';
+import { keepBoth, keepBothStaged, readMemory, startBrowserTrace, traceReady, wanted, TRACE_COMPLETE_MS, TRACE_END_MS } from './flight-recorder.js';
 import { callOfThread, diskEvidence, futexEvidence, futexWordMemory, missingEvidence, pageProbes, sanitizerReports, symbolEvidence } from './evidence.js';
 import { runnerLoad, sampleRunner } from './runner-load.js';
 import { waitedCall } from './flight-watchdog.js';
 import { pressRecord } from './press-record.js';
-import { budgetEnd } from './budget-wait.js';
+import { untilEvent } from './budget-wait.js';
 
 // the duration of an instrument (the CPU window, the probe's cadence) is `lasting` of preflight.js, the one span helper (quire#976, keyword: window)
 export { lasting };
@@ -106,19 +106,25 @@ export const TEARDOWN_MS = 10000;
 export const TEARDOWN_MOST_MS = TEARDOWN_MS + HELPER_MS + 1500;
 
 /**
+ * The room a test's budget is given for the kernel ring's snapshot, which has no limit of its own since quire#1445 (it waits for the ring lock and reads the whole
+ * ring): not a limit, an allowance. A test that runs alone has a young ring, and the crash tests ran 4.4 to 4.8 s in all (run 49047418131); one
+ * that takes more is ended by the test's budget with what it waited for and the state (budget-wait.js), not by this.
+ */
+const SNAPSHOT_ALLOWANCE_MS = 60000;
+/**
  * The longest a capture of a page that answers can take, every wait in
  * `record` and `captureArmed` run out one after another: the arming
- * waited for (1 command); the page's evaluate (1); the kernel's log (dmesg,
+ * waited for (1 command); the page's evaluate (1); the kernel's log (dmesg, which ends by itself and has no limit; the room is
  * HELPER_MS). The renderers' CPU time (a session, two reads and 1 s between
  * them) is taken alongside, and is shorter. 2 x 2 s + 5 s = 9 s.
  */
 export const CAPTURE_MOST_MS = 2 * COMMAND_MS + HELPER_MS;
 /**
- * The most a crash's record takes after the browser is gone (quire#1055): the kernel ring's snapshot (its sudo call lives ROOT_MOST_MS, the ring lock
- * inside it up to 40 s, then the read of the whole ring) and the browser's trace (TRACE_END_MS for the end and TRACE_COMPLETE_MS for its completion). The test waits
- * for the record as long as the record may take; the 60 s it waited before was under the sum of the record's own limits.
+ * The time a test is given for a crash's record after the browser is gone (quire#1055): the kernel ring's snapshot, which has no limit of its own (the ring lock,
+ * then the read of the whole ring: SNAPSHOT_ALLOWANCE_MS) and the browser's trace (TRACE_END_MS for the end and TRACE_COMPLETE_MS for its completion, limits that stay:
+ * a frozen browser may never answer). The wait for the record has no limit but the test's budget; this is the room that budget is given.
  */
-export const CRASH_RECORD_MOST_MS = ROOT_MOST_MS + TRACE_END_MS + TRACE_COMPLETE_MS;
+export const CRASH_RECORD_MOST_MS = SNAPSHOT_ALLOWANCE_MS + TRACE_END_MS + TRACE_COMPLETE_MS;
 
 /**
  * What the native stacks of a frozen page add, every wait run out: an
@@ -129,7 +135,7 @@ export const CRASH_RECORD_MOST_MS = ROOT_MOST_MS + TRACE_END_MS + TRACE_COMPLETE
  * notes, sections and version, the system libraries' notes, dpkg), `sudo tail` for the kernel stacks, gdb (backtraces and core), the two fallback stack tools when gdb gave none, the two fallback tools again for the browser and GPU processes (after the renderers'), and gzip. A capture of a frozen page takes at most
  * CAPTURE_MOST_MS and this.
  */
-export const FLIGHT_MOST_MS = ROOT_MOST_MS + TRACE_END_MS + TRACE_COMPLETE_MS; // the kernel's ring written, Chrome's trace ended and its completion awaited
+export const FLIGHT_MOST_MS = SNAPSHOT_ALLOWANCE_MS + TRACE_END_MS + TRACE_COMPLETE_MS; // the kernel's ring written, Chrome's trace ended and its completion awaited
 export const NATIVE_MOST_MS = FLIGHT_MOST_MS + COMMAND_MS + (3 * COMMAND_MS + CPU_WINDOW_MS) + HELPER_MS + 8 * HELPER_MS + GDB_MS + GZIP_MS + 2 * FALLBACK_MS
   + 2 * FALLBACK_MS; // the browser's and the GPU's fallback tools
 
@@ -355,7 +361,7 @@ export function cgroupEvidence(pid, roots = {}) {
 export async function kernelLog(scope) {
   const path = whichExecutable('dmesg');
   if (!path) return { unavailable: 'unavailable: dmesg is not installed' };
-  const out = await runPrivileged([path], HELPER_MS, undefined, scope);
+  const out = await runPrivileged([path], null, undefined, scope);
   if (!out.ok) return { unavailable: `unavailable: ${(cap((out.stderr || '').trim(), 200) || out.error || 'dmesg gave no output').replace(/\s+/g, ' ')}` };
   const matched = out.stdout.split('\n').filter((line) => KERNEL_LOG_PATTERN.test(line));
   return { lines: matched.slice(-KERNEL_LOG_LINES), matched: matched.length };
@@ -1277,20 +1283,16 @@ export function stallWatch(browser, testInfo) {
   // fails a little before it, saying `missing` and the watch's state (quire#1445: a fixed limit ran out at load 14 on 4 cores whatever the capture did, and a wait
   // with no limit ended as "Test timeout" with no diagnosis); a test of the limit itself passes `ms`, and it fails, saying `missing`, when `ms` pass first
   const describeWatch = () => `captures ${captures.length} (${captures.filter((each) => each.result).length} with a result), starts ${starts.length}, at the rings ${ringing.length}, probes answered ${[...answers.values()].join(',') || 'none'}, flight ${state.flight ? 'kept' : 'none'}, crashing ${state.crashing ? `${state.crashing.stage} for ${((Date.now() - state.crashing.stageAt) / 1000).toFixed(1)} s` : 'no'}`;
-  const waitFor = async (found, ms, missing) => {
-    const deadline = ms === undefined ? Infinity : Date.now() + ms;
-    for (;;) {
-      const value = found();
-      if (value !== undefined) return value;
-      if (Date.now() >= deadline) throw new Error(`${missing} within ${ms} ms`);
-      const budget = budgetEnd(testInfo);
-      if (Date.now() >= budget) throw new Error(`${missing}: the test's budget of ${testInfo.timeout} ms is nearly over; state: ${describeWatch()}`);
-      let limit;
-      const over = new Promise((resolve) => { limit = setTimeout(() => { resolve(); }, Math.max(Math.min(deadline, budget) - Date.now(), 0)); });
-      await Promise.race([new Promise((resolve) => { waiters.push(resolve); }), over]);
-      clearTimeout(limit);
-    }
-  };
+  // the one wait of the recorder's specs (budget-wait.js): woken by the capture events that empty `waiters`, each wake renewing the listener
+  const waitFor = (found, ms, missing) => untilEvent(testInfo, {
+    ready: found, ms, what: missing, describe: describeWatch,
+    subscribe: (wake) => {
+      let live = true;
+      const hook = () => { if (live) { wake(); waiters.push(hook); } };
+      waiters.push(hook);
+      return () => { live = false; const at = waiters.indexOf(hook); if (at >= 0) waiters.splice(at, 1); };
+    },
+  });
 
   // A test that failed keeps the press record (press-record.js): what the page received of each press, the browser's side from the ring, and the
   // DevTools clients with their commands. Never fails the teardown; a part it cannot read is said as the reason.
@@ -1325,7 +1327,7 @@ export function stallWatch(browser, testInfo) {
       await waitFor(() => ((answers.get(page) || 0) >= count ? true : undefined), ms, `the page's probes were not answered ${count} times`);
     },
     /**
-     * Resolves with the record of a crash (the kernel ring and the browser trace) once it is made, within CRASH_RECORD_MOST_MS. When it is not, the error
+     * Resolves with the record of a crash (the kernel ring and the browser trace) once it is made, at the latest when the test's budget ends (the wait has no limit of its own, `ms` is for a test of a limit). When it is not, the error
      * names why: whether the browser is still connected and its process still there (`pid`), whether the record began (the browser's `disconnected`
      * event came) and the step it is in and for how long (quire#1055).
      */

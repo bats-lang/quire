@@ -514,9 +514,13 @@ def lint_stall_serial(root):
                 shared = SHARED_RECORDER.search(block)
             else:
                 shared = STALL_WAIT.search(block)
-            if shared and "tag: '@serial'" not in opening:
-                number = text.count('\n', 0, begin + len(block) - len(block.lstrip())) + 1
+            number = text.count('\n', 0, begin + len(block) - len(block.lstrip())) + 1
+            tagged = "tag: '@serial'" in opening
+            if shared and not tagged:
                 findings.append(f"e2e/{name}:{number}: a test that uses the shared ring, watchdog or stall watch is tagged {{ tag: '@serial' }} (quire#1445)")
+            # the other way, in the two recorder specs: a tagged test that names none of them runs alone for nothing (its time is the job's)
+            if tagged and not shared and name in RECORDER_SPECS:
+                findings.append(f"e2e/{name}:{number}: a test that names no shared ring, watchdog or stall watch is not tagged {{ tag: '@serial' }} (quire#1445)")
     return findings
 
 
