@@ -5883,7 +5883,7 @@ fn _sheet_added {g:int | g == 1 || g == 2}{file_size:pos}{name_offset:nat}{name_
           val added = outside_sheet_add(readable | layout, cells, read)
           (* a fixed page's gate names every pseudo-element, in the reader's own sheet (keyword: book fixed) *)
           val () = (if layout = 1 then (if _names_first_letter(cells, size, 0) then _first_letter_rule() else ()) else ())
-          val () = (if layout = 1 then (if _names_first_line(cells, size, 0) then _first_line_rule() else ()) else ())
+          val () = (if layout = 1 then _first_line_rule() else ())
           val bytes = $A.cborrow_view(frozen, cells)
           val refs = $CB.book_refs_of(cells, read)
           val all = $CB.book_refs_of(cells, read)
