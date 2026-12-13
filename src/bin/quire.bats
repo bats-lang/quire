@@ -1141,7 +1141,8 @@ fn _book_action {book:int} (book: int book, action: book_action): void =
 (* The page's fonts changed as they loaded: the open chapter's pages are
    counted again *)
 fn _fonts_arrived (): void =
-  if _in_reader() then let
+  (* a count already waiting for the first frame (quire#1450) measures the face that arrived too *)
+  if _in_reader() && ~reader_relayout_pending() then let
     val () = reader_relayout()
   in
     (* the browser lays the text out with the face a moment after the

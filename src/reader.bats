@@ -7263,6 +7263,45 @@ end
 (* Lays the chapter out again (the window or the type changed), keeping
    the page on which the content at the page's top is; anew: the type or
    a face changed, which the inputs of the layout held do not name *)
+fn _relayout_counted (anew: bool): void = let
+  val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
+  (* the place is read before anything is laid out anew *)
+  (* the area as the layout held was made in (it changed and changed back): that layout is kept, its page shown
+     again (keyword: layout-held, quire#1326) *)
+  val held = (if anew then false else (case+ reading_get() of @(_, _, chapter, _) => _held_now(chapter))): bool
+  val () = (if held then () else let
+      val () = _tcy_refit()
+      val () = _measure_pagination()
+    in _layout_measured(anew) end)
+  val count_now = (case+ reading_get() of @(_, page_count, _, _) => (page_count: Int)): Int
+in
+  (* opening, laid out as when the place was kept: that very page, its node kept again (settle) *)
+  if _opening_pages(count_now) then _show_kept(!_dated_page, _opening_anchor())
+  else _show_kept(page, anchor)
+end
+
+(* The count of a type or face change waits two frames (keyword: count-after-frame, quire#1450): the text is shown in
+   the new face, by the browser's own layout with the place kept by its node, in the first, and the whole-chapter count
+   (which measures every page and, in a long chapter, takes long) runs after it has been painted. A change asked again
+   before then, or a face arriving (reader_relayout_pending), is counted by that one count *)
+val _relayout_pending = ref<int>(0)
+
+fn _relayout_defer (): void = let
+  val () = !_relayout_pending := !_relayout_pending + 1
+  val generation = !_relayout_pending
+in
+  $P.finish<Int>($TM.animation_frame(), llam(_) =>
+    $P.finish<Int>($TM.animation_frame(), llam(_) =>
+      if generation = !_relayout_pending then let
+        val () = !_relayout_pending := 0
+      in
+        if (case+ reading_get() of @(_, _, chapter, _) => chapter = 0) then ()
+        else if _is_fixed() then ()
+        else _relayout_counted(true)
+      end
+      else ()))
+end
+
 fn _relayout (anew: bool): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
@@ -7275,22 +7314,8 @@ in
      again, alone or in its spread *)
   else if (if _is_fixed() then (if _spreads_wanted() then ~(!_spreads_shown) else !_spreads_shown) else false) then
     (case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto(chapter - 1, 0, ~1)))
-  else let
-    val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
-    (* the place is read before anything is laid out anew *)
-    (* the area as the layout held was made in (it changed and changed back): that layout is kept, its page shown
-       again (keyword: layout-held, quire#1326) *)
-    val held = (if anew then false else (case+ reading_get() of @(_, _, chapter, _) => _held_now(chapter))): bool
-    val () = (if held then () else let
-        val () = _tcy_refit()
-        val () = _measure_pagination()
-      in _layout_measured(anew) end)
-    val count_now = (case+ reading_get() of @(_, page_count, _, _) => (page_count: Int)): Int
-  in
-    (* opening, laid out as when the place was kept: that very page, its node kept again (settle) *)
-    if _opening_pages(count_now) then _show_kept(!_dated_page, _opening_anchor())
-    else _show_kept(page, anchor)
-  end
+  else if anew && ~_is_fixed() then _relayout_defer()
+  else _relayout_counted(anew)
 end
 
 (* Laid out anew because the app's bars were shown or hidden (the area's insets changed, quire#356): not a page turned, so
@@ -9090,6 +9115,9 @@ in
   case+ reading_get() of
   | @(page, _, chapter, _) => _jump_checked(_goto(chapter - 1, page, anchor))
 end
+
+#pub fun reader_relayout_pending (): bool
+implement reader_relayout_pending () = !_relayout_pending > 0
 
 #pub fun reader_relayout (): void
 implement reader_relayout () = _relayout(true)
