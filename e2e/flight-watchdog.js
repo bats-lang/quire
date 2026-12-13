@@ -23,6 +23,12 @@ import { memoryReclaim } from './runner-load.js';
 
 export const SCAN_MS = 1000;
 export const SUSTAIN_MS = 10000;
+const TICKS_PER_SECOND = 100; // USER_HZ, 100 on Linux for every architecture the runners use
+// A main thread is waiting, not running, when it used less CPU than this per second since the wait was entered, as stall-capture.js's FROZEN_CPU_SECONDS says of a
+// renderer. Not none: V8's CPU profiler (quire#1422, the recorder's profiler category) signals the thread it samples, and the handler of each signal is a tick or two
+// on a main thread that sits in a futex (measured with Chrome: 8 ticks in 4 s on a renderer hung in a synchronous XHR, none with the profiler off), so a count that
+// restarted at any tick never reported a frozen renderer. A thread that runs script uses about a second a second.
+export const WAIT_CPU_SECONDS = 0.1;
 export const TICK_MS = 100;
 export const GAP_MS = 300;
 export const CLOCK_JUMP_MS = 500;
@@ -94,6 +100,26 @@ export function mainThreadTicks(pid, proc = '/proc') {
   const fields = stat.slice(close + 2).split(' ');
   const ticks = Number(fields[11]) + Number(fields[12]);
   return Number.isFinite(ticks) ? ticks : null;
+}
+
+/** Whether `ticks` of CPU over `ms` is more than a thread that waits uses (WAIT_CPU_SECONDS a second), with `slack` ticks for a count read in whole ticks. */
+export function ranOverWait(ticks, ms, slack = 0) { return (ticks - slack) / TICKS_PER_SECOND > WAIT_CPU_SECONDS * (ms / 1000); }
+
+/**
+ * The call the main thread of `pid` waits in: its syscall file, read again while it says `running`. V8's CPU profiler (the recorder's category) signals the thread
+ * it samples, so a thread that waits is read `running` while it runs a handler, or waits for a CPU to run one on, for as long as the scheduler keeps it so; the
+ * file says `running` at the end only for a thread that used more CPU than a wait since the first read, one tick over allowed (keyword: flight recorder, quire#1427).
+ */
+export function waitedCall(pid, { proc = '/proc', read = text, ticks = (each) => mainThreadTicks(each, proc), now = () => performance.now() } = {}) {
+  const path = `${proc}/${pid}/task/${pid}/syscall`;
+  const from = { ticks: ticks(pid), at: now() };
+  let line = read(path);
+  while (line.trim() === 'running') {
+    const used = ticks(pid);
+    if (from.ticks === null || used === null || ranOverWait(used - from.ticks, now() - from.at, 1)) return line;
+    line = read(path);
+  }
+  return line;
 }
 
 /** `root` and every process below it. */
@@ -173,8 +199,9 @@ const run = (command, args, ms) => new Promise((resolve) => {
 });
 
 export class Watchdog {
-  constructor({ root, out, instance, proc = '/proc', sustainMs = SUSTAIN_MS, gapMs = GAP_MS, stacks = true, match = '--type=renderer\\b', ringDir = null, env = process.env, chown = chownSync }) {
-    Object.assign(this, { root, out, instance, proc, sustainMs, gapMs, stacks, ringDir: ringDir || out, owner: ownerOf(env), chown });
+  constructor({ root, out, instance, proc = '/proc', sustainMs = SUSTAIN_MS, gapMs = GAP_MS, stacks = true, match = '--type=renderer\\b', ringDir = null, env = process.env, chown = chownSync, read = text }) {
+    // read: a file's text (a thread's syscall file is read with it, so a test can play what a sampled thread says read after read, keyword: flight recorder, quire#1427)
+    Object.assign(this, { root, out, instance, proc, sustainMs, gapMs, stacks, ringDir: ringDir || out, owner: ownerOf(env), chown, read });
     this.written = false;       // a file was written since own() last walked (owner)
     this.listed = '';           // the names in the output and the ring's directory at that walk
     this.walks = 0;
@@ -285,13 +312,16 @@ export class Watchdog {
     for (const pid of below) {
       const entry = table.get(pid);
       if (!entry || pid === process.pid || !this.match.test(entry.cmdline)) continue;
-      const syscall = text(`${this.proc}/${pid}/task/${pid}/syscall`);
+      const syscall = this.read(`${this.proc}/${pid}/task/${pid}/syscall`);
+      // V8's CPU profiler signals the thread it samples, so a thread that waits is read `running` in its handler, for as long as the scheduler keeps it there: the
+      // wait is kept, and the next read in it decides by the CPU used since, as for any tick (keyword: flight recorder, quire#1427)
+      if (syscall.trim() === 'running') continue;
       const blocked = parseBlocked(syscall);
       if (!blocked || !blocked.untimed) { this.seen.delete(pid); continue; }
       const seen = this.seen.get(pid);
       const ticks = mainThreadTicks(pid, this.proc) ?? entry.ticks;
       // the wait was entered after the scan before this one (which did not see the thread in it, or saw it use CPU) and before this read of its syscall
-      if (!seen || seen.ticks !== ticks) { this.seen.set(pid, { since: now, ticks, began: { notBefore: before, notAfter: nowSeconds() } }); continue; }
+      if (!seen || ranOverWait(ticks - seen.ticks, now - seen.since)) { this.seen.set(pid, { since: now, ticks, began: { notBefore: before, notAfter: nowSeconds() } }); continue; }
       if (now - seen.since >= this.sustainMs && !this.reported.has(pid)) {
         this.reported.add(pid);
         written.push(await this.report(pid, table, below, blocked, syscall, now - seen.since, seen.began));
@@ -305,9 +335,10 @@ export class Watchdog {
     const name = `watchdog-${this.root}-${process.pid}-${this.count}`;
     const threads = (() => {
       try {
+        // the main thread's call is the scan's read of it, which found the wait (a read now may find it in a signal handler, quire#1427)
         return readdirSync(`${this.proc}/${pid}/task`).map((tid) => ({
           tid: Number(tid), comm: text(`${this.proc}/${pid}/task/${tid}/comm`).trim(), state: text(`${this.proc}/${pid}/task/${tid}/stat`).split(') ')[1]?.[0],
-          wchan: text(`${this.proc}/${pid}/task/${tid}/wchan`).trim(), syscall: text(`${this.proc}/${pid}/task/${tid}/syscall`).trim(), kernelStack: text(`${this.proc}/${pid}/task/${tid}/stack`).trim(),
+          wchan: text(`${this.proc}/${pid}/task/${tid}/wchan`).trim(), syscall: Number(tid) === pid ? syscall.trim() : this.read(`${this.proc}/${pid}/task/${tid}/syscall`).trim(), kernelStack: text(`${this.proc}/${pid}/task/${tid}/stack`).trim(),
         }));
       } catch (error) { return `unreadable: ${error.code}`; }
     })();

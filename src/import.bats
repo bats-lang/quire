@@ -480,7 +480,7 @@ in
         (* back on the shelf: a change sync passes on *)
         shelf_modified = (if same_shelf(record.shelf, shelf_after) then record.shelf_modified else stamp_now()), collections_modified = record.collections_modified,
         finished_modified = record.finished_modified, minutes_elsewhere = record.minutes_elsewhere, pages_elsewhere = record.pages_elsewhere,
-    place_modified = record.place_modified, place_declined = record.place_declined, progress_weighted = record.progress_weighted, text_directions = text_directions }) end)
+    place_modified = record.place_modified, place_declined = record.place_declined, progress_weighted = record.progress_weighted, text_directions = text_directions, want_to_read = record.want_to_read, want_modified = record.want_modified }) end)
       val () = lib_series_set(library_index, opf_bytes, n, series_offset, series_len)
       val key = (case+ lib_nums(library_index) of
         | ~$R.some(record) => record.key
@@ -848,7 +848,7 @@ fn _place_moved (key: Int, map: !chapter_map): void =
           shelf_modified = record.shelf_modified, collections_modified = record.collections_modified,
           finished_modified = record.finished_modified, minutes_elsewhere = record.minutes_elsewhere, pages_elsewhere = record.pages_elsewhere,
           (* the weights of the chapters are another file's: counted again as it is read *)
-          place_modified = record.place_modified, place_declined = record.place_declined, progress_weighted = 0, text_directions = record.text_directions })
+          place_modified = record.place_modified, place_declined = record.place_declined, progress_weighted = 0, text_directions = record.text_directions, want_to_read = record.want_to_read, want_modified = record.want_modified })
       end
 
 (* The book key was replaced by a file with id (file_high, file_low), whose

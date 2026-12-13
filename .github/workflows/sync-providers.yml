@@ -1,13 +1,3 @@
-# The sync services Quire signs in to, checked weekly from outside the
-# app (bats-lang/quire#184, step 9): scripts/sync-providers.py.
-# - Each OAuth client in scripts/sync-clients.env is asked for its
-#   sign-in page, with no one signing in: a deleted client, a redirect
-#   address no longer registered or a scope refused fails the run.
-# - Fastmail's CORS: whether a browser page may now reach its files.
-# - Round trips with test accounts, each only when its secrets exist
-#   (write, read back, a stale write refused, delete). The secrets are
-#   read only here, on the schedule and on dispatch, never on pull
-#   requests.
 name: sync providers
 
 on:
