@@ -477,12 +477,29 @@ jobs:
         working-directory: tools/evidence-check
         run: bats build
 
+      # the runner the tests ran on (quire#1451): its CPU model and core count, and its load average, before and after
+      - name: The runner's processor before the tests
+        if: env.GROUP_RUN == 'yes'
+        run: lscpu
+
+      - name: The runner's load before the tests
+        if: env.GROUP_RUN == 'yes'
+        run: uptime
+
       - name: Run e2e tests
         id: tests
         if: env.GROUP_RUN == 'yes'
         run: scripts/ci-groups.py e2e ${{ matrix.group }} "$RUNNER_TEMP/e2e-timings"
         env:
           PLAYWRIGHT_HTML_OPEN: never
+
+      - name: The runner's load after the tests
+        if: always() && env.GROUP_RUN == 'yes'
+        run: uptime
+
+      - name: The runner's processor after the tests
+        if: always() && env.GROUP_RUN == 'yes'
+        run: lscpu
 
       - name: Evidence check
         if: always() && env.GROUP_RUN == 'yes'
