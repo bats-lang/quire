@@ -184,42 +184,61 @@ const watchFirstFrame = (page) => page.evaluate(() => {
 });
 const firstFrame = (page) => page.evaluate(() => window.firstFrame);
 
+// The work a turn does before its first frame, as a count and not as time (quire#1456, quire#1455; keyword: turn work): the
+// paragraph elements added to the page from the key press to the first frame drawn after it. The page's own DOM is the witness,
+// so a slower machine changes nothing in it
+const watchTurnWork = (page) => page.evaluate(() => {
+  window.turnWork = new Promise((resolve) => {
+    const onKey = () => {
+      window.removeEventListener('keydown', onKey, true);
+      let added = 0;
+      const tally = (records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType !== 1) continue;
+            added += (node.localName === 'p' ? 1 : 0) + node.querySelectorAll('p').length;
+          }
+        }
+      };
+      const observer = new MutationObserver(tally);
+      observer.observe(document.body, { childList: true, subtree: true });
+      requestAnimationFrame(() => { tally(observer.takeRecords()); observer.disconnect(); resolve(added); });
+    };
+    window.addEventListener('keydown', onKey, true);
+  });
+});
+const turnWork = (page) => page.evaluate(() => window.turnWork);
+
 test.describe('a page turn on a long chapter', () => {
-  // The copy is kept between turns, so a turn only scrolls it and shows
-  // it: its first frame comes about as soon as an instant turn's (with
-  // less motion: no copy at all). The two are measured in the same page,
-  // so a slower machine slows both: on a chapter of about 300 KB, here,
-  // making the copy at the turn took 110 to 200 ms, the kept copy 20 to
-  // 30, and an instant turn 11 to 24
-  test('starts within 30 ms of an instant turn\'s first frame', { tag: '@serial' }, async ({ page }) => {
+  // The copy is kept between turns, so a turn only scrolls it and shows it: no paragraph is added to the page from the key to
+  // the first frame, an animated turn or (with less motion: no copy at all) an instant one. A copy made at the turn adds the
+  // chapter's paragraphs (900 a chapter here: 110 to 200 ms of work on a chapter of about 300 KB)
+  test('adds no paragraph to the page before its first frame, animated or instant', { tag: '@serial' }, async ({ page }) => {
     await start(page);
     await readBook(page, { title: 'A Long Chapter', author: 'Turn Tests', rawChapters: chapters(2, 900) });
     // the copy, made a moment after the chapter is shown, kept hidden
     await expect.poll(() => page.locator('[aria-hidden="true"] p').count()).toBeGreaterThan(0);
     // six turns, on and back, each from the key to its first frame
     const turns = async () => {
-      const times = [];
+      const added = [];
       for (let i = 0; i < 6; i++) {
-        await watchFirstFrame(page);
+        await watchTurnWork(page);
         await page.keyboard.press(i % 2 ? 'ArrowLeft' : 'ArrowRight');
-        times.push(await firstFrame(page));
+        added.push(await turnWork(page));
         await expect.poll(async () => (await place(page)).p).toBe(i % 2 ? 1 : 2);
         await expect.poll(() => copies(page)).toBe(1);
       }
-      times.sort((x, y) => x - y);
-      return times;
+      return added;
     };
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const instant = await turns();
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     const animated = await turns();
-    // the middle of each (the third of six): one slow frame (a collection,
-    // the machine busy) moves neither
-    const ms = (times) => times.map(Math.round).join(', ');
-    // printed, so each CI run shows the margin
-    console.log(`first frames: animated ${ms(animated)} ms, instant ${ms(instant)} ms`);
-    expect(animated[2], `first frames: animated ${ms(animated)} ms, instant ${ms(instant)} ms`)
-      .toBeLessThanOrEqual(instant[2] + 30);
+    // printed, so each CI run shows the counts
+    console.log(`paragraphs added before the first frame: animated ${animated.join(', ')}, instant ${instant.join(', ')}`);
+    expect(animated, `paragraphs added before the first frame: animated ${animated.join(', ')}, instant ${instant.join(', ')}`)
+      .toEqual([0, 0, 0, 0, 0, 0]);
+    expect(instant, 'instant turns').toEqual([0, 0, 0, 0, 0, 0]);
   });
 });
 
