@@ -144,6 +144,9 @@ export function refuseRawMouse(page) {
 const noStallWatch = () => !['', '0'].includes(process.env.QUIRE_NO_STALL_WATCH || '');
 const idleWatch = { watchContext() {}, markFailed() {}, async settle() {}, async ready() {}, async stop() {} };
 
+// midday of June 1 2026 by the page's own time zone, the moment the specs that install a clock use
+const MIDDAY = new Date(2026, 5, 1, 12, 0, 0);
+
 export const test = base.extend({
   stallWatch: [async ({ browser }, use, testInfo) => {
     testBegan(testInfo);
@@ -167,6 +170,10 @@ export const test = base.extend({
     await trackTimers(context);
     trackRequests(context);
     if (onAndroid(testInfo)) await context.addInitScript(androidApp);
+    // every page of the test begins at midday on a clock the test runs (quire#1464, keyword: midday clock): the auto theme
+    // is Night from 22:00 by the page's clock, so a test whose real time crossed it read two themes. Time flows as it
+    // does; a spec that installs its own clock replaces this one
+    await context.clock.install({ time: MIDDAY });
     await use(context);
     // the stall watch's captures finish while the renderers are still there: a context that closes first takes them (quire#575, capture before close)
     await stallWatch.settle();

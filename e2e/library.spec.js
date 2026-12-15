@@ -496,6 +496,35 @@ test('a factory reset moves the library to the Trash and resets the settings, an
   await expect(cards(page)).toHaveCount(2);
 });
 
+// quire#1464: the auto theme is Night from 22:00 by the page's clock, so a test that reads a colour before 22:00 and after
+// it, on a machine whose clock crosses it, saw the night colour where it expected the day one. Every test's page begins
+// at midday (June 1 2026, as the specs that install their own) on a clock the test runs (e2e/fixtures.js), so the auto theme is the day one for the whole test
+test('a test begins at midday of June 1 2026 on a clock it runs, so the auto theme is the day one (quire#1464)', async ({ page }) => {
+  await start(page);
+  await page.clock.runFor(1000);
+  expect(await page.evaluate(() => { const now = new Date(); return [now.getFullYear(), now.getMonth(), now.getDate(), now.getHours()]; })).toEqual([2026, 5, 1, 12]);
+  await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain('th-light');
+});
+
+// the same reset after 22:00 by that clock: auto is what the clock says now, Night, not what the library showed before
+test('a factory reset after 22:00 gives the night theme auto shows then (quire#1464)', async ({ page }) => {
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Evening', author: 'Z' })], 1);
+  const day = await bg(page);
+  await librarySettings(page);
+  await settingsButton(page, 'Remove all books').click();
+  await expect(cards(page)).toHaveCount(0);
+  await expect.poll(() => bg(page)).toBe(day);
+  await undo(page).click();
+  await expect(card(page, 'Evening')).toHaveCount(1);
+  await page.clock.runFor(10 * 60 * 60 * 1000 + 5000);
+  await librarySettings(page);
+  await settingsButton(page, 'Remove all books').click();
+  await expect(cards(page)).toHaveCount(0);
+  await expect.poll(async () => (await colours(page)).bg.join(',')).toBe('31,26,20');
+  await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain('th-night');
+});
+
 // quire#494: after a factory reset whose Undo is gone, the Trash restores
 // every book at once (Windows' Recycle Bin has "Restore all items"), offered
 // back by Undo, and not red since nothing is lost
