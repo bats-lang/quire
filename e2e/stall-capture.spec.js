@@ -1362,13 +1362,33 @@ test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running,
     expect(idle.length, 'the page\'s renderer').toBeGreaterThan(0);
     expect(Math.max(...idle.map((process) => process.profilerSeconds || 0)), 'the profiler thread used CPU in an idle renderer, and it was taken off').toBeGreaterThan(0);
     expect(Math.max(...idle.map((process) => process.cpuSeconds)), `the idle renderer's CPU in 2 s, ${JSON.stringify(idle)}`).toBeLessThan(FROZEN_CPU_SECONDS * 2);
-    const running = page.evaluate(() => { const end = Date.now() + 2500; while (Date.now() < end); });
-    const busy = (await rendererCpu(browser, 2000)).filter((process) => process.type === 'renderer');
-    await running;
-    expect(Math.max(...busy.map((process) => process.cpuSeconds)), `a renderer that runs script for 2 s is not idle, ${JSON.stringify(busy)}`).toBeGreaterThan(1);
+    // the work is a fixed count of dependent multiply-adds (at least 4 cycles each, so at least 0.5 s of CPU on any machine); the window is held open until it is done
+    const done = page.evaluate(() => new Promise((resolve) => {
+      const worker = new Worker(URL.createObjectURL(new Blob(['let x = 1; for (let i = 0; i < 1e9; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0; postMessage(x);'])));
+      worker.onmessage = () => resolve(true);
+    }));
+    const busy = (await rendererCpu(browser, done)).filter((process) => process.type === 'renderer');
+    expect(await done).toBe(true);
+    expect(Math.max(...busy.map((process) => process.cpuSeconds)), `a renderer that runs 1e9 steps of script is not idle, ${JSON.stringify(busy)}`).toBeGreaterThan(0.5);
   } finally {
     await browser.close();
   }
+});
+
+// quire#1462, red first: a renderer's CPU is read over the work a test holds open, not over a span of the clock. The browser is a stand-in that answers
+// the two reads of `SystemInfo.getProcessInfo` and says which one was made when; the renderer's id is this process's, whose threads are real.
+test('rendererCpu given a promise makes its second read when the promise settles (quire#1462)', async () => {
+  const reads = [];
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const browser = { newBrowserCDPSession: async () => ({ send: async () => { reads.push('read'); return { processInfo: [{ id: process.pid, type: 'renderer', cpuTime: reads.length === 1 ? 10 : 10.99 }] }; }, detach: async () => {} }) };
+  const measured = rendererCpu(browser, held);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(reads.length, 'one read, the second waits for the work').toBe(1);
+  release();
+  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null }]);
+  expect(reads.length).toBe(2);
 });
 
 test('the calibration times a script loop and a wasm loop in the page and gives the same sum each time (quire#1422)', async ({ page }) => {
