@@ -1347,6 +1347,9 @@ test('the CPU the profiler thread used is not the renderer\'s: a renderer that o
   }
 });
 
+// quire#1462: a worker of a fixed count of dependent multiply-adds (at least 4 cycles each, so at least 0.5 s of CPU on any machine); it tells the test when it is done
+const WORKER_OF_STEPS = `(() => { const worker = new Worker(URL.createObjectURL(new Blob(['let x = 1; for (let i = 0; i < 1e9; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0; postMessage(x);']))); worker.onmessage = () => window.workerFinished(); })()`;
+
 // quire#1422, red first: the ring's profiler category starts V8's profiler thread in every renderer; the CPU of a renderer that does nothing must not hold it.
 // The browser is one of the test's own, with the ring's categories on; `rendererCpu` is what the stall watch reads. A rendererCpu that does not take the
 // profiler thread off reads the 0.1 to 0.15 s a second the profiler used as the page's, and an idle renderer is over FROZEN_CPU_SECONDS.
@@ -1363,12 +1366,10 @@ test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running,
     expect(Math.max(...idle.map((process) => process.profilerSeconds || 0)), 'the profiler thread used CPU in an idle renderer, and it was taken off').toBeGreaterThan(0);
     expect(Math.max(...idle.map((process) => process.cpuSeconds)), `the idle renderer's CPU in 2 s, ${JSON.stringify(idle)}`).toBeLessThan(FROZEN_CPU_SECONDS * 2);
     // the work is a fixed count of dependent multiply-adds (at least 4 cycles each, so at least 0.5 s of CPU on any machine); the window is held open until it is done
-    const done = page.evaluate(() => new Promise((resolve) => {
-      const worker = new Worker(URL.createObjectURL(new Blob(['let x = 1; for (let i = 0; i < 1e9; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0; postMessage(x);'])));
-      worker.onmessage = () => resolve(true);
-    }));
-    const busy = (await rendererCpu(browser, done)).filter((process) => process.type === 'renderer');
-    expect(await done).toBe(true);
+    const finished = gate(testInfo, 'the worker finished its 1e9 steps');
+    await page.exposeFunction('workerFinished', () => finished.open());
+    await page.evaluate(WORKER_OF_STEPS);
+    const busy = (await rendererCpu(browser, finished.wait())).filter((process) => process.type === 'renderer');
     expect(Math.max(...busy.map((process) => process.cpuSeconds)), `a renderer that runs 1e9 steps of script is not idle, ${JSON.stringify(busy)}`).toBeGreaterThan(0.5);
   } finally {
     await browser.close();
@@ -1377,16 +1378,16 @@ test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running,
 
 // quire#1462, red first: a renderer's CPU is read over the work a test holds open, not over a span of the clock. The browser is a stand-in that answers
 // the two reads of `SystemInfo.getProcessInfo` and says which one was made when; the renderer's id is this process's, whose threads are real.
-test('rendererCpu given a promise makes its second read when the promise settles (quire#1462)', async () => {
+test('rendererCpu given a promise makes its second read when the promise settles (quire#1462)', async ({}, testInfo) => {
   const reads = [];
-  let release;
-  const held = new Promise((resolve) => { release = resolve; });
+  const work = gate(testInfo, 'the stand-in work is released');
+  const held = work.wait();
   const browser = { newBrowserCDPSession: async () => ({ send: async () => { reads.push('read'); return { processInfo: [{ id: process.pid, type: 'renderer', cpuTime: reads.length === 1 ? 10 : 10.99 }] }; }, detach: async () => {} }) };
   const measured = rendererCpu(browser, held);
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   expect(reads.length, 'one read, the second waits for the work').toBe(1);
-  release();
+  work.open();
   expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null }]);
   expect(reads.length).toBe(2);
 });
