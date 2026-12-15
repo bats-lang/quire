@@ -215,8 +215,9 @@ jobs:
       - name: Check the version
         run: tests/version/same.sh
 
-      - name: Make the book to share
-        run: node e2e/make-smoke-share.js dist/android/smoke-share.epub
+      # keyword: smoke-share (quire#1343): e2e/smoke-share.epub is a committed test input, made at ea4a19143e09879be988b17476e15eb4e3905c72 by e2e/create-epub.js's createEpub({ title: 'Shared With Quire', author: 'Smoke Test', chapters: 2, storeChapters: true })
+      - name: Copy the book to share
+        run: cp e2e/smoke-share.epub dist/android/smoke-share.epub
 
       - name: Upload Android project
         id: upload-android
