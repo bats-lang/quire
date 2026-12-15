@@ -147,6 +147,18 @@ const idleWatch = { watchContext() {}, markFailed() {}, async settle() {}, async
 // midday of June 1 2026 by the page's own time zone, the moment the specs that install a clock use
 const MIDDAY = new Date(2026, 5, 1, 12, 0, 0);
 
+/** In the page: the Date of the page is the real one moved by `offset` ms (a new Date() with no arguments and Date.now() read
+    the moved time; Date(...) with arguments, Date.UTC and Date.parse are the real ones) */
+function middayDate(offset) {
+  const Real = Date;
+  const moved = () => Real.now() + offset;
+  window.Date = new Proxy(Real, {
+    construct: (target, args, newTarget) => Reflect.construct(target, args.length ? args : [moved()], newTarget),
+    apply: () => new Real(moved()).toString(),
+    get: (target, key) => (key === 'now' ? moved : Reflect.get(target, key)),
+  });
+}
+
 export const test = base.extend({
   stallWatch: [async ({ browser }, use, testInfo) => {
     testBegan(testInfo);
@@ -170,10 +182,11 @@ export const test = base.extend({
     await trackTimers(context);
     trackRequests(context);
     if (onAndroid(testInfo)) await context.addInitScript(androidApp);
-    // every page of the test begins at midday on a clock the test runs (quire#1464, keyword: midday clock): the auto theme
-    // is Night from 22:00 by the page's clock, so a test whose real time crossed it read two themes. Time flows as it
-    // does; a spec that installs its own clock replaces this one
-    await context.clock.install({ time: MIDDAY });
+    // every page of the test begins at midday of the page's clock (quire#1464, keyword: midday clock): the auto theme is
+    // Night from 22:00 by it, so a test whose real time crossed that read two themes. Only Date is moved, by a fixed
+    // offset, so time flows as it does and the page's timers, frames and performance.now are the browser's own; a spec
+    // that installs a clock replaces it
+    await context.addInitScript(middayDate, MIDDAY.getTime() - Date.now());
     await use(context);
     // the stall watch's captures finish while the renderers are still there: a context that closes first takes them (quire#575, capture before close)
     await stallWatch.settle();

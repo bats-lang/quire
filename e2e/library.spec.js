@@ -498,16 +498,16 @@ test('a factory reset moves the library to the Trash and resets the settings, an
 
 // quire#1464: the auto theme is Night from 22:00 by the page's clock, so a test that reads a colour before 22:00 and after
 // it, on a machine whose clock crosses it, saw the night colour where it expected the day one. Every test's page begins
-// at midday (June 1 2026, as the specs that install their own) on a clock the test runs (e2e/fixtures.js), so the auto theme is the day one for the whole test
-test('a test begins at midday of June 1 2026 on a clock it runs, so the auto theme is the day one (quire#1464)', async ({ page }) => {
+// at midday (June 1 2026, as the specs that install their own) by its Date (e2e/fixtures.js; its timers and frames are untouched), so the auto theme is the day one for the whole test
+test('a test begins at midday of June 1 2026 by the page\'s clock, so the auto theme is the day one (quire#1464)', async ({ page }) => {
   await start(page);
-  await page.clock.runFor(1000);
   expect(await page.evaluate(() => { const now = new Date(); return [now.getFullYear(), now.getMonth(), now.getDate(), now.getHours()]; })).toEqual([2026, 5, 1, 12]);
   await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain('th-light');
 });
 
 // the same reset after 22:00 by that clock: auto is what the clock says now, Night, not what the library showed before
 test('a factory reset after 22:00 gives the night theme auto shows then (quire#1464)', async ({ page }) => {
+  await page.clock.install({ time: new Date(2026, 5, 1, 12, 0, 0) });
   await start(page);
   await importFiles(page, [epubFile({ title: 'Evening', author: 'Z' })], 1);
   const day = await bg(page);
