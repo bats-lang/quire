@@ -1046,6 +1046,34 @@ class ListedFixtures(unittest.TestCase):
                 self.module().listed_fixtures(['a'], '/r', {}, self.bats(f'accept/x\n{line}\n'))
 
 
+class SettingsShard(unittest.TestCase):
+    """quire#1454 (keyword: settings shard): the settings group of e2e specs is split so each part's summed per-test time,
+    taken from the slower hosted machine's run (tests/static/settings-timings.json), is within 25% of the others', and
+    each part is well under the 26.2 minutes the one group took there (4 workers: the sum divided by 4 is the least wall time)."""
+
+    def parts(self):
+        return {name: members for name, members in GROUPS['e2e'].items() if name == 'settings' or re.fullmatch(r'settings-\d+', name)}
+
+    def timings(self):
+        return json.loads((ROOT / 'tests' / 'static' / 'settings-timings.json').read_text())['seconds']
+
+    def test_the_settings_specs_are_in_more_than_one_group(self):
+        self.assertGreater(len(self.parts()), 1)
+
+    def test_every_spec_of_a_part_has_a_time_and_every_time_a_spec(self):
+        listed = [spec for members in self.parts().values() for spec in members]
+        self.assertEqual(sorted(listed), sorted(self.timings()))
+
+    def test_the_parts_are_within_25_percent_of_each_other(self):
+        sums = [sum(self.timings()[spec] for spec in members) for members in self.parts().values()]
+        self.assertLessEqual(max(sums), 1.25 * min(sums), sums)
+
+    def test_each_part_runs_in_less_than_the_old_group_on_the_slower_machine(self):
+        old_wall = 26.2 * 60
+        for name, members in self.parts().items():
+            self.assertLess(sum(self.timings()[spec] for spec in members) / 4, old_wall / 2, name)
+
+
 def strip_hash_comments(text):
     return re.sub(r'(?m)(^|\s)#[^\n]*$', r'\1', text)
 
