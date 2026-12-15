@@ -215,8 +215,9 @@ jobs:
       - name: Check the version
         run: tests/version/same.sh
 
-      - name: Make the book to share
-        run: node e2e/make-smoke-share.js dist/android/smoke-share.epub
+      # keyword: smoke-share (quire#1343): e2e/smoke-share.epub is a committed test input, made at ea4a19143e09879be988b17476e15eb4e3905c72 by e2e/create-epub.js's createEpub({ title: 'Shared With Quire', author: 'Smoke Test', chapters: 2, storeChapters: true })
+      - name: Copy the book to share
+        run: cp e2e/smoke-share.epub dist/android/smoke-share.epub
 
       - name: Upload Android project
         id: upload-android
@@ -474,12 +475,29 @@ jobs:
         working-directory: tools/evidence-check
         run: bats build
 
+      # the runner the tests ran on (quire#1451): its CPU model and core count, and its load average, before and after
+      - name: The runner's processor before the tests
+        if: env.GROUP_RUN == 'yes'
+        run: lscpu
+
+      - name: The runner's load before the tests
+        if: env.GROUP_RUN == 'yes'
+        run: uptime
+
       - name: Run e2e tests
         id: tests
         if: env.GROUP_RUN == 'yes'
         run: scripts/ci-groups.py e2e ${{ matrix.group }} "$RUNNER_TEMP/e2e-timings"
         env:
           PLAYWRIGHT_HTML_OPEN: never
+
+      - name: The runner's load after the tests
+        if: always() && env.GROUP_RUN == 'yes'
+        run: uptime
+
+      - name: The runner's processor after the tests
+        if: always() && env.GROUP_RUN == 'yes'
+        run: lscpu
 
       - name: Evidence check
         if: always() && env.GROUP_RUN == 'yes'
