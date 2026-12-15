@@ -18,6 +18,8 @@ import {
   start, card, cards, reload, librarySettings, settingsButton, openBook, bookPage, openShelf, marks, toLibrary, bookMenu, menuItem,
 } from './helpers.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 // the groups each table added to the first one, in the order they were added
 const SHAPES = [
   { name: 'the first table, twelve groups', groups: [] },

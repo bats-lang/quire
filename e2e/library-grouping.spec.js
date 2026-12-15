@@ -15,6 +15,8 @@ import { test, expect } from './fixtures.js';
 import { start, epubFile, importFiles, bookMenu, menuItem, dialog, cards, collectionButton, collectionMenu, showCollection } from './helpers.js';
 import { scaledBy } from './font-scale.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 // forty bytes, the longest a collection's name can be (COLL_NAME)
 const LONG_NAME = 'A long name is cut with an ellipsis, not';
 

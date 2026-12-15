@@ -8,6 +8,8 @@ import { test, expect } from './fixtures.js';
 import { start, bookPage, place, oneColumn } from './helpers.js';
 import { block, readMathBook, MATHML_NAMESPACE } from './math-helpers.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 test('in pages, a display equation is not split or clipped at a page boundary', async ({ page }) => {
   const errors = await start(page);
   await readMathBook(page, 'page-boundary');

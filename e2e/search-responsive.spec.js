@@ -8,6 +8,8 @@ import { test, expect } from './fixtures.js';
 import { start, readBook, dialog } from './helpers.js';
 import { book, plainChapter } from './pathological-books.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const CHAPTERS = 60;
 const PARAGRAPHS = 1200;
 
