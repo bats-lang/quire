@@ -514,13 +514,25 @@ fn _given {numbers_loc:agz}{slot:nat | slot < BOOK_NUMBERS} (numbers: !$A.arr(In
   val value = $A.get<Int>(numbers, slot)
 in if value < 0 then 0 else value end
 
+(* The place's CFI, ',"placeCfi":"epubcfi(...)"', when the book has one; absent is none (keyword: place-cfi) *)
+fn _place_cfi_json {l,cfi_loc:agz}{owner:addr}{n:nat}{cfi_size,cfi_len:nat | cfi_len < 256; cfi_len <= cfi_size}{position:nat | position + 1544 <= n}
+  (out: !$A.arrx(byte, l, n, owner), position: int position, place_cfi: !$A.arr(byte, cfi_loc, cfi_size), place_cfi_len: int cfi_len)
+  : [next:nat | next <= position + 1544] int next =
+  if place_cfi_len <= 0 then position
+  else let
+    val cfi_at = jw_lit(out, position, ",\"placeCfi\":")
+  in jw_str(out, cfi_at, place_cfi, place_cfi_len) end
+
 (* Book book_index's members (its title and author the library's, its
-   numbers numbers), up to its annotations' value; after another book's
-   closing brace when it is not the first *)
-#pub fn backup_book_chunk {book_index:int}{numbers_loc:agz}
-  (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), first: bool): jchunk
-implement backup_book_chunk (book_index, numbers, first) =
-  case+ piece_new(4096) of
+   numbers numbers, the CFI of its place place_cfi), up to its annotations'
+   value; after another book's closing brace when it is not the first. The
+   piece holds the title, the author and the CFI escaped at 6 bytes a byte
+   (1532 each) beside the numbers (keyword: place-cfi) *)
+#pub fn backup_book_chunk {book_index:int}{numbers_loc,cfi_loc:agz}{cfi_size,cfi_len:nat | cfi_len < 256; cfi_len <= cfi_size}
+  (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), first: bool,
+   place_cfi: !$A.arr(byte, cfi_loc, cfi_size), place_cfi_len: int cfi_len): jchunk
+implement backup_book_chunk (book_index, numbers, first, place_cfi, place_cfi_len) =
+  case+ piece_new(8192) of
   | ~NoPiece() => JNone()
   | ~Piece(owner, out) => let
       val @(title, title_len) = lib_text(book_index, TitleText())
@@ -575,6 +587,7 @@ implement backup_book_chunk (book_index, numbers, first) =
       val next = jw_int(out, next, _given(numbers, SLOT_PLACE_DEVICE))
       val next = jw_lit(out, next, ",\"progressWeighted\":")
       val next = jw_int(out, next, _given(numbers, SLOT_PROGRESS_WEIGHTED))
+      val next = _place_cfi_json(out, next, place_cfi, place_cfi_len)
       val next = jw_lit(out, next, ",\"annotations\":")
     in JChunk(owner, out, next) end
 
@@ -582,7 +595,9 @@ implement backup_book_chunk (book_index, numbers, first) =
 fn _book_chunk {book_index:int} (book_index: int book_index, nums: bnums, first: bool): jchunk = let
   val numbers = backup_numbers_new()
   val () = backup_numbers_of(nums, numbers)
-  val chunk = backup_book_chunk(book_index, numbers, first)
+  val @(place_cfi, place_cfi_len) = lib_place_cfi(book_index)
+  val chunk = backup_book_chunk(book_index, numbers, first, place_cfi, place_cfi_len)
+  val () = $A.free<byte>(place_cfi)
   val () = $A.free<Int>(numbers)
 in chunk end
 
@@ -803,7 +818,9 @@ in pending end
    the shelf, the collections and being finished last changed, and when
    the place did, and the place's weighing by the chapters' sizes. A record
    kept by an earlier version has the first 9 (RECORD_NUMBERS_FIRST), 10, 13,
-   16 or 17 of them. *)
+   16 or 17 of them. After the numbers, the CFI of the place (keyword: place-cfi),
+   0 to 255 bytes, which an earlier version, reading the numbers only,
+   passes over. *)
 #define RECORD_NUMBERS 18
 #define RECORD_NUMBERS_FIRST 9
 
@@ -812,8 +829,8 @@ in pending end
 fn _record_slot {i:nat | i < RECORD_NUMBERS} (i: int i): [slot:nat | slot < BOOK_NUMBERS] int slot =
   if i < 16 then 3 + i else if i = 16 then SLOT_PLACE_MODIFIED else SLOT_PROGRESS_WEIGHTED
 
-fun _orphan_write {record_loc,numbers_loc:agz}{i:nat | i <= RECORD_NUMBERS} .<RECORD_NUMBERS - i>.
-  (record: !$A.arr(byte, record_loc, 4 + 4 * RECORD_NUMBERS),
+fun _orphan_write {record_loc,numbers_loc:agz}{size:int | size >= 4 + 4 * RECORD_NUMBERS}{i:nat | i <= RECORD_NUMBERS} .<RECORD_NUMBERS - i>.
+  (record: !$A.arr(byte, record_loc, size),
    numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), i: int i): void =
   if i >= RECORD_NUMBERS then ()
   else let
@@ -848,19 +865,49 @@ fn _orphan_read {record_loc,numbers_loc:agz}{n:int | n >= 4 + 4 * RECORD_NUMBERS
   else if n >= 4 + 4 * 10 then _orphan_read_numbers(record, 10, numbers, 0)
   else _orphan_read_numbers(record, RECORD_NUMBERS_FIRST, numbers, 0)
 
-(* Keeps numbers[3, 19) and when the place changed (a book's numbers from a backup or from sync,
-   its collections as the library numbers them) under its "o" key, for
-   when the book is imported *)
-#pub fn backup_orphan_put {numbers_loc:agz}
-  (id_high: int, id_low: int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void
-implement backup_orphan_put (id_high, id_low, numbers) = let
-  val record = $A.alloc<byte>(4 + 4 * RECORD_NUMBERS)
+(* record[4 + 4 * RECORD_NUMBERS + i, ...) := the CFI's bytes from i (keyword: place-cfi) *)
+fun _orphan_cfi_write {record_loc,cfi_loc:agz}{cfi_size,cfi_len:nat | cfi_len <= cfi_size}{i:nat | i <= cfi_len} .<cfi_len - i>.
+  (record: !$A.arr(byte, record_loc, 4 + 4 * RECORD_NUMBERS + cfi_len), place_cfi: !$A.arr(byte, cfi_loc, cfi_size),
+   place_cfi_len: int cfi_len, i: int i): void =
+  if i >= place_cfi_len then ()
+  else let
+    val () = $A.set<byte>(record, 4 + 4 * RECORD_NUMBERS + i, $A.get<byte>(place_cfi, i))
+  in _orphan_cfi_write(record, place_cfi, place_cfi_len, i + 1) end
+
+(* out[i, len) := the kept record's CFI's bytes from i *)
+fun _orphan_cfi_copy {record_loc,out_loc:agz}{n:nat}{len:nat | len < 256; 4 + 4 * RECORD_NUMBERS + len <= n}{i:nat | i <= len} .<len - i>.
+  (record: !$A.arr(byte, record_loc, n), out: !$A.arr(byte, out_loc, 256), len: int len, i: int i): void =
+  if i >= len then ()
+  else let
+    val () = $A.set<byte>(out, i, $A.get<byte>(record, 4 + 4 * RECORD_NUMBERS + i))
+  in _orphan_cfi_copy(record, out, len, i + 1) end
+
+(* The CFI of the place a kept record[0, n) holds, into out: its length, 0
+   when it holds none (a record of an earlier version; keyword: place-cfi) *)
+fn _orphan_cfi_read {record_loc,out_loc:agz}{n:nat}
+  (record: !$A.arr(byte, record_loc, n), n: int n, out: !$A.arr(byte, out_loc, 256)): [len:nat | len < 256] int len =
+  if n <= 4 + 4 * RECORD_NUMBERS then 0
+  else if n - (4 + 4 * RECORD_NUMBERS) >= 256 then 0
+  else let
+    val len = n - (4 + 4 * RECORD_NUMBERS)
+    val () = _orphan_cfi_copy(record, out, len, 0)
+  in len end
+
+(* Keeps numbers[3, 19), when the place changed and the place's CFI (a
+   book's numbers from a backup or from sync, its collections as the
+   library numbers them) under its "o" key, for when the book is imported *)
+#pub fn backup_orphan_put {numbers_loc,cfi_loc:agz}{cfi_size,cfi_len:nat | cfi_len < 256; cfi_len <= cfi_size}
+  (id_high: int, id_low: int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
+   place_cfi: !$A.arr(byte, cfi_loc, cfi_size), place_cfi_len: int cfi_len): void
+implement backup_orphan_put (id_high, id_low, numbers, place_cfi, place_cfi_len) = let
+  val record = $A.alloc<byte>(4 + 4 * RECORD_NUMBERS + place_cfi_len)
   val () = $A.write_text(record, 0, $A.text_lit("QO1"), 3)
   val () = $A.write_byte(record, 3, 10)
   val () = _orphan_write(record, numbers, 0)
+  val () = _orphan_cfi_write(record, place_cfi, place_cfi_len, 0)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-  val () = save_checked($IDB.idb_put(key_bytes, 15, record_bytes, 4 + 4 * RECORD_NUMBERS))
+  val () = save_checked($IDB.idb_put(key_bytes, 15, record_bytes, 4 + 4 * RECORD_NUMBERS + place_cfi_len))
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(record_frozen, record_bytes) end
 
@@ -949,7 +996,13 @@ in
       else let
         val numbers = backup_numbers_new()
         val () = _orphan_read(record, n, numbers)
+        val place_cfi = $A.alloc<byte>(256)
+        val place_cfi_len = _orphan_cfi_read(record, n, place_cfi)
         val () = $A.free<byte>(record)
+        (* the place's CFI is the kept one, saved with the numbers (keyword: place-cfi) *)
+        val book_index = lib_find(id_high, id_low)
+        val () = (if book_index >= 0 then lib_place_cfi_set(book_index, place_cfi, place_cfi_len) else ())
+        val () = $A.free<byte>(place_cfi)
         val () = _claim_apply(id_high, id_low, numbers)
         val () = $A.free<Int>(numbers)
         val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
@@ -1203,6 +1256,40 @@ implement backup_book_members (buf, n, position, numbers) = let
   val () = $A.free<byte>(key)
 in @(closed, annotations, deleted, stop) end
 
+(* The placeCfi member of a book object's members from position, to its
+   closing brace, into out: its length, 0 when it has none or one over 255
+   bytes (keyword: place-cfi) *)
+fun _place_cfi_members {l,key_loc,out_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES),
+   out: !$A.arr(byte, out_loc, 256)): [len:nat | len < 256] int len = let
+  val next = jr_ws(buf, n, position)
+in
+  if next >= n then 0
+  else if jr_is(buf, n, next, 125) then 0
+  else if jr_is(buf, n, next, 44) then _place_cfi_members(buf, n, next + 1, key, out)
+  else let
+    val @(found, key_len, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in
+    if ~found then 0
+    else if value_start >= n then 0
+    else if jr_key_is(key, key_len, "placeCfi") then let
+      val @(read_ok, cfi_len, _) = jr_str(buf, n, value_start, out, 256)
+    in if read_ok then (if cfi_len < 256 then cfi_len else 0) else 0 end
+    else _place_cfi_members(buf, n, jr_skip(buf, n, value_start), key, out)
+  end
+end
+
+(* The CFI of the place of the book object whose opening brace is at
+   position, into out: its length, 0 when the file gives none (a file of
+   an earlier version; keyword: place-cfi) *)
+#pub fn backup_book_place_cfi {l,out_loc:agz}{owner:addr}{n:nat}{position:nat | position < n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, out: !$A.arr(byte, out_loc, 256)): [len:nat | len < 256] int len
+implement backup_book_place_cfi (buf, n, position, out) = let
+  val key = $A.alloc<byte>(KEY_BYTES)
+  val len = _place_cfi_members(buf, n, position + 1, key, out)
+  val () = $A.free<byte>(key)
+in len end
+
 (* The changes a backup's book does not date, dated now: a restore is
    a change of the user's, which sync passes on *)
 fn _dated {numbers_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void = let
@@ -1213,19 +1300,22 @@ in if $A.get<Int>(numbers, SLOT_FINISHED_MODIFIED) < 0 then $A.set<Int>(numbers,
 
 (* The place of library book book_index as a restore takes it, into
    numbers: as sync has it, the backup's when it is the later change,
-   else the one read here since *)
+   else the one read here since; whether it is the backup's (and so its
+   CFI, keyword: place-cfi) *)
 fn _place_kept {numbers_loc,own_loc:agz}
-  (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), own: !$A.arr(Int, own_loc, BOOK_NUMBERS)): void =
-  if backup_numbers_place_later(own, numbers) then () else _take_place(numbers, own)
+  (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), own: !$A.arr(Int, own_loc, BOOK_NUMBERS)): bool =
+  if backup_numbers_place_later(own, numbers) then true
+  else let val () = _take_place(numbers, own) in false end
 
-fn _place_restored {book_index:int}{numbers_loc:agz} (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void =
+fn _place_restored {book_index:int}{numbers_loc:agz} (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): bool =
   case+ lib_nums(book_index) of
-  | ~$R.none() => ()
+  | ~$R.none() => false
   | ~$R.some(nums) => let
       val own = backup_numbers_new()
       val () = backup_numbers_of(nums, own)
-      val () = _place_kept(numbers, own)
-    in $A.free<Int>(own) end
+      val taken = _place_kept(numbers, own)
+      val () = $A.free<Int>(own)
+    in taken end
 
 (* What a restore did, for the dialog that says so *)
 typedef restore_report = @{ books = int, files_missing = int, notes = int, settings = bool, days = int }
@@ -1267,11 +1357,12 @@ fn _report_day (): void = let
 in !_report := @{
   books = before.books, files_missing = before.files_missing, notes = before.notes, settings = before.settings, days = before.days + 1 } end
 
-(* Puts a book's state back from numbers: into the library when the
-   book is there, else kept under its "o" key; its annotations from the
+(* Puts a book's state back from numbers (the book object at start): into
+   the library when the book is there, else kept under its "o" key, with
+   its place's CFI when its place is taken; its annotations from the
    array at annotations *)
-fn _restore_book {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{annotations_start:int | ~1 <= annotations_start; annotations_start <= n}
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
+fn _restore_book {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | start < n}{annotations_start:int | ~1 <= annotations_start; annotations_start <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, start: int start, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
    map: !$A.arr(Int, map_loc, MAP_SIZE), annotations: int annotations_start): bool =
   if $A.get<Int>(numbers, 2) <> 1 then false
   else let
@@ -1282,12 +1373,17 @@ fn _restore_book {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{annotations_star
     val book_index = lib_find(id_high, id_low)
     val mode = !_mode
     (* the snapshot's place and shelf are put back as they were *)
-    val () = (case+ mode of
-      | FromFile() => (if book_index >= 0 then _place_restored(book_index, numbers) else ())
-      | PutBack() => ())
-    val () = (if book_index >= 0
-      then backup_apply_numbers(book_index, numbers, (case+ mode of FromFile() => false | PutBack() => true))
-      else backup_orphan_put(id_high, id_low, numbers))
+    val place_taken = (case+ mode of
+      | FromFile() => (if book_index >= 0 then _place_restored(book_index, numbers) else true)
+      | PutBack() => true): bool
+    (* the CFI goes with the place: the backup's when its place is taken (keyword: place-cfi) *)
+    val place_cfi = $A.alloc<byte>(256)
+    val place_cfi_len = backup_book_place_cfi(buf, n, start, place_cfi)
+    val () = (if book_index >= 0 then let
+        val () = backup_apply_numbers(book_index, numbers, (case+ mode of FromFile() => false | PutBack() => true))
+      in if place_taken then lib_place_cfi_set(book_index, place_cfi, place_cfi_len) else () end
+      else backup_orphan_put(id_high, id_low, numbers, place_cfi, place_cfi_len))
+    val () = $A.free<byte>(place_cfi)
     val () = _report_book(book_index >= 0)
     val () = (if annotations >= 0 then let
         val count = annot_json_store(buf, n, annotations, id_high, id_low)
@@ -1309,7 +1405,7 @@ in
     val @(closed, annotations, _, stop) = backup_book_members(buf, n, next, numbers)
   in
     if ~closed then @(false, restored, stop)
-    else if _restore_book(buf, n, numbers, map, annotations) then _book_items(buf, n, stop, numbers, map, restored + 1)
+    else if _restore_book(buf, n, next, numbers, map, annotations) then _book_items(buf, n, stop, numbers, map, restored + 1)
     else _book_items(buf, n, stop, numbers, map, restored)
   end
   else @(false, restored, next)
