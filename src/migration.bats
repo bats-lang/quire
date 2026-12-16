@@ -218,7 +218,7 @@ in
   $P.and_then<$KV.kv_stored><store_moved>(writing, llam(stored) =>
     case+ kv_written_of(stored) of
     | ~KvNotKept(found) => $P.ret<store_moved>(StoreNotMoved(found))
-    | ~KvKept() => $P.ret<store_moved>(if copied > 0 then StoreMoved(copied) else StoreStarted()))
+    | ~KvKept() => if copied > 0 then $P.ret<store_moved>(StoreMoved(copied)) else $P.ret<store_moved>(StoreStarted()))
 end
 
 (* The listing's keys could not be taken apart: a length past its end *)
