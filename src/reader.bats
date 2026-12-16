@@ -1910,11 +1910,13 @@ fn _place_cfi_keep {buffer_loc:agz}{len:nat | len < 256} (key: int, buffer: !$A.
 (* The CFI of the content node anchor of the chapter whose text has been taken (spine item index chapter), kept for the book of
    key and the library saved, when one is made *)
 fn _place_cfi_of_text {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
-  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), chapter: Nat, anchor: Int, key: int): void = let
-  val buffer = $A.alloc<byte>(256)
-  val len = annot_place_cfi_text(data, bytes, nodes, chapter, anchor, buffer)
-  val () = _place_cfi_keep(key, buffer, len)
-in $A.free<byte>(buffer) end
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), chapter: Nat, anchor: Int, key: int, generation: int): void =
+  (* a place recorded since asked for another: this one is stale (the arrays are parameters, so the branch keeps their address facts) *)
+  if generation <> !_place_cfi_generation then () else let
+    val buffer = $A.alloc<byte>(256)
+    val len = annot_place_cfi_text(data, bytes, nodes, chapter, anchor, buffer)
+    val () = _place_cfi_keep(key, buffer, len)
+  in $A.free<byte>(buffer) end
 
 (* The CFI of the place (chapter, anchor) of the book of key made once the reader has rested on it, from the chapter's text taken
    again, unless a place recorded since asked for another (generation) *)
@@ -1939,7 +1941,7 @@ fn _place_cfi_make (serial: int, key: int, chapter: Nat, anchor: Int, generation
                    val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
                    val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
                    val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
-                   val () = (if generation = !_place_cfi_generation then _place_cfi_of_text(xhtml_bytes, xhtml_cells, nodes, chapter, anchor, key) else ())
+                   val () = _place_cfi_of_text(xhtml_bytes, xhtml_cells, nodes, chapter, anchor, key, generation)
                    val () = $X.free_nodes(nodes)
                    val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
                    val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
