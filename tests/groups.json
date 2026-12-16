@@ -8,6 +8,7 @@
       "media.spec.js",
       "page-keys-modes.spec.js",
       "relaunch.spec.js",
+      "font-latency.spec.js",
       "series.spec.js",
       "store-lost.spec.js",
       "spreads.spec.js",

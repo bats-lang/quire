@@ -133,6 +133,8 @@ implement platform_keep_storage () =
   | Asked() => ()
   | NotAsked() =>
     if ~($STORE.storage_available()) then ()
+    (* the Android app's storage is its own: its WebView is never asked (quire#333), bridge's JS no longer answers it there itself *)
+    else if $BAPP.is_native_platform() then ()
     else let
       val () = !_asked := Asked()
     in $P.finish<$STORE.persist_answer>($STORE.storage_persist_answer(), llam(outcome) => _kept_show(_kept_of(outcome))) end
