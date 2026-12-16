@@ -218,6 +218,9 @@ function capacitor() {
       },
       Filesystem: {
         writeFile: async o => { await window.__fileWrite(o.path, o.data); return { uri: 'file:///' + o.path }; },
+        // the app's store/ writes a file whole under a temporary name and renames it over the old one, and deletes a key
+        rename: async o => { await window.__fileRename(o.from, o.to); return {}; },
+        deleteFile: async o => { await window.__fileDelete(o.path); return {}; },
         // as Capacitor's: a directory's listing, and a call for a file not
         // there rejects (the app's console logs it, so the app makes none)
         readdir: async o => {
@@ -289,12 +292,22 @@ function googleAccount({ token, mode }) {
     (files, [path, base64] pairs, are those it starts with: what Auto
     Backup gave back), both returned */
 export async function capacitorPlayed(context, { mode = 'consent', token = 'token-1', files = [] } = {}) {
-  const kept = new Map(files);
+  // a reinstall gets back only backup/, the one folder Auto Backup keeps (bridge's backup_file); store/ is gone with the app (quire#1458)
+  const kept = new Map([...files].filter(([path]) => path.startsWith('backup/')));
   const google = googleAccount({ token, mode });
   await context.exposeBinding('__google', (_, method, options) => google.answer(method, options));
   await context.exposeBinding('__fileWrite', (_, path, data) => { kept.set(path, data); });
   await context.exposeBinding('__fileRead', (_, path) => kept.get(path));
   await context.exposeBinding('__fileNames', () => [...kept.keys()]);
+  await context.exposeBinding('__fileRename', (_, from, to) => {
+    if (!kept.has(from)) throw new Error('Source does not exist');
+    kept.set(to, kept.get(from));
+    kept.delete(from);
+  });
+  await context.exposeBinding('__fileDelete', (_, path) => {
+    if (!kept.has(path)) throw new Error('File does not exist');
+    kept.delete(path);
+  });
   await context.addInitScript(capacitor);
   return { files: kept, google };
 }

@@ -24,6 +24,7 @@ staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload EV = "wasm.bats-packages.dev/bridge/src/event.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 
 (* A book's entries, found once when it is opened: an entry's data
    [data_offset, data_offset + data_size) in the file of file_size
@@ -287,6 +288,9 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
 
 #pub fn lookup_bytes (found: $IDB.lookup): stored_bytes
 
+(* The same of what bridge's kv read (keyword: kv-store, quire#1458) *)
+#pub fn kv_lookup_bytes (found: $KV.kv_lookup): stored_bytes
+
 (* The arena a piece of piece_size bytes at arena_loc came from: the
    current page's (lent out of the reader's window, see pages.bats), or
    an arena of its own when the page has no room for it *)
@@ -346,6 +350,11 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
   | ContentUnreadable of ()
 
 #pub fn lookup_content (found: $IDB.lookup): stored_content
+
+(* The same of what bridge's kv read (keyword: kv-store, quire#1458): a read that failed, in a file or in
+   IndexedDB, is a content that is unreadable, as lookup_content has it *)
+#pub fn kv_lookup_content (found: $KV.kv_lookup): stored_content
+
 
 (* How bridge decompresses a zip entry's data: a deflated entry is raw
    deflate, a stored one is as it is *)
@@ -729,6 +738,16 @@ implement lookup_bytes (found) =
   | ~$IDB.Absent() => NothingStored()
   | ~$IDB.Unreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in StoredUnreadable() end
 
+implement kv_lookup_bytes (found) =
+  case+ found of
+  | ~$KV.KvFound(blob) =>
+    if $BD.blob_len(blob) <= 0 then let val () = $BD.blob_free(blob) in NothingStored() end
+    else (case+ _blob_bytes(blob) of
+      | ~BlobBytes(bytes, n) => StoredBytes(bytes, n)
+      | ~NoBlobBytes() => StoredUnreadable())
+  | ~$KV.KvAbsent() => NothingStored()
+  | ~$KV.KvUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in StoredUnreadable() end
+
 implement piece_new (piece_size) =
   case+ page_lend(piece_size) of
   | ~PageLent(arena, piece, page, pages, used) => Piece(OwnerPage(arena, page, pages, used), piece)
@@ -786,6 +805,16 @@ implement lookup_content (found) =
       | ~NoContentBytes() => ContentUnreadable())
   | ~$IDB.Absent() => NoStoredContent()
   | ~$IDB.Unreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in ContentUnreadable() end
+
+implement kv_lookup_content (found) =
+  case+ found of
+  | ~$KV.KvFound(blob) =>
+    if $BD.blob_len(blob) <= 0 then let val () = $BD.blob_free(blob) in NoStoredContent() end
+    else (case+ _blob_content(blob) of
+      | ~ContentBytes(owner, piece, size) => StoredContent(owner, piece, size)
+      | ~NoContentBytes() => ContentUnreadable())
+  | ~$KV.KvAbsent() => NoStoredContent()
+  | ~$KV.KvUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in ContentUnreadable() end
 
 implement zip_compression (method) =
   case+ method of

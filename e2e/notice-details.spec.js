@@ -8,7 +8,7 @@
 import { test, expect } from './fixtures.js';
 import { legacyLibrary, hex7, bookKey, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 import {
-  start, epubFile, importFiles, readBook, toLibrary, openBook, chapters, reload, libraryMenu, menuItem, cards,
+  start, epubFile, importFiles, readBook, toLibrary, openBook, chapters, reload, libraryMenu, menuItem, cards, openSettings,
 } from './helpers.js';
 import { failReads, stubReads } from './storage-stub.js';
 
@@ -101,12 +101,22 @@ test('annotations and settings that cannot be read are offered with their detail
   await stubReads(page);
   await start(page);
   await readBook(page, { title: 'Notice Details', author: 'Detail Tests', rawChapters: chapters(2) });
+  // settings stored, for the read below to fail: in the app a key never written has no file, so its read finds none (quire#1458)
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
+  await expect.poll(async () => 'set' in await store(page)).toBe(true);
+  await page.keyboard.press('Escape');
   await toLibrary(page);
   await failReads(page, 'annotations');
   await reload(page);
   await openBook(page, 'Notice Details');
   await expectDetails(page, ['Failure: AnnotationsNotRead'], true);
   await failReads(page, 'set');
+  await reload(page);
+  await expectDetails(page, ['Failure: SettingsNotRead']);
+  if (test.info().project.name !== 'android') return;
+  // in the app, a settings file that holds nothing (FileEmpty) is a settings record that cannot be read
+  await failReads(page, 'set-empty');
   await reload(page);
   await expectDetails(page, ['Failure: SettingsNotRead']);
 });

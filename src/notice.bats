@@ -15,6 +15,7 @@
 staload "ui.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload CB = "wasm.bats-packages.dev/bridge/src/clipboard.sats"
@@ -1099,6 +1100,32 @@ val _save_failure_told = ref<bool>(false)
 
 #pub fn save_checked {s:$P.promise_state} (saving: $P.promise($IDB.stored, s)): void
 
+(* An answer of kv's write, freed: bridge's own disposer is not seen from here, so each constructor is named
+   (keyword: kv-store, quire#1458) *)
+#pub fn kv_stored_free (stored: $KV.kv_stored): void
+
+fn _said_free (said: $R.option([n:nat] $BD.dblob(n))): void =
+  case+ said of
+  | ~$R.some(blob) => $BD.blob_free(blob)
+  | ~$R.none() => ()
+
+implement kv_stored_free (stored) =
+  case+ stored of
+  | ~$KV.KvStored() => ()
+  | ~$KV.KvNotStoredIdb() => ()
+  | ~$KV.KvWriteNotHere() => ()
+  | ~$KV.KvWriteRejected(said) => _said_free(said)
+  | ~$KV.KvRenameRejected(said) => _said_free(said)
+  | ~$KV.KvWriteThrown(said) => _said_free(said)
+  | ~$KV.KvBatchMalformed() => ()
+  | ~$KV.KvJournalMalformed() => ()
+  | ~$KV.KvWriteUnexpected(_) => ()
+
+(* The same for a write through bridge's kv (keyword: kv-store, quire#1458): each write that was not kept is
+   said as save_failed says it, once a session; that message names no cause (as for IndexedDB's NotStored), so
+   what the plugin said is freed with it *)
+#pub fn kv_save_checked {s:$P.promise_state} (saving: $P.promise($KV.kv_stored, s)): void
+
 implement save_failed () =
   if !_save_failure_told then ()
   else if !_banner_up then ()
@@ -1110,6 +1137,18 @@ implement save_checked (saving) = $P.finish<$IDB.stored>(saving, llam(status) =>
   case+ status of
   | $IDB.Stored() => ()
   | $IDB.NotStored() => save_failed())
+
+implement kv_save_checked (saving) = $P.finish<$KV.kv_stored>(saving, llam(status) =>
+  case+ status of
+  | ~$KV.KvStored() => ()
+  | ~$KV.KvNotStoredIdb() => save_failed()
+  | ~$KV.KvWriteNotHere() => save_failed()
+  | ~$KV.KvWriteRejected(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvRenameRejected(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvWriteThrown(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvBatchMalformed() => save_failed()
+  | ~$KV.KvJournalMalformed() => save_failed()
+  | ~$KV.KvWriteUnexpected(_) => save_failed())
 
 (* How long the copy status stays, in milliseconds *)
 #define COPIED_SHOWN 2000

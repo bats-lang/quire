@@ -34,6 +34,7 @@ staload "jsonio.sats"
 staload "mem.sats"
 staload "clock.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "storage.sats"
 staload FE = "wasm.bats-packages.dev/bridge/src/fetch.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
@@ -3179,11 +3180,11 @@ fun _annotations_take {left:nat} .<left>. (k: int, left: int left): void =
       else if left <= 0 then _words_take()
       else let
         val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-        val pending = $IDB.idb_get(key_bytes, 15)
+        val pending = $KV.kv_get(key_bytes, 15)
         val () = release_bytes(key_frozen, key_bytes)
       in
-        $P.finish<$IDB.lookup>(pending, llam(found) => let
-          val stored = lookup_content(found)
+        $P.finish<$KV.kv_lookup>(pending, llam(found) => let
+          val stored = kv_lookup_content(found)
           val readable = (case+ stored of ContentUnreadable() => false | _ => true): bool
           val own = _content_of(stored)
           (* a record that could not be read is left as it is *)
@@ -3489,13 +3490,13 @@ fun _books {book_index,count:nat | book_index <= count} .<count - book_index>. (
         val () = !_books_written := true
         val () = $A.free<Int>(numbers)
         val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-        val pending = $IDB.idb_get(key_bytes, 15)
+        val pending = $KV.kv_get(key_bytes, 15)
         val () = release_bytes(key_frozen, key_bytes)
       in
-        $P.finish<$IDB.lookup>(pending, llam(found) => let
+        $P.finish<$KV.kv_lookup>(pending, llam(found) => let
           (* a record that could not be read is not taken for none: the
              file's annotations go back as they are *)
-          val own = _content_of(lookup_content(found))
+          val own = _content_of(kv_lookup_content(found))
           val () = _push(_annotations_chunk(own, id_high, id_low))
         in _books(book_index + 1, count) end)
       end)

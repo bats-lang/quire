@@ -88,6 +88,7 @@
       "fixed.spec.js",
       "inflate-responsive.spec.js",
       "library-grouping.spec.js",
+      "store-files.spec.js",
       "library.spec.js",
       "look.spec.js",
       "old-library.spec.js"

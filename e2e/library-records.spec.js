@@ -275,10 +275,20 @@ test('a set aside that is aborted midway leaves the old record byte for byte, an
   await put(page, bookKey(books[0]), damaged);
   await reloadSettled(page);
   await librarySettings(page);
-  // the transaction is aborted after the copy is put and before the key is deleted
+  // the write is aborted after the copy is put and before the key is deleted: a transaction in a browser, the removal of the record's file in the app
+  const inApp = test.info().project.name === 'android';
   await page.evaluate(() => {
-    const del = IDBObjectStore.prototype.delete;
     window.__asideAbort = true;
+    const files = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem;
+    if (files) {
+      const remove = files.deleteFile.bind(files);
+      files.deleteFile = async options => {
+        if (window.__asideAbort && String(options.path).startsWith('store/library%2Fbook%2F')) throw new Error('aborted');
+        return remove(options);
+      };
+      return;
+    }
+    const del = IDBObjectStore.prototype.delete;
     IDBObjectStore.prototype.delete = function (key) {
       if (window.__asideAbort && String(key).startsWith('library/book/')) {
         this.transaction.abort();
@@ -291,11 +301,13 @@ test('a set aside that is aborted midway leaves the old record byte for byte, an
   await expect(alert(page)).toContainText('could not be set aside');
   const aborted = await store(page);
   expect(same(aborted[bookKey(books[0])], damaged)).toBe(true);
-  expect(damagedKeys(aborted, `${hex7(books[0].idHigh)}${hex7(books[0].idLow)}`)).toHaveLength(0);
+  // a transaction leaves no copy; in the app the journal's put of the copy went before its removal of the record failed, and the journal stays for its replay (keyword: kv-journal)
+  expect(damagedKeys(aborted, `${hex7(books[0].idHigh)}${hex7(books[0].idLow)}`)).toHaveLength(inApp ? 1 : 0);
   // nothing was lost: with the abort lifted, it is set aside
   await page.evaluate(() => { window.__asideAbort = false; });
   await expect(setAside(page)).toBeVisible();
   await setAside(page).click();
+  // in the app the update the second press makes first replays the journal, which finishes the set aside, so the record is found gone and counted off (keyword: kv-journal)
   await expect(setAside(page)).toBeHidden();
   const done = await store(page);
   expect(done[bookKey(books[0])]).toBeUndefined();

@@ -3,7 +3,7 @@
 
 import { test, expect, onAndroid } from './fixtures.js';
 import { readFileSync } from 'node:fs';
-import { reloadSettled } from './legacy-library.js';
+import { reloadSettled, store, put } from './legacy-library.js';
 import {
   start, readBook, place, showChrome, toLibrary, openBook, selectText, marks, chapters, dialog,
   control, selectionButton, selectionPick, reload, pagedBook, librarySearch, libraryShown,
@@ -160,42 +160,27 @@ test('a highlight cites the print page it was made on, and one in a chapter with
 // Rewrites each annotations record stored as "QA3" (dated, with
 // deletions and print pages) as "QA1", the format before print pages;
 // how many were rewritten
-const storeAsQA1 = page => page.evaluate(() => new Promise((resolve, reject) => {
-  const opened = indexedDB.open('bats');
-  opened.onerror = () => reject(opened.error);
-  opened.onsuccess = () => {
-    const db = opened.result;
-    const tx = db.transaction('kv', 'readwrite');
-    const store = tx.objectStore('kv');
-    let rewritten = 0;
-    store.openCursor().onsuccess = event => {
-      const cursor = event.target.result;
-      if (!cursor) return;
-      const value = cursor.value;
-      const bytes = ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-        : value instanceof ArrayBuffer ? new Uint8Array(value) : null;
-      if (bytes && bytes.length >= 8 && String.fromCharCode(...bytes.subarray(0, 4)) === 'QA3\n') {
-        const out = [81, 65, 49, 10];
-        // past the deletions (a count, then 12 bytes each)
-        let position = 8 + 12 * (bytes[4] + bytes[5] * 256);
-        while (position + 40 <= bytes.length) {
-          const textLength = bytes[position + 36] + bytes[position + 37] * 256;
-          const noteAt = position + 38 + textLength;
-          const noteLength = bytes[noteAt] + bytes[noteAt + 1] * 256;
-          const labelAt = noteAt + 2 + noteLength;
-          // the eight numbers before when it changed, its text and note
-          out.push(...bytes.subarray(position, position + 32), ...bytes.subarray(position + 36, labelAt));
-          position = labelAt + 1 + bytes[labelAt];
-        }
-        cursor.update(new Uint8Array(out));
-        rewritten++;
-      }
-      cursor.continue();
-    };
-    tx.oncomplete = () => { db.close(); resolve(rewritten); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-  };
-}));
+const storeAsQA1 = async page => {
+  let rewritten = 0;
+  for (const [key, bytes] of Object.entries(await store(page))) {
+    if (bytes.length < 8 || String.fromCharCode(...bytes.slice(0, 4)) !== 'QA3\n') continue;
+    const out = [81, 65, 49, 10];
+    // past the deletions (a count, then 12 bytes each)
+    let position = 8 + 12 * (bytes[4] + bytes[5] * 256);
+    while (position + 40 <= bytes.length) {
+      const textLength = bytes[position + 36] + bytes[position + 37] * 256;
+      const noteAt = position + 38 + textLength;
+      const noteLength = bytes[noteAt] + bytes[noteAt + 1] * 256;
+      const labelAt = noteAt + 2 + noteLength;
+      // the eight numbers before when it changed, its text and note
+      out.push(...bytes.slice(position, position + 32), ...bytes.slice(position + 36, labelAt));
+      position = labelAt + 1 + bytes[labelAt];
+    }
+    await put(page, key, out);
+    rewritten++;
+  }
+  return rewritten;
+};
 
 test('annotations stored before print pages were kept (QA1) still load', async ({ page }) => {
   const errors = await start(page);
