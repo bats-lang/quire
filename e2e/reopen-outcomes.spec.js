@@ -4,11 +4,9 @@
 // the one IndexedDB store, and the page is reloaded, so the kept view reopens the book.
 //
 // A reopen cannot answer the rest of what an import can, and its type says so (src/import.bats,
-// book_opening): it does not look for protection (`_open_archive` goes to `_open_archive_plain`
-// when `_is_reopen`), its `_opf_store` answers BookReopened and never adds or replaces a book,
-// and its book_begin, zip reads and book_finish run in one synchronous step. An archive answer
-// of that kind is BookReopenUnexpected, which no stored bytes can make; drm.spec.js plays what an
-// import answers.
+// book_opening): it owns its book (book_hold), so NotFinished is an import's alone; it does not
+// look for protection, and its _opf_store answers BookReopened and never adds or replaces a
+// book. drm.spec.js plays what an import answers.
 
 import { test, expect } from './fixtures.js';
 import { start, readBook, chapters, reload, card } from './helpers.js';
