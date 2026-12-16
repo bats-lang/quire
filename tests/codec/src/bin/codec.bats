@@ -8,6 +8,8 @@
 staload "bytes.sats"
 staload "bytesarr.sats"
 staload "crc.sats"
+staload "seq.sats"
+staload "fields.sats"
 staload "schema.sats"
 staload "record.sats"
 staload "bookrec.sats"
@@ -287,6 +289,52 @@ fn check_cfi (): void =
          val () = $A.free<byte>(empty_bytes)
          val () = book_image_free(empty)
        in book_image_free(full) end)
+
+(* ---------------- the CFI read by a build without it (#903) ---------------- *)
+
+(* The book record's groups as a build without the CFI has them: the table of release 9d0da5e (prog, tdir, snum and want, no
+   cfip), copied from src/bookrec.bats as tools/record-gen wrote it at that release and never regenerated. A record is read and
+   written by its table (record_read, record_write), so this table with them is that build's reading and writing of a record,
+   with what #510 says of a chunk it does not know *)
+stadef OLD_BOOK_SPECS = gs_cons(bcons(65, bcons(85, bcons(84, bcons(72, bnil())))), lo_str(lo_nil()), m_req(), fv_str(bnil(), fv_nil()), gs_cons(bcons(66, bcons(79, bcons(79, bcons(75, bnil())))), lo_i32(lo_i32(lo_nil())), m_req(), fv_i32(0, fv_i32(0, fv_nil())), gs_cons(bcons(67, bcons(79, bcons(76, bcons(76, bnil())))), lo_i32(lo_i32(lo_nil())), m_opt(), fv_i32(0, fv_i32(0, fv_nil())), gs_cons(bcons(69, bcons(76, bcons(83, bcons(69, bnil())))), lo_i32(lo_i32(lo_nil())), m_opt(), fv_i32(0, fv_i32(0, fv_nil())), gs_cons(bcons(70, bcons(78, bcons(83, bcons(72, bnil())))), lo_i32(lo_i32(lo_nil())), m_opt(), fv_i32(0, fv_i32(0, fv_nil())), gs_cons(bcons(79, bcons(82, bcons(68, bcons(82, bnil())))), lo_i32(lo_nil()), m_opt(), fv_i32(0, fv_nil()), gs_cons(bcons(80, bcons(76, bcons(67, bcons(69, bnil())))), lo_i32(lo_i32(lo_i32(lo_i32(lo_i32(lo_i32(lo_i32(lo_nil()))))))), m_opt(), fv_i32(0, fv_i32(0, fv_i32(0, fv_i32(0, fv_i32(0, fv_i32(0, fv_i32(0, fv_nil()))))))), gs_cons(bcons(83, bcons(69, bcons(82, bcons(73, bnil())))), lo_str(lo_i32(lo_nil())), m_opt(), fv_str(bnil(), fv_i32(0, fv_nil())), gs_cons(bcons(83, bcons(72, bcons(76, bcons(70, bnil())))), lo_i32(lo_i32(lo_i32(lo_i32(lo_nil())))), m_opt(), fv_i32(0, fv_i32(0, fv_i32(0, fv_i32(0, fv_nil())))), gs_cons(bcons(83, bcons(73, bcons(90, bcons(69, bnil())))), lo_i32(lo_i32(lo_i32(lo_nil()))), m_opt(), fv_i32(0, fv_i32(0, fv_i32(0, fv_nil()))), gs_cons(bcons(84, bcons(73, bcons(77, bcons(69, bnil())))), lo_i32(lo_i32(lo_nil())), m_opt(), fv_i32(0, fv_i32(0, fv_nil())), gs_cons(bcons(84, bcons(73, bcons(84, bcons(76, bnil())))), lo_str(lo_nil()), m_req(), fv_str(bcons(85, bcons(110, bcons(116, bcons(105, bcons(116, bcons(108, bcons(101, bcons(100, bnil())))))))), fv_nil()), gs_cons(bcons(112, bcons(114, bcons(111, bcons(103, bnil())))), lo_i32(lo_nil()), m_added(), fv_i32(0, fv_nil()), gs_cons(bcons(115, bcons(110, bcons(117, bcons(109, bnil())))), lo_i32(lo_nil()), m_added(), fv_i32(0, fv_nil()), gs_cons(bcons(116, bcons(100, bcons(105, bcons(114, bnil())))), lo_i32(lo_nil()), m_added(), fv_i32(0, fv_nil()), gs_cons(bcons(119, bcons(97, bcons(110, bcons(116, bnil())))), lo_i32(lo_i32(lo_nil())), m_added(), fv_i32(0, fv_i32(0, fv_nil())), gs_nil()))))))))))))))))
+
+fn old_book_specs (): specsv(OLD_BOOK_SPECS, 16) = SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil()))))))))))))))) | blist_cons(65, blist_cons(85, blist_cons(84, blist_cons(72, blist_nil())))), LYV_str(LYV_nil()), ModeReq(), FVV_str(blist_nil(), FVV_nil()), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil())))))))))))))) | blist_cons(66, blist_cons(79, blist_cons(79, blist_cons(75, blist_nil())))), LYV_i32(LYV_i32(LYV_nil())), ModeReq(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_nil())), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil()))))))))))))) | blist_cons(67, blist_cons(79, blist_cons(76, blist_cons(76, blist_nil())))), LYV_i32(LYV_i32(LYV_nil())), ModeOpt(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_nil())), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil())))))))))))) | blist_cons(69, blist_cons(76, blist_cons(83, blist_cons(69, blist_nil())))), LYV_i32(LYV_i32(LYV_nil())), ModeOpt(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_nil())), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil()))))))))))) | blist_cons(70, blist_cons(78, blist_cons(83, blist_cons(72, blist_nil())))), LYV_i32(LYV_i32(LYV_nil())), ModeOpt(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_nil())), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil())))))))))) | blist_cons(79, blist_cons(82, blist_cons(68, blist_cons(82, blist_nil())))), LYV_i32(LYV_nil()), ModeOpt(), FVV_i32(int32_zero(), FVV_nil()), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil()))))))))) | blist_cons(80, blist_cons(76, blist_cons(67, blist_cons(69, blist_nil())))), LYV_i32(LYV_i32(LYV_i32(LYV_i32(LYV_i32(LYV_i32(LYV_i32(LYV_nil()))))))), ModeOpt(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_nil()))))))), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil())))))))) | blist_cons(83, blist_cons(69, blist_cons(82, blist_cons(73, blist_nil())))), LYV_str(LYV_i32(LYV_nil())), ModeOpt(), FVV_str(blist_nil(), FVV_i32(int32_zero(), FVV_nil())), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil()))))))) | blist_cons(83, blist_cons(72, blist_cons(76, blist_cons(70, blist_nil())))), LYV_i32(LYV_i32(LYV_i32(LYV_i32(LYV_nil())))), ModeOpt(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_nil())))), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil())))))) | blist_cons(83, blist_cons(73, blist_cons(90, blist_cons(69, blist_nil())))), LYV_i32(LYV_i32(LYV_i32(LYV_nil()))), ModeOpt(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_nil()))), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil()))))) | blist_cons(84, blist_cons(73, blist_cons(77, blist_cons(69, blist_nil())))), LYV_i32(LYV_i32(LYV_nil())), ModeOpt(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_nil())), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil())))) | blist_cons(84, blist_cons(73, blist_cons(84, blist_cons(76, blist_nil())))), LYV_str(LYV_nil()), ModeReq(), FVV_str(blist_cons(85, blist_cons(110, blist_cons(116, blist_cons(105, blist_cons(116, blist_cons(108, blist_cons(101, blist_cons(100, blist_nil())))))))), FVV_nil()), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil()))) | blist_cons(112, blist_cons(114, blist_cons(111, blist_cons(103, blist_nil())))), LYV_i32(LYV_nil()), ModeAdded(), FVV_i32(int32_zero(), FVV_nil()), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil())) | blist_cons(115, blist_cons(110, blist_cons(117, blist_cons(109, blist_nil())))), LYV_i32(LYV_nil()), ModeAdded(), FVV_i32(int32_zero(), FVV_nil()), SPV_cons(TAGNOT_mk(), NOTKNOWN_cons(TAGDIFF_mk(), NOTKNOWN_nil()) | blist_cons(116, blist_cons(100, blist_cons(105, blist_cons(114, blist_nil())))), LYV_i32(LYV_nil()), ModeAdded(), FVV_i32(int32_zero(), FVV_nil()), SPV_cons(TAGNOT_mk(), NOTKNOWN_nil() | blist_cons(119, blist_cons(97, blist_cons(110, blist_cons(116, blist_nil())))), LYV_i32(LYV_i32(LYV_nil())), ModeAdded(), FVV_i32(int32_zero(), FVV_i32(int32_zero(), FVV_nil())), SPV_nil()))))))))))))))))
+
+(* A record of this build with a place CFI, read by the build without cfip: read whole, the group a chunk it does not know,
+   kept; written again by it, the record read here is the image it was, the CFI with it *)
+fn check_cfi_older (): void =
+  case+ book_image_make(numbers_of(31337), text_of(9, 1), 9, text_of(7, 2), 7, text_of(5, 3), 5, text_of(37, 4), 37) of
+  | ~BookNotImaged() => fail("an image of a number of 32 bits")
+  | ~BookImaged(full) => let
+      val @(bytes, n) = encode(full)
+      val specs = old_book_specs()
+      val (_ | read) = record_read(specs, 1, blist_of_array(bytes, 0, n))
+      val () = (case+ read of
+        | ~RR_ok(format_version, least_version, vals, extras, missing) => let
+            val (_ | again) = record_write(specs, 1, format_version, least_version, vals, extras)
+            val (_ | count) = blist_len(again)
+            val () = expect(count = n, "the build without cfip writes the record as long as it was, the group kept")
+            val () = (if count >= 1 then (if count <= 1048576 then let
+                val rewritten = blist_to_buffer(again, count)
+                val @(code, _) = classify(rewritten, count, full)
+                val () = expect(code = 0, "the record the build without cfip wrote is read here whole, as the image, its CFI kept")
+              in $A.free<byte>(rewritten) end else ()) else ())
+            val () = blist_free(again)
+            val () = gvalsv_free(vals)
+            val () = extrasv_free(extras)
+          in absentv_free(missing) end
+        | ~RR_loss(_, _, vals, extras, lost, missing) => let
+            val () = fail("the build without cfip reads a record of this build whole")
+            val () = gvalsv_free(vals)
+            val () = extrasv_free(extras)
+            val () = lostv_free(lost)
+          in absentv_free(missing) end
+        | ~RR_notquire() => fail("the build without cfip reads a record of this build as a record")
+        | ~RR_newer() => fail("the build without cfip reads a record of this build, not one too new")
+        | ~RR_damaged() => fail("the build without cfip reads a record of this build undamaged"))
+      val () = specsv_free(specs)
+      val () = $A.free<byte>(bytes)
+    in book_image_free(full) end
 
 (* ---------------- chunks in any order, a tag twice (#510) ---------------- *)
 
@@ -982,6 +1030,7 @@ implement main0 () = let
   val () = check_cut()
   val () = check_absent()
   val () = check_cfi()
+  val () = check_cfi_older()
   val () = check_any_order()
   val () = check_needed_lost()
   val () = check_words()
