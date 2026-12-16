@@ -9,6 +9,7 @@
       "page-keys-modes.spec.js",
       "relaunch.spec.js",
       "series.spec.js",
+      "store-lost.spec.js",
       "spreads.spec.js",
       "sync-fastmail.spec.js",
       "sync-lost-groups.spec.js",
@@ -84,14 +85,16 @@
       "about.spec.js",
       "stability.spec.js",
       "fixed.spec.js",
-      "fractional-window.spec.js",
       "inflate-responsive.spec.js",
       "library-grouping.spec.js",
-      "library-records.spec.js",
       "library.spec.js",
       "look.spec.js",
+      "old-library.spec.js"
+    ],
+    "settings-2": [
+      "fractional-window.spec.js",
+      "library-records.spec.js",
       "math-layout.spec.js",
-      "old-library.spec.js",
       "publisher-sizes.spec.js",
       "reading-ruler.spec.js",
       "screen-reader.spec.js",
@@ -124,7 +127,8 @@
       "book-css-settings.spec.js",
       "book-css-stacking.spec.js",
       "book-css-fixed.spec.js",
-      "book-css-body.spec.js"
+      "book-css-body.spec.js",
+      "bookshelf.spec.js"
     ],
     "perf": [
       "pathological.spec.js"

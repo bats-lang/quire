@@ -379,7 +379,7 @@ in release_bytes(id_frozen, id_bytes) end
    so nothing can set a colour or anything else the stylesheet proves *)
 #pub datatype attr = AClass | ASelected | APressed | AValue | AControls
   | ATabindex | AValueNow | ACurrent | AGestureRegion | AHidden | ADescribedBy
-  | AChecked | ADir | ASheetSide | AExpanded | ALabel | ALook
+  | AChecked | ADir | ASheetSide | AExpanded | ALabel | ALook | ALayouts
 
 fn _attr_name (attribute: attr): $D.attribute =
   case+ attribute of
@@ -391,6 +391,7 @@ fn _attr_name (attribute: attr): $D.attribute =
   | AChecked() => $D.Aria("checked") | ADir() => $D.Dir | ASheetSide() => $D.Data("side")
   | AExpanded() => $D.Aria("expanded") | ALabel() => $D.Aria("label")
   | ALook() => $D.Data("look")
+  | ALayouts() => $D.Data("layouts")
 
 (* The attribute of element id: the literal value (non-empty) *)
 #pub fn ui_attr {id_len:pos | id_len < 256}{value_len:pos | value_len < 256}
@@ -2018,6 +2019,7 @@ implement ui_try_again_hide () = ui_show("library-try-again", false)
   | CardMenuRead
   | CardMenuInfo
   | CardMenuCollections
+  | CardMenuWant
   | CardMenuHide
   | CardMenuArchive
   | CardMenuTrash
@@ -2029,6 +2031,7 @@ implement card_menu_control_id (control) =
   | CardMenuRead() => "card-menu-read"
   | CardMenuInfo() => "card-menu-info"
   | CardMenuCollections() => "card-menu-collections"
+  | CardMenuWant() => "card-menu-want"
   | CardMenuHide() => "card-menu-hide"
   | CardMenuArchive() => "card-menu-archive"
   | CardMenuTrash() => "card-menu-trash"
@@ -2039,7 +2042,8 @@ fn _card_menu_control_after (control: card_menu_control): $R.option(card_menu_co
   | CardMenuRestore() => $R.some(CardMenuRead())
   | CardMenuRead() => $R.some(CardMenuInfo())
   | CardMenuInfo() => $R.some(CardMenuCollections())
-  | CardMenuCollections() => $R.some(CardMenuHide())
+  | CardMenuCollections() => $R.some(CardMenuWant())
+  | CardMenuWant() => $R.some(CardMenuHide())
   | CardMenuHide() => $R.some(CardMenuArchive())
   | CardMenuArchive() => $R.some(CardMenuTrash())
   | CardMenuTrash() => $R.none()
@@ -2058,7 +2062,7 @@ end
 
 (* The control whose id is bytes[at, n), if it is one *)
 #pub fn ui_card_menu_control {l:agz}{n:nat}{at:nat} (bytes: !$A.arr(byte, l, n), n: int n, at: int at): $R.option(card_menu_control)
-implement ui_card_menu_control (bytes, n, at) = _card_menu_control_from(bytes, n, at, CardMenuRestore(), 6)
+implement ui_card_menu_control (bytes, n, at) = _card_menu_control_from(bytes, n, at, CardMenuRestore(), 7)
 
 (* A book's collections' menu: a new one, done, or its backdrop, each by its element's id (collections_control_id) *)
 #pub datatype collections_control =
@@ -2175,6 +2179,7 @@ implement ui_library_search_control (bytes, n, at) = _library_search_control_fro
   | MenuAbout
   | MenuInstall
   | MenuStats
+  | MenuBookshelf
   | MenuWords
   | MenuCatalogues
   | MenuHidden
@@ -2191,6 +2196,7 @@ implement library_menu_control_id (control) =
   | MenuAbout() => "menu-about"
   | MenuInstall() => "menu-install"
   | MenuStats() => "menu-stats"
+  | MenuBookshelf() => "menu-bookshelf"
   | MenuWords() => "menu-words"
   | MenuCatalogues() => "menu-catalogues"
   | MenuHidden() => "menu-hidden"
@@ -2206,7 +2212,8 @@ fn _library_menu_control_after (control: library_menu_control): $R.option(librar
   | MenuSync() => $R.some(MenuAbout())
   | MenuAbout() => $R.some(MenuInstall())
   | MenuInstall() => $R.some(MenuStats())
-  | MenuStats() => $R.some(MenuWords())
+  | MenuStats() => $R.some(MenuBookshelf())
+  | MenuBookshelf() => $R.some(MenuWords())
   | MenuWords() => $R.some(MenuCatalogues())
   | MenuCatalogues() => $R.some(MenuHidden())
   | MenuHidden() => $R.some(MenuArchived())
@@ -2229,7 +2236,7 @@ end
 
 (* The control whose id is bytes[at, n), if it is one *)
 #pub fn ui_library_menu_control {l:agz}{n:nat}{at:nat} (bytes: !$A.arr(byte, l, n), n: int n, at: int at): $R.option(library_menu_control)
-implement ui_library_menu_control (bytes, n, at) = _library_menu_control_from(bytes, n, at, MenuSettings(), 12)
+implement ui_library_menu_control (bytes, n, at) = _library_menu_control_from(bytes, n, at, MenuSettings(), 13)
 
 (* The sort and view menu's choices, done, and its backdrop, each by its element's id (sort_menu_control_id) *)
 #pub datatype sort_menu_control =
@@ -2332,6 +2339,48 @@ end
 (* The control whose id is bytes[at, n), if it is one *)
 #pub fn ui_stats_control {l:agz}{n:nat}{at:nat} (bytes: !$A.arr(byte, l, n), n: int n, at: int at): $R.option(stats_control)
 implement ui_stats_control (bytes, n, at) = _stats_control_from(bytes, n, at, StatsGoalOff(), 7)
+
+(* The bookshelf's looks, done, and its backdrop, each by its element's id (bookshelf_control_id; keyword: bookshelf) *)
+#pub datatype bookshelf_control =
+  | BookshelfLookDark
+  | BookshelfLookPale
+  | BookshelfLookPainted
+  | BookshelfDone
+  | BookshelfPanel
+
+#pub fn bookshelf_control_id (control: bookshelf_control): [id_len:pos | id_len < 256] string id_len
+implement bookshelf_control_id (control) =
+  case+ control of
+  | BookshelfLookDark() => "bookshelf-look-dark"
+  | BookshelfLookPale() => "bookshelf-look-pale"
+  | BookshelfLookPainted() => "bookshelf-look-painted"
+  | BookshelfDone() => "bookshelf-done"
+  | BookshelfPanel() => "bookshelf-panel"
+
+(* The control after control, in the order the decoder tries them *)
+fn _bookshelf_control_after (control: bookshelf_control): $R.option(bookshelf_control) =
+  case+ control of
+  | BookshelfLookDark() => $R.some(BookshelfLookPale())
+  | BookshelfLookPale() => $R.some(BookshelfLookPainted())
+  | BookshelfLookPainted() => $R.some(BookshelfDone())
+  | BookshelfDone() => $R.some(BookshelfPanel())
+  | BookshelfPanel() => $R.none()
+
+(* The first of control and the controls after it (fuel of them at
+   most) whose id is bytes[at, n) *)
+fun _bookshelf_control_from {l:agz}{n:nat}{at:nat}{fuel:nat} .<fuel>. (bytes: !$A.arr(byte, l, n), n: int n, at: int at, control: bookshelf_control, fuel: int fuel): $R.option(bookshelf_control) = let
+  val id = bookshelf_control_id(control)
+in
+  if _id_is(bytes, n, at, id, g1u2i(string1_length(id)), 0) then $R.some(control)
+  else if fuel <= 0 then $R.none()
+  else case+ _bookshelf_control_after(control) of
+    | ~$R.some(next) => _bookshelf_control_from(bytes, n, at, next, fuel - 1)
+    | ~$R.none() => $R.none()
+end
+
+(* The control whose id is bytes[at, n), if it is one *)
+#pub fn ui_bookshelf_control {l:agz}{n:nat}{at:nat} (bytes: !$A.arr(byte, l, n), n: int n, at: int at): $R.option(bookshelf_control)
+implement ui_bookshelf_control (bytes, n, at) = _bookshelf_control_from(bytes, n, at, BookshelfLookDark(), 5)
 
 (* The dictionaries' done, and its backdrop, each by its element's id (dictionaries_control_id) *)
 #pub datatype dictionaries_control =

@@ -4,17 +4,17 @@
 
 #use array as A
 #use env as E
-#use file as F
 #use result as R
 
 staload "job_clock.sats"
 
-(* job-clock STARTED SCRATCH: prints `job took N s`, N the seconds from the modification time of the file STARTED to
-   now, which it reads as the modification time of the file SCRATCH, made (or emptied) by this call. The step of
-   check.yml that calls it passes the runner's event file (GITHUB_EVENT_PATH, written when the job starts) and a
-   file of the job's temp directory (keyword: job clock, quire#1195). Exits 1 and prints nothing on the standard
-   output when there are not two arguments, one is longer than the 4095 bytes the arguments are read in or empty,
-   or a file cannot be read or made. *)
+(* job-clock EVENT SCRATCH: prints `job took N s`, N the seconds from the modification time of the directory of the
+   file EVENT to now, which it reads as the modification time of the file SCRATCH, made (or emptied) by this call.
+   The step of check.yml that calls it passes the runner's event file (GITHUB_EVENT_PATH: the runner writes it
+   again as each step starts, and its directory keeps the time of the job's first step, keyword: job clock start,
+   quire#1437) and a file of the job's temp directory (keyword: job clock, quire#1195). Exits 1 and prints nothing
+   on the standard output when there are not two arguments, one is longer than the 4095 bytes the arguments are
+   read in or empty, EVENT names no directory, or a file cannot be read or made. *)
 
 val g_failed = ref<bool>(false)
 
@@ -25,8 +25,8 @@ fun nul_at {l:agz}{p:nat | p <= 4096} .<4096 - p>.
   else if byte2int0($A.read<byte>(buf, p)) = 0 then p
   else nul_at(buf, p + 1, k)
 
-(* src[a + i, b) copied to dst[i..], the byte after it left as the zero the array was made with *)
-fun copy_path {ls:agz}{ns:pos}{b:nat | b <= ns}{a:nat | a <= b}{ld:agz}{nd:pos | b - a < nd}{i:nat | i <= b - a} .<b - a - i>.
+(* src[a + i, b) copied to dst[i..] *)
+fun copy_path {ls:agz}{ns:pos}{b:nat | b <= ns}{a:nat | a <= b}{ld:agz}{nd:pos | b - a <= nd}{i:nat | i <= b - a} .<b - a - i>.
   (src: !$A.borrow(byte, ls, ns), a: int a, b: int b, dst: !$A.arr(byte, ld, nd), i: int i): void =
   if a + i >= b then ()
   else let
@@ -34,50 +34,31 @@ fun copy_path {ls:agz}{ns:pos}{b:nat | b <= ns}{a:nat | a <= b}{ld:agz}{nd:pos |
   in copy_path(src, a, b, dst, i + 1) end
 
 fn usage (): void = let
-  val () = prerrln! ("usage: job-clock STARTED SCRATCH")
+  val () = prerrln! ("usage: job-clock EVENT SCRATCH")
 in (!g_failed := true) end
 
 fn failed (what: string): void = let
   val () = prerrln! ("job-clock: ", what)
 in (!g_failed := true) end
 
-(* The scratch file at the path in p, made empty; its modification time is now *)
-fn touch {l:agz}{n:pos | n < 1048576}
-  (p: !$A.borrow(byte, l, n), n: int n): bool =
-  (case+ $F.file_open(p, n, $F.WriteOnly(), $F.CreateOrTruncate(), 384) of
-  | ~$R.err(_) => false
-  | ~$R.ok(fd) =>
-    (case+ $F.file_close(fd) of
-    | ~$R.ok(_) => true
-    | ~$R.err(_) => false))
-
-fn mtime_of {l:agz}{n:pos | n < 1048576}
-  (p: !$A.borrow(byte, l, n), n: int n): int =
-  (case+ $F.file_mtime(p, n) of
-  | ~$R.ok(t) => t
-  | ~$R.err(_) => let val () = failed("cannot read the modification time of a file") in 0 end)
-
-(* STARTED is bv[a, b) and SCRATCH is bv[c, d) *)
+(* EVENT is bv[a, b) and SCRATCH is bv[c, d) *)
 fn say {l:agz}{b:nat | b <= 4096}{a:nat | a < b}{d:nat | d <= 4096}{c:nat | c < d}
   (bv: !$A.borrow(byte, l, 4096), a: int a, b: int b, c: int c, d: int d): void = let
-  val sa = $A.alloc<byte>(b - a + 1)
-  val () = copy_path(bv, a, b, sa, 0)
-  val @(sfz, sbv) = $A.freeze<byte>(sa)
-  val ca = $A.alloc<byte>(d - c + 1)
+  val ea = $A.alloc<byte>(b - a)
+  val () = copy_path(bv, a, b, ea, 0)
+  val @(efz, ebv) = $A.freeze<byte>(ea)
+  val ca = $A.alloc<byte>(d - c)
   val () = copy_path(bv, c, d, ca, 0)
   val @(cfz, cbv) = $A.freeze<byte>(ca)
-  val made = touch(cbv, d - c + 1)
-  val () =
-    if made then let
-      val started = mtime_of(sbv, b - a + 1)
-      val now = mtime_of(cbv, d - c + 1)
-    in
-      if !g_failed then () else println! ("job took ", job_seconds(started, now), " s")
-    end
-    else failed("cannot make the scratch file")
-  val () = $A.drop<byte>(sfz, sbv)
+  val () = (case+ job_took(ebv, b - a, cbv, d - c) of
+    | ~JobTook(seconds) => println! ("job took ", seconds, " s")
+    | ~EventPathNoDirectory() => failed("the event file's path names no directory")
+    | ~ScratchNotMade() => failed("cannot make the scratch file")
+    | ~StartUnread() => failed("cannot read the modification time of the event file's directory")
+    | ~NowUnread() => failed("cannot read the modification time of the scratch file"))
+  val () = $A.drop<byte>(efz, ebv)
   val () = $A.drop<byte>(cfz, cbv)
-  val () = $A.free<byte>($A.thaw<byte>(sfz))
+  val () = $A.free<byte>($A.thaw<byte>(efz))
   val () = $A.free<byte>($A.thaw<byte>(cfz))
 in () end
 

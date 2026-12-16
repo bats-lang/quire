@@ -14,6 +14,8 @@ import {
 } from './helpers.js';
 import { solidPng } from './create-epub.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 /** A fixed-layout book shown a page at a time (its rendition:spread none) */
 const fixedBook = (title, count = 3, bare = []) => fixedLayoutBook(title, count, { bare, spread: 'none' });
 

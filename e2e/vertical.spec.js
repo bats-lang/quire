@@ -12,6 +12,8 @@ import {
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const verticalBook = (title) => ({ title, author: 'Vertical Tests', language: 'ja', rtl: true, rawChapters: japaneseChapters(2, 40) });
 
 const sheet = page => dialog(page, 'Reading settings');

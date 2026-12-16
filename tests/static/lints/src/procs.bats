@@ -542,6 +542,48 @@ in
     in ran_end(status, oa, 0) end
 end
 
+(* The file at the path log[0, ln) made empty, and opened for writing with the opening *)
+fn open_log {ll:agz}{lm:pos | lm <= 524288}{ln:pos | ln <= lm}
+  (log: !$A.arr(byte, ll, lm), ln: int ln, opening: $F.opening): $R.result($F.fd, $F.io_error) = let
+  val ca = exact_of(log, ln)
+  val @(fz, bv) = $A.freeze<byte>(ca)
+  val r = $F.file_open(bv, ln, $F.WriteOnly(), opening, 420)
+  val () = $A.drop<byte>(fz, bv)
+  val () = $A.free<byte>($A.thaw<byte>(fz))
+in r end
+
+(* As run_out, with the standard output and the standard error both written, in the order they come, to the file at
+   the path log[0, ln), which is made empty first (a command's whole output for a caller that reads it after the
+   command ended, as a shell's `> file 2>&1`). The status as run_out's; 2000 when the file cannot be made and 2001 when
+   the command does not start. *)
+#pub fn run_log {sn:nat | sn < 524288}{l:agz}{m:pos}{n:nat | n <= m}{ll:agz}{lm:pos | lm <= 524288}{ln:pos | ln <= lm}
+  (cmd: string sn, c: !$A.arr(byte, l, m), n: int n, log: !$A.arr(byte, ll, lm), ln: int ln): int
+
+implement run_log (cmd, c, n, log, ln) =
+  case+ open_log(log, ln, $F.CreateOrTruncate()) of
+  | ~$R.err(_) => 2000
+  | ~$R.ok(fo) =>
+    (case+ open_log(log, ln, $F.CreateOrAppend()) of
+    | ~$R.err(_) => let
+        val () = $R.discard<int><$F.io_error>($F.file_close(fo))
+      in 2000 end
+    | ~$R.ok(fe) => let
+        val (nul | pa) = $P.path_of_string_proved(cmd)
+        val @(fp, bp) = $A.barr_freeze(pa)
+        val r = $P.spawn_inherit_env_proved(nul | bp, args_of(c, n, 0), $P.dev_null(), $P.inherit_fd(fo), $P.inherit_fd(fe))
+        val () = $A.cborrow_drop(fp, bp)
+        val () = $A.barr_free($A.barr_thaw(fp))
+      in
+        case+ r of
+        | ~$R.err(_) => 2001
+        | ~$R.ok(sp) => let
+            val+ ~$P.spawn_pipes_mk(child, i, o, e) = sp
+            val+ ~$P.pipe_none() = i
+            val+ ~$P.pipe_none() = o
+            val+ ~$P.pipe_none() = e
+          in status_of($P.child_wait_outcome(child)) end
+      end)
+
 (* ============================================================
    The sha256 of a file, as 64 lowercase hex digits
    ============================================================ *)

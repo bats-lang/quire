@@ -1,26 +1,5 @@
 name: plan-gate
 
-# check.yml's `check-ready` job reads pitboss's plan check (quire#1232, keyword: plan gate), but
-# a comment or a body edit starts no `check.yml` run. So a plan check posted, edited or
-# deleted, and an edit of a pull request's body, re-run the `check-ready` job of the head's
-# newest finished `check.yml` run: green once the current Plan has a `Plan check: ok`, red
-# again when the Plan is edited after it. `pitboss recheck-ready` finds that job and re-runs it
-# alone (it needs no other job; it takes seconds). A run still going needs no re-run: its
-# `check-ready` job reads the comments when it starts.
-#
-# STOPGAP (CLAUDE.md, "Pipeline and tooling improvements belong in bats or pwa"): every
-# repository pitboss runs would copy this file, so it moves to a shared caller in
-# repository-prototype; bats-lang/repository-prototype#738 allowlists it until then, and this
-# file is deleted when that caller lands. Avenue exhausted for non-bats code: bats has no HTTP
-# client and no command that reads a comment (bats#431); the one call is pitboss, a
-# third-party tool used as it is, pinned by commit.
-#
-# The body edit is a `pull_request` event: GitHub blocks `pull_request_target` in public
-# repositories since 2026-12-02 (its runs end in startup_failure, quire#1278,
-# bats-lang/repository-prototype#876), and the one call reads no secret and needs no base
-# context, only the job's own token. The workflow checks out nothing and runs no code of the
-# pull request; a pull request of this repository runs the file as its branch has it, and the
-# token's permissions are the job's below.
 on:
   issue_comment:
     types: [created, edited, deleted]
@@ -31,9 +10,7 @@ permissions: {}
 
 jobs:
   recheck:
-    # a plan check comment of a pull request, or an edit of a pull request's body
     if: (github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, 'Plan check')) || (github.event_name == 'pull_request' && github.event.changes.body)
-    # queue flood (quire#1221): the job's group, so a skipped comment never displaces a pending recheck; a newer recheck supersedes the older
     concurrency:
       group: plan-gate-${{ github.event.issue.number || github.event.pull_request.number }}
       cancel-in-progress: true
@@ -47,4 +24,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PULL: ${{ github.event.issue.number || github.event.pull_request.number }}
-        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@7aee0c0cbb6c5cc58415f41344b8d49586625a4d" pitboss recheck-ready bats-lang/quire "$PULL" --job check-ready
+        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@0d7f0c0546a29ae096879327d814e9faf785886f" pitboss recheck-ready bats-lang/quire "$PULL" --job check-ready

@@ -283,7 +283,7 @@ class Workflow(unittest.TestCase):
         `pull_request` event has a draft, so push, schedule, workflow_dispatch and
         merge_group stay as they were."""
         self.assertEqual(re.findall(r'(?m)^    if: .*$', self.job('plan')),
-                         ["    if: github.event.action != 'destroyed'"])
+                         ["    if: ${{ !cancelled() && github.event.action != 'destroyed' }}"])
         self.assertEqual(re.findall(r'(?m)^    if: .*$', self.job('check')),
                          ["    if: always() && github.event.action != 'destroyed'"])
         self.assertIn("jobs: plan checked build\n", self.job('check'))
@@ -298,8 +298,9 @@ class Workflow(unittest.TestCase):
 
     def test_every_job_of_this_workflow_prints_how_long_it_took_in_its_last_step(self):
         """#1113 (keyword: job clock), #1195: the last step of a job, which runs always, calls the
-        bats program tools/job-clock, which prints `job took N s` (the seconds since the runner wrote
-        the event file at the job's start), so a grep of the log of each job shows the cold run of a
+        bats program tools/job-clock, which prints `job took N s` (the seconds since the job's first
+        step: the time of the event file's directory, which the runner makes then; the file itself is
+        written again as each step starts, #1437), so a grep of the log of each job shows the cold run of a
         pin move under 1800 s. No job has shell of its own for the clock. A static group or an e2e
         group the plan ended after its first step has no compiler and prints no line. The android and
         play-internal jobs call pwa's workflows and have no steps of their own."""
@@ -366,7 +367,7 @@ class Workflow(unittest.TestCase):
 
     def test_a_merge_group_plans_the_whole_check(self):
         scope = self.job('plan')[self.job('plan').index('id: scope'):]
-        self.assertIn('scripts/ci-groups.py plan-event ${{ github.event_name }}', scope)
+        self.assertIn('scripts/ci-groups.py plan-event ${{ github.event_name }} ${{ needs.queue.outputs.skip }}', scope)
         self.assertNotIn('rev-parse', scope.split('\n      - name:')[0])
 
     def test_the_base_of_each_event_is_chosen_by_ci_groups(self):
@@ -451,6 +452,46 @@ class Workflow(unittest.TestCase):
                   'static': {'rest': {'members': '', 'bats': False}, 'app': {'members': '', 'bats': False}}}
         for event in ('pull_request', 'merge_group'):
             self.assertEqual(module.jobs_of(groups, result, event), (['beta'], ['app']), event)
+
+    def test_jobs_of_for_a_commit_the_queue_passed_is_one_static_job_and_one_e2e_job(self):
+        """quire#1408 (keyword: queue memo): a push the queue passed runs no member, so it gets
+        one job of each kind and not one per group, whatever the event's own rule is."""
+        module = self.ci_groups('ci_groups_jobs_queue_passed')
+        groups = {'e2e': {'zeta': [], 'beta': []}, 'static': {'rest': [], 'app': []}}
+        result = {'e2e': {'zeta': True, 'beta': True},
+                  'static': {'rest': {'members': 'm1', 'bats': True}, 'app': {'members': 'm2', 'bats': True}}}
+        for event in ('push', 'schedule', 'workflow_dispatch'):
+            self.assertEqual(module.jobs_of(groups, result, event, True), (['beta'], ['app']), event)
+            self.assertEqual(module.jobs_of(groups, result, event), (['beta', 'zeta'], ['app', 'rest']), event)
+        self.assertEqual(len(module.jobs_of(GROUPS, result, 'push', True)[0]), 1)
+        self.assertEqual(len(module.jobs_of(GROUPS, result, 'push', True)[1]), 1)
+
+    def test_plan_event_takes_the_queues_skip_as_true_false_or_nothing(self):
+        module = self.ci_groups('ci_groups_plan_event_skip')
+        calls = []
+        with patch.object(module, 'write_plan', side_effect=lambda *args: calls.append(args) or 0):
+            for extra in ([], ['false'], ['true']):
+                self.assertEqual(module.main(['plan-event', 'push'] + extra), 0)
+            self.assertEqual(module.main(['plan-event', 'push', 'yes']), 2)
+        self.assertEqual([call[3:] for call in calls], [('push', False), ('push', False), ('push', True)])
+
+    def test_the_plan_waits_for_the_queue_and_runs_for_a_draft(self):
+        """quire#1408: the plan reads the queue's skip, and a draft's skipped `queue` does not skip it."""
+        plan = self.job('plan')
+        self.assertRegex(plan, r'(?m)^    needs: queue$')
+        self.assertIn("if: ${{ !cancelled() && github.event.action != 'destroyed' }}", plan)
+
+    def test_main_takes_every_memo_of_the_queue_run_in_one_job_and_saves_them_as_one_cache(self):
+        """quire#1408: one download of `static-memo-*` and one save, not a step per group; a run of
+        a pull request or a merge group restores that cache and then its group's own."""
+        static = self.job('static')
+        self.assertIn('pattern: static-memo-*', static)
+        self.assertIn('name: static-memo-all', static)
+        self.assertIn("if: github.event_name == 'push' && steps.take.outcome == 'success'", static)
+        self.assertLess(static.index('name: static-memo-all\n          path: ${{ runner.temp }}/quire-static/memos\n'),
+                        static.index('name: static-memo-${{ matrix.group }}\n          path: ${{ runner.temp }}/quire-static/memos/static-memo-${{ matrix.group }}'))
+        self.assertIn('QUIRE_STATIC_MEMO: ${{ runner.temp }}/quire-static/memos/static-memo-${{ matrix.group }}', static)
+        self.assertNotIn('quire-static/memo\n', static)
 
     def test_both_matrices_read_the_jobs_of_the_plan(self):
         text = (ROOT / '.github' / 'workflows' / 'check.yml').read_text()
@@ -1063,6 +1104,56 @@ class ListedFixtures(unittest.TestCase):
         for line in ('check', 'accept/', 'e2e/x.spec.js', 'accept/a/b'):
             with self.subTest(line), self.assertRaises(RuntimeError):
                 self.module().listed_fixtures(['a'], '/r', {}, self.bats(f'accept/x\n{line}\n'))
+
+
+class SettingsParallel(unittest.TestCase):
+    """parallel-tests (quire#1468): a settings group's spec file lets each test take a worker's turn."""
+
+    CONFIGURE = "test.describe.configure({ mode: 'parallel' });"
+
+    def settings_specs(self):
+        return [name for group, members in GROUPS['e2e'].items() if group.startswith('settings') for name in members]
+
+    def test_the_settings_specs_are_found(self):
+        self.assertGreater(len(self.settings_specs()), 0)
+
+    def test_every_settings_spec_schedules_its_tests_one_at_a_time(self):
+        for name in self.settings_specs():
+            with self.subTest(name):
+                self.assertIn(self.CONFIGURE, (ROOT / 'e2e' / name).read_text())
+
+    def test_no_settings_spec_asks_for_serial_order(self):
+        for name in self.settings_specs():
+            with self.subTest(name):
+                self.assertNotIn("mode: 'serial'", (ROOT / 'e2e' / name).read_text())
+
+
+class SettingsShard(unittest.TestCase):
+    """quire#1454 (keyword: settings shard): the settings group of e2e specs is split so each part's summed per-test time,
+    taken from the slower hosted machine's run (tests/static/settings-timings.json), is within 25% of the others', and
+    each part is well under the 26.2 minutes the one group took there (4 workers: the sum divided by 4 is the least wall time)."""
+
+    def parts(self):
+        return {name: members for name, members in GROUPS['e2e'].items() if name == 'settings' or re.fullmatch(r'settings-\d+', name)}
+
+    def timings(self):
+        return json.loads((ROOT / 'tests' / 'static' / 'settings-timings.json').read_text())['seconds']
+
+    def test_the_settings_specs_are_in_more_than_one_group(self):
+        self.assertGreater(len(self.parts()), 1)
+
+    def test_every_spec_of_a_part_has_a_time_and_every_time_a_spec(self):
+        listed = [spec for members in self.parts().values() for spec in members]
+        self.assertEqual(sorted(listed), sorted(self.timings()))
+
+    def test_the_parts_are_within_25_percent_of_each_other(self):
+        sums = [sum(self.timings()[spec] for spec in members) for members in self.parts().values()]
+        self.assertLessEqual(max(sums), 1.25 * min(sums), sums)
+
+    def test_each_part_runs_in_less_than_the_old_group_on_the_slower_machine(self):
+        old_wall = 26.2 * 60
+        for name, members in self.parts().items():
+            self.assertLess(sum(self.timings()[spec] for spec in members) / 4, old_wall / 2, name)
 
 
 def strip_hash_comments(text):

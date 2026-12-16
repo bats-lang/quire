@@ -7,6 +7,8 @@ import { test, expect } from './fixtures.js';
 import { legacyLibrary, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 import { start, cards, titles } from './helpers.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const books = [
   { idHigh: 0x1234567, idLow: 0x0abcdef, title: 'Alpha Tales', author: 'Ann Writer' },
   { idHigh: 0x3456789, idLow: 0x2cdef01, title: 'Gamma Days', author: 'Cy Penn' },

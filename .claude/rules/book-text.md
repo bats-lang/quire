@@ -23,17 +23,6 @@ paths:
 
 ## Encodings and languages (#436)
 
-**Text documents are read as UTF-8 whatever they are encoded in**
-(`src/text_encoding.bats`, tables in `src/text_tables.bats` made by
-`scripts/gen-encodings.py`). Every document that is text (container, package,
-navigation document, content document, overlay, encryption.xml; not an image,
-font or audio) goes through `take_text` (`src/book.bats`): a byte order mark says
-the encoding (UTF-8's is dropped, UTF-16 either way becomes UTF-8), so does `<`
-and a null byte; else the XML declaration's `encoding` by the WHATWG labels
-(`iso-8859-1`, `latin1`, `us-ascii` are windows-1252, as in a browser) for UTF-8
-or a single-byte encoding with a table here (windows-1250 to 1257, ISO-8859-2, 5,
-7, 8, 15, KOI8-R); else UTF-8.
-
 * A document that is not UTF-8, or an encoding with no table (Shift_JIS, GBK) in
   a document that is not ASCII only, is refused ("Chapter N of this book could
   not be read", `PlanRefused`): XML calls it fatal, and a guess is mojibake. A
@@ -58,18 +47,6 @@ that says another language, inside a block, is a block of its own (`_runs_node`,
 
 ## What a text document needs, as a relation over its cells (#845, a piece of #608)
 
-`src/text_relation.bats` states `text_plan_of`'s decision and the conversion `text_convert_into` makes as
-`TEXTOF(cells, plan, output)` over the cells of array's `barr` (`NTH`, `CLEN`), and proves a second
-implementation of them that takes a `cborrow`: `text_plan_proved` (the plan and its relation),
-`text_convert_size` (how many bytes the conversion makes, with the relation) and `text_convert_fill`
-(writes them into an array whose cells then hold them: `HOLDS`). `text_plan_of`, `text_converted_size`
-and `text_convert_into` (plain `borrow`, no cells in their types) stay beside them, marked deprecated, until
-the last caller of `take_text` has moved to the proved ones (`take_text_proved` of #848 is beside `take_text`, below; the five chapter
-loads of `src/reader.bats` moved in #849, and the callers that remain, the font cipher, the spine, the overlay's SMIL and the note
-in `src/reader.bats` and those in `src/import.bats`, `src/toc.bats` and `src/publisher_size.bats`, are a ticket of their own);
-the removal of the old forms is quire#865 (p2). The two are
-separate code with the same structure; that they decide alike is neither proved nor yet tested:
-`e2e/encodings.spec.js` reads the chapters through the proved ones (#849) and the other documents through the old ones.
 What is proved is each relation's functionality and that the proved functions return
 the relation of the bytes they read and write the bytes the relation says. The output array is the
 caller's, as a `barr` (its cells model reaches 1048576 bytes with `barr_alloc`; `barr_of_arr` and
@@ -222,11 +199,6 @@ is not restyled; a load that cannot make its map shows the chapter without sizes
 
 ## An entry's text with INFLATES and TEXTOF (#848, a piece of #608; keyword: text-proved)
 
-`src/text_proved.bats` has `take_text_proved`, beside `take_text` (which stays and is not changed): it takes an
-entry's data, a `barr` of `n` bytes (any size; over 1048576 it is a piece of an arena) whose cells `cs` are in its type, and its
-method as `entry_method(kind)` (`entry_method_of` makes it from zip's `compression`), and gives the array back with a
-`text_taken(kind, cs)`:
-
 * **Taken** (`TextTaken`): `INFLATES(kind, cs, output)` (zip's relation), `TEXTOF(output, plan, TOUT_bytes(octets))`
   (text_relation's) and the text's array holds exactly the octets (`HOLDS(text, 0, octets, count)`), over the same
   `output` cells. A deflated entry is inflated by zip's `inflate_cells_proved` (the in-memory decoder that returns
@@ -257,14 +229,6 @@ method as `entry_method(kind)` (`entry_method_of` makes it from zip's `compressi
   `tests/static/accept/text-proved-two-takes-one-text` takes one entry twice and applies it;
   `reject/text-proved-functional-other-entry` (two entries' cells), `-other-method` (stored and deflated) and
   `reject/text-proved-held-other-octets` (a text array claimed to hold other octets) refuse the misuse.
-* **The array is a `barr`** (an arena piece lent as one when the text is over 1 MiB, `TextTaken`'s `text_owner`); a caller that
-  reads it with a plain borrow freezes it and takes `cborrow_view`. The five chapter loads of `src/reader.bats` call it
-  (#849: render and the facing page by `take_text_proved_sum`, which checks the entry's CRC-32 on the inflated cells,
-  search, the places pass and read aloud by `take_text_proved`); the other callers of `take_text` (the font cipher, the
-  spine, the overlay's SMIL, the note, `src/import.bats`, `src/toc.bats`, `src/publisher_size.bats`) are a ticket of
-  their own, and `take_text` and the platform's `decompress` stay until then. A walk of the text takes the proof of the
-  take (`TAKEN`: the `INFLATES`, `TEXTOF` and `HOLDS` of the `TextTaken` as one proof), and `pieces_of_taken_functional`
-  (`src/cut.bats`) shows that two takes of one entry by one method are cut alike (`.claude/rules/book-memory.md`).
 * **Tested, not proved:** that `inflate_cells_proved` and `text_plan_proved` run as their relations say is each
   package's own (zip's `tests/dynamic/inflate`, this module's functions are the text_relation ones above); the glue
   here (the freeze and thaw, the copy of a stored entry, the sum's check of `take_text_proved_sum`) is run by the five

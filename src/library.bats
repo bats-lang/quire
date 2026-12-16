@@ -120,7 +120,11 @@ implement shelf_of_code (code) =
   (* the direction of the title and of the author as the package gives them,
      title * 1 + author * 4, each 0 unset, 1 ltr, 2 rtl, 3 auto: decoded once,
      into a text_direction, by _direction_of_code *)
-  text_directions = Int
+  text_directions = Int,
+  (* the want-to-read mark, 1 marked, 0 not, and when it last changed (a
+     stamp, 0 never), which sync compares (the latest change wins) *)
+  want_to_read = Int,
+  want_modified = Int
 }
 
 (* A book: its title and author (1 to 255 bytes), its series' name (0
@@ -380,7 +384,7 @@ in
           minutes_read = nums.minutes_read, pages_read = nums.pages_read, finished_at = nums.finished_at,
           shelf_modified = nums.shelf_modified, collections_modified = nums.collections_modified,
           finished_modified = nums.finished_modified, minutes_elsewhere = nums.minutes_elsewhere, pages_elsewhere = nums.pages_elsewhere,
-          place_modified = nums.place_modified, place_declined = stamp, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions })
+          place_modified = nums.place_modified, place_declined = stamp, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified })
       in lib_save() end)
 end
 
@@ -397,7 +401,7 @@ fun _elsewhere_clear {count:nat} .<count>. (books: !books(count)): void =
         file_size = nums.file_size, cover = nums.cover, done = nums.done, series_position = nums.series_position, collections = nums.collections, minutes_read = nums.minutes_read, pages_read = nums.pages_read, finished_at = nums.finished_at,
         shelf_modified = nums.shelf_modified, collections_modified = nums.collections_modified,
         finished_modified = nums.finished_modified, minutes_elsewhere = 0, pages_elsewhere = 0,
-        place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions }
+        place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified }
       prval () = fold@(book)
       val () = _elsewhere_clear(rest)
       prval () = fold@(books)
@@ -423,7 +427,7 @@ implement lib_elsewhere_add (index, minutes, pages) =
     shelf_modified = nums.shelf_modified, collections_modified = nums.collections_modified,
     finished_modified = nums.finished_modified, minutes_elsewhere = nums.minutes_elsewhere + minutes,
     pages_elsewhere = nums.pages_elsewhere + ((if pages > 0 then pages else 0): Int),
-    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions }))
+    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified }))
 
 (* source[j, source_len) into dest[start + j, start + source_len) *)
 fun _copy {source_loc,dest_loc:agz}{source_len,source_size,dest_size:nat | source_len <= source_size}
@@ -618,7 +622,7 @@ in
       chapter = 0, chapters = 0, page = 0, pages = 0, anchor = ~1, file_size = file_size, cover = cover, done = 0,
       series_position = series_index, collections = 0, minutes_read = 0, pages_read = 0, finished_at = 0,
       shelf_modified = 0, collections_modified = 0, finished_modified = 0, minutes_elsewhere = 0, pages_elsewhere = 0,
-      place_modified = 0, place_declined = 0, progress_weighted = 0, text_directions = text_directions
+      place_modified = 0, place_declined = 0, progress_weighted = 0, text_directions = text_directions, want_to_read = 0, want_modified = 0
     }: bnums
     val () = lib_put(LibCell(books_cons(Book(title, title_len, author, author_len, series, series_len, nums), books), count + 1))
   in key end
@@ -811,7 +815,7 @@ implement lib_set_shelf (index, shelf) = let
     file_size = nums.file_size, cover = nums.cover, done = nums.done, series_position = nums.series_position, collections = nums.collections, minutes_read = nums.minutes_read, pages_read = nums.pages_read, finished_at = nums.finished_at,
     shelf_modified = stamp_now(), collections_modified = nums.collections_modified, finished_modified = nums.finished_modified,
     minutes_elsewhere = nums.minutes_elsewhere, pages_elsewhere = nums.pages_elsewhere,
-    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions }))
+    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified }))
   val () = lib_save()
 in lib_render() end
 
@@ -1043,7 +1047,7 @@ fun _trash_all {i,count:nat | i <= count} .<count - i>. (i: int i, count: int co
       file_size = nums.file_size, cover = nums.cover, done = nums.done, series_position = nums.series_position, collections = nums.collections, minutes_read = nums.minutes_read, pages_read = nums.pages_read, finished_at = nums.finished_at,
       shelf_modified = stamp_now(), collections_modified = nums.collections_modified, finished_modified = nums.finished_modified,
       minutes_elsewhere = nums.minutes_elsewhere, pages_elsewhere = nums.pages_elsewhere,
-    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions }))
+    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified }))
   in _trash_all(i + 1, count) end
 
 (* Each book of shelved put back on its shelf *)
@@ -1058,7 +1062,7 @@ fun _unshelve {count:nat} .<count>. (shelved: shelved_list(count)): void =
           file_size = nums.file_size, cover = nums.cover, done = nums.done, series_position = nums.series_position, collections = nums.collections, minutes_read = nums.minutes_read, pages_read = nums.pages_read, finished_at = nums.finished_at,
           shelf_modified = stamp_now(), collections_modified = nums.collections_modified, finished_modified = nums.finished_modified,
           minutes_elsewhere = nums.minutes_elsewhere, pages_elsewhere = nums.pages_elsewhere,
-    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions })) else ())
+    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified })) else ())
     in _unshelve(rest) end
 
 (* The key and shelf of each book in the Trash from i on, added to shelved *)
@@ -1084,7 +1088,7 @@ fun _restore_trashed {i,count:nat | i <= count} .<count - i>. (i: int i, count: 
           file_size = nums.file_size, cover = nums.cover, done = nums.done, series_position = nums.series_position, collections = nums.collections, minutes_read = nums.minutes_read, pages_read = nums.pages_read, finished_at = nums.finished_at,
           shelf_modified = stamp_now(), collections_modified = nums.collections_modified, finished_modified = nums.finished_modified,
           minutes_elsewhere = nums.minutes_elsewhere, pages_elsewhere = nums.pages_elsewhere,
-          place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions })
+          place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified })
         else ())
   in _restore_trashed(i + 1, count) end
 
@@ -1489,7 +1493,7 @@ fun _stamp_members {count:nat} .<count>. (books: !books(count), collection: int)
         file_size = nums.file_size, cover = nums.cover, done = nums.done, series_position = nums.series_position, collections = nums.collections, minutes_read = nums.minutes_read, pages_read = nums.pages_read, finished_at = nums.finished_at,
         shelf_modified = nums.shelf_modified, collections_modified = stamp_now(),
         finished_modified = nums.finished_modified, minutes_elsewhere = nums.minutes_elsewhere, pages_elsewhere = nums.pages_elsewhere,
-    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions } else ())
+    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified } else ())
       prval () = fold@(book)
       val () = _stamp_members(rest, collection)
       prval () = fold@(books)
@@ -1575,7 +1579,7 @@ fun _map_collections {count:nat} .<count>. (books: !books(count), change: !regro
         shelf_modified = nums.shelf_modified,
         collections_modified = (if membership <> nums.collections then stamp_now() else nums.collections_modified),
         finished_modified = nums.finished_modified, minutes_elsewhere = nums.minutes_elsewhere, pages_elsewhere = nums.pages_elsewhere,
-    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions }
+    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified }
       prval () = fold@(book)
       val () = _map_collections(rest, change)
       prval () = fold@(books)
@@ -1764,7 +1768,7 @@ implement lib_coll_toggle (index, collection) =
       collections = (if on then nums.collections - _collection_bit(collection) else nums.collections + _collection_bit(collection)), minutes_read = nums.minutes_read, pages_read = nums.pages_read, finished_at = nums.finished_at,
       shelf_modified = nums.shelf_modified, collections_modified = stamp_now(), finished_modified = nums.finished_modified,
       minutes_elsewhere = nums.minutes_elsewhere, pages_elsewhere = nums.pages_elsewhere,
-    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions }))
+    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified }))
   in lib_save() end
 
 (* Collection deleted, with an Undo offer that puts it back: its books
@@ -1991,7 +1995,7 @@ fn _image_of_book (book: !book, position: Int): [x:bookx] book_imaged(x) = let
     id_high = nums.id_high, id_low = nums.id_low, collections = nums.collections, collections_modified = nums.collections_modified,
     minutes_elsewhere = nums.minutes_elsewhere, pages_elsewhere = nums.pages_elsewhere, finished_at = nums.finished_at,
     finished_modified = nums.finished_modified, position = position, chapter = nums.chapter, chapters = nums.chapters, page = nums.page, pages = nums.pages,
-    anchor = nums.anchor, place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, series_number = _series_whole(nums.series_position), series_position = _series_stored(nums.series_position),
+    anchor = nums.anchor, place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified, series_number = _series_whole(nums.series_position), series_position = _series_stored(nums.series_position),
     shelf = shelf_code(nums.shelf), added = nums.added, opened = nums.opened, shelf_modified = nums.shelf_modified,
     file_size = nums.file_size, cover = image_code(nums.cover), done = nums.done, minutes_read = nums.minutes_read,
     pages_read = nums.pages_read
@@ -2047,7 +2051,7 @@ fn _book_of_image {x:bookx} (image: !book_image(x)): book = let
     pages_read = stored.pages_read, finished_at = stored.finished_at, shelf_modified = stored.shelf_modified,
     collections_modified = stored.collections_modified, finished_modified = stored.finished_modified,
     minutes_elsewhere = stored.minutes_elsewhere, pages_elsewhere = stored.pages_elsewhere,
-    place_modified = stored.place_modified, place_declined = stored.place_declined, progress_weighted = stored.progress_weighted, text_directions = stored.text_directions
+    place_modified = stored.place_modified, place_declined = stored.place_declined, progress_weighted = stored.progress_weighted, text_directions = stored.text_directions, want_to_read = stored.want_to_read, want_modified = stored.want_modified
   }: bnums
 in Book(title, title_len, author, author_len, series, series_len, nums) end
 
@@ -2482,7 +2486,7 @@ fun _parse_books {l:agz}{owner:addr}{n:nat}{start:nat | start <= n}{parsed:nat |
           cover = image_of_code($AR.low_byte(cover_done)), done = $AR.band_g1($AR.low_byte($AR.bsr_int_int(cover_done, 8)), 1),
           series_position = 0, collections = 0, minutes_read = 0, pages_read = 0, finished_at = 0,
           shelf_modified = 0, collections_modified = 0, finished_modified = 0, minutes_elsewhere = 0, pages_elsewhere = 0,
-          place_modified = 0, place_declined = 0, progress_weighted = 0, text_directions = 0
+          place_modified = 0, place_declined = 0, progress_weighted = 0, text_directions = 0, want_to_read = 0, want_modified = 0
         }: bnums
         (* QLB2 has the series after; QLB3, then the collections; QLB1,
            neither *)
@@ -2520,7 +2524,7 @@ fun _parse_books {l:agz}{owner:addr}{n:nat}{start:nat | start <= n}{parsed:nat |
                another device read that was declined here *)
             place_modified = (if version >= 6 then (if series_at + 49 + series_len <= n then _int32_at(buf, series_at + 41 + series_len) else 0) else 0): Int,
             place_declined = (if version >= 6 then (if series_at + 49 + series_len <= n then _int32_at(buf, series_at + 45 + series_len) else 0) else 0): Int,
-            progress_weighted = 0, text_directions = 0
+            progress_weighted = 0, text_directions = 0, want_to_read = 0, want_modified = 0
           }: bnums
         in _parse_books(buf, n, series_at + tail + series_len,
              books_cons(Book(title, title_len, author, author_len, series, series_len, nums), books), parsed + 1, version) end
@@ -3991,5 +3995,110 @@ implement size_text (buf, bytes) =
     val () = $A.set<byte>(buf, digits_end + 3, $A.int2byte(77))
     val () = $A.set<byte>(buf, digits_end + 4, $A.int2byte(66))
   in digits_end + 5 end
+
+(* ============================================================
+   The bookshelf (keyword: bookshelf): the want-to-read mark, and the
+   spines of the books read and wanted
+   ============================================================ *)
+
+(* Whether the book at index is marked want to read *)
+#pub fn lib_want_has {index:int} (index: int index): bool
+
+implement lib_want_has (index) =
+  case+ lib_nums(index) of
+  | ~$R.none() => false
+  | ~$R.some(nums) => nums.want_to_read > 0
+
+(* Marks the book at index want to read, or takes the mark off when it has it, dated so that sync's latest change wins *)
+#pub fn lib_want_toggle {index:int} (index: int index): void
+
+implement lib_want_toggle (index) = let
+  val () = (case+ lib_nums(index) of ~$R.none() => () | ~$R.some(nums) => lib_nums_set(index, @{
+    key = nums.key, id_high = nums.id_high, id_low = nums.id_low, shelf = nums.shelf, added = nums.added, opened = nums.opened,
+    chapter = nums.chapter, chapters = nums.chapters, page = nums.page, pages = nums.pages, anchor = nums.anchor,
+    file_size = nums.file_size, cover = nums.cover, done = nums.done, series_position = nums.series_position,
+    collections = nums.collections, minutes_read = nums.minutes_read, pages_read = nums.pages_read, finished_at = nums.finished_at,
+    shelf_modified = nums.shelf_modified, collections_modified = nums.collections_modified, finished_modified = nums.finished_modified,
+    minutes_elsewhere = nums.minutes_elsewhere, pages_elsewhere = nums.pages_elsewhere,
+    place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted,
+    text_directions = nums.text_directions, want_to_read = (if nums.want_to_read > 0 then 0 else 1), want_modified = stamp_now() }))
+in lib_save() end
+
+(* Which shelf of the bookshelf a book stands on: read (finished), wanted (marked and not finished), or neither; a book in
+   the Trash or archived is on none *)
+datatype shelved = ShelvedRead | ShelvedWanted | NotShelved
+
+fn _shelved_of (nums: bnums): shelved =
+  case+ nums.shelf of
+  | Trash() => NotShelved()
+  | Archived() => NotShelved()
+  | _ => (case+ lib_reading_state(nums) of
+    | StateFinished() => ShelvedRead()
+    | _ => if nums.want_to_read > 0 then ShelvedWanted() else NotShelved())
+
+(* The spine of book, numbered index, in the list of its shelf (read when read): its colour one of four by its id, its
+   title and author written up its back *)
+fn _spine_put {index:nat}{title_loc,author_loc:agz}{title_len,author_len:pos | title_len < 256; author_len < 256}
+  (title: !$A.arr(byte, title_loc, title_len), title_len: int title_len, author: !$A.arr(byte, author_loc, author_len),
+   author_len: int author_len, nums: bnums, index: int index, read: bool): void = let
+  val @(spine_id, spine_id_len) = nid_make("shelf-spine", index)
+  val colour = $AR.band_int_int(nums.id_low, 3)
+  val () = (if read then
+      (if colour = 0 then ui_item_n("bookshelf-read", spine_id, spine_id_len, "spine spine0")
+       else if colour = 1 then ui_item_n("bookshelf-read", spine_id, spine_id_len, "spine spine1")
+       else if colour = 2 then ui_item_n("bookshelf-read", spine_id, spine_id_len, "spine spine2")
+       else ui_item_n("bookshelf-read", spine_id, spine_id_len, "spine spine3"))
+    else
+      (if colour = 0 then ui_item_n("bookshelf-want", spine_id, spine_id_len, "spine spine0")
+       else if colour = 1 then ui_item_n("bookshelf-want", spine_id, spine_id_len, "spine spine1")
+       else if colour = 2 then ui_item_n("bookshelf-want", spine_id, spine_id_len, "spine spine2")
+       else ui_item_n("bookshelf-want", spine_id, spine_id_len, "spine spine3")))
+  val @(parent_id, parent_id_len) = nid_make("shelf-spine", index)
+  val @(title_id, title_id_len) = nid_make2("shelf-spine", index, "-title")
+  val () = ui_add_nn(parent_id, parent_id_len, title_id, title_id_len, TDiv)
+  val @(title_id, title_id_len) = nid_make2("shelf-spine", index, "-title")
+  val () = ui_attr_n(title_id, title_id_len, AClass, "stitle")
+  val title_text = $A.alloc<byte>(title_len)
+  val () = _copy(title, title_len, title_text, 0, 0)
+  val @(title_id, title_id_len) = nid_make2("shelf-spine", index, "-title")
+  val () = ui_text_n_buf(title_id, title_id_len, title_text, title_len)
+  val @(parent_id, parent_id_len) = nid_make("shelf-spine", index)
+  val @(author_id, author_id_len) = nid_make2("shelf-spine", index, "-author")
+  val () = ui_add_nn(parent_id, parent_id_len, author_id, author_id_len, TDiv)
+  val @(author_id, author_id_len) = nid_make2("shelf-spine", index, "-author")
+  val () = ui_attr_n(author_id, author_id_len, AClass, "sauthor")
+  val author_text = $A.alloc<byte>(author_len)
+  val () = _copy(author, author_len, author_text, 0, 0)
+  val @(author_id, author_id_len) = nid_make2("shelf-spine", index, "-author")
+in ui_text_n_buf(author_id, author_id_len, author_text, author_len) end
+
+(* The spine of book, numbered index, on the shelf it stands on, if any *)
+fn _spine {index:nat} (book: !book, index: int index): void = let
+  val+ Book(title, title_len, author, author_len, _, _, nums) = book
+in
+  case+ _shelved_of(nums) of
+  | ShelvedRead() => _spine_put(title, title_len, author, author_len, nums, index, true)
+  | ShelvedWanted() => _spine_put(title, title_len, author, author_len, nums, index, false)
+  | NotShelved() => ()
+end
+
+fun _spines {count:nat}{index:nat} .<count>. (books: !books(count), index: int index): void =
+  case+ books of
+  | books_nil() => ()
+  | books_cons(book, rest) => let
+      val () = _spine(book, index)
+    in _spines(rest, index + 1) end
+
+(* The bookshelf's two shelves made again: a spine for each book read and each book wanted *)
+#pub fn lib_bookshelf_render (): void
+
+implement lib_bookshelf_render () = let
+  val () = ui_clear("bookshelf-read")
+  val () = ui_clear("bookshelf-want")
+  val library = lib_take()
+  val+ @LibCell(books, _) = library
+  val () = _spines(books, 0)
+  prval () = fold@(library)
+in lib_put(library) end
 
 end (* #target wasm *)
