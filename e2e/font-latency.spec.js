@@ -4,6 +4,7 @@
 
 import { test, expect } from './fixtures.js';
 import { start, readBook, chapters, bookPage, dialog, openSettings } from './helpers.js';
+import { timersDrained } from './quiet.js';
 
 const counted = page => page.locator('#reader').getAttribute('data-counted').then(Number);
 
@@ -59,3 +60,39 @@ for (const [family, reading, counts] of [['Literata', 'Inter', false], ['Inter',
     else expect(after, 'whole-chapter counts after the face arrived').toBe(before);
   });
 }
+
+// quire#1450 item 2, a face that arrives: a font whose face is not loaded is chosen, and when the face arrives the text is shown in
+// it with no whole-chapter count before the first frame after, on a large chapter. The face's file is held until the count the
+// tap began is over, so the arrival is after it (an order of events, no clock); the count is read as the page's loadingdone of
+// that face is told (a listener put before the app's), and as of the first frame after it.
+test('large chapter: no whole-chapter count runs before the first frame in a face that arrives (quire#1450)', async ({ page }) => {
+  test.setTimeout(240000);
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let asked = 0;
+  await page.context().route('**/atkinson-400-normal.woff2', async route => { asked++; await held; await route.continue(); });
+  await page.addInitScript(() => {
+    window.countedAtArrival = null;
+    window.countedAtFrame = null;
+    document.fonts.addEventListener('loadingdone', event => {
+      if (window.countedAtArrival !== null || !event.fontfaces.some(face => /Atkinson/.test(face.family))) return;
+      window.countedAtArrival = Number(document.getElementById('reader').getAttribute('data-counted'));
+      requestAnimationFrame(() => { window.countedAtFrame = Number(document.getElementById('reader').getAttribute('data-counted')); });
+    });
+  });
+  await start(page);
+  await readBook(page, { title: 'Faces arrive', author: 'Font Tests', rawChapters: chapters(1, 4000) });
+  await openSettings(page);
+  const before = await counted(page);
+  await dialog(page, 'Reading settings').getByRole('button', { name: 'Atkinson', exact: true }).click();
+  // what the tap began has ended: the recounts after it (a chain of the app's short timers) are over
+  await timersDrained(page, { timeout: 120000 });
+  expect(asked, 'the face was asked for').toBeGreaterThan(0);
+  const tapped = await counted(page);
+  release();
+  await expect.poll(() => page.evaluate(() => window.countedAtFrame), { timeout: 120000 }).not.toBeNull();
+  const [arrival, frame] = await page.evaluate(() => [window.countedAtArrival, window.countedAtFrame]);
+  console.log(`arrive: counted ${before} before the tap, ${tapped} after its count, ${arrival} as the face arrived, ${frame} at the first frame after, ${await counted(page)} now`);
+  expect(arrival, 'nothing counted between the tap\'s count and the arrival').toBe(tapped);
+  expect(frame, 'whole-chapter counts before the first frame in the face that arrived').toBe(arrival);
+});

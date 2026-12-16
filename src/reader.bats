@@ -6967,7 +6967,7 @@ fn _land_delta (delta: Int): void =
 (* Loads a chapter (from 0) and shows its page, or the page of
    content node anchor (see _show_target); the promise resolves with how
    the load went *)
-fn _goto (chapter: Int, page: Int, anchor: Int): $P.promise(load_outcome, $P.Chained) = let
+fn _goto_relaid (chapter: Int, page: Int, anchor: Int, relaid: bool): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
   val token = _jump_begin()
   (* the chapter at its first page is made in slices (keyword: render-slice) *)
@@ -6986,10 +6986,17 @@ in
       val () = _slice_to_target((if delta > 0 && _land_page(wish, page) >= 0 then _land_page(wish, page) + delta else _land_page(wish, page)), _land_anchor(wish, anchor))
       val () = _show_target(_land_page(wish, page), _land_anchor(wish, anchor))
       val () = _land_delta(delta)
-      val () = _settle_start(_settle_anchor(wish, delta, anchor))
+      (* a chapter laid out anew whose count is whole already: opening, the page the place was kept on, as the whole layout does
+         (keyword: relayout-sliced); else the last slice's count does it (_recount_once) *)
+      val opening = (if relaid && wish < 0 && delta = 0 && ~(!_count_pending) then
+        (case+ reading_get() of @(_, page_count, _, _) => _opening_pages(page_count)) else false): bool
+      val () = (if opening then _show_kept(!_dated_page, _opening_anchor()) else ())
+      val () = _settle_start(if opening then _opening_anchor() else _settle_anchor(wish, delta, anchor))
     in $P.ret<load_outcome>(result) end
   end)
 end
+
+fn _goto (chapter: Int, page: Int, anchor: Int): $P.promise(load_outcome, $P.Chained) = _goto_relaid(chapter, page, anchor, false)
 
 (* Loads a chapter and shows the page of its element whose id is
    fragment[0, fragment_len) (the first page when there is none); frees fragment *)
@@ -7264,17 +7271,15 @@ end
 (* Lays the chapter out again (the window or the type changed), keeping
    the page on which the content at the page's top is; anew: the type or
    a face changed, which the inputs of the layout held do not name *)
-(* Whether the layout asked for is the one a face that arrived makes (reader_relayout_arrived): it is counted whole as it was, the
-   place the reader is at is the page's own and the face has changed what the first slice would hold (keyword: relayout-sliced) *)
-val _arriving = ref<bool>(false)
-
-fn _relayout (anew: bool): void = let
+(* face: the reading font was chosen, or a face arrived; only those are made again in slices, every other layout anew (a mode, a
+   size) is counted whole as before, which is faster for them than a chapter made again (keyword: relayout-sliced) *)
+fn _relayout_as (anew: bool, face: bool): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
   (* a type or a face changed in a chapter of many nodes: it is laid out again in slices, not counted whole in this task
      (keyword: relayout-sliced, quire#1450), so the slices pending are not completed first; a chapter still being opened has no
      counted place to keep, and a place with no node to land on is not found in the first slice, so those are completed first, as before *)
-  val sliced = (anew && ~(!_arriving) && ~_is_fixed() && ~(!_count_pending) && (!_anchor_kept >= 0 || !_anchor_last >= 0) && !_content_count > SLICE_FIRST_NODES): bool
+  val sliced = (face && anew && ~_is_fixed() && ~(!_count_pending) && (!_anchor_kept >= 0 || !_anchor_last >= 0) && !_content_count > SLICE_FIRST_NODES): bool
   val () = (if sliced then () else _complete_now())
 in
   (* no chapter shown yet (a reload, a first open): nothing is laid out, and the chapter measures itself as it is shown;
@@ -7290,7 +7295,9 @@ in
     (* the chapter is made again in the new face, its first slice shown at the place kept, the rest a slice at a time
        with the browser's task between them, counted whole when the last is in (keyword: render-slice): the indicator
        says the place without a total until then *)
-    case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto(chapter - 1, page, anchor))
+    (* a jump under way lays the chapter out in the faces there are as it lands: a second load would take the slicing it asked for *)
+    if !_jump_open then ()
+    else case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto_relaid(chapter - 1, page, anchor, true))
   end
   else let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
@@ -7309,6 +7316,8 @@ in
     else _show_kept(page, anchor)
   end
 end
+
+fn _relayout (anew: bool): void = _relayout_as(anew, false)
 
 (* Laid out anew because the app's bars were shown or hidden (the area's insets changed, quire#356): not a page turned, so
    bars the system brought back are not hidden again by it *)
@@ -9111,12 +9120,9 @@ end
 #pub fun reader_relayout (): void
 implement reader_relayout () = _relayout(true)
 
-(* The same for a face that arrived (quire#1450): counted whole, as before *)
-#pub fun reader_relayout_arrived (): void
-implement reader_relayout_arrived () = let
-  val () = !_arriving := true
-  val () = _relayout(true)
-in !_arriving := false end
+(* The same for the reading font chosen, or a face that arrived: made again in slices (keyword: relayout-sliced, quire#1450) *)
+#pub fun reader_relayout_face (): void
+implement reader_relayout_face () = _relayout_as(true, true)
 
 (* A relayout asked for after the area changed (bars: by the app's bars): its number, which the wait's end gives back
    (reader_relayout_due); a move of the reader's before the end does it at once (keyword: reader-moved) *)

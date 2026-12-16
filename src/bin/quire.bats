@@ -1144,7 +1144,7 @@ fn _book_action {book:int} (book: int book, action: book_action): void =
    counted again *)
 fn _fonts_arrived (): void =
   if _in_reader() then let
-    val () = reader_relayout_arrived()
+    val () = reader_relayout_face()
   in
     (* the browser lays the text out with the face a moment after the
        event: the digits set upright are scaled to their cell by it then *)
@@ -1212,6 +1212,11 @@ end
 fn _settings_changed (): void = let
   val () = set_apply(lib_state_get())
 in if _in_reader() then reader_relayout() else () end
+
+(* The reading font chosen: the chapter is made again in slices, its text shown before its pages are counted (keyword: relayout-sliced, quire#1450) *)
+fn _font_changed (): void = let
+  val () = set_apply(lib_state_get())
+in if _in_reader() then reader_relayout_face() else () end
 
 (* The settings, applied (a reset, or its Undo): their sliders and
    everything they change, the screen's brightness and lock, and
@@ -2159,6 +2164,15 @@ fn _ruler_apply (): bool = let
   val () = (if _in_reader() then ruler_apply() else ())
 in true end
 
+(* Whether a reading settings' control is a font *)
+fn _typography_face (control: typography_control): bool =
+  case+ control of
+  | FontLiterata() => true
+  | FontInter() => true
+  | FontBook() => true
+  | FontAtkinson() => true
+  | _ => false
+
 (* A reading settings' control clicked: whether a setting changed *)
 fn _typography_chosen (control: typography_control): bool =
   case+ control of
@@ -2252,10 +2266,10 @@ fn _wire_settings {count:nat} (listeners: regs(count)): regs(count + 10) = let
       val () = (case+ tab of
         | ~$R.some(chosen) => _sheet_tab_choose(chosen)
         | ~$R.none() => ())
-      val changed = (case+ control of
-        | ~$R.none() => false
-        | ~$R.some(chosen) => _typography_chosen(chosen)): bool
-    in if changed then let val () = _settings_changed() in 0 end else 0 end)
+      val @(changed, face) = (case+ control of
+        | ~$R.none() => @(false, false)
+        | ~$R.some(chosen) => @(_typography_chosen(chosen), _typography_face(chosen))): @(bool, bool)
+    in if changed then let val () = (if face then _font_changed() else _settings_changed()) in 0 end else 0 end)
   (* the arrow keys, Home and End on the reading settings' tabs *)
   val listeners = RCons(listeners, OnEl("typography-tabs"), "keydown", llam(h) =>
       case+ take_blob(h) of
