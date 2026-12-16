@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import {
   start, readBook, openBook, toLibrary, bookPage, dialog, reload, rawFile, showChrome, control,
   readingSettings, openReadingSettings, librarySettings, exportedBackup, restoreInput, settingsButton,
-  onPage, framesPassed, pinLocalHour,
+  onPage, framesPassed,
 } from './helpers.js';
 import { sizeBooks } from './size-books.js';
 
@@ -150,12 +150,7 @@ test('a 1px rule and a 400% rule are held to half and three times the text', asy
   expect(errors).toEqual([]);
 });
 
-// the page's clock is held at 21:59 and runs two minutes between the two books, so the Auto theme is read on both sides of 22:00 at
-// any real time of day; the local hour is pinned to 12, so both books are read in the day colours (quire#1464, keyword: local hour)
 test('only the size is read: the colour, ground, face, margin, alignment and line height of a book are still the reader\'s', async ({ page }) => {
-  const evening = new Date('2026-06-01T21:59:00Z');
-  await page.clock.install({ time: evening });
-  await pinLocalHour(page, 12, evening);
   const errors = await start(page);
   const traits = () => bookPage(page).locator('p', { hasText: 'Body text of the first paragraph' }).first().evaluate(e => {
     const cs = getComputedStyle(e);
@@ -169,7 +164,6 @@ test('only the size is read: the colour, ground, face, margin, alignment and lin
   await setSize(page, 20);
   const plain = await traits();
   await toLibrary(page);
-  await page.clock.runFor(2 * 60 * 1000);
   await readBook(page, sizeBooks.everything.opts);
   await expect.poll(() => body(page)).toBe(20);
   expect(await traits()).toEqual(plain);

@@ -261,13 +261,16 @@ export async function bookMenu(page, text) {
 }
 
 /** The local time the app reads (its zone's offset, the one input of the auto theme's hour besides the clock) is `hour` o'clock when
-    this is called, whatever the real time: the page's Date, timers and frames are the real ones, so the times it writes agree with the
+    this is called, whatever the real time (every test is held at noon by e2e/fixtures.js; this is for a test that needs another hour): the page's Date, timers and frames are the real ones, so the times it writes agree with the
     test's own (quire#1464, keyword: local hour). Call it before the page loads. `at` is the time the page's clock starts at: the real
     time, or the time of a clock the test installs (the offset is kept, so the hour moves with that clock only by what it runs) */
 export async function pinLocalHour(page, hour, at = new Date()) {
-  const now = at;
-  const offsetWest = now.getUTCHours() * 60 + now.getUTCMinutes() - hour * 60;
-  await page.addInitScript(offset => { Date.prototype.getTimezoneOffset = () => offset; }, offsetWest);
+  const now = new Date(at);
+  // within a day of the clock, and within the offsets a zone has (-840 to 720 minutes west), so the hour holds at any real time
+  const day = (now.getUTCHours() * 60 + now.getUTCMinutes() - hour * 60 + 1440) % 1440;
+  const offsetWest = day > 720 ? day - 1440 : day;
+  // the fixtures' noon (e2e/fixtures.js, holdLocalNoon) yields to the pinned offset, and a page with no fixture takes it here
+  await page.addInitScript(offset => { globalThis.__quirePinnedOffset = offset; Date.prototype.getTimezoneOffset = () => offset; }, offsetWest);
 }
 
 /** Opens the app on an empty library; returns the page's errors (a

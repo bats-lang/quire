@@ -8,7 +8,7 @@ import {
   selectText, marks, chapters, dialog, menuItem, libraryMenu, bookMenu, importInput, openSettings, chooseInSortMenu, sortMenuChecked,
   selectionButton, selectionPick, colours, bookPage, pagedBook, showChrome, control,
   librarySettings, settingsButton, restoreInput, exportedBackup,
-  readingSettings, openReadingSettings, importOffered, emptyTrash, pinLocalHour,
+  readingSettings, openReadingSettings, importOffered, emptyTrash,
 } from './helpers.js';
 
 const restored = page => dialog(page, 'Backup restored');
@@ -328,12 +328,7 @@ test('a backup holds reading aloud\'s speed and voices, the brightness, the rota
   await expect.poll(() => page.evaluate(() => window.hidden)).toBe(true);
 });
 
-// the page's clock is held at 21:59 and runs two minutes before the restore, so the Auto theme the backup holds is read on both sides
-// of 22:00 at any real time of day; the local hour is pinned to 12, so the two reads are the day colour (quire#1464, keyword: local hour)
 test('a restore can be undone: the settings, the notes and the places it replaced come back', async ({ page }) => {
-  const evening = new Date('2026-06-01T21:59:00Z');
-  await page.clock.install({ time: evening });
-  await pinLocalHour(page, 12, evening);
   await start(page);
   await importFiles(page, [epubFile({ title: 'Undo Restore', author: 'A', rawChapters: chapters(2) })], 1);
   // the state the backup holds: no highlight, the plain theme
@@ -349,7 +344,6 @@ test('a restore can be undone: the settings, the notes and the places it replace
   await selectionButton(page, 'Highlight').click();
   await expect.poll(() => marks(page)).toEqual({ size: 1, text: 'Para 1.0' });
   await toLibrary(page);
-  await page.clock.runFor(2 * 60 * 1000);
   await restoreBackup(page, path);
   await expect(restored(page)).toContainText('Restored 1 book, your settings');
   await restored(page).getByRole('button', { name: 'Done' }).click();
