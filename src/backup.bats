@@ -33,6 +33,7 @@ staload "undo.sats"
 staload "catalogues.sats"
 staload "screen_controls.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload BL = "wasm.bats-packages.dev/bridge/src/blob.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
@@ -704,11 +705,11 @@ fun _export_books {book_index,count:nat | book_index <= count} .<count - book_in
     | ~$R.some(numbers) => let
         val () = _push(_book_chunk(book_index, numbers, first))
         val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, numbers.id_high, numbers.id_low))
-        val pending = $IDB.idb_get(key_bytes, 15)
+        val pending = $KV.kv_get(key_bytes, 15)
         val () = release_bytes(key_frozen, key_bytes)
       in
-        $P.finish<$IDB.lookup>(pending, llam(found) =>
-          case+ lookup_content(found) of
+        $P.finish<$KV.kv_lookup>(pending, llam(found) =>
+          case+ kv_lookup_content(found) of
           | ~NoStoredContent() => let
               val () = _push(_text_chunk("[]"))
             in _export_books(book_index + 1, count, false, sink) end

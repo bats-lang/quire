@@ -30,7 +30,7 @@ staload "jsonio.sats"
 staload "mem.sats"
 staload "clock.sats"
 staload "chapter_hrefs.sats"
-staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "storage.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload BDOM = "wasm.bats-packages.dev/bridge/src/dom.sats"
@@ -437,7 +437,7 @@ fun _put_bytes {source_loc,out_loc:agz}{arena:addr}{source_size:pos}{count:nat |
   in _put_bytes(source, count, out, position, j + 1) end
 
 fun _serialize {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | position + STORED_MAX * count <= n} .<count>.
-  (out: !$A.arrx(byte, l, n, arena), position: int position, annotations: !annotations(count)): [next:nat | next <= n] int next =
+  (out: !$A.arrx(byte, l, n, arena), position: int position, annotations: !annotations(count)): [next:nat | position <= next; next <= n] int next =
   case+ annotations of
   | annotations_nil() => position
   | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) => let
@@ -497,7 +497,7 @@ in
       val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
       val @(used, rest) = $A.borrow_split<byte>(out_frozen, out_bytes, used_len)
       val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-      val () = save_checked($IDB.idb_put(key_bytes, 15, used, used_len))
+      val () = kv_save_checked($KV.kv_put(key_bytes, 15, used, used_len))
       val () = release_bytes(key_frozen, key_bytes)
       val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
       val () = $A.drop<byte>(out_frozen, out_bytes)
@@ -676,11 +676,11 @@ implement annot_load (id_high, id_low) = let
   val () = _put(AnnotationsCell(annotations_nil(), 0))
   val () = _tombs_put(TombsNil())
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_key())
-  val loaded = $IDB.idb_get(key_bytes, 15)
+  val loaded = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(loaded, llam(found) =>
-    case+ lookup_content(found) of
+  $P.and_then<$KV.kv_lookup><int>(loaded, llam(found) =>
+    case+ kv_lookup_content(found) of
     | ~NoStoredContent() => let
         val () = (if !_book_id_high = id_high then (if !_book_id_low = id_low then !_book_open := true else ()) else ())
       in $P.ret<int>(0) end
@@ -795,11 +795,11 @@ fun _relocate {count:nat}{built_count:nat}{tomb_count:nat | built_count + count 
 
 implement annot_reanchor (id_high, id_low, map) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-  val loaded = $IDB.idb_get(key_bytes, 15)
+  val loaded = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(loaded, llam(found) =>
-    case+ lookup_content(found) of
+  $P.and_then<$KV.kv_lookup><int>(loaded, llam(found) =>
+    case+ kv_lookup_content(found) of
     | ~NoStoredContent() => let
         val () = chapter_map_free(map)
       in $P.ret<int>(0) end

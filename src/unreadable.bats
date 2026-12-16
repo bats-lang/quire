@@ -13,9 +13,11 @@
 
 #include "share/atspre_staload.hats"
 #use array as A
+#use result as R
 
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 
 (* The ways a read of the library failed *)
 #pub datasort failure =
@@ -213,6 +215,17 @@ fn _text_of_code (which: $IDB.idb_unexpected, code: int): unexpected_text = let
   val () = $A.free<byte>(digits)
 in UnexpectedText(out, stop, stop) end
 
+(* A code JS never gives, with the name of the case: "FileUnexpected 7" *)
+fn _text_of_named_code {n:pos} (name: string n, code: int): unexpected_text = let
+  val out = $A.alloc<byte>(48)
+  val named = _put_literal(out, 0, name)
+  val digits = $A.alloc<byte>(12)
+  val start = _digits_put(digits, 12, code)
+  val signed = _put_sign(out, named, code < 0)
+  val stop = _copy_digits(out, signed, digits, start)
+  val () = $A.free<byte>(digits)
+in UnexpectedText(out, stop, stop) end
+
 fn _of_reason (reason: $IDB.browser_reason): failure_found =
   case+ reason of
   | ~$IDB.Transient() => FailureFound(KindTransient(), NoUnexpectedText())
@@ -231,5 +244,24 @@ implement failure_of_cause (cause) =
   | ~$IDB.NoDatabase(reason) => _of_reason(reason)
   | ~$IDB.ReadFailed(reason) => _of_reason(reason)
   | ~$IDB.UnreadableUnexpected(which, code) => FailureFound(KindUnexpected(), _text_of_code(which, code))
+
+(* What a plugin or a throw said, as text, or the name of the case when it said nothing *)
+fn _text_of_said {n:pos | n < 256} (said: $R.option([m:nat] $BD.dblob(m)), name: string n): unexpected_text =
+  case+ said of
+  | ~$R.some(blob) => _text_of_blob(blob)
+  | ~$R.none() => unexpected_literal(name)
+
+(* Why kv's read failed (keyword: kv-store, quire#1458): a read of IndexedDB as above, and the file's
+   cases each kept apart; an empty file holds nothing a record could be read from *)
+#pub fn failure_of_kv_cause (cause: $KV.kv_cause): failure_found
+
+implement failure_of_kv_cause (cause) =
+  case+ cause of
+  | ~$KV.ViaIdb(why) => failure_of_cause(why)
+  | ~$KV.FileNotHere() => FailureFound(KindUnexpected(), unexpected_literal("FileNotHere"))
+  | ~$KV.FileEmpty() => FailureFound(KindBytesUnreadable(), NoUnexpectedText())
+  | ~$KV.FileRejected(said) => FailureFound(KindUnexpected(), _text_of_said(said, "FileRejected"))
+  | ~$KV.FileThrown(said) => FailureFound(KindUnexpected(), _text_of_said(said, "FileThrown"))
+  | ~$KV.FileUnexpected(code) => FailureFound(KindUnexpected(), _text_of_named_code("FileUnexpected ", code))
 
 end (* #target wasm *)

@@ -39,8 +39,32 @@ export const bookKey = b => `library/book/${hex7(b.idHigh)}${hex7(b.idLow)}`;
 
 /* ---------------- the store, seen from the page ---------------- */
 
+/** The keys bridge's kv keeps in files in the android app (quire#1458): the library's records, the settings and the annotations;
+    every other key is in IndexedDB, as before */
+const inStoreFiles = key => key.startsWith('library/') || key === 'set' || /^a[0-9a-f]{14}$/.test(key);
+
+/** Whether the page is the app, which keeps those keys in files (a native Capacitor, whichever project plays it) */
+const isApp = page => page.evaluate(() => !!(window.__deviceFiles && window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()));
+
+/** The files of store/ of the device, by key, with their bytes as numbers */
+const files = page => page.evaluate(() => {
+  const records = {};
+  window.__deviceFiles.clear();
+  for (const [path, data] of JSON.parse(localStorage.getItem('android-files') || '[]')) window.__deviceFiles.set(path, data);
+  for (const [path, data] of window.__deviceFiles) {
+    if (!path.startsWith('store/')) continue;
+    records[decodeURIComponent(path.slice(6))] = [...atob(data)].map(c => c.charCodeAt(0));
+  }
+  return records;
+});
+
 /** Every key of the store with its bytes as numbers */
 export async function store(page) {
+  const kept = await isApp(page) ? await files(page) : {};
+  return { ...kept, ...await stored(page) };
+}
+
+async function stored(page) {
   return page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('bats');
@@ -67,6 +91,18 @@ export async function store(page) {
 
 /** Puts bytes under key (null: deletes the key) */
 export async function put(page, key, bytes) {
+  if (inStoreFiles(key) && await isApp(page)) {
+    await page.evaluate(({ path, bytes }) => {
+      window.__deviceFiles.clear();
+      for (const [kept, data] of JSON.parse(localStorage.getItem('android-files') || '[]')) window.__deviceFiles.set(kept, data);
+      // the sync copy of the device describes the library as it was, so a record changed behind the app's back drops it
+      window.__deviceFiles.delete('backup/quire-sync.json');
+      if (bytes === null) window.__deviceFiles.delete(path);
+      else window.__deviceFiles.set(path, btoa(String.fromCharCode(...bytes)));
+      localStorage.setItem('android-files', JSON.stringify([...window.__deviceFiles]));
+    }, { path: `store/${encodeURIComponent(key)}`, bytes });
+    return;
+  }
   await page.evaluate(async ({ key, bytes }) => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('bats');

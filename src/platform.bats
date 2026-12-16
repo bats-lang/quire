@@ -119,6 +119,11 @@ fn _kept_of (answer: $STORE.persist_answer): kept =
   | ~$STORE.PersistAnswerOdd(text) => let val () = _kept_free_text(text) in KeptUnknown() end
   | ~$STORE.PersistUnexpected(_) => KeptUnknown()
 
+(* Whether the platform is asked at all: not in the app, whose library, settings and annotations are files of its own storage
+   (keyword: kv-store, quire#1458), which the device does not evict, and whose WebView answers false to the question (bridge's
+   storage_available, quire#1449) *)
+fn _asking (): bool = if $BAPP.is_native_platform() then false else $STORE.storage_available()
+
 (* Whether persistence has been asked for in this run *)
 datatype asked = NotAsked | Asked
 
@@ -132,7 +137,7 @@ implement platform_keep_storage () =
   case+ !_asked of
   | Asked() => ()
   | NotAsked() =>
-    if ~($STORE.storage_available()) then ()
+    if ~(_asking()) then ()
     else let
       val () = !_asked := Asked()
     in $P.finish<$STORE.persist_answer>($STORE.storage_persist_answer(), llam(outcome) => _kept_show(_kept_of(outcome))) end
@@ -149,7 +154,7 @@ implement platform_start () = let
   val () = platform_install_show(_install_now())
   val () = _kept_show(KeptUnknown())
 in
-  if ~($STORE.storage_available()) then ()
+  if ~(_asking()) then ()
   else $P.finish<$STORE.persist_answer>($STORE.storage_persisted_answer(), llam(outcome) => _kept_show(_kept_of(outcome)))
 end
 

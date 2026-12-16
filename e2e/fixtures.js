@@ -65,7 +65,9 @@ export async function androidInsets(page) {
     window.__android.back(), which calls the App plugin's backButton
     listeners as Android does; minimizeApp is kept with the calls */
 export function androidApp() {
-  const asked = window.__android = { calls: [], files: new Map(), brightness: -1, hidden: { status: false, navigation: false }, listeners: {} };
+  // the device's files (deviceFiles, below) are the ones the app keeps across a restart (quire#1458)
+  const kept = (() => { try { return new Map(JSON.parse(localStorage.getItem('android-files') || '[]')); } catch (e) { return new Map(); } })();
+  const asked = window.__android = { calls: [], files: kept, brightness: -1, hidden: { status: false, navigation: false }, listeners: {} };
   // Android's Back, as the App plugin hands it to the page once a
   // backButton listener is set (AppPlugin.java: then it no longer goes
   // back in the WebView's history itself)
@@ -90,18 +92,6 @@ export function androidApp() {
         setBrightness: call('ScreenBrightness', 'setBrightness', o => { asked.brightness = o.brightness; return {}; }),
       },
       Share: { share: call('Share', 'share') },
-      Filesystem: {
-        writeFile: call('Filesystem', 'writeFile', o => { asked.files.set(o.path, o.data); return { uri: 'file:///' + o.path }; }),
-        readdir: call('Filesystem', 'readdir', o => {
-          const prefix = o.path ? o.path + '/' : '';
-          const names = [...new Set([...asked.files.keys()].filter(k => k.startsWith(prefix))
-            .map(k => k.slice(prefix.length).split('/')[0]))];
-          if (o.path && !names.length) missing('Folder');
-          return { files: names.map(name => ({ name, type: 'file' })) };
-        }),
-        stat: call('Filesystem', 'stat', o => asked.files.has(o.path) ? { type: 'file' } : missing('File')),
-        readFile: call('Filesystem', 'readFile', o => asked.files.has(o.path) ? { data: asked.files.get(o.path) } : missing('File')),
-      },
       Browser: { open: call('Browser', 'open'), close: call('Browser', 'close') },
       App: {
         addListener: (name, listener) => {
@@ -119,6 +109,47 @@ export function androidApp() {
       },
     },
   };
+}
+
+/** The device's files as the app has them (Capacitor's Filesystem, which every Android app has, quire#1458): bridge's kv keeps the
+    library, the settings and the annotations in files under store/, and the app's other files (the one Auto Backup keeps) are there
+    too. A Capacitor a spec plays that is native and names no Filesystem is given this one, whatever the spec plays besides, so a
+    spec's own device is not an app that cannot keep a file. In the android project the files are window.__android.files, and what
+    the plugin was asked is in its calls; the files outlive the page, as the app's private storage outlives the process (a reload is
+    the app restarted over the same files), kept in the origin's local storage under a key the page never uses (a page killed and started again finds them) */
+export function deviceFiles() {
+  const asked = window.__android;
+  const kept = (() => { try { return new Map(JSON.parse(localStorage.getItem('android-files') || '[]')); } catch (e) { return new Map(); } })();
+  const files = asked ? asked.files : kept;
+  window.__deviceFiles = files;
+  const keep = () => localStorage.setItem('android-files', JSON.stringify([...files]));
+  // the files are the device's, which every tab of the app sees: what another tab wrote is read again before each call
+  const reread = () => { try { const now = new Map(JSON.parse(localStorage.getItem('android-files') || '[]')); files.clear(); for (const [path, data] of now) files.set(path, data); } catch (e) { /* kept as they are */ } };
+  const call = (method, answer) => (options = {}) => {
+    reread();
+    if (asked) asked.calls.push({ plugin: 'Filesystem', method, options });
+    try { return Promise.resolve(answer(options)); } catch (e) { return Promise.reject(e); }
+  };
+  const missing = what => { throw new Error(`${what} does not exist`); };
+  const filesystem = {
+    writeFile: call('writeFile', o => { files.set(o.path, o.data); keep(); return { uri: 'file:///' + o.path }; }),
+    rename: call('rename', o => { if (!files.has(o.from)) missing('Source'); files.set(o.to, files.get(o.from)); files.delete(o.from); keep(); return {}; }),
+    deleteFile: call('deleteFile', o => { if (!files.has(o.path)) missing('File'); files.delete(o.path); keep(); return {}; }),
+    readdir: call('readdir', o => {
+      const prefix = o.path ? o.path + '/' : '';
+      const names = [...new Set([...files.keys()].filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length).split('/')[0]))];
+      if (o.path && !names.length) missing('Folder');
+      return { files: names.map(name => ({ name, type: 'file' })) };
+    }),
+    stat: call('stat', o => files.has(o.path) ? { type: 'file' } : missing('File')),
+    readFile: call('readFile', o => files.has(o.path) ? { data: files.get(o.path) } : missing('File')),
+  };
+  const give = capacitor => {
+    if (capacitor && typeof capacitor.isNativePlatform === 'function' && capacitor.isNativePlatform() && capacitor.Plugins && !capacitor.Plugins.Filesystem) capacitor.Plugins.Filesystem = filesystem;
+    return capacitor;
+  };
+  let held = give(window.Capacitor);
+  Object.defineProperty(window, 'Capacitor', { configurable: true, get: () => held, set: capacitor => { held = give(capacitor); } });
 }
 
 // Raw pointer events go through rawMouse (helpers.js, #630), and only through
@@ -167,6 +198,7 @@ export const test = base.extend({
     await trackTimers(context);
     trackRequests(context);
     if (onAndroid(testInfo)) await context.addInitScript(androidApp);
+    await context.addInitScript(deviceFiles);
     await use(context);
     // the stall watch's captures finish while the renderers are still there: a context that closes first takes them (quire#575, capture before close)
     await stallWatch.settle();

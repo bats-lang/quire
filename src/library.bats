@@ -21,6 +21,7 @@ staload "entity.sats"
 staload "mem.sats"
 staload "clock.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload BO = "wasm.bats-packages.dev/bridge/src/outside.sats"
 staload "storage.sats"
 staload "bookrec.sats"
@@ -795,6 +796,16 @@ fn _idb_delete {letter:nat | letter < 256} (letter: int letter, id_high: int, id
   val () = $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 15), llam(_) => ())
 in release_bytes(key_frozen, key_bytes) end
 
+(* Deletes the annotations of book (id_high, id_low) where kv keeps them (keyword: kv-store, quire#1458); the
+   IndexedDB copy of the app's earlier runs is deleted by _idb_delete beside it, so a deleted book's notes
+   do not come back from it *)
+fn _kv_delete_annotations (id_high: int, id_low: int): void = let
+  val key = lib_key(97, id_high, id_low)
+  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
+  (* ignored: a delete that fails leaves bytes nothing reads *)
+  val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
+in release_bytes(key_frozen, key_bytes) end
+
 (* Deletes the outside copy (the second IndexedDB database, bats-outside) under the key with this letter of book
    (id_high, id_low), as _idb_delete does the first (keyword: outside-copy) *)
 fn _idb_delete_outside {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
@@ -850,6 +861,7 @@ fn _delete_book {index:int} (index: int index): void =
       val () = _idb_delete(98, nums.id_high, nums.id_low)
       val () = _idb_delete(99, nums.id_high, nums.id_low)
       val () = _idb_delete(97, nums.id_high, nums.id_low)
+      val () = _kv_delete_annotations(nums.id_high, nums.id_low)
       val () = _idb_delete(121, nums.id_high, nums.id_low)
       val () = _idb_delete(104, nums.id_high, nums.id_low)
       val () = _idb_delete(118, nums.id_high, nums.id_low)
@@ -2708,15 +2720,14 @@ in
             val batch = batch_add_index(_batch_of(planned, BatchNone()), index)
             val committing = batch_commit(batch)
           in
-            $P.and_then<$IDB.stored><int>(committing, llam(status) =>
-              case+ status of
-              | $IDB.Stored() => let
+            $P.and_then<bool><int>(committing, llam(kept) =>
+              if kept then let
                   val () = _shadows_of(planned)
                   val () = index_shadow_put(IndexShadow(index))
                 in $P.ret<int>(count) end
               (* the records are not there: nothing is written piecemeal over a
                  library that has not been converted *)
-              | $IDB.NotStored() => let
+              else let
                   val () = _pending_free(planned)
                   val () = index_image_free(index)
                   val () = _failed_unexpected("converting the old library: its records were not stored")
