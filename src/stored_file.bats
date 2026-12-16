@@ -160,6 +160,10 @@ end
 
 implement stored_file_get (key, nk) =
   if $BAPP.is_native_platform() then _file_kv_get(key, nk)
-  else $BF.file_idb_get(key, nk)
+  else $P.and_then<$BF.file_lookup><stored_lookup>($BF.file_idb_get(key, nk), llam(found) =>
+    case+ found of
+    | ~$BF.FileFound(file) => $P.ret<stored_lookup>(StoredFileFound(file))
+    | ~$BF.FileAbsent() => $P.ret<stored_lookup>(StoredFileAbsent())
+    | ~$BF.FileUnreadable() => $P.ret<stored_lookup>(StoredFileUnreadable()))
 
 end (* #target wasm *)
