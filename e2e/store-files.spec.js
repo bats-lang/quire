@@ -3,8 +3,9 @@
 // setting written in a run is read back after a restart in each. Deterministic: the device's files are the fixture's, kept
 // across the reload (e2e/fixtures.js), and the page's answers are waited for by what it shows.
 
-import { test, expect, onAndroid } from './fixtures.js';
-import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks } from './helpers.js';
+import { test, expect, onAndroid, androidInsets } from './fixtures.js';
+import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks, card } from './helpers.js';
+import { syncEnded } from './legacy-library.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -63,4 +64,148 @@ test('the library and a highlight written in a run are read back after a restart
   await reload(page);
   await openBook(page, 'Marked');
   await expect.poll(() => marks(page)).toEqual({ size: 1, text: 'Para 1.0' });
+});
+
+/** The files of store/ that are kv's keys (bridge's escaped names, not a temporary file or the journal, and not the marker),
+    by name, with their data as the plugin keeps it (base64) */
+const keyFiles = page => page.evaluate(() => Object.fromEntries([...window.__android.files.entries()]
+  .filter(([path]) => path.startsWith('store/') && /^([A-Za-z0-9_-]|%[0-9A-F]{2})+$/.test(path.slice(6)) && path !== 'store/migrated')
+  .map(([path, data]) => [path.slice(6), data])));
+
+/** The app ended with no event at all (its process killed) and started again over the device's files, as choose keeps them; when
+    through is not negative, the plugin writes that many files of store/ and leaves every later write of store/ unanswered (the
+    copy stops there, as a killed app's does), and window.__copyHeld counts the writes it held */
+async function restart(page, choose, through) {
+  const context = page.context();
+  const files = choose(await page.evaluate(() => [...window.__android.files.entries()]));
+  await page.evaluate(() => {
+    for (const type of ['pagehide', 'visibilitychange', 'beforeunload', 'unload', 'freeze'])
+      window.addEventListener(type, event => event.stopImmediatePropagation(), true);
+  });
+  await page.close();
+  const next = await context.newPage();
+  await androidInsets(next);
+  await next.addInitScript(([kept, through]) => {
+    localStorage.setItem('android-files', JSON.stringify(kept));
+    window.__android.files.clear();
+    for (const [path, data] of kept) window.__android.files.set(path, data);
+    if (through < 0) return;
+    const fs = window.Capacitor.Plugins.Filesystem;
+    const write = fs.writeFile;
+    let left = through;
+    fs.writeFile = options => {
+      if (String(options && options.path).startsWith('store/')) {
+        if (left === 0) { window.__copyHeld = (window.__copyHeld || 0) + 1; return new Promise(() => {}); }
+        left -= 1;
+      }
+      return write.call(fs, options);
+    };
+  }, [files, through]);
+  await next.goto('/');
+  return next;
+}
+
+/** The bytes IndexedDB holds under each key, as base64 (none when it holds none) */
+const idbValues = (page, keys) => page.evaluate(keys => new Promise((resolve, reject) => {
+  const opened = indexedDB.open('bats');
+  opened.onerror = () => reject(opened.error);
+  opened.onsuccess = () => {
+    const db = opened.result;
+    const store = db.transaction('kv').objectStore('kv');
+    const values = {};
+    let left = keys.length;
+    if (!left) { db.close(); resolve(values); return; }
+    for (const key of keys) {
+      const request = store.get(key);
+      request.onsuccess = () => {
+        const value = request.result;
+        values[key] = value === undefined ? null : btoa(String.fromCharCode(...new Uint8Array(value.buffer ?? value, value.byteOffset ?? 0, value.byteLength)));
+        if (--left === 0) { db.close(); resolve(values); }
+      };
+      request.onerror = () => { db.close(); reject(request.error); };
+    }
+  };
+}), keys);
+
+test('records an app of before kept in IndexedDB are moved to files at start, the marker last, and a copy cut short is made again whole (quire#1459)', async ({ page }, testInfo) => {
+  await start(page);
+  await readBook(page, { title: 'Moved', author: 'Store Tests', rawChapters: chapters(2) });
+  await selectText(page, 0, 8);
+  await selectionButton(page, 'Highlight').click();
+  await expect.poll(() => marks(page)).toEqual({ size: 1, text: 'Para 1.0' });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
+  await expect.poll(() => rootClass(page)).toContain('th-sepia');
+  await page.keyboard.press('Escape');
+  await toLibrary(page);
+  if (!onAndroid(testInfo)) {
+    // a browser: IndexedDB is the store, and nothing is moved (no file of store/, the marker included)
+    await expect.poll(() => idbKeys(page)).toContain('set');
+    expect(await page.evaluate(() => [...window.__deviceFiles.keys()].filter(path => path.startsWith('store/')))).toEqual([]);
+    await reload(page);
+    await expect.poll(() => rootClass(page)).toContain('th-sepia');
+    return;
+  }
+  // the records as this app wrote them: the settings, the library's and the highlight's, each a file
+  await syncEnded(page);
+  const kept = await keyFiles(page);
+  const names = Object.keys(kept);
+  expect(names).toContain('set');
+  expect(names.some(name => name.startsWith('library%2F'))).toBe(true);
+  expect(names.some(name => /^a[0-9a-f]{14}$/.test(name))).toBe(true);
+  // an app of before: the same records in IndexedDB, and no file of store/
+  await page.evaluate(records => new Promise((resolve, reject) => {
+    const opened = indexedDB.open('bats');
+    opened.onerror = () => reject(opened.error);
+    opened.onsuccess = () => {
+      const db = opened.result;
+      const tx = db.transaction('kv', 'readwrite');
+      for (const [name, data] of Object.entries(records))
+        tx.objectStore('kv').put(Uint8Array.from(atob(data), c => c.charCodeAt(0)), decodeURIComponent(name));
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    };
+  }), kept);
+  // the book's file (b and the book's id, quire#1474's key family): the app keeps it in IndexedDB itself, and the copy takes it too
+  const isBookKey = key => /^b[0-9a-f]{14}$/.test(key);
+  await expect.poll(async () => (await idbKeys(page)).some(isBookKey), { message: "the book's file is a key of IndexedDB" }).toBe(true);
+  const bookKey = (await idbKeys(page)).find(isBookKey);
+  const bookBytes = (await idbValues(page, [bookKey]))[bookKey];
+  expect(bookBytes, "the book's file in IndexedDB").toBeTruthy();
+  const copied = { ...kept, [bookKey]: bookBytes };
+  const withoutStore = files => files.filter(([path]) => !path.startsWith('store/'));
+  // the copy cut short after two files: those two are there, whole, and there is no marker
+  const cut = await restart(page, withoutStore, 2);
+  await expect.poll(() => cut.evaluate(() => window.__copyHeld || 0), { message: 'the copy reached its third file' }).toBe(1);
+  const partial = await keyFiles(cut);
+  expect(Object.keys(partial)).toHaveLength(2);
+  // the copy takes every key IndexedDB holds (the book's file and cover too), so each file is compared with its own key
+  const partialSource = await idbValues(cut, Object.keys(partial).map(name => decodeURIComponent(name)));
+  for (const [name, data] of Object.entries(partial)) expect(data, name).toBe(partialSource[decodeURIComponent(name)]);
+  expect(await cut.evaluate(() => window.__android.files.has('store/migrated'))).toBe(false);
+  // the next start copies every record again, and writes the marker last
+  const moved = await restart(cut, files => files, -1);
+  await expect(card(moved, 'Moved')).toBeVisible();
+  await expect.poll(() => rootClass(moved)).toContain('th-sepia');
+  await expect.poll(() => moved.evaluate(() => window.__android.files.has('store/migrated'))).toBe(true);
+  const calls = await moved.evaluate(() => window.__android.calls.filter(c => c.plugin === 'Filesystem')
+    .map(c => ({ method: c.method, path: c.options.path ?? null, to: c.options.to ?? null, data: c.options.data ?? null })));
+  const marker = calls.findIndex(c => c.method === 'rename' && c.to === 'store/migrated');
+  expect(marker, 'the marker is written').toBeGreaterThan(-1);
+  for (const name of Object.keys(copied)) {
+    const path = `store/${name}`;
+    // before the marker: the record written whole (its very bytes), renamed over its file, and read back
+    const written = calls.slice(0, marker).filter(c => c.method === 'writeFile' && c.path === `${path}.tmp`).pop();
+    expect(written?.data, `${name} written before the marker`).toBe(copied[name]);
+    const renamed = calls.slice(0, marker).findLastIndex(c => c.method === 'rename' && c.to === path);
+    expect(renamed, `${name} renamed before the marker`).toBeGreaterThan(-1);
+    expect(calls.slice(renamed, marker).some(c => c.method === 'readFile' && c.path === path), `${name} read back before the marker`).toBe(true);
+  }
+  // nothing was lost: the highlight is there, and IndexedDB still holds every record as it was
+  await openBook(moved, 'Moved');
+  await expect.poll(() => marks(moved)).toEqual({ size: 1, text: 'Para 1.0' });
+  // the book's file is a file of store/ under its own key, its bytes those IndexedDB holds
+  expect((await keyFiles(moved))[bookKey], `store/${bookKey}`).toBe(bookBytes);
+  const stillInIndexedDB = await idbValues(moved, Object.keys(copied).map(name => decodeURIComponent(name)));
+  for (const name of Object.keys(copied)) expect(stillInIndexedDB[decodeURIComponent(name)], name).toBe(copied[name]);
 });
