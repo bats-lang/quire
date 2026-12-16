@@ -146,6 +146,8 @@ export function deviceFiles() {
   };
   const give = capacitor => {
     if (capacitor && typeof capacitor.isNativePlatform === 'function' && capacitor.isNativePlatform() && capacitor.Plugins && !capacitor.Plugins.Filesystem) capacitor.Plugins.Filesystem = filesystem;
+    // which Filesystem is this one, for legacy-library.js (a spec that plays its own keeps its files where it says)
+    window.__deviceFilesystem = filesystem;
     return capacitor;
   };
   let held = give(window.Capacitor);

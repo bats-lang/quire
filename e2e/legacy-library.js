@@ -43,17 +43,25 @@ export const bookKey = b => `library/book/${hex7(b.idHigh)}${hex7(b.idLow)}`;
     every other key is in IndexedDB, as before */
 const inStoreFiles = key => key.startsWith('library/') || key === 'set' || /^a[0-9a-f]{14}$/.test(key);
 
-/** Whether the page is the app, which keeps those keys in files (a native Capacitor, whichever project plays it) */
-const isApp = page => page.evaluate(() => !!(window.__deviceFiles && window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()));
+/** Whether the page is the app, which keeps those keys in files (a native Capacitor with a Filesystem, whichever project or spec plays it) */
+const isApp = page => page.evaluate(() => {
+  const capacitor = window.Capacitor;
+  return !!(capacitor && typeof capacitor.isNativePlatform === 'function' && capacitor.isNativePlatform() && capacitor.Plugins && capacitor.Plugins.Filesystem);
+});
 
-/** The files of store/ of the device, by key, with their bytes as numbers */
-const files = page => page.evaluate(() => {
+/** The files of store/ of the device, by key, with their bytes as numbers: read through the page's Filesystem plugin, so
+    the files are the device's whoever plays it (fixtures.js's deviceFiles, or a spec's own, as sync-stores.js's) */
+const files = page => page.evaluate(async () => {
+  const fs = window.Capacitor.Plugins.Filesystem;
   const records = {};
-  window.__deviceFiles.clear();
-  for (const [path, data] of JSON.parse(localStorage.getItem('android-files') || '[]')) window.__deviceFiles.set(path, data);
-  for (const [path, data] of window.__deviceFiles) {
-    if (!path.startsWith('store/')) continue;
-    records[decodeURIComponent(path.slice(6))] = [...atob(data)].map(c => c.charCodeAt(0));
+  const top = (await fs.readdir({ path: '', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f));
+  if (!top.includes('store')) return records;
+  for (const entry of (await fs.readdir({ path: 'store', directory: 'DATA' })).files) {
+    const name = typeof entry === 'object' ? entry.name : entry;
+    // a key's file (bridge's kv names it so), not a temporary one or the journal
+    if (!/^([A-Za-z0-9_-]|%[0-9A-F]{2})+$/.test(name)) continue;
+    const { data } = await fs.readFile({ path: `store/${name}`, directory: 'DATA' });
+    records[decodeURIComponent(name)] = [...atob(data)].map(c => c.charCodeAt(0));
   }
   return records;
 });
@@ -92,14 +100,17 @@ async function stored(page) {
 /** Puts bytes under key (null: deletes the key) */
 export async function put(page, key, bytes) {
   if (inStoreFiles(key) && await isApp(page)) {
-    await page.evaluate(({ path, bytes }) => {
-      window.__deviceFiles.clear();
-      for (const [kept, data] of JSON.parse(localStorage.getItem('android-files') || '[]')) window.__deviceFiles.set(kept, data);
-      // the sync copy of the device describes the library as it was, so a record changed behind the app's back drops it
-      window.__deviceFiles.delete('backup/quire-sync.json');
-      if (bytes === null) window.__deviceFiles.delete(path);
-      else window.__deviceFiles.set(path, btoa(String.fromCharCode(...bytes)));
-      localStorage.setItem('android-files', JSON.stringify([...window.__deviceFiles]));
+    await page.evaluate(async ({ path, bytes }) => {
+      const fs = window.Capacitor.Plugins.Filesystem;
+      // the fixture's device: the sync copy it keeps describes the library as it was, so a record changed behind the app's
+      // back drops it (a spec that plays its own files keeps its sync copy, which is its store)
+      if (fs === window.__deviceFilesystem) {
+        const names = (await fs.readdir({ path: '', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f));
+        const backups = names.includes('backup') ? (await fs.readdir({ path: 'backup', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f)) : [];
+        if (backups.includes('quire-sync.json')) await fs.deleteFile({ path: 'backup/quire-sync.json', directory: 'DATA' });
+      }
+      if (bytes === null) await fs.deleteFile({ path, directory: 'DATA' });
+      else await fs.writeFile({ path, data: btoa(String.fromCharCode(...bytes)), directory: 'DATA', recursive: true });
     }, { path: `store/${encodeURIComponent(key)}`, bytes });
     return;
   }
