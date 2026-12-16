@@ -2,22 +2,22 @@
 """Fails when a group of the stored records is added in a way an old record cannot read (quire#515).
 
 A group added to the format after records were written must be "added"
-(scripts/record_tables.py): a record written before it has no such chunk,
+(tools/record-gen/tables.json): a record written before it has no such chunk,
 and a group of any other mode makes that record damaged (quire#506). So:
 
 * the groups of the first table (the ones below) keep their modes, and no
   other group is "req" or "opt";
-* every "added" group is named once in RELEASES, in the order it was added,
+* every "added" group is named once in releases, in the order it was added,
   with the commit that added it;
 * e2e/old-library.spec.js opens a library of every table that ever
   shipped: one of the first table's groups alone, and one more for each
-  group of RELEASES, written `groups: [...]` in its SHAPES, so adding a
+  group of releases, written `groups: [...]` in its SHAPES, so adding a
   group without adding the library of the table before it fails here.
 
-usage: tests/static/groups.py <root>   (a checkout with scripts/record_tables.py
+usage: tests/static/groups.py <root>   (a checkout with tools/record-gen/tables.json
        and e2e/old-library.spec.js)
 """
-import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -34,10 +34,10 @@ FIRST_WORD = {
 
 
 def load(root):
-    spec = importlib.util.spec_from_file_location("record_tables", Path(root) / "scripts" / "record_tables.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """The groups of each kind, by its name, and the releases: the tables tools/record-gen writes the records from"""
+    tables = json.loads((Path(root) / "tools" / "record-gen" / "tables.json").read_text())
+    kinds = {kind["name"]: [(group[0], group[1]) for group in kind["groups"]] for kind in tables["kinds"]}
+    return kinds, [(tag, commit) for tag, commit in tables["releases"]]
 
 
 def shapes_in(root):
@@ -56,11 +56,11 @@ def shapes_in(root):
 
 
 def main(root):
-    tables = load(root)
+    kinds, releases = load(root)
     problems = []
-    for label, groups, first in (("book", tables.BOOK_GROUPS, FIRST_BOOK), ("index", tables.INDEX_GROUPS, FIRST_INDEX), ("word", tables.WORD_GROUPS, FIRST_WORD)):
+    for label, first in (("book", FIRST_BOOK), ("index", FIRST_INDEX), ("word", FIRST_WORD)):
         seen = {}
-        for tag, mode, _ in groups:
+        for tag, mode in kinds.get(label, []):
             seen[tag] = mode
         for tag, mode in first.items():
             if seen.get(tag) != mode:
@@ -68,13 +68,13 @@ def main(root):
         for tag, mode in seen.items():
             if tag not in first and mode != "added":
                 problems.append(f"{label} group {tag} is {mode}: a group added after records were written must be \"added\" (quire#506)")
-    added = [tag for tag, mode, _ in tables.BOOK_GROUPS + tables.INDEX_GROUPS + tables.WORD_GROUPS if mode == "added"]
-    released = [tag for tag, _ in tables.RELEASES]
+    added = [tag for groups in kinds.values() for tag, mode in groups if mode == "added"]
+    released = [tag for tag, _ in releases]
     if sorted(released) != sorted(added) or len(set(released)) != len(released):
-        problems.append(f"RELEASES names {released}, the added groups are {sorted(added)}: each once")
-    for tag, commit in tables.RELEASES:
+        problems.append(f"releases names {released}, the added groups are {sorted(added)}: each once")
+    for tag, commit in releases:
         if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
-            problems.append(f"RELEASES: {tag} has no commit")
+            problems.append(f"releases: {tag} has no commit")
     shapes = shapes_in(root)
     if shapes is None:
         problems.append("e2e/old-library.spec.js has no `const SHAPES = [ ... ];`")

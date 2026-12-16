@@ -12,6 +12,8 @@ import {
   librarySettings, settingsButton, restoreInput, clockNow, touchPath,
 } from './helpers.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const sentences = k => `Sentence ${k} one is said here. Then comes a second one, which is a little longer than the first. Last of the three ends.`;
 // the first paragraph is long, so its lines are alike: a ruler of five lines lies inside it
 const paragraphs = `<p>${sentences(0)} ${'lorem ipsum dolor sit amet '.repeat(60)}</p>`
@@ -346,7 +348,7 @@ test('the ruler keeps the stated contrast in every theme: the underline 3:1, the
   await openReadingSettings(page, 'Look');
   const sheet = readingSettings(page);
   for (const theme of THEMES) {
-    await sheet.getByRole('group', { name: 'Theme', exact: true }).getByRole('button', { name: theme, exact: true }).click();
+    await sheet.getByRole('group', { name: 'Theme', exact: true }).getByRole('button', { name: `${theme} theme`, exact: true }).click();
     for (const [style] of STYLES) {
       await sheet.getByRole('group', { name: 'Reading ruler', exact: true }).getByRole('button', { name: style, exact: true }).click();
       await expect.poll(async () => (await drawn(page)).kind).toContain(STYLES.find(([name]) => name === style)[1]);
@@ -472,7 +474,7 @@ test('with the ruler on, a change of the layout leaves the paragraph the reader 
   const paragraph = await first();
   expect(paragraph).toBeTruthy();
   await openReadingSettings(page, 'Look');
-  await readingSettings(page).getByRole('group', { name: 'Theme', exact: true }).getByRole('button', { name: 'Dark', exact: true }).click();
+  await readingSettings(page).getByRole('group', { name: 'Theme', exact: true }).getByRole('button', { name: 'Dark theme', exact: true }).click();
   await readingSettings(page).getByRole('slider', { name: 'Size' }).fill('26');
   await page.keyboard.press('Escape');
   await expect.poll(() => bookPage(page).evaluate((doc, text) => {

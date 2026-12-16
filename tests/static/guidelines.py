@@ -252,83 +252,539 @@ def lint_raw_mouse(root):
 
 
 UPLOAD_NEEDED = ('quire-android', 'quire-gen-pwa', 'quire-app-checked')
-UPLOAD_USES = re.compile(r'^\s+uses: actions/upload-artifact@')
-UPLOAD_WAIT_RUN = 'run: sleep "$UPLOAD_RETRY_WAIT_SECONDS"'
+UPLOAD_ACTION = re.compile(r'^        uses: bats-lang/repository-prototype/\.github/actions/artifact-upload@[0-9a-f]{40}(?: #.*)?$')
+UPLOAD_ITSELF = re.compile(r'^\s+(?:- )?uses: actions/upload-artifact@')
+UPLOAD_WAIT = 'wait-seconds: ${{ env.UPLOAD_RETRY_WAIT_SECONDS }}'
 
 
-def upload_steps(text):
-    """The steps of a workflow file as lists of lines (a step starts at six spaces and a dash)."""
-    steps = []
-    for line in text.split('\n'):
-        if line.startswith('      - '):
-            steps.append([line])
-        elif steps and (line.startswith('        ') or not line.strip()):
-            steps[-1].append(line)
-    return steps
+def workflow_jobs(text):
+    """The jobs of a workflow file: {job: {'steps': [[(number, line), ...], ...], 'needs': set, 'outputs': {key: value},
+    'lines': [(number, line), ...]}}, a job at two spaces under `jobs:`, a step at six spaces and a dash."""
+    jobs, job, block, inside = {}, None, None, False
+    for number, line in enumerate(text.split('\n'), 1):
+        if line == 'jobs:':
+            inside = True
+            continue
+        if not inside:
+            continue
+        header = re.match(r'^  ([A-Za-z0-9_-]+):\s*$', line)
+        if header:
+            job = jobs.setdefault(header.group(1), {'steps': [], 'needs': set(), 'outputs': {}, 'lines': []})
+            block = None
+            continue
+        if job is None:
+            continue
+        job['lines'].append((number, line))
+        field = re.match(r'^    ([A-Za-z0-9_-]+):\s*(.*)$', line)
+        if field:
+            block = field.group(1)
+            if block == 'needs' and field.group(2):
+                job['needs'].update(name.strip() for name in field.group(2).strip('[]').split(',') if name.strip())
+        elif block == 'needs' and re.match(r'^      - \S', line):
+            job['needs'].add(line.strip()[2:].strip())
+        elif block == 'outputs' and re.match(r'^      [A-Za-z0-9_-]+: ', line):
+            key, value = line.strip().split(': ', 1)
+            job['outputs'][key] = value.strip()
+        elif block == 'steps' and line.startswith('      - '):
+            job['steps'].append([(number, line)])
+        elif block == 'steps' and job['steps'] and (line.startswith('        ') or not line.strip()):
+            job['steps'][-1].append((number, line))
+    return jobs
 
 
 def step_field(step, key):
-    for line in step:
-        match = re.match(r'^\s+(?:- )?' + key + r': (.*)$', line)
-        if match and not line.startswith('          '):
+    """A field of a step (not of its `with:` or `env:`), from its lines (number, line)."""
+    for _, line in step:
+        match = re.match(r'^      (?:- |  )' + key + r': (.*)$', line)
+        if match:
             return match.group(1).strip()
     return None
 
 
 def step_with(step):
-    """The lines of a step's `with:` block, less `overwrite`, which only the retry has."""
+    """The lines (number, line) of a step's `with:` block."""
     lines, inside = [], False
-    for line in step:
+    for number, line in step:
         if line == '        with:':
             inside = True
         elif inside and line.startswith('          '):
-            if not line.strip().startswith('overwrite:'):
-                lines.append(line)
+            lines.append((number, line))
         elif inside and line.strip():
             break
     return lines
 
 
 def lint_upload_retry(text, name):
-    """Each upload the later jobs need is retried once after a wait, the attempts and the wait written once (quire#1109, keyword: upload retry)."""
+    """Each upload the later jobs need is repository-prototype's artifact-upload action, which uploads the files
+    again as `<name>-second` after a failed upload and a wait written once, and every job that needs the files
+    takes the name the action's output gives through a job output, never the name itself (quire#1109, quire#1397,
+    keyword: upload retry). An upload again under the same name gets 409 after a failed FinalizeArtifact: the
+    unfinalized artifact keeps the name and is not listed, so `overwrite` deletes nothing (quire#1397)."""
     findings = []
-    values = {}
-    for key in ('UPLOAD_ATTEMPTS', 'UPLOAD_RETRY_WAIT_SECONDS'):
-        found = re.findall(r'^\s*' + key + r': (.*)$', text, re.MULTILINE)
-        if len(found) != 1 or not re.fullmatch(r'\d+', found[0].strip()) or not re.search(r'^  ' + key + r': \d+$', text, re.MULTILINE):
-            findings.append(f'{name}: {key} must be written once, as a number in the top-level env, and by no step (found {len(found)}); the attempts and the wait are not per step (quire#1109)')
-        else:
-            values[key] = int(found[0])
-    steps = upload_steps(text)
-    uploads = [step for step in steps if any(UPLOAD_USES.match(line) for line in step)]
+    found = re.findall(r'^\s*(?:- )?UPLOAD_RETRY_WAIT_SECONDS: (.*)$', text, re.MULTILINE)
+    if len(found) != 1 or not re.fullmatch(r'\d+', found[0].strip()) or not re.search(r'^  UPLOAD_RETRY_WAIT_SECONDS: \d+$', text, re.MULTILINE):
+        findings.append(f'{name}: UPLOAD_RETRY_WAIT_SECONDS must be written once, as a number in the top-level env, and by no step (found {len(found)}); the wait is not per step (quire#1109)')
+    jobs = workflow_jobs(text)
+    own = set()  # the `name:` lines of the upload steps, refused or not, which are no consumer
     for artifact in UPLOAD_NEEDED:
-        chain = [step for step in uploads if step_with(step) and any(line.strip() == f'name: {artifact}' for line in step_with(step))]
-        if 'UPLOAD_ATTEMPTS' in values and len(chain) != values['UPLOAD_ATTEMPTS']:
-            findings.append(f'{name}: {artifact} is uploaded {len(chain)} times, UPLOAD_ATTEMPTS says {values["UPLOAD_ATTEMPTS"]}: each upload the later jobs need has a second one that runs only when the first failed (quire#1109)')
-        for index, step in enumerate(chain):
-            label = f'{name}: the {artifact} upload {index + 1}'
-            last = index == len(chain) - 1
-            if not last and (step_field(step, 'continue-on-error') != 'true' or not step_field(step, 'id')):
-                findings.append(f'{label} has no id and `continue-on-error: true`, so its failure fails the job (quire#1109)')
-            if index:
-                previous = step_field(chain[index - 1], 'id')
-                condition = f'steps.{previous}.outcome == \'failure\''
-                if not previous or step_field(step, 'if') != condition:
-                    findings.append(f'{label} does not run `if: {condition}` (quire#1109)')
-                if step_with(step) != step_with(chain[0]):
-                    findings.append(f'{label} is not an upload of the same files as the first (quire#1109)')
-                wait = steps[steps.index(step) - 1]
-                if step_field(wait, 'run') != UPLOAD_WAIT_RUN[5:] or step_field(wait, 'if') != condition:
-                    findings.append(f'{label} is not preceded by the step `{UPLOAD_WAIT_RUN}` with the same `if` (the wait is written once, in env, quire#1109)')
+        actions, itself = [], []
+        for job, fields in jobs.items():
+            for step in fields['steps']:
+                names = [(number, line) for number, line in step_with(step) if line.strip() == f'name: {artifact}']
+                if not names:
+                    continue
+                if any(UPLOAD_ACTION.match(line) for _, line in step):
+                    actions.append((job, step))
+                    own.update(number for number, _ in names)
+                elif any(UPLOAD_ITSELF.match(line) for _, line in step):
+                    itself.append(step)
+                    own.update(number for number, _ in names)
+        for step in itself:
+            findings.append(f'{name}:{step[0][0]}: {artifact} is uploaded by actions/upload-artifact itself: an upload again under the same name gets 409 after a failed FinalizeArtifact, so the upload is repository-prototype\'s artifact-upload action, pinned by commit, which uploads `{artifact}-second` (quire#1397)')
+        if len(actions) != 1:
+            findings.append(f'{name}: {artifact} is uploaded by {len(actions)} steps of repository-prototype\'s artifact-upload action, pinned by commit; each upload the later jobs need is one such step (quire#1397)')
+            continue
+        job, step = actions[0]
+        label = f'{name}:{step[0][0]}: the {artifact} upload'
+        if UPLOAD_WAIT not in [line.strip() for _, line in step_with(step)]:
+            findings.append(f'{label} does not take `{UPLOAD_WAIT}` (the wait is written once, in env, quire#1109)')
+        identifier = step_field(step, 'id')
+        output = f'${{{{ steps.{identifier}.outputs.name }}}}'
+        keys = [key for key, value in jobs[job]['outputs'].items() if identifier and value == output]
+        if len(keys) != 1:
+            findings.append(f'{label} has {"no id" if not identifier else f"{len(keys)} outputs of the job `{job}` that are `{output}`"}: the jobs that need the files take the name the action gives, `{artifact}` or `{artifact}-second`, from one job output (quire#1397)')
+            continue
+        used = f'needs.{job}.outputs.{keys[0]}'
+        for consumer, fields in jobs.items():
+            if any(used in line for _, line in fields['lines']) and job not in fields['needs']:
+                findings.append(f'{name}: the job `{consumer}` takes `{used}` and does not need `{job}`, so the name is empty and a download of no name takes every artifact (quire#1397)')
+    for number, line in enumerate(text.split('\n'), 1):
+        literal = re.match(r'^\s+(?:- )?(name|artifact): (' + '|'.join(UPLOAD_NEEDED) + r')\s*$', line)
+        if literal and number not in own:
+            findings.append(f'{name}:{number}: `{line.strip()}` names the artifact itself: after a failed upload the files are `{literal.group(2)}-second`, so a job that needs them takes the name from the job output of the artifact-upload step (quire#1397)')
     return findings
 
 
+STEP_CONDITION_USES = re.compile(r'\bsteps\.([A-Za-z0-9_-]+)\.')
+
+
+def lint_step_conditions(text, name):
+    """An `if:` of a job names only the steps that job has: a step id is local to its job, so `steps.app`
+    in another job is empty and the condition is always false (quire#1370, the five tool test steps of `build`)."""
+    findings = []
+    job, ids, conditions = None, {}, []
+    inside_jobs = False
+    for number, line in enumerate(text.split('\n'), 1):
+        if line == 'jobs:':
+            inside_jobs = True
+        elif inside_jobs and re.match(r'^  [A-Za-z0-9_-]+:\s*$', line):
+            job = line.strip()[:-1]
+            ids.setdefault(job, set())
+        elif inside_jobs and job:
+            found = re.match(r'^\s+(?:- )?id: (\S+)\s*$', line)
+            if found:
+                ids[job].add(found.group(1))
+            if re.match(r'^\s+(?:- )?if: ', line):
+                conditions.append((number, job, line.strip()))
+    for number, owner, condition in conditions:
+        for used in STEP_CONDITION_USES.findall(condition):
+            if used not in ids[owner]:
+                findings.append(f'{name}:{number}: in the job `{owner}`, `{condition}` names the step `{used}`, which is no step id of that job (a step id is local to its job, so the condition is always false, quire#1370)')
+    return findings
+
+
+COMMENT_HEADER_MAX = 5
+COMMENT_STEP_MAX = 1
+
+
+def workflow_files(root):
+    """The workflow and action files, relative to root (quire#728)."""
+    found = []
+    for directory, names in (('.github/workflows', None), ('.github/actions', 'action.yml')):
+        base = os.path.join(root, *directory.split('/'))
+        for current, _, files in sorted(os.walk(base)):
+            for file in sorted(files):
+                ok = file.endswith('.yml') if names is None else file == names
+                if ok:
+                    found.append(os.path.relpath(os.path.join(current, file), root).replace(os.sep, '/'))
+    return found
+
+
+def lint_workflow_comments(text, name):
+    """Comments of a workflow or action file stay few and short (quire#728, keyword: workflow comments).
+
+    A step has at most one comment line (above it or inside it), fewer than 20% of a file's steps have one,
+    a comment block outside a file's first lines is one line, and the file's own header is at most five lines.
+    """
+    lines = text.split('\n')
+    findings = []
+
+    def is_comment(line):
+        return line.lstrip().startswith('#')
+
+    def indent(line):
+        return len(line) - len(line.lstrip())
+
+    header = 0
+    while header < len(lines) and is_comment(lines[header]):
+        header += 1
+    if header > COMMENT_HEADER_MAX:
+        findings.append(f'{name}: the header comment is {header} lines, at most {COMMENT_HEADER_MAX} (quire#728)')
+    block = 0
+    for number in range(header, len(lines)):
+        if is_comment(lines[number]):
+            block += 1
+            if block == 2:
+                findings.append(f'{name}:{number}: a comment block of more than one line (quire#728)')
+        else:
+            block = 0
+    # the steps: items of a `steps:` list, each from its dash to the line before the next item or the dedent
+    starts = []
+    item_indent = None
+    steps_indent = None
+    for number, line in enumerate(lines):
+        if is_comment(line) or not line.strip():
+            continue
+        if steps_indent is not None and indent(line) <= steps_indent:
+            steps_indent = item_indent = None
+        if re.match(r'^\s*steps:\s*$', line):
+            steps_indent, item_indent = indent(line), None
+            continue
+        if steps_indent is not None:
+            if item_indent is None and line.lstrip().startswith('- '):
+                item_indent = indent(line)
+            if item_indent is not None and indent(line) == item_indent and line.lstrip().startswith('- '):
+                starts.append((number, item_indent))
+    owners = {}
+    for position, (start, item) in enumerate(starts):
+        end = starts[position + 1][0] if position + 1 < len(starts) else len(lines)
+        label = next((lines[n].split(':', 1)[1].strip() for n in range(start, end) if re.match(r'^\s*(- )?name:', lines[n])), lines[start].strip())
+        owners[start] = [label, 0]
+        for number in range(start, end):
+            if is_comment(lines[number]) and indent(lines[number]) > item:
+                owners[start][1] += 1
+        # comments at the item's indent right above it, up to the previous code line
+        number = start - 1
+        while number >= 0 and (is_comment(lines[number]) or not lines[number].strip()):
+            if is_comment(lines[number]) and indent(lines[number]) == item:
+                owners[start][1] += 1
+            number -= 1
+    for start, (label, count) in owners.items():
+        if count > COMMENT_STEP_MAX:
+            findings.append(f'{name}:{start + 1}: the step `{label}` has {count} comment lines, at most {COMMENT_STEP_MAX} (quire#728)')
+    commented = sum(1 for _, count in owners.values() if count)
+    if owners and commented * 5 >= len(owners):
+        findings.append(f'{name}: {commented} of {len(owners)} steps have a comment, fewer than 20% may (quire#728)')
+    return findings
+
+
+STALL_WAIT = re.compile(r'\bstallWatch\.(?:next|crashRecorded|started|ringing)\(|(?<!function )\bhangPage\(|\bkeepBoth\(|\bkeepKernel\((?:(?:[^,()\n]|\([^()\n]*\))*\)|[^\n]*process\.env)|\bcrashRecorded\(')
+TEST_START = re.compile(r'^\s*test\(', re.M)
+
+
+RECORDER_SPECS = ('evidence.spec.js', 'stall-capture.spec.js')
+SHARED_RECORDER = re.compile(
+    r'\bINSTANCE_VARIABLE\b|\bOUT_VARIABLE\b|\brecorderOn\(|\bstartWatchdog\(|(?<!function )\bhangPage\(|\bstallWatch\.\w|\bmakeWatch\('
+    r'|\bkeepBoth\(|\bcrashRecorded\('
+    r'|\bkeepKernel\((?:(?:[^,()\n]|\([^()\n]*\))*\)|[^\n]*process\.env)'  # a capture of the shared ring: no env given, or process.env; not a ring the test started
+)
+TEST_END = re.compile(r'\n\}\);?\s*$')
+
+
+def lint_stall_serial(root):
+    """quire#1445: the recorder's shared things, the one ring and the one watchdog, are slow and load-sensitive by construction
+    (a snapshot reads the whole ring, a watchdog scans /proc, a capture holds the ring lock): run beside three other workers at load 14 on 4 cores,
+    three different evidence tests failed in three runs (49016302957, 49023872945, 49027807997). So in the two specs that test the recorder a test is
+    tagged @serial when it names one of them: the ring or its output directory (`INSTANCE_VARIABLE`, `OUT_VARIABLE`, `recorderOn`), the watchdog
+    (`startWatchdog`), the stall watch's captures (`stallWatch.<anything>`, `crashRecorded`), a capture of the ring (`keepKernel`, `keepBoth`) or a hung real
+    renderer (`hangPage`); a test that names none of them (a page-only test, a unit test of a parser) is not tagged. In every other spec a test that waits on a stall
+    capture or takes a snapshot of the shared ring is tagged too. The tag is on the line that opens the test."""
+    findings = []
+    directory = os.path.join(root, 'e2e')
+    for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
+        if not name.endswith('.spec.js'):
+            continue
+        with open(os.path.join(directory, name), encoding='utf-8') as handle:
+            text = handle.read()
+        starts = [found.start() for found in TEST_START.finditer(text)] + [len(text)]
+        for begin, end in zip(starts, starts[1:]):
+            block = text[begin:end]
+            opening = block.lstrip().split('\n', 1)[0]
+            if name in RECORDER_SPECS:
+                shared = SHARED_RECORDER.search(block)
+            else:
+                shared = STALL_WAIT.search(block)
+            number = text.count('\n', 0, begin + len(block) - len(block.lstrip())) + 1
+            tagged = "tag: '@serial'" in opening
+            if shared and not tagged:
+                findings.append(f"e2e/{name}:{number}: a test that uses the shared ring, watchdog or stall watch is tagged {{ tag: '@serial' }} (quire#1445)")
+            # the other way, in the two recorder specs: a tagged test that names none of them runs alone for nothing (its time is the job's)
+            if tagged and not shared and name in RECORDER_SPECS:
+                findings.append(f"e2e/{name}:{number}: a test that names no shared ring, watchdog or stall watch is not tagged {{ tag: '@serial' }} (quire#1445)")
+    return findings
+
+
+CLOCK_SPECS = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js')
+CLOCK_MARK = re.compile(r'//\s*clock:\s*\S')
+CLOCK_WAIT = re.compile(
+    r'(?<!\.setTimeout\()\btimeout:[ \t]*(?!0\b)\S'  # a step's own limit: expect.poll, a child, a click (0 is the test's budget)
+    r'|\bstallWatch\.(?:next|started|ringing|crashRecorded)\([^()]*,'  # the watch's waits take no time
+    r'|\bstallWatch\.answered\([^(),]*,[^(),]*,'
+    r'|(?<![.\w])setTimeout\([^\n]*,\s*[1-9]\d*\s*\)'  # a timer with a delay: a sleep or a limit
+)
+
+
+# playwright.config.js gives every expect that polls or retries (`expect.poll`, `toPass`, a web-first matcher) a limit of 15 s when the call names none
+EXPECT_RETRIES = re.compile(
+    r"\bexpect\s*\.\s*poll\s*\(|\.\s*toPass\s*\("
+    r"|\.\s*(?:toBe(?:Visible|Hidden|Attached|Checked|Enabled|Disabled|Empty|Focused|Editable|InViewport)|toContainText|toHaveText|toHaveURL|toHaveTitle"
+    r"|toHaveAttribute|toHaveClass|toHaveCSS|toHaveValue|toHaveValues|toHaveCount|toHaveId|toHaveScreenshot|toHaveAccessible\w+)\s*\(")
+
+
+def retrying_expects_without_timeout(text):
+    """The line numbers of the `expect.poll(...)`, `.toPass(...)` and web-first matcher calls of `text` (code only) that name no `timeout`: for `expect.poll` the
+    options are in the poll call, for a matcher in its own call, so the text looked at is the call that follows the match."""
+    mask = code_mask(text)
+    found_lines = []
+    for found in EXPECT_RETRIES.finditer(text):
+        if not mask[found.start()]:
+            continue
+        opening = text.index('(', found.start())
+        call = call_text(text, opening)
+        if 'timeout' not in call:
+            found_lines.append(text.count('\n', 0, found.start()) + 1)
+    return found_lines
+
+
+# the three helper files hold the limits of the steps they run: a timeout option there is a fixed limit like a spec's, so it says why or is the budget (0)
+CLOCK_HELPER_FILES = ('e2e/stall-capture.js', 'e2e/flight-recorder.js', 'e2e/flight-tracefs.js')
+TIMEOUT_SHORT = r'[{,]\s*timeout\s*[,}]|\.\s*timeout\s*=(?!=)'  # the shorthand and the assignment, the forms a line-by-line spec check does not see
+TIMEOUT_OPTION = re.compile(r'\btimeout\s*:[ \t]*(?!0\b)\S|' + TIMEOUT_SHORT)
+TIMEOUT_SHORT_ONLY = re.compile(TIMEOUT_SHORT)
+
+
+def lint_recorder_clocks(root):
+    """quire#1445: a step of the two specs that test the recorder waits for an event (a process's exit, a file written, a capture
+    done) and is limited by the test's own budget alone (`test.setTimeout`, or `timeout: 0` in a poll, which is that budget): a fixed limit of a step runs out
+    at load 14 on 4 cores whatever the recorder did (runs 49016302957, 49023872945, 49027807997: the snapshot's 60 s, a 30 s poll, a 60 s poll). A wait that
+    cannot be an event (a test of elapsed time itself, a child only its own limit can end) says why in a comment `// clock: <reason>` on its line or the line above."""
+    findings = []
+    for relative in CLOCK_SPECS:
+        path = os.path.join(root, relative)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding='utf-8') as handle:
+            lines = handle.read().split('\n')
+        for index, line in enumerate(lines):
+            if line.lstrip().startswith(('//', '*', '/*')) or not CLOCK_WAIT.search(line):
+                continue
+            if CLOCK_MARK.search(line) or (index > 0 and CLOCK_MARK.search(lines[index - 1])):
+                continue
+            findings.append(f'{relative}:{index + 1}: a fixed wall-clock wait: wait for an event under the test\'s budget (timeout: 0), or say why not in `// clock: <reason>` (quire#1445)')
+        # a poll or a retrying matcher with no timeout is playwright.config.js's 15 s (expect.timeout), a fixed limit that is not written where it is read
+        text = '\n'.join(lines)
+        for number in retrying_expects_without_timeout(text):
+            if CLOCK_MARK.search(lines[number - 1]) or (number > 1 and CLOCK_MARK.search(lines[number - 2])):
+                continue
+            findings.append(f'{relative}:{number}: a poll or a retrying matcher with no `timeout:` has the 15 s of playwright.config.js (expect.timeout): give it `timeout: 0` (the test\'s budget), or say why not in `// clock: <reason>` (quire#1445)')
+    for relative in CLOCK_HELPER_FILES:
+        path = os.path.join(root, relative)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding='utf-8') as handle:
+            text = handle.read()
+        mask = code_mask(text)
+        lines = text.split('\n')
+        for found in (TIMEOUT_SHORT_ONLY if relative in CLOCK_SPECS else TIMEOUT_OPTION).finditer(text):
+            if not mask[found.start()]:
+                continue
+            number = text.count('\n', 0, found.start()) + 1
+            if CLOCK_MARK.search(lines[number - 1]) or (number > 1 and CLOCK_MARK.search(lines[number - 2])):
+                continue
+            findings.append(f'{relative}:{number}: a timeout option is a fixed limit of a step: it is 0 (the test\'s budget) or says why in `// clock: <reason>` (quire#1445)')
+    return findings
+
+
+BARE_WAIT_FILES = ('e2e/evidence.spec.js', 'e2e/stall-capture.spec.js', 'e2e/flight-recorder.js', 'e2e/flight-tracefs.js', 'e2e/stall-capture.js')
+_QUOTE = r'''['"`]'''
+# every way these files can wait for a child, an event, a stream, a timer or the machine, matched by token (any spacing, any quote) in code and never in a string or a comment
+BARE_WAIT = re.compile('|'.join([
+    r"\bnew\s+Promise\s*\(",  # a promise resolved by something the code arranges
+    r"\.\s*(?:on|once|addListener|prependListener|prependOnceListener)\s*\(\s*" + _QUOTE + r"(?:close|exit|end|finish|drain|spawn|disconnect|message|listening|connect)" + _QUOTE,  # an event of a child, a stream or a worker
+    r"(?<![.\w])once\s*\(|\.\s*once\s*\(",  # events.once, or a one-time listener
+    r"(?<![.\w])(?:exec|execFile|execSync|execFileSync|spawnSync)\s*\(|\.\s*(?:execFile|execFileSync|execSync|spawnSync)\s*\(",  # a call that runs a child to its end, with a callback or holding the thread
+    r"\bwaitForTimeout\s*\(|\.\s*waitFor\w*\s*\(",  # Playwright's own waits
+    r"\bAtomics\s*\.\s*wait(?:Async)?\s*\(",  # a pause of the thread
+    r"\bnew\s+Worker\s*\(",  # a worker is a thread that answers or never does
+    r"(?<![.\w])(?:sleep|setTimeout|delay)\s*\([^)]*\)\s*(?:;|\))\s*$|\bawait\s+(?:sleep|delay)\s*\(",  # a timer awaited, however it is imported
+    r"\bfrom\s+" + _QUOTE + r"node:timers/promises" + _QUOTE,  # the timers that are promises
+    r"\bfor\s+await\s*\(",  # a stream read to its end
+    r"(?<![.\w])(?:pipeline|finished|createInterface)\s*\(",  # a stream pipeline, a stream's end, a line reader
+    r"(?<![.\w])watch\s*\(|\.\s*watch\s*\(",  # a file watched for a change
+    r"(?<![.\w])(?:setTimeout|setInterval)\s*\(|\bglobalThis\s*\.\s*(?:setTimeout|setInterval)\s*\(",  # a timer: a limit, a sleep or a tick that something waits for
+    r"\bPromise\s*\.\s*(?:race|any|allSettled)\s*\(",  # the first of several waits, which is the earliest limit among them
+    r"\.\s*terminate\s*\(",  # a worker's end is a promise
+    r"(?<![.\w])(?:openSync|openAsync)\s*\(|\bfs\s*\.\s*open(?:Sync)?\s*\(",  # an open of a fifo waits for its other end
+]))
+# the two promises that end by themselves at once in this process: a server that is listening, and a turn of the event loop
+BARE_WAIT_BY_ITSELF = re.compile(r"new\s+Promise\s*\(\s*\(?\s*(\w+)\s*\)?\s*=>\s*(?:\w+\.listen\s*\([^()]*\b\1\s*\)|setImmediate\s*\(\s*\1\s*\))\s*\)")
+MS_CONSTANT = re.compile(r'^(?:export\s+)?const\s+([A-Z][A-Z0-9_]*_MS)\s*=', re.M)
+
+
+def code_mask(text):
+    """True for each character of `text` that is code: not in a comment, a string, a template or a regular expression literal (JavaScript, by the usual
+    rule that a slash after an operator, an opening bracket or a keyword starts a regular expression)."""
+    mask = [True] * len(text)
+    i = 0
+    last = ''  # the last significant code character
+    word = ''
+    n = len(text)
+    while i < n:
+        c = text[i]
+        two = text[i:i + 2]
+        if two == '//':
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                mask[k] = False
+            i = j
+            continue
+        if two == '/*':
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            for k in range(i, j):
+                mask[k] = False
+            i = j
+            continue
+        if c in '\'"`':
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if text[j] == '\\' else 1
+            for k in range(i, min(j + 1, n)):
+                mask[k] = False
+            i = j + 1
+            last = c
+            word = ''
+            continue
+        if c == '/' and (last == '' or last in '(,=:[!&|?{};+-*%<>~^' or word in ('return', 'typeof', 'case', 'in', 'of', 'await', 'yield')):
+            j = i + 1
+            in_class = False
+            while j < n and (text[j] != '/' or in_class) and text[j] != '\n':
+                if text[j] == '\\':
+                    j += 1
+                elif text[j] == '[':
+                    in_class = True
+                elif text[j] == ']':
+                    in_class = False
+                j += 1
+            for k in range(i, min(j + 1, n)):
+                mask[k] = False
+            i = j + 1
+            last = '/'
+            word = ''
+            continue
+        if not c.isspace():
+            last = c
+            word = word + c if (c.isalnum() or c == '_') else ''
+        else:
+            pass
+        i += 1
+    return mask
+
+
+def call_text(text, open_paren):
+    """The text from the parenthesis at `open_paren` to its match (strings and comments are not told apart: the calls looked at hold none with an unbalanced bracket)."""
+    depth = 0
+    for index in range(open_paren, len(text)):
+        depth += (text[index] == '(') - (text[index] == ')')
+        if depth == 0:
+            return text[open_paren:index + 1]
+    return text[open_paren:]
+
+
+def lint_bare_waits(root):
+    """quire#1445: the recorder's specs and helpers wait for a child, an event, a stream or a timer through `untilEvent`, `ended`, `gate` or
+    `eventOf` (e2e/budget-wait.js), whose only limit is the test's budget, which names what it waited for and the state when it is reached. A wait written another way
+    ends as Playwright's "Test timeout" with no step when it never ends, so it says why in `// clock: <reason>` on its line or the line above: the process that may
+    never answer and what ends it. Found by token, in code only (never in a string or a comment), with any spacing and quote: a `new Promise`, a child's or a stream's
+    `close`, `exit`, `end`, `finish`, `drain`, `spawn`, `message` (`on`, `once`, `addListener`), `once(`, `exec`, `execFile`, `execSync`, `execFileSync`, `spawnSync`,
+    `waitForTimeout` and Playwright's `waitFor...`, `Atomics.wait`, an awaited `sleep` or `delay`, the import of `node:timers/promises`, `for await`, `pipeline`, `finished`,
+    `createInterface`, `watch`, `setTimeout`, `setInterval`, `Promise.race`, `any` and `allSettled`, `new Worker`, a worker's `terminate` and an `openSync` (a fifo's open waits for its other end). A `timeout` option in the helper files is found by lint_recorder_clocks. The only line skipped is a `new Promise` that is a listening server or a turn of the event loop (they end by themselves at once).
+    Four rounds of review each found one more instance of this class (the fourth: a list of forms is not a lint, so the forms are tokens, not strings). Not lintable, and not claimed: a comment that says "limit" or "killed at" next to a call whose
+    limit is null; a wait that is a method of an object a helper returns (`gate(...).wait()` is the budget's; one written by hand is a `new Promise` or an event above)."""
+    findings = []
+    for relative in BARE_WAIT_FILES:
+        path = os.path.join(root, relative)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding='utf-8') as handle:
+            text = handle.read()
+        mask = code_mask(text)
+        lines = text.split('\n')
+        seen = set()
+        for found in BARE_WAIT.finditer(text):
+            if not mask[found.start()]:
+                continue
+            if BARE_WAIT_BY_ITSELF.match(text, found.start()):
+                continue
+            number = text.count('\n', 0, found.start()) + 1
+            if number in seen:
+                continue
+            seen.add(number)
+            if CLOCK_MARK.search(lines[number - 1]) or (number > 1 and CLOCK_MARK.search(lines[number - 2])):
+                continue
+            findings.append(f'{relative}:{number}: a wait that is not untilEvent, ended, gate or eventOf (e2e/budget-wait.js): use them, or say which process may never answer in `// clock: <reason>` (quire#1445)')
+    return findings
+
+
+def lint_unused_limits(root):
+    """quire#1445: a `*_MS` constant of the recorder's files that no call uses is a limit that was removed and left behind (it still reads as one).
+    A constant used only to define another counts as used when that one is (a sum of room for a test's budget ends in `test.setTimeout`)."""
+    texts = {}
+    for name in sorted(os.listdir(os.path.join(root, 'e2e'))) if os.path.isdir(os.path.join(root, 'e2e')) else []:
+        if name.endswith('.js'):
+            with open(os.path.join(root, 'e2e', name), encoding='utf-8') as handle:
+                texts[name] = handle.read().split('\n')
+    defined = {}
+    for relative in BARE_WAIT_FILES:
+        name = relative.split('/')[-1]
+        for number, line in enumerate(texts.get(name, []), 1):
+            found = MS_CONSTANT.match(line)
+            if found:
+                defined[found.group(1)] = (relative, number)
+    uses = {constant: [] for constant in defined}  # the constants whose definition names it, and whether a line that is no definition uses it
+    direct = set()
+    for name, lines in texts.items():
+        for line in lines:
+            if line.lstrip().startswith(('//', '*', '/*')):
+                continue
+            code = line.split(' // ')[0]
+            owner = MS_CONSTANT.match(code)
+            for constant in defined:
+                if re.search(r'\b' + constant + r'\b', code) and not (owner and owner.group(1) == constant):
+                    if owner and owner.group(1) in defined:
+                        uses[constant].append(owner.group(1))
+                    else:
+                        direct.add(constant)
+    live = set(direct)
+    while True:
+        more = {constant for constant, owners in uses.items() if constant not in live and any(owner in live for owner in owners)}
+        if not more:
+            break
+        live |= more
+    return [f'{defined[constant][0]}:{defined[constant][1]}: {constant} is used by no call: a limit that was removed and left behind (quire#1445)' for constant in sorted(defined) if constant not in live]
+
+
 def lint_guidelines(root, phrases):
-    findings = lint_version_code(root) + lint_raw_mouse(root)
+    findings = lint_version_code(root) + lint_raw_mouse(root) + lint_stall_serial(root) + lint_recorder_clocks(root) + lint_bare_waits(root) + lint_unused_limits(root)
+    for relative in workflow_files(root):
+        with open(os.path.join(root, relative), encoding='utf-8') as handle:
+            findings += lint_workflow_comments(handle.read(), relative)
     workflow = os.path.join(root, '.github', 'workflows', 'check.yml')
     if os.path.exists(workflow):
         with open(workflow, encoding='utf-8') as handle:
-            findings += lint_upload_retry(handle.read(), '.github/workflows/check.yml')
+            workflow_text = handle.read()
+        findings += lint_upload_retry(workflow_text, '.github/workflows/check.yml') + lint_step_conditions(workflow_text, '.github/workflows/check.yml')
     else:
         findings.append('.github/workflows/check.yml: missing (quire#1109)')
     texts = {}
@@ -344,14 +800,21 @@ def lint_guidelines(root, phrases):
     return findings + lint_contradictions(texts, load_contradictions())
 
 
+PR_BODY_LIMIT = 65536  # GitHub's limit on a pull request body, in characters (quire#881, keyword: body-limit)
+
+
 def lint_pr_body(text, head, phrases, marks=None):
     """marks: {ticket: count} of the test.fixme marks the PR leaves in e2e/ (None: not known, not checked)."""
-    findings = lint_text(text, 'PR body', phrases) + lint_quarantine_race(text, 'PR body', QUARANTINE_BRIEF, 'Quarantine: ...', RACE_BRIEF, 'Race: ...')
+    findings = []
+    if len(text) > PR_BODY_LIMIT:
+        findings.append(f'PR body: it holds {len(text)} characters and GitHub accepts {PR_BODY_LIMIT} at most (quire#881): shorten the body, never cut it')
+    findings += lint_text(text, 'PR body', phrases) + lint_quarantine_race(text, 'PR body', QUARANTINE_BRIEF, 'Quarantine: ...', RACE_BRIEF, 'Race: ...')
     if RACE.search(strip_code(text)):
         findings += lint_race_evidence(text)
     for number in sorted({found.split('#')[-1] for found in FIXES.findall(text)}):
         if marks and marks.get(number):
-            findings.append(f'PR body: it fixes #{number} and e2e/ still holds {marks[number]} test.fixme mark(s) that cite it: the ticket\'s close removes the mark (quire#976)')
+            # a push that removes the marks fixes it, never a body edit, so it is not a "PR body:" finding (quire#1407, pitboss#681)
+            findings.append(f'e2e marks: the PR fixes #{number} and e2e/ still holds {marks[number]} test.fixme mark(s) that cite it: a push removes them, the ticket\'s close removes the mark (quire#976)')
     lines = [line for line in text.split('\n') if line.strip()]
     if not lines or not FIXES.match(lines[0]):
         findings.append('PR body: the first line is "Fixes #N" for the ticket; a PR that does not meet its Done-when as written is not opened as Refs (rows 2, 3)')
@@ -490,8 +953,6 @@ def lint_review(text, phrases, gate_form=False):
             findings.append(f'review: exactly one line holds "Verdict:", and it is exactly "Verdict: approved" or "Verdict: changes needed" (found {len(verdicts)}; bridge#200)')
         if len(reviewed) != 1 or not re.fullmatch(r'Reviewed: [0-9a-f]{40}', reviewed[0]):
             findings.append(f'review: exactly one line holds "Reviewed:", and it is "Reviewed: <40-character SHA>" (found {len(reviewed)}; bridge#200): do not write the word in any other line')
-    elif not UNGATED_FIRST.fullmatch(first):
-        findings.append('review: the first line is exactly "Independent review (a separate reviewer agent, not the author) of head <40-character SHA>: approved" or ": changes needed"')
     return findings
 
 
@@ -517,14 +978,12 @@ MARKER = '<!-- text-lint -->'
 # the status this script writes; `text-lint` is the shared lint's alone (quire#1047), so two workflows never write one status
 STATUS_CONTEXT = 'guidelines-lint'
 EXEMPT_BRANCHES = ('relock/', 'dependabot/')
-# the one first line of a review in a repository without a review gate (reviewer.md), and the gate's own
-UNGATED_FIRST = re.compile(r'Independent review \(a separate reviewer agent, not the author\) of head ([0-9a-f]{40}): (approved|changes needed)')
+# the first line of a review in a repository with a review gate; quire's reviews are pitboss's form, read by pitboss (quire#1233)
 GATED_FIRST = '## Adversarial review'
 
 
 def is_review_first_line(line):
-    line = line.strip()
-    return bool(UNGATED_FIRST.fullmatch(line)) or line == GATED_FIRST
+    return line.strip() == GATED_FIRST
 
 
 GH_API_WAITS = (2, 5, 10)  # gh-retry (#931): seconds before the 1st, 2nd and 3rd retry of a 5xx answer
@@ -579,13 +1038,10 @@ def newest_review(comments):
 
 
 def approved_head(text):
-    """The head SHA a review approves (either first-line form), else None."""
+    """The head SHA a review in the gate's form approves, else None."""
     lines = [line.strip() for line in (text or '').split('\n') if line.strip()]
     if not lines:
         return None
-    found = UNGATED_FIRST.fullmatch(lines[0])
-    if found:
-        return found.group(1) if found.group(2) == 'approved' else None
     if lines[0] == GATED_FIRST and 'Verdict: approved' in lines:
         reviewed = [line[len('Reviewed: '):] for line in lines if re.fullmatch(r'Reviewed: [0-9a-f]{40}', line)]
         return reviewed[0] if len(reviewed) == 1 else None

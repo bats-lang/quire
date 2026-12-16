@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* css harmony (RGB .. HUE), copied: see gen_harmony.py *)
+(* css harmony (RGB .. HUE), copied: see solver_fixtures harmony *)
 dataprop RGB(int, int, int, int) =
   | {r,g,b:nat | r < 256; g < 256; b < 256} RGBc(r * 65536 + g * 256 + b, r, g, b)
 

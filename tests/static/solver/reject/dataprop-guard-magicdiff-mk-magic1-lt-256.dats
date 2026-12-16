@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/record.bats MAGICDIFF, copied: see gen_guards.py.
+(* quire src/record.bats MAGICDIFF, copied: see solver_fixtures guards.
    False variant: the guard atom `magic1 < 256` of MAGICDIFF_mk shifted by 1: `magic1 < (256) + 1` *)
 datasort bytes =
   | bnil of ()

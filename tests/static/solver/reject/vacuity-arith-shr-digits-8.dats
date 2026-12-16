@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* arith:src/lib.bats shr_digits_8, copied: see gen_vacuity.py.
+(* arith:src/lib.bats shr_digits_8, copied: see solver_fixtures vacuity.
    Change: the result of shr_digits_8 one more: its first and second steps are built with every division of the body (arith src/lib.bats) *)
 dataprop SHR1(int, int, int, int) =
   | {a,b:nat | a < 32768; b < 32768}{s,t:nat | s < 2; t < 2}

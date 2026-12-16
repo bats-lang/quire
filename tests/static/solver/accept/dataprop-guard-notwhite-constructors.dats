@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/cut.bats NOTWHITE, copied: see gen_guards.py.
+(* quire src/cut.bats NOTWHITE, copied: see solver_fixtures guards.
    Control: the constructors with a guard, stated with the guards as they are (reject/dataprop-guard-* shift one atom each) *)
 dataprop NOTWHITE(int) =
   | {code:int | code <= 8} NOTWHITE_below(code)

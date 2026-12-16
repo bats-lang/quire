@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/cut.bats BREAKBACK, copied: see gen_guards.py.
+(* src/cut.bats BREAKBACK, copied: see solver_fixtures guards.
    Probe: every guard of BREAKBACK_white holds of some values, so `[1 == 2] void` under them is false and rejected *)
 datasort cells =
   | cnil of ()

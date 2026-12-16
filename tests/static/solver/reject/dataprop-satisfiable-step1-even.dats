@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/crc.bats STEP1, copied: see gen_guards.py.
+(* src/crc.bats STEP1, copied: see solver_fixtures guards.
    Probe: every guard of STEP1_even holds of some values, so `[1 == 2] void` under them is false and rejected *)
 dataprop XOR(int, int, int) =
   | XOR_nil(0, 0, 0)

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats ENC, copied: see gen_guards.py.
+(* quire src/text_relation.bats ENC, copied: see solver_fixtures guards.
    False variant: the guard atom `middle < 64` of ENC_three shifted by 1: `middle < (64) + 1` *)
 datasort bytes =
   | bnil of ()

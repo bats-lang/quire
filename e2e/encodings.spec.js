@@ -1,7 +1,7 @@
 // Character encodings (#436). EPUB 3 requires UTF-8 or UTF-16, but books
 // have a byte order mark, are in UTF-16, or (EPUB 2 files) in ISO-8859-1,
 // windows-1252 or windows-1255, with a wrong declaration or none. Decided
-// (src/text_encoding.bats): a document is read as its byte order mark or
+// (src/text_relation.bats): a document is read as its byte order mark or
 // its XML declaration says, as Thorium, Calibre and Apple Books do; a
 // document that says a single-byte encoding Quire has a table for is
 // decoded by it; a document that is not UTF-8 and says nothing else, or an

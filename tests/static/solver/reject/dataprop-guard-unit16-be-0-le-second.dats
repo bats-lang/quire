@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats UNIT16, copied: see gen_guards.py.
+(* quire src/text_relation.bats UNIT16, copied: see solver_fixtures guards.
    False variant: the guard atom `0 <= second` of UNIT16_be shifted by 1: `0 <= (second) + 1` *)
 datasort cells =
   | cnil of ()

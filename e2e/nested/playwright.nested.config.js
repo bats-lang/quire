@@ -9,6 +9,8 @@ export default defineConfig({
   // in the run's own directory (its working directory): runs side by side must not clear each other's results
   outputDir: `${process.cwd()}/test-results/nested`,
   globalSetup: '../global-setup.js',
+  // slow tests: Playwright's slow-test warning is advice we do not use (quire#942).
+  reportSlowTests: null,
   timeout: Number(process.env.QUIRE_NESTED_TIMEOUT || 15000),
   workers: 1,
   retries: 0,

@@ -151,7 +151,7 @@ datatype refusal = NotThere | NeedsSignIn | OtherRefusal
 
 (* What a fetch gave: its status and bytes in a piece, or why not *)
 datavtype fetched =
-  | {arena_loc,piece_loc:agz}{size:pos} Fetched of (piece_owner(size, arena_loc), $A.arrx(byte, piece_loc, size, arena_loc), int size)
+  | {arena_loc:addr}{piece_loc:agz}{size:pos} Fetched of (piece_owner(size, arena_loc), $A.arrx(byte, piece_loc, size, arena_loc), int size)
   | Blocked of ()         (* the request failed: a network error, or CORS *)
   | Refused of refusal    (* an HTTP status other than 2xx *)
   | TooLarge of ()

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/bytes.bats LE, copied: see gen_guards.py.
+(* quire src/bytes.bats LE, copied: see solver_fixtures guards.
    False variant: the guard atom `octet < 256` of LE_cons shifted by 1: `octet < (256) + 1` *)
 datasort bytes =
   | bnil of ()

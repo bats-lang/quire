@@ -1,0 +1,1 @@
+check.yml:72: `artifact: quire-android` names the artifact itself: after a failed upload the files are `quire-android-second`, so a job that needs them takes the name from the job output of the artifact-upload step (quire#1397)

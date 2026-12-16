@@ -10,6 +10,7 @@ staload "style.sats"
 staload "size_rules.sats"
 staload "book_rules.sats"
 staload "ruler_rules.sats"
+staload "bookshelf_rules.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload "version.sats"
 
@@ -221,6 +222,8 @@ fn _context_menu (): void = let
   val () = ui_menuitem("card-menu-box", "card-menu-read", "Read")
   val () = ui_menuitem("card-menu-box", "card-menu-info", "Book info")
   val () = ui_menuitem("card-menu-box", "card-menu-collections", "Collections")
+  (* the want-to-read mark, put and taken off here; its words say which (keyword: bookshelf) *)
+  val () = ui_menuitem("card-menu-box", "card-menu-want", "Add to Want to read")
   val () = ui_el("card-menu-box", "card-menu-divider", TDiv, "msep")
   val () = ui_role("card-menu-divider", RSeparator)
   val () = ui_menuitem("card-menu-box", "card-menu-hide", "Hide")
@@ -273,6 +276,31 @@ fn _stats (): void = let
   val () = ui_text_btn("stats-goal", "stats-goal-60", "sbtn", "1 h")
   val () = ui_text_btn("stats-box", "stats-done", "btn btn-p", dismiss_label(DismissScreen()))
 in _hide("stats-panel") end
+
+(* The bookshelf (keyword: bookshelf): a shelf of the spines of the books
+   read and one of the books wanted (library.bats fills them), and the
+   shelf's look the reader chooses, kept with the settings *)
+fn _bookshelf (): void = let
+  val () = ui_el("bats-root", "bookshelf-panel", TDiv, "ovl")
+  val () = ui_el("bookshelf-panel", "bookshelf-box", TDiv, "menu shelfbox look-dark")
+  val () = ui_labelled("bookshelf-box", NDialog, "bookshelf-title")
+  val () = ui_el("bookshelf-box", "bookshelf-title", TDiv, "mtitle")
+  val () = ui_text("bookshelf-title", "Bookshelf")
+  val () = ui_el("bookshelf-box", "bookshelf-read-title", TDiv, "a11yg")
+  val () = ui_text("bookshelf-read-title", "Read")
+  val () = ui_list("bookshelf-box", "bookshelf-read", "shelfrow")
+  val () = ui_el("bookshelf-box", "bookshelf-want-title", TDiv, "a11yg")
+  val () = ui_text("bookshelf-want-title", "Want to read")
+  val () = ui_list("bookshelf-box", "bookshelf-want", "shelfrow")
+  val () = ui_el("bookshelf-box", "bookshelf-look-title", TDiv, "a11yg")
+  val () = ui_text("bookshelf-look-title", "Shelf")
+  val () = ui_el("bookshelf-box", "bookshelf-look", TDiv, "seg")
+  val () = ui_named("bookshelf-look", NGroup, "Shelf")
+  val () = ui_text_btn("bookshelf-look", "bookshelf-look-dark", "sbtn", "Dark wood")
+  val () = ui_text_btn("bookshelf-look", "bookshelf-look-pale", "sbtn", "Pale wood")
+  val () = ui_text_btn("bookshelf-look", "bookshelf-look-painted", "sbtn", "Painted")
+  val () = ui_text_btn("bookshelf-box", "bookshelf-done", "btn btn-p", dismiss_label(DismissScreen()))
+in _hide("bookshelf-panel") end
 
 (* The dictionaries Look up reads without a connection: each one's
    name and language with Remove, and the import of another (its
@@ -414,6 +442,8 @@ fn _library_menu (): void = let
   val () = ui_menuitem("library-menu-box", "menu-about", "About Quire")
   val () = ui_menuitem("library-menu-box", "menu-catalogues", "Catalogues")
   val () = ui_menuitem("library-menu-box", "menu-stats", "Reading statistics")
+  (* the books read and wanted, as spines on a shelf (keyword: bookshelf) *)
+  val () = ui_menuitem("library-menu-box", "menu-bookshelf", "Bookshelf")
   (* the words looked up, kept with their sentence (keyword: vocabulary) *)
   val () = ui_menuitem("library-menu-box", "menu-words", "Words")
   (* the shelves apart from the library, each a screen of its own (#404) *)
@@ -984,29 +1014,43 @@ fn _settings (): void = let
      _narration_offered, read_aloud.bats's aloud_offer) *)
   val () = _sheet_tab("typography-aloud-tab", "Read aloud", "typography-aloud", false)
   (* Look *)
-  val () = ui_el("typography-look", "theme-row", TDiv, "srow")
+  val () = ui_el("typography-look", "theme-row", TDiv, "srow stack")
   val () = ui_el("theme-row", "theme-label", TSpan, "slabel")
   val () = ui_text("theme-label", "Theme")
-  val () = ui_el("theme-row", "theme-choice", TDiv, "seg")
+  val () = ui_el("theme-row", "theme-choice", TDiv, "seg themes")
   val () = ui_named("theme-choice", NGroup, "Theme")
   (* Auto follows the clock, so it has no palette of its own to draw; each
-     fixed theme is a swatch of its palette (quire#501), named by its word *)
+     fixed theme is a swatch of its palette (quire#501), its word shown and
+     its name the word and "theme" (#863) *)
   val () = ui_text_btn("theme-choice", "theme-auto", "sbtn", "Auto")
-  val () = ui_swatch_btn("theme-choice", "theme-light", "themesw th-light", "Light")
-  val () = ui_swatch_btn("theme-choice", "theme-sepia", "themesw th-sepia", "Sepia")
-  val () = ui_swatch_btn("theme-choice", "theme-dark", "themesw th-dark", "Dark")
-  val () = ui_swatch_btn("theme-choice", "theme-night", "themesw th-night", "Night")
-  val () = ui_swatch_btn("theme-choice", "theme-grey", "themesw th-grey", "Grey")
-  val () = ui_el("typography-look", "font-row", TDiv, "srow")
+  val () = ui_worded_swatch_btn("theme-choice", "theme-light", "themesw th-light", "Light", "Light theme")
+  val () = ui_worded_swatch_btn("theme-choice", "theme-sepia", "themesw th-sepia", "Sepia", "Sepia theme")
+  val () = ui_worded_swatch_btn("theme-choice", "theme-dark", "themesw th-dark", "Dark", "Dark theme")
+  val () = ui_worded_swatch_btn("theme-choice", "theme-night", "themesw th-night", "Night", "Night theme")
+  val () = ui_worded_swatch_btn("theme-choice", "theme-grey", "themesw th-grey", "Grey", "Grey theme")
+  (* the chosen theme said in words (set by settings.bats's _show_controls) *)
+  val () = ui_el("theme-row", "theme-current", TSpan, "sabout")
+  (* the look the app wears: the device's, Material or Apple's HIG
+     whatever the device (quire#1334, keyword: platform look) *)
+  val () = ui_el("typography-look", "design-row", TDiv, "srow")
+  val () = ui_el("design-row", "design-label", TSpan, "slabel")
+  val () = ui_text("design-label", "Design")
+  val () = ui_el("design-row", "design-choice", TDiv, "seg")
+  val () = ui_named("design-choice", NGroup, "Design")
+  val () = ui_text_btn("design-choice", "design-device", "sbtn", "Device")
+  val () = ui_text_btn("design-choice", "design-material", "sbtn", "Material")
+  val () = ui_text_btn("design-choice", "design-apple", "sbtn", "Apple")
+  val () = ui_el("typography-look", "font-row", TDiv, "srow stack")
   val () = ui_el("font-row", "font-label", TSpan, "slabel")
   val () = ui_text("font-label", "Font")
-  val () = ui_el("font-row", "font-choice", TDiv, "seg")
-  val () = ui_text_btn("font-choice", "font-literata", "sbtn", "Literata")
-  val () = ui_text_btn("font-choice", "font-inter", "sbtn", "Inter")
+  val () = ui_el("font-row", "font-choice", TDiv, "seg fonts")
+  val () = ui_named("font-choice", NGroup, "Font")
+  val () = ui_text_btn("font-choice", "font-literata", "sbtn own-font-literata", "Literata")
+  val () = ui_text_btn("font-choice", "font-inter", "sbtn own-font-inter", "Inter")
   (* a preference for some readers: not a fix for dyslexia (the evidence
      for such fonts is weak; letter spacing is the help that has it) *)
-  val () = ui_text_btn("font-choice", "font-atkinson", "sbtn", "Atkinson")
-  val () = ui_text_btn("font-choice", "font-book", "sbtn", "Book")
+  val () = ui_text_btn("font-choice", "font-atkinson", "sbtn own-font-atkinson", "Atkinson")
+  val () = ui_text_btn("font-choice", "font-book", "sbtn own-font-book", "Book")
   (* the sliders' rows: their sliders are made at the settings'
      values (set_sliders) *)
   val () = ui_el("typography-look", "size-row", TDiv, "srow")
@@ -1154,8 +1198,12 @@ fn _settings (): void = let
   val () = ui_text_btn("narration-skip-choice", "narration-read", "sbtn", "Read")
   val () = _hide("narration-skip-row")
   (* reset, away from Close and asked first: every tab's settings *)
-  val () = ui_el("typography-panel", "typography-foot", TDiv, "srow sfoot")
+  val () = ui_el("typography-panel", "typography-foot", TDiv, "srow sfoot sfoot-after")
   val () = ui_text_btn("typography-foot", "typography-reset", "link", "Reset reading settings")
+  (* the foot above ends the body; this empty held strip (the .sfoot rules: sticky, the inset and
+     the least space of the sheet's ground) keeps the sheet's bottom clear of the system bar as the
+     held foot did (#1184, #341; no stylesheet bytes: the sheet's budget is full) *)
+  val () = ui_el("typography-panel", "typography-guard", TDiv, "sfoot")
 in _hide("typography-panel") end
 
 (* The search panel *)
@@ -1264,12 +1312,19 @@ implement app_build () = let
   val () = ui_add("bats-root", "style-sheet", TStyle)
   val @(css, css_len) = app_style()
   val () = ui_text_buf("style-sheet", css, css_len)
+  val () = ui_add("bats-root", "style-adaptive", TStyle)
+  val @(adaptive_css, adaptive_css_len) = adaptive_style()
+  val () = ui_text_buf("style-adaptive", adaptive_css, adaptive_css_len)
   val () = ui_add("bats-root", "style-sizes", TStyle)
   val @(sizes_css, sizes_css_len) = size_style()
   val () = ui_text_buf("style-sizes", sizes_css, sizes_css_len)
   val () = ui_add("bats-root", "style-ruler-rules", TStyle)
   val @(ruler_css, ruler_css_len) = ruler_style()
   val () = ui_text_buf("style-ruler-rules", ruler_css, ruler_css_len)
+  (* the bookshelf's rules, a style element of their own as the ruler's are (keyword: bookshelf) *)
+  val () = ui_add("bats-root", "style-bookshelf-rules", TStyle)
+  val @(bookshelf_css, bookshelf_css_len) = bookshelf_style()
+  val () = ui_text_buf("style-bookshelf-rules", bookshelf_css, bookshelf_css_len)
   val () = ui_add("bats-root", "style-book", TStyle)
   val @(book_css, book_css_len) = book_style()
   val () = ui_text_buf("style-book", book_css, book_css_len)
@@ -1289,6 +1344,7 @@ implement app_build () = let
   val () = _context_menu()
   val () = _collections()
   val () = _stats()
+  val () = _bookshelf()
   val () = _library_menu()
   val () = _sort_menu()
   val () = _collection_menu()

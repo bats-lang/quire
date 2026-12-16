@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* css LIN and LUM, copied: see gen_luminance.py. False variant of L_c9a36b (src/palette_proofs.bats):
+(* css LIN and LUM, copied: see solver_fixtures luminance. False variant of L_c9a36b (src/palette_proofs.bats):
    the low bound plus one *)
 dataprop LIN(int, int, int) =
   | LIN_00(0, 0, 0)

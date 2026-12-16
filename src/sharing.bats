@@ -1,11 +1,11 @@
 (* sharing -- the system's share sheet: a selection with its citation,
    and the annotations as a Markdown file *)
 
-(* Bridge's share_text_answer and share_file: Web Share in a browser, the
+(* Bridge's share_text_answer and share_file_answer: Web Share in a browser, the
    Share plugin in the app. Share is offered only where text can be
    shared (share_available); a file is shared as one where files can be
    (share_file_available), and as its text where they cannot, or where
-   this one was refused as a file (FilesNotShareable). Each share is
+   this one was refused as a file (FileAnswerNotShareable). Each share is
    started from a click's listener, as a browser asks. *)
 
 #target wasm begin
@@ -73,6 +73,24 @@ fn _text_share_said (answer: $SH.text_share_answer): void =
   | ~$SH.TextAnswerUnexpected(code) =>
     notice_unexpected("sharing text", "share_text_answer", CaseNumbered("TextAnswerUnexpected", code), NoAnswer())
 
+(* How a file's share ended, each outcome its own (keyword: share-file-answer):
+   the sheet took it or the reader closed it, which need no word; one this
+   platform cannot share as a file is refused, for the caller to share its
+   text instead; the others are said with their outcome as the code, and the
+   unexpected as such *)
+fn _file_share_end (answer: $SH.file_share_answer): share_end =
+  case+ answer of
+  | ~$SH.FileAnswerShared() => ShareOver()
+  | ~$SH.FileAnswerCancelled() => ShareOver()
+  | ~$SH.FileAnswerNotShareable() => RefusedAsFile()
+  | ~$SH.FileAnswerFailed(text) => let val () = notice_file_share_failed("FileAnswerFailed", text) in ShareOver() end
+  | ~$SH.FileAnswerRejected(text) => let val () = notice_file_share_failed("FileAnswerRejected", text) in ShareOver() end
+  | ~$SH.FileAnswerCacheRejected(text) => let val () = notice_file_share_failed("FileAnswerCacheRejected", text) in ShareOver() end
+  | ~$SH.FileAnswerThrown(text) => let val () = notice_file_share_failed("FileAnswerThrown", text) in ShareOver() end
+  | ~$SH.FileAnswerUnexpected(code) => let
+      val () = notice_unexpected("sharing a file", "share_file_answer", CaseNumbered("FileAnswerUnexpected", code), NoAnswer())
+    in ShareOver() end
+
 (* The Markdown file bytes[0, len), named quire-annotations.md, shared:
    as a file (AsFile), or as its text, titled by its name (AsText).
    The promise says whether it was refused as a file, for the caller
@@ -87,16 +105,12 @@ in
   | AsFile() => let
       val @(mime, mime_len) = _bytes_of("text/markdown")
       val @(mime_frozen, mime_bytes) = $A.freeze<byte>(mime)
-      val sharing = $SH.share_file(name_bytes, name_len, bytes, len, mime_bytes, mime_len)
+      val sharing = $SH.share_file_answer(name_bytes, name_len, bytes, len, mime_bytes, mime_len)
       val () = release_bytes(mime_frozen, mime_bytes)
       val () = release_bytes(name_frozen, name_bytes)
     in
-      $P.and_then<$SH.file_share_outcome><share_end>(sharing, llam(outcome) =>
-        case+ outcome of
-        | $SH.FilesNotShareable() => $P.ret<share_end>(RefusedAsFile())
-        | $SH.FileShared() => $P.ret<share_end>(ShareOver())
-        | $SH.FileShareCancelled() => $P.ret<share_end>(ShareOver())
-        | $SH.FileShareFailed() => $P.ret<share_end>(ShareOver()))
+      $P.and_then<$SH.file_share_answer><share_end>(sharing, llam(answer) =>
+        $P.ret<share_end>(_file_share_end(answer)))
     end
   | AsText() => let
       val sharing = $SH.share_text_answer(name_bytes, name_len, bytes, len)
@@ -119,16 +133,12 @@ in
   | AsFile() => let
       val @(mime, mime_len) = _bytes_of("text/csv")
       val @(mime_frozen, mime_bytes) = $A.freeze<byte>(mime)
-      val sharing = $SH.share_file(name_bytes, name_len, bytes, len, mime_bytes, mime_len)
+      val sharing = $SH.share_file_answer(name_bytes, name_len, bytes, len, mime_bytes, mime_len)
       val () = release_bytes(mime_frozen, mime_bytes)
       val () = release_bytes(name_frozen, name_bytes)
     in
-      $P.and_then<$SH.file_share_outcome><share_end>(sharing, llam(outcome) =>
-        case+ outcome of
-        | $SH.FilesNotShareable() => $P.ret<share_end>(RefusedAsFile())
-        | $SH.FileShared() => $P.ret<share_end>(ShareOver())
-        | $SH.FileShareCancelled() => $P.ret<share_end>(ShareOver())
-        | $SH.FileShareFailed() => $P.ret<share_end>(ShareOver()))
+      $P.and_then<$SH.file_share_answer><share_end>(sharing, llam(answer) =>
+        $P.ret<share_end>(_file_share_end(answer)))
     end
   | AsText() => let
       val sharing = $SH.share_text(name_bytes, name_len, bytes, len)

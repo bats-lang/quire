@@ -1,0 +1,12 @@
+[package]
+name = "solver-fixtures"
+kind = "bin"
+unsafe = false
+
+[dependencies]
+"array" = ""
+"arith" = ""
+"css" = ""
+"env" = ""
+"file" = ""
+"result" = ""

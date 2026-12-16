@@ -15,6 +15,7 @@
 staload "ui.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload CB = "wasm.bats-packages.dev/bridge/src/clipboard.sats"
@@ -399,6 +400,31 @@ implement notice_share_failed (code, error) = let
   val at = _put_text(said, 512, 0, "The text could not be shared. Copy the details and post them in a report.")
 in _failure_said(said, at, "sharing text", "share_text_answer", $R.none(), $R.some(code), answer) end
 
+(* A file's share came back as a failure the share sheet does not show
+   (keyword: share-file-answer): as notice_share_failed, for share_file_answer *)
+#pub fn notice_file_share_failed {code_len:pos | code_len < 64} (code: string code_len, error: $R.option([n:nat] $BD.dblob(n))): void
+
+implement notice_file_share_failed (code, error) = let
+  val answer = (case+ error of
+    | ~$R.some(blob) => _plugin_error_shown(blob)
+    | ~$R.none() => NoAnswer()): answer_shown
+  val said = $A.alloc<byte>(512)
+  val at = _put_text(said, 512, 0, "The file could not be shared. Copy the details and post them in a report.")
+in _failure_said(said, at, "sharing a file", "share_file_answer", $R.none(), $R.some(code), answer) end
+
+(* Opening a browser tab came back as a failure the sign-in's status card
+   does not say (keyword: tab-open-answer): as notice_share_failed, for
+   browser_tab_open_answer *)
+#pub fn notice_tab_open_failed {code_len:pos | code_len < 64} (code: string code_len, error: $R.option([n:nat] $BD.dblob(n))): void
+
+implement notice_tab_open_failed (code, error) = let
+  val answer = (case+ error of
+    | ~$R.some(blob) => _plugin_error_shown(blob)
+    | ~$R.none() => NoAnswer()): answer_shown
+  val said = $A.alloc<byte>(512)
+  val at = _put_text(said, 512, 0, "The sign-in page could not be opened in a browser tab. Copy the details and post them in a report.")
+in _failure_said(said, at, "opening the sign-in page", "browser_tab_open_answer", $R.none(), $R.some(code), answer) end
+
 (* A hex digit's character for 0 to 15 *)
 fn _hex_char (digit: int): int =
   if digit < 10 then 48 + digit else 87 + digit
@@ -663,6 +689,7 @@ fn named_remedy_of (failed: named_failure): remedy =
 datatype detail_source =
   | FromFailureAlone
   | FromRecordNotes
+  | FromStores
   | NothingToReport
 
 fn detail_source_of (failed: failure): detail_source =
@@ -673,7 +700,7 @@ fn detail_source_of (failed: failure): detail_source =
   | CataloguesNotRead() => FromFailureAlone()
   | DictionariesNotRead() => FromFailureAlone()
   | AnnotationsNotRead() => FromFailureAlone()
-  | BookFileLost() => FromFailureAlone()
+  | BookFileLost() => FromStores()
   | BookStorageFailed() => FromFailureAlone()
   | BookReplacedElsewhere() => FromFailureAlone()
   | PartNotRead() => FromFailureAlone()
@@ -926,6 +953,41 @@ fn _put_listed {l:agz}{at:nat | at <= DETAILS_MAX}
       val () = $A.free<byte>(text)
     in stop end
 
+(* Which stores held anything when a book's file was found gone (keyword:
+   store-lost, quire#1449): the library's records as many as are loaded, and
+   what the start's reads of the settings and of the kept view found. A
+   whole store lost shows as none of them held; one book's file lost as all
+   of them held *)
+#pub datatype store_found = StoreHeld | StoreEmpty | StoreUnread
+
+val _settings_found = ref<store_found>(StoreUnread())
+val _view_found = ref<store_found>(StoreUnread())
+val _records_held = ref<int>(0)
+
+#pub fn notice_settings_found (found: store_found): void
+implement notice_settings_found (found) = !_settings_found := found
+
+#pub fn notice_view_found (found: store_found): void
+implement notice_view_found (found) = !_view_found := found
+
+(* A stored book's file is gone; records is how many records the library holds *)
+#pub fn notice_say_book_lost (records: int): void
+
+fn _put_found {l:agz}{at:nat | at <= DETAILS_MAX}
+  (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, found: store_found): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop =
+  case+ found of
+  | StoreHeld() => _put_detail(out, at, "held")
+  | StoreEmpty() => _put_detail(out, at, "empty")
+  | StoreUnread() => _put_detail(out, at, "unread")
+
+fn _put_stores {l:agz}{at:nat | at <= DETAILS_MAX}
+  (out: !$A.arr(byte, l, DETAILS_MAX), at: int at): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop = let
+  val at = _put_counted(out, at, "\nLibrary records:", !_records_held, true)
+  val at = _put_detail(out, at, "\nSettings: ")
+  val at = _put_found(out, at, !_settings_found)
+  val at = _put_detail(out, at, "\nKept view: ")
+in _put_found(out, at, !_view_found) end
+
 fn _put_records {l:agz}{at:nat | at <= DETAILS_MAX}
   (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, source: detail_source)
   : [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop =
@@ -938,6 +1000,7 @@ fn _put_records {l:agz}{at:nat | at <= DETAILS_MAX}
       val at = _put_unlisted(out, at, seen)
       val () = !_notes_seen := 0
     in at end
+  | FromStores() => _put_stores(out, at)
   | FromFailureAlone() => at
   | NothingToReport() => at
 
@@ -955,7 +1018,8 @@ fn _report_make {name_len:pos | name_len < 64}
   if (case+ source of
     | NothingToReport() => true
     | FromFailureAlone() => false
-    | FromRecordNotes() => false): bool then false
+    | FromRecordNotes() => false
+    | FromStores() => false): bool then false
   else let
       val out = $A.alloc<byte>(DETAILS_MAX)
       val at = _put_detail(out, 0, "Quire ")
@@ -992,6 +1056,10 @@ fn _say (failed: failure, part: int): void = let
 in _error_buf_with(out, at, _reopens(next), reported) end
 
 implement notice_say (failed) = _say(failed, 0)
+
+implement notice_say_book_lost (records) = let
+  val () = !_records_held := records
+in _say(BookFileLost(), 0) end
 
 implement notice_say_part (chapter) = _say(PartNotRead(), chapter)
 
@@ -1032,6 +1100,32 @@ val _save_failure_told = ref<bool>(false)
 
 #pub fn save_checked {s:$P.promise_state} (saving: $P.promise($IDB.stored, s)): void
 
+(* An answer of kv's write, freed: bridge's own disposer is not seen from here, so each constructor is named
+   (keyword: kv-store, quire#1458) *)
+#pub fn kv_stored_free (stored: $KV.kv_stored): void
+
+fn _said_free (said: $R.option([n:nat] $BD.dblob(n))): void =
+  case+ said of
+  | ~$R.some(blob) => $BD.blob_free(blob)
+  | ~$R.none() => ()
+
+implement kv_stored_free (stored) =
+  case+ stored of
+  | ~$KV.KvStored() => ()
+  | ~$KV.KvNotStoredIdb() => ()
+  | ~$KV.KvWriteNotHere() => ()
+  | ~$KV.KvWriteRejected(said) => _said_free(said)
+  | ~$KV.KvRenameRejected(said) => _said_free(said)
+  | ~$KV.KvWriteThrown(said) => _said_free(said)
+  | ~$KV.KvBatchMalformed() => ()
+  | ~$KV.KvJournalMalformed() => ()
+  | ~$KV.KvWriteUnexpected(_) => ()
+
+(* The same for a write through bridge's kv (keyword: kv-store, quire#1458): each write that was not kept is
+   said as save_failed says it, once a session; that message names no cause (as for IndexedDB's NotStored), so
+   what the plugin said is freed with it *)
+#pub fn kv_save_checked {s:$P.promise_state} (saving: $P.promise($KV.kv_stored, s)): void
+
 implement save_failed () =
   if !_save_failure_told then ()
   else if !_banner_up then ()
@@ -1043,6 +1137,18 @@ implement save_checked (saving) = $P.finish<$IDB.stored>(saving, llam(status) =>
   case+ status of
   | $IDB.Stored() => ()
   | $IDB.NotStored() => save_failed())
+
+implement kv_save_checked (saving) = $P.finish<$KV.kv_stored>(saving, llam(status) =>
+  case+ status of
+  | ~$KV.KvStored() => ()
+  | ~$KV.KvNotStoredIdb() => save_failed()
+  | ~$KV.KvWriteNotHere() => save_failed()
+  | ~$KV.KvWriteRejected(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvRenameRejected(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvWriteThrown(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvBatchMalformed() => save_failed()
+  | ~$KV.KvJournalMalformed() => save_failed()
+  | ~$KV.KvWriteUnexpected(_) => save_failed())
 
 (* How long the copy status stays, in milliseconds *)
 #define COPIED_SHOWN 2000

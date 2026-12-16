@@ -17,7 +17,7 @@ staload "clock.sats"
 
 (* JSON text in a piece: its bytes out[0, length) *)
 #pub datavtype jchunk =
-  | {owner,l:agz}{n:pos}{length:nat | length <= n} JChunk of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int length)
+  | {owner:addr}{l:agz}{n:pos}{length:nat | length <= n} JChunk of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int length)
   | JNone of ()
 
 #pub fn jchunk_free (chunk: jchunk): void
@@ -30,7 +30,7 @@ implement jchunk_free (chunk) = case+ chunk of
    last one first *)
 #pub datavtype jchunks(int, int) =
   | jchunks_nil(0, 0) of ()
-  | {count,total:nat}{owner,l:agz}{n:pos}{length:nat | length <= n}
+  | {count,total:nat}{owner:addr}{l:agz}{n:pos}{length:nat | length <= n}
     jchunks_cons(count + 1, total + length) of
       (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int length, jchunks(count, total))
 
@@ -88,7 +88,7 @@ fun _join {l:agz}{owner:addr}{out_size:nat}{count,total:nat | total <= out_size}
 
 (* A whole file: its bytes, out[0, n) *)
 #pub datavtype jwhole =
-  | {owner,l:agz}{n:pos | n <= 268435456} JWhole of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456} JWhole of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
   | JNoWhole of ()
 
 (* The file's chunks joined, in one piece; none when it is incomplete,

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/crc.bats shift2, copied: see gen_vacuity.py.
+(* src/crc.bats shift2, copied: see solver_fixtures vacuity.
    Control, the same text unchanged: the second step of shift2 (src/crc.bats:381) *)
 dataprop XOR(int, int, int) =
   | XOR_nil(0, 0, 0)

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats CONV, copied: see gen_guards.py.
+(* quire src/text_relation.bats CONV, copied: see solver_fixtures guards.
    False variant: the guard atom `j <= to` of CONV_more shifted by 1: `j <= (to) + 1` *)
 datasort cells =
   | cnil of ()

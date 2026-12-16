@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/fields.bats falsep_eqfd, copied: see gen_lemmas.py.
+(* quire src/fields.bats falsep_eqfd, copied: see solver_fixtures lemmas.
    False variant: a FALSEP that can be built (guard shifted past zero) does not give any two results equal *)
 datasort bytes =
   | bnil of ()

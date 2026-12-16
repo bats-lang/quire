@@ -8,7 +8,7 @@ The priorities (p0 to p3), the order of work, the owner's rule on downgrades and
 
 ## Agents and slots
 
-The hourly slot check runs this section: run `ListAgents`, fill each empty row of the ledger in the order of the reference's "Agents and slots", and do nothing only when `ListAgents` shows a live agent for every row.
+The hourly slot check runs pitboss's `plugins/pitboss/skills/sweep/references/rules.md` ("Agents and slots"): run `ListAgents`, fill each empty row of the ledger in that section's order, and do nothing only when `ListAgents` shows a live agent for every row. The bullets below are quire's tools for it.
 
 * `qsweep`'s `NEXT FOR A FREE SLOT` line orders each category by the PR's creation date, oldest first, across quire and every library repository; `qsweep` prints `READY-FOR-REVIEW` for a PR green on its exact head. Record a spawn with `slots set` after calling Agent (setting the ledger starts nothing).
 * The ledger is `/tmp/claude-0/slots.tsv`, which is authoritative on how many slots there are: only an explicit instruction from the owner changes its rows. Its command is `slots` (`slots`, `slots set SLOT AGENT TASK`, `slots free SLOT`); `qsweep` ends with it. `slots check N` compares N, the agents `ListAgents` shows, with the number of rows and exits 1 above it.

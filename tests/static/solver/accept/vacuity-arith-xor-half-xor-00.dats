@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* arith:src/lib.bats xor_half, copied: see gen_vacuity.py.
+(* arith:src/lib.bats xor_half, copied: see solver_fixtures vacuity.
    Control, the same text unchanged: the XOR_00 case of xor_half (arith src/lib.bats:220) *)
 dataprop XOR(int, int, int) =
   | XOR_nil(0, 0, 0)

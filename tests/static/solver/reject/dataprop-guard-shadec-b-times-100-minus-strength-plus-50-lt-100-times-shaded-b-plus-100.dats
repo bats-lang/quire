@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/palette.bats SHADE, copied: see gen_guards.py.
+(* quire src/palette.bats SHADE, copied: see solver_fixtures guards.
    False variant: the guard atom `b * (100 - strength) + 50 < 100 * shaded_b + 100` of SHADEc shifted by 1: `b * (100 - strength) + 50 < (100 * shaded_b + 100) + 1` *)
 dataprop LIN(int, int, int) =
   | LIN_00(0, 0, 0)

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/fields.bats FDEC, copied: see gen_guards.py.
+(* quire src/fields.bats FDEC, copied: see solver_fixtures guards.
    False variant: the guard atom `0 <= len` of FDEC_str_short shifted by 1: `0 <= (len) + 1` *)
 datasort layout =
   | lo_nil of ()

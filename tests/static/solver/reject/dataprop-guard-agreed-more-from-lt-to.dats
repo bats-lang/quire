@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_proved.bats AGREED, copied: see gen_guards.py.
+(* quire src/text_proved.bats AGREED, copied: see solver_fixtures guards.
    False variant: the guard atom `from < to` of AGREED_more shifted by 1: `from < (to) + 1` *)
 datasort cells =
   | cnil of ()

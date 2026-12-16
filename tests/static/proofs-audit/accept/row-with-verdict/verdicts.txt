@@ -1,0 +1,1 @@
+quire | src/lemma.bats | xor_pair | nested | append-len-plus-one | a probe

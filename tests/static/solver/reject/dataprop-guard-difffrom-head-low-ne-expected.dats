@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats DIFFFROM, copied: see gen_guards.py.
+(* quire src/text_relation.bats DIFFFROM, copied: see solver_fixtures guards.
    False variant: the guard atom `low != expected` of DIFFFROM_head shifted by 1: `dropped` *)
 datasort cells =
   | cnil of ()

@@ -38,6 +38,7 @@ staload "sync.sats"
 staload "catalogue.sats"
 staload "catalogues.sats"
 staload "platform.sats"
+staload "look.sats"
 staload "screen_controls.sats"
 staload "reading_ruler.sats"
 staload "sharing.sats"
@@ -64,6 +65,8 @@ staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload BE = "wasm.bats-packages.dev/bridge/src/external.sats"
 staload BW = "wasm.bats-packages.dev/bridge/src/build_watch.sats"
 staload ME = "wasm.bats-packages.dev/bridge/src/media.sats"
+staload FF = "wasm.bats-packages.dev/bridge/src/fonts_families.sats"
+staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload BB = "wasm.bats-packages.dev/bridge/src/back_button.sats"
 
 (* ============================================================
@@ -84,9 +87,8 @@ fn _rtl (): bool = case+ reader_direction() of RightToLeft() => true | LeftToRig
 val _menu_index = ref<Int>(~1)
 (* reader acts: whether the reader's bars are shown *)
 val _chrome = ref<bool>(true)
-(* A wheel turn waiting out its pause; the latest resize's number *)
+(* A wheel turn waiting out its pause *)
 val _wheel_busy = ref<bool>(false)
-val _resize_generation = ref<int>(0)
 (* The content node of the link within the book that has the focus, or -1 *)
 val _focus_link = ref<int>(~1)
 (* Whether the scrubber's thumb is being dragged *)
@@ -239,6 +241,11 @@ fn _library_search_control (clicked: !target): $R.option(library_search_control)
 fn _library_menu_control (clicked: !target): $R.option(library_menu_control) =
   case+ clicked of
   | Target(bytes, n, _) => ui_library_menu_control(bytes, n, 10)
+  | NoTarget() => $R.none()
+
+fn _bookshelf_control (clicked: !target): $R.option(bookshelf_control) =
+  case+ clicked of
+  | Target(bytes, n, _) => ui_bookshelf_control(bytes, n, 10)
   | NoTarget() => $R.none()
 
 fn _stats_control (clicked: !target): $R.option(stats_control) =
@@ -587,6 +594,8 @@ fn _library_shown (save_view: bool): void = let
   val () = reader_timer_stop()
   (* the narration stops with the book *)
   val () = narration_close()
+  (* so do the audio and video of its chapters, and their files' URLs are revoked (quire#450) *)
+  val () = reader_media_close()
   val () = window_close()
   (* what sync brings for the book now goes to its stored record, and
      no place of another device's is offered *)
@@ -824,7 +833,7 @@ fn _open_book {book:int} (book: int book, cause: opening_cause): void =
           case+ opening of
           | BookFileMissing() => let
               val () = _show_library()
-              val () = notice_say(BookFileLost())
+              val () = notice_say_book_lost(lib_count())
             in $P.ret<opened>(OpenedInLibrary()) end
           (* a passing failure of storage: importing again is not the fix *)
           | BookFileUnreadable() => let
@@ -862,10 +871,12 @@ in
        this session, and a library read again gives other numbers; a view
        kept before the id was (4 bytes) is found by its key *)
     val book = (case+ lookup_bytes(found) of
-      | ~NothingStored() => ~1
+      | ~NothingStored() => let val () = notice_view_found(StoreEmpty()) in ~1 end
       (* the library, as when none is kept: only where it opens is lost *)
-      | ~StoredUnreadable() => ~1
-      | ~StoredBytes(value_bytes, n) =>
+      | ~StoredUnreadable() => let val () = notice_view_found(StoreUnread()) in ~1 end
+      | ~StoredBytes(value_bytes, n) => let
+        val () = notice_view_found(StoreHeld())
+      in
         if n < 4 then let val () = $A.free<byte>(value_bytes) in ~1 end
         else let
           val stored_key = _int32_at(value_bytes, 0)
@@ -876,7 +887,8 @@ in
           if stored_key < 0 then ~1
           else if n >= 12 then lib_index_of_id(stored_high, stored_low)
           else lib_index_of_key(stored_key)
-        end): [index:int | index >= ~1] int index
+        end
+      end): [index:int | index >= ~1] int index
     val readable = (if book < 0 then false else (case+ lib_nums(book) of
       | ~$R.none() => false
       | ~$R.some(book_numbers) => (case+ book_numbers.shelf of OnShelf() => true | Hidden() => true | _ => false))): bool
@@ -1009,6 +1021,10 @@ fn _menu_open {book:int} (book: int book): void =
       val in_trash = same_shelf(book_numbers.shelf, Trash())
       val () = ui_show("card-menu-restore", in_trash)
       val () = ui_show("card-menu-hide", ~in_trash)
+      (* the want-to-read mark says which way it goes (keyword: bookshelf) *)
+      val () = (if book_numbers.want_to_read > 0 then ui_text("card-menu-want", "Remove from Want to read")
+        else ui_text("card-menu-want", "Add to Want to read"))
+      val () = ui_show("card-menu-want", ~in_trash)
       val () = layer_open(LBookMenu())
     in ui_focus("card-menu-info") end
 
@@ -1128,7 +1144,7 @@ fn _book_action {book:int} (book: int book, action: book_action): void =
    counted again *)
 fn _fonts_arrived (): void =
   if _in_reader() then let
-    val () = reader_relayout()
+    val () = reader_relayout_face()
   in
     (* the browser lays the text out with the face a moment after the
        event: the digits set upright are scaled to their cell by it then *)
@@ -1136,30 +1152,71 @@ fn _fonts_arrived (): void =
   end
   else ()
 
-(* The chapter laid out again once the area has settled: a resize, or
-   the app's bars shown or hidden (the latest asks, the earlier are
-   dropped) *)
-fn _relayout_settled (): void = let
-  val () = !_resize_generation := !_resize_generation + 1
-  val generation = !_resize_generation
-in
-  $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) =>
-    if !_resize_generation = generation then (if _in_reader() then reader_relayout() else ()) else ())
-end
+(* Whether the family of a loaded face is the text *)
+fun _family_is {l:agz}{m:pos}{n:pos | n <= m}{i:nat | i <= n} .<n - i>.
+  (family: !$A.borrow(byte, l, m), name: $A.text(n), count: int n, i: int i): bool =
+  if i >= count then true
+  else if byte2int0($A.read<byte>(family, i)) != byte2int0($A.text_get(name, i)) then false
+  else _family_is(family, name, count, i + 1)
 
-(* The same, for the app's bars shown or hidden: bars the system brought
-   back stay until a page is turned *)
-fn _relayout_for_bars (): void = let
-  val () = !_resize_generation := !_resize_generation + 1
-  val generation = !_resize_generation
+(* Whether the face of a family that is not the layout's reading font or the book's: a face of the other reading fonts, or the symbols *)
+fn _family_other {n:pos}{k:nat | k + 1 <= n; k <= 64} (blob: !$BD.dblob(n), len: int k): bool =
+  if len >= 1 then let
+    val family = $A.alloc<byte>(64)
+    val () = $FF.face_family_read(blob, family, len)
+    val @(frozen, bytes) = $A.freeze<byte>(family)
+    val font = font_code(set_font_get())
+    val other = (if _family_is(bytes, $A.text_lit("Literata"), 8, 0) then font != font_code(Literata())
+      else if _family_is(bytes, $A.text_lit("Inter"), 5, 0) then font != font_code(Inter())
+      else if _family_is(bytes, $A.text_lit("Material"), 8, 0) then true
+      else false): bool
+    val () = release_bytes(frozen, bytes)
+  in other end
+  else false
+
+(* Whether a face that ended its load can change the layout (keyword: late-font, quire#1450): the layout holds the reading
+   font and the book's own faces, so a face of another reading font, or of the interface's symbols, changes nothing it
+   holds. What is not a loaded face of a named family (an error, a face still loading, nothing named, a read that threw,
+   a code never given) is taken as a change, as every loadingdone was before. *)
+fn _face_changes_layout (face: $FF.font_face): bool =
+  case+ face of
+  | ~$FF.FaceLoaded(blob) => let
+      val len = $FF.face_family_len(blob)
+    in
+      if len >= 1 then
+        (if len <= 64 then let
+           val other = _family_other(blob, len)
+           val () = $BD.blob_free(blob)
+         in ~other end
+         else let val () = $BD.blob_free(blob) in true end)
+      else let val () = $BD.blob_free(blob) in true end
+    end
+  | ~$FF.FaceError(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FaceLoading(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FaceUnloaded(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FaceStatusUnexpected(_, blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FacesNone() => true
+  | ~$FF.FacesUnreadable(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FacesEmpty() => true
+  | ~$FF.FacesNothing() => true
+  | ~$FF.FaceUnexpected(_, blob) => let val () = $BD.blob_free(blob) in true end
+
+(* The chapter laid out again once the area has settled: a resize, or the app's bars shown or hidden (the latest asks, the
+   earlier are dropped; a move of the reader's before the 200 ms are over does it first, keyword: reader-moved, quire#1318) *)
+fn _relayout_later (bars: bool): void = let
+  val generation = reader_relayout_later(bars)
 in
-  $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) =>
-    if !_resize_generation = generation then (if _in_reader() then reader_relayout_for_bars() else ()) else ())
+  $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) => reader_relayout_due(generation, _in_reader()))
 end
 
 fn _settings_changed (): void = let
   val () = set_apply(lib_state_get())
 in if _in_reader() then reader_relayout() else () end
+
+(* The reading font chosen: the chapter is made again in slices, its text shown before its pages are counted (keyword: relayout-sliced, quire#1450) *)
+fn _font_changed (): void = let
+  val () = set_apply(lib_state_get())
+in if _in_reader() then reader_relayout_face() else () end
 
 (* The settings, applied (a reset, or its Undo): their sliders and
    everything they change, the screen's brightness and lock, and
@@ -1593,7 +1650,34 @@ fn _viewed (chosen: layout): void = let
   val () = set_save(lib_state_get())
 in _sort_menu_closed() end
 
-fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 31) = let
+(* The bookshelf's look as the reader chose it: the plank's class on its box, and the choice pressed (keyword: bookshelf) *)
+fn _bookshelf_look_show (): void = let
+  val look = set_shelf_look_get()
+  val () = (case+ look of
+    | ShelfDarkWood() => ui_class("bookshelf-box", "menu shelfbox look-dark")
+    | ShelfPaleWood() => ui_class("bookshelf-box", "menu shelfbox look-pale")
+    | ShelfPainted() => ui_class("bookshelf-box", "menu shelfbox look-painted"))
+  val dark = (case+ look of ShelfDarkWood() => true | _ => false): bool
+  val pale = (case+ look of ShelfPaleWood() => true | _ => false): bool
+  val painted = (case+ look of ShelfPainted() => true | _ => false): bool
+  val () = (if dark then ui_attr("bookshelf-look-dark", APressed, "true") else ui_attr("bookshelf-look-dark", APressed, "false"))
+  val () = (if pale then ui_attr("bookshelf-look-pale", APressed, "true") else ui_attr("bookshelf-look-pale", APressed, "false"))
+in (if painted then ui_attr("bookshelf-look-painted", APressed, "true") else ui_attr("bookshelf-look-painted", APressed, "false")) end
+
+(* The bookshelf opened from the library menu: its shelves made from the library as it is now, in the look chosen (keyword: bookshelf) *)
+fn _bookshelf_open (): void = let
+  val () = lib_bookshelf_render()
+  val () = _bookshelf_look_show()
+  val () = layer_open(LBookshelf())
+in ui_focus("bookshelf-done") end
+
+(* A look chosen: shown at once and kept with the settings, so it is there after a relaunch (keyword: bookshelf) *)
+fn _bookshelf_look (look: shelf_look): void = let
+  val () = set_shelf_look_set(look)
+  val () = _bookshelf_look_show()
+in set_save(lib_state_get()) end
+
+fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
   (* import: from the bar, or from the empty library's message *)
   val listeners = RCons(listeners, OnEl("import-button"), "change", llam(_) => let val () = import_picked() in 0 end)
   val listeners = RCons(listeners, OnEl("empty-import"), "change", llam(_) => let val () = import_picked_empty() in 0 end)
@@ -1697,6 +1781,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 31) = let
            | ~$R.some(CardMenuRead()) => _open_book(book, ReaderChose())
            | ~$R.some(CardMenuInfo()) => _info_open(book)
            | ~$R.some(CardMenuCollections()) => _collections_open(book)
+           | ~$R.some(CardMenuWant()) => lib_want_toggle(book)
            | ~$R.some(CardMenuHide()) => _book_action(book, HideOrRestore())
            | ~$R.some(CardMenuArchive()) => _book_action(book, Archive())
            | ~$R.some(CardMenuTrash()) => _book_action(book, MoveToTrash())
@@ -1840,6 +1925,9 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 31) = let
           val () = stats_show()
           val () = layer_open(LStats())
         in ui_focus("stats-done") end
+        | ~$R.some(MenuBookshelf()) => let
+          val () = layer_close(LLibraryMenu())
+        in _bookshelf_open() end
         | ~$R.some(MenuWords()) => let
           val () = layer_close(LLibraryMenu())
         in words_screen_open() end
@@ -1869,6 +1957,20 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 31) = let
         | ~$R.some(StatsDone()) => layer_close(LStats())
         (* a click outside *)
         | ~$R.some(StatsPanel()) => layer_close(LStats()))
+    in 0 end)
+  (* the bookshelf: a look chosen, or done (or a click outside) (keyword: bookshelf) *)
+  val listeners = RCons(listeners, OnEl("bookshelf-panel"), "click", llam(h) => let
+      val clicked = _target(h)
+      val control = _bookshelf_control(clicked)
+      val () = _target_free(clicked)
+      val () = (case+ control of
+        | ~$R.none() => ()
+        | ~$R.some(BookshelfLookDark()) => _bookshelf_look(ShelfDarkWood())
+        | ~$R.some(BookshelfLookPale()) => _bookshelf_look(ShelfPaleWood())
+        | ~$R.some(BookshelfLookPainted()) => _bookshelf_look(ShelfPainted())
+        | ~$R.some(BookshelfDone()) => layer_close(LBookshelf())
+        (* a click outside *)
+        | ~$R.some(BookshelfPanel()) => layer_close(LBookshelf()))
     in 0 end)
   (* the dictionaries: one removed, or done (or a click outside) *)
   val listeners = RCons(listeners, OnEl("dictionaries-panel"), "click", llam(h) => let
@@ -2062,6 +2164,15 @@ fn _ruler_apply (): bool = let
   val () = (if _in_reader() then ruler_apply() else ())
 in true end
 
+(* Whether a reading settings' control is a font *)
+fn _typography_face (control: typography_control): bool =
+  case+ control of
+  | FontLiterata() => true
+  | FontInter() => true
+  | FontBook() => true
+  | FontAtkinson() => true
+  | _ => false
+
 (* A reading settings' control clicked: whether a setting changed *)
 fn _typography_chosen (control: typography_control): bool =
   case+ control of
@@ -2075,6 +2186,10 @@ fn _typography_chosen (control: typography_control): bool =
   | ThemeDark() => let val () = set_theme_set(Fixed(Dark())) in true end
   | ThemeNight() => let val () = set_theme_set(Fixed(Night())) in true end
   | ThemeGrey() => let val () = set_theme_set(Fixed(Grey())) in true end
+  (* the look: the device's, or one whatever the device (keyword: platform look) *)
+  | DesignDevice() => let val () = set_look_set(LookAsDevice()) in true end
+  | DesignMaterial() => let val () = set_look_set(LookAlwaysMaterial()) in true end
+  | DesignApple() => let val () = set_look_set(LookAlwaysHig()) in true end
   | LayoutPages() => let val () = set_flow_set(Paged()) in true end
   | LayoutScroll() => let val () = set_flow_set(Scrolled()) in true end
   | ColumnsAuto() => let val () = set_cols_set(AutoColumns()) in true end
@@ -2151,10 +2266,10 @@ fn _wire_settings {count:nat} (listeners: regs(count)): regs(count + 10) = let
       val () = (case+ tab of
         | ~$R.some(chosen) => _sheet_tab_choose(chosen)
         | ~$R.none() => ())
-      val changed = (case+ control of
-        | ~$R.none() => false
-        | ~$R.some(chosen) => _typography_chosen(chosen)): bool
-    in if changed then let val () = _settings_changed() in 0 end else 0 end)
+      val @(changed, face) = (case+ control of
+        | ~$R.none() => @(false, false)
+        | ~$R.some(chosen) => @(_typography_chosen(chosen), _typography_face(chosen))): @(bool, bool)
+    in if changed then let val () = (if face then _font_changed() else _settings_changed()) in 0 end else 0 end)
   (* the arrow keys, Home and End on the reading settings' tabs *)
   val listeners = RCons(listeners, OnEl("typography-tabs"), "keydown", llam(h) =>
       case+ take_blob(h) of
@@ -2723,6 +2838,8 @@ fn _wire_toc {count:nat} (listeners: regs(count)): regs(count + 9) = let
   val listeners = RCons(listeners, OnEl("next-chapter"), "click", llam(_) => let val () = page_next() in 0 end)
   (* scrolled, the place follows the page, once it rests a moment *)
   val listeners = RCons(listeners, OnEl("page"), "scroll", llam(_) => let
+      (* whether the scroll is one of the page's own, read as it comes (keyword: reader-moved, quire#1347) *)
+      val () = reader_scroll_seen()
       val () = !_scroll_generation := !_scroll_generation + 1
       val generation = !_scroll_generation
       val () = $P.finish<Int>($P.vow($TM.timer_set(150)), llam(_) =>
@@ -2977,6 +3094,9 @@ fn _wire_reader {count:nat} (listeners: regs(count)): regs(count + 22) = let
       else if _has_selection() then 0
       else if !_dragged then 0
       else if (if node >= 0 then let val () = ui_reference_set(y) in reader_link_at(node) end else false) then 0
+      (* a tap on an audio or video element is on its controls: it turns no page and brings
+         up no bars; what else plays stops when it starts to play (the play event below) *)
+      else if (if node >= 0 then reader_media_node(node) else false) then 0
       (* a tap between the sides' zones on a highlight selects it, with
          the selection toolbar (quire#428) *)
       else if (if node >= 0 then (if _in_middle(x) then _highlight_tapped(node, x, y) else false) else false) then 0
@@ -3121,7 +3241,7 @@ fn _wire_reader {count:nat} (listeners: regs(count)): regs(count + 22) = let
   (* a resize lays the chapter out again, once it settles *)
   val listeners = RCons(listeners, OnWindow(), "resize", llam(_) => let
       val () = viewer_resized()
-      val () = _relayout_settled()
+      val () = _relayout_later(false)
     in 0 end)
   (* the browser's Back: it took the guard back.bats pushes once there
      is something to go back from, so the app goes one step back, and
@@ -3143,7 +3263,7 @@ in listeners end
    screen's controls (the brightness, and full screen entered or left),
    the browser's offer to install the app, and the addresses the app is
    opened at (Dropbox's sign-in coming back) *)
-fn _wire_platform {count:nat} (listeners: regs(count)): regs(count + 13) = let
+fn _wire_platform {count:nat} (listeners: regs(count)): regs(count + 14) = let
   val listeners = RCons(listeners, OnEl("read-aloud"), "click", llam(_) => let
       val () = aloud_toggle()
     in 0 end)
@@ -3166,7 +3286,7 @@ fn _wire_platform {count:nat} (listeners: regs(count)): regs(count + 13) = let
      reading area's insets and no resize comes: the chapter is laid out
      again, keeping its place (quire#356) *)
   val listeners = RSystemBars(listeners, llam(bars) =>
-    if screen_system_bars_changed(bars) then _relayout_for_bars() else ())
+    if screen_system_bars_changed(bars) then _relayout_later(true) else ())
   val listeners = RInstallOffer(listeners, llam(offer) => platform_install_show(offer))
   val listeners = RAppLink(listeners, llam(link) => sync_app_link(link))
   (* Android's Back in the app: one step back, and at the library with
@@ -3180,14 +3300,19 @@ fn _wire_platform {count:nat} (listeners: regs(count)): regs(count + 13) = let
      changes its pages: they are counted again, the place kept. Whether
      others are still loading or not, what has arrived has changed the
      layout (one still loading may never arrive) *)
-  val listeners = RFonts(listeners, llam(status) =>
-      case+ status of
-      | $ME.FontsSettled() => _fonts_arrived()
-      | $ME.FontsStillLoading() => _fonts_arrived())
+  val listeners = RFonts(listeners, llam(face) => if _face_changes_layout(face) then _fonts_arrived() else ())
   (* an image the engine failed to draw (a JPEG XL it cannot decode, or a
      corrupt file) is shown as its manifest fallback, when it has one
      (quire#1061) *)
   val listeners = RImageError(listeners, llam(failed) => reader_image_failed(failed))
+  (* an audio or video element of the chapter starts to play, by its controls: what else
+     plays (Read aloud, the narration) stops, one at a time (quire#450); a press on the
+     controls never reaches the page, so the play event is the trigger *)
+  val listeners = RMediaPlay(listeners, llam(played) =>
+    if reader_media_played(played) then let
+      val () = aloud_stop()
+    in narration_pause() end
+    else ())
 in listeners end
 
 (* ============================================================

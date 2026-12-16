@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/palette.bats BLEND, copied: see gen_guards.py.
+(* quire src/palette.bats BLEND, copied: see solver_fixtures guards.
    False variant: the guard atom `b * (100 - strength) + vb * strength + 50 < 100 * blended_b + 100` of BLENDc shifted by 1: `b * (100 - strength) + vb * strength + 50 < (100 * blended_b + 100) + 1` *)
 dataprop LIN(int, int, int) =
   | LIN_00(0, 0, 0)

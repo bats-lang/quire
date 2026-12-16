@@ -306,6 +306,22 @@ test('a dictionary is kept across a reload', async ({ page }) => {
   await expect(entry(page)).toContainText('Une demeure');
 });
 
+test('a dictionary whose files cannot be stored says so (quire#1151)', async ({ page }) => {
+  await start(page);
+  await openDictionaries(page);
+  // every IndexedDB put aborts, as when storage is full
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.put = function () {
+      this.transaction.abort();
+      return {};
+    };
+  });
+  await dictionaries(page).getByRole('combobox', { name: 'Dictionary language' }).selectOption('en');
+  await page.getByLabel('Import dictionary').setInputFiles(files(english));
+  await expect(dictionaries(page).getByRole('status')).toHaveText(
+    'The dictionary\'s files could not be stored. The browser\'s storage may be full: free some space, remove it and import it again.', { timeout: 30000 });
+});
+
 // Context for a failure seen in this test: quire#575 and quire#591.
 test('a dictionary without its .idx, or whose .idx is not the size its .ifo gives, is refused', async ({ page }) => {
   await start(page);

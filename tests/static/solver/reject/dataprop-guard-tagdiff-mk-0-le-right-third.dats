@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/schema.bats TAGDIFF, copied: see gen_guards.py.
+(* quire src/schema.bats TAGDIFF, copied: see solver_fixtures guards.
    False variant: the guard atom `0 <= right_third` of TAGDIFF_mk shifted by 1: `0 <= (right_third) + 1` *)
 datasort bytes =
   | bnil of ()

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/fields.bats falsep_eqfd, copied: see gen_lemmas.py.
+(* quire src/fields.bats falsep_eqfd, copied: see solver_fixtures lemmas.
    Control, the same text as reject/lemma-falsep-eqfd.dats unchanged *)
 datasort bytes =
   | bnil of ()

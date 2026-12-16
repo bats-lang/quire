@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/chunk.bats CKD, copied: see gen_guards.py.
+(* quire src/chunk.bats CKD, copied: see solver_fixtures guards.
    False variant: the guard atom `stored_high != computed_high || stored_low != computed_low` of CKD_bad shifted by 1: `dropped` *)
 datasort bytes =
   | bnil of ()

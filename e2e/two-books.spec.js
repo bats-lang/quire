@@ -19,7 +19,7 @@
 // Beta offers no narration controls, and the narration's audio plays
 // nothing and has no source.
 
-import { test, expect, onAndroid, androidApp, androidInsets, googleStubbed } from './fixtures.js';
+import { test, expect, onAndroid, androidApp, androidInsets, googleStubbed, deviceFiles } from './fixtures.js';
 import {
   start, importFiles, epubFile, openBook, showChrome, control, dialog, toLibrary, place, jumpBack,
   indicator, bookPage, selectText, selectionButton, marks, reload, chapterTitle, openReadingSettings,
@@ -363,7 +363,9 @@ test.describe('B opened after A', () => {
     await cards(page).filter({ hasText: D }).click();
     await expect(indicator(page)).toContainText('in book');
     await expect(page.locator('#page-box')).toHaveCount(1);
-    await expect(page.locator('.caf.fixed')).toHaveCount(1);
+    // the copy a turn slides (turn-copy, a clone of the page made a moment after it settles) is there, as on a slow runner
+    await expect(page.locator('#turn-copy')).toHaveCount(1);
+    await expect(page.locator('#page.caf.fixed')).toHaveCount(1);
     await toLibrary(page);
     await openBook(page, B);
     await expect(indicator(page)).toContainText('Beta Chapter 1');
@@ -570,6 +572,8 @@ test('B opened after A is the same as B opened first, in everything it keeps', a
   const fresh = await browser.newContext(page.context()._options);
   await googleStubbed(fresh);
   if (onAndroid(test.info())) await fresh.addInitScript(androidApp);
+  // the device's files, as the fixture's context has them: the app keeps its library there (quire#1458)
+  await fresh.addInitScript(deviceFiles);
   const lone = await fresh.newPage();
   if (onAndroid(test.info())) await androidInsets(lone);
   await fixedClock(fresh);

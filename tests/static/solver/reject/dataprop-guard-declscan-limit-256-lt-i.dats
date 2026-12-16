@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats DECLSCAN, copied: see gen_guards.py.
+(* quire src/text_relation.bats DECLSCAN, copied: see solver_fixtures guards.
    False variant: the guard atom `256 < i` of DECLSCAN_limit shifted by 1: `256 < (i) + 1` *)
 datasort cells =
   | cnil of ()

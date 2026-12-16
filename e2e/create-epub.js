@@ -617,7 +617,7 @@ ${guide.length ? `  <guide>\n${guide.map(g => `    <reference type="${g.type}" t
   ];
   for (const f of metaInf) zipEntries.push({ name: 'META-INF/' + f.name, data: f.data, store: true });
   if (opts.alsoNav) zipEntries.push({ name: inBook(navHref), data: navXhtml });
-  for (const f of extraFiles) zipEntries.push({ name: inBook(f.name), data: f.data, store: !!f.store });
+  for (const f of extraFiles) zipEntries.push({ name: inBook(f.name), data: f.data, store: !!f.store, damaged: !!f.damaged });
   zipEntries.push(...overlays);
 
   // SVG cover wrap page (emulates real-world pattern: <svg><image xlink:href="...">)

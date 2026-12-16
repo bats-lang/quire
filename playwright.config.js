@@ -50,6 +50,8 @@ export default defineConfig({
   // every spec's test carries the stall watch (e2e/stall-capture.js, #244)
   globalSetup: './e2e/global-setup.js',
   outputDir: run ? `test-results/${run}` : 'test-results',
+  // slow tests: Playwright's slow-test warning is advice we do not use (quire#942).
+  reportSlowTests: null,
   timeout: 90000,
   expect: { timeout: 15000 },
   use: {
@@ -83,10 +85,11 @@ export default defineConfig({
     // the narrowest width content must work at (WCAG 1.4.10 Reflow:
     // 320 CSS px), which a phone reaches at a large display size (#265)
     // (the window's projects run the layout's specs, and the relaunch
-    // specs, which hold in every project: #302)
+    // specs, which hold in every project: #302; and the reading settings'
+    // names, which #863 asks of every project)
     {
       name: 'narrow',
-      testMatch: /(layout|library-grouping|smoke|page-turn|icons|relaunch|relaunch-sync)\.spec\.js/,
+      testMatch: /(layout|library-grouping|smoke|page-turn|icons|relaunch|relaunch-sync|reading-settings-names)\.spec\.js/,
       use: {
         browserName: 'chromium',
         viewport: { width: 320, height: 640 },
@@ -114,7 +117,7 @@ export default defineConfig({
     },
     {
       name: 'mobile-landscape',
-      testMatch: /(layout|library-grouping|smoke|page-turn|relaunch|relaunch-sync|touch-selection)\.spec\.js/,
+      testMatch: /(layout|library-grouping|smoke|page-turn|relaunch|relaunch-sync|touch-selection|reading-settings-names)\.spec\.js/,
       use: {
         browserName: 'chromium',
         viewport: { width: 667, height: 375 },
@@ -123,7 +126,7 @@ export default defineConfig({
     },
     {
       name: 'tablet',
-      testMatch: /(layout|library-grouping|smoke|page-turn|relaunch|relaunch-sync)\.spec\.js/,
+      testMatch: /(layout|library-grouping|smoke|page-turn|relaunch|relaunch-sync|reading-settings-names)\.spec\.js/,
       use: {
         browserName: 'chromium',
         viewport: { width: 768, height: 1024 },
@@ -132,7 +135,7 @@ export default defineConfig({
     },
     {
       name: 'wide',
-      testMatch: /(layout|library-grouping|smoke|page-turn|relaunch|relaunch-sync)\.spec\.js/,
+      testMatch: /(layout|library-grouping|smoke|page-turn|relaunch|relaunch-sync|reading-settings-names)\.spec\.js/,
       use: {
         browserName: 'chromium',
         viewport: { width: 1440, height: 900 },

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/chunk.bats lenok_not_big, copied: see gen_lemmas.py.
+(* quire src/chunk.bats lenok_not_big, copied: see solver_fixtures lemmas.
    Control, the same text as reject/lemma-lenok-not-big.dats unchanged *)
 datasort bytes =
   | bnil of ()

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/chunk.bats CRCP, copied: see gen_guards.py.
+(* quire src/chunk.bats CRCP, copied: see solver_fixtures guards.
    False variant: the guard atom `data_high < 65536` of CRCP_mk shifted by 1: `data_high < (65536) + 1` *)
 datasort bytes =
   | bnil of ()

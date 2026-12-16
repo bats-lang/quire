@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/record.bats DECODES, copied: see gen_guards.py.
+(* quire src/record.bats DECODES, copied: see solver_fixtures guards.
    False variant: the guard atom `READER < least_version` of DECODES_newer shifted by 1: `READER < (least_version) + 1` *)
 datasort bytes =
   | bnil of ()

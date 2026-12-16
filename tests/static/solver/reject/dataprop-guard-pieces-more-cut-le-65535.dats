@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/cut.bats PIECES, copied: see gen_guards.py.
+(* quire src/cut.bats PIECES, copied: see solver_fixtures guards.
    False variant: the guard atom `cut <= 65535` of PIECES_more shifted by 1: `cut <= (65535) + 1` *)
 datasort cells =
   | cnil of ()

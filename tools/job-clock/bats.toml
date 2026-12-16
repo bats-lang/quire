@@ -1,0 +1,10 @@
+[package]
+name = "job-clock"
+kind = "bin"
+unsafe = false
+
+[dependencies]
+"array" = ""
+"env" = ""
+"file" = ""
+"result" = ""

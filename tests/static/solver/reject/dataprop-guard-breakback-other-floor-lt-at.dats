@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/cut.bats BREAKBACK, copied: see gen_guards.py.
+(* quire src/cut.bats BREAKBACK, copied: see solver_fixtures guards.
    False variant: the guard atom `floor < at` of BREAKBACK_other shifted by 1: `floor < (at) + 1` *)
 datasort cells =
   | cnil of ()

@@ -19,7 +19,6 @@ import { capabilities } from './evidence.js';
 import { directoryChanged } from './changed.js';
 import { INSTANCE_VARIABLE, OUT_VARIABLE, WATCHDOG_DIRECTORY, pauseInstance, resumeInstance, ringStats, serialRun, settleOutstanding, startBrowserTrace, startKernel, startWatchdog, stopKernel, stopWatchdog, wanted } from './flight-recorder.js';
 import { HEARTBEAT_STALE_MS } from './flight-watchdog.js';
-import { LOCK_FAILED_PREFIX, lockFailuresIn } from './flight-tracefs.js';
 
 const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
 const FIRST_HEARTBEAT_MS = 20000;
@@ -222,7 +221,7 @@ export function processState(pid, proc = '/proc') {
   } catch (gone) { return null; }
 }
 
-/** The one span helper of e2e/: a duration or a cadence that is the instrument's own (a stop held for a span, the CPU window, a poll every so often), which is what is measured, not a wait for a step of the runner (quire#976, keyword: window). The lint (tests/static/e2e_waits.py) sees this timer, allows its one definition and prints every call as a span. */
+/** The one span helper of e2e/: a duration or a cadence that is the instrument's own (a stop held for a span, the CPU window, a poll every so often), which is what is measured, not a wait for a step of the runner (quire#976, keyword: window). The lint (tests/static/lints/src/bin/e2e_waits.bats) sees this timer, allows its one definition and prints every call as a span. */
 export const lasting = (ms) => new Promise((resolve) => { setTimeout(() => { resolve(); }, ms); });
 
 /**
@@ -264,9 +263,6 @@ export function startMonitor(started, env = process.env, stateOf = processState)
     lastTick = Date.now();
     if (monitorLateMs >= staleMs) seen.stalls += 1;
     if (watchdog.exited && !watchdog.stopping) return die('watchdog', `exited during the run (code ${watchdog.exited.code}, signal ${watchdog.exited.signal})`);
-    // a capture that went without the ring lock (flight-tracefs.js, ring lock) may have swapped the snapshot while another capture read it: its record is then not to be trusted
-    const unlocked = lockFailuresIn(out);
-    if (unlocked.length) return die('ring lock', `${unlocked[0].text} (${unlocked.length} record(s), files ${LOCK_FAILED_PREFIX}*)`);
     const beat = heartbeats(out).find((each) => each.file.startsWith(`heartbeat-${process.pid}-`));
     if (!beat) { unreadable += 1; if (unreadable >= 3) return die('watchdog', 'its heartbeat file is gone'); return; }
     unreadable = 0;

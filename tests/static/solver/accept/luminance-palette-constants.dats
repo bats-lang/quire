@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* css LIN and LUM, copied: see gen_luminance.py. The true bounds of every L_ constant of src/palette_proofs.bats *)
+(* css LIN and LUM, copied: see solver_fixtures luminance. The true bounds of every L_ constant of src/palette_proofs.bats *)
 dataprop LIN(int, int, int) =
   | LIN_00(0, 0, 0)
   | LIN_01(1, 30, 31)

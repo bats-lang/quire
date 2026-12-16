@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/seq.bats allgood_bad_false, copied: see gen_lemmas.py.
+(* quire src/seq.bats allgood_bad_false, copied: see solver_fixtures lemmas.
    Control, the same text as reject/lemma-allgood-bad-false.dats unchanged *)
 datasort bytes =
   | bnil of ()

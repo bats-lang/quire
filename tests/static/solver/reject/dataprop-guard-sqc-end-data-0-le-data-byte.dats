@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/seq.bats SQC, copied: see gen_guards.py.
+(* quire src/seq.bats SQC, copied: see solver_fixtures guards.
    False variant: the guard atom `0 <= data_byte` of SQC_end_data shifted by 1: `0 <= (data_byte) + 1` *)
 datasort bytes =
   | bnil of ()

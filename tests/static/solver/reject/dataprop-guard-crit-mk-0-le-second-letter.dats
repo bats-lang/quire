@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/schema.bats CRIT, copied: see gen_guards.py.
+(* quire src/schema.bats CRIT, copied: see solver_fixtures guards.
    False variant: the guard atom `0 <= second_letter` of CRIT_mk shifted by 1: `0 <= (second_letter) + 1` *)
 datasort bytes =
   | bnil of ()

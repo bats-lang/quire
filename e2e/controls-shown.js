@@ -59,7 +59,8 @@
  *   steps of the spacing scale (4, 8, 12, 16, 24 px), none under the
  *   least inset on a side (#379).
  * - sheetReach: every control of a visible sheet can be reached by
- *   scrolling within the sheet: centred in the sheet's scrolling area, the
+ *   scrolling within the sheet: centred in the sheet's scrolling area (what
+ *   its sticky head and foot leave, #1184), the
  *   topmost thing at its centre is the control, not the sticky head or
  *   foot (a bottom sheet capped to a short window left its body no room
  *   and Playwright could not click Layout; #379).
@@ -750,7 +751,15 @@ export async function sheetReach(page) {
         const sticky = control.closest('.shead, .sfoot');
         if (sticky) continue;
         const box = control.getBoundingClientRect();
-        sheet.scrollTop += box.top + box.height / 2 - (own.top + own.height / 2);
+        // the scrolling area is what the sticky head and foot leave (#1184)
+        let areaTop = own.top, areaBottom = own.bottom;
+        for (const held of sheet.querySelectorAll('.shead, .sfoot')) {
+          if (getComputedStyle(held).position !== 'sticky') continue;
+          const heldBox = held.getBoundingClientRect();
+          if (heldBox.top + heldBox.height / 2 < own.top + own.height / 2) areaTop = Math.max(areaTop, heldBox.bottom);
+          else areaBottom = Math.min(areaBottom, heldBox.top);
+        }
+        sheet.scrollTop += box.top + box.height / 2 - (areaTop + areaBottom) / 2;
         const now = control.getBoundingClientRect();
         const hit = document.elementFromPoint(now.left + now.width / 2, now.top + now.height / 2);
         if (!hit || !(hit === control || control.contains(hit))) {

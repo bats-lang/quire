@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats LABELSRC, copied: see gen_guards.py.
+(* quire src/text_relation.bats LABELSRC, copied: see solver_fixtures guards.
    False variant: the guard atom `index < LABEL_COUNT` of LABELSRC_listed shifted by 1: `index < (LABEL_COUNT) + 1` *)
 datasort cells =
   | cnil of ()

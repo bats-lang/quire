@@ -53,9 +53,6 @@ staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 
-(* A write's answer no consumer took: nothing to free *)
-implement $P.dispose<$IDB.stored>(_) = ()
-
 (* How a removal ended, for the caller that waits on it *)
 implement $P.dispose<settled>(_) = ()
 
@@ -1589,7 +1586,7 @@ fn _keep_file (opened: $BF.opened): bool =
 
 (* An index file (an .idx or a .syn) read whole, for its import *)
 datavtype index_piece =
-  | {arena_loc,piece_loc:agz}{n:pos} IndexPiece of (piece_owner(n, arena_loc), $A.arrx(byte, piece_loc, n, arena_loc), int n)
+  | {arena_loc:addr}{piece_loc:agz}{n:pos} IndexPiece of (piece_owner(n, arena_loc), $A.arrx(byte, piece_loc, n, arena_loc), int n)
   | NoIndex of ()
   | BadIndex of ()
 
@@ -1871,24 +1868,24 @@ in
       in true end)
 end
 
-(* Two stores, both kept (Stored), or not *)
-fn _both_stored (first: $IDB.stored, second: $IDB.stored): $IDB.stored =
-  case+ first of
-  | $IDB.Stored() => second
-  | $IDB.NotStored() => $IDB.NotStored()
+(* A store's answer as whether it was kept *)
+fn _kept (status: $IDB.stored): bool =
+  case+ status of
+  | $IDB.Stored() => true
+  | $IDB.NotStored() => false
 
 (* The file cell holds, stored under letter for dictionary id from the
-   JS side, and closed *)
-fn _file_store {letter:nat | letter < 256} (cell: ref(file_slot), letter: int letter, id: int): $P.promise($IDB.stored, $P.Chained) =
+   JS side, and closed: whether it was kept (a promise of bool, not of bridge's stored, quire#1151) *)
+fn _file_store {letter:nat | letter < 256} (cell: ref(file_slot), letter: int letter, id: int): $P.promise(bool, $P.Chained) =
   case+ _slot_take(cell) of
-  | ~NoFile() => $P.ret<$IDB.stored>($IDB.Stored())
+  | ~NoFile() => $P.ret<bool>(true)
   | ~FileSlot(file, _) => let
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_file_key(letter, id))
       val stored = $BF.file_idb_put(key_bytes, 15, file)
       val () = release_bytes(key_frozen, key_bytes)
       (* the JS side took the file's bytes as the call was made *)
       val () = $BF.file_close(file)
-    in stored end
+    in $P.and_then<$IDB.stored><bool>(stored, llam(status) => $P.ret<bool>(_kept(status))) end
 
 fn _free_entry {name_loc,types_loc:agz} (name: $A.arr(byte, name_loc, 256), types: $A.arr(byte, types_loc, 16)): void = let
   val () = $A.free<byte>(name)
@@ -1942,22 +1939,21 @@ in
       val language = !_import_language
       (* each file stored in turn; NotStored when one was not, so one
          that failed is not lost *)
-      val stored = $P.and_then<$IDB.stored><$IDB.stored>(_file_store(_import_idx, 73, id), llam(idx_status) =>
-        $P.and_then<$IDB.stored><$IDB.stored>(_file_store(_import_dict, 68, id), llam(dict_status) =>
-          $P.and_then<$IDB.stored><$IDB.stored>(_file_store(_import_syn, 83, id), llam(syn_status) =>
-            $P.ret<$IDB.stored>(_both_stored(_both_stored(idx_status, dict_status), syn_status)))))
+      val stored = $P.and_then<bool><bool>(_file_store(_import_idx, 73, id), llam(idx_kept) =>
+        $P.and_then<bool><bool>(_file_store(_import_dict, 68, id), llam(dict_kept) =>
+          $P.and_then<bool><bool>(_file_store(_import_syn, 83, id), llam(syn_kept) =>
+            $P.ret<bool>(idx_kept && dict_kept && syn_kept))))
       val () = _slot_put(_import_ifo, NoFile())
       val+ ~DictCell(list, next_id) = _dicts_take()
       val () = _dicts_put(DictCell(_dicts_join(list, DictsCons(id, language, form, name, name_len, types, types_len, DictsNil())), next_id))
       val () = _unload()
       val () = _render()
     in
-      $P.finish<$IDB.stored>(stored, llam(status) => let
+      $P.finish<bool>(stored, llam(all_kept) => let
         val () = _save()
       in
-        case+ status of
-        | $IDB.Stored() => ui_text("dictionaries-status", "Dictionary added.")
-        | $IDB.NotStored() => ui_text("dictionaries-status", "The dictionary's files could not be stored. The browser's storage may be full: free some space, remove it and import it again.")
+        if all_kept then ui_text("dictionaries-status", "Dictionary added.")
+        else ui_text("dictionaries-status", "The dictionary's files could not be stored. The browser's storage may be full: free some space, remove it and import it again.")
       end)
     end
   end

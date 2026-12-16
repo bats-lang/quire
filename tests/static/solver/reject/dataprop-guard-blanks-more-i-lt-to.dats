@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats BLANKS, copied: see gen_guards.py.
+(* quire src/text_relation.bats BLANKS, copied: see solver_fixtures guards.
    False variant: the guard atom `i < to` of BLANKS_more shifted by 1: `i < (to) + 1` *)
 datasort cells =
   | cnil of ()

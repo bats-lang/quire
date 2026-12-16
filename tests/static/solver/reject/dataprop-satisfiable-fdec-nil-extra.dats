@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/fields.bats FDEC, copied: see gen_guards.py.
+(* src/fields.bats FDEC, copied: see solver_fixtures guards.
    Probe: every guard of FDEC_nil_extra holds of some values, so `[1 == 2] void` under them is false and rejected *)
 datasort layout =
   | lo_nil of ()

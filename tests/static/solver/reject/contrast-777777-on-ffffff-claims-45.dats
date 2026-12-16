@@ -1,6 +1,6 @@
 #include "share/atspre_staload.hats"
 (* the sRGB table, luminance and contrast of css (css/src/contrast.bats, 2026.9.28.58088), copied so a fixture
-   needs the prelude only; tests/static/solver/gen_contrast.py writes the fixtures that use it *)
+   needs the prelude only; solver_fixtures contrast writes the fixtures that use it *)
 dataprop LIN(int, int, int) =
   | LIN_00(0, 0, 0)
   | LIN_01(1, 30, 31)

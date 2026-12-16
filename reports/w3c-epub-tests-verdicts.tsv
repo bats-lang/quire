@@ -1,0 +1,220 @@
+verdict	cnt-css-fonts_ot	T	the font the package carries is loaded and used when the Font setting is Book; the book's own CSS, which says what uses it, is dropped by design
+verdict	cnt-css-fonts_tt	T	the font the package carries is loaded and used when the Font setting is Book; the book's own CSS, which says what uses it, is dropped by design
+verdict	cnt-css-fonts_woff	T	the font the package carries is loaded and used when the Font setting is Book; the book's own CSS, which says what uses it, is dropped by design
+verdict	cnt-css-fonts_woff2	T	the font the package carries is loaded and used when the Font setting is Book; the book's own CSS, which says what uses it, is dropped by design
+verdict	cnt-mathml-support	T	a math element is made element for element in the MathML namespace (dom's add_math_element, bridge's math: tag), so the browser sets the equation; maction, annotation-xml and colours are refused
+verdict	cnt-svg-css	T	an svg (in a page or a content document) is drawn as a picture of its own bytes: an image whose source is a blob, so its own style applies, no script runs and nothing reaches in or out; its text stays in the page for search but is not seen
+verdict	cnt-svg-css-inclusion	T	the page's own <style> that paints an svg applies to it: the css package's plain walk (SVG paint grammar, selectors as written) writes the style into the svg's own picture, after its opening tag (quire#1149)
+verdict	cnt-svg-css-reference	T	an SVG referenced by img is shown, and the page's CSS does not change it
+verdict	cnt-svg-embedded	T	an svg (in a page or a content document) is drawn as a picture of its own bytes: an image whose source is a blob, so its own style applies, no script runs and nothing reaches in or out; its text stays in the page for search but is not seen
+verdict	cnt-svg-support	T	an svg (in a page or a content document) is drawn as a picture of its own bytes: an image whose source is a blob, so its own style applies, no script runs and nothing reaches in or out; its text stays in the page for search but is not seen
+verdict	cnt-xhtml-support	T	
+verdict	css-epub-hyphens	F	the book's own CSS is dropped by design (the reader's Hyphenation setting is the reader's)
+verdict	css-epub-line-break	F	the book's own CSS is dropped by design
+verdict	css-epub-text-align-last	F	the book's own CSS is dropped by design
+verdict	css-epub-text-combine-horizontal	F	the book's own CSS is dropped by design
+verdict	css-epub-text-emphasis	F	the book's own CSS is dropped by design
+verdict	css-epub-text-orientation	F	the book's own CSS is dropped by design (vertical writing comes from the OPF)
+verdict	css-epub-text-transform	F	the book's own CSS is dropped by design
+verdict	css-epub-text-underline-position	F	the book's own CSS is dropped by design
+verdict	css-epub-word-break	F	the book's own CSS is dropped by design
+verdict	css-epub-writing-mode	F	the book's own CSS is dropped by design (vertical writing comes from the OPF)
+verdict	fxl-layout-duplication	N	the test is about EPUBCheck, not a reading system
+verdict	lay-pp-layout-duplication	N	the test is about EPUBCheck, not a reading system
+verdict	fxl-page-spread-break	T	two spreads, 1-2 and 3-4, measured
+verdict	fxl-page-spread-center	T	a centred page is alone, measured
+verdict	fxl-spine-overrides_behave-as-global	T	
+verdict	fxl-spine-overrides_behave-as-global-bis	T	
+verdict	fxl-spine-overrides_duplicate	F	when an itemref says both layout-reflowable and layout-pre-paginated the second wins (shown as a fixed page); the test says the second must be ignored
+verdict	lay-fxl-layout-default	T	
+verdict	lay-fxl-layout-pre-paginated	T	
+verdict	lay-fxl-layout-pre-paginated-spreads	T	pages meet with no gap, measured
+verdict	lay-fxl-orientation-default	T	
+verdict	lay-fxl-orientation-landscape	F	rendition:orientation is not read: the page is not shown in landscape and the reader is not told it should be
+verdict	lay-fxl-page-spread-combined	T	measured
+verdict	lay-fxl-page-spread-left	T	measured
+verdict	lay-fxl-page-spread-right	T	measured
+verdict	lay-fxl-spread-auto	T	
+verdict	lay-fxl-spread-both	T	
+verdict	lay-fxl-spread-default	T	
+verdict	lay-fxl-spread-landscape	T	in a landscape window
+verdict	lay-fxl-spread-none	T	one page a screen, measured
+verdict	lay-fxl-svg-icb_multi	T	an SVG spine document is drawn as a picture whose viewBox sets its size, clipped to it
+verdict	lay-fxl-xhtml-icb	F	the viewport is read (900x600, measured) but the pass criterion is a grid the book's CSS draws, and the CSS is dropped by design
+verdict	lay-fxl-xhtml-icb_device_sizes	F	device-width/device-height fill the view, but the pass criterion is drawn by the book's CSS, dropped by design
+verdict	lay-fxl-xhtml-icb_invalid_meta	F	an invalid viewport meta is read as 900x600 (measured) but the pass criterion is drawn by the book's CSS, dropped by design
+verdict	lay-fxl-xhtml-icb_multi	F	each page's own viewport is read (measured) but the pass criterion is drawn by the book's CSS, dropped by design
+verdict	lay-fxl-xhtml-icb_multi_declarations	F	the first of two viewport metas is the one used (measured) but the pass criterion is drawn by the book's CSS, dropped by design
+verdict	lay-fxl-xhtml-icb_repeated-in-meta	F	the first width and height are used (measured) but the pass criterion is drawn by the book's CSS, dropped by design
+verdict	lay-fxl-xhtml-icb_units	F	units are ignored, values in pixels (measured) but the pass criterion is drawn by the book's CSS, dropped by design
+verdict	lay-page-layout-both	T	
+verdict	lay-page-layout-both-spread	T	the reflowable item with page-spread-left starts on the left; page-spread-right on a reflowable item is not placed on the right (not tested by the suite)
+verdict	lay-pkg-flow-paginated	T	paginated is the default
+verdict	lay-pkg-flow-scrolled-continuous	T	a book that asks for scrolled flow is scrolled until the reader chooses Pages (the Page setting starts as the book's)
+verdict	lay-pkg-flow-scrolled-doc	T	a book that asks for scrolled flow is scrolled until the reader chooses Pages (the Page setting starts as the book's)
+verdict	lay-pp-embedded-images	T	measured: each image fills its page
+verdict	lay-pp-embedded-images-svg	T	the images inside the SVG are shown
+verdict	lay-pp-images-in-spine	T	an image in the spine is replaced by its fallback and never read as text; no crash (the 3 MB PNG)
+verdict	lay-pp-images-mixed	T	an image in the spine is replaced by its fallback; no hang
+verdict	lay-pp-layout-default	T	
+verdict	lay-pp-layout-pre-paginated	T	
+verdict	lay-pp-layout-pre-paginated-spreads	T	pages meet with no gap, measured
+verdict	lay-pp-page-spread-combined	T	measured
+verdict	lay-pp-page-spread-left	T	measured
+verdict	lay-pp-page-spread-right	T	measured
+verdict	lay-pp-spine-overrides_behave-as-global	T	
+verdict	lay-pp-spine-overrides_behave-as-global-bis	T	
+verdict	lay-pp-spine-overrides_image-only-pp	T	
+verdict	lay-pp-spine-overrides_image-only-reflow	T	
+verdict	lay-pp-spine-overrides_image-spine-pp	T	the PNG spine item is replaced by its fallback
+verdict	lay-pp-spine-overrides_image-spine-reflow	T	the PNG spine item is replaced by its fallback
+verdict	lay-pp-spread-none	T	one page a screen, measured
+verdict	lay-pp-svg-icb_multi	T	an SVG spine document is drawn as a picture whose viewBox sets its size, clipped to it
+verdict	lay-pp-xhtml-icb	T	the viewport sets the page's size and the book's own sheet draws the grid on it, clipped at the page (measured; quire#1066)
+verdict	lay-pp-xhtml-icb_invalid_meta	F	an invalid viewport meta is read as 900x600 (measured) but the pass criterion is drawn by the book's CSS, dropped by design
+verdict	lay-pp-xhtml-icb_multi	T	the viewport sets the page's size and the book's own sheet draws the grid on it, clipped at the page (measured; quire#1066)
+verdict	lay-pp-xhtml-icb_multi_declarations	T	the viewport sets the page's size and the book's own sheet draws the grid on it, clipped at the page (measured; quire#1066)
+verdict	lay-pp-xhtml-icb_repeated-in-meta	T	the viewport sets the page's size and the book's own sheet draws the grid on it, clipped at the page (measured; quire#1066)
+verdict	lay-pp-xhtml-icb_units	T	the viewport sets the page's size and the book's own sheet draws the grid on it, clipped at the page (measured; quire#1066)
+verdict	lay-reflow-align-x-center	N	rendition:align-x-center is optional for reflowable content ("reading systems that support it") and Quire does not
+verdict	lay-rendition-flow-pre-pag	T	rendition:flow is ignored everywhere
+verdict	lay-roll-embedded-images	T	a roll layout (EPUB 3.4 draft) is read scrolled down: each document scrolls, and the next follows at its end; not one strip across documents
+verdict	lay-roll-embedded-images-svg	T	a roll layout is read scrolled down (as lay-roll-embedded-images)
+verdict	lay-roll-images-in-spine	T	an image in the spine is replaced by its fallback, no crash
+verdict	lay-roll-images-mixed	T	an image in the spine is replaced by its fallback, no hang
+verdict	lay-viewport-meta-prop	T	only the dimensions of the viewport are read (measured)
+verdict	mol-audio	T	clipBegin/clipEnd obeyed (MP3)
+verdict	mol-audio-exceeding-clipend	T	MP3
+verdict	mol-audio-no-clipbegin	T	MP3
+verdict	mol-audio-no-clipend	T	MP3
+verdict	mol-css	F	the phrase is marked by Quire's own highlight; media:active-class and the book's CSS (green background) are not applied
+verdict	mol-ignore	N	only for reading systems that do not support media overlays
+verdict	mol-navigation	T	a jump through the contents moves the narration (MP3)
+verdict	mol-support_xhtml	T	the suite's MP4 audio was replaced by the same sound as MP3 in the run: Playwright's Chromium has no AAC decoder
+verdict	mol-support_xhtml-fxl	T	run with the MP4 audio replaced by MP3 (no AAC in Playwright's Chromium)
+verdict	mol-support_xhtml-load	T	run with the MP4 audio replaced by MP3 (no AAC in Playwright's Chromium)
+verdict	mol-support_xhtml-load-fxl	T	run with the MP4 audio replaced by MP3 (no AAC in Playwright's Chromium)
+verdict	mol-support_xhtml-load-next	T	run with the MP4 audio replaced by MP3 (no AAC in Playwright's Chromium)
+verdict	mol-support_xhtml-load-next-fxl	T	run with the MP4 audio replaced by MP3 (no AAC in Playwright's Chromium)
+verdict	mol-timing-synchronization	T	run with the MP4 audio replaced by MP3 (no AAC in Playwright's Chromium)
+verdict	mol-timing-synchronization_fxl	T	MP3
+verdict	mol-timing-synchronization_multiple_audio	T	MP3
+verdict	mol-timing-synchronization_multiple_audio-fxl	T	MP3
+verdict	mol-timing-synchronization_svg	T	the text of the SVG is read and marked (the drawing is not shown); MP3
+verdict	mol-timing-synchronization_svg-fxl	T	the text of the SVG is read and marked (the drawing is not shown); MP3
+verdict	mol-tts_multi	T	a SMIL with no audio hands the chapter to reading aloud by speech synthesis, from the page; the SMIL's order and its highlight are not used
+verdict	mol-tts_single	T	a SMIL with no audio hands the chapter to reading aloud by speech synthesis, from the page; the SMIL's order and its highlight are not used
+verdict	nav-access	T	
+verdict	nav-activation	T	
+verdict	nav-non-text_img	T	a navigation link holding an image is labelled by its alt text
+verdict	nav-non-text_img_title	T	a navigation link holding an image is labelled by its alt text, else its title
+verdict	nav-spine_in-spine	T	
+verdict	nav-spine_in-spine-hidden-toc-css	T	
+verdict	nav-spine_in-spine-hidden-toc-html	T	the navigation document in the spine hides the entry its hidden attribute hides, and the contents panel lists both
+verdict	nav-spine_in-spine-no-list-style	T	the contents panel is not numbered
+verdict	nav-spine_not-in-spine	T	
+verdict	ocf-font_obfuscation	F	the book's own CSS, which says what text uses the embedded font, is dropped by design; the font is used only when the reader chooses Font: Book
+verdict	ocf-font_obfuscation_bis	T	the font is not displayed (no embedded font is ever used)
+verdict	ocf-metainf-inc	T	
+verdict	ocf-metainf-manifest	T	
+verdict	ocf-package_arbitrary	T	
+verdict	ocf-package_multiple	T	
+verdict	ocf-url_link-leaking-relative	T	
+verdict	ocf-url_link-path-absolute	T	a path-absolute address ("/OEBPS/images/photograph.png") is resolved from the container root, for images and links
+verdict	ocf-url_link-relative	T	
+verdict	ocf-url_manifest	T	
+verdict	ocf-url_relative	T	a package document in an arbitrary folder (foo/BAR/baz.opf, named by container.xml) is found, and its manifest's relative href is resolved from that folder
+verdict	ocf-url_origin	N	needs scripting, which Quire does not run
+verdict	ocf-url_parse-leaking-relative	N	needs scripting, which Quire does not run
+verdict	ocf-url_parse-path-absolute	N	needs scripting, which Quire does not run
+verdict	ocf-zip-comp	T	an archive with an entry compressed by anything but Deflate or stored is refused (the suite's EPUB is built with Deflate, so it cannot show the case; the e2e test makes a bzip2 entry)
+verdict	ocf-zip-mult	T	an archive whose end record names more than one disk is refused (the suite's EPUB is one zip; the e2e test makes a split archive's end record)
+verdict	pkg-collections-unknown	T	
+verdict	pkg-creator-order	T	the first dc:creator is used
+verdict	pkg-dir-auto_root-rtl	T	the title is shown with a left to right base, as the test says it should be (dir=auto, first letter Latin)
+verdict	pkg-dir-auto_root-unset	T	the title is shown with a left to right base, as the test says it should be
+verdict	pkg-dir_but_not_content	T	
+verdict	pkg-dir_creator-rtl	T	a dc:creator's dir is read and shown on the library card
+verdict	pkg-dir_rtl-root-ltr	T	a dc:title's own dir outranks the package's, on the library card
+verdict	pkg-dir_rtl-root-unset	T	a dc:title's dir is read and shown on the library card
+verdict	pkg-dir_unset-root-rtl	T	the package's dir is the title's and the creator's when they have none, on the library card
+verdict	pkg-dir_unset-root-unset	T	the title is shown left to right, as the test says it should be
+verdict	pkg-lang_but_not_content	F	the OPF's dc:language is the page's language where the chapter names none, so a q gets French quotation marks in a French book (by decision: browsers hyphenate and pick quotation marks only for text whose language is known, and the package's language is the only one a book declares; the earlier test in reader.spec.js holds it, and a book that names none is 'und', not English). 11 of the 15 reading systems that answered show a content document with no language in their own, the suite's criterion
+verdict	pkg-linked-records	T	
+verdict	pkg-manifest-unknown	T	
+verdict	pkg-manifest-unlisted-resource	F	an image the manifest does not list is shown: the zip is read by name, not by the manifest
+verdict	pkg-meta-unknown	T	
+verdict	pkg-meta-whitespace	T	shown with single spaces (HTML collapses them); the title and author are stored with the spaces as written, so a search or sort sees them
+verdict	pkg-spine-duplicate-item-hyperlink	T	a link to the document goes to its first place in the spine
+verdict	pkg-spine-duplicate-item-rendering	T	three places of the document, measured by progress
+verdict	pkg-spine-duplicate-item-ui	T	three bookmarks, one for each place
+verdict	pkg-spine-nonlinear-activation	T	
+verdict	pkg-spine-order	T	
+verdict	pkg-spine-order-svg	T	the text of each page, in order (the drawings are not shown)
+verdict	pkg-spine-progression-default	T	
+verdict	pkg-spine-progression-pre-paginated	T	
+verdict	pkg-spine-progression_ltr	T	
+verdict	pkg-spine-progression_rtl	T	
+verdict	pkg-spine-unknown	T	
+verdict	pkg-title-order	T	the first dc:title is used
+verdict	pkg-unique-id	T	two books with the one identifier are two cards
+verdict	pkg-unique-id_duplicate	T	two books with the one identifier are two cards
+verdict	pkg-version-backward	T	
+verdict	pss-support	T	a note link opens the note in a popup (#414)
+verdict	pss-support_ignore-title	T	a title element marked as a footnote is not a note: the link to it opens no popup (the head is not searched)
+verdict	pub-cmt-avif	T	
+verdict	pub-cmt-gif	T	
+verdict	pub-cmt-jpeg	T	
+verdict	pub-cmt-jxl	T	
+verdict	pub-cmt-mp3	T	an audio element is made with the browser's controls and the book's entry as its source (MP3 is played by the engine; Chromium's headless build, which the e2e suite runs, has no AAC decoder, so the e2e test plays the mp3 and checks the controls of all)
+verdict	pub-cmt-mp4	T	an audio element is made with the browser's controls and the book's entry as its source (AAC in MP4 is played by the engine; Chromium's headless build, which the e2e suite runs, has no AAC decoder, so the e2e test plays the mp3 and checks the controls of all)
+verdict	pub-cmt-opus	T	an audio element is made with the browser's controls and the book's entry as its source (Opus is played by the engine; Chromium's headless build, which the e2e suite runs, has no AAC decoder, so the e2e test plays the mp3 and checks the controls of all)
+verdict	pub-cmt-png	T	
+verdict	pub-cmt-svg	T	
+verdict	pub-cmt-webp	T	
+verdict	pub-data-urls_browsing-context	T	an img with a data: URL of png, jpeg, gif, webp or svg in base64 is shown (decoded here, up to 512 KiB of text); not offered to the image viewer
+verdict	pub-data-urls_top-level-content	T	an img with a data: URL of an svg written percent-encoded (RFC 2397), with or without parameters such as ;charset=utf-8, is shown (decoded here, as the base64 form is)
+verdict	pub-external-links	T	a link out asks first, in the note overlay, and opens in a new tab on the reader's word
+verdict	pub-external-links_consent	T	a mailto: link asks first, in the note overlay, and opens the mail application on the reader's word
+verdict	pub-file-urls	T	iframes are not shown, so no file: URL is loaded
+verdict	pub-foreign_bad-fallback	T	an item and a fallback that are both foreign are left out of the spine, never shown as text
+verdict	pub-foreign_image	T	an img of a foreign type is shown as its manifest fallback
+verdict	pub-foreign_json-spine	T	the fallback is shown in place of the JSON item
+verdict	pub-foreign_xml-spine	T	the fallback is shown in place of the XML item
+verdict	pub-foreign_xml-suffix-spine	T	the fallback is shown in place of the XML item
+verdict	pub-xml-external-id	T	the entity is not resolved
+verdict	pub-xml-names	T	a content document with an invalid element name (a::b) is reported as an error when its chapter is opened
+verdict	pub-xml-non-validating_comment	T	
+verdict	pub-xml-non-validating_unclosed	T	a content document with an unclosed element is reported as an error when its chapter is opened
+verdict	scr-not-support_ccscript-modify-host	N	Quire runs no scripts and shows no iframes
+verdict	scr-not-support_ccscript-modify-size	N	Quire runs no scripts and shows no iframes
+verdict	scr-readingsystem-features	N	Quire runs no scripts (no epubReadingSystem object)
+verdict	scr-readingsystem-support	N	Quire runs no scripts (no epubReadingSystem object)
+verdict	scr-readingsystem-support_iframe	N	Quire runs no scripts and shows no iframes
+verdict	scr-readingsystem-support_iframe_svg	N	Quire runs no scripts and shows no iframes
+verdict	scr-readingsystem-support_svg	N	Quire runs no scripts
+verdict	scr-storage-delete	N	Quire runs no scripts: nothing is stored by a book
+verdict	scr-support	N	Quire runs no scripts, by policy
+verdict	scr-support-fallback	T	a scripted item with a fallback is replaced by the fallback (no scripts are run)
+verdict	scr-support_iframe	N	Quire runs no scripts and shows no iframes
+verdict	scr-support_origin	N	Quire runs no scripts
+verdict	scr-support_origin_unique	N	Quire runs no scripts
+verdict	scr-support_scrolled-continuous	N	only for reading systems that run scripts
+verdict	scr-support_scrolled-doc	N	only for reading systems that run scripts
+verdict	scr-support_svg	N	Quire runs no scripts
+verdict	sec-untrusted-consent_network	T	no remote resource is requested, with or without consent (measured: no request left the page)
+verdict	sec-untrusted-consent_scripting	T	no script is run, with or without consent
+decision	css-epub-hyphens	the reader's Hyphenation setting is the only hyphenation, and it applies to every book (#411); of the reading systems 7 pass (Apple Books iOS and macOS, Kobo iOS, Tolino, ACCESS, VitalSource iOS and Mac) and 11 do not (Thorium, Colibrio, Google Play, VOYAGER, Kobo eReader and web)
+decision	css-epub-line-break	the book's CSS is not applied (#411); 3 pass (Apple Books iOS, Kobo iOS, Thorium), 12 do not (ACCESS, Colibrio, Kobo eReader and web, Tolino, VitalSource, VOYAGER)
+decision	css-epub-text-align-last	the book's CSS is not applied (#411), and the page is justified or not by the reader's Justify setting; 1 passes (Apple Books iOS), 18 do not (Thorium, Kobo, Colibrio, Google Play, VitalSource, Tolino, VOYAGER, ACCESS, Apple Books macOS)
+decision	css-epub-text-combine-horizontal	the book's CSS is not applied (#411); 3 pass (Apple Books iOS, both VOYAGER builds), 13 do not (Thorium, Kobo, Colibrio, Tolino, VitalSource, ACCESS, Apple Books macOS)
+decision	css-epub-text-emphasis	the book's CSS is not applied (#411); 3 pass (Colibrio, Kobo iOS, Thorium), 14 do not (Apple Books, Google Play, Kobo eReader and web, Tolino, VitalSource, VOYAGER, ACCESS)
+decision	css-epub-text-orientation	vertical text is set from the book's language and reading direction, as Readium sets it (e2e/vertical.spec.js), because the page is one CSS column flow whose direction and turn are Quire's: a book's rule that switched a chapter or an element would split that flow; 15 pass (Thorium, Apple Books, Kobo, Colibrio, Google Play, Tolino, VitalSource, VOYAGER, ACCESS), 2 do not (Kobo eReader, VitalSource Windows), so this is the one of these ten where Quire is with the minority
+decision	css-epub-text-transform	the book's CSS is not applied (#411); -epub-fullwidth is the prefixed form of full-width; 2 pass (Apple Books iOS, Thorium), 9 do not (ACCESS, Apple Books macOS, Colibrio, Google Play, Kobo, Tolino, VOYAGER)
+decision	css-epub-text-underline-position	the book's CSS is not applied (#411); 4 pass (Colibrio, Kobo web, Thorium, Tolino), 12 do not (Apple Books, Kobo eReader and iOS, VitalSource, VOYAGER, ACCESS)
+decision	css-epub-word-break	the book's CSS is not applied (#411); 8 pass (Thorium, Colibrio, Kobo eReader and iOS, Google Play Android, ACCESS, Apple Books macOS, VOYAGER web), 9 do not (Apple Books iOS, Kobo web, Tolino, VitalSource, VOYAGER dev)
+decision	css-epub-writing-mode	vertical text is set from the book's language and reading direction (see css-epub-text-orientation); 14 pass (Thorium, Apple Books iOS, Kobo, Colibrio, Tolino, VitalSource, VOYAGER web, ACCESS), 2 do not (Apple Books macOS, VOYAGER dev), so Quire is with the minority here too
+decision	lay-pp-xhtml-icb_invalid_meta	Quire does attempt to extract the width and height from a viewport meta whose syntax is invalid (900 by 600, measured), which is what the test's description asks; what it cannot do is draw the grid the page's CSS draws (#411). No reading system has reported this test; the deprecated twin with the same description, lay-fxl-xhtml-icb_invalid_meta, is passed by 7 of 10 (Thorium, ACCESS, Kobo web, VitalSource Android, iOS, Mac and Windows)
+decision	mol-css	the colours are the app's, each text and ground pair proven 4.5:1 in each theme, which a book's media:active-class colour would break (#411); 2 pass (Colibrio, Tolino), 6 do not (Thorium, Apple Books iOS and macOS, Kobo iOS and web, ACCESS)
+decision	ocf-font_obfuscation	the obfuscation is undone (#410, which OCF 3.3 requires, and ocf-font_obfuscation_bis shows it), and the package's first font is the text's when the reader chooses Font: Book; which text the font is for is the book's @font-face and class (#411); 7 pass (Thorium, Apple Books iOS and macOS, Colibrio, Kobo eReader and iOS, VOYAGER web), 8 do not (ACCESS, Kobo web, Tolino, VitalSource)
+decision	pkg-manifest-unlisted-resource	an image the manifest does not list is shown because the zip is read by name: hiding it would blank the images of a book whose manifest is merely incomplete, and nothing is fetched or run that the book did not carry (epub-format.md); 4 hide it (Thorium, Apple Books iOS and macOS, ACCESS), 11 show it (Kobo, Colibrio, Tolino, VitalSource, VOYAGER dev)

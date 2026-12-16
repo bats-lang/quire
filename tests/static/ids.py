@@ -33,7 +33,7 @@ from pathlib import Path
 MAKERS = {name: (1,) for name in (
     'ui_el', 'ui_add', 'ui_text_btn', 'ui_icon_btn', 'ui_menuitem',
     'ui_field', 'ui_img', 'ui_file_input', 'ui_file_input_icon', 'ui_menu_choice', 'ui_link_out', 'ui_link_out_https', 'ui_link_out_path', 'ui_tab',
-    'ui_audio', 'ui_list', 'ui_swatch_btn', 'ui_removal_item', 'ui_removal_button',
+    'ui_audio', 'ui_list', 'ui_swatch_btn', 'ui_worded_swatch_btn', 'ui_removal_item', 'ui_removal_button',
 )}
 # a range row: its label, its input and its value
 MAKERS['ui_range'] = (1, 3, 6)
@@ -49,7 +49,7 @@ NAMERS = {name: (0,) for name in (
     'ui_text', 'ui_text_buf', 'ui_text_long', 'ui_tone', 'ui_role',
     'ui_named', 'ui_measure', 'ui_focus', 'ui_harm_button', 'OnEl', 'OnPointer',
     'ui_pointer_capture',
-    'ui_option', 'ui_src_empty', 'ui_inert',
+    'ui_option', 'ui_src_empty', 'ui_inert', 'ui_stop_media', 'ui_clear_media_stopped',
 )}
 NAMERS['ui_labelled'] = (0, 2)
 NAMERS['_is'] = (1,)

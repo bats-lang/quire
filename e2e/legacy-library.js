@@ -39,8 +39,40 @@ export const bookKey = b => `library/book/${hex7(b.idHigh)}${hex7(b.idLow)}`;
 
 /* ---------------- the store, seen from the page ---------------- */
 
+/** The keys bridge's kv keeps in files in the android app (quire#1458): the library's records, the settings and the annotations;
+    every other key is in IndexedDB, as before */
+const inStoreFiles = key => key.startsWith('library/') || key === 'set' || /^a[0-9a-f]{14}$/.test(key);
+
+/** Whether the page is the app, which keeps those keys in files (a native Capacitor with a Filesystem, whichever project or spec plays it) */
+const isApp = page => page.evaluate(() => {
+  const capacitor = window.Capacitor;
+  return !!(capacitor && typeof capacitor.isNativePlatform === 'function' && capacitor.isNativePlatform() && capacitor.Plugins && capacitor.Plugins.Filesystem);
+});
+
+/** The files of store/ of the device, by key, with their bytes as numbers: read through the page's Filesystem plugin, so
+    the files are the device's whoever plays it (fixtures.js's deviceFiles, or a spec's own, as sync-stores.js's) */
+const files = page => page.evaluate(async () => {
+  const fs = window.Capacitor.Plugins.Filesystem;
+  const records = {};
+  const top = (await fs.readdir({ path: '', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f));
+  if (!top.includes('store')) return records;
+  for (const entry of (await fs.readdir({ path: 'store', directory: 'DATA' })).files) {
+    const name = typeof entry === 'object' ? entry.name : entry;
+    // a key's file (bridge's kv names it so), not a temporary one or the journal
+    if (!/^([A-Za-z0-9_-]|%[0-9A-F]{2})+$/.test(name)) continue;
+    const { data } = await fs.readFile({ path: `store/${name}`, directory: 'DATA' });
+    records[decodeURIComponent(name)] = [...atob(data)].map(c => c.charCodeAt(0));
+  }
+  return records;
+});
+
 /** Every key of the store with its bytes as numbers */
 export async function store(page) {
+  const kept = await isApp(page) ? await files(page) : {};
+  return { ...kept, ...await stored(page) };
+}
+
+async function stored(page) {
   return page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('bats');
@@ -67,6 +99,21 @@ export async function store(page) {
 
 /** Puts bytes under key (null: deletes the key) */
 export async function put(page, key, bytes) {
+  if (inStoreFiles(key) && await isApp(page)) {
+    await page.evaluate(async ({ path, bytes }) => {
+      const fs = window.Capacitor.Plugins.Filesystem;
+      // the fixture's device: the sync copy it keeps describes the library as it was, so a record changed behind the app's
+      // back drops it (a spec that plays its own files keeps its sync copy, which is its store)
+      if (fs === window.__deviceFilesystem) {
+        const names = (await fs.readdir({ path: '', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f));
+        const backups = names.includes('backup') ? (await fs.readdir({ path: 'backup', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f)) : [];
+        if (backups.includes('quire-sync.json')) await fs.deleteFile({ path: 'backup/quire-sync.json', directory: 'DATA' });
+      }
+      if (bytes === null) await fs.deleteFile({ path, directory: 'DATA' });
+      else await fs.writeFile({ path, data: btoa(String.fromCharCode(...bytes)), directory: 'DATA', recursive: true });
+    }, { path: `store/${encodeURIComponent(key)}`, bytes });
+    return;
+  }
   await page.evaluate(async ({ key, bytes }) => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('bats');

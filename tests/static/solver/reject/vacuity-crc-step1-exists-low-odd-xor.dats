@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/crc.bats step1_exists, copied: see gen_vacuity.py.
+(* src/crc.bats step1_exists, copied: see solver_fixtures vacuity.
    Change: an odd low half, before the xor of the low half, in step1_exists (src/crc.bats:351) *)
 dataprop XOR(int, int, int) =
   | XOR_nil(0, 0, 0)

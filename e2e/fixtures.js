@@ -4,6 +4,7 @@
  * here (global-setup.js checks it).
  */
 
+import { testBegan } from './budget-wait.js';
 import { test as base, expect } from '@playwright/test';
 import { stallWatch } from './stall-capture.js';
 import { pageDom, pageState } from './evidence.js';
@@ -64,7 +65,9 @@ export async function androidInsets(page) {
     window.__android.back(), which calls the App plugin's backButton
     listeners as Android does; minimizeApp is kept with the calls */
 export function androidApp() {
-  const asked = window.__android = { calls: [], files: new Map(), brightness: -1, hidden: { status: false, navigation: false }, listeners: {} };
+  // the device's files (deviceFiles, below) are the ones the app keeps across a restart (quire#1458)
+  const kept = (() => { try { return new Map(JSON.parse(localStorage.getItem('android-files') || '[]')); } catch (e) { return new Map(); } })();
+  const asked = window.__android = { calls: [], files: kept, brightness: -1, hidden: { status: false, navigation: false }, listeners: {} };
   // Android's Back, as the App plugin hands it to the page once a
   // backButton listener is set (AppPlugin.java: then it no longer goes
   // back in the WebView's history itself)
@@ -89,18 +92,6 @@ export function androidApp() {
         setBrightness: call('ScreenBrightness', 'setBrightness', o => { asked.brightness = o.brightness; return {}; }),
       },
       Share: { share: call('Share', 'share') },
-      Filesystem: {
-        writeFile: call('Filesystem', 'writeFile', o => { asked.files.set(o.path, o.data); return { uri: 'file:///' + o.path }; }),
-        readdir: call('Filesystem', 'readdir', o => {
-          const prefix = o.path ? o.path + '/' : '';
-          const names = [...new Set([...asked.files.keys()].filter(k => k.startsWith(prefix))
-            .map(k => k.slice(prefix.length).split('/')[0]))];
-          if (o.path && !names.length) missing('Folder');
-          return { files: names.map(name => ({ name, type: 'file' })) };
-        }),
-        stat: call('Filesystem', 'stat', o => asked.files.has(o.path) ? { type: 'file' } : missing('File')),
-        readFile: call('Filesystem', 'readFile', o => asked.files.has(o.path) ? { data: asked.files.get(o.path) } : missing('File')),
-      },
       Browser: { open: call('Browser', 'open'), close: call('Browser', 'close') },
       App: {
         addListener: (name, listener) => {
@@ -118,6 +109,92 @@ export function androidApp() {
       },
     },
   };
+}
+
+/** The device's files as the app has them (Capacitor's Filesystem, which every Android app has, quire#1458): bridge's kv keeps the
+    library, the settings and the annotations in files under store/, and the app's other files (the one Auto Backup keeps) are there
+    too. A Capacitor a spec plays that is native and names no Filesystem is given this one, whatever the spec plays besides, so a
+    spec's own device is not an app that cannot keep a file. In the android project the files are window.__android.files, and what
+    the plugin was asked is in its calls; the files outlive the page, as the app's private storage outlives the process (a reload is
+    the app restarted over the same files), kept in the origin's local storage under a key the page never uses (a page killed and started again finds them) */
+export function deviceFiles() {
+  const asked = window.__android;
+  const kept = (() => { try { return new Map(JSON.parse(localStorage.getItem('android-files') || '[]')); } catch (e) { return new Map(); } })();
+  const files = asked ? asked.files : kept;
+  window.__deviceFiles = files;
+  const keep = () => localStorage.setItem('android-files', JSON.stringify([...files]));
+  // the files are the device's, which every tab of the app sees: what another tab wrote is read again before each call
+  const reread = () => { try { const now = new Map(JSON.parse(localStorage.getItem('android-files') || '[]')); files.clear(); for (const [path, data] of now) files.set(path, data); } catch (e) { /* kept as they are */ } };
+  const call = (method, answer) => (options = {}) => {
+    reread();
+    if (asked) asked.calls.push({ plugin: 'Filesystem', method, options });
+    try { return Promise.resolve(answer(options)); } catch (e) { return Promise.reject(e); }
+  };
+  const missing = what => { throw new Error(`${what} does not exist`); };
+  const filesystem = {
+    writeFile: call('writeFile', o => { files.set(o.path, o.data); keep(); return { uri: 'file:///' + o.path }; }),
+    rename: call('rename', o => { if (!files.has(o.from)) missing('Source'); files.set(o.to, files.get(o.from)); files.delete(o.from); keep(); return {}; }),
+    deleteFile: call('deleteFile', o => { if (!files.has(o.path)) missing('File'); files.delete(o.path); keep(); return {}; }),
+    readdir: call('readdir', o => {
+      const prefix = o.path ? o.path + '/' : '';
+      const names = [...new Set([...files.keys()].filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length).split('/')[0]))];
+      if (o.path && !names.length) missing('Folder');
+      return { files: names.map(name => ({ name, type: 'file' })) };
+    }),
+    stat: call('stat', o => files.has(o.path) ? { type: 'file' } : missing('File')),
+    readFile: call('readFile', o => files.has(o.path) ? { data: files.get(o.path) } : missing('File')),
+  };
+  const give = capacitor => {
+    if (capacitor && typeof capacitor.isNativePlatform === 'function' && capacitor.isNativePlatform() && capacitor.Plugins && !capacitor.Plugins.Filesystem) capacitor.Plugins.Filesystem = filesystem;
+    // which Filesystem is this one, for legacy-library.js (a spec that plays its own keeps its files where it says)
+    window.__deviceFilesystem = filesystem;
+    return capacitor;
+  };
+  let held = give(window.Capacitor);
+  Object.defineProperty(window, 'Capacitor', { configurable: true, get: () => held, set: capacitor => { held = give(capacitor); } });
+}
+
+// The local hour (quire#1464, keyword: local hour): the Auto theme is Night from 22:00 to 07:00 by the page's local time, the clock's
+// time less the zone's offset (bridge reads `new Date().getTimezoneOffset()` at each check). Every test's page has its local hour held
+// at noon when its clock starts, the real time or the time a test sets on its clock (`install({ time })`, `setFixedTime`,
+// `setSystemTime`), so a test never crosses 22:00 or 07:00 unless it runs its clock nine hours. The offset is whole hours, so the
+// local minutes are the clock's own, and between -720 and 660 minutes, so the local date is the clock's UTC date. A test that sets
+// its own zone (`timezoneId`) keeps it; one that names an hour calls pinLocalHour (helpers.js), which this script yields to.
+
+/** The offset (minutes west, as getTimezoneOffset) that makes `at` noon, to the whole hour */
+export const noonOffset = at => (new Date(at).getUTCHours() - 12) * 60;
+
+/** The page's getTimezoneOffset: the hour pinLocalHour pinned, else the zone the test set, else noon at the clock's start */
+function localHourHeld([offset, ownZone]) {
+  const zone = Date.prototype.getTimezoneOffset;
+  globalThis.__quireNoonOffset = offset;
+  Date.prototype.getTimezoneOffset = function () {
+    if (typeof globalThis.__quirePinnedOffset === 'number') return globalThis.__quirePinnedOffset;
+    if (ownZone) return zone.call(this);
+    return globalThis.__quireNoonOffset;
+  };
+}
+
+/** The clock's methods that set its time also move the noon to that time: for the pages to come (an init script, after the
+    first, so it runs later) and the pages that have loaded (page.clock is the context's clock, so one wrap serves both) */
+async function holdLocalNoon(context, ownZone) {
+  await context.addInitScript(localHourHeld, [noonOffset(Date.now()), ownZone]);
+  const clock = context.clock;
+  const moved = async time => {
+    const offset = noonOffset(time);
+    await context.addInitScript(o => { globalThis.__quireNoonOffset = o; }, offset);
+    for (const page of context.pages()) {
+      if (page.url() !== 'about:blank') await page.evaluate(o => { globalThis.__quireNoonOffset = o; }, offset).catch(() => {});
+    }
+  };
+  for (const method of ['install', 'setFixedTime', 'setSystemTime']) {
+    const own = clock[method].bind(clock);
+    clock[method] = async (...args) => {
+      const time = method === 'install' ? args[0]?.time : args[0];
+      if (time !== undefined) await moved(time);
+      return own(...args);
+    };
+  }
 }
 
 // Raw pointer events go through rawMouse (helpers.js, #630), and only through
@@ -145,6 +222,7 @@ const idleWatch = { watchContext() {}, markFailed() {}, async settle() {}, async
 
 export const test = base.extend({
   stallWatch: [async ({ browser }, use, testInfo) => {
+    testBegan(testInfo);
     if (noStallWatch()) { await use(idleWatch); return; }
     const watch = stallWatch(browser, testInfo);
     // the browser's trace ring is on or the run fails here, by name (a @serial test records nothing)
@@ -153,7 +231,7 @@ export const test = base.extend({
     await watch.stop();
   }, { auto: true }],
   // the test's own context is watched before its page is made
-  context: async ({ context, stallWatch }, use, testInfo) => {
+  context: async ({ context, stallWatch, timezoneId }, use, testInfo) => {
     // waited for: the press record's init script (press-record.js, quire#1079) is in the context before its first page
     await stallWatch.watchContext(context);
     // every page of the context, made by a spec (newPage, a popup) or by the
@@ -165,6 +243,9 @@ export const test = base.extend({
     await trackTimers(context);
     trackRequests(context);
     if (onAndroid(testInfo)) await context.addInitScript(androidApp);
+    await context.addInitScript(deviceFiles);
+    // noon when the clock starts, unless the test set its own zone (keyword: local hour)
+    await holdLocalNoon(context, timezoneId !== undefined);
     await use(context);
     // the stall watch's captures finish while the renderers are still there: a context that closes first takes them (quire#575, capture before close)
     await stallWatch.settle();

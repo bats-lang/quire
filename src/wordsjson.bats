@@ -109,39 +109,68 @@ datatype tombstone_use = WithTombstones | WithoutTombstones
 (* Whether a word is the first of an array: the others come after a comma (keyword: vocabulary) *)
 datatype array_place = FirstWord | LaterWord
 
-(* The words of list as JSON objects, each after a comma but the first: the live ones, or every one with its tombstone (keyword: vocabulary) *)
-fun _words_json {l:agz}{arena:addr}{n:nat}{count:nat}{position:nat | position + 7200 * count + 1 <= n} .<count>.
-  (out: !$A.arrx(byte, l, n, arena), position: int position, words: !stored_words(count), place: array_place, tombstones: tombstone_use, now: Int)
-  : [stop:nat | stop <= position + 7200 * count] int stop =
-  case+ words of
+(* The words of list from the skip-th, take of them (the list's own entries, kept or not), as JSON objects each after a comma but the first: the live ones, or every one with its tombstone (keyword: vocabulary, words-pieces) *)
+fun _words_range {l:agz}{arena:addr}{n:nat}{count,skip,take:nat}{position:nat | position + 7200 * take + 1 <= n} .<count>.
+  (out: !$A.arrx(byte, l, n, arena), position: int position, words: !stored_words(count), skip: int skip, take: int take,
+   place: array_place, tombstones: tombstone_use, now: Int)
+  : [stop:nat | stop <= position + 7200 * take] int stop =
+  if take <= 0 then position
+  else (case+ words of
   | StoredWordsNone() => position
   | StoredWordsSome(word, rest) =>
-    (case+ word of
+    if skip > 0 then _words_range(out, position, rest, skip - 1, take, place, tombstones, now)
+    else (case+ word of
      | StoredWord(id_high, id_low, image) => let
          val numbers = word_image_numbers(image)
          val kept = (if numbers.deleted > 0 then (case+ tombstones of WithTombstones() => (now - numbers.deleted <= words_tombstone_minutes()) | WithoutTombstones() => false) else true): bool
        in
-         if ~kept then _words_json(out, position, rest, place, tombstones, now)
+         if ~kept then _words_range(out, position, rest, 0, take - 1, place, tombstones, now)
          else let
            val comma = (case+ place of FirstWord() => position | LaterWord() => jw_lit(out, position, ",")): [comma:nat | position <= comma; comma <= position + 1] int comma
            val after = _word_json(out, comma, id_high, id_low, image)
-         in _words_json(out, after, rest, LaterWord(), tombstones, now) end
-       end)
+         in _words_range(out, after, rest, 0, take - 1, LaterWord(), tombstones, now) end
+       end))
 
 fun _words_count {count:nat} .<count>. (words: !stored_words(count)): int count =
   case+ words of
   | StoredWordsNone() => 0
   | StoredWordsSome(_, rest) => 1 + _words_count(rest)
 
-(* The words as a JSON array in a chunk, under the key "words" after a comma: none when they cannot be had (keyword: vocabulary) *)
-fn _chunk_of {count:nat | count <= 20000} (words: !stored_words(count), count: int count, tombstones: tombstone_use): jchunk =
-  case+ piece_new(64 + 7200 * count) of
-  | ~NoPiece() => JNone()
+(* The most words one piece holds: 64 + 7200 * 2000 bytes, within array's largest arena class, 16 MiB (keyword: words-pieces) *)
+#define WORDS_GROUP 2000
+
+(* One piece of the words array: take words from the skip-th, with the key and bracket that open the array in the first piece and the one that closes it in the last;
+   the place says whether an earlier piece wrote a word, and is given again for the next piece (keyword: words-pieces) *)
+fn _group_chunk {count,skip,take:nat | take <= WORDS_GROUP}
+  (words: !stored_words(count), skip: int skip, take: int take, first: bool, last: bool,
+   place: array_place, tombstones: tombstone_use, now: Int): @(jchunk, array_place) =
+  case+ piece_new(64 + 7200 * take) of
+  | ~NoPiece() => @(JNone(), place)
   | ~Piece(owner, out) => let
-      val at = jw_lit(out, 0, ",\"words\":[")
-      val stop = _words_json(out, at, words, FirstWord(), tombstones, $TM.epoch_minutes())
-      val stop2 = jw_lit(out, stop, "]")
-    in JChunk(owner, out, stop2) end
+      val start = (if first then jw_lit(out, 0, ",\"words\":[") else 0): [start:nat | start <= 10] int start
+      val stop = _words_range(out, start, words, skip, take, place, tombstones, now)
+      val closed = (if last then jw_lit(out, stop, "]") else stop): [closed:nat | closed <= 64 + 7200 * take] int closed
+      val place_after = (if stop > start then LaterWord() else place): array_place
+    in @(JChunk(owner, out, closed), place_after) end
+
+(* The pieces of the words from the skip-th on, each of at most WORDS_GROUP words, pushed on the file (keyword: words-pieces) *)
+fun _group_file {count,skip:nat | skip <= count} .<count - skip>.
+  (words: !stored_words(count), count: int count, skip: int skip, place: array_place, tombstones: tombstone_use, now: Int,
+   file: jfile(268435456)): jfile(268435456) =
+  if count - skip > WORDS_GROUP then let
+    val @(chunk, place_after) = _group_chunk(words, skip, WORDS_GROUP, (skip = 0), false, place, tombstones, now)
+  in _group_file(words, count, skip + WORDS_GROUP, place_after, tombstones, now, jfile_push(file, 268435456, chunk)) end
+  else let
+    val @(chunk, _) = _group_chunk(words, skip, count - skip, (skip = 0), true, place, tombstones, now)
+  in jfile_push(file, 268435456, chunk) end
+
+(* The words as a JSON array in a chunk, under the key "words" after a comma: none when they cannot be had.
+   Written in pieces of at most WORDS_GROUP words, each sized for its own words, and joined in one piece of the bytes written:
+   10000 words of 7200 bytes would be one piece of 72 MB, over the largest arena class (keyword: vocabulary, words-pieces, quire#1277) *)
+fn _chunk_of {count:nat | count <= 20000} (words: !stored_words(count), count: int count, tombstones: tombstone_use): jchunk =
+  case+ jfile_join(_group_file(words, count, 0, FirstWord(), tombstones, $TM.epoch_minutes(), jfile_new())) of
+  | ~JNoWhole() => JNone()
+  | ~JWhole(owner, out, length) => JChunk(owner, out, length)
 
 (* The chunk when there are no more words than a file takes (keyword: vocabulary) *)
 fn _chunk_guarded {count:nat} (words: !stored_words(count), count: int count, tombstones: tombstone_use): jchunk =

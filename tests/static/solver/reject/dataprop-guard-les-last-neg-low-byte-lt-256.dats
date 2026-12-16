@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/fields.bats LES, copied: see gen_guards.py.
+(* quire src/fields.bats LES, copied: see solver_fixtures guards.
    False variant: the guard atom `low_byte < 256` of LES_last_neg shifted by 1: `low_byte < (256) + 1` *)
 datasort bytes =
   | bnil of ()

@@ -260,6 +260,19 @@ export async function bookMenu(page, text) {
   await expect(page.getByRole('menu', { name: 'Book menu' })).toBeVisible();
 }
 
+/** The local time the app reads (its zone's offset, the one input of the auto theme's hour besides the clock) is `hour` o'clock when
+    this is called, whatever the real time (every test is held at noon by e2e/fixtures.js; this is for a test that needs another hour): the page's Date, timers and frames are the real ones, so the times it writes agree with the
+    test's own (quire#1464, keyword: local hour). Call it before the page loads. `at` is the time the page's clock starts at: the real
+    time, or the time of a clock the test installs (the offset is kept, so the hour moves with that clock only by what it runs) */
+export async function pinLocalHour(page, hour, at = new Date()) {
+  const now = new Date(at);
+  // within a day of the clock, and within the offsets a zone has (-840 to 720 minutes west), so the hour holds at any real time
+  const day = (now.getUTCHours() * 60 + now.getUTCMinutes() - hour * 60 + 1440) % 1440;
+  const offsetWest = day > 720 ? day - 1440 : day;
+  // the fixtures' noon (e2e/fixtures.js, holdLocalNoon) yields to the pinned offset, and a page with no fixture takes it here
+  await page.addInitScript(offset => { globalThis.__quirePinnedOffset = offset; Date.prototype.getTimezoneOffset = () => offset; }, offsetWest);
+}
+
 /** Opens the app on an empty library; returns the page's errors (a
     list that fills as they happen) */
 export async function start(page) {
@@ -334,7 +347,8 @@ export async function pageShown(page) {
 /** Waits until the indicator names a chapter: the reader is up before its
     chapter has rendered, and an early relayout paints the placeholder
     " · page 1 of 1 in chapter" with an empty title, which `place` cannot
-    read (quire#1131, keyword: indicator-titled). A title is the text before
+    read (quire#1131, keyword: indicator-titled; since quire#1227 a layout
+    before the first chapter is shown paints nothing). A title is the text before
     the " · page" */
 export async function indicatorTitled(page) {
   await expect(indicator(page)).toHaveText(/\S.*\s· pages? \d+(–\d+)? of \d+ in chapter\s*$/);
@@ -352,6 +366,8 @@ export async function readBook(page, opts, { asOpened = false } = {}) {
     when the title ends in one (the made books' chapters are "Chapter N",
     and so is a chapter the contents do not name), else the title */
 export async function place(page) {
+  // the chapter's pages are counted once it is all in the page (quire#1422): the place is read with its total
+  await expect(indicator(page)).toHaveText(/ of \d+ in (chapter|book)\s*$|% of chapter\s*$/);
   const t = await indicator(page).textContent();
   const n = s => { const d = /(\d+)$/.exec(s); return d ? +d[1] : s; };
   // a spread shows two pages a screen, "pages 3–4 of 40": its place is
@@ -828,17 +844,30 @@ export async function expectChapter(page, title, { timeout = 10000 } = {}) {
 export async function clickControl(page, name, { layoutMs = 0 } = {}) {
   // a click waits as long as the layout the page is in (#600, as toLibrary's
   // does): a click made behind a columns layout is answered when the layout
-  // ends, and one that timed out was made all the same, so a retry of it is
-  // covered by the sheet it opened and never clicks. With no layout given the
-  // click waits 2 s and the tries 20 s, as before. The bars' wait is the
-  // layout's too (showChrome's own, #600).
+  // ends. With no layout given the click waits 2 s and the tries 20 s, as
+  // before. The bars' wait is the layout's too (showChrome's own, #600).
+  // A click that timed out was made all the same (quire#1380: the button's
+  // own handler, 1.5 s on a loaded runner, answered it past its 2 s): when the
+  // control took clicks as the try clicked it and is inert now, the panel it
+  // opened covers it, and the click is taken as made, as toLibrary takes the
+  // library shown; a retry would meet the inert control until the tries end
   const clickMs = clickAllowanceMs(layoutMs);
+  const button = control(page, name);
+  // bounded as the click is: a control that is missing or hidden fails the try
+  // with the locator's own call log, and the try reaches the attempt log
+  const inert = () => button.evaluate(element => element.closest('[inert]') !== null, undefined, { timeout: clickMs });
+  let clickable = false;
   let attempt = 0;
   await expect(async () => {
     attempt += 1;
+    if (clickable && await inert()) {
+      noted(page, 'clickControl', attempt, { control: name, why: 'the click failed but its control is now inert behind what it opened: the click was made all the same' });
+      return;
+    }
     await attempted(page, 'clickControl', attempt, async () => {
       await showChrome(page, { layoutMs });
-      await control(page, name).click({ timeout: clickMs });
+      clickable = !(await inert());
+      await button.click({ timeout: clickMs });
     }, { control: name, clickAllowanceMs: clickMs, layoutMs });
   }).toPass({ timeout: triesAllowanceMs(layoutMs) });
 }

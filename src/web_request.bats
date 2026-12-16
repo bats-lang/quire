@@ -106,7 +106,7 @@ implement request_answered_with {name_loc,out_loc}{name_len}{out_size} (got, nam
 (* A body of at most most bytes, in a piece; failed with -1 when it is
    larger, -2 when there is no memory for it *)
 #pub datavtype body_read =
-  | {owner,l:agz}{n:pos | n <= 268435456} BodyRead of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456} BodyRead of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
   | BodyEmpty of ()
   | BodyFailed of (Int)
 

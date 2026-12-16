@@ -21,14 +21,21 @@ import * as tracefs from './flight-tracefs.js';
 export const INSTANCE_VARIABLE = 'QUIRE_FLIGHT_INSTANCE';
 const ROOT_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'flight-tracefs.js');
 const ROOT_MS = 60000;
-export const ROOT_MOST_MS = ROOT_MS;
-export const TRACE_END_MS = 15000;
+export const TRACE_END_MS = 15000; // for Chrome to answer `Tracing.end` (a command of the DevTools protocol)
+// For `Tracing.tracingComplete` after it: an event Chrome always sends, so the wait is for Chrome, not a guess at its speed. A renderer in a group stop (the
+// frozen renderer this recorder exists for) hands over nothing, and Chrome gives up on it by its own timeout of 5 s before it exports the ring (measured: 5.1 s
+// with one stopped renderer in an idle browser, 9.7 s with fifteen whose pages had just made traffic; run 48717870072 of the merge queue, a loaded runner,
+// took over 15 s). The bound is only there so a browser that never answers does not hold a capture for ever, and says how long it waited.
+export const TRACE_COMPLETE_MS = 60000;
 export const TRACE_BUFFER_KB = 32768;
 // devtools.timeline adds ResourceSendRequest and ResourceFinish: a fetch a service worker never answers reaches no network layer, so only these show it (+1%)
 // input and latencyInfo (quire#1079) hold the browser's side of a press: RenderWidgetHostImpl::ForwardMouseEvent and InputRouterImpl::FilterAndSendWebInputEvent
 // (a MouseUp there is the release reaching the renderer) and the renderer's MainThreadEventQueue::HandleEvent; they cost nothing but while an input event goes through,
 // and the price is the `[cost]` line of every job (the same loop of page cycles, a click each, with this set on); it moves to pwa's preload with pwa#289
-export const TRACE_CATEGORIES = ['toplevel', 'ipc', 'mojom', 'sync', 'devtools.timeline', 'input', 'latencyInfo'];
+// disabled-by-default-v8.cpu_profiler, v8.wasm and disabled-by-default-v8.wasm.detailed (quire#1422) say what V8 ran: the profiler's samples (each thread's JS and
+// wasm stacks, about one every 0.2 ms, some 16 bytes each) and each wasm compile, with the tier it compiled to (wasm.TopTierCompilation is the tier-up a debugger stops);
+// a renderer's script 2.4 times slower than the others' left a trace that could not say why. `scriptOf` reads them
+export const TRACE_CATEGORIES = ['toplevel', 'ipc', 'mojom', 'sync', 'devtools.timeline', 'input', 'latencyInfo', 'disabled-by-default-v8.cpu_profiler', 'v8.wasm', 'disabled-by-default-v8.wasm.detailed'];
 
 // QUIRE_FLIGHT_VIA_SUDO=1 takes the runner's path (every root step through `sudo -n`, as on CI's non-root user) even where the machine is root, so a
 // worker's machine reproduces what CI does; no job sets it. Keyword: via sudo.
@@ -41,11 +48,22 @@ export function wanted(env = process.env) {
 }
 
 // as root in this process, else through sudo (the runners allow it without a password)
+// A root step has no clock but where its process may never answer (quire#1445): it ends when its own process ends. The snapshot reads the
+// whole ring and its time follows the ring's size and the machine's load (run 49016302957: 3.9M events at load 14 on 4 cores ran past 60 s and was killed, so its
+// capture had no kernel ring); every step of it ends by itself (its readers are ended on every outcome, "ring readers"; a lock held by a live holder is waited for and a dead
+// holder's is taken). start, stop, stats, state, pause, resume and silence write or read a few tracefs files. readmem and readsyscall read /proc/<pid>/mem and
+// /proc/<pid>/syscall of a renderer that is frozen, and a read of a process in an uninterruptible state may never return: they keep ROOT_MS.
+export const rootLimit = (op) => (['readmem', 'readsyscall'].includes(op) ? ROOT_MS : null);
+// clock: a root step has a limit only where rootLimit(op) says so (readmem and readsyscall read a frozen renderer); every other step has none and ends with its process
+export const rootOptions = (op) => ({ ...(rootLimit(op) === null ? {} : { timeout: rootLimit(op), killSignal: 'SIGKILL' }), maxBuffer: 1 << 20, encoding: 'utf8' });
+
 function asRoot(op, args) {
   if (isRoot) return Promise.resolve(tracefs[op](args));
+  // clock: the sudo step of the recorder (it runs outside any test): readmem and readsyscall read a frozen renderer and may never answer, so rootLimit gives them ROOT_MS; every other step ends with its process
   return new Promise((resolve) => {
-    execFile('sudo', ['-n', process.execPath, ROOT_SCRIPT, op, JSON.stringify(args)], { timeout: ROOT_MS, killSignal: 'SIGKILL', maxBuffer: 1 << 20, encoding: 'utf8' }, (error, stdout, stderr) => {
-      // what the root step said on stderr (a `[ring lock]` line) is said here as it is by the in-process path of a root runner: the runner on CI is not root
+    // clock: the sudo call of the promise above: readmem and readsyscall have ROOT_MS, every other step ends with its process
+    execFile('sudo', ['-n', process.execPath, ROOT_SCRIPT, op, JSON.stringify(args)], rootOptions(op), (error, stdout, stderr) => {
+      // what the root step said on stderr is said here as it is by the in-process path of a root runner: the runner on CI is not root
       if (stderr) process.stderr.write(String(stderr));
       const last = String(stdout).trim().split('\n').pop();
       try { resolve(JSON.parse(last)); } catch (bad) { resolve({ error: `sudo node ${op} gave no answer (exit ${error && error.code}${error && error.killed ? ', killed after its limit' : ''}): stderr ${String(stderr).slice(0, 300)}; stdout ${String(stdout).slice(0, 200)}` }); }
@@ -84,16 +102,14 @@ export const REACH_SLACK_S = 0.5;
  * The answer has `reach` (the red's time, the last event's time, whether the file reaches the red).
  * `clock` is the time the red is taken at, in the ring's seconds (a test of a ring a fault stopped gives a clock later than the
  * ring's last event, so that no time is waited for the gap, quire#985).
- * QUIRE_FLIGHT_LOCK_MOST_MS: the spec's way to see a lock that is not had without waiting its whole limit; nothing else sets it.
  */
 export async function keepKernel(out, env = process.env, clock = nowSeconds) {
   const instance = env[INSTANCE_VARIABLE];
   if (!instance) return { unavailable: wanted(env) ? 'the kernel ring did not start (no tracefs, or sudo refused: see the run\'s first lines)' : 'not recording (neither CI nor QUIRE_FLIGHT=1, or QUIRE_NO_RECORDER)' };
   const dir = env[OUT_VARIABLE];
-  const lockMost = Number(env.QUIRE_FLIGHT_LOCK_MOST_MS) > 0 ? Number(env.QUIRE_FLIGHT_LOCK_MOST_MS) : null;
   const redAt = clock();
   let kept;
-  try { kept = await asRoot('snapshot', { instance, out, dir, ...(lockMost ? { lockMost } : {}) }); } catch (error) { kept = { error: String((error && error.message) || error) }; }
+  try { kept = await asRoot('snapshot', { instance, out, dir }); } catch (error) { kept = { error: String((error && error.message) || error) }; }
   if (kept.file) {
     try { kept.bytes = statSync(kept.file).size; } catch (gone) { /* kept.file is not there */ }
     const lastAt = typeof kept.lastAt === 'number' ? kept.lastAt : null;
@@ -105,7 +121,9 @@ export async function keepKernel(out, env = process.env, clock = nowSeconds) {
 }
 
 export const OUT_VARIABLE = 'QUIRE_FLIGHT_OUT';
+// clock: a browser's Tracing.end and its completion may never answer from a frozen renderer: TRACE_END_MS and TRACE_COMPLETE_MS end the wait (the recorder's own, outside any test)
 const within = (promise, ms) => new Promise((resolve) => {
+  // clock: the limit of a browser's Tracing step that may never answer from a frozen renderer (see above); the recorder's own, outside any test
   const timer = setTimeout(() => resolve({ timedOut: true }), ms);
   promise.then((value) => { clearTimeout(timer); resolve({ value }); }, (error) => { clearTimeout(timer); resolve({ error: String((error && error.message) || error) }); });
 });
@@ -140,11 +158,12 @@ export async function keepBrowserTrace(browser, out) {
   const { session } = started;
   const began = Date.now();
   try {
+    // clock: Chrome's tracingComplete may never come from a frozen renderer: the `within` below ends the wait at TRACE_COMPLETE_MS
     const complete = new Promise((resolve) => session.once('Tracing.tracingComplete', resolve));
     const ended = await within(session.send('Tracing.end'), TRACE_END_MS);
     if (ended.timedOut || ended.error) return { unavailable: `Tracing.end ${ended.error || `was not answered within ${TRACE_END_MS} ms`}` };
-    const done = await within(complete, TRACE_END_MS);
-    if (!done.value) return { unavailable: `the browser did not finish the trace within ${TRACE_END_MS} ms` };
+    const done = await within(complete, TRACE_COMPLETE_MS);
+    if (!done.value) return { unavailable: `the browser did not finish the trace within ${TRACE_COMPLETE_MS} ms` };
     const flushed = done.value;
     // read the stream out chunk by chunk into the gzip file
     const parts = [];
@@ -157,12 +176,17 @@ export async function keepBrowserTrace(browser, out) {
         if (part.eof) break;
       }
     })();
+    // clock: the browser trace written from memory to a file: ends by itself, nothing outside this process is waited for
     await pipeline(Readable.from(chunks), createGzip({ level: 6 }), createWriteStream(out));
     // the text is parsed once for both readings (the requests no one answered, the input events that went through the browser)
     let events = null;
     let unreadable = null;
     try { events = traceEvents(parts.map(String).join('')); } catch (error) { unreadable = { error: String((error && error.message) || error).slice(0, 200) }; }
-    return { file: out, bytes: statSync(out).size, dataLoss: !!flushed.dataLossOccurred, ms: Date.now() - began, pendingRequests: events ? requestsPending(events) : unreadable, inputPath: events ? inputPathOf(events) : unreadable };
+    // what V8 ran, read once and written beside the trace (quire#1422)
+    const script = events ? scriptOf(events) : unreadable;
+    const scriptFile = `${out}.script.json`;
+    writeFileSync(scriptFile, JSON.stringify(script, null, 1)); // the trace was just written beside it: a write that fails is the outer catch's `unavailable`
+    return { file: out, bytes: statSync(out).size, dataLoss: !!flushed.dataLossOccurred, ms: Date.now() - began, pendingRequests: events ? requestsPending(events) : unreadable, inputPath: events ? inputPathOf(events) : unreadable, scriptFile };
   } catch (error) { return { unavailable: `reading the trace failed: ${String((error && error.message) || error).slice(0, 300)}` }; }
 }
 
@@ -172,8 +196,8 @@ export async function keepBoth(browser, pathFor, env = process.env) {
 }
 
 /**
- * keepBoth that says which step it is in: `stage('kernel ring')` before the ring's snapshot (which waits for the ring lock, up to LOCK_MOST_MS, and then
- * reads the ring) and `stage('browser trace')` before the browser's trace (up to two TRACE_END_MS), so a caller that waits for the record can name the step
+ * keepBoth that says which step it is in: `stage('kernel ring')` before the ring's snapshot (which waits for the ring lock while its holder is live, and then
+ * reads the ring) and `stage('browser trace')` before the browser's trace (up to TRACE_END_MS and TRACE_COMPLETE_MS), so a caller that waits for the record can name the step
  * that held it (quire#1055: a record not made in 60 s after a browser was killed said nothing of why).
  */
 export async function keepBothStaged(browser, pathFor, env, stage) {
@@ -225,6 +249,31 @@ export function ringReach({ ringStart, ringCompleteFrom, waitBegan }) {
 }
 
 /**
+ * The lines of a gzipped ring file, a line at a time, for every reader of a ring (#1387). One pipeline from the file into the gunzip holds the errors of both: a
+ * Gunzip ends what it gives at zero bytes after a member (zlib's padding), while the file goes on into it, and a later byte that begins no member is an error
+ * that comes after readline has closed and let go of its listener (CI run 48404368280: the watchdog ended on `incorrect header check`). After the last line the
+ * pipeline's end is awaited, so a ring that is not valid gzip rejects with zlib's error; a reader that stops early ends the streams it no longer reads.
+ */
+async function* ringLines(file) {
+  const gunzip = createGunzip();
+  // clock: a ring file read through gunzip to its end: ends by itself, and an error of either stream ends it (ringLines is read by lines below)
+  const ended = pipeline(createReadStream(file), gunzip).then(() => null, (error) => error);
+  // clock: the lines of the file above, to its end
+  const reader = createInterface({ input: gunzip, crlfDelay: Infinity });
+  let whole = false;
+  try {
+    // clock: the lines of the file above, to its end
+    for await (const line of reader) yield line;
+    whole = true;
+  } finally {
+    reader.close();
+    if (!whole) gunzip.destroy();
+  }
+  const error = await ended;
+  if (error) throw error;
+}
+
+/**
  * What the kernel ring says of one futex word and the thread that waits on it (#575): the waiter's last wait
  * (its op and whether it has a timeout), every wait and wake on the address, who woke the waiter last and when, and
  * how long the ring has been silent about it. `address` is hex (no 0x), `tid` the waiter's. Streams the gzipped
@@ -245,8 +294,8 @@ export async function futexAnalysis(ringFile, { address, tid }) {
   let lastWait = null, wokenLast = null, switchedOut = null, ringStart = null, ringEnd = 0, cpuStarts = new Map(), lines = 0, onAddress = 0;
   const segments = [];
   let counted = { entries: null, written: null }, segment = null;
-  const reader = createInterface({ input: createReadStream(ringFile).pipe(createGunzip()), crlfDelay: Infinity });
-  for await (const line of reader) {
+  // clock: a ring file read by lines to its end: ends by itself (ringLines)
+  for await (const line of ringLines(ringFile)) {
     if (line.startsWith('#')) {
       const counts = SEGMENT_COUNTS.exec(line);
       if (counts) counted = { entries: Number(counts[1]), written: Number(counts[2]) };
@@ -313,24 +362,23 @@ export async function futexAnalysis(ringFile, { address, tid }) {
  */
 export async function ringSeen(file, patterns) {
   const seen = Object.fromEntries(Object.keys(patterns).map((name) => [name, null]));
-  const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
   let open = Object.keys(patterns).length;
-  for await (const line of reader) {
+  // clock: a ring file read by lines to its end: ends by itself (ringLines)
+  for await (const line of ringLines(file)) {
     for (const [name, pattern] of Object.entries(patterns)) {
       if (seen[name] === null && pattern.test(line)) { seen[name] = line; open -= 1; }
     }
     if (open === 0) break;
   }
-  reader.close();
   return seen;
 }
 
 export async function ringContent(file) {
   if (!existsSync(file)) return { ok: false, why: `unreadable: ${file} is not there` };
   try {
-    const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
     let header = false, lines = 0;
-    for await (const line of reader) { if (line.includes('entries-in-buffer')) header = true; else if (!line.startsWith('#') && line.trim()) lines += 1; if (lines > 0 && header) break; }
+    // clock: a ring file read by lines to its end: ends by itself (ringLines)
+    for await (const line of ringLines(file)) { if (line.includes('entries-in-buffer')) header = true; else if (!line.startsWith('#') && line.trim()) lines += 1; if (lines > 0 && header) break; }
     return lines > 0 && header ? { ok: true, lines } : { ok: false, why: `the ring file holds ${lines} events${header ? '' : ' and no header'}` };
   } catch (error) { return { ok: false, why: `unreadable: ${String((error && error.message) || error).slice(0, 200)}` }; }
 }
@@ -348,6 +396,7 @@ export function startWatchdog(instance, env = process.env, out = join(process.cw
   try {
     const child = isRoot ? spawn(process.execPath, args, { stdio: ['pipe', 'inherit', 'inherit'] }) : spawn('sudo', ['-n', process.execPath, ...args], { stdio: ['pipe', 'inherit', 'inherit'] });
     child.on('error', (error) => { started.error = String((error && error.message) || error); });
+    // clock: a record of how the watchdog's process ended, read by the diagnosis; nothing waits for it
     child.on('exit', (code, signal) => { started.exited = { code, signal }; });
     started.child = child;
   } catch (error) { started.error = String((error && error.message) || error); }
@@ -424,6 +473,60 @@ export function inputPathOf(events) {
   return found.sort((a, b) => a.ts - b.ts).slice(-INPUT_PATH_MOST).map(({ ts, ...kept }) => ({ ...kept, msBeforeEnd: Math.round((last - ts) / 1000) }));
 }
 
+export const SCRIPT_THREADS_MOST = 40;
+export const SCRIPT_STACKS_MOST = 20;
+const WASM_CATEGORY = /(^|,)(v8\.wasm|disabled-by-default-v8\.wasm\.detailed)(,|$)/;
+const frameName = (frame) => `${frame.functionName || '(anonymous)'}${frame.url ? ` ${frame.url}:${frame.lineNumber}` : ''}`;
+
+/**
+ * What V8 ran, from a Chrome trace's CPU profiler and wasm events (quire#1422): `threads`, the SCRIPT_THREADS_MOST profiled threads that ran
+ * most, each { pid, tid, samples, idle, sampledMs, stacks } where `stacks` are its SCRIPT_STACKS_MOST stacks sampled most (frames from the
+ * outermost, `function url:line`, wasm frames as `wasm-function[i] wasm://...`), and `wasm`, each process's wasm events by name and count (a
+ * module that tiered up has wasm.TopTierCompilation; one a debugger holds in its debugging tier has none). A sample whose node the trace lost
+ * (the ring overwrote the chunk that named it) is the stack `(node not kept)`.
+ */
+export function scriptOf(events) {
+  const profiles = new Map();
+  const profileOf = (event) => {
+    const key = `${event.pid}:${event.id}`;
+    if (!profiles.has(key)) profiles.set(key, { pid: event.pid, tid: null, nodes: new Map(), counts: new Map(), samples: 0, sampledUs: 0 });
+    return profiles.get(key);
+  };
+  const wasm = {};
+  for (const event of events) {
+    if (event.name === 'Profile' && event.id !== undefined) profileOf(event).tid = event.tid; // the profiled thread (a chunk's tid is the profiler's)
+    else if (event.name === 'ProfileChunk' && event.id !== undefined) {
+      const profile = profileOf(event);
+      // V8 (CpuProfile::StreamPendingTraceEvents) writes `cpuProfile` only with new nodes or samples, `nodes` only for new nodes, `samples` and
+      // `timeDeltas` only with new samples, and ends a profile with a chunk of `endTime` alone (FinishProfile)
+      const { cpuProfile = {}, timeDeltas = [] } = event.args.data;
+      for (const node of cpuProfile.nodes || []) profile.nodes.set(node.id, node);
+      for (const id of cpuProfile.samples || []) { profile.counts.set(id, (profile.counts.get(id) || 0) + 1); profile.samples += 1; }
+      for (const delta of timeDeltas) profile.sampledUs += delta;
+    } else if (WASM_CATEGORY.test(event.cat)) {
+      const names = (wasm[event.pid] = wasm[event.pid] || {});
+      names[event.name] = (names[event.name] || 0) + 1;
+    }
+  }
+  const threads = [...profiles.values()].map((profile) => {
+    const stacks = new Map();
+    let idle = 0;
+    for (const [id, count] of profile.counts) {
+      const frames = [];
+      for (let node = profile.nodes.get(id); node; node = profile.nodes.get(node.parent)) {
+        frames.unshift(frameName(node.callFrame));
+      }
+      if (frames[0] === '(root)') frames.shift();
+      const stack = frames.length ? frames.join(' > ') : '(node not kept)';
+      if (stack === '(idle)') idle += count;
+      stacks.set(stack, (stacks.get(stack) || 0) + count);
+    }
+    const most = [...stacks].sort((a, b) => b[1] - a[1]).slice(0, SCRIPT_STACKS_MOST).map(([stack, samples]) => ({ stack, samples }));
+    return { pid: profile.pid, tid: profile.tid, samples: profile.samples, idle, sampledMs: Math.round(profile.sampledUs / 1000), stacks: most };
+  });
+  return { threads: threads.sort((a, b) => (b.samples - b.idle) - (a.samples - a.idle)).slice(0, SCRIPT_THREADS_MOST), wasm };
+}
+
 /** The requests the renderer began and did not see finish, from a trace's events. */
 export function requestsPending(events) {
   try {
@@ -452,4 +555,5 @@ export function silenceInstance(instance) { return asRoot('silence', { instance 
 // Work the runner has started that needs the ring (the reporter's snapshots): the global teardown waits for it before the ring is removed.
 const outstanding = new Set();
 export function track(promise) { outstanding.add(promise); promise.finally(() => outstanding.delete(promise)); return promise; }
+// clock: waits for the recorder's own tracked steps (track), each of which ends by itself or by its own limit named at its call; it runs outside any test (the fixture's teardown)
 export async function settleOutstanding() { await Promise.allSettled([...outstanding]); }

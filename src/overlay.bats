@@ -61,8 +61,8 @@ staload "paths.sats"
 (* count clips, CLIP_BYTES (32) bytes each: the one piece of an arena of
    their own *)
 #pub datavtype clip_table(count:int) =
-  | {arena_loc,table_loc:agz}
-    ClipTable(count) of ($A.arena(byte, arena_loc, 32 * count, 32 * count, 1), $A.arrx(byte, table_loc, 32 * count, arena_loc))
+  | {arena_loc,table_loc:agz}{arena_max:pos | 32 * count <= arena_max}
+    ClipTable(count) of ($A.arena(byte, arena_loc, arena_max, 32 * count, 1), $A.arrx(byte, table_loc, 32 * count, arena_loc))
 
 #pub datavtype clip_table_made(count:int) =
   | ClipTableMade(count) of (clip_table(count))
@@ -73,11 +73,14 @@ staload "paths.sats"
 #pub fn clip_table_new {count:pos | count <= CLIP_MAX} (count: int count): clip_table_made(count)
 
 implement clip_table_new (count) =
-  case+ $A.arena_create<byte>(32 * count) of
-  | ~$A.arena_none() => ClipTableNone()
-  | ~$A.arena_some(arena) => let
-      val bytes = $A.arena_alloc<byte>(arena, 32 * count)
-    in ClipTableMade(ClipTable(arena, bytes)) end
+  (case+ $A.arena_class_of(32 * count) of
+   | ~$A.arena_too_large() => ClipTableNone()
+   | ~$A.arena_fits(class | max) =>
+     (case+ $A.arena_create_class<byte>(class | max) of
+      | ~$A.arena_none() => ClipTableNone()
+      | ~$A.arena_some(arena) => let
+          val bytes = $A.arena_alloc<byte>(arena, 32 * count)
+        in ClipTableMade(ClipTable(arena, bytes)) end))
 
 #pub fn clip_table_free {count:nat} (table: clip_table(count)): void
 

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats ISENCODING, copied: see gen_guards.py.
+(* quire src/text_relation.bats ISENCODING, copied: see solver_fixtures guards.
    False variant: the guard atom `b0 != 101 || b1 != 110 || b2 != 99 || b3 != 111 || b4 != 100 || b5 != 105 || b6 != 110 || b7 != 103` of ISENCODING_no shifted by 1: `dropped` *)
 datasort cells =
   | cnil of ()

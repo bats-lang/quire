@@ -1,4 +1,7 @@
 #!/bin/sh
-# The checks of CI's first minute, run before any push (quire#973, keyword: pre-push);
-# the detail is scripts/pre-push.py and .claude/rules/ci.md, "The pre-push hook".
-exec python3 -I "$(git rev-parse --show-toplevel)/scripts/pre-push.py" "$@"
+# The checks of CI's first minute, run before any push (quire#973, quire#1213, keyword: pre-push);
+# the program is tests/static/lints/src/bin/pre_push.bats, the detail .claude/rules/ci.md, "The pre-push hook".
+# The program is a bats program and bats runs it, so with no bats on PATH nothing can say check 3's verdict but this line
+# (the old hook's verdict, quire#1213); the recipe is in .claude/rules/ci.md, "The pre-push hook"
+command -v bats >/dev/null 2>&1 || { printf '%s\n' "pre-push: check 3 (compiler) failed: there is no bats on PATH" "fix: put a bats built from .github/bats-version first on PATH, with its bats.pin beside it (recipe: .claude/rules/ci.md, \"The pre-push hook\")" >&2; exit 1; }
+exec bats --run-in "$(git rev-parse --show-toplevel)/tests/static/lints" --quiet run --only debug --bin pre_push -- "$(git rev-parse --show-toplevel)"

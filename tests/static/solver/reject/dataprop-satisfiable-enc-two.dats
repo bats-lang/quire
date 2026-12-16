@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/text_relation.bats ENC, copied: see gen_guards.py.
+(* src/text_relation.bats ENC, copied: see solver_fixtures guards.
    Probe: every guard of ENC_two holds of some values, so `[1 == 2] void` under them is false and rejected *)
 datasort bytes =
   | bnil of ()

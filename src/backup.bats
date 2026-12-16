@@ -33,6 +33,7 @@ staload "undo.sats"
 staload "catalogues.sats"
 staload "screen_controls.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload BL = "wasm.bats-packages.dev/bridge/src/blob.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
@@ -107,7 +108,7 @@ fn _rotation_json {l:agz}{owner:addr}{n:nat}{position:nat | position + 5 <= n}
    among them), and
    the books' opening bracket *)
 fn _settings_chunk (): jchunk =
-  case+ piece_new(576 + 64 + 100 + 24866 + 96 + 24 + 32 + 24 + 48) of
+  case+ piece_new(576 + 64 + 100 + 24866 + 96 + 24 + 32 + 24 + 48 + 24) of
   | ~NoPiece() => JNone()
   | ~Piece(owner, out) => let
       (* the version of Quire that wrote it (#219) *)
@@ -156,6 +157,9 @@ fn _settings_chunk (): jchunk =
       val next = jw_int(out, next, sizes_code(set_sizes_get()))
       val next = jw_lit(out, next, ",\"bookStyles\":")
       val next = jw_int(out, next, book_styles_code(set_book_styles_get()))
+      (* the look chosen: 0 the device's, 1 Material, 2 Apple's HIG (keyword: platform look) *)
+      val next = jw_lit(out, next, ",\"look\":")
+      val next = jw_int(out, next, look_choice_code(set_look_get()))
       val next = jw_lit(out, next, ",\"readingRuler\":")
       val next = jw_int(out, next, ruler_code(set_ruler_get()))
       val next = jw_lit(out, next, ",\"readingRulerLines\":")
@@ -600,7 +604,7 @@ implement $P.dispose<export_outcome>(_) = ()
    same file Export makes): linear, so a restore that took one must
    hand it to its Undo offer or let it go (backup_snapshot_free) *)
 datavtype backup_snapshot =
-  | {owner,l:agz}{n:pos | n <= 268435456} Snapshot of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456} Snapshot of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
 
 fn backup_snapshot_free (snapshot: backup_snapshot): void =
   case+ snapshot of
@@ -643,7 +647,7 @@ fn _shares_file (): bool = $BAPP.is_native_platform() && $SH.share_file_availabl
 
 (* The whole file out[0, total): kept as a snapshot, or given to the
    reader as quire-backup.json *)
-fn _deliver {owner,l:agz}{n:pos | n <= 268435456}
+fn _deliver {owner:addr}{l:agz}{n:pos | n <= 268435456}
   (owner: piece_owner(n, owner), out: $A.arrx(byte, l, n, owner), total: int n, sink: export_sink): void = let
   val () = !_making := false
 in
@@ -660,14 +664,20 @@ in
       val @(name_frozen, name_bytes) = $A.freeze<byte>(file_name)
       val () = (if _shares_file() then let
           (* the sheet takes the bytes as it is called *)
-          val sharing = $SH.share_file(name_bytes, 17, file_bytes, total, mime_bytes, 16)
+          val sharing = $SH.share_file_answer(name_bytes, 17, file_bytes, total, mime_bytes, 16)
         in
-          $P.finish<$SH.file_share_outcome>(sharing, llam(outcome) =>
-            $P.resolve<export_outcome>(resolver, (case+ outcome of
-              | $SH.FileShared() => ExportedByShare()
-              | $SH.FileShareCancelled() => ExportCancelled()
-              | $SH.FileShareFailed() => ExportNotShared()
-              | $SH.FilesNotShareable() => ExportNotShared())))
+          $P.finish<$SH.file_share_answer>(sharing, llam(answer) =>
+            $P.resolve<export_outcome>(resolver, (case+ answer of
+              | ~$SH.FileAnswerShared() => ExportedByShare()
+              | ~$SH.FileAnswerCancelled() => ExportCancelled()
+              | ~$SH.FileAnswerNotShareable() => ExportNotShared()
+              | ~$SH.FileAnswerFailed(text) => let val () = notice_file_share_failed("FileAnswerFailed", text) in ExportNotShared() end
+              | ~$SH.FileAnswerRejected(text) => let val () = notice_file_share_failed("FileAnswerRejected", text) in ExportNotShared() end
+              | ~$SH.FileAnswerCacheRejected(text) => let val () = notice_file_share_failed("FileAnswerCacheRejected", text) in ExportNotShared() end
+              | ~$SH.FileAnswerThrown(text) => let val () = notice_file_share_failed("FileAnswerThrown", text) in ExportNotShared() end
+              | ~$SH.FileAnswerUnexpected(code) => let
+                  val () = notice_unexpected("sharing the backup", "share_file_answer", CaseNumbered("FileAnswerUnexpected", code), NoAnswer())
+                in ExportNotShared() end)))
         end else let
           val () = $BL.download_blob(file_bytes, total, mime_bytes, 16, name_bytes, 17)
         in $P.resolve<export_outcome>(resolver, ExportedByDownload()) end)
@@ -700,11 +710,11 @@ fun _export_books {book_index,count:nat | book_index <= count} .<count - book_in
         (* the book's CFIs are read first: its annotations carry them (keyword: annotation-cfi) *)
         $P.finish<int>(annot_cfi_load(book_high, book_low), llam(_) => let
           val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, book_high, book_low))
-          val pending = $IDB.idb_get(key_bytes, 15)
+          val pending = $KV.kv_get(key_bytes, 15)
           val () = release_bytes(key_frozen, key_bytes)
         in
-        $P.finish<$IDB.lookup>(pending, llam(found) =>
-          case+ lookup_content(found) of
+        $P.finish<$KV.kv_lookup>(pending, llam(found) =>
+          case+ kv_lookup_content(found) of
           | ~NoStoredContent() => let
               val () = _push(_text_chunk("[]"))
               val () = annot_cfi_forget(book_high, book_low)
@@ -905,7 +915,7 @@ in
     finished_modified = (if finished_modified >= 0 then finished_modified else before.finished_modified),
     minutes_elsewhere = before.minutes_elsewhere, pages_elsewhere = before.pages_elsewhere,
     place_modified = (if place_modified >= 0 then place_modified else before.place_modified),
-    place_declined = before.place_declined, progress_weighted = progress_weighted, text_directions = before.text_directions }))
+    place_declined = before.place_declined, progress_weighted = progress_weighted, text_directions = before.text_directions, want_to_read = before.want_to_read, want_modified = before.want_modified }))
 end
 
 (* Library book id_high, id_low (when it is there) takes the numbers *)
@@ -1456,6 +1466,9 @@ in
       else if jr_key_is(key, key_len, "bookStyles") then let
         val () = (if value >= 0 then (if value <= 1 then set_book_styles_set(book_styles_of_code(value)) else ()) else ())
       in _settings_members(buf, n, stop, key, sort) end
+      else if jr_key_is(key, key_len, "look") then let
+        val () = (if value >= 0 then (if value <= 2 then set_look_set(look_choice_of_code(value)) else ()) else ())
+      in _settings_members(buf, n, stop, key, sort) end
       else if jr_key_is(key, key_len, "readingRuler") then let
         val () = (if value >= 0 then (if value <= 4 then set_ruler_set(ruler_of_code(value)) else ()) else ())
       in _settings_members(buf, n, stop, key, sort) end
@@ -1697,7 +1710,7 @@ fn _put_back (snapshot: backup_snapshot): void =
    Undo offered that puts the snapshot back. When the snapshot cannot
    be made, nothing is restored: a restore that cannot be undone is
    not made. Frees the file piece *)
-fn _restore_offering {l,owner:agz}{n:pos | n <= 268435456}
+fn _restore_offering {l:agz}{owner:addr}{n:pos | n <= 268435456}
   (owner: piece_owner(n, owner), out: $A.arrx(byte, l, n, owner), n: int n): void = let
   val start = jr_ws(out, n, 0)
 in

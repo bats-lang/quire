@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/palette.bats SHADE, copied: see gen_guards.py.
+(* src/palette.bats SHADE, copied: see solver_fixtures guards.
    Probe: every guard of SHADEc holds of some values, so `[1 == 2] void` under them is false and rejected *)
 dataprop LIN(int, int, int) =
   | LIN_00(0, 0, 0)

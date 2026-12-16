@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/schema.bats _loses_not_added, copied: see gen_lemmas.py.
+(* quire src/schema.bats _loses_not_added, copied: see solver_fixtures lemmas.
    False variant: an optional group can be lost *)
 datasort mode =
   | m_req of ()                                                            

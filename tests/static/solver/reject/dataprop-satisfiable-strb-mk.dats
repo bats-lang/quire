@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/fields.bats STRB, copied: see gen_guards.py.
+(* src/fields.bats STRB, copied: see solver_fixtures guards.
    Probe: every guard of STRB_mk holds of some values, so `[1 == 2] void` under them is false and rejected *)
 datasort bytes =
   | bnil of ()

@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* src/crc.bats xor_exists, copied: see gen_vacuity.py.
+(* src/crc.bats xor_exists, copied: see solver_fixtures vacuity.
    Change: both numbers even, in xor_exists (src/crc.bats:333) *)
 dataprop XOR(int, int, int) =
   | XOR_nil(0, 0, 0)

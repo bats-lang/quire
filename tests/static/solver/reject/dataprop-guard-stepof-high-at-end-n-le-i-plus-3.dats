@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats STEPOF, copied: see gen_guards.py.
+(* quire src/text_relation.bats STEPOF, copied: see solver_fixtures guards.
    False variant: the guard atom `n <= i + 3` of STEPOF_high_at_end shifted by 1: `n <= (i + 3) + 1` *)
 datasort cells =
   | cnil of ()

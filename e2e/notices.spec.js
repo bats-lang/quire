@@ -21,10 +21,22 @@ const notCopied = testInfo => `The text could not be copied: the ${onAndroid(tes
 /** Every IndexedDB put fails from now on, as when storage is full: its
     transaction aborts (the one failure event the bridge listens for).
     window.putsFailed counts them, window.putsAborted their aborts as they have been told */
-async function failPuts(page) {
-  await page.evaluate(() => {
+async function failPuts(page, inFiles = false) {
+  await page.evaluate(inFiles => {
     window.putsFailed = 0;
     window.putsAborted = 0;
+    // in the app the library is kept in files: a write of one is refused (the disk is full), counted as a put and its abort
+    const files = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() && window.Capacitor.Plugins.Filesystem;
+    if (inFiles && files) {
+      files.writeFile = async options => {
+        if (!String(options.path).startsWith('store/')) throw new Error('refused');
+        window.putsFailed++;
+        await Promise.resolve();
+        window.putsAborted++;
+        throw new Error('No space left on device');
+      };
+      return;
+    }
     IDBObjectStore.prototype.put = function () {
       window.putsFailed++;
       // counted after the app's own listener of the abort, which was
@@ -33,7 +45,7 @@ async function failPuts(page) {
       this.transaction.abort();
       return {};
     };
-  });
+  }, inFiles);
 }
 
 const putsFailed = page => page.evaluate(() => window.putsFailed);
@@ -91,7 +103,7 @@ test('a book whose saved place cannot be read goes back to the library, with the
 test('a failed save shows the storage message once a session', async ({ page }, testInfo) => {
   await start(page);
   await readBook(page, { title: 'Full Disk', author: 'Notice Tests', rawChapters: chapters(2) });
-  await failPuts(page);
+  await failPuts(page, true);
   // the place is saved at each page turn
   await page.keyboard.press('ArrowRight');
   await expect(alert(page)).toBeVisible();

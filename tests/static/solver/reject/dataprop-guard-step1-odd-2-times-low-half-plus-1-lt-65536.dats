@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/crc.bats STEP1, copied: see gen_guards.py.
+(* quire src/crc.bats STEP1, copied: see solver_fixtures guards.
    False variant: the guard atom `2*low_half + 1 < 65536` of STEP1_odd shifted by 2: `2*low_half + 1 < (65536) + 2` *)
 dataprop XOR(int, int, int) =
   | XOR_nil(0, 0, 0)

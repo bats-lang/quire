@@ -34,6 +34,7 @@
 staload "xhtml_parse.sats"
 staload "paths.sats"
 staload "book.sats"
+staload "text_proved.sats"
 staload "css_size.sats"
 staload "css_cascade.sats"
 
@@ -188,7 +189,7 @@ implement publisher_sizes_end () = _active_put(SizesActive(size_map_new(), align
 (* The sheets read so far of a chapter, joined (each ended by a line feed) *)
 datavtype sheet_acc =
   | NoSheets of ()
-  | {sheet_size:pos}{arena_loc,piece_loc:agz}
+  | {sheet_size:pos}{arena_loc:addr}{piece_loc:agz}
     SheetsHeld of (piece_owner(sheet_size, arena_loc), $A.arrx(byte, piece_loc, sheet_size, arena_loc), int sheet_size)
 
 implement $P.dispose<sheet_acc>(acc) =
@@ -312,20 +313,23 @@ fun _entries_read {file_size:pos}{count:nat} .<count>. (serial: int, file_size: 
      | ~NoPiece() => _entries_read(serial, file_size, rest, acc)
      | ~Piece(compressed_owner, compressed) => let
          val _ = book_read(serial, file_size, data_offset, compressed, data_size)
-         val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
-         val decompressing = decompress(compressed_bytes, data_size, zip_compression(method))
-         val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-         val () = piece_free(compressed_owner, $A.thaw<byte>(compressed_frozen))
+         (* the entry's bytes are lent as a barr and taken with its proofs (#1167, a piece of #850) *)
+         val taken_text = (let
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, data_size)
+             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
+           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
        in
-         $P.and_then<decompressed><sheet_acc>(decompressing, llam(inflated) =>
-           case+ take_text(inflated) of
-           | ~NoContentBytes() => _entries_read(serial, file_size, rest, acc)
-           | ~ContentBytes(owner, held, size) => let
-               val @(frozen, view) = $A.freeze<byte>(held)
-               val joined = _acc_append(acc, view, 0, size)
-               val () = $A.drop<byte>(frozen, view)
-               val () = piece_free(owner, $A.thaw<byte>(frozen))
-             in _entries_read(serial, file_size, rest, joined) end)
+         case+ taken_text of
+         | ~TextTaken(_, _, _, _ | owner, held, size) => let
+             val @(frozen, cells) = $A.barr_freeze(held)
+             val view = $A.cborrow_view(frozen, cells)
+             val joined = _acc_append(acc, view, 0, size)
+             val () = $A.cborrow_view_drop(frozen, view)
+             val () = $A.cborrow_drop(frozen, cells)
+             val () = text_give_back(owner, $A.barr_thaw(frozen))
+           in _entries_read(serial, file_size, rest, joined) end
+         | other => let val () = text_taken_free(other) in _entries_read(serial, file_size, rest, acc) end
        end)
 
 (* ============================================================
@@ -453,53 +457,69 @@ fun _chapter_measure {chapter_index:nat}{pass:nat | pass <= 1} .<pass>.
        (case+ piece_new(compressed_size) of
         | ~NoPiece() => let val () = _acc_free(acc) in $P.ret<measured>(Measured()) end
         | ~Piece(compressed_owner, compressed) => let
-            val chapter_sum = book_entry_sum(serial, name_offset)
             val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
-            val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
-            val decompressing = decompress(compressed_bytes, compressed_size, zip_compression(method))
-            val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-            val () = piece_free(compressed_owner, $A.thaw<byte>(compressed_frozen))
+            (* the entry's bytes are lent as a barr and taken with its proofs and the sum the archive states (#1168, a piece of #850);
+               an entry with no known sum is not read, as the proved read answered none *)
           in
-            $P.and_then<decompressed><measured>(decompressing, llam(inflated) =>
-              case+ take_text_sum(inflated, chapter_sum) of
-              | ~NoContentBytes() => let val () = _acc_free(acc) in $P.ret<measured>(Measured()) end
-              | ~ContentBytes(xhtml_owner, xhtml, xhtml_size) =>
-                if _stale(purpose, generation) then let
-                  val () = piece_free(xhtml_owner, xhtml)
-                  val () = _acc_free(acc)
-                in $P.ret<measured>(Measured()) end
-                else if _over_budget(purpose, links, xhtml_size) then let
-                  val () = piece_free(xhtml_owner, xhtml)
-                  val () = _acc_free(acc)
-                in $P.ret<measured>(Measured()) end
-                else let
-                  val () = _budget_spend(purpose, links, xhtml_size)
-                  val @(xhtml_frozen, xhtml_bytes) = $A.freeze<byte>(xhtml)
-                  val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
-                  val search = _links_found(serial, file_size, name_offset, dir_len, xhtml_bytes, xhtml_size, nodes, links)
-                in
-                  case+ search of
-                  | ~LinksSkipped() => let
-                      val () = _chapter_walked(purpose, mode, reading_size, chapter_index, generation, xhtml_bytes, nodes, acc)
-                      val () = $X.free_nodes(nodes)
-                      val () = $A.drop<byte>(xhtml_frozen, xhtml_bytes)
-                      val () = piece_free(xhtml_owner, $A.thaw<byte>(xhtml_frozen))
-                    in $P.ret<measured>(Measured()) end
-                  | ~LinksFound(~LinksNil()) => let
-                      val () = _chapter_walked(purpose, mode, reading_size, chapter_index, generation, xhtml_bytes, nodes, acc)
-                      val () = $X.free_nodes(nodes)
-                      val () = $A.drop<byte>(xhtml_frozen, xhtml_bytes)
-                      val () = piece_free(xhtml_owner, $A.thaw<byte>(xhtml_frozen))
-                    in $P.ret<measured>(Measured()) end
-                  | ~LinksFound(~LinksCons(data_offset, data_size, method, rest)) => let
-                      val () = $X.free_nodes(nodes)
-                      val () = $A.drop<byte>(xhtml_frozen, xhtml_bytes)
-                      val () = piece_free(xhtml_owner, $A.thaw<byte>(xhtml_frozen))
-                    in
-                      $P.and_then<sheet_acc><measured>(_entries_read(serial, file_size, _entries_reversed(rest, LinksCons(data_offset, data_size, method, LinksNil())), acc), llam(joined) =>
-                        _chapter_measure(purpose, mode, reading_size, serial, chapter_index, generation, joined, LinksKnown()))
-                    end
-                end)
+            case+ book_entry_sum(serial, name_offset) of
+            | ~SumUnknown() => let
+                val () = piece_free(compressed_owner, compressed)
+                val () = _acc_free(acc)
+              in $P.ret<measured>(Measured()) end
+            | ~SumKnown(want_high, want_low) => let
+                val taken_text = (let
+                    val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+                    val @(compressed_back, text) = take_text_proved_sum(compressed_length | entry_method_of(method), compressed_barr, compressed_size, want_high, want_low)
+                    val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
+                  in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
+              in
+            case+ taken_text of
+            | ~TextTaken(_, _, _, _ | xhtml_owner, xhtml, xhtml_size) =>
+              if _stale(purpose, generation) then let
+                val () = text_give_back(xhtml_owner, xhtml)
+                val () = _acc_free(acc)
+              in $P.ret<measured>(Measured()) end
+              else if _over_budget(purpose, links, xhtml_size) then let
+                val () = text_give_back(xhtml_owner, xhtml)
+                val () = _acc_free(acc)
+              in $P.ret<measured>(Measured()) end
+              else let
+                val () = _budget_spend(purpose, links, xhtml_size)
+                val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
+                val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
+                val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
+                val search = _links_found(serial, file_size, name_offset, dir_len, xhtml_bytes, xhtml_size, nodes, links)
+              in
+                case+ search of
+                | ~LinksSkipped() => let
+                    val () = _chapter_walked(purpose, mode, reading_size, chapter_index, generation, xhtml_bytes, nodes, acc)
+                    val () = $X.free_nodes(nodes)
+                    val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
+                    val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
+                    val () = text_give_back(xhtml_owner, $A.barr_thaw(xhtml_frozen))
+                  in $P.ret<measured>(Measured()) end
+                | ~LinksFound(~LinksNil()) => let
+                    val () = _chapter_walked(purpose, mode, reading_size, chapter_index, generation, xhtml_bytes, nodes, acc)
+                    val () = $X.free_nodes(nodes)
+                    val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
+                    val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
+                    val () = text_give_back(xhtml_owner, $A.barr_thaw(xhtml_frozen))
+                  in $P.ret<measured>(Measured()) end
+                | ~LinksFound(~LinksCons(data_offset, data_size, method, rest)) => let
+                    val () = $X.free_nodes(nodes)
+                    val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
+                    val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
+                    val () = text_give_back(xhtml_owner, $A.barr_thaw(xhtml_frozen))
+                  in
+                    $P.and_then<sheet_acc><measured>(_entries_read(serial, file_size, _entries_reversed(rest, LinksCons(data_offset, data_size, method, LinksNil())), acc), llam(joined) =>
+                      _chapter_measure(purpose, mode, reading_size, serial, chapter_index, generation, joined, LinksKnown()))
+                  end
+              end
+            | other => let
+                val () = text_taken_free(other)
+                val () = _acc_free(acc)
+              in $P.ret<measured>(Measured()) end
+              end
           end))
 
 (* Reads chapter chapter_index of book serial for the page, and keeps the map

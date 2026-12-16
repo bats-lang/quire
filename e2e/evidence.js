@@ -3,9 +3,11 @@
  * of failure, and the check that a failing run has them. Keyword: evidence. Every function is a note, never a failure.
  */
 
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, readlinkSync, statSync, statfsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { futexAnalysis, readMemory, ringContent, wanted } from './flight-recorder.js';
 
 const within = (promise, ms) => new Promise((resolve) => {
@@ -29,6 +31,35 @@ export function parseFutexSyscall(text) {
   if (!found) return null;
   const op = parseInt(found[2], 16);
   return { address: found[1], op: `0x${found[2]}`, timeoutPointer: `0x${found[3]}`, wait: [0, 9].includes(op & 0x7f), untimed: [0, 9].includes(op & 0x7f) && /^0+$/.test(found[3]) };
+}
+
+// x86-64's rt_sigframe: the return address at the stack pointer, the ucontext (uc_flags, uc_link, uc_stack, then the sigcontext's
+// registers in this order) and the siginfo after it; Linux's signals are 1 to 64
+const UCONTEXT_BYTES = 304n;
+const SIGCONTEXT_AT = 40n;
+const SIGCONTEXT = ['r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15', 'rdi', 'rsi', 'rbp', 'rbx', 'rdx', 'rax', 'rcx', 'rsp', 'rip'];
+const SIGNAL_MOST = 64n;
+
+/**
+ * The call a thread waits in, from its /proc syscall line (`text`); `read(address, length)` gives { bytes } or { error } of the
+ * thread's process. A thread stopped (the freeze's SIGSTOP) right after the kernel set up a signal's handler, as V8's profiler
+ * signals a renderer's main thread (quire#1422), keeps the number of the call it was in but holds the handler's arguments: the
+ * signal, the siginfo and the ucontext, which lies 8 bytes above the stack pointer and 304 bytes below the siginfo. The call's
+ * arguments are then the registers the ucontext saved: { syscall, signalFrame: { signal, line } }, with the frame's error and the
+ * line as read when they cannot be read. Any other line is as read. Keyword: signal frame, quire#1427.
+ */
+export async function callOfThread(text, read) {
+  const words = String(text).trim().split(/\s+/);
+  if (words.length !== 9 || !/^\d+$/.test(words[0]) || !words.slice(1).every((word) => /^0x[0-9a-f]+$/.test(word))) return { syscall: text };
+  const [signal, info, context] = words.slice(1, 4).map((word) => BigInt(word));
+  if (!(signal >= 1n && signal <= SIGNAL_MOST && context === BigInt(words[7]) + 8n && info === context + UCONTEXT_BYTES)) return { syscall: text };
+  const frame = { signal: Number(signal), line: text };
+  const length = SIGCONTEXT.length * 8;
+  const saved = await read(`0x${(context + SIGCONTEXT_AT).toString(16)}`, length);
+  const bytes = saved && !saved.error && typeof saved.bytes === 'string' ? Buffer.from(saved.bytes, 'hex') : null;
+  if (!bytes || bytes.length < length) return { syscall: text, signalFrame: { ...frame, error: (saved && saved.error) || `${bytes ? bytes.length : 0} of ${length} bytes read` } };
+  const register = (name) => `0x${bytes.readBigUInt64LE(SIGCONTEXT.indexOf(name) * 8).toString(16)}`;
+  return { syscall: [words[0], ...['rdi', 'rsi', 'rdx', 'r10', 'r8', 'r9', 'rsp', 'rip'].map(register)].join(' '), signalFrame: frame };
 }
 
 /**
@@ -327,4 +358,28 @@ export async function capabilities({ run, fetchHead, version, platform = 'linux6
     }
   }
   return result;
+}
+
+/** The path of the bats program `tools/evidence-check` (`QUIRE_EVIDENCE_CHECK` when set); one that is not built fails by name. Keyword: evidence check. */
+export function evidenceCheckBinary() {
+  const binary = process.env.QUIRE_EVIDENCE_CHECK || join(dirname(fileURLToPath(import.meta.url)), '..', 'tools', 'evidence-check', 'dist', 'debug', 'evidence_check');
+  if (!existsSync(binary)) throw new Error(`the evidence-check program is not built: ${binary} (run \`bats build\` in tools/evidence-check, or set QUIRE_EVIDENCE_CHECK)`);
+  return binary;
+}
+
+/**
+ * The job's last step (#575, quire#1193), the bats program `tools/evidence-check` (built by `bats build` there; its path is
+ * `QUIRE_EVIDENCE_CHECK` when set). Runs it with `args` in `cwd`: { code, text } (standard output and error, and the file
+ * `summaryFile` when given, as GITHUB_STEP_SUMMARY, when it is a file). `argv0` is the program's argv[0] when given. A binary that
+ * is not built fails by name, never silently. Keyword: evidence check.
+ */
+export function evidenceCheckRun(args, { cwd, summaryFile = null, argv0 = undefined } = {}) {
+  const binary = evidenceCheckBinary();
+  const env = { ...process.env };
+  delete env.GITHUB_STEP_SUMMARY;
+  if (summaryFile) env.GITHUB_STEP_SUMMARY = summaryFile;
+  const result = spawnSync(binary, args, { encoding: 'utf8', cwd, env, argv0 });
+  if (result.error) throw result.error;
+  const summary = summaryFile && existsSync(summaryFile) && statSync(summaryFile).isFile() ? readFileSync(summaryFile, 'utf8') : '';
+  return { code: result.status, text: `${result.stdout}${result.stderr}${summary}` };
 }

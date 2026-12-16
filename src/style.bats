@@ -107,12 +107,15 @@ in sheet end
 
 implement page_turn_axes () = $GT.AxH()
 
+(* The room the main sheet keeps for a rule added later (quire#1328): a rule that takes it below 2000 bytes fails at the
+   call of this in app_style *)
+fn _room_kept {left:nat | left >= 2000} (sheet: sheet(left, false, false)): sheet(left, false, false) = sheet
+
 #pub fn app_style (): [l:agz][k:nat | k < 65536] @($A.arr(byte, l, $B.BUILDER_CAP), int k)
 
 implement app_style () = let
   val builder = $B.create()
   val sheet: sheet(BUDGET, false, false) = Sheet(builder)
-  val sheet = _fonts(sheet)
   (* the light theme is also the root's, so the page behind the app has
      the palette too *)
   val sheet = theme_rule(PAL0_bg(), PAL0_fg(), PAL0_muted(), PAL0_card(), PAL0_line(), PAL0_edge(),
@@ -154,6 +157,23 @@ implement app_style () = let
   val sheet = theme_swatch_rules(sheet)
   val sheet = reading_settings_rules(sheet)
   val sheet = switch_rules(sheet)
+  val sheet = _room_kept(sheet)
+  val+ ~Sheet(builder) = sheet
+  val @(bytes, length) = $B.to_arr(builder)
+in @(bytes, length) end
+
+(* The font faces and the rules that follow the sheet's in the cascade (the spacing scale, the rules of a narrow or a short
+   window and the page turn's touch-action) are a style element of their own (style-adaptive, put right after style-sheet,
+   so the order of the cascade is the one it was), as the sizes', the ruler's and the book's are: the sheet's own bytes are
+   proven to fit under 65536, and this one keeps the main sheet's room for the rules before it. The faces stay in one
+   element with the window-size rules: the browser sends the fonts' loadingdone as a window changes size only then, and
+   the chapter is laid out at once for it (_fonts_arrived, keyword: fonts-with-media, quire#1328) *)
+#pub fn adaptive_style (): [l:agz][k:nat | k < 65536] @($A.arr(byte, l, $B.BUILDER_CAP), int k)
+
+implement adaptive_style () = let
+  val builder = $B.create()
+  val sheet: sheet(BUDGET, false, false) = Sheet(builder)
+  val sheet = _fonts(sheet)
   val sheet = spacing_rules(sheet)
   val sheet = under_480px_rules(sheet)
   val sheet = under_600px_rules(sheet)

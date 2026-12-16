@@ -13,6 +13,8 @@
 
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
+staload KU = "wasm.bats-packages.dev/bridge/src/kv_update.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
 staload "bytes.sats"
 staload "crc.sats"
@@ -28,8 +30,6 @@ staload "book.sats"
 staload "unreadable.sats"
 staload "mem.sats"
 staload "notice.sats"
-
-implement $P.dispose<$IDB.stored>(_) = ()
 
 (* A record longer than this is not one of the library's *)
 #define RECORD_MAX 65536
@@ -703,7 +703,7 @@ fun _read_entries {l:agz}{owner:addr}{n:nat}{at:nat | at <= n}{count,kept:nat | 
    every cause into one, this keeps the browser's reason (#374): the
    screen offers what fits it. *)
 #pub datavtype library_content =
-  | {arena_loc,piece_loc:agz}{content_size:pos} LibraryContent of (piece_owner(content_size, arena_loc), $A.arrx(byte, piece_loc, content_size, arena_loc), int content_size)
+  | {arena_loc:addr}{piece_loc:agz}{content_size:pos} LibraryContent of (piece_owner(content_size, arena_loc), $A.arrx(byte, piece_loc, content_size, arena_loc), int content_size)
   | LibraryNone of ()
   | LibraryFailed of (failure_found)
 
@@ -720,6 +720,19 @@ implement library_content (found) =
     (* the bytes could not be taken into memory *)
     | ~ContentUnreadable() => LibraryFailed(FailureFound(KindBytesUnreadable(), NoUnexpectedText())))
 
+(* The same of what bridge's kv read (keyword: kv-store, quire#1458) *)
+#pub fun kv_library_content (found: $KV.kv_lookup): library_content
+
+implement kv_library_content (found) =
+  case+ found of
+  | ~$KV.KvUnreadable(cause) => LibraryFailed(failure_of_kv_cause(cause))
+  | ~$KV.KvAbsent() => LibraryNone()
+  | ~$KV.KvFound(blob) =>
+    (case+ kv_lookup_content($KV.KvFound(blob)) of
+    | ~StoredContent(owner, piece, size) => LibraryContent(owner, piece, size)
+    | ~NoStoredContent() => LibraryNone()
+    | ~ContentUnreadable() => LibraryFailed(FailureFound(KindBytesUnreadable(), NoUnexpectedText())))
+
 (* The library, read: every record under "library/" in one view *)
 #pub fun libstore_read (): $P.promise(library_read, $P.Chained)
 
@@ -727,11 +740,11 @@ implement libstore_read () = let
   val key_prefix = $A.alloc<byte>(8)
   val () = $A.write_text(key_prefix, 0, $A.text_lit("library/"), 8)
   val @(key_prefix_frozen, key_prefix_bytes) = $A.freeze<byte>(key_prefix)
-  val stored = $IDB.idb_get_prefix(key_prefix_bytes, 8)
+  val stored = $KV.kv_get_prefix(key_prefix_bytes, 8)
   val () = release_bytes(key_prefix_frozen, key_prefix_bytes)
 in
-  $P.and_then<$IDB.lookup><library_read>(stored, llam(found) =>
-    case+ library_content(found) of
+  $P.and_then<$KV.kv_lookup><library_read>(stored, llam(found) =>
+    case+ kv_library_content(found) of
     | ~LibraryNone() => $P.ret<library_read>(ReadNothing())
     | ~LibraryFailed(why) => $P.ret<library_read>(ReadFailed(why))
     | ~LibraryContent(owner, piece, size) => let
@@ -828,7 +841,7 @@ in value end
 
 (* A record written with the time it is written, in one batch (quire#510) *)
 fn _written_batch {bytes_l:agz}{count:pos | count <= 65536}
-  (id_high: Int, id_low: Int, bytes: $A.arr(byte, bytes_l, count), count: int count, now: int): $IDB.writeback = let
+  (id_high: Int, id_low: Int, bytes: $A.arr(byte, bytes_l, count), count: int count, now: int): $KU.kv_writeback = let
   val batch_size = 39 + 34 + count
   val batch = $A.alloc<byte>(batch_size)
   val stamp_key = _stamp_key(id_high, id_low)
@@ -840,13 +853,13 @@ fn _written_batch {bytes_l:agz}{count:pos | count <= 65536}
   val () = $A.free<byte>(stamp)
   val () = $A.free<byte>(key)
   val () = $A.free<byte>(bytes)
-in $IDB.WriteBatch(batch, batch_size) end
+in $KU.KvWriteBatch(batch, batch_size) end
 
 (* The same, with the record it replaces kept as the book's previous version: the record was last written a minute ago
    or more, and read whole *)
 fn _rotated_batch {bytes_l,previous_l:agz}{count,previous_size:pos | count <= 65536; previous_size <= 65536}
   (id_high: Int, id_low: Int, bytes: $A.arr(byte, bytes_l, count), count: int count,
-   previous: $A.arr(byte, previous_l, previous_size), previous_size: int previous_size, now: int): $IDB.writeback = let
+   previous: $A.arr(byte, previous_l, previous_size), previous_size: int previous_size, now: int): $KU.kv_writeback = let
   val batch_size = 38 + previous_size + 39 + 34 + count
   val batch = $A.alloc<byte>(batch_size)
   val previous_key = _previous_key(id_high, id_low)
@@ -862,12 +875,12 @@ fn _rotated_batch {bytes_l,previous_l:agz}{count,previous_size:pos | count <= 65
   val () = $A.free<byte>(key)
   val () = $A.free<byte>(previous)
   val () = $A.free<byte>(bytes)
-in $IDB.WriteBatch(batch, batch_size) end
+in $KU.KvWriteBatch(batch, batch_size) end
 
 (* A record that is replaced and the bytes it held kept under another key, in one batch, with the time it is written *)
 fn _damaged_batch {bytes_l,previous_l:agz}{count,size:pos | count <= 65536; size <= 65536}
   (id_high: Int, id_low: Int, bytes: $A.arr(byte, bytes_l, count), count: int count,
-   previous: $A.arr(byte, previous_l, size), size: int size, now: int): $IDB.writeback = let
+   previous: $A.arr(byte, previous_l, size), size: int size, now: int): $KU.kv_writeback = let
   val @(sum_high, sum_low) = _crc_of(previous, size)
   val damaged_key = _damaged_key(id_high, id_low, sum_high, sum_low)
   val key = libstore_book_key(id_high, id_low)
@@ -884,14 +897,14 @@ fn _damaged_batch {bytes_l,previous_l:agz}{count,size:pos | count <= 65536; size
   val () = $A.free<byte>(stamp)
   val () = $A.free<byte>(previous)
   val () = $A.free<byte>(bytes)
-in $IDB.WriteBatch(batch, batch_size) end
+in $KU.KvWriteBatch(batch, batch_size) end
 
 (* A record that lost a group, or is under another book's ids, repaired: the library's own image is written whole (every
    group, the ids of the key among them: what the library holds is the book, and what the record lost is what stands in
    for it there), and the bytes it had are kept under another key, in the same transaction (quire#510) *)
 fn _repaired {previous_l:agz}{size:pos | size <= 65536}{record_value,contents:bookx}{format_version,least_version:int}{kept_extras:extras}
   (record: bookrecord(record_value, format_version, least_version, kept_extras), previous: $A.arr(byte, previous_l, size), size: int size,
-   id_high: Int, id_low: Int, image: book_image(contents), answer: $P.resolver(book_saved)): $IDB.writeback = let
+   id_high: Int, id_low: Int, image: book_image(contents), answer: $P.resolver(book_saved)): $KU.kv_writeback = let
   val patched = book_record_patch(record, image, book_group_all())
   val () = book_image_free(image)
 in
@@ -906,20 +919,20 @@ in
       val () = book_record_free(patched)
       val () = $A.free<byte>(previous)
       val () = $P.resolve<book_saved>(answer, BookNotSaved())
-    in $IDB.Keep() end
+    in $KU.KvKeep() end
 end
 
 (* What an update of a book's record decides, from what it read.
    Closed over the image to put in, the groups of it to take, and the
    resolver of the answer *)
-fn _decide_book {contents:bookx} (found: $IDB.lookup, id_high: Int, id_low: Int, mask: int, image: book_image(contents), answer: $P.resolver(book_saved)): $IDB.writeback =
+fn _decide_book {contents:bookx} (found: $KV.kv_lookup, id_high: Int, id_low: Int, mask: int, image: book_image(contents), answer: $P.resolver(book_saved)): $KU.kv_writeback =
   case+ found of
-  | ~$IDB.Unreadable(cause) => let
-      val () = $IDB.unreadable_cause_free(cause)
+  | ~$KV.KvUnreadable(cause) => let
+      val () = $KV.kv_cause_free(cause)
       val () = book_image_free(image)
       val () = $P.resolve<book_saved>(answer, BookNotSaved())
-    in $IDB.Keep() end
-  | ~$IDB.Absent() => let
+    in $KU.KvKeep() end
+  | ~$KV.KvAbsent() => let
       val record = book_record_new(image)
       val () = book_image_free(image)
     in
@@ -933,21 +946,21 @@ fn _decide_book {contents:bookx} (found: $IDB.lookup, id_high: Int, id_low: Int,
       | ~NoRecordBytes() => let
           val () = book_record_free(record)
           val () = $P.resolve<book_saved>(answer, BookNotSaved())
-        in $IDB.Keep() end
+        in $KU.KvKeep() end
     end
-  | ~$IDB.Found(blob) => let
+  | ~$KV.KvFound(blob) => let
       val size = $BD.blob_len(blob)
     in
       if size <= 0 then let
         val () = $BD.blob_free(blob)
         val () = book_image_free(image)
         val () = $P.resolve<book_saved>(answer, BookRefused(UnusableDamaged()))
-      in $IDB.Keep() end
+      in $KU.KvKeep() end
       else if size > 65536 then let
         val () = $BD.blob_free(blob)
         val () = book_image_free(image)
         val () = $P.resolve<book_saved>(answer, BookRefused(UnusableDamaged()))
-      in $IDB.Keep() end
+      in $KU.KvKeep() end
       else let
         val previous = $A.alloc<byte>(size)
         val () = $BD.blob_read(blob, 0, previous, size)
@@ -981,7 +994,7 @@ fn _decide_book {contents:bookx} (found: $IDB.lookup, id_high: Int, id_low: Int,
                   val () = book_record_free(patched)
                   val () = $A.free<byte>(previous)
                   val () = $P.resolve<book_saved>(answer, BookNotSaved())
-                in $IDB.Keep() end
+                in $KU.KvKeep() end
             end
             (* under another book's ids: the key's book, repaired *)
             else _repaired(record, previous, size, id_high, id_low, image, answer)
@@ -993,12 +1006,12 @@ fn _decide_book {contents:bookx} (found: $IDB.lookup, id_high: Int, id_low: Int,
             val () = book_image_free(image)
             val () = $A.free<byte>(previous)
             val () = $P.resolve<book_saved>(answer, BookRefused(UnusableNotQuire()))
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~BR_newer() => let
             val () = book_image_free(image)
             val () = $A.free<byte>(previous)
             val () = $P.resolve<book_saved>(answer, BookRefused(UnusableNewer()))
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~BR_damaged() => let
             (* not whole, and nothing in it to read: the library's own image replaces it (a book read from its previous
                version, or imported again), the bytes it had kept *)
@@ -1016,7 +1029,7 @@ fn _decide_book {contents:bookx} (found: $IDB.lookup, id_high: Int, id_low: Int,
                 val () = book_record_free(record)
                 val () = $A.free<byte>(previous)
                 val () = $P.resolve<book_saved>(answer, BookNotSaved())
-              in $IDB.Keep() end
+              in $KU.KvKeep() end
           end
       end
     end
@@ -1039,15 +1052,15 @@ implement libstore_save_book {contents} (id_high, id_low, mask, image) = let
   val copy = book_image_copy(image)
   val @(answer, resolver) = $P.create<book_saved>()
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val updating = $IDB.idb_update(key_bytes, 27, llam(found) => _decide_book(found, id_high, id_low, mask, copy, resolver))
+  val updating = $KU.kv_update(key_bytes, 27, llam(found) => _decide_book(found, id_high, id_low, mask, copy, resolver))
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.updated><book_saved>(updating, llam(updated) =>
+  $P.and_then<$KU.kv_updated><book_saved>(updating, llam(updated) =>
     case+ updated of
-    | ~$IDB.Updated() => $P.vow(answer)
-    | ~$IDB.KeptAsRead() => $P.vow(answer)
-    | ~$IDB.UpdateUnreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in _unsaved(answer) end
-    | ~$IDB.NotUpdated(cause) => let val () = $IDB.write_failure_free(cause) in _unsaved(answer) end)
+    | ~$KU.KvUpdated() => $P.vow(answer)
+    | ~$KU.KvKeptAsRead() => $P.vow(answer)
+    | ~$KU.KvUpdateUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in _unsaved(answer) end
+    | ~$KU.KvNotUpdated(cause) => let val () = kv_stored_free(cause) in _unsaved(answer) end)
 end
 
 
@@ -1062,11 +1075,11 @@ end
 
 implement $P.dispose<book_deleted>(_) = ()
 
-fn _decide_delete (found: $IDB.lookup, id_high: Int, id_low: Int): $IDB.writeback =
+fn _decide_delete (found: $KV.kv_lookup, id_high: Int, id_low: Int): $KU.kv_writeback =
   case+ found of
-  | ~$IDB.Unreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in $IDB.Keep() end
-  | ~$IDB.Absent() => $IDB.Keep()
-  | ~$IDB.Found(blob) => let
+  | ~$KV.KvUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in $KU.KvKeep() end
+  | ~$KV.KvAbsent() => $KU.KvKeep()
+  | ~$KV.KvFound(blob) => let
       val () = $BD.blob_free(blob)
       val key = libstore_book_key(id_high, id_low)
       val previous_key = _previous_key(id_high, id_low)
@@ -1085,7 +1098,7 @@ fn _decide_delete (found: $IDB.lookup, id_high: Int, id_low: Int): $IDB.writebac
       val () = $A.free<byte>(previous_key)
       val () = $A.free<byte>(stamp_key)
       val () = _stamp_forget(id_high, id_low)
-    in $IDB.WriteBatch(batch, 95) end
+    in $KU.KvWriteBatch(batch, 95) end
 
 (* A book's record deleted, after it is read in the same transaction *)
 #pub fun libstore_delete_book (id_high: Int, id_low: Int): $P.promise(book_deleted, $P.Chained)
@@ -1093,15 +1106,15 @@ fn _decide_delete (found: $IDB.lookup, id_high: Int, id_low: Int): $IDB.writebac
 implement libstore_delete_book (id_high, id_low) = let
   val key = libstore_book_key(id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val updating = $IDB.idb_update(key_bytes, 27, llam(found) => _decide_delete(found, id_high, id_low))
+  val updating = $KU.kv_update(key_bytes, 27, llam(found) => _decide_delete(found, id_high, id_low))
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.updated><book_deleted>(updating, llam(updated) =>
+  $P.and_then<$KU.kv_updated><book_deleted>(updating, llam(updated) =>
     case+ updated of
-    | ~$IDB.Updated() => $P.ret<book_deleted>(BookDeleted())
-    | ~$IDB.KeptAsRead() => $P.ret<book_deleted>(BookDeleted())
-    | ~$IDB.UpdateUnreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in $P.ret<book_deleted>(BookNotDeleted()) end
-    | ~$IDB.NotUpdated(cause) => let val () = $IDB.write_failure_free(cause) in $P.ret<book_deleted>(BookNotDeleted()) end)
+    | ~$KU.KvUpdated() => $P.ret<book_deleted>(BookDeleted())
+    | ~$KU.KvKeptAsRead() => $P.ret<book_deleted>(BookDeleted())
+    | ~$KU.KvUpdateUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in $P.ret<book_deleted>(BookNotDeleted()) end
+    | ~$KU.KvNotUpdated(cause) => let val () = kv_stored_free(cause) in $P.ret<book_deleted>(BookNotDeleted()) end)
 end
 
 (* What saving the collections came to *)
@@ -1132,14 +1145,14 @@ in
   in RecordBytes(bytes, count) end
 end
 
-fn _decide_index {collections:indexx} (found: $IDB.lookup, mask: int, image: index_image(collections), answer: $P.resolver(index_saved)): $IDB.writeback =
+fn _decide_index {collections:indexx} (found: $KV.kv_lookup, mask: int, image: index_image(collections), answer: $P.resolver(index_saved)): $KU.kv_writeback =
   case+ found of
-  | ~$IDB.Unreadable(cause) => let
-      val () = $IDB.unreadable_cause_free(cause)
+  | ~$KV.KvUnreadable(cause) => let
+      val () = $KV.kv_cause_free(cause)
       val () = index_image_free(image)
       val () = $P.resolve<index_saved>(answer, IndexNotSaved())
-    in $IDB.Keep() end
-  | ~$IDB.Absent() => let
+    in $KU.KvKeep() end
+  | ~$KV.KvAbsent() => let
       val record = index_record_new(image)
       val () = index_image_free(image)
     in
@@ -1147,25 +1160,25 @@ fn _decide_index {collections:indexx} (found: $IDB.lookup, mask: int, image: ind
       | ~RecordBytes(bytes, count) => let
           val () = index_record_free(record)
           val () = $P.resolve<index_saved>(answer, IndexSaved())
-        in $IDB.Write(bytes, count) end
+        in $KU.KvWrite(bytes, count) end
       | ~NoRecordBytes() => let
           val () = index_record_free(record)
           val () = $P.resolve<index_saved>(answer, IndexNotSaved())
-        in $IDB.Keep() end
+        in $KU.KvKeep() end
     end
-  | ~$IDB.Found(blob) => let
+  | ~$KV.KvFound(blob) => let
       val size = $BD.blob_len(blob)
     in
       if size <= 0 then let
         val () = $BD.blob_free(blob)
         val () = index_image_free(image)
         val () = $P.resolve<index_saved>(answer, IndexRefused(UnusableDamaged()))
-      in $IDB.Keep() end
+      in $KU.KvKeep() end
       else if size > 65536 then let
         val () = $BD.blob_free(blob)
         val () = index_image_free(image)
         val () = $P.resolve<index_saved>(answer, IndexRefused(UnusableDamaged()))
-      in $IDB.Keep() end
+      in $KU.KvKeep() end
       else let
         val previous = $A.alloc<byte>(size)
         val () = $BD.blob_read(blob, 0, previous, size)
@@ -1183,11 +1196,11 @@ fn _decide_index {collections:indexx} (found: $IDB.lookup, mask: int, image: ind
             | ~RecordBytes(bytes, count) => let
                 val () = index_record_free(patched)
                 val () = $P.resolve<index_saved>(answer, IndexSaved())
-              in $IDB.Write(bytes, count) end
+              in $KU.KvWrite(bytes, count) end
             | ~NoRecordBytes() => let
                 val () = index_record_free(patched)
                 val () = $P.resolve<index_saved>(answer, IndexNotSaved())
-              in $IDB.Keep() end
+              in $KU.KvKeep() end
           end
         | ~IR_loss(record, lost) => let
             val () = lostv_free(lost)
@@ -1209,28 +1222,28 @@ fn _decide_index {collections:indexx} (found: $IDB.lookup, mask: int, image: ind
                 val () = $A.free<byte>(previous)
                 val () = $A.free<byte>(bytes)
                 val () = $P.resolve<index_saved>(answer, IndexSaved())
-              in $IDB.WriteBatch(batch, batch_size) end
+              in $KU.KvWriteBatch(batch, batch_size) end
             | ~NoRecordBytes() => let
                 val () = index_record_free(patched)
                 val () = $A.free<byte>(previous)
                 val () = $P.resolve<index_saved>(answer, IndexNotSaved())
-              in $IDB.Keep() end
+              in $KU.KvKeep() end
           end
         | ~IR_notquire() => let
             val () = index_image_free(image)
             val () = $A.free<byte>(previous)
             val () = $P.resolve<index_saved>(answer, IndexRefused(UnusableNotQuire()))
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~IR_newer() => let
             val () = index_image_free(image)
             val () = $A.free<byte>(previous)
             val () = $P.resolve<index_saved>(answer, IndexRefused(UnusableNewer()))
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~IR_damaged() => let
             val () = index_image_free(image)
             val () = $A.free<byte>(previous)
             val () = $P.resolve<index_saved>(answer, IndexRefused(UnusableDamaged()))
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
       end
     end
 
@@ -1248,15 +1261,15 @@ implement libstore_save_index {collections} (mask, image) = let
   val copy = index_image_copy(image)
   val @(answer, resolver) = $P.create<index_saved>()
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val updating = $IDB.idb_update(key_bytes, 13, llam(found) => _decide_index(found, mask, copy, resolver))
+  val updating = $KU.kv_update(key_bytes, 13, llam(found) => _decide_index(found, mask, copy, resolver))
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.updated><index_saved>(updating, llam(updated) =>
+  $P.and_then<$KU.kv_updated><index_saved>(updating, llam(updated) =>
     case+ updated of
-    | ~$IDB.Updated() => $P.vow(answer)
-    | ~$IDB.KeptAsRead() => $P.vow(answer)
-    | ~$IDB.UpdateUnreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in _index_unsaved(answer) end
-    | ~$IDB.NotUpdated(cause) => let val () = $IDB.write_failure_free(cause) in _index_unsaved(answer) end)
+    | ~$KU.KvUpdated() => $P.vow(answer)
+    | ~$KU.KvKeptAsRead() => $P.vow(answer)
+    | ~$KU.KvUpdateUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in _index_unsaved(answer) end
+    | ~$KU.KvNotUpdated(cause) => let val () = kv_stored_free(cause) in _index_unsaved(answer) end)
 end
 
 
@@ -1278,7 +1291,7 @@ implement $P.dispose<aside_result>(_) = ()
    made before the key is deleted, in the batch's order. *)
 fn _aside_writeback {previous_l,key_l:agz}{size:pos | size <= 900000}{key_n:pos | key_n < 65536}
   (previous: $A.arr(byte, previous_l, size), size: int size, id_high: int, id_low: int,
-   key: $A.arr(byte, key_l, key_n), key_len: int key_n): $IDB.writeback = let
+   key: $A.arr(byte, key_l, key_n), key_len: int key_n): $KU.kv_writeback = let
   val @(sum_high, sum_low) = _crc_of(previous, size)
   val damaged_key = _damaged_key(id_high, id_low, sum_high, sum_low)
   val batch_size = 7 + 39 + size + 3 + key_len
@@ -1291,29 +1304,29 @@ fn _aside_writeback {previous_l,key_l:agz}{size:pos | size <= 900000}{key_n:pos 
   val () = $A.free<byte>(damaged_key)
   val () = $A.free<byte>(previous)
   val () = $A.free<byte>(key)
-in $IDB.WriteBatch(batch, batch_size) end
+in $KU.KvWriteBatch(batch, batch_size) end
 
 (* A record with no bytes has nothing to keep: only the key is deleted *)
 fn _aside_empty {key_l:agz}{key_n:pos | key_n < 65536}
-  (key: $A.arr(byte, key_l, key_n), key_len: int key_n): $IDB.writeback = let
+  (key: $A.arr(byte, key_l, key_n), key_len: int key_n): $KU.kv_writeback = let
   val batch_size = 3 + key_len
   val batch = $A.alloc<byte>(batch_size)
   val () = $A.write_byte(batch, 0, 2)
   val () = _put_u16(batch, 1, key_len)
   val () = _put_bytes(batch, 3, key, key_len)
   val () = $A.free<byte>(key)
-in $IDB.WriteBatch(batch, batch_size) end
+in $KU.KvWriteBatch(batch, batch_size) end
 
-fn _decide_aside_book (found: $IDB.lookup, id_high: Int, id_low: Int, answer: $P.resolver(aside_result)): $IDB.writeback =
+fn _decide_aside_book (found: $KV.kv_lookup, id_high: Int, id_low: Int, answer: $P.resolver(aside_result)): $KU.kv_writeback =
   case+ found of
-  | ~$IDB.Unreadable(cause) => let
-      val () = $IDB.unreadable_cause_free(cause)
+  | ~$KV.KvUnreadable(cause) => let
+      val () = $KV.kv_cause_free(cause)
       val () = $P.resolve<aside_result>(answer, AsideFailed())
-    in $IDB.Keep() end
-  | ~$IDB.Absent() => let
+    in $KU.KvKeep() end
+  | ~$KV.KvAbsent() => let
       val () = $P.resolve<aside_result>(answer, AsideNotNeeded())
-    in $IDB.Keep() end
-  | ~$IDB.Found(blob) => let
+    in $KU.KvKeep() end
+  | ~$KV.KvFound(blob) => let
       val size = $BD.blob_len(blob)
     in
       if size <= 0 then let
@@ -1323,7 +1336,7 @@ fn _decide_aside_book (found: $IDB.lookup, id_high: Int, id_low: Int, answer: $P
       else if size > 900000 then let
         val () = $BD.blob_free(blob)
         val () = $P.resolve<aside_result>(answer, AsideFailed())
-      in $IDB.Keep() end
+      in $KU.KvKeep() end
       else let
         val previous = $A.alloc<byte>(size)
         val () = $BD.blob_read(blob, 0, previous, size)
@@ -1334,23 +1347,23 @@ fn _decide_aside_book (found: $IDB.lookup, id_high: Int, id_low: Int, answer: $P
             val () = book_image_free(image)
             val () = $A.free<byte>(previous)
             val () = $P.resolve<aside_result>(answer, AsideNotNeeded())
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~LossyBook(_, _, image) => let
             val () = book_image_free(image)
             val () = $A.free<byte>(previous)
             val () = $P.resolve<aside_result>(answer, AsideNotNeeded())
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~EmptiedBook(_, _, image) => let
             val () = book_image_free(image)
             val () = $A.free<byte>(previous)
             val () = $P.resolve<aside_result>(answer, AsideNotNeeded())
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~UnusableBook(_, _, why) =>
           (case+ why of
            | UnusableNewer() => let
                val () = $A.free<byte>(previous)
                val () = $P.resolve<aside_result>(answer, AsideNewer())
-             in $IDB.Keep() end
+             in $KU.KvKeep() end
            | UnusableDamaged() => let
                val () = $P.resolve<aside_result>(answer, AsideDone())
              in _aside_writeback(previous, size, id_high, id_low, libstore_book_key(id_high, id_low), 27) end
@@ -1360,16 +1373,16 @@ fn _decide_aside_book (found: $IDB.lookup, id_high: Int, id_low: Int, answer: $P
       end
     end
 
-fn _decide_aside_index (found: $IDB.lookup, answer: $P.resolver(aside_result)): $IDB.writeback =
+fn _decide_aside_index (found: $KV.kv_lookup, answer: $P.resolver(aside_result)): $KU.kv_writeback =
   case+ found of
-  | ~$IDB.Unreadable(cause) => let
-      val () = $IDB.unreadable_cause_free(cause)
+  | ~$KV.KvUnreadable(cause) => let
+      val () = $KV.kv_cause_free(cause)
       val () = $P.resolve<aside_result>(answer, AsideFailed())
-    in $IDB.Keep() end
-  | ~$IDB.Absent() => let
+    in $KU.KvKeep() end
+  | ~$KV.KvAbsent() => let
       val () = $P.resolve<aside_result>(answer, AsideNotNeeded())
-    in $IDB.Keep() end
-  | ~$IDB.Found(blob) => let
+    in $KU.KvKeep() end
+  | ~$KV.KvFound(blob) => let
       val size = $BD.blob_len(blob)
     in
       if size <= 0 then let
@@ -1379,7 +1392,7 @@ fn _decide_aside_index (found: $IDB.lookup, answer: $P.resolver(aside_result)): 
       else if size > 900000 then let
         val () = $BD.blob_free(blob)
         val () = $P.resolve<aside_result>(answer, AsideFailed())
-      in $IDB.Keep() end
+      in $KU.KvKeep() end
       else let
         val previous = $A.alloc<byte>(size)
         val () = $BD.blob_read(blob, 0, previous, size)
@@ -1390,22 +1403,22 @@ fn _decide_aside_index (found: $IDB.lookup, answer: $P.resolver(aside_result)): 
             val () = index_image_free(image)
             val () = $A.free<byte>(previous)
             val () = $P.resolve<aside_result>(answer, AsideNotNeeded())
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~LossyIndex(image) => let
             val () = index_image_free(image)
             val () = $A.free<byte>(previous)
             val () = $P.resolve<aside_result>(answer, AsideNotNeeded())
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~IndexNone() => let
             val () = $A.free<byte>(previous)
             val () = $P.resolve<aside_result>(answer, AsideNotNeeded())
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~UnusableIndex(why) =>
           (case+ why of
            | UnusableNewer() => let
                val () = $A.free<byte>(previous)
                val () = $P.resolve<aside_result>(answer, AsideNewer())
-             in $IDB.Keep() end
+             in $KU.KvKeep() end
            | UnusableDamaged() => let
                val () = $P.resolve<aside_result>(answer, AsideDone())
              in _aside_writeback(previous, size, 0, 0, libstore_index_key(), 13) end
@@ -1418,13 +1431,13 @@ fn _decide_aside_index (found: $IDB.lookup, answer: $P.resolver(aside_result)): 
 fn _aside_failed (answer: $P.promise(aside_result, $P.Pending)): $P.promise(aside_result, $P.Chained) =
   $P.and_then<aside_result><aside_result>(answer, llam(_) => $P.ret<aside_result>(AsideFailed()))
 
-fn _aside_finished (updating: $P.promise($IDB.updated, $P.Chained), answer: $P.promise(aside_result, $P.Pending)): $P.promise(aside_result, $P.Chained) =
-  $P.and_then<$IDB.updated><aside_result>(updating, llam(updated) =>
+fn _aside_finished (updating: $P.promise($KU.kv_updated, $P.Chained), answer: $P.promise(aside_result, $P.Pending)): $P.promise(aside_result, $P.Chained) =
+  $P.and_then<$KU.kv_updated><aside_result>(updating, llam(updated) =>
     case+ updated of
-    | ~$IDB.Updated() => $P.vow(answer)
-    | ~$IDB.KeptAsRead() => $P.vow(answer)
-    | ~$IDB.UpdateUnreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in _aside_failed(answer) end
-    | ~$IDB.NotUpdated(cause) => let val () = $IDB.write_failure_free(cause) in _aside_failed(answer) end)
+    | ~$KU.KvUpdated() => $P.vow(answer)
+    | ~$KU.KvKeptAsRead() => $P.vow(answer)
+    | ~$KU.KvUpdateUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in _aside_failed(answer) end
+    | ~$KU.KvNotUpdated(cause) => let val () = kv_stored_free(cause) in _aside_failed(answer) end)
 
 (* A book's record that cannot be used set aside: when it is damaged or not
    Quire's, its bytes are copied to library/damaged/<id>/<crc> and the
@@ -1438,7 +1451,7 @@ implement libstore_set_aside_book (id_high, id_low) = let
   val key = libstore_book_key(id_high, id_low)
   val @(answer, resolver) = $P.create<aside_result>()
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val updating = $IDB.idb_update(key_bytes, 27, llam(found) => _decide_aside_book(found, id_high, id_low, resolver))
+  val updating = $KU.kv_update(key_bytes, 27, llam(found) => _decide_aside_book(found, id_high, id_low, resolver))
   val () = release_bytes(key_frozen, key_bytes)
 in _aside_finished(updating, answer) end
 
@@ -1449,7 +1462,7 @@ implement libstore_set_aside_index () = let
   val key = libstore_index_key()
   val @(answer, resolver) = $P.create<aside_result>()
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val updating = $IDB.idb_update(key_bytes, 13, llam(found) => _decide_aside_index(found, resolver))
+  val updating = $KU.kv_update(key_bytes, 13, llam(found) => _decide_aside_index(found, resolver))
   val () = release_bytes(key_frozen, key_bytes)
 in _aside_finished(updating, answer) end
 
@@ -1522,24 +1535,30 @@ implement batch_free {count} (batch) = let
       in free_each(rest) end
 in free_each(batch) end
 
-(* A batch written in one transaction: all of it or none *)
-#pub fun batch_commit {count:nat} (batch: batch(count)): $P.promise($IDB.stored, $P.Chained)
+(* A batch written, all of it or none (one transaction in a browser, the journal in the app: keyword kv-journal): kept,
+   or why not (kv_written_of). No promise of bridge's kv_stored is made here (quire#1151: its disposer is not seen from quire) *)
+#pub fun batch_commit {count:nat} (batch: batch(count)): $P.promise(kv_written, $P.Chained)
+
+implement $P.dispose<kv_written>(written) = kv_written_free(written)
+
+fn _not_kept {n:pos | n < 256} (why: string n): $P.promise(kv_written, $P.Chained) =
+  $P.ret<kv_written>(KvNotKept(FailureFound(KindUnexpected(), unexpected_literal(why))))
 
 implement batch_commit {count} (batch) = let
   val size = _batch_size(batch)
 in
-  if size <= 0 then let val () = batch_free(batch) in $P.ret<$IDB.stored>($IDB.Stored()) end
-  else if size > 268435456 then let val () = batch_free(batch) in $P.ret<$IDB.stored>($IDB.NotStored()) end
+  if size <= 0 then let val () = batch_free(batch) in $P.ret<kv_written>(KvKept()) end
+  else if size > 268435456 then let val () = batch_free(batch) in _not_kept("the batch is larger than 256 MiB") end
   else (case+ piece_new(size) of
-    | ~NoPiece() => let val () = batch_free(batch) in $P.ret<$IDB.stored>($IDB.NotStored()) end
+    | ~NoPiece() => let val () = batch_free(batch) in _not_kept("no memory for the batch") end
     | ~Piece(owner, out) => let
         val () = _batch_fill(out, size, 0, batch)
         val () = batch_free(batch)
         val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
-        val stored = $IDB.idb_write_all(out_bytes, size)
+        val stored = $KV.kv_write_all(out_bytes, size)
         val () = $A.drop<byte>(out_frozen, out_bytes)
         val () = piece_free(owner, $A.thaw<byte>(out_frozen))
-      in stored end)
+      in $P.and_then<$KV.kv_stored><kv_written>(stored, llam(written) => $P.ret<kv_written>(kv_written_of(written))) end)
 end
 
 end

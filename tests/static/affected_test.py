@@ -283,7 +283,7 @@ class Workflow(unittest.TestCase):
         `pull_request` event has a draft, so push, schedule, workflow_dispatch and
         merge_group stay as they were."""
         self.assertEqual(re.findall(r'(?m)^    if: .*$', self.job('plan')),
-                         ["    if: github.event.action != 'destroyed'"])
+                         ["    if: ${{ !cancelled() && github.event.action != 'destroyed' }}"])
         self.assertEqual(re.findall(r'(?m)^    if: .*$', self.job('check')),
                          ["    if: always() && github.event.action != 'destroyed'"])
         self.assertIn("jobs: plan checked build\n", self.job('check'))
@@ -297,19 +297,26 @@ class Workflow(unittest.TestCase):
         self.assertIn('types: [opened, synchronize, reopened, ready_for_review]', self.TEXT)
 
     def test_every_job_of_this_workflow_prints_how_long_it_took_in_its_last_step(self):
-        """#1113 (keyword: job clock): a job starts its clock in its first step and its
-        last step, which runs always, prints `job took N s`, so a grep of the log of
-        each job shows the cold run of a pin move under 1800 s. The android and
+        """#1113 (keyword: job clock), #1195: the last step of a job, which runs always, calls the
+        bats program tools/job-clock, which prints `job took N s` (the seconds since the job's first
+        step: the time of the event file's directory, which the runner makes then; the file itself is
+        written again as each step starts, #1437), so a grep of the log of each job shows the cold run of a
+        pin move under 1800 s. No job has shell of its own for the clock. A static group or an e2e
+        group the plan ended after its first step has no compiler and prints no line. The android and
         play-internal jobs call pwa's workflows and have no steps of their own."""
-        start = '- name: Start the job\'s clock\n        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"'
-        end = '- name: How long the job took\n        if: always()\n        run: echo "job took $(( $(date +%s) - JOB_STARTED )) s"'
+        end = ('- name: How long the job took\n        if: always()%s\n'
+               '        run: tools/job-clock/dist/debug/job_clock "$GITHUB_EVENT_PATH" "$RUNNER_TEMP/job-clock-now"')
+        gates = {'static': " && env.GROUP_BATS == 'yes'", 'e2e': " && env.GROUP_RUN == 'yes'"}
+        self.assertNotIn('JOB_STARTED', self.TEXT)
+        self.assertNotIn('date +%s', self.TEXT)
         for name in ('queue', 'plan', 'checked', 'build', 'static', 'e2e', 'check'):
             with self.subTest(name):
                 steps = self.job(name).split('    steps:\n', 1)[1]
                 body = '\n'.join(line for line in steps.split('\n') if not line.lstrip().startswith('#'))
-                self.assertTrue(body.lstrip().startswith(start), 'first step')
-                self.assertTrue(body.rstrip().endswith(end), 'last step')
-                self.assertEqual(body.count('JOB_STARTED='), 1)
+                self.assertTrue(body.rstrip().endswith(end % gates.get(name, '')), 'last step')
+                self.assertEqual(body.count('job_clock "$GITHUB_EVENT_PATH"'), 1)
+                self.assertIn('- name: Build the job clock command', body)
+                self.assertLess(body.index('Build the job clock command'), body.index('How long the job took'))
 
     def test_the_queue_job_calls_queue_passed_by_commit_and_the_groups_read_its_skip(self):
         """#882: pwa's queue-passed is called by commit in its own job, the static and
@@ -327,6 +334,12 @@ class Workflow(unittest.TestCase):
         self.assertIn('jobs: plan queue checked build static e2e', self.job('check'))
         relock = (ROOT / '.github' / 'workflows' / 'relock.yml').read_text()
         self.assertIn('bats-lang/pwa/.github/actions/queue-passed\n', relock)
+
+    def test_the_check_job_writes_no_summary_of_its_own(self):
+        """#1201: the check job's facts are step names and the aggregator's, not `echo` into
+        the step summary (we write bats, not shell)."""
+        self.assertNotIn('GITHUB_STEP_SUMMARY', self.job('check'))
+        self.assertIn('jobs: app', self.job('check'))
 
     def test_the_build_the_android_job_and_the_release_do_not_read_the_queue(self):
         for name in ('checked', 'build', 'android', 'play-internal'):
@@ -348,12 +361,35 @@ class Workflow(unittest.TestCase):
         # the push without a queue run saves what its own cold run made, as before
         self.assertIn("(github.event_name == 'pull_request' || github.event_name == 'push')", static)
         self.assertIn('run_id: ${{ steps.number.outputs.id }}', self.job('queue'))
-        self.assertIn("RUN_URL##*/", self.job('queue'))
+        # the number is cut by the bats program tools/run-id, not by a shell expansion (#1200)
+        self.assertIn('run: tools/run-id/dist/debug/run_id "$RUN_URL" >> "$GITHUB_OUTPUT"', self.job('queue'))
+        self.assertNotIn('RUN_URL##', self.job('queue'))
 
     def test_a_merge_group_plans_the_whole_check(self):
         scope = self.job('plan')[self.job('plan').index('id: scope'):]
-        self.assertRegex(scope, r'merge_group\) base=\$\(git rev-parse HEAD\^1\); full=full ;;')
-        self.assertIn('scripts/ci-groups.py plan $base $full', scope)
+        self.assertIn('scripts/ci-groups.py plan-event ${{ github.event_name }} ${{ needs.queue.outputs.skip }}', scope)
+        self.assertNotIn('rev-parse', scope.split('\n      - name:')[0])
+
+    def test_the_base_of_each_event_is_chosen_by_ci_groups(self):
+        spec = importlib.util.spec_from_file_location('ci_groups_event', ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.event_base('pull_request', 'abc'), ('abc', False))
+        self.assertEqual(module.event_base('merge_group', 'abc'), ('abc', True))
+        for event in ('push', 'workflow_dispatch', 'schedule'):
+            self.assertEqual(module.event_base(event, 'abc'), ('none', False))
+
+    def test_no_run_body_of_check_yml_chooses_by_the_event_name(self):
+        text = (ROOT / '.github' / 'workflows' / 'check.yml').read_text()
+        self.assertNotIn('rev-parse HEAD^1', text)
+        self.assertIn('scripts/ci-groups.py base-event ${{ github.event_name }}', text)
+
+    def test_mutation_groups_are_the_static_groups_named_mutation(self):
+        spec = importlib.util.spec_from_file_location('ci_groups_mutation', ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        groups = {'static': {'check': [], 'mutation-b': [], 'accepts': [], 'mutation-a': []}}
+        self.assertEqual(module.mutation_groups(groups), ['mutation-a', 'mutation-b'])
 
     def test_the_whole_plan_ignores_the_base(self):
         spec = importlib.util.spec_from_file_location('ci_groups', ROOT / 'scripts' / 'ci-groups.py')
@@ -364,6 +400,113 @@ class Workflow(unittest.TestCase):
         self.assertEqual(set(result['e2e'].values()), {True})
         groups, members = running(result)
         self.assertEqual(members, non_mutation_members())
+
+    def test_a_merge_group_runs_no_mutation_group_whatever_its_base(self):
+        """quire#1274: the pull request's run did the mutants of this very diff, and the nightly run
+        has them all, so the merge group (full, with a real base) asks the mutation rule with no
+        base: no mutation group has a member, and the checker's own selection is never consulted."""
+        spec = importlib.util.spec_from_file_location('ci_groups_merge', ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with patch.object(module.selection, 'git_changes', side_effect=AssertionError('the diff was read')), \
+                patch.dict(sys.modules, {'mutation_check': None}):
+            result = module.plan(GROUPS, 'abc', full=True)
+        self.assertEqual(set(result['e2e'].values()), {True})
+        self.assertEqual(running(result)[1], non_mutation_members())
+        for group, info in result['static'].items():
+            if all(member.startswith('mutation/') for member in GROUPS['static'][group]):
+                self.assertEqual(info, {'members': '', 'bats': False}, group)
+
+    def test_jobs_of_has_a_job_for_each_group_on_any_other_event(self):
+        """quire#1274: a push, the nightly run and a dispatch decide per group, so each group keeps its job."""
+        module = self.ci_groups('ci_groups_jobs_other')
+        result = {'e2e': {group: False for group in GROUPS['e2e']},
+                  'static': {group: {'members': '', 'bats': False} for group in GROUPS['static']}}
+        for event in ('push', 'schedule', 'workflow_dispatch', None):
+            self.assertEqual(module.jobs_of(GROUPS, result, event), (sorted(GROUPS['e2e']), sorted(GROUPS['static'])), event)
+
+    def test_jobs_of_in_a_merge_group_has_no_mutation_group(self):
+        module = self.ci_groups('ci_groups_jobs_merge')
+        with patch.object(module.selection, 'git_changes', side_effect=AssertionError('the diff was read')), \
+                patch.dict(sys.modules, {'mutation_check': None}):
+            result = module.plan(GROUPS, 'abc', full=True)
+        e2e_jobs, static_jobs = module.jobs_of(GROUPS, result, 'merge_group')
+        self.assertEqual(e2e_jobs, sorted(GROUPS['e2e']))
+        self.assertEqual([group for group in static_jobs if group.startswith('mutation-')], [])
+        self.assertEqual(set(static_jobs), {group for group, info in result['static'].items() if info['members']})
+
+    def test_jobs_of_in_a_pull_request_keeps_a_group_with_something_to_run(self):
+        module = self.ci_groups('ci_groups_jobs_pull')
+        groups = {'e2e': {'a': ['a.spec.js'], 'b': ['b.spec.js'], 'c': ['c.spec.js']},
+                  'static': {'x': ['m1'], 'y': ['m2'], 'z': ['m3']}}
+        result = {'e2e': {'a': True, 'b': False},
+                  'static': {'x': {'members': 'm1', 'bats': False}, 'y': {'members': '', 'bats': False}}}
+        # c and z are not named by the plan: kept, as a group the rule does not know runs
+        self.assertEqual(module.jobs_of(groups, result, 'pull_request'), (['a', 'c'], ['x', 'z']))
+
+    def test_jobs_of_with_nothing_to_run_keeps_the_first_group_of_each_kind(self):
+        """check's aggregate reads a skipped job as no pass, so one job stays (the first in sorted order)."""
+        module = self.ci_groups('ci_groups_jobs_none')
+        groups = {'e2e': {'zeta': [], 'beta': []}, 'static': {'rest': [], 'app': []}}
+        result = {'e2e': {'zeta': False, 'beta': False},
+                  'static': {'rest': {'members': '', 'bats': False}, 'app': {'members': '', 'bats': False}}}
+        for event in ('pull_request', 'merge_group'):
+            self.assertEqual(module.jobs_of(groups, result, event), (['beta'], ['app']), event)
+
+    def test_jobs_of_for_a_commit_the_queue_passed_is_one_static_job_and_one_e2e_job(self):
+        """quire#1408 (keyword: queue memo): a push the queue passed runs no member, so it gets
+        one job of each kind and not one per group, whatever the event's own rule is."""
+        module = self.ci_groups('ci_groups_jobs_queue_passed')
+        groups = {'e2e': {'zeta': [], 'beta': []}, 'static': {'rest': [], 'app': []}}
+        result = {'e2e': {'zeta': True, 'beta': True},
+                  'static': {'rest': {'members': 'm1', 'bats': True}, 'app': {'members': 'm2', 'bats': True}}}
+        for event in ('push', 'schedule', 'workflow_dispatch'):
+            self.assertEqual(module.jobs_of(groups, result, event, True), (['beta'], ['app']), event)
+            self.assertEqual(module.jobs_of(groups, result, event), (['beta', 'zeta'], ['app', 'rest']), event)
+        self.assertEqual(len(module.jobs_of(GROUPS, result, 'push', True)[0]), 1)
+        self.assertEqual(len(module.jobs_of(GROUPS, result, 'push', True)[1]), 1)
+
+    def test_plan_event_takes_the_queues_skip_as_true_false_or_nothing(self):
+        module = self.ci_groups('ci_groups_plan_event_skip')
+        calls = []
+        with patch.object(module, 'write_plan', side_effect=lambda *args: calls.append(args) or 0):
+            for extra in ([], ['false'], ['true']):
+                self.assertEqual(module.main(['plan-event', 'push'] + extra), 0)
+            self.assertEqual(module.main(['plan-event', 'push', 'yes']), 2)
+        self.assertEqual([call[3:] for call in calls], [('push', False), ('push', False), ('push', True)])
+
+    def test_the_plan_waits_for_the_queue_and_runs_for_a_draft(self):
+        """quire#1408: the plan reads the queue's skip, and a draft's skipped `queue` does not skip it."""
+        plan = self.job('plan')
+        self.assertRegex(plan, r'(?m)^    needs: queue$')
+        self.assertIn("if: ${{ !cancelled() && github.event.action != 'destroyed' }}", plan)
+
+    def test_main_takes_every_memo_of_the_queue_run_in_one_job_and_saves_them_as_one_cache(self):
+        """quire#1408: one download of `static-memo-*` and one save, not a step per group; a run of
+        a pull request or a merge group restores that cache and then its group's own."""
+        static = self.job('static')
+        self.assertIn('pattern: static-memo-*', static)
+        self.assertIn('name: static-memo-all', static)
+        self.assertIn("if: github.event_name == 'push' && steps.take.outcome == 'success'", static)
+        self.assertLess(static.index('name: static-memo-all\n          path: ${{ runner.temp }}/quire-static/memos\n'),
+                        static.index('name: static-memo-${{ matrix.group }}\n          path: ${{ runner.temp }}/quire-static/memos/static-memo-${{ matrix.group }}'))
+        self.assertIn('QUIRE_STATIC_MEMO: ${{ runner.temp }}/quire-static/memos/static-memo-${{ matrix.group }}', static)
+        self.assertNotIn('quire-static/memo\n', static)
+
+    def test_both_matrices_read_the_jobs_of_the_plan(self):
+        text = (ROOT / '.github' / 'workflows' / 'check.yml').read_text()
+        self.assertIn('e2e_jobs: ${{ steps.scope.outputs.e2e_jobs }}', text)
+        self.assertIn('static_jobs: ${{ steps.scope.outputs.static_jobs }}', text)
+        self.assertIn('group: ${{ fromJSON(needs.plan.outputs.static_jobs) }}', text)
+        self.assertIn('group: ${{ fromJSON(needs.plan.outputs.e2e_jobs) }}', text)
+        self.assertNotIn('fromJSON(needs.plan.outputs.e2e_run)', text.split('e2e_jobs) }}')[0].rsplit('matrix:', 1)[-1])
+
+    @staticmethod
+    def ci_groups(name):
+        spec = importlib.util.spec_from_file_location(name, ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
 
 
 class Diff(unittest.TestCase):
@@ -456,7 +599,8 @@ class Cases(unittest.TestCase):
         self.assertEqual(members, non_mutation_members())
 
     def test_the_mutation_groups_are_asked_when_the_rest_runs_whole(self):
-        """The merge group runs the e2e and static groups whole and the mutation groups by their rule."""
+        """A run with no base runs the e2e and static groups whole and the mutation groups by the rule
+        `run_plan` is given (the merge group's plan asks it with no base, quire#1274)."""
         result = run_plan(None, mutation=lambda members: members[0] == 'mutation/chunk')
         self.assertEqual(result['static']['mutation-chunk']['members'], 'mutation/chunk')
         self.assertEqual(result['static']['mutation-crc-1']['members'], '')
@@ -475,10 +619,22 @@ class Cases(unittest.TestCase):
                                          if all(m.startswith('mutation/') for m in members)))
         self.assertEqual(running(result)[1], {'mutation/chunk'})
 
-    def test_checkers_alone_need_no_compiler(self):
+    def test_checkers_alone_need_the_repository(self):
+        # lints/page_state_no_value reads the locked pwa archive from the repository, which only
+        # the bats setup gives the job (quire#1156: it ran with repository `none`)
         result = run_plan([('M', 'tests/static/ids.py')])
-        self.assertEqual(result['static']['app'], {'members': 'checkers', 'bats': False})
+        self.assertEqual(result['static']['app'], {'members': 'checkers', 'bats': True})
         self.assertEqual(result['static']['accepts'], {'members': '', 'bats': False})
+
+    def test_the_ticket_case_sets_up_bats_for_the_checkers(self):
+        # quire#1156's Done-when: a PR that changes only tests/static/guidelines.py, and quire#1154's diff (the PR it
+        # failed on: guidelines.py and its test); each selects `checkers` alone, in `app`, with the setup
+        for changes in ([('M', 'tests/static/guidelines.py')],
+                        [('M', 'tests/static/guidelines.py'), ('M', 'tests/static/guidelines_test.py')]):
+            with self.subTest(changes):
+                result = run_plan(changes)
+                self.assertEqual(result['static']['app'], {'members': 'checkers', 'bats': True})
+                self.assertEqual(running(result)[1], {'checkers'})
 
     def test_a_fixture_needs_the_compiler_in_its_own_group_only(self):
         result = run_plan([('M', 'tests/static/accept/clip-last/expect')])
@@ -535,8 +691,9 @@ class Table(unittest.TestCase):
                 self.assertEqual(picked.static, frozenset(['checkers']))
 
     def test_the_proofs_audit_selects_its_checker_and_the_fixtures_it_names(self):
-        for path in ('tests/static/proofs_audit.py', 'tests/static/proofs_audit_test.py',
-                     'tests/static/proofs_audit_verdicts.txt', 'tests/static/proof_sources.py'):
+        for path in ('tests/static/lints/src/proofs_analyse.bats', 'tests/static/lints/src/bin/proofs_audit.bats',
+                     'tests/static/proofs-audit/accept/row-with-verdict/verdicts.txt',
+                     'tests/static/proofs_audit_verdicts.txt', 'tools/solver-fixtures/src/sources.bats'):
             with self.subTest(path):
                 name, picked = af.classify(path, 'M', af.Tree(str(ROOT)))
                 self.assertEqual((picked.e2e, picked.static), (af.NONE, frozenset(['checkers', 'solver'])))
@@ -750,6 +907,24 @@ class LocalCommand(unittest.TestCase):
         self.assertEqual((status, lines), (1, []))
         self.assertIn('error: bats is not on PATH', err)
 
+    def test_a_change_too_long_for_bats_is_the_whole_population_and_says_why(self):
+        """quire#1401: listed_fixtures gave no command (bats was not asked): local says the bound and lists every fixture."""
+        every = self.module.selection.fixture_members(self.module.selection.Tree(str(ROOT)))
+        self.asked = []
+        def stand_in(paths, repository, environment, run=None):
+            self.asked.append((paths, repository))
+            return None, list(every)
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(self.module.selection, 'git_changes', return_value=[('M', 'src/bookimage.bats')]), \
+                patch.object(self.module, 'listed_fixtures', side_effect=stand_in), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = self.module.local(GROUPS, ['origin/main'])
+        lines = out.getvalue().split('\n')[:-1]
+        self.assertEqual(status, 0)
+        self.assertEqual([line for line in lines if not line.startswith('e2e/')], sorted(every + ['check', 'checkers']))
+        self.assertIn(f'every fixture ({len(every)}), the static population whole', err.getvalue())
+        self.assertIn('65536 bytes', err.getvalue())
+
     def test_no_change_asks_bats_nothing(self):
         self.run_local([])
         self.assertEqual(self.asked, [])
@@ -883,10 +1058,102 @@ class ListedFixtures(unittest.TestCase):
             self.module().listed_fixtures(['a'], '/r', {}, run)
         self.assertIn('not on PATH', str(raised.exception))
 
+    @staticmethod
+    def line_bytes(command):
+        """What bats fixtures reads of its command line (env's args_read: every word of argv, argv[0] too, and a NUL after each)."""
+        return sum(len(word.encode()) + 1 for word in command)
+
+    def bats_at_its_bound(self):
+        """A stand-in for bats that refuses a line it cannot read, as bats#671 does (status 2, the bound named)."""
+        calls = []
+        def run(command, **options):
+            calls.append(command)
+            if self.line_bytes(command) >= 65536:
+                return subprocess.CompletedProcess(command, 2, '', 'error: bats fixtures: the command line is 65536 bytes or longer, '
+                                                   'the most bats fixtures reads; name fewer --only members\n')
+            return subprocess.CompletedProcess(command, 0, 'accept/x\n', '')
+        run.calls = calls
+        return run
+
+    def paths_making(self, total):
+        """Changed paths that make the --list-affected line exactly `total` bytes long."""
+        module = self.module()
+        command, _ = module.listed_fixtures(['p'], '/r', {'QUIRE_STATIC_WORK': '/w'}, self.bats(''))
+        rest = total - self.line_bytes(command) + 2
+        paths = [f'src/module{index:05}.bats' for index in range(rest // 21 - 1)]
+        rest -= self.line_bytes(paths)
+        return paths + ['s' * (rest - 1)]
+
+    def test_a_line_bats_fixtures_cannot_read_lists_every_fixture_and_asks_bats_nothing(self):
+        """quire#1401: a diff whose paths make a line of 65536 bytes or more (bats#659's bound) is the population whole."""
+        module, run = self.module(), self.bats_at_its_bound()
+        paths = self.paths_making(65536)
+        command, found = module.listed_fixtures(paths, '/r', {'QUIRE_STATIC_WORK': '/w'}, run)
+        self.assertEqual((command, run.calls), (None, []))
+        self.assertEqual(found, module.selection.fixture_members(module.selection.Tree(str(ROOT))))
+        self.assertGreater(len(found), 300)
+
+    def test_a_line_one_byte_under_the_bound_is_listed_by_bats(self):
+        run = self.bats_at_its_bound()
+        paths = self.paths_making(65535)
+        command, found = self.module().listed_fixtures(paths, '/r', {'QUIRE_STATIC_WORK': '/w'}, run)
+        self.assertEqual(self.line_bytes(command), 65535)
+        self.assertEqual((run.calls, found), ([command], ['accept/x']))
+
     def test_a_line_that_is_no_fixture_is_refused(self):
         for line in ('check', 'accept/', 'e2e/x.spec.js', 'accept/a/b'):
             with self.subTest(line), self.assertRaises(RuntimeError):
                 self.module().listed_fixtures(['a'], '/r', {}, self.bats(f'accept/x\n{line}\n'))
+
+
+class SettingsParallel(unittest.TestCase):
+    """parallel-tests (quire#1468): a settings group's spec file lets each test take a worker's turn."""
+
+    CONFIGURE = "test.describe.configure({ mode: 'parallel' });"
+
+    def settings_specs(self):
+        return [name for group, members in GROUPS['e2e'].items() if group.startswith('settings') for name in members]
+
+    def test_the_settings_specs_are_found(self):
+        self.assertGreater(len(self.settings_specs()), 0)
+
+    def test_every_settings_spec_schedules_its_tests_one_at_a_time(self):
+        for name in self.settings_specs():
+            with self.subTest(name):
+                self.assertIn(self.CONFIGURE, (ROOT / 'e2e' / name).read_text())
+
+    def test_no_settings_spec_asks_for_serial_order(self):
+        for name in self.settings_specs():
+            with self.subTest(name):
+                self.assertNotIn("mode: 'serial'", (ROOT / 'e2e' / name).read_text())
+
+
+class SettingsShard(unittest.TestCase):
+    """quire#1454 (keyword: settings shard): the settings group of e2e specs is split so each part's summed per-test time,
+    taken from the slower hosted machine's run (tests/static/settings-timings.json), is within 25% of the others', and
+    each part is well under the 26.2 minutes the one group took there (4 workers: the sum divided by 4 is the least wall time)."""
+
+    def parts(self):
+        return {name: members for name, members in GROUPS['e2e'].items() if name == 'settings' or re.fullmatch(r'settings-\d+', name)}
+
+    def timings(self):
+        return json.loads((ROOT / 'tests' / 'static' / 'settings-timings.json').read_text())['seconds']
+
+    def test_the_settings_specs_are_in_more_than_one_group(self):
+        self.assertGreater(len(self.parts()), 1)
+
+    def test_every_spec_of_a_part_has_a_time_and_every_time_a_spec(self):
+        listed = [spec for members in self.parts().values() for spec in members]
+        self.assertEqual(sorted(listed), sorted(self.timings()))
+
+    def test_the_parts_are_within_25_percent_of_each_other(self):
+        sums = [sum(self.timings()[spec] for spec in members) for members in self.parts().values()]
+        self.assertLessEqual(max(sums), 1.25 * min(sums), sums)
+
+    def test_each_part_runs_in_less_than_the_old_group_on_the_slower_machine(self):
+        old_wall = 26.2 * 60
+        for name, members in self.parts().items():
+            self.assertLess(sum(self.timings()[spec] for spec in members) / 4, old_wall / 2, name)
 
 
 def strip_hash_comments(text):

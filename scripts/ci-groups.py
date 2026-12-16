@@ -41,15 +41,31 @@ usage:
                                        static=[...] (the matrices' group
                                        names, as JSON) to $GITHUB_OUTPUT,
                                        or to standard output
+  scripts/ci-groups.py mutation-groups
+                                       write groups=[...] (the static groups named mutation-*,
+                                       as JSON) to $GITHUB_OUTPUT, or to standard output: the
+                                       matrix of mutation.yml (#1203)
   scripts/ci-groups.py plan <base> [full]
                                        what every group runs for a change since the git
                                        revision <base> (`none`: no change to go by, a push,
                                        a dispatch, the nightly run: every group; `full`: the
                                        merge group, whose e2e and static groups run whole
-                                       and whose mutation groups still compare with <base>):
-                                       the outputs e2e_run and static_run (JSON) to
+                                       and whose mutation groups run none, as on a push: the
+                                       pull request ran them for this diff and the nightly run
+                                       has them all, quire#1274):
+                                       the outputs e2e_run and static_run (JSON; plan-event also e2e_jobs and
+                                       static_jobs, the groups that get a job, quire#1274) to
                                        $GITHUB_OUTPUT, or to standard output, and the reason
                                        of each path to $GITHUB_STEP_SUMMARY (#619)
+  scripts/ci-groups.py plan-event <event> [true]
+                                       `plan` for the workflow's event name (github.event_name, #1196):
+                                       a pull request compares with its first parent (HEAD^1), the merge
+                                       group too and runs whole, any other event has no change to go by;
+                                       `true` (queue-passed's skip, quire#1408: the merge queue passed
+                                       this commit) gives each kind one job, `false` or nothing all
+  scripts/ci-groups.py base-event <event>
+                                       base=<revision> to $GITHUB_OUTPUT, or to standard output: HEAD^1
+                                       for a pull request and the merge group, `none` for any other event
   scripts/ci-groups.py affected <group> <base>
                                        print `yes` when the group has something to run for
                                        the same change, else `no`: the groups of mutation
@@ -66,6 +82,8 @@ usage:
                                        read for each fixture, kept by its memo; a fixture with no
                                        memo entry is listed, so no memo lists every fixture); a bats
                                        that is not on PATH or fails is an error, not an empty list.
+                                       Changed paths that make a line of 65536 bytes or more, the
+                                       most bats fixtures reads (bats#659), are every fixture, said.
                                        Needs the package repository, from --run or BATS_REPOSITORY;
                                        the work directory and the memo are $QUIRE_STATIC_WORK's
                                        (the ones run.sh keeps), else ~/.cache/quire-static.
@@ -88,6 +106,13 @@ usage:
                                        check, then print that group's
                                        members, one per line (e2e specs
                                        as paths from the checkout's root)
+  scripts/ci-groups.py e2e <group> <timings-dir>
+                                       check that playwright's filters name exactly
+                                       the group's specs (#1202), then run them
+                                       through gen-pwa test (pwa#82, #499): dist/pwa
+                                       served at a port the kernel picks, the
+                                       @serial tests alone first, then the others;
+                                       each run's JSON report in <timings-dir>
 """
 import json
 import os
@@ -113,6 +138,11 @@ def mutation_members():
     import mutation_check
     return [mutation_check.member_name(file, shards, index)
             for file, shards, _ in mutation_check.read_modules(ROOT) for index in range(1, shards + 1)]
+
+
+def mutation_groups(groups):
+    """The static groups whose name starts with mutation- (mutation.yml's matrix, #1203), sorted."""
+    return sorted(group for group in groups['static'] if group.startswith('mutation-'))
 
 
 def static_members():
@@ -239,12 +269,25 @@ def affected(members, base):
     return 'no'
 
 
+def event_base(event, parent=None):
+    """(base, full) of a workflow event (#1196): a pull request and the merge group compare with
+    their first parent, the merge group runs whole (and no mutation group, quire#1274), any other
+    event has no change to go by."""
+    if event not in ('pull_request', 'merge_group'):
+        return 'none', False
+    if parent is None:
+        parent = subprocess.run(['git', 'rev-parse', 'HEAD^1'], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    return parent, event == 'merge_group'
+
+
 def plan(groups, base, full=False):
     """What every group runs for a change since `base` (scripts/affected.py); `full`
-    runs every e2e and static group whole, the mutation groups by their own rule."""
+    runs every e2e and static group whole and no mutation group (keyword: merge-group mutation,
+    quire#1274: the pull request's run did them for this very diff, the nightly run has them all)."""
     changes = None if base == 'none' or full else selection.git_changes(base, ROOT)
+    mutation_base = 'none' if full else base
     return selection.plan(groups, changes, selection.Tree(ROOT),
-                          lambda members: affected(members, base) == 'yes')
+                          lambda members: affected(members, mutation_base) == 'yes')
 
 
 def group_affected(groups, group, base):
@@ -255,18 +298,34 @@ def group_affected(groups, group, base):
     return 'yes' if result['static'][group]['members'] else 'no'
 
 
+# The bytes of the command line bats fixtures reads (bats#659, keyword: fixtures-line-limit): a longer
+# one is refused with status 2 (bats#671). CI's static jobs never come near it: their largest group's
+# line is under 2500 bytes, and every fixture as an --only word about 13300 (quire#1401)
+FIXTURES_LINE_BOUND = 65536
+
+
+def line_bytes(command):
+    """The bytes bats reads of a command line: every word of argv, argv[0] too, each with its NUL (env's args_read)."""
+    return sum(len(word.encode()) + 1 for word in command)
+
+
 def listed_fixtures(paths, repository, environment, run=subprocess.run):
     """The fixtures `bats fixtures tests/static --list-affected <paths>` lists (bats#570,
     quire#1006, keyword: list-affected), one `accept/<name>` or `reject/<name>` a line, with the
     work directory and the memo that tests/static/run.sh keeps when QUIRE_STATIC_WORK names one.
-    Returns (the command, the fixtures). Anything that is not a fixture line, a failing bats or
-    none on PATH is an error: the list is never made up, and never left short."""
+    Returns (the command, the fixtures); (None, every fixture) when the command would be too long for
+    bats to read (FIXTURES_LINE_BOUND), and bats is not run. Anything that is not a fixture line, a
+    failing bats or none on PATH is an error: the list is never made up, and never left short."""
     if not repository:
         raise RuntimeError('--run <repository> or BATS_REPOSITORY (the package repository) is needed for bats fixtures --list-affected')
     work = environment.get('QUIRE_STATIC_WORK') or os.path.join(
         environment.get('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache'), 'quire-static')
     command = ['bats', 'fixtures', 'tests/static', '--work', work, '--memo', os.path.join(work, 'memo'),
                '--repository', repository, '--list-affected'] + paths
+    if line_bytes(command) >= FIXTURES_LINE_BOUND:
+        # keyword: fixtures-line-limit (quire#1401): bats refuses the line (exit 2), and it has no other way to
+        # take the paths, so the list is every fixture, as bats's own listing with no memo is: never short
+        return None, selection.fixture_members(selection.Tree(ROOT))
     try:
         done = run(command, cwd=ROOT, capture_output=True, text=True)
     except FileNotFoundError:
@@ -311,7 +370,11 @@ def local(groups, arguments):
         except RuntimeError as error:
             print(f'error: {error}', file=sys.stderr)
             return 1
-        print(f'{len(listed)} fixtures from `{" ".join(command[:3])} --list-affected` over {len(paths)} changed paths', file=sys.stderr)
+        if command is None:
+            print(f'{len(paths)} changed paths make a `bats fixtures --list-affected` line of {FIXTURES_LINE_BOUND} bytes or more, '
+                  f'the most bats fixtures reads (bats#659): every fixture ({len(listed)}), the static population whole', file=sys.stderr)
+        else:
+            print(f'{len(listed)} fixtures from `{" ".join(command[:3])} --list-affected` over {len(paths)} changed paths', file=sys.stderr)
     members = sorted(set(result['static']) | set(listed))
     if result['whole']:
         print('CI runs the whole static population for: ' + '; '.join(result['whole']), file=sys.stderr)
@@ -351,6 +414,69 @@ def local(groups, arguments):
     return status
 
 
+def jobs_of(groups, result, event, queue_passed=False):
+    """The groups that get a job (quire#1274, keyword: empty jobs): on a pull request and a merge group
+    only those with something to run, since a job with nothing to run still waits for a hosted runner
+    (21 to 26 minutes in a merge group of 51 jobs) just to end after its first step; every group on any
+    other event (a push to main, the nightly run, a dispatch), which decides per group itself. A commit
+    the merge queue passed (quire#1408, keyword: queue memo) runs no member of any group: one static job
+    takes the memo of every group from the queue's run and one e2e job ends at its first step, in place
+    of 41 jobs that each wait for a hosted runner to do that."""
+    if queue_passed:
+        return sorted(groups['e2e'])[:1], sorted(groups['static'])[:1]
+    if event not in ('pull_request', 'merge_group'):
+        return sorted(groups['e2e']), sorted(groups['static'])
+    e2e_jobs = sorted(group for group in groups['e2e'] if result['e2e'].get(group, True))
+    static_jobs = sorted(group for group in groups['static'] if result['static'].get(group, {}).get('members', 'x'))
+    # check's aggregate reads a skipped job as no pass, so a change with nothing to run keeps one job (which ends at its first step)
+    return e2e_jobs or sorted(groups['e2e'])[:1], static_jobs or sorted(groups['static'])[:1]
+
+
+def write_plan(groups, base, full, event=None, queue_passed=False):
+    """The `plan` command: run it, write its outputs and its report."""
+    result = plan(groups, base, full=full)
+    if queue_passed:
+        result['why'].append('the merge queue passed this commit: one static job takes the queue\'s memos, one e2e job ends at its first step (quire#1408)')
+    e2e_jobs, static_jobs = jobs_of(groups, result, event, queue_passed)
+    lines = [f"e2e_run={json.dumps(result['e2e'], separators=(',', ':'))}",
+             f"static_run={json.dumps(result['static'], separators=(',', ':'))}",
+             f"e2e_jobs={json.dumps(e2e_jobs, separators=(',', ':'))}",
+             f"static_jobs={json.dumps(static_jobs, separators=(',', ':'))}"]
+    output = os.environ.get('GITHUB_OUTPUT')
+    if output:
+        with open(output, 'a') as output_file:
+            output_file.write(''.join(line + '\n' for line in lines))
+    report = [f'## What this run has to run (base: {base})', '']
+    report += [f'* {line}' for line in result['why']] + ['']
+    report += ['e2e groups run: ' + (', '.join(group for group, run in result['e2e'].items() if run) or 'none')]
+    for group, info in result['static'].items():
+        members = info['members'].split()
+        report.append(f'static {group}: ' + ('nothing' if not members else
+                      f'{len(members)} of {len(groups["static"][group])} members' + (f' ({info["members"]})' if len(members) <= 6 else '')))
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary:
+        with open(summary, 'a') as summary_file:
+            summary_file.write('\n'.join(report) + '\n')
+    print('\n'.join(lines + report))
+    return 0
+
+
+def run_e2e(members, timings):
+    """The `e2e` command (#1202): the group's filters must name exactly its specs, then gen-pwa test runs them."""
+    specs_list = ['e2e/' + member for member in members]
+    listed = subprocess.run(['npx', 'playwright', 'test', '--list'] + specs_list, cwd=ROOT,
+                            stdout=subprocess.PIPE, universal_newlines=True).stdout.splitlines()
+    last = listed[-1] if listed else ''
+    print(last)
+    # playwright says `in 1 file` for one spec and `in N files` for more (a group of one spec, perf, is the first)
+    if not last.endswith(f' in {len(specs_list)} file' + ('' if len(specs_list) == 1 else 's')):
+        print(f"::error::the group's filters do not name exactly its {len(specs_list)} specs")
+        return 1
+    os.makedirs(timings, exist_ok=True)
+    return subprocess.run([os.path.join(ROOT, 'dist', 'debug', 'gen-pwa'), 'test', '--timings', timings, '--',
+                           '--reporter=list,html,json,./e2e/evidence-reporter.js'] + specs_list, cwd=ROOT).returncode
+
+
 def main(arguments):
     with open(os.path.join(ROOT, 'tests', 'groups.json')) as groups_file:
         groups = json.load(groups_file)
@@ -370,26 +496,26 @@ def main(arguments):
         print(f'{total[0]} specs and {total[1]} static members, each in exactly one group',
               file=sys.stderr)
         return 0
-    if arguments[:1] == ['plan'] and len(arguments) in (2, 3) and arguments[2:] in ([], ['full']):
-        result = plan(groups, arguments[1], full=len(arguments) == 3)
-        lines = [f"e2e_run={json.dumps(result['e2e'], separators=(',', ':'))}",
-                 f"static_run={json.dumps(result['static'], separators=(',', ':'))}"]
+    if arguments == ['mutation-groups']:
+        line = 'groups=' + json.dumps(mutation_groups(groups))
         output = os.environ.get('GITHUB_OUTPUT')
         if output:
             with open(output, 'a') as output_file:
-                output_file.write(''.join(line + '\n' for line in lines))
-        report = [f'## What this run has to run (base: {arguments[1]})', '']
-        report += [f'* {line}' for line in result['why']] + ['']
-        report += ['e2e groups run: ' + (', '.join(group for group, run in result['e2e'].items() if run) or 'none')]
-        for group, info in result['static'].items():
-            members = info['members'].split()
-            report.append(f'static {group}: ' + ('nothing' if not members else
-                          f'{len(members)} of {len(groups["static"][group])} members' + (f' ({info["members"]})' if len(members) <= 6 else '')))
-        summary = os.environ.get('GITHUB_STEP_SUMMARY')
-        if summary:
-            with open(summary, 'a') as summary_file:
-                summary_file.write('\n'.join(report) + '\n')
-        print('\n'.join(lines + report))
+                output_file.write(line + '\n')
+        print(line)
+        return 0
+    if arguments[:1] == ['plan'] and len(arguments) in (2, 3) and arguments[2:] in ([], ['full']):
+        return write_plan(groups, arguments[1], len(arguments) == 3)
+    if arguments[:1] == ['plan-event'] and len(arguments) in (2, 3) and arguments[2:] in ([], ['true'], ['false']):
+        base, full = event_base(arguments[1])
+        return write_plan(groups, base, full, arguments[1], arguments[2:] == ['true'])
+    if arguments[:1] == ['base-event'] and len(arguments) == 2:
+        line = f'base={event_base(arguments[1])[0]}'
+        output = os.environ.get('GITHUB_OUTPUT')
+        if output:
+            with open(output, 'a') as output_file:
+                output_file.write(line + '\n')
+        print(line)
         return 0
     if arguments[:1] == ['local'] and len(arguments) >= 2:
         status = local(groups, arguments[1:])
@@ -405,6 +531,8 @@ def main(arguments):
         prefix = 'e2e/' if kind == 'e2e' else ''
         print('\n'.join(prefix + member for member in groups[kind][group]))
         return 0
+    if len(arguments) == 3 and arguments[0] == 'e2e' and arguments[1] in groups['e2e']:
+        return run_e2e(groups['e2e'][arguments[1]], arguments[2])
     print(__doc__.split('usage:')[1], file=sys.stderr)
     return 2
 

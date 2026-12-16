@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/fields.bats fdec_functional, _fdec_functional, copied: see gen_lemmas.py.
+(* quire src/fields.bats fdec_functional, _fdec_functional, copied: see solver_fixtures lemmas.
    False variant: a reading that comes to fd_ok does not come to fd_bad *)
 datasort layout =
   | lo_nil of ()

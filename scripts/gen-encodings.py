@@ -62,7 +62,7 @@ fn _label_is {l:agz}{n:pos}{offset,span_len:nat | offset + span_len <= n}{text_l
   val text_len = g1u2i(string1_length(text))
 in if span_len <> text_len then false else _label_from(data, offset, span_len, text, text_len, 0) end
 """)
-w("(* The encoding a label names (an XML declaration's encoding=\"...\"), in any case. A UTF-16 label names UTF-16\n   little endian: the order of a document is its byte order mark's, and a document that is bytes of text\n   and says UTF-16 is read as UTF-8 (text_encoding) *)")
+w("(* The encoding a label names (an XML declaration's encoding=\"...\"), in any case. A UTF-16 label names UTF-16\n   little endian: the order of a document is its byte order mark's, and a document that is bytes of text\n   and says UTF-16 is read as UTF-8 (text_relation) *)")
 w("#pub fn text_source_of_label {l:agz}{n:pos}{offset,span_len:nat | offset + span_len <= n}\n  (data: !$A.borrow(byte, l, n), offset: int offset, span_len: int span_len): text_source")
 w("")
 w("implement text_source_of_label (data, offset, span_len) =")

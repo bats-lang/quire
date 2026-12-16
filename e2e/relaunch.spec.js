@@ -186,7 +186,7 @@ test('with settings changed, annotations made and a search done, all is as it wa
   await importFiles(page, [epubFile(book)], 1);
   await openBook(page, 'Kept Book');
   await openReadingSettings(page, 'Look');
-  await readingSettings(page).getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Sepia', exact: true }).click();
+  await readingSettings(page).getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Sepia theme', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(readingSettings(page)).toBeHidden();
   await selectText(page, 0, 8);

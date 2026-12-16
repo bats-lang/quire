@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/chunk.bats LENBIG, copied: see gen_guards.py.
+(* quire src/chunk.bats LENBIG, copied: see solver_fixtures guards.
    False variant: the guard atom `0 <= length_top` of LENBIG_mk shifted by 1: `0 <= (length_top) + 1` *)
 datasort bytes =
   | bnil of ()

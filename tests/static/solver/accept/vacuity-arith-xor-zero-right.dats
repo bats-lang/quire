@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* arith:src/lib.bats xor_zero_right, copied: see gen_vacuity.py.
+(* arith:src/lib.bats xor_zero_right, copied: see solver_fixtures vacuity.
    Control, the same text unchanged: the even case of go, in xor_zero_right (arith src/lib.bats) *)
 dataprop XOR(int, int, int) =
   | XOR_nil(0, 0, 0)

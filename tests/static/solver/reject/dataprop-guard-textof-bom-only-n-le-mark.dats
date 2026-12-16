@@ -1,5 +1,5 @@
 #include "share/atspre_staload.hats"
-(* quire src/text_relation.bats TEXTOF, copied: see gen_guards.py.
+(* quire src/text_relation.bats TEXTOF, copied: see solver_fixtures guards.
    False variant: the guard atom `n <= mark` of TEXTOF_bom_only shifted by 1: `n <= (mark) + 1` *)
 datasort cells =
   | cnil of ()
