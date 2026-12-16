@@ -1,0 +1,24 @@
+{
+  "source": "the per-test times (seconds, summed for each spec, rounded) of the e2e (settings) job 151099205934 of check.yml run 49109916500, the slower of the two machines quire#1454 compares (artifact e2e-timings-settings: serial.json and parallel.json); the shard is balanced on them (quire#1454, keyword: settings shard)",
+  "seconds": {
+    "a11y.spec.js": 177,
+    "about.spec.js": 44,
+    "stability.spec.js": 957,
+    "fixed.spec.js": 70,
+    "fractional-window.spec.js": 363,
+    "inflate-responsive.spec.js": 93,
+    "library-grouping.spec.js": 305,
+    "library-records.spec.js": 1239,
+    "library.spec.js": 677,
+    "look.spec.js": 46,
+    "math-layout.spec.js": 103,
+    "old-library.spec.js": 323,
+    "publisher-sizes.spec.js": 281,
+    "reading-ruler.spec.js": 325,
+    "screen-reader.spec.js": 30,
+    "search.spec.js": 101,
+    "search-responsive.spec.js": 61,
+    "titles-redraw.spec.js": 31,
+    "vertical.spec.js": 157
+  }
+}

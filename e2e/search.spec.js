@@ -7,6 +7,8 @@ import {
   start, readBook, place, showChrome, selectText, marks, chapters, dialog, selectionButton, selectionPick,
 } from './helpers.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const panel = page => dialog(page, 'Search in book');
 const box = page => panel(page).getByRole('searchbox', { name: 'Search in book' });
 const summary = page => panel(page).getByRole('status');

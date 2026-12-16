@@ -10,6 +10,8 @@ import { start, readBook, showChrome, control, dialog, topBar, chapters } from '
 import { tocLevelBooks } from './toc-levels-books.js';
 import { spoken, announced, NOT_SIMULATED } from './screen-reader.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 // the phrases are the accessibility tree's, which the viewport does not change
 test.beforeEach(({}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'the accessibility tree does not depend on the project: once, in desktop, is enough');

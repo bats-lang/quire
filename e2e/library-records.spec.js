@@ -12,6 +12,8 @@ import {
 } from './helpers.js';
 import { seriesBooks } from './series-books.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const alert = page => page.getByRole('alert');
 const shelf = page => page.getByRole('button', { name: 'Sort and view' });
 
