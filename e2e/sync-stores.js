@@ -292,7 +292,8 @@ function googleAccount({ token, mode }) {
     (files, [path, base64] pairs, are those it starts with: what Auto
     Backup gave back), both returned */
 export async function capacitorPlayed(context, { mode = 'consent', token = 'token-1', files = [] } = {}) {
-  const kept = new Map(files);
+  // a reinstall gets back only backup/, the one folder Auto Backup keeps (bridge's backup_file); store/ is gone with the app (quire#1458)
+  const kept = new Map([...files].filter(([path]) => path.startsWith('backup/')));
   const google = googleAccount({ token, mode });
   await context.exposeBinding('__google', (_, method, options) => google.answer(method, options));
   await context.exposeBinding('__fileWrite', (_, path, data) => { kept.set(path, data); });

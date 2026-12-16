@@ -64,10 +64,14 @@ export async function stored(page) {
       if (key === 'android-files') continue;
       records[`localStorage ${key}`] = localStorage.getItem(key);
     }
-    // the records bridge's kv keeps in files in the app (quire#1458), by their bytes' hash
+    // the records bridge's kv keeps in files in the app (quire#1458), named and written as its records in a
+    // browser's IndexedDB (below), so a record is the same kv key whichever backend holds it
     for (const [path, data] of window.__deviceFiles || []) {
       if (!path.startsWith('store/')) continue;
-      records[`file ${decodeURIComponent(path.slice(6))}`] = await hex(Uint8Array.from(atob(data), c => c.charCodeAt(0)));
+      const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+      records[`bats/kv ${JSON.stringify(decodeURIComponent(path.slice(6)))}`] = bytes.length <= 4096
+        ? [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
+        : await hex(bytes);
     }
     for (const { name } of await indexedDB.databases()) {
       const db = await new Promise((resolve, reject) => {
