@@ -16,7 +16,7 @@
 import { test, expect } from './fixtures.js';
 import { writeFileSync } from 'node:fs';
 import {
-  epubFile, dialog, librarySettings, settingsButton, restoreInput, exportedBackup, framesPassed,
+  epubFile, dialog, librarySettings, settingsButton, restoreInput, exportedBackup, framesPassed, restoreOfferDeclined,
 } from './helpers.js';
 import { ioDone } from './relaunch.js';
 import { requestsDone } from './quiet.js';
@@ -308,6 +308,7 @@ test.describe('the same merge through every store gives the same file', () => {
         // a reinstall: Auto Backup gave back the file the first one kept
         await hiddenSync(store, server, a);
         b = await store.device(browser, server, LATER, [...a.files.entries()]);
+        await restoreOfferDeclined(b.page);
         await importFiles(b.page, [file], 1);
       }
       await openBook(b.page, 'Shared Book');
