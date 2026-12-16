@@ -258,8 +258,8 @@ fun _walk {n:nat}{at:nat | at <= n} .<n - at>.
 
 (* Every key IndexedDB holds, listed (the keys alone), and those kv keeps copied *)
 fn _copy_all (): $P.promise(store_moved, $P.Chained) = let
-  val prefix = $A.alloc<byte>(1)
-  val @(prefix_frozen, prefix_bytes) = $A.freeze<byte>(prefix)
+  val key_prefix = $A.alloc<byte>(1)
+  val @(prefix_frozen, prefix_bytes) = $A.freeze<byte>(key_prefix)
   val @(empty, rest) = $A.borrow_split<byte>(prefix_frozen, prefix_bytes, 0)
   val listing = $IDB.idb_list_keys(empty, 0)
   val prefix_bytes = $A.borrow_join<byte>(prefix_frozen, empty, rest)
