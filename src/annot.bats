@@ -580,7 +580,7 @@ in found end
 
 (* The entries of the book at out[position], each after the one before *)
 fun _cfi_serialize {l:agz}{arena:addr}{n:int}{count:nat}{room:nat}{position:nat | position + CFI_STORED_MAX * room <= n} .<count>.
-  (out: !$A.arrx(byte, l, n, arena), position: int position, list: !cfi_entries(count), room: int room, book_high: int, book_low: int): [next:nat | next <= n] int next =
+  (out: !$A.arrx(byte, l, n, arena), position: int position, list: !cfi_entries(count), room: int room, book_high: int, book_low: int): [next:nat | position <= next; next <= n] int next =
   case+ list of
   | cfi_nil() => position
   | @cfi_cons(other_book_high, other_book_low, id_high, id_low, start, start_len, finish, finish_len, rest) =>
