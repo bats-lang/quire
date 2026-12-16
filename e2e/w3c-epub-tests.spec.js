@@ -9,7 +9,7 @@
 import { test, expect } from './fixtures.js';
 import { w3cBooks, W3C_TEXT } from './w3c-books.js';
 import {
-  start, rawFile, importFiles, importInput, openBook, bookPage, cards, visibleText, expectBannerSaysWhatToDo, clickControl, dialog, openReadingSettings, readingSettings, card, quiet, place, indicator,
+  start, rawFile, importFiles, importInput, openBook, bookPage, cards, visibleText, expectBannerSaysWhatToDo, clickControl, dialog, openReadingSettings, readingSettings, card, quiet, place, indicator, pinLocalHour,
 } from './helpers.js';
 import { chooseTheme } from './book-css-books.js';
 
@@ -35,7 +35,10 @@ async function readW3cFixed(page, name, title) {
 
 /** Starts the app at 23:00 by the host's clock, when Auto is Night (quire#1219), and checks it is: the grid's tests hold at night */
 async function startAtNight(page) {
-  await page.clock.install({ time: new Date('2026-06-01T23:00:00') });
+  const night = new Date('2026-06-01T23:00:00');
+  await page.clock.install({ time: night });
+  // every test is held at noon (e2e/fixtures.js, keyword: local hour): this one names its hour
+  await pinLocalHour(page, 23, night);
   await start(page);
   expect(await page.evaluate(() => document.getElementById('bats-root').className), 'Auto is Night at 23:00').toContain('th-night');
 }
