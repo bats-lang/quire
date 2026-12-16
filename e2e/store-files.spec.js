@@ -105,6 +105,35 @@ async function restart(page, choose, through) {
   return next;
 }
 
+/** The files the app has under outside/ (the book's outside copies, its styles, quire#1474), by name, with their data as the
+    plugin keeps it (base64): not a temporary file */
+const outsideFiles = page => page.evaluate(() => Object.fromEntries([...window.__android.files.entries()]
+  .filter(([path]) => path.startsWith('outside/') && !path.endsWith('.tmp'))
+  .map(([path, data]) => [path.slice(8), data])));
+
+/** The bytes the second IndexedDB database, bats-outside, holds under each key, as base64 (none when it holds none) */
+const outsideIdbValues = (page, keys) => page.evaluate(keys => new Promise((resolve, reject) => {
+  const opened = indexedDB.open('bats-outside', 1);
+  opened.onupgradeneeded = () => opened.result.createObjectStore('files');
+  opened.onerror = () => reject(opened.error);
+  opened.onsuccess = () => {
+    const db = opened.result;
+    const store = db.transaction('files').objectStore('files');
+    const values = {};
+    let left = keys.length;
+    if (!left) { db.close(); resolve(values); return; }
+    for (const key of keys) {
+      const request = store.get(key);
+      request.onsuccess = () => {
+        const value = request.result;
+        values[key] = value === undefined ? null : btoa(String.fromCharCode(...new Uint8Array(value)));
+        if (--left === 0) { db.close(); resolve(values); }
+      };
+      request.onerror = () => { db.close(); reject(request.error); };
+    }
+  };
+}), keys);
+
 /** The bytes IndexedDB holds under each key, as base64 (none when it holds none) */
 const idbValues = (page, keys) => page.evaluate(keys => new Promise((resolve, reject) => {
   const opened = indexedDB.open('bats');
@@ -127,7 +156,7 @@ const idbValues = (page, keys) => page.evaluate(keys => new Promise((resolve, re
   };
 }), keys);
 
-test('records an app of before kept in IndexedDB are moved to files at start, the marker last, and a copy cut short is made again whole (quire#1459)', async ({ page }, testInfo) => {
+test('records an app of before kept in IndexedDB are moved to files at start, its outside copies too, the marker last, and a copy cut short is made again whole (quire#1459, quire#1474)', async ({ page }, testInfo) => {
   await start(page);
   await readBook(page, { title: 'Moved', author: 'Store Tests', rawChapters: chapters(2) });
   await selectText(page, 0, 8);
@@ -166,16 +195,32 @@ test('records an app of before kept in IndexedDB are moved to files at start, th
       tx.onerror = () => { db.close(); reject(tx.error); };
     };
   }), kept);
-  // the book's file (b and the book's id, quire#1474's key family): the app keeps it in IndexedDB itself, and the copy takes it too
+  // the book's file (b and the book's id, quire#1474's key family) is one of them, and the copy takes it too
   const isBookKey = key => /^b[0-9a-f]{14}$/.test(key);
-  await expect.poll(async () => (await idbKeys(page)).some(isBookKey), { message: "the book's file is a key of IndexedDB" }).toBe(true);
-  const bookKey = (await idbKeys(page)).find(isBookKey);
-  const bookBytes = (await idbValues(page, [bookKey]))[bookKey];
-  expect(bookBytes, "the book's file in IndexedDB").toBeTruthy();
-  const copied = { ...kept, [bookKey]: bookBytes };
-  const withoutStore = files => files.filter(([path]) => !path.startsWith('store/'));
+  const bookKey = names.find(isBookKey);
+  expect(bookKey, "the book's file is a file of store/").toBeTruthy();
+  const bookBytes = kept[bookKey];
+  const copied = kept;
+  // the book's outside copy (its file, for the renderer: quire#1474), a file of outside/ as this app wrote it; an app of before
+  // kept it in the second IndexedDB database, bats-outside
+  await expect.poll(async () => Object.keys(await outsideFiles(page)), { message: "the book's outside copy is a file of outside/" }).toEqual([bookKey]);
+  const outside = await outsideFiles(page);
+  await page.evaluate(records => new Promise((resolve, reject) => {
+    const opened = indexedDB.open('bats-outside', 1);
+    opened.onupgradeneeded = () => opened.result.createObjectStore('files');
+    opened.onerror = () => reject(opened.error);
+    opened.onsuccess = () => {
+      const db = opened.result;
+      const tx = db.transaction('files', 'readwrite');
+      for (const [name, data] of Object.entries(records))
+        tx.objectStore('files').put(Uint8Array.from(atob(data), c => c.charCodeAt(0)), decodeURIComponent(name));
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    };
+  }), outside);
+  const withoutAppFiles = files => files.filter(([path]) => !path.startsWith('store/') && !path.startsWith('outside/'));
   // the copy cut short after two files: those two are there, whole, and there is no marker
-  const cut = await restart(page, withoutStore, 2);
+  const cut = await restart(page, withoutAppFiles, 2);
   await expect.poll(() => cut.evaluate(() => window.__copyHeld || 0), { message: 'the copy reached its third file' }).toBe(1);
   const partial = await keyFiles(cut);
   expect(Object.keys(partial)).toHaveLength(2);
@@ -183,6 +228,8 @@ test('records an app of before kept in IndexedDB are moved to files at start, th
   const partialSource = await idbValues(cut, Object.keys(partial).map(name => decodeURIComponent(name)));
   for (const [name, data] of Object.entries(partial)) expect(data, name).toBe(partialSource[decodeURIComponent(name)]);
   expect(await cut.evaluate(() => window.__android.files.has('store/migrated'))).toBe(false);
+  // the outside copies are copied after the store's keys, so none is there yet
+  expect(await outsideFiles(cut)).toEqual({});
   // the next start copies every record again, and writes the marker last
   const moved = await restart(cut, files => files, -1);
   await expect(card(moved, 'Moved')).toBeVisible();
@@ -201,6 +248,16 @@ test('records an app of before kept in IndexedDB are moved to files at start, th
     expect(renamed, `${name} renamed before the marker`).toBeGreaterThan(-1);
     expect(calls.slice(renamed, marker).some(c => c.method === 'readFile' && c.path === path), `${name} read back before the marker`).toBe(true);
   }
+  // and each outside copy the same way, to its file of outside/, after every key of the store and before the marker
+  const lastStoreRename = calls.slice(0, marker).findLastIndex(c => c.method === 'rename' && Object.keys(copied).some(name => c.to === `store/${name}`));
+  for (const name of Object.keys(outside)) {
+    const path = `outside/${name}`;
+    const written = calls.slice(0, marker).filter(c => c.method === 'writeFile' && c.path === `${path}.tmp`).pop();
+    expect(written?.data, `${path} written before the marker`).toBe(outside[name]);
+    const renamed = calls.slice(0, marker).findLastIndex(c => c.method === 'rename' && c.to === path);
+    expect(renamed, `${path} renamed after the store's keys, before the marker`).toBeGreaterThan(lastStoreRename);
+    expect(calls.slice(renamed, marker).some(c => c.method === 'readFile' && c.path === path), `${path} read back before the marker`).toBe(true);
+  }
   // nothing was lost: the highlight is there, and IndexedDB still holds every record as it was
   await openBook(moved, 'Moved');
   await expect.poll(() => marks(moved)).toEqual({ size: 1, text: 'Para 1.0' });
@@ -208,4 +265,8 @@ test('records an app of before kept in IndexedDB are moved to files at start, th
   expect((await keyFiles(moved))[bookKey], `store/${bookKey}`).toBe(bookBytes);
   const stillInIndexedDB = await idbValues(moved, Object.keys(copied).map(name => decodeURIComponent(name)));
   for (const name of Object.keys(copied)) expect(stillInIndexedDB[decodeURIComponent(name)], name).toBe(copied[name]);
+  // the outside copy is a file of outside/ with the bytes bats-outside holds, which still holds them
+  expect(await outsideFiles(moved), 'outside/').toEqual(outside);
+  const outsideStill = await outsideIdbValues(moved, Object.keys(outside).map(name => decodeURIComponent(name)));
+  for (const name of Object.keys(outside)) expect(outsideStill[decodeURIComponent(name)], `bats-outside ${name}`).toBe(outside[name]);
 });
