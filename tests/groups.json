@@ -11,6 +11,7 @@
       "font-latency.spec.js",
       "series.spec.js",
       "store-lost.spec.js",
+      "reopen-outcomes.spec.js",
       "spreads.spec.js",
       "sync-fastmail.spec.js",
       "sync-lost-groups.spec.js",
