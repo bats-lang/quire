@@ -82,6 +82,8 @@ usage:
                                        read for each fixture, kept by its memo; a fixture with no
                                        memo entry is listed, so no memo lists every fixture); a bats
                                        that is not on PATH or fails is an error, not an empty list.
+                                       Changed paths that make a line of 65536 bytes or more, the
+                                       most bats fixtures reads (bats#659), are every fixture, said.
                                        Needs the package repository, from --run or BATS_REPOSITORY;
                                        the work directory and the memo are $QUIRE_STATIC_WORK's
                                        (the ones run.sh keeps), else ~/.cache/quire-static.
@@ -296,18 +298,34 @@ def group_affected(groups, group, base):
     return 'yes' if result['static'][group]['members'] else 'no'
 
 
+# The bytes of the command line bats fixtures reads (bats#659, keyword: fixtures-line-limit): a longer
+# one is refused with status 2 (bats#671). CI's static jobs never come near it: their largest group's
+# line is under 2500 bytes, and every fixture as an --only word about 13300 (quire#1401)
+FIXTURES_LINE_BOUND = 65536
+
+
+def line_bytes(command):
+    """The bytes bats reads of a command line: every word of argv, argv[0] too, each with its NUL (env's args_read)."""
+    return sum(len(word.encode()) + 1 for word in command)
+
+
 def listed_fixtures(paths, repository, environment, run=subprocess.run):
     """The fixtures `bats fixtures tests/static --list-affected <paths>` lists (bats#570,
     quire#1006, keyword: list-affected), one `accept/<name>` or `reject/<name>` a line, with the
     work directory and the memo that tests/static/run.sh keeps when QUIRE_STATIC_WORK names one.
-    Returns (the command, the fixtures). Anything that is not a fixture line, a failing bats or
-    none on PATH is an error: the list is never made up, and never left short."""
+    Returns (the command, the fixtures); (None, every fixture) when the command would be too long for
+    bats to read (FIXTURES_LINE_BOUND), and bats is not run. Anything that is not a fixture line, a
+    failing bats or none on PATH is an error: the list is never made up, and never left short."""
     if not repository:
         raise RuntimeError('--run <repository> or BATS_REPOSITORY (the package repository) is needed for bats fixtures --list-affected')
     work = environment.get('QUIRE_STATIC_WORK') or os.path.join(
         environment.get('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache'), 'quire-static')
     command = ['bats', 'fixtures', 'tests/static', '--work', work, '--memo', os.path.join(work, 'memo'),
                '--repository', repository, '--list-affected'] + paths
+    if line_bytes(command) >= FIXTURES_LINE_BOUND:
+        # keyword: fixtures-line-limit (quire#1401): bats refuses the line (exit 2), and it has no other way to
+        # take the paths, so the list is every fixture, as bats's own listing with no memo is: never short
+        return None, selection.fixture_members(selection.Tree(ROOT))
     try:
         done = run(command, cwd=ROOT, capture_output=True, text=True)
     except FileNotFoundError:
@@ -352,7 +370,11 @@ def local(groups, arguments):
         except RuntimeError as error:
             print(f'error: {error}', file=sys.stderr)
             return 1
-        print(f'{len(listed)} fixtures from `{" ".join(command[:3])} --list-affected` over {len(paths)} changed paths', file=sys.stderr)
+        if command is None:
+            print(f'{len(paths)} changed paths make a `bats fixtures --list-affected` line of {FIXTURES_LINE_BOUND} bytes or more, '
+                  f'the most bats fixtures reads (bats#659): every fixture ({len(listed)}), the static population whole', file=sys.stderr)
+        else:
+            print(f'{len(listed)} fixtures from `{" ".join(command[:3])} --list-affected` over {len(paths)} changed paths', file=sys.stderr)
     members = sorted(set(result['static']) | set(listed))
     if result['whole']:
         print('CI runs the whole static population for: ' + '; '.join(result['whole']), file=sys.stderr)
