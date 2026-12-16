@@ -253,8 +253,8 @@ fun sources_loop {l,lc,la,lt,lk:agz}{n:nat} .<n>.
   | source_file(names, path, rest) => let
       val () = audit_read(store, verdicts, missing, scopes, names, read_text(store, path, chunk, text), text, clean, pass)
     in sources_loop(store, rest, verdicts, missing, scopes, chunk, archive, text, clean, pass) end
-  | source_member(names, path, place, rest) => let
-      val () = audit_read(store, verdicts, missing, scopes, names, read_member(store, path, place, chunk, archive, text), text, clean, pass)
+  | source_member(names, path, rest) => let
+      val () = audit_read(store, verdicts, missing, scopes, names, read_member(store, path, names, chunk, archive, text), text, clean, pass)
     in sources_loop(store, rest, verdicts, missing, scopes, chunk, archive, text, clean, pass) end
 
 (* The run over the arguments args[0, n): true when it passes *)

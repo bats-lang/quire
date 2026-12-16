@@ -13,6 +13,8 @@ import {
 } from './helpers.js';
 import { requestsDone } from './quiet.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const empty = /Import an EPUB file/;
 
 /** A file handed to the app opens its book (#959): the reader shows it, and the library is back for the
@@ -466,7 +468,7 @@ test('a factory reset moves the library to the Trash and resets the settings, an
   const plain = await bg(page);
   await openBook(page, 'Ephemeral');
   await openSettings(page);
-  await page.getByRole('button', { name: 'Sepia', exact: true }).click();
+  await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
   await page.keyboard.press('Escape');
   await toLibrary(page);
   await expect.poll(() => bg(page)).not.toBe(plain);
@@ -854,7 +856,7 @@ test('the book menu leads with Read, groups its items and sets Move to Trash apa
   await importFiles(page, [epubFile({ title: 'Menu Book', author: 'M', rawChapters: chapters(2) })], 1);
   await bookMenu(page, 'Menu Book');
   const menu = page.getByRole('menu', { name: 'Book menu' });
-  await expect(menu.getByRole('menuitem')).toHaveText(['Read', 'Book info', 'Collections', 'Hide', 'Archive', 'Move to Trash']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Read', 'Book info', 'Collections', 'Add to Want to read', 'Hide', 'Archive', 'Move to Trash']);
   await expect(menu.getByRole('separator')).toHaveCount(1);
   expect(await menuItem(page, 'Move to Trash').evaluate(e => getComputedStyle(e).borderTopWidth)).toBe('1px');
   expect(await menuItem(page, 'Archive').evaluate(e => getComputedStyle(e).borderTopWidth)).toBe('0px');

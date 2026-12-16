@@ -209,6 +209,31 @@ implement ui_clear(id) = let
   val () = $D.destroy(document)
 in release_bytes(id_frozen, id_bytes) end
 
+(* The audio and video at and under element id, the copies CLONE_NODE made included, stop loading: a load under way
+   and one about to begin are aborted, so the URLs they read can be revoked in the same task (keyword: stop-media,
+   bats-lang/bridge#315) *)
+#pub fn ui_stop_media {id_len:pos | id_len < 256} (id: string id_len): void
+
+implement ui_stop_media(id) = let
+  val id_len = _length(id)
+  val @(id_frozen, id_bytes) = $A.freeze<byte>(_literal_bytes(id, id_len))
+  val document = $D.open_document($A.text_lit("bats-root"), 9)
+  val () = $D.stop_media(document, id_bytes, id_len)
+  val () = $D.destroy(document)
+in release_bytes(id_frozen, id_bytes) end
+
+(* Element id emptied, its audio and video stopped first, in one flush (keyword: stop-media) *)
+#pub fn ui_clear_media_stopped {id_len:pos | id_len < 256} (id: string id_len): void
+
+implement ui_clear_media_stopped(id) = let
+  val id_len = _length(id)
+  val @(id_frozen, id_bytes) = $A.freeze<byte>(_literal_bytes(id, id_len))
+  val document = $D.open_document($A.text_lit("bats-root"), 9)
+  val () = $D.stop_media(document, id_bytes, id_len)
+  val () = $D.remove_children(document, id_bytes, id_len)
+  val () = $D.destroy(document)
+in release_bytes(id_frozen, id_bytes) end
+
 (* ============================================================
    Attributes
    ============================================================ *)
@@ -354,7 +379,7 @@ in release_bytes(id_frozen, id_bytes) end
    so nothing can set a colour or anything else the stylesheet proves *)
 #pub datatype attr = AClass | ASelected | APressed | AValue | AControls
   | ATabindex | AValueNow | ACurrent | AGestureRegion | AHidden | ADescribedBy
-  | AChecked | ADir | ASheetSide | AExpanded | ALabel
+  | AChecked | ADir | ASheetSide | AExpanded | ALabel | ALook | ALayouts
 
 fn _attr_name (attribute: attr): $D.attribute =
   case+ attribute of
@@ -365,6 +390,8 @@ fn _attr_name (attribute: attr): $D.attribute =
   | AHidden() => $D.Aria("hidden") | ADescribedBy() => $D.Aria("describedby")
   | AChecked() => $D.Aria("checked") | ADir() => $D.Dir | ASheetSide() => $D.Data("side")
   | AExpanded() => $D.Aria("expanded") | ALabel() => $D.Aria("label")
+  | ALook() => $D.Data("look")
+  | ALayouts() => $D.Data("layouts")
 
 (* The attribute of element id: the literal value (non-empty) *)
 #pub fn ui_attr {id_len:pos | id_len < 256}{value_len:pos | value_len < 256}
@@ -765,6 +792,9 @@ datavtype control =
   | {class_len:pos | class_len < 256} CNamedByContent of (string class_len)
   (* a button that is a colour and no words, named by name (aria-label) *)
   | {class_len,name_len:pos | class_len < 256; name_len < 256} CSwatch of (string class_len, string name_len)
+  (* a swatch with its word shown under it, named by name, which holds
+     the word and says what the swatch chooses (#863) *)
+  | {class_len,word_len,name_len:pos | class_len < 256; word_len < 256; name_len < 256} CWordedSwatch of (string class_len, string word_len, string name_len)
   | {label_len:pos | label_len < 256} CMenuItem of (string label_len)
   | {label_len:pos | label_len < 256} CMenuChoice of (string label_len)
   (* a menu choice named by what is put in it (a collection's name) *)
@@ -802,6 +832,10 @@ fn _control {document_loc,parent_loc,id_loc:agz}{parent_len,id_len:pos | parent_
   | ~CSwatch(class_name, name) => let
       val () = _document_button(document, parent_bytes, parent_len, id_bytes, id_len, class_name)
     in _document_attr(document, id_bytes, id_len, $D.Aria("label"), name) end
+  | ~CWordedSwatch(class_name, word, name) => let
+      val () = _document_button(document, parent_bytes, parent_len, id_bytes, id_len, class_name)
+      val () = _document_attr(document, id_bytes, id_len, $D.Aria("label"), name)
+    in _document_text(document, id_bytes, id_len, word) end
   | ~CLinkOut(class_name, label) => let
       val () = $D.add_element(document, parent_bytes, parent_len, id_bytes, id_len, $D.A)
       val () = _document_attr(document, id_bytes, id_len, $D.Class, class_name)
@@ -1006,6 +1040,14 @@ in ui_text(summary_id, summary) end
   (parent: string parent_len, id: string id_len, class_name: string class_len, name: string name_len): void
 
 implement ui_swatch_btn(parent, id, class_name, name) = _control_literal(parent, id, CSwatch(class_name, name))
+
+(* A swatch that shows its word under the colour, named name: the word and
+   what it chooses ("Sepia" and "Sepia theme"), so the name is not only a
+   colour and holds the visible word (WCAG 2.5.3) (#863) *)
+#pub fn ui_worded_swatch_btn {parent_len,id_len:pos | parent_len < 256; id_len < 256}{class_len:pos | class_len < 256}{word_len,name_len:pos | word_len < 256; name_len < 256}
+  (parent: string parent_len, id: string id_len, class_name: string class_len, word: string word_len, name: string name_len): void
+
+implement ui_worded_swatch_btn(parent, id, class_name, word, name) = _control_literal(parent, id, CWordedSwatch(class_name, word, name))
 
 (* The error banner sits under a pushed screen's top bar while the screen
    is open (quire#502), so it never covers the bar's Back: its Dismiss,
@@ -1977,6 +2019,7 @@ implement ui_try_again_hide () = ui_show("library-try-again", false)
   | CardMenuRead
   | CardMenuInfo
   | CardMenuCollections
+  | CardMenuWant
   | CardMenuHide
   | CardMenuArchive
   | CardMenuTrash
@@ -1988,6 +2031,7 @@ implement card_menu_control_id (control) =
   | CardMenuRead() => "card-menu-read"
   | CardMenuInfo() => "card-menu-info"
   | CardMenuCollections() => "card-menu-collections"
+  | CardMenuWant() => "card-menu-want"
   | CardMenuHide() => "card-menu-hide"
   | CardMenuArchive() => "card-menu-archive"
   | CardMenuTrash() => "card-menu-trash"
@@ -1998,7 +2042,8 @@ fn _card_menu_control_after (control: card_menu_control): $R.option(card_menu_co
   | CardMenuRestore() => $R.some(CardMenuRead())
   | CardMenuRead() => $R.some(CardMenuInfo())
   | CardMenuInfo() => $R.some(CardMenuCollections())
-  | CardMenuCollections() => $R.some(CardMenuHide())
+  | CardMenuCollections() => $R.some(CardMenuWant())
+  | CardMenuWant() => $R.some(CardMenuHide())
   | CardMenuHide() => $R.some(CardMenuArchive())
   | CardMenuArchive() => $R.some(CardMenuTrash())
   | CardMenuTrash() => $R.none()
@@ -2017,7 +2062,7 @@ end
 
 (* The control whose id is bytes[at, n), if it is one *)
 #pub fn ui_card_menu_control {l:agz}{n:nat}{at:nat} (bytes: !$A.arr(byte, l, n), n: int n, at: int at): $R.option(card_menu_control)
-implement ui_card_menu_control (bytes, n, at) = _card_menu_control_from(bytes, n, at, CardMenuRestore(), 6)
+implement ui_card_menu_control (bytes, n, at) = _card_menu_control_from(bytes, n, at, CardMenuRestore(), 7)
 
 (* A book's collections' menu: a new one, done, or its backdrop, each by its element's id (collections_control_id) *)
 #pub datatype collections_control =
@@ -2134,6 +2179,7 @@ implement ui_library_search_control (bytes, n, at) = _library_search_control_fro
   | MenuAbout
   | MenuInstall
   | MenuStats
+  | MenuBookshelf
   | MenuWords
   | MenuCatalogues
   | MenuHidden
@@ -2150,6 +2196,7 @@ implement library_menu_control_id (control) =
   | MenuAbout() => "menu-about"
   | MenuInstall() => "menu-install"
   | MenuStats() => "menu-stats"
+  | MenuBookshelf() => "menu-bookshelf"
   | MenuWords() => "menu-words"
   | MenuCatalogues() => "menu-catalogues"
   | MenuHidden() => "menu-hidden"
@@ -2165,7 +2212,8 @@ fn _library_menu_control_after (control: library_menu_control): $R.option(librar
   | MenuSync() => $R.some(MenuAbout())
   | MenuAbout() => $R.some(MenuInstall())
   | MenuInstall() => $R.some(MenuStats())
-  | MenuStats() => $R.some(MenuWords())
+  | MenuStats() => $R.some(MenuBookshelf())
+  | MenuBookshelf() => $R.some(MenuWords())
   | MenuWords() => $R.some(MenuCatalogues())
   | MenuCatalogues() => $R.some(MenuHidden())
   | MenuHidden() => $R.some(MenuArchived())
@@ -2188,7 +2236,7 @@ end
 
 (* The control whose id is bytes[at, n), if it is one *)
 #pub fn ui_library_menu_control {l:agz}{n:nat}{at:nat} (bytes: !$A.arr(byte, l, n), n: int n, at: int at): $R.option(library_menu_control)
-implement ui_library_menu_control (bytes, n, at) = _library_menu_control_from(bytes, n, at, MenuSettings(), 12)
+implement ui_library_menu_control (bytes, n, at) = _library_menu_control_from(bytes, n, at, MenuSettings(), 13)
 
 (* The sort and view menu's choices, done, and its backdrop, each by its element's id (sort_menu_control_id) *)
 #pub datatype sort_menu_control =
@@ -2291,6 +2339,48 @@ end
 (* The control whose id is bytes[at, n), if it is one *)
 #pub fn ui_stats_control {l:agz}{n:nat}{at:nat} (bytes: !$A.arr(byte, l, n), n: int n, at: int at): $R.option(stats_control)
 implement ui_stats_control (bytes, n, at) = _stats_control_from(bytes, n, at, StatsGoalOff(), 7)
+
+(* The bookshelf's looks, done, and its backdrop, each by its element's id (bookshelf_control_id; keyword: bookshelf) *)
+#pub datatype bookshelf_control =
+  | BookshelfLookDark
+  | BookshelfLookPale
+  | BookshelfLookPainted
+  | BookshelfDone
+  | BookshelfPanel
+
+#pub fn bookshelf_control_id (control: bookshelf_control): [id_len:pos | id_len < 256] string id_len
+implement bookshelf_control_id (control) =
+  case+ control of
+  | BookshelfLookDark() => "bookshelf-look-dark"
+  | BookshelfLookPale() => "bookshelf-look-pale"
+  | BookshelfLookPainted() => "bookshelf-look-painted"
+  | BookshelfDone() => "bookshelf-done"
+  | BookshelfPanel() => "bookshelf-panel"
+
+(* The control after control, in the order the decoder tries them *)
+fn _bookshelf_control_after (control: bookshelf_control): $R.option(bookshelf_control) =
+  case+ control of
+  | BookshelfLookDark() => $R.some(BookshelfLookPale())
+  | BookshelfLookPale() => $R.some(BookshelfLookPainted())
+  | BookshelfLookPainted() => $R.some(BookshelfDone())
+  | BookshelfDone() => $R.some(BookshelfPanel())
+  | BookshelfPanel() => $R.none()
+
+(* The first of control and the controls after it (fuel of them at
+   most) whose id is bytes[at, n) *)
+fun _bookshelf_control_from {l:agz}{n:nat}{at:nat}{fuel:nat} .<fuel>. (bytes: !$A.arr(byte, l, n), n: int n, at: int at, control: bookshelf_control, fuel: int fuel): $R.option(bookshelf_control) = let
+  val id = bookshelf_control_id(control)
+in
+  if _id_is(bytes, n, at, id, g1u2i(string1_length(id)), 0) then $R.some(control)
+  else if fuel <= 0 then $R.none()
+  else case+ _bookshelf_control_after(control) of
+    | ~$R.some(next) => _bookshelf_control_from(bytes, n, at, next, fuel - 1)
+    | ~$R.none() => $R.none()
+end
+
+(* The control whose id is bytes[at, n), if it is one *)
+#pub fn ui_bookshelf_control {l:agz}{n:nat}{at:nat} (bytes: !$A.arr(byte, l, n), n: int n, at: int at): $R.option(bookshelf_control)
+implement ui_bookshelf_control (bytes, n, at) = _bookshelf_control_from(bytes, n, at, BookshelfLookDark(), 5)
 
 (* The dictionaries' done, and its backdrop, each by its element's id (dictionaries_control_id) *)
 #pub datatype dictionaries_control =
@@ -2534,6 +2624,9 @@ implement ui_sync_offer_control (bytes, n, at) = _sync_offer_control_from(bytes,
   | ThemeDark
   | ThemeNight
   | ThemeGrey
+  | DesignDevice
+  | DesignMaterial
+  | DesignApple
   | LayoutPages
   | LayoutScroll
   | ColumnsAuto
@@ -2579,6 +2672,9 @@ implement typography_control_id (control) =
   | ThemeDark() => "theme-dark"
   | ThemeNight() => "theme-night"
   | ThemeGrey() => "theme-grey"
+  | DesignDevice() => "design-device"
+  | DesignMaterial() => "design-material"
+  | DesignApple() => "design-apple"
   | LayoutPages() => "layout-pages"
   | LayoutScroll() => "layout-scroll"
   | ColumnsAuto() => "columns-auto"
@@ -2623,7 +2719,10 @@ fn _typography_control_after (control: typography_control): $R.option(typography
   | ThemeSepia() => $R.some(ThemeDark())
   | ThemeDark() => $R.some(ThemeNight())
   | ThemeNight() => $R.some(ThemeGrey())
-  | ThemeGrey() => $R.some(LayoutPages())
+  | ThemeGrey() => $R.some(DesignDevice())
+  | DesignDevice() => $R.some(DesignMaterial())
+  | DesignMaterial() => $R.some(DesignApple())
+  | DesignApple() => $R.some(LayoutPages())
   | LayoutPages() => $R.some(LayoutScroll())
   | LayoutScroll() => $R.some(ColumnsAuto())
   | ColumnsAuto() => $R.some(ColumnsOne())

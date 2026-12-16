@@ -254,7 +254,7 @@ RULES = [
     Rule('the pre-push hook', ['.githooks/**'], NONE, only_checkers),
     # The static tests
     Rule('a static fixture', ['tests/static/accept/*/**', 'tests/static/reject/*/**'], NONE, static_fixture),
-    Rule('the solver fixtures', ['tests/static/solver.py', 'tests/static/solver/**'], NONE, only_solver),
+    Rule('the solver fixtures', ['tests/static/solver/**'], NONE, only_solver),
     # The proofs audit and its verdicts (the audit, lints/proofs_audit, and its cases are `checkers`; the verdicts
     # name the solver fixtures, and the fixtures are written from the same sources: tools/solver-fixtures)
     Rule('the proofs audit', ['tests/static/lints/src/proofs_*.bats', 'tests/static/lints/src/bin/proofs_audit.bats',
@@ -351,7 +351,7 @@ def plan(groups, changes, tree, mutation_runs):
         chosen = [member for member in members
                   if not member.startswith('mutation/') and (picked.static == ALL or member in picked.static)]
         # every member needs the compiler's setup: `checkers` reads the package repository
-        # (page_state_no_value.py and lints/proofs_audit --lock read the package repository, quire#1156)
+        # (lints/page_state_no_value and lints/proofs_audit --lock read the package repository, quire#1156)
         result['static'][group] = {'members': ' '.join(chosen), 'bats': bool(chosen)}
     return result
 

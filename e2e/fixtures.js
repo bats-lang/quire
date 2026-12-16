@@ -4,6 +4,7 @@
  * here (global-setup.js checks it).
  */
 
+import { testBegan } from './budget-wait.js';
 import { test as base, expect } from '@playwright/test';
 import { stallWatch } from './stall-capture.js';
 import { pageDom, pageState } from './evidence.js';
@@ -145,6 +146,7 @@ const idleWatch = { watchContext() {}, markFailed() {}, async settle() {}, async
 
 export const test = base.extend({
   stallWatch: [async ({ browser }, use, testInfo) => {
+    testBegan(testInfo);
     if (noStallWatch()) { await use(idleWatch); return; }
     const watch = stallWatch(browser, testInfo);
     // the browser's trace ring is on or the run fails here, by name (a @serial test records nothing)

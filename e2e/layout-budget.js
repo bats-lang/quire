@@ -9,15 +9,18 @@
 //
 // The measure is `bareFrameMs`, Chrome's own time to lay out and draw a copy
 // of the page's DOM here and now, so a slow runner is slow in it as in the
-// page. It is read once, before the test has made a mark, and a layout once
-// marks exist costs more than it (#600, 2026-12-08): the failing run read
+// page. It is read as the test begins, before it has made a mark, and again
+// at each `follow` (below), and a layout once marks exist costs more than the
+// reading taken before them (#600, 2026-12-08): the failing run read
 // 1.85 s, and its 24 layouts in the four highlight rounds took 2.3 to 3.2 s
 // each (61 s for the rounds; the 83 s the first model gave the whole test was
 // below its 90 s floor, and the test needed 98.5 s). So the budget is made
 // from the layouts the test will do: each one a step of the test is answered
 // after, counted by the test (`markedLayouts` where marks exist, `layouts`
 // before them), at the cost the reading gives, the marked ones MARKED_TIMES
-// as much (3.2 / 1.85 = 1.7, given 2). Nothing is read of the machine's
+// as much (3.2 / 1.85 = 1.7, given 2). One reading at the start did not hold
+// either (#1389: the load of the runner grew after it), so the test reads the
+// layout again where its state changes. Nothing is read of the machine's
 // speed but the layout itself, and nothing waits for a time to pass.
 //
 // The time Playwright takes after a failed test (the 37.9 s of After Hooks,
@@ -41,26 +44,44 @@ export function testBudgetMs({ currentMs, elapsedMs, layoutMs, layouts, markedLa
 }
 
 /** Measures the layout the page is in and makes the test's budgets from it:
-    the test's timeout (set once, never lowered) and the timeout of an
-    assertion that follows a layout. Notes what was measured in the test's
-    attachments, so a failure shows the layout it was given.
+    the test's timeout (set here and again at each `follow`, never lowered)
+    and the timeout of an assertion that follows a layout. Notes what was
+    measured in the test's attachments, so a failure shows the layout it was
+    given.
     `layouts` and `markedLayouts` are what the test counts it will do (see
     above). `startedAt` is `Date.now()` taken as the test began: Playwright's timeout
-    counts from there, so what has run already is part of it. */
+    counts from there, so what has run already is part of it.
+
+    One reading is a prediction, and the load of the runner changes while the
+    test runs (#1389: four workers run this spec's tests side by side, the
+    reading of 1.14 s was taken before the other three had begun their
+    layouts, and the layouts that followed took 3.5 s on the same four cores).
+    So the budget is made again where the test says its state changed:
+    `follow(page, { layouts, markedLayouts })` reads the layout as it is now,
+    in the arrangement and with the marks the page has now, and sets the
+    budgets for what is left to do (the counts are the ones left). The layout
+    taken is the largest read so far, so a budget only grows. */
 export async function layoutBudget(page, testInfo, startedAt, { floorExpectMs = 15000, layouts = 0, markedLayouts = 0 } = {}) {
-  const first = await bareFrameMs(page); // the first read includes warming up: the larger
-  const warm = await bareFrameMs(page);
-  const layoutMs = Math.max(first, warm);
-  // the budgets take the layout as LAYOUT_CAP_MS bounds it (helpers.js), so a
-  // reading of a minute gives the timeouts of 30 s, not of a minute
-  const cappedMs = layoutCapped(layoutMs);
-  const elapsedMs = Date.now() - startedAt;
-  const expectMs = stepExpectMs(layoutMs, floorExpectMs);
-  const testMs = testBudgetMs({ currentMs: testInfo.timeout, elapsedMs, layoutMs, layouts, markedLayouts });
-  testInfo.setTimeout(testMs);
-  await testInfo.attach('layout-budget.json', {
-    body: JSON.stringify({ firstFrameMs: first, warmFrameMs: warm, layoutMs, layoutCappedMs: cappedMs, expectMs, testMs, elapsedMs }, null, 2),
-    contentType: 'application/json',
-  });
-  return { layoutMs, expectMs, testMs };
+  const budget = { layoutMs: 0, expectMs: floorExpectMs, testMs: testInfo.timeout };
+  const readings = [];
+  async function follow(pageNow, left, reads) {
+    for (let read = 0; read < reads; read++) readings.push(await bareFrameMs(pageNow)); // the first read includes warming up: the larger is taken
+    const layoutMs = Math.max(budget.layoutMs, ...readings.slice(-reads));
+    // the budgets take the layout as LAYOUT_CAP_MS bounds it (helpers.js), so a
+    // reading of a minute gives the timeouts of 30 s, not of a minute
+    const cappedMs = layoutCapped(layoutMs);
+    const elapsedMs = Date.now() - startedAt;
+    const expectMs = stepExpectMs(layoutMs, floorExpectMs);
+    const testMs = testBudgetMs({ currentMs: testInfo.timeout, elapsedMs, layoutMs, layouts: left.layouts, markedLayouts: left.markedLayouts });
+    testInfo.setTimeout(testMs);
+    Object.assign(budget, { layoutMs, expectMs, testMs });
+    await testInfo.attach(`layout-budget-${readings.length}.json`, {
+      body: JSON.stringify({ readingsMs: [...readings], layoutMs, layoutCappedMs: cappedMs, expectMs, testMs, elapsedMs, left }, null, 2),
+      contentType: 'application/json',
+    });
+    return budget;
+  }
+  await follow(page, { layouts, markedLayouts }, 2);
+  budget.follow = (pageNow, left) => follow(pageNow, { layouts: left.layouts ?? 0, markedLayouts: left.markedLayouts ?? 0 }, 1);
+  return budget;
 }

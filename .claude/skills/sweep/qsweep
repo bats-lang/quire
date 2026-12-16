@@ -38,16 +38,16 @@ if [ "$1" = push ]; then shift; r=$(_pressure); echo "$r"; case "$r" in "runner 
 # whose checks are only partly created has no green `check` yet), no commit status is red, and mergeable_state is clean or blocked (blocked is the state of a head whose only missing
 # requirement is the review; dirty is a fix, and unknown, behind, draft, unstable and has_hooks wait). A job that ended skipped or neutral is counted and printed (skipped=N), and
 # passes only because the aggregate `check` is green: a job `check` needs cannot be skipped under a green `check`.
-# A gh call that fails is not dropped: the repository prints its own ERROR line and the NEXT line says it is incomplete (row 19: every repository is read).
+# A gh call that fails is not dropped: the repository prints its own ERROR line and the UNREAD line names it (row 19: every repository is read).
 _errfile=/tmp/qsweep-err.$$; _unread=""
 # `qsweep repositories` prints the repositories besides quire that the sweep reads (SKILL.md names this command, not a copy of the list)
 if [ "$1" = repositories ]; then echo "$_repositories"; exit 0; fi
 _gh(){ gh api "$@" 2>"$_errfile"; }   # gh's own message of a failed call stays in $_errfile; _why prints it
 _why(){ head -c 160 "$_errfile" | tr '\n' ' '; }
-_read_pr(){  # $1 repository, $2 PR number: sets _st _sha _ref _t _am _created _total _pend _skipped _fails _checkok _badstatus _rv; a failing call returns 1
+_read_pr(){  # $1 repository, $2 PR number: sets _st _sha _ref _t _am _total _pend _skipped _fails _checkok _badstatus _rv; a failing call returns 1
   local r=$1 n=$2 j cr
-  j=$(_gh "repos/bats-lang/$r/pulls/$n" --jq '[.mergeable_state,.head.sha,.head.ref,.title[0:55],.auto_merge!=null,.created_at]|@tsv') || return 1
-  _st=$(echo "$j" | cut -f1); _sha=$(echo "$j" | cut -f2); _ref=$(echo "$j" | cut -f3); _t=$(echo "$j" | cut -f4); _am=$(echo "$j" | cut -f5); _created=$(echo "$j" | cut -f6)
+  j=$(_gh "repos/bats-lang/$r/pulls/$n" --jq '[.mergeable_state,.head.sha,.head.ref,.title[0:55],.auto_merge!=null]|@tsv') || return 1
+  _st=$(echo "$j" | cut -f1); _sha=$(echo "$j" | cut -f2); _ref=$(echo "$j" | cut -f3); _t=$(echo "$j" | cut -f4); _am=$(echo "$j" | cut -f5)
   cr=$(_gh "repos/bats-lang/$r/commits/$_sha/check-runs?per_page=100") || return 1
   _fails=$(echo "$cr" | jq -r '[.check_runs[]|select(.conclusion=="failure" or .conclusion=="cancelled" or .conclusion=="timed_out" or .conclusion=="action_required" or .conclusion=="startup_failure" or .conclusion=="stale")|.name]|join(",")')
   _pend=$(echo "$cr" | jq '[.check_runs[]|select(.status!="completed")]|length')
@@ -73,15 +73,10 @@ _judge_pr(){  # sets _ready from what _read_pr read
   elif [ "$_rv" = "approved-this-head" ]; then _ready=REVIEWED-approved
   else _ready=READY-FOR-REVIEW; fi
 }
-# the candidates of the NEXT line, one per line "<created_at> <repository>#<number>", for quire and the libraries together: the line is ordered oldest first by the
-# PR's creation date across all repositories (pitboss rules.md, Agents and slots: "As always inside each category, go by oldest"), not by the API's order or by repository
-_cand_fix=""; _cand_review=""
-_order(){ printf '%s' "$1" | sort | awk '{printf " %s",$2}'; }
 _quire_numbers=$(_gh "repos/bats-lang/quire/pulls?state=open&per_page=50" --jq '.[].number') || { echo "quire ERROR reading the open pull requests: $(_why)"; _unread="$_unread quire"; }
 for n in $_quire_numbers; do
   if ! _read_pr quire $n; then echo "#$n ERROR reading the pull request: $(_why)"; _unread="$_unread quire#$n"; continue; fi
   _judge_pr
-  case $_ready in FIX-NEEDED) _cand_fix="$_cand_fix$_created quire#$n"$'\n';; READY-FOR-REVIEW) _cand_review="$_cand_review$_created quire#$n"$'\n';; esac
   echo "#$n [$_st] auto-merge=$_am checks=$_total pending=$_pend skipped=$_skipped fails=[$_fails] statuses-red=[$_badstatus] review=$_rv $_ready $_t ($_ref)"
 done
 
@@ -89,8 +84,6 @@ _lap "quire PRs done"
 # every library repo quire's agents change: each open PR read by the same _read_pr and _judge_pr as quire's, so the same checks, the same review form
 # (gated `## Adversarial review`) and the same states.
 # READY-TO-MERGE = REVIEWED-approved and mergeable_state clean: merge it now (do not wait for an event: none arrives).
-# The same one order as the quire PRs above (quire#751, row 19): a library PR with a red check, a conflict or a changes-needed review for its head
-# is a fix; one with every check finished and green and no review of its head is a review. They are added to the NEXT line printed after this loop.
 # The repositories (one list, `_repositories`, which `qsweep repositories` prints; SKILL.md points there): the libraries and the tools agents change.
 for r in $_repositories; do
   _numbers=$(_gh "repos/bats-lang/$r/pulls?state=open&per_page=20" --jq '.[].number') || { echo "$r ERROR reading the open pull requests: $(_why)"; _unread="$_unread $r"; continue; }
@@ -101,18 +94,18 @@ for r in $_repositories; do
     gate=$(_gh "repos/bats-lang/$r/commits/$_sha/status" --jq '[.statuses[]|select(.context=="adversarial-review")]|first|if .==null then "none" else .state+": "+.description end') || gate="ERROR $(_why)"
     # READY-TO-MERGE: every check finished and green (the same rule as a review), clean, and an approval of this very head
     merge=""; [ "$_ready" = REVIEWED-approved ] && [ "$_st" = clean ] && merge=" READY-TO-MERGE"
-    case $_ready in FIX-NEEDED) _cand_fix="$_cand_fix$_created $r#$n"$'\n';; READY-FOR-REVIEW) _cand_review="$_cand_review$_created $r#$n"$'\n';; esac
     echo "$r #$n [$_st] checks=$_total pending=$_pend skipped=$_skipped fails=[$_fails] statuses-red=[$_badstatus] review=$_rv gate=[$gate] $_ready$merge $_t ($_ref)"
   done
 done
-# a repository or a PR whose call failed was not read: the NEXT line below is incomplete and says so (it never lists a PR it could not read as if nothing were there)
-[ -n "$_unread" ] && echo "UNREAD (the NEXT line is incomplete; look at these by hand):$_unread"
+# a repository or a PR whose call failed was not read: it is named here, never left out as if nothing were there
+[ -n "$_unread" ] && echo "UNREAD (look at these by hand):$_unread"
 rm -f "$_errfile"
-# the one NEXT line: the quire PRs and the library PRs together, a fix before a review before a new ticket (pitboss rules.md, Agents and slots), each category oldest first
-if [ -n "$_cand_fix" ]; then echo "NEXT FOR A FREE SLOT: a fix (an author; any author) for$(_order "$_cand_fix")"
-elif [ -n "$_cand_review" ]; then echo "NEXT FOR A FREE SLOT: a review (not by the author) of$(_order "$_cand_review")"
-else echo "NEXT FOR A FREE SLOT: the oldest ticket of the highest priority (pitboss rules.md, Tickets)"; fi
-# `qsweep prs` stops here: the pull request lines and the NEXT line only (the tests run it against a fixture gh)
+# the NEXT lines are `pitboss next` of quire and the repositories the sweep reads, as it prints them: the one order of work is pitboss's (pitboss#654), and qsweep
+# orders nothing itself (quire#1374: its own order, by the PRs' age with no priority, put an older p2 fix before a newer p1 one)
+_next="--repo bats-lang/quire"; for r in $_repositories; do _next="$_next --repo bats-lang/$r"; done
+echo "NEXT FOR A FREE SLOT (pitboss next, first line first):"
+uvx --from git+https://github.com/dev-skill-up/pitboss@main pitboss next $_next || echo "NEXT FOR A FREE SLOT: pitboss next failed (exit $?): no order was read"
+# `qsweep prs` stops here: the pull request lines and the NEXT lines only (the tests run it against a fixture gh and a fixture pitboss)
 [ "$1" = prs ] && exit 0
 _lap "library PRs done"
 _pressure
@@ -227,6 +220,5 @@ echo "SWEEP REMINDER: check whether any ticket is closeable (its work merged: re
 echo "SWEEP REMINDER: the rows of the slot ledger are the agents that run, each always filled; a free slot is refilled the same turn. Run slots set at every spawn and slots free at every hand-back, in the same turn"
 echo "SWEEP REMINDER: check whether any open ticket holds genuinely several unrelated changes, or pieces in another repository, or a split the owner approved: only then break it up, before work, into the fewest tickets that reason forces (original closed with Broken into #a #b, pieces inherit priority); size, call sites and the number of Done-when items are never a reason (pitboss rules.md, Tickets)"
 echo "SWEEP REMINDER: check whether any blocked ticket is unblocked (read the PR or ticket it says it waits for; if that merged or closed, say so on the ticket and make it workable)"
-echo "SWEEP REMINDER: order for a free slot (pitboss rules.md, Agents and slots): (1) a fix, by an author (any author, not necessarily the one who wrote the PR), for a review that asked for changes, a red CI, or a merge conflict; (2) a review of a PR green on its exact head; (3) the oldest ticket of the highest priority (pitboss rules.md, Tickets); oldest first inside each step. Never a new ticket while a changes-needed review, a red CI or a merge conflict waits for its fix, or a green PR waits for its reviewer"
 echo "SWEEP REMINDER: workers never wait for CI (owner, 2026-10-20T04:22:32Z: \"Standing rule: agents don't wait for check. They hand back, and trust you to continue the process.\"): every brief says push, then hand back at once with PR, head sha and local runs. The orchestrator watches the checks and continues; a worker found waiting is told to hand back"
 slots show

@@ -23,6 +23,9 @@
 #pub stadef NAME_ARRAY = 1024
 #pub macdef NAME_ARRAY = 1024
 #pub macdef SMALL_TEXT_MOST = 65536
+(* A published archive read whole (lints/page_state_no_value): one byte under the array package's bound of an allocation *)
+#pub stadef LARGE_TEXT_MOST = 1048575
+#pub macdef LARGE_TEXT_MOST = 1048575
 
 (* The bytes the lints compare with, by their ASCII names *)
 #pub macdef BYTE_NUL = 0
@@ -270,6 +273,16 @@ implement path_end_free (at) =
   | small_too_large of ()
   | small_changed of () (* the read gave another count of bytes than the size said: the file grew or shrank *)
 
+#pub fn small_text_free (text: small_text): void
+
+implement small_text_free (text) =
+  case+ text of
+  | ~small_ok(bytes, _) => $A.free<byte>(bytes)
+  | ~small_absent() => ()
+  | ~small_unreadable(_) => ()
+  | ~small_too_large() => ()
+  | ~small_changed() => ()
+
 (* A path that names nothing (or a directory, or goes through a file) is absent, as os.path.isfile says; any other failure is its own *)
 #pub fn small_of_error (error: $F.io_error): small_text
 
@@ -280,13 +293,14 @@ implement small_of_error (error) =
   | $F.IsADirectory() => small_absent()
   | _ => small_unreadable(error)
 
-fn small_in_fd (fd: $F.fd): small_text =
+(* The file read whole when it is at most `most` bytes (SMALL_TEXT_MOST, or LARGE_TEXT_MOST for an archive) *)
+fn small_in_fd {most:nat | most <= LARGE_TEXT_MOST} (fd: $F.fd, most: int most): small_text =
   case+ $F.fd_size(fd) of
   | ~$R.err(error) => let
       val () = $R.discard<int><$F.io_error>($F.file_close(fd))
     in small_of_error(error) end
   | ~$R.ok(file_size) =>
-    if file_size > SMALL_TEXT_MOST then let
+    if file_size > most then let
       val () = $R.discard<int><$F.io_error>($F.file_close(fd))
     in small_too_large() end
     else let
@@ -317,7 +331,21 @@ implement read_small (path) = let
 in
   case+ opened of
   | ~$R.err(error) => small_of_error(error)
-  | ~$R.ok(fd) => small_in_fd(fd)
+  | ~$R.ok(fd) => small_in_fd(fd, SMALL_TEXT_MOST)
+end
+
+(* The file at the path (consumed), read whole, at most LARGE_TEXT_MOST bytes (a published archive) *)
+#pub fn read_large {l:agz} (path: $A.arr(byte, l, PATH_ARRAY)): small_text
+
+implement read_large (path) = let
+  val @(fz, bv) = $A.freeze<byte>(path)
+  val opened = $F.file_open(bv, PATH_ARRAY, $F.ReadOnly(), $F.OpenExisting(), 0)
+  val () = $A.drop<byte>(fz, bv)
+  val () = $A.free<byte>($A.thaw<byte>(fz))
+in
+  case+ opened of
+  | ~$R.err(error) => small_of_error(error)
+  | ~$R.ok(fd) => small_in_fd(fd, LARGE_TEXT_MOST)
 end
 
 (* ============================================================

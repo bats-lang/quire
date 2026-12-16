@@ -59,8 +59,8 @@ export async function sizeRange(page) {
 /** Chooses a theme (Light, Dark, Sepia, Grey, Night) in the reading settings and waits until the page is in it */
 export async function chooseTheme(page, name) {
   await openReadingSettings(page, 'Look');
-  await readingSettings(page).getByRole('group', { name: 'Theme', exact: true }).getByRole('button', { name, exact: true }).click();
-  await expect(readingSettings(page).getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await readingSettings(page).getByRole('group', { name: 'Theme', exact: true }).getByRole('button', { name: `${name} theme`, exact: true }).click();
+  await expect(readingSettings(page).getByRole('button', { name: `${name} theme`, exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Escape');
   await expect(readingSettings(page)).toBeHidden();
 }

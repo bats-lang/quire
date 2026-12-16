@@ -218,6 +218,47 @@ test('leaving the chapter stops what plays and revokes the URLs, and so does clo
   expect(errors).toEqual(Array(revokedProbes).fill('console: Failed to load resource: net::ERR_FILE_NOT_FOUND'));
 });
 
+// The turn sheet's copy of the page clones the chapter's audio and video with their URLs, and each clone schedules its
+// resource selection as a task of its own. A book closed in the task that inserts the copy clears the copy and revokes
+// the URLs before those tasks run, so each clone that was not stopped fetches a revoked URL (net::ERR_FILE_NOT_FOUND;
+// quire#1398, bats-lang/bridge#315, keyword: stop-media). The close is made in that task: a MutationObserver's callback
+// runs as a microtask of the insertion, before any media task, so no clone's loadstart has fired. A control element
+// given a URL that is already revoked is made after it, and the browser runs media tasks in order, so its error comes
+// after any of the clones'
+test('a book closed as the turn copy is made fetches no revoked URL (#1398)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, mediaBooks.play.opts);
+  await expect(bookPage(page).locator('audio').first()).toHaveAttribute('src', /^blob:/);
+  await barsUp(page);
+  await control(page, 'Next chapter').click();
+  await expect.poll(() => bookPage(page).evaluate(doc => doc.innerText)).toContain('The second chapter has no media.');
+  await page.evaluate(() => {
+    window.closedOnCopy = false;
+    const sheet = document.getElementById('turn-sheet');
+    const observer = new MutationObserver(() => {
+      if (!document.getElementById('turn-copy')?.querySelector('audio, video')) return;
+      observer.disconnect();
+      window.closedOnCopy = true;
+      document.getElementById('back-to-library').click();
+    });
+    observer.observe(sheet, { childList: true });
+  });
+  await barsUp(page);
+  await control(page, 'Previous chapter').click();
+  await expect.poll(() => page.evaluate(() => window.closedOnCopy)).toBe(true);
+  await expect(page.locator('#library-title')).toBeVisible();
+  await page.evaluate(() => new Promise(resolve => {
+    const url = URL.createObjectURL(new Blob(['control'], { type: 'audio/ogg' }));
+    URL.revokeObjectURL(url);
+    const audio = document.createElement('audio');
+    audio.addEventListener('error', resolve, { once: true });
+    audio.src = url;
+    document.body.append(audio);
+  }));
+  // the control's own fetch is the one failed load
+  expect(errors).toEqual(['console: Failed to load resource: net::ERR_FILE_NOT_FOUND']);
+});
+
 test('audio that cannot be read, and a poster the book lacks or cannot read, say so on the element (#450)', async ({ page }) => {
   const errors = await start(page);
   await readBook(page, mediaBooks.unplayable.opts);

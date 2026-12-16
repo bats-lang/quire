@@ -17,7 +17,8 @@
 import { createServer } from 'node:http';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter } from 'node:events';
+import { mock } from 'node:test';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test, expect } from './fixtures.js';
@@ -26,11 +27,13 @@ import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
-import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, wanted } from './flight-recorder.js';
-import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, READ_MOST, TEARDOWN_MOST_MS, whichExecutable } from './stall-capture.js';
+import { LOOP_MODULE, calibrate } from './calibration.js';
+import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
+import { ended, eventOf, gate, untilEvent, whenEnded } from './budget-wait.js';
+import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
 
-/** Resolves when the child has been started (its program is running). */
-const started = (child) => once(child, 'spawn');
+/** Resolves when the child has been started (its program is running): a wait of untilEvent, under the test's budget. */
+const started = (testInfo, child) => eventOf(testInfo, child, 'spawn', 'the child did not start');
 
 const LOOPS = `<!doctype html><title>Endless loops</title><script>
 function spinForever() { let turns = 0; for (;;) { turns += 1; } }
@@ -49,9 +52,9 @@ async function startLoop(page, stallWatch, expression) {
 }
 
 /** startLoop, resolved when the page is in the loop: it says so (a console message reaches this process while the page loops). */
-async function startLoopHeard(page, stallWatch) {
+async function startLoopHeard(page, stallWatch, testInfo) {
   await page.setContent(LOOPS);
-  const heard = page.waitForEvent('console', (message) => message.text() === 'spinning');
+  const heard = eventOf(testInfo, page, 'console', 'the page said spinning', undefined, (message) => message.text() === 'spinning');
   const session = await stallWatch.session(page);
   await session.send('Runtime.evaluate', { expression: 'setTimeout(spinForeverAnnounced, 0)' });
   await heard;
@@ -66,7 +69,7 @@ async function endLoop(page, stallWatch) {
   const session = await stallWatch.session(page);
   // the terminate command interrupts running script, so it is answered
   await session.send('Runtime.terminateExecution');
-  await expect.poll(() => page.evaluate(() => 1)).toBe(1);
+  await expect.poll(() => page.evaluate(() => 1), { timeout: 0 }).toBe(1);
 }
 
 /**
@@ -189,9 +192,9 @@ function expectLibraryFramesNamed(frames) {
   expect(library.some((frame) => namedFrame(frame.text)), `a named frame among ${library.map((frame) => frame.text.slice(0, 60)).join(' | ')}`).toBe(true);
 }
 
-test('a page in an endless script loop is captured, and gdb is not attached to it', async ({ page, stallWatch }) => {
+test('a page in an endless script loop is captured, and gdb is not attached to it', { tag: '@serial' }, async ({ page, stallWatch }) => {
   await startLoop(page, stallWatch, 'setTimeout(spinForever, 0)');
-  const capture = await stallWatch.next(page, 20000);
+  const capture = await stallWatch.next(page);
   expect(capture.reason).toContain('did not answer');
   expect(capture.evaluate.answered).toBe(false);
   await endLoop(page, stallWatch);
@@ -231,21 +234,22 @@ test('the pointer calls of the client: a click in flight, a button held, a move 
   expect(inputCalls(undefined).pressing()).toBe(false);
 });
 
-test('a page\'s recent console messages, errors and requests are in its capture, with the requests in flight (#575)', async ({ page, stallWatch }) => {
+test('a page\'s recent console messages, errors and requests are in its capture, with the requests in flight (#575)', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   await page.route('**/history-never-answered', () => {});
   await page.route('**/history-refused', (route) => route.abort('failed'));
   await page.setContent('<!doctype html><title>History</title><p>History</p>');
   // the page's error and its unanswered request reach this process as events: they are in the history when both have been heard
-  const heard = Promise.all([page.waitForEvent('pageerror'), page.waitForEvent('request', (request) => /\/history-never-answered$/.test(request.url()))]);
+  const heard = Promise.all([eventOf(testInfo, page, 'pageerror', 'the page\'s error reached this process'), eventOf(testInfo, page, 'request', 'the unanswered request reached this process', undefined, (request) => /\/history-never-answered$/.test(request.url()))]);
   await page.evaluate(async () => {
     console.warn('history-marker');
+    // clock: a turn of the page's own loop (0 ms) that throws, the source of the page error the test hears; not a wait
     setTimeout(() => { throw new Error('history-error'); }, 0);
     await fetch('http://history.test/history-refused').catch(() => {});
     fetch('http://history.test/history-never-answered').catch(() => {});
   });
   await heard;
   await startLoop(page, stallWatch, 'setTimeout(spinForever, 0)');
-  const capture = await stallWatch.next(page, 20000);
+  const capture = await stallWatch.next(page);
   await endLoop(page, stallWatch);
   const history = capture.history;
   expect(history.console.some((each) => each.type === 'warning' && each.text === 'history-marker')).toBe(true);
@@ -266,13 +270,14 @@ test('a very long console message, error and URL are kept as their first 300 cha
   await page.setContent('<!doctype html><title>Long</title><p>Long</p>');
   await page.evaluate((url) => {
     console.log('c'.repeat(1_000_000));
+    // clock: a turn of the page's own loop (0 ms) that throws, the source of the page error the test hears; not a wait
     setTimeout(() => { throw new Error('e'.repeat(1_000_000)); }, 0);
     fetch(url).catch(() => {});
   }, longUrl);
   await expect.poll(() => {
     const snap = history.snapshot();
     return snap.console.length + snap.pageerror.length + snap.requestfinished.length;
-  }).toBe(3);
+  }, { timeout: 0 }).toBe(3);
   const snap = history.snapshot();
   expect(snap.console[0].text).toBe('c'.repeat(300));
   expect(snap.pageerror[0].message).toBe('e'.repeat(300));
@@ -295,25 +300,25 @@ test('the history takes its listeners off when its page closes (#575)', async ({
   await other.close();
 });
 
-test('a page busy for 12 s that then recovers is captured, not attached to, and runs on', async ({ page, stallWatch }, testInfo) => {
+test('a page busy for 12 s that then recovers is captured, not attached to, and runs on', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await page.setContent('<!doctype html><title>Busy</title>');
   const session = await stallWatch.session(page);
   // heavy layout, a loaded runner: a synchronous task that ends by itself
   await session.send('Runtime.evaluate', { expression: 'setTimeout(() => { const end = Date.now() + 12000; while (Date.now() < end); }, 0)' });
-  const capture = await stallWatch.next(page, 30000);
+  const capture = await stallWatch.next(page);
   expect(capture.evaluate.answered, 'the evaluate came after the busy time or not at all').toBe(false);
   expectBusyNotFrozen(capture);
-  await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
+  await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
 });
 
-test('a renderer that is frozen (no CPU, no answer) has its native stacks captured', async ({ page, browser, stallWatch }, testInfo) => {
+test('a renderer that is frozen (no CPU, no answer) has its native stacks captured', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
   const pids = await rendererPids(browser);
   expect(pids.length).toBeGreaterThan(0);
-  const capture = await frozen(pids, () => stallWatch.next(page, 20000 + NATIVE_MOST_MS));
+  const capture = await frozen(pids, () => stallWatch.next(page));
   expect(capture.reason).toContain('did not answer');
   expect(capture.evaluate.answered).toBe(false);
   expect(Math.max(...capture.rendererCpu.map((process) => process.cpuSeconds))).toBeLessThan(FROZEN_CPU_SECONDS);
@@ -321,18 +326,80 @@ test('a renderer that is frozen (no CPU, no answer) has its native stacks captur
   expect(capture.kernel.error).toBeUndefined();
   expect(capture.kernel.cgroups.map((each) => each.pid)).toEqual(expect.arrayContaining(pids));
   expect(capture.kernel.kernelLog).toBeTruthy();
-  await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
+  await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
+});
+
+// Keyword: trace end of a frozen renderer. Chrome ends its trace only after every process has handed over what it holds, and a SIGSTOPped
+// renderer hands over nothing: Chrome gives up on it by its own 5 s timeout (measured: 5.1 s with one stopped renderer in an idle browser, 6.3 s with
+// fifteen, 9.7 s with fifteen whose pages had just made traffic; the passing frozen captures of run 48717870072 took 5.7 s, 5.9 s and 7.1 s), and the
+// export of the ring comes after it, so how long `Tracing.tracingComplete` takes is Chrome's and the runner's, not a number the recorder may fix at 15 s.
+// The browser here is a stand-in whose trace completes after the test has seen the recorder wait, and the time is virtual (node:test's mock timers):
+// 20 s pass at once, so nothing depends on a runner's speed and nothing sleeps.
+test('the wait for Chrome\'s trace to complete is not given up after 15 s, the time a frozen renderer and a loaded runner can take', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const env = { CI: 'true' };
+  const session = new EventEmitter();
+  const traceEnded = gate(testInfo, 'Tracing.end was sent');
+  session.send = async (method) => {
+    if (method === 'Tracing.end') { traceEnded.open(); return {}; }
+    if (method === 'IO.read') return { data: '{"traceEvents":[]}', eof: true, base64Encoded: false };
+    return {};
+  };
+  const browser = { newBrowserCDPSession: async () => session, isConnected: () => true };
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await startBrowserTrace(browser, env);
+    const kept = keepBrowserTrace(browser, testInfo.outputPath('virtual-trace.json.gz'));
+    await traceEnded.wait();
+    await settled();
+    mock.timers.tick(20000);
+    await settled();
+    session.emit('Tracing.tracingComplete', { stream: 'stream-1', dataLossOccurred: false });
+    const result = await kept;
+    expect(result.unavailable, 'the browser finished the trace 20 s after it was asked to end it').toBeUndefined();
+    expect(result.file, JSON.stringify(result)).toBeTruthy();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a browser that never completes its trace is given up on at TRACE_COMPLETE_MS, not before, and the record says how long it waited', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const session = new EventEmitter();
+  const traceEnded = gate(testInfo, 'Tracing.end was sent');
+  session.send = async (method) => { if (method === 'Tracing.end') traceEnded.open(); return {}; };
+  const browser = { newBrowserCDPSession: async () => session, isConnected: () => true };
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await startBrowserTrace(browser, { CI: 'true' });
+    const kept = keepBrowserTrace(browser, testInfo.outputPath('never-trace.json.gz'));
+    await traceEnded.wait();
+    await settled();
+    mock.timers.tick(TRACE_COMPLETE_MS - 1);
+    await settled();
+    const pending = Symbol('pending');
+    // clock: a race against a promise that is already settled: it answers in one turn of the microtask queue whether `kept` is still pending, a check of state and not a wait
+    expect(await Promise.race([kept, Promise.resolve(pending)]), `still waiting 1 ms before ${TRACE_COMPLETE_MS} ms`).toBe(pending);
+    mock.timers.tick(1);
+    const result = await kept;
+    expect(result.file).toBeUndefined();
+    expect(result.unavailable).toBe(`the browser did not finish the trace within ${TRACE_COMPLETE_MS} ms`);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 // Keyword: flight recorder (#575). Where the rings run (CI, or QUIRE_FLIGHT=1 for the worker) a frozen
 // renderer's capture holds both written out; where they do not it says why, and nothing fails.
-test('a frozen renderer\'s capture holds the flight recorder\'s kernel ring and Chrome\'s trace, or says why not (#575)', async ({ page, browser, stallWatch }, testInfo) => {
+test('a frozen renderer\'s capture holds the flight recorder\'s kernel ring and Chrome\'s trace, or says why not (#575)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
   for (let i = 0; i < 5; i += 1) await page.evaluate(() => 1);
   const pids = await rendererPids(browser);
-  const capture = await frozen(pids, () => stallWatch.next(page, 20000 + NATIVE_MOST_MS));
+  const capture = await frozen(pids, () => stallWatch.next(page));
   expect(capture.test, 'the capture names its test (G6 of #575)').toBe(testInfo.title);
   expect(capture.pageAgeMs, 'and the page\'s age at the capture, armed after (G5)').toBeGreaterThan(0);
   expect(capture.armedAfterMs).toBeGreaterThanOrEqual(0);
@@ -355,7 +422,51 @@ test('a frozen renderer\'s capture holds the flight recorder\'s kernel ring and 
     expect(new Set(events.map((event) => event.cat)).size, 'of more than one category').toBeGreaterThan(1);
   }
   expect(summary(capture)).toContain('flight kernel ring');
-  await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
+  await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
+});
+
+// Keyword: flight recorder. quire#1422: a renderer whose script ran 2.4 times slower than the others left a trace of Chrome's ring that could not
+// say what V8 ran (no V8 category). The ring holds the CPU profiler's samples (the stacks of the JS and wasm functions each renderer ran) and the
+// wasm module's compiles, so the trace kept for the next slow opening names what its time went to. The browser is one of the test's own, so the
+// ring of the run's browser goes on as it was.
+test('Chrome\'s ring holds what V8 ran: the samples of a page\'s script and of its wasm, and the wasm module\'s compile (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
+  desktopOnly(testInfo);
+  const browser = await playwright.chromium.launch(launchOptions);
+  try {
+    const started = await startBrowserTrace(browser, { QUIRE_FLIGHT: '1' });
+    expect(started && started.session, JSON.stringify(started && started.unavailable)).toBeTruthy();
+    const page = await browser.newPage();
+    await page.setContent('<p>script</p>');
+    // 200 calls of a million rounds: about 300 ms on a worker's machine, so the profiler (a sample every 0.2 to 1 ms) samples it many times
+    const total = await page.evaluate(async (bytes) => {
+      const { instance } = await WebAssembly.instantiate(new Uint8Array(bytes), {});
+      function quireBusyScript() {
+        let sum = 0;
+        for (let call = 0; call < 200; call += 1) sum = (sum + instance.exports.f(1000000)) | 0;
+        return sum;
+      }
+      return quireBusyScript();
+    }, LOOP_MODULE);
+    expect(typeof total, 'the script ran').toBe('number');
+    const kept = await keepBrowserTrace(browser, testInfo.outputPath('browser-trace.json.gz'));
+    expect(kept.file, JSON.stringify(kept)).toBeTruthy();
+    const events = traceEvents(gunzipSync(readFileSync(kept.file)).toString());
+    const frames = events.filter((event) => event.name === 'ProfileChunk').flatMap((event) => ((event.args.data.cpuProfile || {}).nodes || []).map((node) => node.callFrame));
+    expect(frames.map((frame) => frame.functionName), 'the CPU profile samples the page\'s script').toContain('quireBusyScript');
+    expect(frames.filter((frame) => frame.codeType === 'wasm').length, 'and the wasm it calls').toBeGreaterThan(0);
+    const wasm = events.filter((event) => /wasm/.test(event.cat || '')).map((event) => event.name);
+    expect(wasm, 'the module\'s compile').toContain('wasm.AsyncCompile');
+    // and the reading written beside the trace (the failed test's attachment flight-browser-script): the page's thread, its script's stack the one sampled most
+    expect(kept.scriptFile, JSON.stringify(kept)).toBe(`${kept.file}.script.json`);
+    const script = JSON.parse(readFileSync(kept.scriptFile, 'utf8'));
+    const busy = script.threads.find((thread) => thread.stacks.some((each) => each.stack.includes('quireBusyScript')));
+    expect(busy, JSON.stringify(script.threads.map((thread) => thread.stacks.slice(0, 2)))).toBeTruthy();
+    expect(busy.stacks[0].stack, 'the stack sampled most is the script\'s call of the wasm').toMatch(/quireBusyScript .*> wasm-function\[0\] wasm:\/\//);
+    expect(busy.stacks[0].samples, `${busy.samples} samples in ${busy.sampledMs} ms`).toBeGreaterThan(10);
+    expect(script.wasm[busy.pid], 'the wasm events of the page\'s process').toEqual(expect.objectContaining({ 'wasm.AsyncCompile': 1 }));
+  } finally {
+    await browser.close();
+  }
 });
 
 test('the kernel ring starts for a process tree, keeps its futex calls and wakeups, and is removed (#575)', async ({}, testInfo) => {
@@ -370,7 +481,7 @@ test('the kernel ring starts for a process tree, keeps its futex calls and wakeu
   try {
     expect(env.QUIRE_FLIGHT_INSTANCE).toBe(started.instance);
     // this process is the tree's root: its own waits and wakeups are the record (a worker's message is both)
-    await page_free_work();
+    await page_free_work(testInfo);
     const out = testInfo.outputPath('kernel.txt.gz');
     const kept = await keepKernel(out, env);
     expect(kept.error, JSON.stringify(kept)).toBeUndefined();
@@ -385,11 +496,63 @@ test('the kernel ring starts for a process tree, keeps its futex calls and wakeu
   }
 });
 
+// run 48927501328 (evidence-real.spec.js:695): V8's profiler thread in every renderer (quire#1422) made the ring take 3 times main's events, so a snapshot
+// outlasted its limit; its own switches, wakeups, signals and futex calls are not recorded, and a thread of another name doing the same is (quire#1427)
+test('the kernel ring leaves out what V8\'s profiler thread does, and keeps a thread of another name doing the same (quire#1427, profiler thread)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const env = { CI: 'true' };
+  const started = await startKernel(env);
+  if (!started.instance) {
+    expect(started.error, 'the ring says why it did not start').toMatch(/\w{4}/);
+    return;
+  }
+  try {
+    // two threads of a child (the ring follows this process's children), each named, each a timed futex wait and a signal to the main thread 300 times
+    const threads = [
+      'import ctypes, signal, threading',
+      'libc = ctypes.CDLL(None)',
+      'signal.signal(signal.SIGPROF, lambda *each: None)',
+      'main = threading.get_ident()',
+      'def run(name):',
+      '    libc.prctl(15, name.encode(), 0, 0, 0)',
+      '    event = threading.Event()',
+      '    for _ in range(300):',
+      '        event.wait(0.001)',
+      '        signal.pthread_kill(main, signal.SIGPROF)',
+      'each = [threading.Thread(target=run, args=(name,)) for name in ("v8:ProfEvntProc", "v8:Control")]',
+      'for thread in each: thread.start()',
+      'for thread in each: thread.join()',
+    ].join('\n');
+    const child = await test.step('the profiler threads run to their end', () => ended(testInfo, 'python3', ['-c', threads]));
+    expect(child.status, String(child.stderr)).toBe(0);
+    const out = testInfo.outputPath('kernel.txt.gz');
+    const kept = await keepKernel(out, env);
+    expect(kept.error, JSON.stringify(kept)).toBeUndefined();
+    // read by what each event recorded, the names of a switch and of the woken task, and the sender of a signal (sent once the thread has its name):
+    // a line's task is printed with the name its pid has when the ring is read, so a switch made before the thread took its name (`prev_comm=python3`)
+    // is printed as the thread's (run 48931276275)
+    const count = { 'v8:ProfEvntProc': 0, 'v8:Control': 0 };
+    for (const line of gunzipSync(readFileSync(out)).toString('utf8').split('\n')) {
+      for (const name of Object.keys(count)) {
+        const recorded = new RegExp(`(prev_comm|next_comm)=${name} |sched_wakeup: comm=${name} |^\\s*${name}-\\d+ .*signal_generate:`);
+        if (recorded.test(line)) count[name] += 1;
+      }
+    }
+    expect(count['v8:Control'], 'the other thread\'s switches, wakeups and signals are kept').toBeGreaterThan(300);
+    expect(count['v8:ProfEvntProc'], 'the profiler thread\'s are not').toBe(0);
+  } finally {
+    const stopped = await stopKernel(started);
+    expect(stopped.removed, JSON.stringify(stopped)).toBe(true);
+  }
+});
+
 // a little work in this process: timers and a worker thread's messages are futex waits and wakes
-async function page_free_work() {
+async function page_free_work(testInfo) {
   const { Worker } = await import('node:worker_threads');
+  // clock: the worker's answer is awaited by eventOf on the next line, under the test's budget
   const worker = new Worker('require("worker_threads").parentPort.postMessage(1)', { eval: true });
-  await new Promise((resolve) => worker.once('message', resolve));
+  await eventOf(testInfo, worker, 'message', 'the worker answered');
+  // clock: the worker has answered and is idle, so its thread stops at once: nothing in it can hold the stop
   await worker.terminate();
 }
 
@@ -418,7 +581,7 @@ test('the run of the serial tests is told from the other by its command line, as
   expect(serialRun(['test', '--grep'])).toBe(false);
 });
 
-test('without gdb the capture of a frozen renderer says so and carries on', async ({ page, browser, stallWatch }, testInfo) => {
+test('without gdb the capture of a frozen renderer says so and carries on', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   const kept = process.env.QUIRE_STALL_GDB;
@@ -426,7 +589,7 @@ test('without gdb the capture of a frozen renderer says so and carries on', asyn
   try {
     await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
     const pids = await rendererPids(browser);
-    const capture = await frozen(pids, () => stallWatch.next(page, 20000 + NATIVE_MOST_MS));
+    const capture = await frozen(pids, () => stallWatch.next(page));
     expect(capture.native.unavailable).toMatch(/^native capture unavailable: gdb is not installed/);
     // the rest of the capture is what it is without the native side
     expect(capture.evaluate.answered).toBe(false);
@@ -474,7 +637,7 @@ test('without gdb the stacks come from eu-stack, else pstack, else the capture s
   const kept = process.env.QUIRE_STALL_GDB;
   process.env.QUIRE_STALL_GDB = NO_GDB;
   try {
-    await started(hung);   // the program is running, not on its way to it
+    await started(testInfo, hung);   // the program is running, not on its way to it
     const FRAMES = 'echo "PID $2 - process"; echo "TID $2:"; echo "#0  0x00007f0000001000 - /lib/libc.so.6 + 0x1000 nanosleep"; echo "#1  0x0000555500002000 - /usr/bin/sleep + 0x2000 main"';
     // eu-stack answers: it is used, pstack is not asked
     const first = await withTools({ 'eu-stack': FRAMES, pstack: 'echo "#0 pstack should not run"' }, () => nativeStacks([{ pid: hung.pid }], nativeScope()));
@@ -511,7 +674,7 @@ test('a stack tool that prints frames and exits 1, or prints pstack\'s lines, ha
   const kept = process.env.QUIRE_STALL_GDB;
   process.env.QUIRE_STALL_GDB = NO_GDB;
   try {
-    await started(hung);   // the program is running, not on its way to it
+    await started(testInfo, hung);   // the program is running, not on its way to it
     const UNWOUND = 'echo "TID $2:"; echo "#0  0x00007f0000001000 nanosleep - /lib/libc.so.6"; echo "eu-stack: tid 9: no matching address range" >&2; exit 1';
     const partial = await withTools({ 'eu-stack': UNWOUND, pstack: 'echo "#0 pstack should not run"' }, () => nativeStacks([{ pid: hung.pid }], nativeScope()));
     expect(partial.renderers[0].userSpaceStacks, 'frames with exit code 1 are stacks').toBe('eu-stack');
@@ -534,7 +697,7 @@ test('the real eu-stack and pstack give the stacks of a hung process when gdb do
   const kept = process.env.QUIRE_STALL_GDB;
   process.env.QUIRE_STALL_GDB = NO_GDB;
   try {
-    await started(hung);   // the program is running, not on its way to it
+    await started(testInfo, hung);   // the program is running, not on its way to it
     const real = await nativeStacks([{ pid: hung.pid }], nativeScope());
     if (real.renderers[0].userSpaceStacks.startsWith('not available') && CANNOT_ATTACH.test(real.renderers[0].fallbackStacks.tried.map((each) => each.stderr).join('\n'))) unavailable('the kernel does not let this user attach');
     expect(real.renderers[0].userSpaceStacks).toBe('eu-stack');
@@ -557,7 +720,7 @@ test('the browser and GPU processes are asked for their stacks by the fallback t
   const kept = process.env.QUIRE_STALL_GDB;
   process.env.QUIRE_STALL_GDB = NO_GDB;
   try {
-    await started(utility);   // the program is running, not on its way to it
+    await started(testInfo, utility);   // the program is running, not on its way to it
     const FRAMES = 'echo "TID $2:"; echo "#0  0x00007f0000001000 nanosleep - /lib/libc.so.6"; echo "#1  0x0000555500002000 main - /usr/bin/sleep"';
     const others = [
       { pid: browser.pid, type: 'browser', cpuSeconds: 0 },
@@ -593,7 +756,7 @@ test('the real eu-stack gives a browser or GPU process\'s stacks, and leaves the
   const kept = process.env.QUIRE_STALL_GDB;
   process.env.QUIRE_STALL_GDB = NO_GDB;
   try {
-    await started(gpu);   // the program is running, not on its way to it
+    await started(testInfo, gpu);   // the program is running, not on its way to it
     const found = await nativeStacks([], nativeScope(), null, [{ pid: browser.pid, type: 'browser', cpuSeconds: 0 }, { pid: gpu.pid, type: 'GPU', cpuSeconds: 0 }]);
     expect(found.browserProcesses.length).toBe(2);
     for (const other of found.browserProcesses) {
@@ -664,7 +827,7 @@ test('a hung stand-in process is read through the same path: its library frames 
   // a process that is hung for good (it sleeps), in the same sudo and gdb path as a renderer
   const hung = spawn('sleep', ['300'], { stdio: 'ignore' });
   try {
-    await started(hung);   // the program is running, not on its way to it
+    await started(testInfo, hung);   // the program is running, not on its way to it
     const found = await nativeStacks([{ pid: hung.pid }], nativeScope());
     if (found.unavailable) unavailable(found.unavailable);
     const stacks = found.renderers[0].gdbStacks;
@@ -677,7 +840,56 @@ test('a hung stand-in process is read through the same path: its library frames 
   }
 });
 
-test('the core of a really hung renderer is bounded, kept compressed and opens in gdb with the stack the capture gave', async ({ page, stallWatch }, testInfo) => {
+// quire#1424: a signal that reaches a process while gdb runs a call in it (here a SIGCONT, which a stack tool's detach or a resume sends)
+// stops gdb inside the call. gdb's default leaves the process in the called function, detaches, and the process runs on from a frame no
+// code made: it died, and a renderer under a test's timeout ended the test `failed` ("Target crashed") before the timeout. The signal is
+// made by gdb itself at the one call the capture makes, a hook of generate-core-file in a gdb stand-in, so no time decides the order.
+test('a signal that reaches a process in gdb\'s call leaves it as it was, and the call is counted as failed (quire#1424)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const real = whichExecutable('gdb');
+  if (!real || !whichExecutable('prlimit')) unavailable('gdb or prlimit is not installed');
+  const directory = mkdtempSync(join(tmpdir(), 'gdb-signal-'));
+  const hook = join(directory, 'hook.gdb');
+  const stand = join(directory, 'gdb');
+  // SIGCONT is 18 on Linux, the platform the capture runs on (it reads /proc)
+  writeFileSync(hook, 'define hook-generate-core-file\ncall (int)raise(18)\nend\n');
+  writeFileSync(stand, `#!/bin/sh\nexec ${real} -iex 'source ${hook}' "$@"\n`);
+  chmodSync(stand, 0o755);
+  const kept = process.env.QUIRE_STALL_GDB;
+  process.env.QUIRE_STALL_GDB = stand;
+  // a process that answers a line it is given, so that what is left of it is asked of it, not slept on
+  const target = spawn(process.execPath, ['-e', "process.stdin.on('data', (line) => process.stdout.write('echo ' + line)); console.log('ready')"], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const lines = [];
+  const waiters = [];
+  target.stdout.on('data', (chunk) => { lines.push(...chunk.toString().split('\n').filter(Boolean)); for (const wake of waiters.splice(0)) wake(); });
+  let exitedHow;
+  whenEnded(target, (code, signal) => { exitedHow = `exited (code ${code}, signal ${signal})`; for (const wake of waiters.splice(0)) wake(); });
+  const lineWith = (text) => untilEvent(testInfo, {
+    ready: () => { if (lines.includes(text)) return true; if (exitedHow) throw new Error(`the process ${exitedHow} while the test waited for "${text}"`); return undefined; },
+    subscribe: (wake) => { let live = true; const hook = () => { if (live) { wake(); waiters.push(hook); } }; waiters.push(hook); return () => { live = false; }; },
+    what: `the process wrote "${text}"`,
+    describe: () => `lines ${JSON.stringify(lines)}`,
+  });
+  try {
+    await lineWith('ready');
+    const found = await nativeStacks([{ pid: target.pid }], nativeScope(), (pid) => join(directory, `core-${pid}`));
+    if (found.unavailable) unavailable(found.unavailable);
+    const stacks = found.renderers[0].gdbStacks;
+    if (!stacks.ok && CANNOT_ATTACH.test(`${stacks.stderr}\n${stacks.text}\n${stacks.error}`)) unavailable(`gdb cannot attach on this machine: ${stacks.stderr}`);
+    expect(stacks.ok, `${stacks.error} ${stacks.stderr}`).toBe(true);
+    expect(stacks.coreCallsFailed, `the call the signal stopped is counted: ${stacks.stderr}`).toBe(1);
+    expect(found.renderers[0].core.kept, 'a core made with the call failed is not kept').toBe(false);
+    // the process is as it was: it takes a line and answers it
+    target.stdin.write('ping\n');
+    await lineWith('echo ping');
+  } finally {
+    if (kept === undefined) delete process.env.QUIRE_STALL_GDB; else process.env.QUIRE_STALL_GDB = kept;
+    target.kill('SIGKILL');
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('the core of a really hung renderer is bounded, kept compressed and opens in gdb with the stack the capture gave', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   // the hang the real freeze is (idle, no answer, an untimed futex wait; seen on a hosted runner as the
@@ -685,7 +897,7 @@ test('the core of a really hung renderer is bounded, kept compressed and opens i
   const hung = await hangPage(page, stallWatch);
   let capture;
   try {
-    capture = await stallWatch.next(page, 30000 + NATIVE_MOST_MS);
+    capture = await stallWatch.next(page);
   } finally {
     hung.release();
   }
@@ -707,15 +919,15 @@ test('the core of a really hung renderer is bounded, kept compressed and opens i
   // the core opens later with the binary it names, its thread 1 is the process's main thread (the pid is
   // its LWP), and it gives the stack the live gdb gave
   const raw = testInfo.outputPath('opened.core');
-  const unpacked = spawnSync('sh', ['-c', 'gzip -dc "$1" > "$2"', 'sh', renderer.core.file, raw], { timeout: 300000 });
+  const unpacked = await test.step('gzip -dc of the core', () => ended(testInfo, 'sh', ['-c', 'gzip -dc "$1" > "$2"', 'sh', renderer.core.file, raw]));
   expect(unpacked.status).toBe(0);
-  const opened = spawnSync('gdb', ['-batch', '-nx', '-q', '-iex', 'set debuginfod enabled off', '-ex', 'thread 1', '-ex', 'info threads', '-ex', 'bt 3', renderer.exe, raw], { encoding: 'utf8', timeout: 300000 });
+  const opened = await test.step('gdb opens the core', () => ended(testInfo, 'gdb', ['-batch', '-nx', '-q', '-iex', 'set debuginfod enabled off', '-ex', 'thread 1', '-ex', 'info threads', '-ex', 'bt 3', renderer.exe, raw]));
   unlinkSync(raw);
   expect(opened.stdout + opened.stderr).toContain('#0');
   expect(opened.stdout, 'thread 1 of the core is the main thread').toMatch(new RegExp(`\\* 1\\s+Thread \\S+ \\(LWP ${renderer.pid}\\)`));
   const live = renderer.gdbStacks.mainThread.frames[0].pc;
   expect(opened.stdout, 'the core\'s main thread is where the live one was').toContain(live.replace(/^0x0*/, ''));
-  await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
+  await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
 });
 
 /** A second page of the browser in a context of its own, so a renderer of its own: { context, page, pids }. */
@@ -729,7 +941,7 @@ async function otherPage(browser, title) {
   return { context, page, pids };
 }
 
-test('a busy page next to an idle healthy one: nothing is attached, the idle page answers throughout', async ({ page, browser, stallWatch }, testInfo) => {
+test('a busy page next to an idle healthy one: nothing is attached, the idle page answers throughout', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   await page.setContent('<!doctype html><title>Busy</title>');
   const other = await otherPage(browser, 'Idle');
@@ -739,7 +951,7 @@ test('a busy page next to an idle healthy one: nothing is attached, the idle pag
     // the idle page is asked all the while the busy page is captured, and answers every time
     let answered = 0;
     let capture;
-    stallWatch.next(page, 30000).then((found) => { capture = found; });
+    stallWatch.next(page).then((found) => { capture = found; });
     while (!capture) {
       expect(await other.page.evaluate(() => 1)).toBe(1);
       answered += 1;
@@ -751,20 +963,20 @@ test('a busy page next to an idle healthy one: nothing is attached, the idle pag
     expect(answered, 'the idle page answered while the busy page was captured').toBeGreaterThan(2);
     const idle = capture.rendererCpu.find((process) => other.pids.includes(process.pid));
     expect(idle.cpuSeconds, 'the other renderer was idle').toBeLessThan(FROZEN_CPU_SECONDS);
-    await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
+    await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
   } finally {
     await other.context.close();
   }
 });
 
-test('a frozen page next to an idle healthy one: every idle renderer is attached to (collateral)', async ({ page, browser, stallWatch }, testInfo) => {
+test('a frozen page next to an idle healthy one: every idle renderer is attached to (collateral)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
   const frozenPids = await rendererPids(browser);
   const other = await otherPage(browser, 'Idle');
   try {
-    const capture = await frozen(frozenPids, () => stallWatch.next(page, 20000 + NATIVE_MOST_MS));
+    const capture = await frozen(frozenPids, () => stallWatch.next(page));
     expect(capture.presumedBusy).toBeUndefined();
     expectNativeStacks(capture, frozenPids);
     // documented: the idle page's renderer, whose CPU is as low, is attached to as well
@@ -796,11 +1008,11 @@ function stateOf(pid) {
   try { const stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3); } catch (gone) { return null; }
 }
 
-test('teardown ends a gdb attached to a hung renderer: gdb lets go and the renderer runs again', async ({ page, browser, stallWatch }, testInfo) => {
+test('teardown ends a gdb attached to a hung renderer: gdb lets go and the renderer runs again', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   stallWatch.state.cutOnPurpose = 'whole capture'; // this test ends the whole capture itself (a gdb that stays), before it keeps anything: nothing of it is owed
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
-  const real = spawnSync('sh', ['-c', 'command -v gdb'], { encoding: 'utf8' }).stdout.trim();
+  const real = (await ended(testInfo, 'sh', ['-c', 'command -v gdb'])).stdout.trim();
   if (!real) unavailable('gdb is not installed on this machine');
   // A gdb that is the real one, attached to the renderer, and then stays (a `shell sleep` after its
   // commands), named by QUIRE_STALL_GDB (an absolute path: the capture runs it under sudo, whose PATH is
@@ -837,6 +1049,7 @@ test('teardown ends a gdb attached to a hung renderer: gdb lets go and the rende
     ''].join('\n'));
   chmodSync(standIn, 0o755);
   const kept = process.env.QUIRE_STALL_GDB;
+  // clock: ps ends by itself at once and is read in the polls of the test, under its budget; it is no wait for anything that may never answer
   const processes = () => spawnSync('ps', ['-eo', 'stat=,args='], { encoding: 'utf8' }).stdout.split('\n').map((line) => line.trim());
   const staying = () => processes().filter((line) => new RegExp(`^[^Z]\\S*\\s+sleep ${marker}$`).test(line)).join('\n');
   // gdb (its command ends in the stay's `shell sleep <marker>`) and the `timeout` that runs the stand-in (its path)
@@ -851,7 +1064,7 @@ test('teardown ends a gdb attached to a hung renderer: gdb lets go and the rende
     // runner (run 40081059903, job 120837242373), so a fixed 45 s gave up before gdb started and the finally below put the real
     // gdb back; it waits for the stay, or for the capture to end without one, within the capture's own bound
     const captured = () => !!(stallWatch.captures[0] && stallWatch.captures[0].result);
-    await expect.poll(() => !!staying() || captured(), { timeout: NATIVE_MOST_MS, intervals: [250] }).toBe(true);
+    await expect.poll(() => !!staying() || captured(), { timeout: 0, intervals: [250] }).toBe(true);
     if (!staying()) {
       const capture = stallWatch.captures[0] && stallWatch.captures[0].result;
       if (capture && capture.native && capture.native.unavailable) unavailable(capture.native.unavailable);
@@ -859,25 +1072,26 @@ test('teardown ends a gdb attached to a hung renderer: gdb lets go and the rende
     expect(staying(), 'gdb is attached to the hung renderer and staying').not.toBe('');
     expect(pids.some((pid) => ['t', 'T'].includes(stateOf(pid))), 'gdb holds the renderer stopped').toBe(true);
     await stallWatch.stop();
-    await expect.poll(gdbRunning, { message: 'stop() ended gdb: nothing of the capture left behind', timeout: 3000, intervals: [250] }).toBe('');
+    await expect.poll(gdbRunning, { message: 'stop() ended gdb: nothing of the capture left behind', timeout: 0, intervals: [250] }).toBe('');
     expect(pids.some((pid) => ['t', 'T'].includes(stateOf(pid))), 'no renderer is left stopped').toBe(false);
     // and the renderer works: the request is let go, the main thread returns, the page answers
     hung.release();
-    await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 30000 }).toBe(2);
+    await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
   } finally {
     if (hung) hung.release();
+    // clock: pkill ends by itself at once, in the cleanup of a test whose budget may be over (an untilEvent there would hide the failure)
     spawnSync('pkill', ['-KILL', '-f', `sleep ${marker}`]);
     if (kept === undefined) delete process.env.QUIRE_STALL_GDB; else process.env.QUIRE_STALL_GDB = kept;
   }
 });
 
-test('teardown does not wait for a native capture to end: stop() returns within its bound', async ({ page, browser, stallWatch }, testInfo) => {
+test('teardown does not wait for a native capture to end: stop() returns within its bound', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   stallWatch.state.cutOnPurpose = 'whole capture'; // the teardown here ends the whole capture, before it keeps anything: nothing of it is owed
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
   const pids = await rendererPids(browser);
   await frozen(pids, async () => {
-    await stallWatch.started(page, 30000);
+    await stallWatch.started(page);
     const started = Date.now();
     await stallWatch.stop();
     // the capture of a frozen page takes longer than this: stop gives it TEARDOWN_MS, then ends its commands
@@ -885,7 +1099,7 @@ test('teardown does not wait for a native capture to end: stop() returns within 
   });
 });
 
-test('the kernel evidence is saved before the native step, which a teardown can cut off (#575)', async ({ page, browser, stallWatch }, testInfo) => {
+test('the kernel evidence is saved before the native step, which a teardown can cut off (#575)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   stallWatch.state.cutOnPurpose = 'native step'; // the freeze here is cut off by the teardown on purpose, in the native step: the rings are owed, that step's fields are not
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS + NATIVE_MOST_MS);
@@ -900,17 +1114,17 @@ test('the kernel evidence is saved before the native step, which a teardown can 
   expect(saved[saved.length - 1].native).toBeDefined();
 });
 
-test('a page that answers is not captured', async ({ page, stallWatch }) => {
+test('a page that answers is not captured', { tag: '@serial' }, async ({ page, stallWatch }) => {
   await page.setContent('<!doctype html><title>Idle</title><p>Idle</p>');
   // the watch has probed the page twice and the page answered both: a page that answers is not captured
-  await stallWatch.answered(page, 2, 30000);
+  await stallWatch.answered(page, 2);
   expect(stallWatch.captures).toEqual([]);
 });
 
 // pwa#289, quire#1133: gen-pwa test's preload is the one DevTools client of a page (it makes its own `newCDPSession` call, which CI's run of
 // this test sees too). The watch asks the context for none beyond it: a call is the watch's when its stack runs through `stall-capture.js`,
 // whether it arms the page through the fixture or `arm` is called on it; its log line is `the watch made 0 DevTools clients`.
-test('the watch makes no DevTools client of its own', async ({ browser, stallWatch }) => {
+test('the watch makes no DevTools client of its own', { tag: '@serial' }, async ({ browser, stallWatch }) => {
   const context = await browser.newContext();
   const made = [];
   const newCDPSession = context.newCDPSession;
@@ -919,7 +1133,7 @@ test('the watch makes no DevTools client of its own', async ({ browser, stallWat
     const page = await context.newPage();
     await page.setContent('<!doctype html><title>Idle</title><p>Idle</p>');
     await arm(page);
-    await stallWatch.answered(page, 1, 30000);
+    await stallWatch.answered(page, 1);
     const watchs = made.filter((stack) => /stall-capture\.js/.test(stack));
     console.log(`the watch made ${watchs.length} DevTools clients (${made.length} calls in all, the preload's included)`);
     expect(watchs).toEqual([]);
@@ -931,14 +1145,14 @@ test('the watch makes no DevTools client of its own', async ({ browser, stallWat
 
 const NEAR_TIMEOUT_MS = 30000;
 
-test('every page of a test about to time out is captured', async ({ page, stallWatch }, testInfo) => {
-  // the answering page's capture (CAPTURE_MOST_MS) must end within twice that, once it has begun
+test('every page of a test about to time out is captured', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
+  // the answering page's capture begins before the test's timeout, and ends: the test waits for its end
   test.setTimeout(NEAR_TIMEOUT_MS);
   await page.setContent('<!doctype html><title>Idle</title><p>Idle</p>');
-  await stallWatch.started(page, NEAR_TIMEOUT_MS);
-  const headroom = 2 * CAPTURE_MOST_MS;
-  test.setTimeout(testInfo.timeout + headroom);
-  const capture = await stallWatch.next(page, headroom);
+  await stallWatch.started(page);
+  // the room the capture's end is given in the test's budget (its dmesg has no limit of its own): the wait is for the capture's end and ends there
+  test.setTimeout(testInfo.timeout + 2 * CAPTURE_MOST_MS);
+  const capture = await stallWatch.next(page);
   expect(capture.reason).toBe('test about to time out');
   expect(capture.evaluate.answered).toBe(true);
   expect(capture.verdict).toContain('free');
@@ -961,7 +1175,7 @@ test('a capture holds the runner\'s load over the last minute and the page\'s at
   await page.setContent('<!doctype html><title>Idle</title><p>Idle</p>');
   const armed = await arm(page);
   // two samples at least, 2 s apart: the sampler has taken them
-  await expect.poll(() => runnerLoad(60000).samples.length, { timeout: 30000 }).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => runnerLoad(60000).samples.length, { timeout: 0 }).toBeGreaterThanOrEqual(2);
   const result = await capture(page, armed, 'a capture asked for', browser);
   const load = result.runnerLoad;
   expect(typeof load, `runnerLoad is ${JSON.stringify(load).slice(0, 200)}`).toBe('object');
@@ -991,11 +1205,11 @@ test('a capture holds the runner\'s load over the last minute and the page\'s at
   expect(summary(result)).toContain('runner: over the last');
 });
 
-test('an attempt is noted with its duration, why its metrics are not available and the long tasks the page saw', async ({ page, stallWatch }) => {
+test('an attempt is noted with its duration, why its metrics are not available and the long tasks the page saw', { tag: '@serial' }, async ({ page, stallWatch }) => {
   await page.setContent('<!doctype html><title>Busy</title><p>Busy</p>');
   const log = attemptsOf(page);
   expect(log, 'the watch bound a log to the page').toBeTruthy();
-  await attempted(page, 'busy', 1, () => page.evaluate(() => new Promise((done) => setTimeout(() => { const began = performance.now(); while (performance.now() - began < 400); done(); }, 10))), { detail: 'kept' });
+  await attempted(page, 'busy', 1, () => page.evaluate(() => new Promise((done) => setTimeout(() => { const began = performance.now(); while (performance.now() - began < 400); done(); }, 10))), { detail: 'kept' }); // clock: the page's own busy period of 400 ms is the long task the test makes
   await expect(attempted(page, 'broken', 2, () => { throw new Error('it did not work\nsecond line'); })).rejects.toThrow('it did not work');
   noted(page, 'busy', 3, { why: 'a note' });
   const [busy, broken, note] = log.entries.slice(-3);
@@ -1014,7 +1228,34 @@ test('an attempt is noted with its duration, why its metrics are not available a
   expect(kept.runnerLoad.summary.samples).toBeGreaterThan(0);
 });
 
-test('taking the evidence never fails or hangs a test, and says why when it cannot', async ({ page, stallWatch }) => {
+test('a long animation frame names where in its source the script that ran it began, its invoker\'s type and where in the frame it ran (quire#1438)', async ({ page }) => {
+  // the shape of quire#1422's slow opening: a script of the page's own file, run by the then of Response.arrayBuffer (a function the
+  // page evaluated from DevTools has no source, so its name is not given: the file is served here, never reaching the network)
+  const SCRIPT = 'globalThis.quireOpen = () => new Promise((done) => setTimeout(() => new Response(\'book\').arrayBuffer().then(function quireLongOpening() {\n'
+    + '  const began = performance.now(); while (performance.now() - began < 300); done();\n}), 10));\n';
+  await page.route('http://localhost/quire-1422/**', (route) => route.request().url().endsWith('.js')
+    ? route.fulfill({ contentType: 'text/javascript', body: SCRIPT })
+    : route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Opening</title><script src="opening.js"></script><p>Opening</p>' }));
+  await page.goto('http://localhost/quire-1422/');
+  const log = attemptsOf(page);
+  await page.evaluate(() => globalThis.quireOpen());
+  const long = (task) => task.type === 'long-animation-frame' && (task.scripts || []).some((script) => script.ms >= 250);
+  await expect.poll(async () => { await log.harvest(); return log.snapshot().longTasks.filter(long).length; }, { timeout: 0 }).toBeGreaterThan(0);
+  const frame = log.snapshot().longTasks.find(long);
+  const script = frame.scripts.find((each) => each.ms >= 250);
+  expect(script, JSON.stringify(frame)).toMatchObject({ invoker: 'Response.arrayBuffer.then', invokerType: 'resolve-promise' });
+  expect(script.source).toMatch(/opening\.js$/);
+  // Chrome 159 gives no name for a promise's callback; its char position is in the call that set the then, which names the site in bridge.js
+  expect(script.charPosition, 'where in its source the call is').toBeGreaterThan(SCRIPT.indexOf('new Response'));
+  expect(script.charPosition, 'where in its source the call is').toBeLessThanOrEqual(SCRIPT.indexOf('function quireLongOpening'));
+  expect([undefined, 'quireLongOpening'], 'a name, when Chrome gives one, is the function\'s').toContain(script.function);
+  expect(script.startOffsetMs, 'when in the frame it began').toBeGreaterThanOrEqual(0);
+  expect(script.layoutMs, 'the style and layout it forced').toBeGreaterThanOrEqual(0);
+  expect(script.pauseMs, 'the time it was paused').toBeGreaterThanOrEqual(0);
+  expect(frame.renderStartMs === undefined || frame.renderStartMs >= 0, JSON.stringify(frame)).toBe(true);
+});
+
+test('taking the evidence never fails or hangs a test, and says why when it cannot', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   // no log bound to a page: the work runs as it always did
   expect(await attempted({}, 'plain', 1, async () => 7)).toBe(7);
   noted({}, 'plain', 1, { why: 'nothing to note in' });
@@ -1023,7 +1264,7 @@ test('taking the evidence never fails or hangs a test, and says why when it cann
   expect(metricsBetween(null, {}, 5).unavailable).toMatch(/^not available: /);
   expect(metricsBetween({ unavailable: 'no page' }, {}, 5).unavailable).toBe('not available: no page');
   // a page that is stuck in a loop: the attempt ends, its metrics are given or said to be unavailable, and it all takes seconds
-  await startLoopHeard(page, stallWatch);   // the loop is running; the watch captures it only at 5 s
+  await startLoopHeard(page, stallWatch, testInfo);   // the loop is running; the watch captures it only at 5 s
   try {
     const began = Date.now();
     const log = attemptsOf(page);
@@ -1044,13 +1285,121 @@ test('taking the evidence never fails or hangs a test, and says why when it cann
 test('the runner\'s samples taken under the name of an earlier test remain after that test left (#715)', async ({ page }) => {
   const leave = sampleRunner('an earlier test');
   // the sampler has taken a sample under the name
-  await expect.poll(() => runnerLoad(60000).samples.some((each) => each.test === 'an earlier test'), { timeout: 30000 }).toBe(true);
+  await expect.poll(() => runnerLoad(60000).samples.some((each) => each.test === 'an earlier test'), { timeout: 0 }).toBe(true);
   leave();
   // stallWatch is a user of the sampler too, so the timer runs on; the earlier test's samples must be kept, not dropped with its user: a later sample says no test
-  await expect.poll(() => { const taken = runnerLoad(60000).samples; return taken[taken.length - 1].test; }, { timeout: 30000 }).toBe('');
+  await expect.poll(() => { const taken = runnerLoad(60000).samples; return taken[taken.length - 1].test; }, { timeout: 0 }).toBe('');
   const samples = runnerLoad(60000).samples;
   expect(samples.some((each) => each.test === 'an earlier test'), 'the earlier test\'s samples are still there').toBe(true);
   expect(samples[samples.length - 1].test, 'and the later ones say no test').toBe('');
+});
+
+// quire#1422: a renderer that ran the app 2.4 times slower than the others left a runner-load.json that said it used a core, and not whether in user
+// or system time or what it faulted: a process in a state of its own (memory, pages) shows in those, a slow script does not.
+test('each browser process of a sample says its user and system seconds and its page faults (quire#1422)', async ({ page, browser }) => {
+  await page.setContent('<!doctype html><title>Busy</title><p>Busy</p>');
+  // this page's renderer, in this test's samples: the window holds the worker's earlier renderers too, and one that only ran the profiler's
+  // signal handlers used system time alone (run 48924361996, quire#1427)
+  const pids = await rendererPids(browser);
+  const leave = sampleRunner('user and system');
+  try {
+    const mine = () => runnerLoad(60000).samples.filter((each) => each.test === 'user and system').flatMap((each) => each.browserProcesses || [])
+      .filter((each) => each.kind === 'renderer' && pids.includes(each.pid) && typeof each.userSeconds === 'number');
+    await expect.poll(async () => {
+      await page.evaluate(() => { const until = performance.now() + 300; let sum = 0; while (performance.now() < until) sum = (sum + 1) | 0; return sum; });
+      return mine().some((each) => each.userSeconds > 0);
+    }, { message: 'the script ran in user time', timeout: 0 }).toBe(true);
+    const renderer = mine().find((each) => each.userSeconds > 0);
+    expect(renderer.userSeconds + renderer.systemSeconds, 'the two are the process\'s CPU time').toBeCloseTo(renderer.cpuSeconds, 2);
+    expect(Number.isInteger(renderer.minorFaults) && renderer.minorFaults >= 0, `minor faults ${renderer.minorFaults}`).toBe(true);
+    expect(Number.isInteger(renderer.majorFaults) && renderer.majorFaults >= 0, `major faults ${renderer.majorFaults}`).toBe(true);
+  } finally {
+    leave();
+  }
+});
+
+// quire#1422: the profiler's category made V8's profiler thread (v8:ProfEvntProc) sample every renderer, 0.13 to 0.15 s of CPU a second in one that did nothing, over
+// FROZEN_CPU_SECONDS, so a hung or idle renderer was presumed busy (run 48716876378: stall-capture.spec.js:725, :777, :805 and :844). A reading is of /proc's threads
+// here, a tree written for it, so no speed of a runner is in it.
+test('the CPU the profiler thread used is not the renderer\'s: a renderer that only profiled is idle, one that ran script is not (quire#1422)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'proc-'));
+  const write = (pid, threads) => {
+    for (const [tid, comm, ticks] of threads) {
+      mkdirSync(`${root}/${pid}/task/${tid}`, { recursive: true });
+      // the fields after "(comm) ": state, then 11 more before utime (fields[11]) and stime (fields[12])
+      writeFileSync(`${root}/${pid}/task/${tid}/stat`, `${tid} (${comm}) S 1 1 1 0 -1 0 0 0 0 0 ${ticks} 0 0 0 20 0 1 0 0 0 0\n`);
+      writeFileSync(`${root}/${pid}/task/${tid}/comm`, `${comm}\n`);
+    }
+  };
+  try {
+    write(10, [[10, 'chrome-headless', 1], [11, 'v8:ProfEvntProc', 100], [12, 'Compositor', 5]]);
+    const before = threadTicks(10, root);
+    expect([...before.keys()].sort(), 'every thread is read').toEqual(['10', '11', '12']);
+    expect(before.get('11'), 'with its name and its ticks').toEqual({ comm: 'v8:ProfEvntProc', ticks: 100 });
+    write(10, [[10, 'chrome-headless', 1], [11, 'v8:ProfEvntProc', 114], [12, 'Compositor', 5], [13, 'v8:ProfEvntProc', 2]]);
+    const idle = threadTicks(10, root);
+    expect(profilerSeconds(before, idle), 'the profiler thread\'s 14 ticks and a new one\'s 2').toBeCloseTo(0.16, 5);
+    write(10, [[10, 'chrome-headless', 60], [11, 'v8:ProfEvntProc', 114], [12, 'Compositor', 5], [13, 'v8:ProfEvntProc', 2]]);
+    expect(profilerSeconds(idle, threadTicks(10, root)), 'the main thread\'s ticks are the page\'s, not taken off').toBe(0);
+    expect(() => threadTicks(99, root), 'a process that is gone is an error, not an empty answer').toThrow(/ENOENT/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// quire#1462: a worker of a fixed count of dependent multiply-adds (at least 4 cycles each, so at least 0.5 s of CPU on any machine); it tells the test when it is done
+const WORKER_OF_STEPS = `(() => { const worker = new Worker(URL.createObjectURL(new Blob(['let x = 1; for (let i = 0; i < 1e9; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0; postMessage(x);']))); worker.onmessage = () => window.workerFinished(); })()`;
+
+// quire#1422, red first: the ring's profiler category starts V8's profiler thread in every renderer; the CPU of a renderer that does nothing must not hold it.
+// The browser is one of the test's own, with the ring's categories on; `rendererCpu` is what the stall watch reads. A rendererCpu that does not take the
+// profiler thread off reads the 0.1 to 0.15 s a second the profiler used as the page's, and an idle renderer is over FROZEN_CPU_SECONDS.
+test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running, uses less CPU than a renderer that is busy (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
+  desktopOnly(testInfo);
+  const browser = await playwright.chromium.launch(launchOptions);
+  try {
+    const started = await startBrowserTrace(browser, { QUIRE_FLIGHT: '1' });
+    expect(started && started.session, JSON.stringify(started && started.unavailable)).toBeTruthy();
+    const page = await browser.newPage();
+    await page.setContent('<p>idle</p>');
+    const idle = (await rendererCpu(browser, 2000)).filter((process) => process.type === 'renderer');
+    expect(idle.length, 'the page\'s renderer').toBeGreaterThan(0);
+    expect(Math.max(...idle.map((process) => process.profilerSeconds || 0)), 'the profiler thread used CPU in an idle renderer, and it was taken off').toBeGreaterThan(0);
+    expect(Math.max(...idle.map((process) => process.cpuSeconds)), `the idle renderer's CPU in 2 s, ${JSON.stringify(idle)}`).toBeLessThan(FROZEN_CPU_SECONDS * 2);
+    // the work is a fixed count of dependent multiply-adds (at least 4 cycles each, so at least 0.5 s of CPU on any machine); the window is held open until it is done
+    const finished = gate(testInfo, 'the worker finished its 1e9 steps');
+    await page.exposeFunction('workerFinished', () => finished.open());
+    await page.evaluate(WORKER_OF_STEPS);
+    const busy = (await rendererCpu(browser, finished.wait())).filter((process) => process.type === 'renderer');
+    expect(Math.max(...busy.map((process) => process.cpuSeconds)), `a renderer that runs 1e9 steps of script is not idle, ${JSON.stringify(busy)}`).toBeGreaterThan(0.5);
+  } finally {
+    await browser.close();
+  }
+});
+
+// quire#1462, red first: a renderer's CPU is read over the work a test holds open, not over a span of the clock. The browser is a stand-in that answers
+// the two reads of `SystemInfo.getProcessInfo` and says which one was made when; the renderer's id is this process's, whose threads are real.
+test('rendererCpu given a promise makes its second read when the promise settles (quire#1462)', async ({}, testInfo) => {
+  const reads = [];
+  const work = gate(testInfo, 'the stand-in work is released');
+  const held = work.wait();
+  const browser = { newBrowserCDPSession: async () => ({ send: async () => { reads.push('read'); return { processInfo: [{ id: process.pid, type: 'renderer', cpuTime: reads.length === 1 ? 10 : 10.99 }] }; }, detach: async () => {} }) };
+  const measured = rendererCpu(browser, held);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(reads.length, 'one read, the second waits for the work').toBe(1);
+  work.open();
+  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null }]);
+  expect(reads.length).toBe(2);
+});
+
+test('the calibration times a script loop and a wasm loop in the page and gives the same sum each time (quire#1422)', async ({ page }) => {
+  const first = await calibrate(page);
+  const second = await calibrate(page);
+  for (const each of [first, second]) {
+    for (const name of ['scriptMs', 'wasmMs', 'wasmFirstMs']) expect(Number.isInteger(each[name]) && each[name] >= 0, `${name} ${each[name]}`).toBe(true);
+    expect(each.wasmMs, 'the first call is part of the wasm total').toBeGreaterThanOrEqual(each.wasmFirstMs);
+  }
+  expect(second.checksum, 'the loops are the same work each time').toBe(first.checksum);
 });
 
 test('an attempt says the metrics are not available, as the watch makes no DevTools client', async ({ page }) => {
@@ -1062,9 +1411,9 @@ test('an attempt says the metrics are not available, as the watch makes no DevTo
   expect(watched.timing.snapshot().notAvailable).toMatch(/^not available: /);
 });
 
-test('crashRecorded: a record that is not made says why', async ({ stallWatch }) => {
+test('crashRecorded: a record that is not made says why', { tag: '@serial' }, async ({ stallWatch }) => {
   // the watch never records (nothing crashes), and the pid is this process, which is there: the message names the stage, not just the wait
-  const error = await stallWatch.crashRecorded(process.pid, 300).then(() => null, (thrown) => thrown);
+  const error = await stallWatch.crashRecorded(process.pid, 300).then(() => null, (thrown) => thrown); // clock: a test of the watch's own limit: the error it gives when no record comes
   expect(error, 'a record that is not made throws').not.toBeNull();
   expect(error.message).toMatch(/no crash record within 300 ms/);
   expect(error.message).toContain('the browser is still connected');

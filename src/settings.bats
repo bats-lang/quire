@@ -19,6 +19,7 @@ staload "jsonio.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 staload "storage.sats"
 staload "palette.sats"
+staload "look.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload MEDIA = "wasm.bats-packages.dev/bridge/src/media.sats"
 
@@ -377,6 +378,42 @@ implement set_book_styles_set (choice) = !_book_styles := choice
 implement book_styles_code (choice) = _book_styles_code(choice)
 #pub fn book_styles_of_code (code: int): book_styles
 implement book_styles_of_code (code) = _book_styles_of_code(code)
+
+(* The look the reader chose, Settings' Design (quire#1334, keyword: platform
+   look): the device's to begin with *)
+fn _look_code (choice: look_choice): [code:nat | code <= 2] int code =
+  case+ choice of LookAsDevice() => 0 | LookAlwaysMaterial() => 1 | LookAlwaysHig() => 2
+
+fn _look_of_code (code: int): look_choice =
+  if code = 1 then LookAlwaysMaterial() else if code = 2 then LookAlwaysHig() else LookAsDevice()
+
+val _look = ref<look_choice>(LookAsDevice())
+
+#pub fn set_look_get (): look_choice
+implement set_look_get () = !_look
+#pub fn set_look_set (choice: look_choice): void
+implement set_look_set (choice) = !_look := choice
+#pub fn look_choice_code (choice: look_choice): [code:nat | code <= 2] int code
+implement look_choice_code (choice) = _look_code(choice)
+#pub fn look_choice_of_code (code: int): look_choice
+implement look_choice_of_code (code) = _look_of_code(code)
+
+(* The bookshelf's look, the reader's decoration of it: the plank its books stand on (keyword: bookshelf) *)
+#pub datatype shelf_look = ShelfDarkWood | ShelfPaleWood | ShelfPainted
+
+fn _shelf_look_code (look: shelf_look): [code:nat | code <= 2] int code =
+  case+ look of ShelfDarkWood() => 0 | ShelfPaleWood() => 1 | ShelfPainted() => 2
+
+(* A stored byte's look: checked here, once; dark wood for any other *)
+fn _shelf_look_of_code (code: int): shelf_look =
+  if code = 1 then ShelfPaleWood() else if code = 2 then ShelfPainted() else ShelfDarkWood()
+
+val _shelf_look = ref<shelf_look>(ShelfDarkWood())
+
+#pub fn set_shelf_look_get (): shelf_look
+implement set_shelf_look_get () = !_shelf_look
+#pub fn set_shelf_look_set (look: shelf_look): void
+implement set_shelf_look_set (look) = !_shelf_look := look
 
 (* The reading ruler's style, a band that holds the eye to one line: off to begin with, the device's own (keyword: reading ruler, #566) *)
 #pub datatype reading_ruler = RulerOff | RulerUnderline | RulerGreyBar | RulerShade | RulerLightbox
@@ -815,6 +852,19 @@ fn _book_styles_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int
   else if byte2int0($A.get<byte>(record, at)) <> 66 then !_book_styles := BookStylesOn()
   else !_book_styles := _book_styles_of_code(byte2int0($A.get<byte>(record, at + 1)))
 
+(* "L" and the look's byte at record[at, at + 2) (keyword: platform look) *)
+fn _look_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
+  if at + 2 > n then ()
+  else let
+    val () = $A.write_byte(record, at, 76)
+  in $A.write_byte(record, at + 1, _look_code(!_look)) end
+
+(* The look's byte after "L" at record[at]: the device's when there is none (a record written before it) *)
+fn _look_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
+  if at + 2 > n then !_look := LookAsDevice()
+  else if byte2int0($A.get<byte>(record, at)) <> 76 then !_look := LookAsDevice()
+  else !_look := _look_of_code(byte2int0($A.get<byte>(record, at + 1)))
+
 (* "R" and the ruler's style and lines, a byte each, at record[at, at + 3) *)
 fn _ruler_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 3 > n then ()
@@ -834,6 +884,19 @@ fn _ruler_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at
   else let
     val () = !_ruler := _ruler_of_code(byte2int0($A.get<byte>(record, at + 1)))
   in !_ruler_lines := _ruler_lines_of_code(byte2int0($A.get<byte>(record, at + 2))) end
+
+(* "D" (68) and the bookshelf's look at record[at, at + 2) (keyword: bookshelf) *)
+fn _shelf_look_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
+  if at + 2 > n then ()
+  else let
+    val () = $A.write_byte(record, at, 68)
+  in $A.write_byte(record, at + 1, _shelf_look_code(!_shelf_look)) end
+
+(* The bookshelf's look after "D" at record[at]: dark wood when there is none (a record written before it) (keyword: bookshelf) *)
+fn _shelf_look_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
+  if at + 2 > n then !_shelf_look := ShelfDarkWood()
+  else if byte2int0($A.get<byte>(record, at)) <> 68 then !_shelf_look := ShelfDarkWood()
+  else !_shelf_look := _shelf_look_of_code(byte2int0($A.get<byte>(record, at + 1)))
 
 (* ============================================================
    Applying
@@ -1108,6 +1171,17 @@ fn _show_controls (): void = let
   val () = _pressed("theme-dark", _is_chosen(theme, Fixed(Dark())))
   val () = _pressed("theme-night", _is_chosen(theme, Fixed(Night())))
   val () = _pressed("theme-grey", _is_chosen(theme, Fixed(Grey())))
+  val look_chosen = _look_code(!_look)
+  val () = _pressed("design-device", look_chosen = _look_code(LookAsDevice()))
+  val () = _pressed("design-material", look_chosen = _look_code(LookAlwaysMaterial()))
+  val () = _pressed("design-apple", look_chosen = _look_code(LookAlwaysHig()))
+  (* the chosen theme in words, beside its pressed state (#863) *)
+  val () = if _is_chosen(theme, Auto()) then ui_text("theme-current", "Selected: Auto, light or dark by the time of day")
+    else if _is_chosen(theme, Fixed(Light())) then ui_text("theme-current", "Selected: Light")
+    else if _is_chosen(theme, Fixed(Sepia())) then ui_text("theme-current", "Selected: Sepia")
+    else if _is_chosen(theme, Fixed(Dark())) then ui_text("theme-current", "Selected: Dark")
+    else if _is_chosen(theme, Fixed(Night())) then ui_text("theme-current", "Selected: Night")
+    else ui_text("theme-current", "Selected: Grey")
   val () = _pressed("layout-pages", ~flow_scrolled(current.scrolled))
   val () = _pressed("layout-scroll", flow_scrolled(current.scrolled))
   val columns = cols_code(current.columns)
@@ -1170,7 +1244,9 @@ in ui_text_buf("word-value", buf, next) end
    then "F" (70) and full screen's byte, then "P" (80) and the byte of
    whether a book's sizes are the publisher's (quire#431), then "R" (82)
    and the reading ruler's style and lines, a byte each (quire#566), "K" and the
-   words' byte, then "B" (66) and the byte of whether a book's styles are shown (keyword: book styles).
+   words' byte, then "B" (66) and the byte of whether a book's styles are shown (keyword: book styles),
+   then "L" (76) and the byte of the look chosen (keyword: platform look),
+   then "D" (68) and the bookshelf's look (keyword: bookshelf).
    ("S1" was the first 8; a record of "S2" without the last bytes has
    their defaults.) *)
 fn _save (sort: int): void = let
@@ -1178,7 +1254,7 @@ fn _save (sort: int): void = let
   val voices = _voices_take()
   val+ @VoicesCell(choices, voice_count) = voices
   val voices_size = _voices_size(choices)
-  val record_size = 24 + voices_size + 3 + 2 + 2 + 3 + 2 + 2
+  val record_size = 24 + voices_size + 3 + 2 + 2 + 3 + 2 + 2 + 2 + 2
   val record = $A.alloc<byte>(record_size)
   val () = _voices_write(choices, record, record_size, 24)
   val () = $A.write_byte(record, 23, voice_count)
@@ -1188,6 +1264,8 @@ fn _save (sort: int): void = let
   val () = _ruler_write(record, record_size, 24 + voices_size + 7)
   val () = _words_write(record, record_size, 24 + voices_size + 10)
   val () = _book_styles_write(record, record_size, 24 + voices_size + 12)
+  val () = _look_write(record, record_size, 24 + voices_size + 14)
+  val () = _shelf_look_write(record, record_size, 24 + voices_size + 16)
   prval () = fold@(voices)
   val () = _voices_put(voices)
   val () = $A.write_byte(record, 20, _rate_code(!_speech_rate))
@@ -1267,6 +1345,7 @@ in _show_controls() end
 implement set_apply (sort) = let
   val () = _apply_type()
   val () = _apply_theme()
+  val () = look_show(!_look)
   val () = _show_controls()
 in _save(sort) end
 
@@ -1281,6 +1360,7 @@ implement set_save (sort) = _save(sort)
 implement set_show () = let
   val () = _apply_type()
   val () = _apply_theme()
+  val () = look_show(!_look)
   val () = (case+ !_words of
     | WordsKept() => ui_attr("settings-words-keep", APressed, "true")
     | WordsNotKept() => ui_attr("settings-words-keep", APressed, "false"))
@@ -1446,6 +1526,7 @@ fn _reset (): void = let
   val () = !_words := WordsKept()
   val () = !_sizes := SizesInProportion()
   val () = !_book_styles := BookStylesOn()
+  val () = !_look := LookAsDevice()
   val () = !_ruler := RulerOff()
   val () = !_ruler_lines := RulerOneLine()
   val () = !_narration_speed := 4
@@ -1472,6 +1553,7 @@ implement set_reset_undoable (how) = let
   val words_before = !_words
   val sizes_before = !_sizes
   val book_styles_before = !_book_styles
+  val look_before = !_look
   val ruler_before = !_ruler
   val ruler_lines_before = !_ruler_lines
   val speed_before = !_narration_speed
@@ -1492,6 +1574,7 @@ in
         val () = !_words := words_before
         val () = !_sizes := sizes_before
         val () = !_book_styles := book_styles_before
+        val () = !_look := look_before
         val () = !_ruler := ruler_before
         val () = !_ruler_lines := ruler_lines_before
         val () = !_narration_speed := speed_before
@@ -1553,18 +1636,24 @@ implement set_load () = let
 in
   $P.and_then<$IDB.lookup><int>(pending, llam(found) =>
     case+ lookup_bytes(found) of
-    | ~NothingStored() => let val () = set_show() in $P.ret<int>(0) end
+    | ~NothingStored() => let
+        val () = notice_settings_found(StoreEmpty())
+        val () = set_show()
+      in $P.ret<int>(0) end
     (* the defaults this session, and the settings stored are kept *)
     | ~StoredUnreadable() => let
+        val () = notice_settings_found(StoreUnread())
         val () = storage_unreadable(SettingsRecord())
         val () = set_show()
       in $P.ret<int>(0) end
     | ~StoredBytes(record, n) =>
       if n < 8 then let
+        val () = notice_settings_found(StoreHeld())
         val () = $A.free<byte>(record)
         val () = set_show()
       in $P.ret<int>(0) end
       else let
+        val () = notice_settings_found(StoreHeld())
         val size = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 2))), 12, 32, 18)
         val line_height = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 3))), 12, 24, 16)
         val margin = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 4))), 0, 4, 2)
@@ -1618,6 +1707,8 @@ in
         val () = _ruler_read(record, n, voices_end + 7)
         val () = _words_read(record, n, voices_end + 10)
         val () = _book_styles_read(record, n, voices_end + 12)
+        val () = _look_read(record, n, voices_end + 14)
+        val () = _shelf_look_read(record, n, voices_end + 16)
         val () = _voices_put(VoicesCell(voices_read, voices_read_count))
         val () = $A.free<byte>(record)
         val () = !_set := @{ size = size, line_height = line_height, margin = margin, font = font,

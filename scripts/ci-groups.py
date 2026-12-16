@@ -57,10 +57,12 @@ usage:
                                        static_jobs, the groups that get a job, quire#1274) to
                                        $GITHUB_OUTPUT, or to standard output, and the reason
                                        of each path to $GITHUB_STEP_SUMMARY (#619)
-  scripts/ci-groups.py plan-event <event>
+  scripts/ci-groups.py plan-event <event> [true]
                                        `plan` for the workflow's event name (github.event_name, #1196):
                                        a pull request compares with its first parent (HEAD^1), the merge
-                                       group too and runs whole, any other event has no change to go by
+                                       group too and runs whole, any other event has no change to go by;
+                                       `true` (queue-passed's skip, quire#1408: the merge queue passed
+                                       this commit) gives each kind one job, `false` or nothing all
   scripts/ci-groups.py base-event <event>
                                        base=<revision> to $GITHUB_OUTPUT, or to standard output: HEAD^1
                                        for a pull request and the merge group, `none` for any other event
@@ -390,11 +392,16 @@ def local(groups, arguments):
     return status
 
 
-def jobs_of(groups, result, event):
+def jobs_of(groups, result, event, queue_passed=False):
     """The groups that get a job (quire#1274, keyword: empty jobs): on a pull request and a merge group
     only those with something to run, since a job with nothing to run still waits for a hosted runner
     (21 to 26 minutes in a merge group of 51 jobs) just to end after its first step; every group on any
-    other event (a push to main, the nightly run, a dispatch), which decides per group itself."""
+    other event (a push to main, the nightly run, a dispatch), which decides per group itself. A commit
+    the merge queue passed (quire#1408, keyword: queue memo) runs no member of any group: one static job
+    takes the memo of every group from the queue's run and one e2e job ends at its first step, in place
+    of 41 jobs that each wait for a hosted runner to do that."""
+    if queue_passed:
+        return sorted(groups['e2e'])[:1], sorted(groups['static'])[:1]
     if event not in ('pull_request', 'merge_group'):
         return sorted(groups['e2e']), sorted(groups['static'])
     e2e_jobs = sorted(group for group in groups['e2e'] if result['e2e'].get(group, True))
@@ -403,10 +410,12 @@ def jobs_of(groups, result, event):
     return e2e_jobs or sorted(groups['e2e'])[:1], static_jobs or sorted(groups['static'])[:1]
 
 
-def write_plan(groups, base, full, event=None):
+def write_plan(groups, base, full, event=None, queue_passed=False):
     """The `plan` command: run it, write its outputs and its report."""
     result = plan(groups, base, full=full)
-    e2e_jobs, static_jobs = jobs_of(groups, result, event)
+    if queue_passed:
+        result['why'].append('the merge queue passed this commit: one static job takes the queue\'s memos, one e2e job ends at its first step (quire#1408)')
+    e2e_jobs, static_jobs = jobs_of(groups, result, event, queue_passed)
     lines = [f"e2e_run={json.dumps(result['e2e'], separators=(',', ':'))}",
              f"static_run={json.dumps(result['static'], separators=(',', ':'))}",
              f"e2e_jobs={json.dumps(e2e_jobs, separators=(',', ':'))}",
@@ -475,9 +484,9 @@ def main(arguments):
         return 0
     if arguments[:1] == ['plan'] and len(arguments) in (2, 3) and arguments[2:] in ([], ['full']):
         return write_plan(groups, arguments[1], len(arguments) == 3)
-    if arguments[:1] == ['plan-event'] and len(arguments) == 2:
+    if arguments[:1] == ['plan-event'] and len(arguments) in (2, 3) and arguments[2:] in ([], ['true'], ['false']):
         base, full = event_base(arguments[1])
-        return write_plan(groups, base, full, arguments[1])
+        return write_plan(groups, base, full, arguments[1], arguments[2:] == ['true'])
     if arguments[:1] == ['base-event'] and len(arguments) == 2:
         line = f'base={event_base(arguments[1])[0]}'
         output = os.environ.get('GITHUB_OUTPUT')

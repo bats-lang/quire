@@ -4,13 +4,16 @@
 // the perf group (quire#1332): pathological.spec.js times the same chapter.
 
 import { test, expect } from './fixtures.js';
-import { start, bookPage, rawMouse } from './helpers.js';
-import { shortParagraphsBook } from './pathological-books.js';
-import { arrange, heldTools, openTimed, screens, settled, where } from './pathological-steps.js';
+import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome } from './helpers.js';
+import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
+import { arrange, closeSearch, goToResult, heldTools, openTimed, screens, searchFor, settled, where } from './pathological-steps.js';
 
 // Playwright's trace and screenshots snapshot the whole DOM at every action, 2 to 3 s on a long chapter (pathological.spec.js
 // says why): the trace keeps the actions and no snapshot, and a screenshot is taken for a failure only
 test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screenshot: 'only-on-failure' });
+
+// a short first chapter and then the chapter of ten thousand paragraphs: a jump from the first to a place in the second loads it
+const secondChapterBook = () => book('Short Second', [{ body: '<h1>First</h1><p>A first chapter.</p>' }, manyParagraphsChapter(SHORT_PARAGRAPHS)]);
 
 test.describe('ten thousand short paragraphs in one chapter', () => {
   // quire#1318: the window narrowed, its relayout not yet made (the page's clock is paused to hold it), and a move made: the
@@ -19,8 +22,9 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
   // the chapter's pages are many, so that place has pages on both sides
   test('every move made while a relayout is held is where the reader ends, and stays', async ({ page }) => {
     test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, shortParagraphsBook());
+    await openTimed(page, shortParagraphsBook(), slow);
     await settled(page);
     await expect(bookPage(page)).toContainText('Short chapter');
     const { moves, hold, release, expectEnd } = await heldTools(page);
@@ -58,9 +62,10 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
   // a screenful on from the place in the layout the area has now
   test('a wheel turn made while a relayout is held ends a screen on, and stays', async ({ page }) => {
     test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, shortParagraphsBook());
-    await arrange(page, 'scrolled');
+    await openTimed(page, shortParagraphsBook(), slow);
+    await arrange(page, 'scrolled', slow);
     await settled(page);
     await expect(bookPage(page)).toContainText('Short chapter');
     const { hold, release } = await heldTools(page);
@@ -113,4 +118,184 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     expect((await where(page)).fraction, 'stays where it is').toBeCloseTo(seen, 6);
     expect(errors).toEqual([]);
   });
+  // quire#1422: a chapter opens at its first page, the rest of the chapter put in the page after it (the reader waits for
+  // what it can show, not for the count). The page's own DOM is the witness: no time is read, so no machine's speed is in it.
+  // The first paragraph the reader can see is on the page when the observer first finds a paragraph in the book; the
+  // chapter is all in the page only later
+  test('the first page is shown with the chapter not yet all in the page', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 240000 });
+    const errors = await start(page);
+    const book = shortParagraphsBook();
+    await importFiles(page, [epubFile(book)], (await cards(page).count()) + 1);
+    await page.evaluate(() => {
+      const seen = { atFirst: -1, atLast: -1 };
+      window.openedParagraphs = seen;
+      const count = () => document.querySelectorAll('[role="document"] p').length;
+      new MutationObserver(() => {
+        const now = count();
+        if (now > 0 && seen.atFirst < 0) seen.atFirst = now;
+        seen.atLast = now;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await card(page, book.title).click();
+    await expect.poll(() => page.evaluate(() => window.openedParagraphs.atFirst), { message: 'the first paragraphs are in the page' }).toBeGreaterThan(0);
+    const first = await page.evaluate(() => window.openedParagraphs.atFirst);
+    await expect(indicator(page)).toHaveText(/ of \d+ in chapter/, { timeout: 200000 });
+    const last = await page.evaluate(() => window.openedParagraphs.atLast);
+    expect(last, 'the whole chapter is in the page in the end').toBeGreaterThanOrEqual(SHORT_PARAGRAPHS);
+    expect(first, `the page showed ${first} paragraphs when the first ones were put in it, of ${last}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1422: while the chapter is still being put in the page the reader answers a key, and never says a count of pages it
+  // has not got: the indicator states a total only once every paragraph is in the page (checked at each change of the indicator,
+  // by the page's own DOM, no clock)
+  test('the reader answers a key before the chapter is all in the page, and states no total before it is', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 240000 });
+    const errors = await start(page);
+    const book = shortParagraphsBook();
+    await importFiles(page, [epubFile(book)], (await cards(page).count()) + 1);
+    await page.evaluate((all) => {
+      const seen = { early: [], keyAt: -1 };
+      window.openedTotals = seen;
+      const count = () => document.querySelectorAll('[role="document"] p').length;
+      const pages = () => document.getElementById('indicator-pages');
+      new MutationObserver(() => {
+        const text = pages() ? pages().textContent : '';
+        if (/ of \d+ in chapter/.test(text) && count() < all) seen.early.push(`${text} with ${count()} paragraphs`);
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    }, SHORT_PARAGRAPHS);
+    await card(page, book.title).click();
+    await expect.poll(() => page.evaluate(() => document.querySelectorAll('[role="document"] p').length), { message: 'the first paragraphs are in the page' }).toBeGreaterThan(0);
+    await page.keyboard.press('ArrowRight');
+    await expect(indicator(page)).toHaveText(/ pages? (2|3–4) of \d+ in chapter$/, { timeout: 200000 });
+    expect(await page.evaluate(() => window.openedTotals.early), 'a total was stated before the chapter was all in the page').toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1422: the rest of the chapter's build is held open by a seam the test releases: the page's clock is paused before the
+  // book is opened, so the browser's task between two slices of the build (a timer of the page's) does not come until the test
+  // runs the clock. While it is held the reader shows the first page and its text, answers a key, and says no count of pages
+  // (the place alone, "N in chapter"), with the chapter's paragraphs not all in the page; on release the count is filled in
+  // and all of them are. No time is read, so no machine's speed is in it
+  test('while the rest of the chapter is held open: the first page and its text are shown, a key is answered, the count is pending', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 240000 });
+    const errors = await start(page);
+    const book = shortParagraphsBook();
+    await importFiles(page, [epubFile(book)], (await cards(page).count()) + 1);
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+    await card(page, book.title).click();
+    const paragraphs = () => page.evaluate(() => document.querySelectorAll('[role="document"] p').length);
+    await slow(bookPage(page)).toContainText('Short 0');
+    const held = await paragraphs();
+    expect(held, 'the first page is shown with some of the chapter in the page').toBeGreaterThan(0);
+    expect(held, 'the chapter is not all in the page while it is held').toBeLessThan(SHORT_PARAGRAPHS);
+    const place = async () => {
+      const text = (await indicator(page).textContent()).trim();
+      expect(text, 'no count of pages is stated while the chapter is held open').not.toMatch(/ of \d+ in chapter|% of chapter/);
+      const m = / (\d+) in chapter$/.exec(text);
+      expect(m, `the indicator says the place alone: "${text}"`).not.toBeNull();
+      return +m[1];
+    };
+    const before = await place();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(place, { message: 'the key is answered while the chapter is held open' }).toBeGreaterThan(before);
+    expect(await paragraphs(), 'still held after the key').toBeLessThan(SHORT_PARAGRAPHS);
+    // the release: the clock runs, the slices follow one another, and the count is filled in
+    await page.clock.resume();
+    await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+    expect(await paragraphs(), 'the whole chapter is in the page after the release').toBeGreaterThanOrEqual(SHORT_PARAGRAPHS);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1422: a jump to a place deep in the chapter (a search hit) puts the chapter in the page up to the place, shows it, and
+  // puts the rest in after: the paragraphs in the page when the place's own paragraph first is there are the ones before it
+  // and a slice, not all of the chapter
+  test('a jump to a place in the chapter shows it with the rest of the chapter not yet in the page', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 240000 });
+    const errors = await start(page);
+    await openTimed(page, secondChapterBook(), slow);
+    await settled(page);
+    await page.evaluate(() => {
+      const seen = { atPlace: -1, high: -1 };
+      window.jumpedParagraphs = seen;
+      const count = () => document.querySelectorAll('[role="document"] p').length;
+      new MutationObserver(() => {
+        const now = count();
+        if (seen.atPlace < 0 && [...document.querySelectorAll('[role="document"] p')].some(p => p.textContent === 'Short 2500')) seen.atPlace = now;
+        if (now > seen.high) seen.high = now;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await searchFor(page, 'Short 2500');
+    await goToResult(page, slow);
+    await closeSearch(page);
+    const { atPlace, high } = await page.evaluate(() => window.jumpedParagraphs);
+    expect(atPlace, `the place's paragraph was first seen with ${atPlace} paragraphs in the page`).toBeGreaterThan(2500);
+    expect(atPlace, `the place's paragraph was first seen with ${atPlace} paragraphs of ${high}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
+    await settled(page);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1422: a drag of the scrubber to the middle of the chapter shows the chapter at once (its first page, the count pending)
+  // and lands on the middle when the chapter is all in the page: the paragraphs in the page when the jump first shows are not all,
+  // and the indicator states no count of pages (nor a percent of the chapter) before they are, in pages, scrolled and two
+  // columns alike (the page's own DOM is the witness, no clock)
+  for (const mode of ['pages', 'scrolled', 'columns']) {
+    test(`${mode}: a jump by the scrubber shows the chapter before it is all in the page, states no count before it is, and lands on its middle after`, async ({ page }) => {
+      test.setTimeout(240000);
+      const slow = expect.configure({ timeout: 240000 });
+      const errors = await start(page);
+      await openTimed(page, secondChapterBook(), slow);
+      await settled(page);
+      await arrange(page, mode, slow);
+      await settled(page);
+      await showChrome(page);
+      await page.evaluate((all) => {
+        const seen = { low: -1, early: [] };
+        window.scrubbedParagraphs = seen;
+        const count = () => document.querySelectorAll('[role="document"] p').length;
+        // the short first chapter is whole before the jump: only what the indicator says of the second chapter is the jump's
+        const second = () => (document.getElementById('page-indicator')?.textContent ?? '').startsWith('Chapter 2');
+        const pages = () => document.getElementById('indicator-pages');
+        new MutationObserver(() => {
+          const now = count();
+          if (!second()) return;
+          if (now > 1 && (seen.low < 0 || now < seen.low)) seen.low = now;
+          const text = pages() ? pages().textContent : '';
+          if (/ of \d+ in chapter|% of chapter/.test(text) && now > 1 && now < all) seen.early.push(`${text} with ${now} paragraphs`);
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      }, SHORT_PARAGRAPHS);
+      const scrubber = page.getByRole('slider', { name: 'Place in book' });
+      const box = await scrubber.boundingBox();
+      await rawMouse(page, 'move', box.x + box.width * 0.5, box.y + box.height / 2);
+      await rawMouse(page, 'down');
+      await rawMouse(page, 'up');
+      // read once, as the indicator is: -1 while the count is pending (where() waits for a count and parses a second read)
+      const fractionNow = async () => {
+        const text = (await indicator(page).textContent()).trim();
+        const percent = /(\d+)% of chapter$/.exec(text);
+        if (percent) return bookPage(page).evaluate(doc => doc.scrollTop / Math.max(1, doc.scrollHeight - doc.clientHeight));
+        const spread = /pages (\d+)–\d+ of (\d+) in chapter$/.exec(text);
+        const single = /page (\d+) of (\d+) in chapter$/.exec(text);
+        const m = spread ?? single;
+        if (!m) return -1;
+        const total = spread ? +m[2] / 2 : +m[2], at = spread ? (+m[1] + 1) / 2 : +m[1];
+        return total > 1 ? (at - 1) / (total - 1) : 1;
+      };
+      await expect.poll(fractionNow, { timeout: 200000 }).toBeGreaterThan(0.35);
+      await settled(page);
+      const { low, early } = await page.evaluate(() => window.scrubbedParagraphs);
+      expect(low, `the jump's first sight held ${low} paragraphs of ${SHORT_PARAGRAPHS}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
+      expect(early, 'a count was stated before the chapter was all in the page').toEqual([]);
+      const at = (await where(page)).fraction;
+      expect(at, 'the place is the middle of the chapter').toBeGreaterThan(0.35);
+      expect(at, 'the place is the middle of the chapter').toBeLessThan(0.65);
+      expect(errors).toEqual([]);
+    });
+  }
 });

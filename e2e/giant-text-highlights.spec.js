@@ -144,10 +144,19 @@ function targets(cuts) {
   ];
 }
 
+/** The budgets again from the layout the page has now, for what is left to do
+    (#1389: one reading at the start does not hold when the runner's load
+    changes while the test runs) */
+async function followLayout(page, left) {
+  Object.assign(budget, await budget.follow(page, left));
+}
+
 async function highlightAll(page, cuts) {
   const quotes = [];
   expectedMarks.count = 0;
-  for (const target of targets(cuts)) {
+  const rounds = targets(cuts);
+  for (const [round, target] of rounds.entries()) {
+    await followLayout(page, { layouts: LAYOUTS.layouts, markedLayouts: LAYOUTS.markedLayouts * (rounds.length - round) / rounds.length });
     await goTo(page, target.from);
     quotes.push(await selectWords(page, target.from, target.to));
     await following()(selectionButton(page, 'Highlight')).toBeVisible();
@@ -205,6 +214,7 @@ for (const mode of MODES) {
     await expectPainted(page, quotes);
 
     // the chapter shown again
+    await followLayout(page, { layouts: LAYOUTS.layouts });
     await toLibrary(page, { layoutMs: budget.layoutMs });
     await reload(page);
     await openBook(page, 'Giant Text');

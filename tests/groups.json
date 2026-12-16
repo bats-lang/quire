@@ -9,6 +9,7 @@
       "page-keys-modes.spec.js",
       "relaunch.spec.js",
       "series.spec.js",
+      "store-lost.spec.js",
       "spreads.spec.js",
       "sync-fastmail.spec.js",
       "sync-lost-groups.spec.js",
@@ -22,6 +23,7 @@
       "image-viewer.spec.js",
       "landmarks.spec.js",
       "math-fallbacks.spec.js",
+      "math-font.spec.js",
       "math-native.spec.js",
       "relaunch-sync.spec.js",
       "smoke.spec.js",
@@ -55,6 +57,7 @@
       "publisher.spec.js",
       "table-alignment.spec.js",
       "settings.spec.js",
+      "reading-settings-names.spec.js",
       "stats.spec.js",
       "sync-android-hang.spec.js",
       "dictionary.spec.js",
@@ -82,13 +85,16 @@
       "about.spec.js",
       "stability.spec.js",
       "fixed.spec.js",
-      "fractional-window.spec.js",
       "inflate-responsive.spec.js",
       "library-grouping.spec.js",
-      "library-records.spec.js",
       "library.spec.js",
+      "look.spec.js",
+      "old-library.spec.js"
+    ],
+    "settings-2": [
+      "fractional-window.spec.js",
+      "library-records.spec.js",
       "math-layout.spec.js",
-      "old-library.spec.js",
       "publisher-sizes.spec.js",
       "reading-ruler.spec.js",
       "screen-reader.spec.js",
@@ -121,7 +127,8 @@
       "book-css-settings.spec.js",
       "book-css-stacking.spec.js",
       "book-css-fixed.spec.js",
-      "book-css-body.spec.js"
+      "book-css-body.spec.js",
+      "bookshelf.spec.js"
     ],
     "perf": [
       "pathological.spec.js"
@@ -200,6 +207,7 @@
       "accept/page-height-whole",
       "reject/content-rule-unlayered",
       "reject/aloud-placement-unmatched",
+      "reject/look-of-unmatched",
       "reject/back-forged-proof",
       "reject/bytes-from-other-cells",
       "reject/cfi-written-unmatched",
@@ -244,6 +252,7 @@
     ],
     "accepts-reader": [
       "accept/aloud-placement-matched",
+      "accept/look-of-matched",
       "accept/book-edge-ended",
       "accept/codec-any-order",
       "accept/crc-loop-step-of-the-byte",

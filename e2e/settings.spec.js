@@ -161,18 +161,18 @@ test('a book\'s images are dimmed in the dark theme, unless that is turned off',
   });
   const filter = () => bookPage(page).getByRole('img', { name: 'picture' }).evaluate(e => getComputedStyle(e).filter);
   await openSettings(page);
-  await choose(page, 'Light');
+  await choose(page, 'Light theme');
   await expect.poll(filter).toBe('none');
-  await choose(page, 'Dark');
+  await choose(page, 'Dark theme');
   await expect.poll(filter).toBe('brightness(0.8)');
   // and in the other dark-ground themes
-  await choose(page, 'Night');
+  await choose(page, 'Night theme');
   await expect.poll(filter).toBe('brightness(0.8)');
-  await choose(page, 'Grey');
+  await choose(page, 'Grey theme');
   await expect.poll(filter).toBe('brightness(0.8)');
-  await choose(page, 'Sepia');
+  await choose(page, 'Sepia theme');
   await expect.poll(filter).toBe('none');
-  await choose(page, 'Dark');
+  await choose(page, 'Dark theme');
   const dim = more(page).getByRole('button', { name: 'Dim images in the dark themes', exact: true });
   await expect(dim).toHaveAttribute('aria-pressed', 'true');
   await dim.click();
@@ -221,15 +221,15 @@ test('the themes change the colours, the choice is kept, and auto follows the sy
   const bg = async () => (await colours(page)).bg.join(',');
   const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
   await openSettings(page);
-  await choose(page, 'Light');
+  await choose(page, 'Light theme');
   const light = await bg();
   expect(lum(light.split(',').map(Number))).toBeGreaterThan(200);
-  await choose(page, 'Dark');
+  await choose(page, 'Dark theme');
   await expect.poll(bg).not.toBe(light);
   const dark = await colours(page);
   expect(lum(dark.bg)).toBeLessThan(60);
   expect(lum(dark.fg)).toBeGreaterThan(160);
-  await choose(page, 'Sepia');
+  await choose(page, 'Sepia theme');
   await expect.poll(bg).not.toBe(dark.bg.join(','));
   const sepia = await bg();
   expect(sepia).not.toBe(light);
@@ -265,10 +265,10 @@ test('each theme is a swatch of its own palette, named by its word, the chosen o
   };
   const looks = {};
   for (const name of names) {
-    const button = group.getByRole('button', { name, exact: true });
+    const button = group.getByRole('button', { name: `${name} theme`, exact: true });
     await expect(button).toBeVisible();
-    // no words: its name is its aria-label, its sample a drawn "Aa"
-    await expect(button).toHaveText('');
+    // its name is shown under the sample (#863) and is its aria-label, its sample a drawn "Aa"
+    await expect(button).toHaveText(name);
     looks[name] = await button.evaluate(e => {
       const own = getComputedStyle(e);
       const box = e.getBoundingClientRect();
@@ -284,11 +284,11 @@ test('each theme is a swatch of its own palette, named by its word, the chosen o
   // five palettes: five different grounds
   expect(new Set(names.map(name => looks[name].ground)).size).toBe(5);
   // the chosen one is ringed in its accent, the others are not
-  await choose(page, 'Sepia');
+  await choose(page, 'Sepia theme');
   const ring = name => group.getByRole('button', { name, exact: true }).evaluate(e => getComputedStyle(e).borderTopWidth);
-  await expect(group.getByRole('button', { name: 'Sepia', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  expect(await ring('Sepia')).toBe('3px');
-  expect(await ring('Dark')).toBe('1px');
+  await expect(group.getByRole('button', { name: 'Sepia theme', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await ring('Sepia theme')).toBe('3px');
+  expect(await ring('Dark theme')).toBe('1px');
   expect(errors).toEqual([]);
 });
 
@@ -297,9 +297,9 @@ test('the night theme is warm and dim, the grey one between dark and light, and 
   await readBook(page, { title: 'Evening', author: 'Settings Tests', rawChapters: chapters(1, 5) });
   const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
   await openSettings(page);
-  await choose(page, 'Dark');
+  await choose(page, 'Dark theme');
   const dark = await colours(page);
-  await choose(page, 'Night');
+  await choose(page, 'Night theme');
   await expect.poll(async () => (await colours(page)).bg.join(',')).not.toBe(dark.bg.join(','));
   const night = await colours(page);
   // a dark ground, not black, and text low in blue and dimmer than the
@@ -308,7 +308,7 @@ test('the night theme is warm and dim, the grey one between dark and light, and 
   expect(Math.max(...night.bg)).toBeGreaterThan(17);
   expect(night.fg[0] - night.fg[2]).toBeGreaterThan(30);
   expect(lum(night.fg)).toBeLessThan(lum(dark.fg));
-  await choose(page, 'Grey');
+  await choose(page, 'Grey theme');
   await expect.poll(async () => (await colours(page)).bg.join(',')).not.toBe(night.bg.join(','));
   const grey = await colours(page);
   const [r, g, b] = grey.bg;
@@ -316,7 +316,7 @@ test('the night theme is warm and dim, the grey one between dark and light, and 
   expect(g).toBe(b);
   expect(lum(grey.bg)).toBeGreaterThan(lum(dark.bg));
   expect(lum(grey.bg)).toBeLessThan(100);
-  await expect(sheet(page).getByRole('button', { name: 'Grey', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(sheet(page).getByRole('button', { name: 'Grey theme', exact: true })).toHaveAttribute('aria-pressed', 'true');
   // kept after a reload, which comes back to the book
   await page.keyboard.press('Escape');
   await reload(page);
@@ -365,7 +365,7 @@ test.describe('auto at night', () => {
     await expect.poll(theme).toContain('th-night');
     // chosen, a theme is kept at night
     await openSettings(page);
-    await choose(page, 'Sepia');
+    await choose(page, 'Sepia theme');
     await expect.poll(theme).toContain('th-sepia');
     await sheet(page).getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Auto', exact: true }).click();
     await expect.poll(theme).toContain('th-night');

@@ -48,6 +48,9 @@ fn _overrides {left:nat | left >= 4400} (sheet: sheet(left, false, false)): [aft
   val () = raw(sheet, "background-color:transparent!important;background-image:none!important;")
   val () = raw(sheet, "border-color:currentColor!important;border-top-color:currentColor!important;border-right-color:currentColor!important;border-bottom-color:currentColor!important;border-left-color:currentColor!important;")
   val () = raw(sheet, "outline-color:currentColor!important;column-rule-color:currentColor!important;box-shadow:none!important;text-shadow:none!important}")
+  (* the math font: a page's equations need an OpenType MATH table (Android's system fonts have none, so Chromium cannot size operators, stretch delimiters or place accents), so Latin Modern Math is bundled and named for math at zero specificity in reader-base, under the book's layer, so a book's own rule for math wins (keyword: math font, #867) *)
+  val () = raw(sheet, "@font-face{font-family:'Quire Math Default';src:url(latinmodern-math.otf) format('opentype');font-display:block}")
+  val () = raw(sheet, "@layer reader-base{:where(math){font-family:'Quire Math Default',math}}")
 in sheet end
 
 (* The style sheet of the overrides *)
