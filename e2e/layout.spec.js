@@ -11,7 +11,7 @@ import {
   readingSettings, openReadingSettings, openShelf, emptyTrashDialog, shelfTitle, place, placeChanged, selectText, rawFile, startsOnPage, onPage, librarySearch, chooseInSortMenu,
   rawMouse, fontsReady, framesPassed,
 } from './helpers.js';
-import { failLibrary, healReads, stubReads } from './storage-stub.js';
+import { failLibrary, healReads, stubReads, libraryFailures } from './storage-stub.js';
 import { legacyLibrary, bookKey, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 import { checkPageMargins } from './page-margins.js';
 import { coveredByBanner, textContrastShort, cardMoreBoxes, switchNotesShown, switchNotesMissing } from './controls-shown.js';
@@ -869,27 +869,28 @@ test('the error banner does not cover the library\'s header or its controls', as
 
 // #374: an unreadable library's screen is never under the error banner,
 // on any window: its text, and Try again where it has one (CI found a
-// foot banner over Try again on mobile-portrait)
-for (const [name, text, button, banner] of [
-  ['UnknownError', 'Quire could not read your library this time.', true, false],
-  ['SecurityError', 'Your browser is not letting Quire use its storage', false, false],
-  ['WeirdBrowserError', 'An unexpected error stopped Quire from reading your library.', false, true],
-]) {
-  test(`the library that cannot be read (${name}) is not under the banner`, async ({ page }) => {
-    await stubReads(page);
-    await start(page);
-    await importFiles(page, [epubFile({ title: 'Kept Safe', author: 'Layout Tests' })], 1);
-    await failLibrary(page, name);
+// foot banner over Try again on mobile-portrait), for each way the store
+// the project has fails (libraryFailures: IndexedDB's names in a browser,
+// the Filesystem plugin's rejections in the app, quire#1458)
+test('the library that cannot be read is not under the banner, however its store failed', async ({ page }, testInfo) => {
+  await stubReads(page);
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Kept Safe', author: 'Layout Tests' })], 1);
+  for (const failure of libraryFailures(testInfo)) {
+    await failLibrary(page, failure.fail);
     await page.reload();
-    await expect(page.locator('#library-empty')).toContainText(text);
-    if (button) await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
-    if (banner) await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.locator('#library-empty')).toContainText(failure.text);
+    if (failure.tryAgain) await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+    else await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden();
+    if (failure.banner) await expect(page.getByRole('alert')).toBeVisible();
     else await expect(page.getByRole('alert')).toBeHidden();
-    await fits(page, `the library that cannot be read (${name})`);
-    if (button) await page.getByRole('button', { name: 'Try again' }).click({ trial: true });
+    await fits(page, `the library that cannot be read (${failure.fail})`);
+    if (failure.tryAgain) await page.getByRole('button', { name: 'Try again' }).click({ trial: true });
     await healReads(page);
-  });
-}
+    await page.reload();
+    await expect(cards(page)).toHaveCount(1);
+  }
+});
 
 // #507: the notice of records that cannot be used has Copy details and
 // Report, which wrap under its message on a phone and make it tall; the

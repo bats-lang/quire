@@ -12,7 +12,9 @@ import {
 import { requestsDone } from './quiet.js';
 import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
 import { coveredByBanner } from './controls-shown.js';
-import { failReads, healReads, failLibrary, stubReads } from './storage-stub.js';
+import {
+  failReads, healReads, failLibrary, stubReads, libraryFailures, lastingFailure, hopefulFailure, unexpectedFailure,
+} from './storage-stub.js';
 
 const alert = page => page.getByRole('alert');
 
@@ -30,14 +32,32 @@ async function expectUnreadable(page, text) {
   await expect(page.locator('#import-file')).toHaveAttribute('inert', '');
 }
 
-test('a library that cannot be read is said, takes no book, and is not saved over', async ({ page }) => {
+/** What the failure's store says beside the screen: its details on the screen and no banner, or the banner of an
+    unexpected error whose Copy details holds them (libraryFailures, storage-stub.js) */
+async function expectFailureSaid(page, failure) {
+  if (!failure.banner) {
+    await expect(libraryScreen(page)).toContainText(failure.details);
+    await expect(alert(page)).toBeHidden();
+    return;
+  }
+  await expect(alert(page)).toContainText('An unexpected error occurred while reading your library.');
+  await page.evaluate(() => navigator.clipboard.writeText(''));
+  await alert(page).getByRole('button', { name: 'Copy details' }).click();
+  await expect(page.getByText('Copied', { exact: true })).toBeVisible();
+  await expect.poll(() => clipboard(page)).toContain(failure.details);
+}
+
+test('a library that cannot be read is said, takes no book, and is not saved over', async ({ page, context }, testInfo) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const failure = lastingFailure(testInfo);
   await stubReads(page);
   await start(page);
   await importFiles(page, [epubFile({ title: 'Kept Safe', author: 'Storage Tests', rawChapters: chapters(1) })], 1);
-  await failLibrary(page, 'SecurityError');
+  await failLibrary(page, failure.fail);
   await reload(page);
-  await expectUnreadable(page, 'Your browser is not letting Quire use its storage');
-  await expect(alert(page)).toBeHidden();
+  await expectUnreadable(page, failure.text);
+  await expectFailureSaid(page, failure);
+  if (failure.banner) await alert(page).getByRole('button', { name: 'Dismiss' }).click();
   await expect(cards(page)).toHaveCount(0);
   // a book is not added: the library it would be saved in is not the one stored
   await page.locator('#import-file').setInputFiles([epubFile({ title: 'Not Added', author: 'Storage Tests', rawChapters: chapters(1) })]);
@@ -52,56 +72,43 @@ test('a library that cannot be read is said, takes no book, and is not saved ove
   await expect(page.locator('#import-file')).not.toHaveAttribute('inert', '');
 });
 
-// What the screen says and offers depends on why the read failed (#374)
-const WHY = [
-  ['UnknownError', 'Quire could not read your library this time.', true],
-  ['SecurityError', 'Your browser is not letting Quire use its storage (a private window, or site data blocked). Allow site data for this address, or leave the private window, then reopen Quire.', false],
-  ['VersionError', 'This device holds data from a newer version of Quire. Update Quire.', false],
-  // AbortError has no hope: nothing says an abort is transient (see unreadable.bats)
-  ['AbortError', 'The browser stopped Quire\'s read of your library. Reopen Quire to read it again.', false],
-];
-for (const [name, text, hope] of WHY) {
-  test(`a library read that fails with ${name} says so${hope ? ' and offers Try again' : ', with no button'}`, async ({ page }) => {
-    await stubReads(page);
-    await start(page);
-    await importFiles(page, [epubFile({ title: 'Kept Safe', author: 'Storage Tests', rawChapters: chapters(1) })], 1);
-    await failLibrary(page, name);
-    await reload(page);
-    await expectUnreadable(page, text);
-    // the screen says it all, with the browser's name for it, and no
-    // banner can cover Try again
-    await expect(libraryScreen(page)).toContainText(`Details: ${name}.`);
-    await expect(alert(page)).toBeHidden();
-    expect(await coveredByBanner(page)).toEqual([]);
-    if (hope) await expect(tryAgain(page)).toBeVisible();
-    else await expect(tryAgain(page)).toBeHidden();
-  });
-}
-
-test('a name the specification does not list is an unexpected error, with the name in the details', async ({ page, context }) => {
+// What the screen says and offers depends on why the read failed (#374), in each way the store the project has fails
+// (libraryFailures: IndexedDB's names in a browser, the Filesystem plugin's rejections in the app, quire#1458)
+test('a library read that fails says why, with its details, and offers Try again only where it can help', async ({ page, context }, testInfo) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await stubReads(page);
   await start(page);
   await importFiles(page, [epubFile({ title: 'Kept Safe', author: 'Storage Tests', rawChapters: chapters(1) })], 1);
-  await failLibrary(page, 'WeirdBrowserError');
-  await reload(page);
-  await expectUnreadable(page, 'An unexpected error stopped Quire from reading your library.');
-  await expect(tryAgain(page)).toBeHidden();
-  await expect(alert(page)).toContainText('An unexpected error occurred while reading your library.');
-  await page.evaluate(() => navigator.clipboard.writeText(''));
-  await alert(page).getByRole('button', { name: 'Copy details' }).click();
-  await expect(page.getByText('Copied', { exact: true })).toBeVisible();
-  await expect.poll(() => clipboard(page)).toContain('WeirdBrowserError\nthe library could not be read');
+  for (const failure of libraryFailures(testInfo)) {
+    await failLibrary(page, failure.fail);
+    await reload(page);
+    await expectUnreadable(page, failure.text);
+    // the screen or the banner says it all, with the store's own words for it, and no banner can cover Try again
+    await expectFailureSaid(page, failure);
+    expect(await coveredByBanner(page), failure.fail).toEqual([]);
+    if (failure.tryAgain) await expect(tryAgain(page)).toBeVisible();
+    else await expect(tryAgain(page)).toBeHidden();
+    await healReads(page);
+    await reload(page);
+    await expect(card(page, 'Kept Safe')).toBeVisible();
+  }
 });
 
-test('Try again reads the library once more: the books show, and a later change is saved', async ({ page }) => {
+// Where the store's failure offers Try again it reads the library once more; where none does (a file read the app could
+// not make, quire#1458) there is no button, and the next start reads it
+test('a read that works again shows the books (by Try again where it is offered), and a later change is saved', async ({ page }, testInfo) => {
+  const failure = hopefulFailure(testInfo) ?? lastingFailure(testInfo);
   await stubReads(page);
   await start(page);
   await importFiles(page, [epubFile({ title: 'Kept Safe', author: 'Storage Tests', rawChapters: chapters(1) })], 1);
-  await failLibrary(page, 'UnknownError', 1);
+  await failLibrary(page, failure.fail, 1);
   await reload(page);
-  await expectUnreadable(page, 'Quire could not read your library this time.');
-  await tryAgain(page).click();
+  await expectUnreadable(page, failure.text);
+  if (failure.tryAgain) await tryAgain(page).click();
+  else {
+    await expect(tryAgain(page)).toBeHidden();
+    await reload(page);
+  }
   await expect(card(page, 'Kept Safe')).toBeVisible();
   await expect(tryAgain(page)).toBeHidden();
   await expect(alert(page)).toBeHidden();
@@ -116,17 +123,25 @@ test('Try again reads the library once more: the books show, and a later change 
   await expect(card(page, 'Added After')).toBeVisible();
 });
 
-test('Try again is one retry: when it fails too, the button is gone for the session', async ({ page }) => {
+test('Try again is one retry: when it fails too, the button is gone for the session (none where none is offered)', async ({ page }, testInfo) => {
+  const failure = hopefulFailure(testInfo) ?? lastingFailure(testInfo);
   await stubReads(page);
   await start(page);
   await importFiles(page, [epubFile({ title: 'Kept Safe', author: 'Storage Tests', rawChapters: chapters(1) })], 1);
-  await failLibrary(page, 'UnknownError', 2);
+  await failLibrary(page, failure.fail, 2);
   await reload(page);
-  await expectUnreadable(page, 'Quire could not read your library this time.');
-  await tryAgain(page).click();
-  await expectUnreadable(page, 'Quire still could not read your library after trying again.');
+  await expectUnreadable(page, failure.text);
+  if (failure.tryAgain) {
+    await tryAgain(page).click();
+    await expectUnreadable(page, 'Quire still could not read your library after trying again.');
+    await expect(alert(page)).toBeHidden();
+  } else {
+    // no button; the next start fails the same way, and says so again
+    await expect(tryAgain(page)).toBeHidden();
+    await reload(page);
+    await expectUnreadable(page, failure.text);
+  }
   await expect(tryAgain(page)).toBeHidden();
-  await expect(alert(page)).toBeHidden();
   await expect(cards(page)).toHaveCount(0);
   // nothing was saved over it: it is all there once it can be read
   await healReads(page);
@@ -295,15 +310,16 @@ test('the error banner over the reader covers neither of its bars', async ({ pag
 });
 
 // The details of an unexpected failure outlive its banner: About copies them
-test('the details of an unexpected error can still be copied from About after the banner is dismissed', async ({ page, context }) => {
+test('the details of an unexpected error can still be copied from About after the banner is dismissed', async ({ page, context }, testInfo) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const failure = unexpectedFailure(testInfo);
   await stubReads(page);
   await start(page);
   // no failure yet, no row
   await libraryMenu(page);
   await menuItem(page, 'About Quire').click();
   await expect(page.getByRole('button', { name: 'Copy last error details' })).toBeHidden();
-  await failLibrary(page, 'WeirdBrowserError');
+  await failLibrary(page, failure.fail);
   await reload(page);
   await expect(alert(page)).toContainText('An unexpected error occurred');
   await alert(page).getByRole('button', { name: 'Dismiss' }).click();
@@ -313,12 +329,14 @@ test('the details of an unexpected error can still be copied from About after th
   await page.evaluate(() => navigator.clipboard.writeText(''));
   await page.getByRole('button', { name: 'Copy last error details' }).click();
   await expect(page.getByText('Copied', { exact: true })).toBeVisible();
-  await expect.poll(() => clipboard(page)).toContain('WeirdBrowserError\nthe library could not be read');
+  await expect.poll(() => clipboard(page)).toContain(failure.details);
 });
 
-// With the first read failed (with hope), what waits for the read (the
-// sync and the stored view) waits for the retry, and runs when it ends
-test('a sync and the stored view wait for Try again, and happen once the library is read', async ({ page, context }) => {
+// With the first read failed, what waits for the read (the sync and the
+// stored view) waits for the next read: Try again where it is offered, after
+// which both run; else the next start, which syncs
+test('a sync and the stored view wait for the next read, and happen once the library is read', async ({ page, context }, testInfo) => {
+  const failure = hopefulFailure(testInfo) ?? lastingFailure(testInfo);
   const server = webdav();
   await context.route('**/dav/books/quire-sync.json', server.handle);
   await stubReads(page);
@@ -338,22 +356,33 @@ test('a sync and the stored view wait for Try again, and happen once the library
   await expect(settingsScreen(page)).toBeHidden();
   // a book open, so the view kept is that book
   await openBook(page, 'Kept Safe');
-  await failLibrary(page, 'UnknownError', 1);
+  await failLibrary(page, failure.fail, 1);
   await reload(page);
-  await expectUnreadable(page, 'Quire could not read your library this time.');
+  await expectUnreadable(page, failure.text);
   const before = server.gets;
   // the app has nothing short pending and no request is open: a sync would have been asked for
   await quiet(page);
   await requestsDone(page);
   expect(server.gets, 'no sync before the library is read').toBe(before);
   await expect(bookPage(page)).toBeHidden();
-  await tryAgain(page).click();
-  await expect.poll(() => server.gets, 'the sync runs once the retry ends').toBeGreaterThan(before);
-  await pageShown(page);
+  if (failure.tryAgain) {
+    await tryAgain(page).click();
+    await expect.poll(() => server.gets, 'the sync runs once the retry ends').toBeGreaterThan(before);
+    await pageShown(page);
+  } else {
+    // no retry is offered, so the run went on at the library and kept it as its view (quire.bats, _library_shown, #374):
+    // the next start reads the library, syncs, and shows the library
+    await expect(tryAgain(page)).toBeHidden();
+    await reload(page);
+    await expect.poll(() => server.gets, 'the sync runs once the next read ends').toBeGreaterThan(before);
+    await expect(card(page, 'Kept Safe')).toBeVisible();
+    await expect(bookPage(page)).toBeHidden();
+  }
 });
 
 // Import is off while the library cannot be read, and looks it
-test('Import looks disabled while the library cannot be read', async ({ page }) => {
+test('Import looks disabled while the library cannot be read', async ({ page }, testInfo) => {
+  const failure = lastingFailure(testInfo);
   await stubReads(page);
   await start(page);
   // with a book, so the bar's Import (a plus) is the one shown, as it is while the library cannot be read
@@ -364,9 +393,9 @@ test('Import looks disabled while the library cannot be read', async ({ page }) 
   });
   const readable = await look();
   expect(readable.cursor).not.toBe('not-allowed');
-  await failLibrary(page, 'SecurityError');
+  await failLibrary(page, failure.fail);
   await reload(page);
-  await expectUnreadable(page, 'Your browser is not letting Quire use its storage');
+  await expectUnreadable(page, failure.text);
   const off = await look();
   expect(off.cursor).toBe('not-allowed');
   expect(off.background).not.toBe(readable.background);

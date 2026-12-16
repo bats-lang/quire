@@ -1,6 +1,37 @@
 // Storage that fails to read, as a browser's does: shared by the specs that check
 // what is shown when a record cannot be read (#174, #374).
 
+import { onAndroid } from './fixtures.js';
+
+const UNEXPECTED = 'An unexpected error stopped Quire from reading your library.';
+
+/** The ways the library's read fails where the project keeps it (quire#1458): what failLibrary is given (fail), the
+    screen's text, whether Try again is offered, whether the banner of an unexpected error is up, and what the details
+    hold (on the screen, Details: ..., when there is no banner; else what Copy details copies). In a browser the library is
+    IndexedDB and a read fails with the names #374 decodes; in the app it is files under store/ and the Filesystem
+    plugin rejects the read with a text of its own, which is unexpected and kept (the outcome rules of bridge's CLAUDE.md) */
+export function libraryFailures(testInfo) {
+  if (onAndroid(testInfo)) {
+    return ['Unable to read file', 'Filesystem permission denied', 'EIO: i/o error, read']
+      .map(fail => ({ fail, text: UNEXPECTED, tryAgain: false, banner: true, details: fail }));
+  }
+  return [
+    { fail: 'SecurityError', text: 'Your browser is not letting Quire use its storage (a private window, or site data blocked). Allow site data for this address, or leave the private window, then reopen Quire.', tryAgain: false, banner: false, details: 'Details: SecurityError.' },
+    { fail: 'UnknownError', text: 'Quire could not read your library this time.', tryAgain: true, banner: false, details: 'Details: UnknownError.' },
+    { fail: 'VersionError', text: 'This device holds data from a newer version of Quire. Update Quire.', tryAgain: false, banner: false, details: 'Details: VersionError.' },
+    // AbortError has no hope: nothing says an abort is transient (see unreadable.bats)
+    { fail: 'AbortError', text: 'The browser stopped Quire\'s read of your library. Reopen Quire to read it again.', tryAgain: false, banner: false, details: 'Details: AbortError.' },
+    // a name the specification does not list is an unexpected error, with the name in the details
+    { fail: 'WeirdBrowserError', text: UNEXPECTED, tryAgain: false, banner: true, details: 'WeirdBrowserError\nthe library could not be read' },
+  ];
+}
+
+/** The store's first failure that offers no Try again, and its first that does (null when its store has none) */
+export const lastingFailure = testInfo => libraryFailures(testInfo).find(f => !f.tryAgain);
+export const hopefulFailure = testInfo => libraryFailures(testInfo).find(f => f.tryAgain) ?? null;
+/** The store's unexpected failure, whose banner offers Copy details */
+export const unexpectedFailure = testInfo => libraryFailures(testInfo).find(f => f.banner);
+
 /** From the next load on, every IndexedDB read of a key that which
     names fails, as a read does when storage is failing: its request
     fires error. which is 'lib', 'set', or 'annotations' (a book's "a"
@@ -15,10 +46,11 @@ export async function healReads(page) {
 }
 
 /** The library's records are read together, by their prefix (#354).
-    From the next load on, that read fails with a DOMException named
-    name, as a browser's does (bridge reads the name, #374): for the next
-    times reads (every one when times is -1). The count is kept in
-    localStorage, so a reload carries it on */
+    From the next load on, that read fails: in a browser with a DOMException
+    named name, as a browser's does (bridge reads the name, #374); in the
+    app the Filesystem plugin rejects the read of the files with name as
+    its message (quire#1458). For the next times reads (every one when
+    times is -1). The count is kept in localStorage, so a reload carries it on */
 export async function failLibrary(page, name, times = -1) {
   await page.evaluate(([name, times]) => {
     localStorage.setItem('failReads', 'lib');
@@ -92,7 +124,7 @@ export async function stubReads(page) {
       if (path.startsWith('store/')) {
         const key = decodeURIComponent(path.slice(6));
         if (key.startsWith('library/') && localStorage.getItem('failReads') === 'lib' && libraryFails())
-          return Promise.reject(Object.assign(new Error('the library could not be read'), { name: localStorage.getItem('failName') ?? 'UnknownError' }));
+          return Promise.reject(new Error(localStorage.getItem('failName') ?? 'Unable to read file'));
         if (failing(key)) return Promise.reject(new Error('read failed'));
       }
       return readFile.call(files, options);
