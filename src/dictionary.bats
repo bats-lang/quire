@@ -576,6 +576,8 @@ in
   $P.and_then<stored_lookup><int>(stored, llam(found) =>
     case+ found of
     | ~StoredFileAbsent() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end
+    (* a file of no bytes holds no part of a dictionary: as one not stored *)
+    | ~StoredFileEmpty() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end
     (* not read: the dictionary stays unopened, and is read again at
        the next lookup *)
     | ~StoredFileUnreadable() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end

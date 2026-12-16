@@ -35,6 +35,7 @@ staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 #pub datavtype stored_lookup =
   | StoredFileFound of ([n:nat] $BF.infile(n))
   | StoredFileAbsent of ()
+  | StoredFileEmpty of ()                (* the app's file holds no bytes (a browser's empty record is a found file of none) *)
   | StoredFileUnreadable of ()
 
 (* Bytes read whole written as the app's file of the key *)
@@ -68,6 +69,7 @@ implement $P.dispose<stored_lookup>(found) =
   case+ found of
   | ~StoredFileFound(file) => $BF.file_close(file)
   | ~StoredFileAbsent() => ()
+  | ~StoredFileEmpty() => ()
   | ~StoredFileUnreadable() => ()
 
 implement whole_put (key, nk, whole) =
@@ -132,6 +134,17 @@ in
     | ~$BF.FileUnreadable() => let val () = $A.free<byte>(key) in $P.ret<stored_lookup>(StoredFileUnreadable()) end)
 end
 
+(* A read of the app's file that failed, for its cause: a file that holds nothing is its own outcome, never folded into one
+   that could not be read (keyword: kv-store) *)
+fn _lookup_of_cause (cause: $KV.kv_cause): stored_lookup =
+  case+ cause of
+  | ~$KV.FileEmpty() => StoredFileEmpty()
+  | ~$KV.ViaIdb(why) => let val () = $KV.kv_cause_free($KV.ViaIdb(why)) in StoredFileUnreadable() end
+  | ~$KV.FileNotHere() => StoredFileUnreadable()
+  | ~$KV.FileRejected(said) => let val () = $KV.kv_cause_free($KV.FileRejected(said)) in StoredFileUnreadable() end
+  | ~$KV.FileThrown(said) => let val () = $KV.kv_cause_free($KV.FileThrown(said)) in StoredFileUnreadable() end
+  | ~$KV.FileUnexpected(_) => StoredFileUnreadable()
+
 (* The file in the app: the app's file, else the copy an app of before kept in IndexedDB *)
 fn _file_kv_get {lk:agz}{nk:pos | nk <= 1048576} (key: !$A.borrow(byte, lk, nk), nk: int nk): $P.promise(stored_lookup, $P.Chained) = let
   val reading = $KV.kv_get(key, nk)
@@ -145,9 +158,8 @@ in
       in $P.ret<stored_lookup>(_file_of_content(kv_lookup_content($KV.KvFound(blob)))) end
     | ~$KV.KvAbsent() => _file_of_idb(kept_key, nk)
     | ~$KV.KvUnreadable(cause) => let
-        val () = $KV.kv_cause_free(cause)
         val () = $A.free<byte>(kept_key)
-      in $P.ret<stored_lookup>(StoredFileUnreadable()) end)
+      in $P.ret<stored_lookup>(_lookup_of_cause(cause)) end)
 end
 
 implement stored_delete (key, nk) = let

@@ -65,9 +65,8 @@ export async function androidInsets(page) {
     window.__android.back(), which calls the App plugin's backButton
     listeners as Android does; minimizeApp is kept with the calls */
 export function androidApp() {
-  // the device's files (deviceFiles, below) are the ones the app keeps across a restart (quire#1458)
-  const kept = (() => { try { return new Map(JSON.parse(localStorage.getItem('android-files') || '[]')); } catch (e) { return new Map(); } })();
-  const asked = window.__android = { calls: [], files: kept, brightness: -1, hidden: { status: false, navigation: false }, listeners: {} };
+  // the device's files, which deviceFiles (below) reads from the origin's local storage: the ones the app keeps across a restart (quire#1458)
+  const asked = window.__android = { calls: [], files: new Map(), brightness: -1, hidden: { status: false, navigation: false }, listeners: {} };
   // Android's Back, as the App plugin hands it to the page once a
   // backButton listener is set (AppPlugin.java: then it no longer goes
   // back in the WebView's history itself)
@@ -116,34 +115,94 @@ export function androidApp() {
     too. A Capacitor a spec plays that is native and names no Filesystem is given this one, whatever the spec plays besides, so a
     spec's own device is not an app that cannot keep a file. In the android project the files are window.__android.files, and what
     the plugin was asked is in its calls; the files outlive the page, as the app's private storage outlives the process (a reload is
-    the app restarted over the same files), kept in the origin's local storage under a key the page never uses (a page killed and started again finds them) */
+    the app restarted over the same files), kept in the origin's local storage, each file under a key of its own that the page
+    never uses (a page killed and started again finds them). A call writes the one file it changes, not every file: in the app
+    every key of the store is a file (quire#1474), so a reader's 10000 words are 10000 files, and writing them all at each call
+    was quadratic in them */
 export function deviceFiles() {
   const asked = window.__android;
-  const kept = (() => { try { return new Map(JSON.parse(localStorage.getItem('android-files') || '[]')); } catch (e) { return new Map(); } })();
-  const files = asked ? asked.files : kept;
+  // FILE and a path is a file's key; VERSION counts the writes of every tab of the app
+  const FILE = 'android-file:', VERSION = 'android-files-version';
+  // a file's bytes are kept two to a character: the origin's storage holds about 5 million characters, whatever they are, and
+  // the app's files of a reader with 10000 words and a backup of them are more than that as base64 text. The first character
+  // says how: 'e' an even count of bytes, 'o' an odd one (the last character's high byte is not one), 't' text that is no base64
+  const pack = data => {
+    let bytes;
+    try { bytes = atob(data); } catch (e) { return 't' + data; }
+    const codes = [];
+    for (let i = 0; i < bytes.length; i += 2) codes.push(bytes.charCodeAt(i) | ((i + 1 < bytes.length ? bytes.charCodeAt(i + 1) : 0) << 8));
+    let packed = bytes.length % 2 ? 'o' : 'e';
+    for (let i = 0; i < codes.length; i += 8192) packed += String.fromCharCode(...codes.slice(i, i + 8192));
+    return packed;
+  };
+  const unpack = kept => {
+    if (kept[0] === 't') return kept.slice(1);
+    const bytes = [];
+    for (let i = 1; i < kept.length; i++) { const code = kept.charCodeAt(i); bytes.push(code & 255, code >> 8); }
+    if (kept[0] === 'o') bytes.pop();
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.slice(i, i + 8192));
+    return btoa(text);
+  };
+  const load = into => {
+    into.clear();
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key.startsWith(FILE)) into.set(key.slice(FILE.length), unpack(localStorage.getItem(key)));
+    }
+  };
+  const files = asked ? asked.files : new Map();
+  load(files);
   window.__deviceFiles = files;
-  const keep = () => localStorage.setItem('android-files', JSON.stringify([...files]));
-  // the files are the device's, which every tab of the app sees: what another tab wrote is read again before each call
-  const reread = () => { try { const now = new Map(JSON.parse(localStorage.getItem('android-files') || '[]')); files.clear(); for (const [path, data] of now) files.set(path, data); } catch (e) { /* kept as they are */ } };
-  const call = (method, answer) => (options = {}) => {
+  // the files are the device's, which every tab of the app sees: what another tab wrote (the count moved) is read again before each call
+  let seen = localStorage.getItem(VERSION);
+  const reread = () => { const now = localStorage.getItem(VERSION); if (now !== seen) { load(files); seen = now; } };
+  const wrote = () => { seen = String(Number(localStorage.getItem(VERSION) || 0) + 1); localStorage.setItem(VERSION, seen); };
+  const keep = (path, data) => { localStorage.setItem(FILE + path, pack(data)); wrote(); };
+  const forget = path => { localStorage.removeItem(FILE + path); wrote(); };
+  // the device's files replaced by entries ([path, base64] pairs), kept as the calls keep them (a spec that starts the app over
+  // files of its choosing)
+  window.__deviceFilesReplace = entries => {
+    for (const path of [...files.keys()]) forget(path);
+    files.clear();
+    for (const [path, data] of entries) { files.set(path, data); keep(path, data); }
+  };
+  // the app stopped (__deviceFilesStop): its calls from then on never answer and change nothing, as a process killed writes
+  // nothing more, so what a spec changed behind its back is what the next start finds (its sync as the page hides at a reload
+  // would otherwise write the library it holds over the change)
+  let stopped = false;
+  window.__deviceFilesStop = () => { stopped = true; };
+  const answered = answer => options => {
     reread();
-    if (asked) asked.calls.push({ plugin: 'Filesystem', method, options });
     try { return Promise.resolve(answer(options)); } catch (e) { return Promise.reject(e); }
   };
+  const call = (method, answer) => (options = {}) => {
+    if (stopped) return new Promise(() => {});
+    if (asked) asked.calls.push({ plugin: 'Filesystem', method, options });
+    return answered(answer)(options);
+  };
   const missing = what => { throw new Error(`${what} does not exist`); };
-  const filesystem = {
-    writeFile: call('writeFile', o => { files.set(o.path, o.data); keep(); return { uri: 'file:///' + o.path }; }),
-    rename: call('rename', o => { if (!files.has(o.from)) missing('Source'); files.set(o.to, files.get(o.from)); files.delete(o.from); keep(); return {}; }),
-    deleteFile: call('deleteFile', o => { if (!files.has(o.path)) missing('File'); files.delete(o.path); keep(); return {}; }),
-    readdir: call('readdir', o => {
+  const operations = {
+    writeFile: o => { files.set(o.path, o.data); keep(o.path, o.data); return { uri: 'file:///' + o.path }; },
+    rename: o => {
+      if (!files.has(o.from)) missing('Source');
+      const data = files.get(o.from);
+      files.set(o.to, data); files.delete(o.from); keep(o.to, data); forget(o.from);
+      return {};
+    },
+    deleteFile: o => { if (!files.has(o.path)) missing('File'); files.delete(o.path); forget(o.path); return {}; },
+    readdir: o => {
       const prefix = o.path ? o.path + '/' : '';
       const names = [...new Set([...files.keys()].filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length).split('/')[0]))];
       if (o.path && !names.length) missing('Folder');
       return { files: names.map(name => ({ name, type: 'file' })) };
-    }),
-    stat: call('stat', o => files.has(o.path) ? { type: 'file' } : missing('File')),
-    readFile: call('readFile', o => files.has(o.path) ? { data: files.get(o.path) } : missing('File')),
+    },
+    stat: o => files.has(o.path) ? { type: 'file' } : missing('File'),
+    readFile: o => files.has(o.path) ? { data: files.get(o.path) } : missing('File'),
   };
+  const filesystem = Object.fromEntries(Object.entries(operations).map(([method, answer]) => [method, call(method, answer)]));
+  // a spec's own calls (legacy-library.js): its change to the device's files, made while the app is stopped
+  window.__deviceFilesDirect = Object.fromEntries(Object.entries(operations).map(([method, answer]) => [method, (options = {}) => answered(answer)(options)]));
   const give = capacitor => {
     if (capacitor && typeof capacitor.isNativePlatform === 'function' && capacitor.isNativePlatform() && capacitor.Plugins && !capacitor.Plugins.Filesystem) capacitor.Plugins.Filesystem = filesystem;
     // which Filesystem is this one, for legacy-library.js (a spec that plays its own keeps its files where it says)

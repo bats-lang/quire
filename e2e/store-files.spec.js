@@ -86,9 +86,7 @@ async function restart(page, choose, through) {
   const next = await context.newPage();
   await androidInsets(next);
   await next.addInitScript(([kept, through]) => {
-    localStorage.setItem('android-files', JSON.stringify(kept));
-    window.__android.files.clear();
-    for (const [path, data] of kept) window.__android.files.set(path, data);
+    window.__deviceFilesReplace(kept);
     if (through < 0) return;
     const fs = window.Capacitor.Plugins.Filesystem;
     const write = fs.writeFile;

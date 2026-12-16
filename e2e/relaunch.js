@@ -61,7 +61,7 @@ export async function stored(page) {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       // the files of the app are listed below, one record each (not the copy of them the page keeps for a restart)
-      if (key === 'android-files') continue;
+      if (key.startsWith('android-file:') || key === 'android-files-version') continue;
       records[`localStorage ${key}`] = localStorage.getItem(key);
     }
     // the records bridge's kv keeps in files in the app (quire#1458), named and written as its records in a

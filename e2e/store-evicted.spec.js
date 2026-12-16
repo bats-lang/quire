@@ -40,9 +40,11 @@ const idbKeysOf = (page, database, objectStore) => page.evaluate(([database, obj
 const idbKeys = async page => ({ store: await idbKeysOf(page, 'bats', 'kv'), outside: await idbKeysOf(page, 'bats-outside', 'files') });
 const noIdbKeys = { store: [], outside: [] };
 
-/** A book style: the book's own sheet colours its paragraphs, a colour no default of the reader gives */
-const styledColor = 'rgb(0, 128, 0)';
-const styleSheet = { name: 'evicted.css', mediaType: 'text/css', data: `p{color:${styledColor}}` };
+/** A book style: the book's own sheet colours its paragraphs a dark grey, which the reader shows in its light theme (as
+    book-css-themes.spec.js's) and no default of the reader gives (its text is rgb(42, 42, 42)); a saturated colour (a green)
+    of a book's sheet is not shown in any project, so it could not tell a style kept from one lost */
+const styledColor = 'rgb(51, 51, 51)';
+const styleSheet = { name: 'evicted.css', mediaType: 'text/css', data: 'p{color:#333333}' };
 const styledChapters = (n, paras) => chapters(n, paras).map(chapter => ({ ...chapter, head: '<link rel="stylesheet" type="text/css" href="evicted.css"/>' }));
 const paragraphColor = page => bookPage(page).locator('p').first().evaluate(paragraph => getComputedStyle(paragraph).color);
 

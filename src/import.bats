@@ -1323,6 +1323,8 @@ in
   $P.and_then<stored_lookup><book_opened>(stored, llam(found) =>
     case+ found of
     | ~StoredFileAbsent() => $P.ret<book_opened>(BookNotStored())
+    (* the app's file holds no bytes: stored empty, as a browser's found file of none (below) *)
+    | ~StoredFileEmpty() => $P.ret<book_opened>(BookFileEmpty())
     | ~StoredFileUnreadable() => $P.ret<book_opened>(BookFileUnreadable())
     | ~StoredFileFound(book_file) => let
         (* its outside copy into the slot first (keyword: outside-chain) *)
