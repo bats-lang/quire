@@ -9,7 +9,7 @@ import {
   librarySettings, settingsButton, settingsScreen, continueReading,
   emptyImportInput, openSortMenu, sortMenu, chooseInSortMenu, sortMenuChecked,
   openShelf, shelfTitle, shelfBack, emptyTrash, emptyTrashDialog,
-  rawMouse, quiet,
+  rawMouse, quiet, pinLocalHour,
 } from './helpers.js';
 import { requestsDone } from './quiet.js';
 
@@ -496,6 +496,56 @@ test('a factory reset moves the library to the Trash and resets the settings, an
   await expect(cards(page)).toHaveCount(0);
   await openShelf(page, 'Trash');
   await expect(cards(page)).toHaveCount(2);
+});
+
+// quire#1464: the auto theme is Night from 22:00 by the page's local time, so a test that read a colour before 22:00 and after it, on
+// a machine whose clock crossed it, saw the night colour where it expected the day one. Every test's page is held at noon when its
+// clock starts (e2e/fixtures.js, keyword: local hour); a test that needs another hour pins it with pinLocalHour (e2e/helpers.js),
+// which keeps the page's Date the real one, so what it writes agrees with the test's own
+for (const [hour, theme] of [[12, 'th-light'], [23, 'th-night']]) {
+  test(`with the local hour pinned to ${hour}, auto is the ${theme} theme at any real time, and the page's Date is the real one (quire#1464)`, async ({ page }) => {
+    await pinLocalHour(page, hour);
+    await start(page);
+    await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain(theme);
+    const apart = await page.evaluate(real => Math.abs(Date.now() - real), Date.now());
+    expect(apart).toBeLessThan(10000);
+  });
+}
+
+// the clock the page reads crosses 22:00 by the machine's own zone between the two reads, made by the test (a clock installed at
+// 21:59 local, run for 2 minutes), so it is the same at any real time of day; the test pins no hour: the fixtures' noon is what
+// keeps the colour, and with the fixtures of before (the machine's zone) the reset gets the night colour every time (quire#1464)
+test('a factory reset gives the colour the library had when the clock passes 22:00, with no hour of its own (quire#1464)', async ({ page }) => {
+  await page.clock.install({ time: new Date(2026, 5, 1, 21, 59, 0) });
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Evening', author: 'Z' })], 1);
+  const day = await bg(page);
+  await page.clock.runFor(2 * 60 * 1000);
+  await librarySettings(page);
+  await settingsButton(page, 'Remove all books').click();
+  await expect(cards(page)).toHaveCount(0);
+  await expect.poll(() => bg(page)).toBe(day);
+  await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain('th-light');
+});
+
+// the same reset after 22:00 by that clock: auto is what the clock says now, Night, not what the library showed before
+test('a factory reset after 22:00 gives the night theme auto shows then (quire#1464)', async ({ page }) => {
+  await page.clock.install({ time: new Date(2026, 5, 1, 12, 0, 0) });
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Evening', author: 'Z' })], 1);
+  const day = await bg(page);
+  await librarySettings(page);
+  await settingsButton(page, 'Remove all books').click();
+  await expect(cards(page)).toHaveCount(0);
+  await expect.poll(() => bg(page)).toBe(day);
+  await undo(page).click();
+  await expect(card(page, 'Evening')).toHaveCount(1);
+  await page.clock.runFor(10 * 60 * 60 * 1000 + 5000);
+  await librarySettings(page);
+  await settingsButton(page, 'Remove all books').click();
+  await expect(cards(page)).toHaveCount(0);
+  await expect.poll(async () => (await colours(page)).bg.join(',')).toBe('31,26,20');
+  await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain('th-night');
 });
 
 // quire#494: after a factory reset whose Undo is gone, the Trash restores
