@@ -12,7 +12,8 @@ const UNEXPECTED = 'An unexpected error stopped Quire from reading your library.
     plugin rejects the read with a text of its own, which is unexpected and kept (the outcome rules of bridge's CLAUDE.md) */
 export function libraryFailures(testInfo) {
   if (onAndroid(testInfo)) {
-    return ['Unable to read file', 'Filesystem permission denied', 'EIO: i/o error, read']
+    // the plugin's rejections (FileRejected), and a read whose answer bridge cannot decode (FileThrown)
+    return ['Unable to read file', 'Filesystem permission denied', 'EIO: i/o error, read', 'InvalidCharacterError']
       .map(fail => ({ fail, text: UNEXPECTED, tryAgain: false, banner: true, details: fail }));
   }
   return [
@@ -123,8 +124,14 @@ export async function stubReads(page) {
       const path = String(options && options.path);
       if (path.startsWith('store/')) {
         const key = decodeURIComponent(path.slice(6));
-        if (key.startsWith('library/') && localStorage.getItem('failReads') === 'lib' && libraryFails())
-          return Promise.reject(new Error(localStorage.getItem('failName') ?? 'Unable to read file'));
+        if (key.startsWith('library/') && localStorage.getItem('failReads') === 'lib' && libraryFails()) {
+          const name = localStorage.getItem('failName') ?? 'Unable to read file';
+          // a read that answers what is no base64: bridge's decoding of it throws (FileThrown, with what threw)
+          if (name === 'InvalidCharacterError') return Promise.resolve({ data: '%' });
+          return Promise.reject(new Error(name));
+        }
+        // a file that holds nothing (FileEmpty)
+        if (key === 'set' && localStorage.getItem('failReads') === 'set-empty') return Promise.resolve({ data: '' });
         if (failing(key)) return Promise.reject(new Error('read failed'));
       }
       return readFile.call(files, options);

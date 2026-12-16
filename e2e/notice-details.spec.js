@@ -114,4 +114,9 @@ test('annotations and settings that cannot be read are offered with their detail
   await failReads(page, 'set');
   await reload(page);
   await expectDetails(page, ['Failure: SettingsNotRead']);
+  if (test.info().project.name !== 'android') return;
+  // in the app, a settings file that holds nothing (FileEmpty) is a settings record that cannot be read
+  await failReads(page, 'set-empty');
+  await reload(page);
+  await expectDetails(page, ['Failure: SettingsNotRead']);
 });

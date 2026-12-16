@@ -2924,6 +2924,19 @@ implement lib_retry_begin () =
 
 implement lib_aside_count () = !_aside_count
 
+(* What a press of Set aside came to: the library could not be read, or how
+   many records were set aside and how many no longer needed it (one that
+   reads by now or is gone: in the app, a set aside the journal's replay
+   finished, keyword kv-journal) *)
+datavtype aside_tally =
+  | AsideUnread
+  | AsideTally of (int, int)
+
+implement $P.dispose<aside_tally>(tally) =
+  case+ tally of
+  | ~AsideUnread() => ()
+  | ~AsideTally(_, _) => ()
+
 (* One if the record was set aside *)
 fn _aside_added (result: aside_result): int =
   case+ result of
@@ -2932,22 +2945,31 @@ fn _aside_added (result: aside_result): int =
   | AsideNewer() => 0
   | AsideFailed() => 0
 
+(* One if the record no longer needs to be set aside *)
+fn _aside_cleared (result: aside_result): int =
+  case+ result of
+  | AsideDone() => 0
+  | AsideNotNeeded() => 1
+  | AsideNewer() => 0
+  | AsideFailed() => 0
+
 (* Each book of stored whose record cannot be used set aside, one
-   transaction each; the promise resolves with how many were *)
-fun _aside_books {count:nat} .<count>. (stored: stored_books(count), done: int): $P.promise(int, $P.Chained) =
+   transaction each; the promise resolves with how many were, and how many
+   no longer needed it *)
+fun _aside_books {count:nat} .<count>. (stored: stored_books(count), done: int, cleared: int): $P.promise(aside_tally, $P.Chained) =
   case+ stored of
-  | ~StoredNone() => $P.ret<int>(done)
+  | ~StoredNone() => $P.ret<aside_tally>(AsideTally(done, cleared))
   | ~StoredSome(one, rest) =>
     (case+ one of
      | ~WholeBook(_, _, image) => let
          val () = book_image_free(image)
-       in _aside_books(rest, done) end
+       in _aside_books(rest, done, cleared) end
      | ~LossyBook(_, _, image) => let
          val () = book_image_free(image)
-       in _aside_books(rest, done) end
+       in _aside_books(rest, done, cleared) end
      | ~EmptiedBook(_, _, image) => let
          val () = book_image_free(image)
-       in _aside_books(rest, done) end
+       in _aside_books(rest, done, cleared) end
      | ~UnusableBook(id_high, id_low, why) => let
          val settable = (case+ why of
            | UnusableNewer() => false
@@ -2955,23 +2977,21 @@ fun _aside_books {count:nat} .<count>. (stored: stored_books(count), done: int):
            | UnusableNotQuire() => true): bool
        in
          if settable then
-           $P.and_then<aside_result><int>(libstore_set_aside_book(id_high, id_low), llam(result) =>
-             _aside_books(rest, done + _aside_added(result)))
-         else _aside_books(rest, done)
+           $P.and_then<aside_result><aside_tally>(libstore_set_aside_book(id_high, id_low), llam(result) =>
+             _aside_books(rest, done + _aside_added(result), cleared + _aside_cleared(result)))
+         else _aside_books(rest, done, cleared)
        end)
 
 (* The collections' record, then each book's, set aside when it cannot be
    used. Every record is read again in the transaction that sets it aside,
    so a record that reads by now, or a newer Quire's, is left. Resolves
-   with how many were set aside, and -1 when the library could not be read
-   to find them *)
-#pub fn lib_set_aside (): $P.promise(int, $P.Chained)
-
-implement lib_set_aside () =
-  $P.and_then<library_read><int>(libstore_read(), llam(read) =>
+   with the tally, AsideUnread when the library could not be read to find
+   them *)
+fn lib_set_aside (): $P.promise(aside_tally, $P.Chained) =
+  $P.and_then<library_read><aside_tally>(libstore_read(), llam(read) =>
     case+ read of
-    | ~ReadFailed(found) => let val () = failure_found_free(found) in $P.ret<int>(~1) end
-    | ~ReadNothing() => $P.ret<int>(0)
+    | ~ReadFailed(found) => let val () = failure_found_free(found) in $P.ret<aside_tally>(AsideUnread()) end
+    | ~ReadNothing() => $P.ret<aside_tally>(AsideTally(0, 0))
     | ~ReadLibrary(index, stored, _) =>
       (case+ index of
        | ~UnusableIndex(why) => let
@@ -2981,13 +3001,13 @@ implement lib_set_aside () =
              | UnusableNotQuire() => true): bool
          in
            if settable then
-             $P.and_then<aside_result><int>(libstore_set_aside_index(), llam(result) =>
-               _aside_books(stored, _aside_added(result)))
-           else _aside_books(stored, 0)
+             $P.and_then<aside_result><aside_tally>(libstore_set_aside_index(), llam(result) =>
+               _aside_books(stored, _aside_added(result), _aside_cleared(result)))
+           else _aside_books(stored, 0, 0)
          end
        | other => let
            val () = stored_index_free(other)
-         in _aside_books(stored, 0) end))
+         in _aside_books(stored, 0, 0) end))
 
 (* Settings' row on what cannot be read: shown while there is something to
    set aside, or to say what was set aside *)
@@ -3004,20 +3024,22 @@ implement lib_aside_show () =
   in ui_show("settings-set-aside", false) end
   else ui_show("settings-aside", false)
 
-(* Set aside was pressed: what was set aside is counted off, and said *)
+(* Set aside was pressed: what was set aside, and what no longer needs it, is
+   counted off, and said *)
 #pub fn lib_aside_run (): void
 
 implement lib_aside_run () =
-  $P.finish<int>(lib_set_aside(), llam(done) => let
-    val () = (if done < 0 then notice_say(AsideNotRead())
-      else if done < !_aside_count then notice_say(AsideIncomplete())
-      else ())
-    val () = (if done > 0 then let
+  $P.finish<aside_tally>(lib_set_aside(), llam(tally) =>
+    case+ tally of
+    | ~AsideUnread() => let
+        val () = notice_say(AsideNotRead())
+      in lib_aside_show() end
+    | ~AsideTally(done, cleared) => let
+        val () = (if done + cleared < !_aside_count then notice_say(AsideIncomplete()) else ())
         val () = !_aside_done := !_aside_done + done
-        val left = !_aside_count - done
-      in !_aside_count := (if left > 0 then left else 0) end
-      else ())
-  in lib_aside_show() end)
+        val left = !_aside_count - done - cleared
+        val () = !_aside_count := (if left > 0 then left else 0)
+      in lib_aside_show() end)
 
 (* ============================================================
    The search query
