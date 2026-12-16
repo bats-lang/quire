@@ -48,6 +48,7 @@ staload "back.sats"
 staload "reader_act.sats"
 staload "image_viewer.sats"
 staload "overlay_rules.sats"
+staload "migration.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload CB = "wasm.bats-packages.dev/bridge/src/clipboard.sats"
 staload EV = "wasm.bats-packages.dev/bridge/src/event.sats"
@@ -3710,6 +3711,33 @@ fn _wire_retry {count:nat} (listeners: regs(count)): regs(count + 1) =
       | ~$R.some(RetryRead()) => _retry_read())
   in 0 end)
 
+(* The library read when its records are in the app's files, else not read *)
+fn _library_read_if (moved: bool): $P.promise(library_reading, $P.Chained) =
+  if moved then _library_read() else $P.ret<library_reading>(LibraryUnreadable())
+
+(* The settings, then the library, read where they are kept, and the library screen started on them; when the
+   records could not be moved to the app's files (moved false) the library is not read (lib_not_moved said why) *)
+fn _stores_open (moved: bool): $P.promise(int, $P.Chained) =
+  $P.and_then<int><int>(set_load(), llam(state) =>
+    $P.and_then<library_reading><int>(_library_read_if(moved), llam(reading) => let
+      val () = lib_state_set(state)
+      (* the screen's controls, with the brightness and the lock kept *)
+      val () = screen_controls_start()
+      val () = lib_render()
+    in
+      (* the steps that wait for the read (files handed to the app from
+         outside it, sync, the search and view kept): now, once the
+         library is read (#262), or, when it could not be read for a
+         reason Try again could change, after that retry. The bridge
+         keeps the files in their order meanwhile *)
+      case+ reading of
+      | ~LibraryRead(pf | ) => _after_read(LibraryRead(pf | ))
+      | ~LibraryUnreadable() =>
+        (case+ lib_retry_offer() of
+        | RetryOffered() => let val () = _library_shown(false) in $P.ret<int>(0) end
+        | RetryNotOffered() => _after_read(LibraryUnreadable()))
+    end))
+
 implement main0 () = let
   val () = app_build()
   (* the page restores its own scroll when Back goes over a guard
@@ -3745,28 +3773,20 @@ implement main0 () = let
   (* nothing is shown until the view kept by the last run is known: a
      reader who was in a book comes back to it, not to the library *)
   val () = ui_show("library", false)
-  val loaded = $P.and_then<int><int>(set_load(), llam(state) => let
-      val () = ()
-    in
-      $P.and_then<library_reading><int>(_library_read(), llam(reading) => let
-        val () = lib_state_set(state)
-        (* the screen's controls, with the brightness and the lock kept *)
-        val () = screen_controls_start()
-        val () = lib_render()
-      in
-        (* the steps that wait for the read (files handed to the app from
-           outside it, sync, the search and view kept): now, once the
-           library is read (#262), or, when it could not be read for a
-           reason Try again could change, after that retry. The bridge
-           keeps the files in their order meanwhile *)
-        case+ reading of
-        | ~LibraryRead(pf | ) => _after_read(LibraryRead(pf | ))
-        | ~LibraryUnreadable() =>
-          (case+ lib_retry_offer() of
-          | RetryOffered() => let val () = _library_shown(false) in $P.ret<int>(0) end
-          | RetryNotOffered() => _after_read(LibraryUnreadable()))
-      end)
-    end)
+  (* in the app the records are moved from IndexedDB to the app's files first, once, before any of them is
+     read (keyword: kv-store, quire#1459) *)
+  val loaded = $P.and_then<store_moved><int>(store_move(), llam(moved) =>
+    case+ moved of
+    | ~StoreInBrowser() => _stores_open(true)
+    | ~StoreMarked() => _stores_open(true)
+    | ~StoreStarted() => _stores_open(true)
+    | ~StoreMoved(_) => _stores_open(true)
+    | ~StoreNotMoved(found) => let
+        (* the files hold a copy that did not end: the library is not read, its failure is said, and the
+           settings read are not saved over this session, so the next start copies the same records again *)
+        val () = storage_unreadable(SettingsRecord())
+        val () = lib_not_moved(found)
+      in _stores_open(false) end)
 (* ignored: each step deals with its own value (but see bats-lang/bridge#87:
    a library that could not be read is taken for none) *)
 in $P.finish<int>(loaded, llam(_) => ()) end
