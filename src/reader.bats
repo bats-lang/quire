@@ -1811,6 +1811,165 @@ fn _measure_pagination(): void = let
 in _update_page_indicator() end
 
 
+(* Counts chapter loads: an image whose bytes arrive after another
+   chapter began loading is not shown (its element is gone) *)
+val _load_generation = ref<int>(0)
+
+(* The search's number: a new search makes the one before it stop *)
+val _search_generation = ref<int>(0)
+
+(* The number of the pass that counts the content nodes of the chapters that hold annotations (#525), so an annotation row says
+   where in the book its node is, as a search hit does. A new pass makes the one before it stop *)
+val _places_generation = ref<int>(0)
+
+(* The number of the latest script load (read aloud's): a newer load makes the one before it stop (quire#1302) *)
+val _script_generation = ref<int>(0)
+
+(* The number of the latest making of the CFI of the reader's place (quire#903, keyword: place-cfi): a place recorded since makes the one before it stop *)
+val _place_cfi_generation = ref<int>(0)
+
+(* Whose generation a stepped take watches (quire#1301, #1302, #903): the chapter loads', the search's, the places pass's, the script load's or the
+   place CFI's *)
+datatype text_watch = WatchLoad | WatchSearch | WatchPlaces | WatchScript | WatchPlaceCfi
+
+fn _text_watch_current (watch: text_watch, generation: int): bool =
+  case+ watch of
+  | WatchLoad() => generation = !_load_generation
+  | WatchSearch() => generation = !_search_generation
+  | WatchPlaces() => generation = !_places_generation
+  | WatchScript() => generation = !_script_generation
+  | WatchPlaceCfi() => generation = !_place_cfi_generation
+
+(* The promises of this module that hold a text or an outside text give them back (keyword: outside-chain) *)
+implement $P.dispose<text_either>(text) = text_either_free(text)
+implement $P.dispose<outside_text>(text) = outside_text_free(text)
+
+(* How many inflate blocks one step of a chapter's text takes before the load yields to the timer (quire#1080, #1300) *)
+#define TEXT_STEP_BLOCKS 16
+
+(* The most steps of one chapter's text: a stream of 256 MiB of at least 3 bits a block is under 700 million blocks, 16 a step, under 44 million
+   steps; a step is at least one block, so the count ends the recursion, and a text that needs more is abandoned and answers none, which the callers read as an unreadable chapter *)
+#define TEXT_STEPS_MOST 100000000
+
+(* A step given up: its state is freed and the compressed entry given back *)
+fn _chapter_text_dropped {arena_loc:addr}{kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}
+  (lent: $A.arrx_lent(l, n, arena_loc) | owner: piece_owner(n, arena_loc), step: text_step(kind, cs, l, n)): $P.promise(text_either, $P.Chained) = let
+  val back = text_step_abandon(step)
+  val () = piece_free(owner, $A.barr_to_arrx(lent | back))
+in $P.ret<text_either>(TextEitherNone()) end
+
+(* The inflate of a chapter's text a few blocks at a time, the timer between the steps: a load superseded since (its generation is
+   no longer the last) frees the state and the compressed entry and answers none (keyword: text-step, #1300) *)
+fun _chapter_text_steps {arena_loc:addr}{kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}{fuel:nat} .<fuel>.
+  (lent: $A.arrx_lent(l, n, arena_loc) | fuel: int fuel, watch: text_watch, generation: int, owner: piece_owner(n, arena_loc), step: text_step(kind, cs, l, n))
+  : $P.promise(text_either, $P.Chained) =
+  case+ step of
+  | ~TextStepDone(back, taken) => let
+      val () = piece_free(owner, $A.barr_to_arrx(lent | back))
+    in $P.ret<text_either>(text_either_of_taken(taken)) end
+  | other =>
+    if fuel <= 0 then _chapter_text_dropped(lent | owner, other)
+    else if not(_text_watch_current(watch, generation)) then _chapter_text_dropped(lent | owner, other)
+    else let
+      val next = text_step_next(other, TEXT_STEP_BLOCKS)
+    in
+      (* a timer's status carries nothing *)
+      $P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => _chapter_text_steps(lent | fuel - 1, watch, generation, owner, next))
+    end
+
+(* An entry's text, not checked against a sum, taken in steps while the watched generation is current: the search's and the places pass's
+   take (quire#1301); the compressed entry is lent as a barr and given back with the owner, whatever the answer *)
+fn _text_stepped {arena_loc:addr}{l:agz}{n:pos}{cs:$A.cells}
+  (length: $A.CLEN(cs, n), lent: $A.arrx_lent(l, n, arena_loc) | watch: text_watch, generation: int, owner: piece_owner(n, arena_loc),
+   compressed: $A.barr(l, n, cs), n: int n, method: $Z.compression): $P.promise(text_either, $P.Chained) = let
+  val first = text_step_start(length | entry_method_of(method), compressed, n, false, 0, 0)
+in _chapter_text_steps(lent | TEXT_STEPS_MOST, watch, generation, owner, first) end
+
+(* ============================================================
+   The CFI of the reader's place (quire#903, keyword: place-cfi): the record's group cfip holds the CFI of the place it holds, or
+   none. A place recorded that is not the one the CFI kept is for clears it, and once the reader rests there (PLACE_CFI_REST_MS)
+   the chapter's text is taken again and anchor_cfi makes it from the content node the place is kept by
+   ============================================================ *)
+
+(* How long the reader stays on a place before its CFI is made: a page turned meanwhile asks for the next one instead *)
+#define PLACE_CFI_REST_MS 1500
+
+(* The place the kept CFI is for, or is being made for: the book's key, its chapter (from 0) and its content node *)
+val _place_cfi_key = ref<int>(0)
+val _place_cfi_chapter = ref<Int>(~1)
+val _place_cfi_anchor = ref<Int>(~1)
+
+(* The CFI of the content node anchor of the chapter whose text has been taken (spine item index chapter), kept for the book of
+   key and the library saved, when one is made *)
+fn _place_cfi_of_text {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), chapter: Nat, anchor: Int, key: int): void = let
+  val buffer = $A.alloc<byte>(256)
+  val len = annot_place_cfi_text(data, bytes, nodes, chapter, anchor, buffer)
+  (* the book's index now, by its key: books may have been added or removed while the text was taken *)
+  val () = (if len > 0 then let
+      val () = lib_place_cfi_set(lib_index_of_key(key), buffer, len)
+    in lib_save() end else ())
+in $A.free<byte>(buffer) end
+
+(* The CFI of the place (chapter, anchor) of the book of key made once the reader has rested on it, from the chapter's text taken
+   again, unless a place recorded since asked for another (generation) *)
+fn _place_cfi_make (serial: int, key: int, chapter: Nat, anchor: Int, generation: int): void =
+  (* a timer's status carries nothing *)
+  $P.finish<Int>($P.vow($TM.timer_set(PLACE_CFI_REST_MS)), llam(_) =>
+    if generation <> !_place_cfi_generation then ()
+    else (case+ book_chapter_get(serial, chapter) of
+      | ~ChaptersUnknown() => ()
+      | ~ChapterNone(_) => ()
+      | ~ChapterGot(file_size, chapter_start, compressed_size, method, _, _, _, _, _) =>
+        (case+ piece_new(compressed_size) of
+         | ~NoPiece() => ()
+         | ~Piece(compressed_owner, compressed) => let
+             val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+           in
+             $P.finish<text_either>(_text_stepped(compressed_length, compressed_lent | WatchPlaceCfi(), generation, compressed_owner, compressed_barr,
+               compressed_size, method), llam(either) =>
+               case+ either of
+               | ~TextEither(_, _, _ | text_array_owner, xhtml, xhtml_size, _) => let
+                   val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
+                   val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
+                   val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
+                   val () = (if generation = !_place_cfi_generation then _place_cfi_of_text(xhtml_bytes, xhtml_cells, nodes, chapter, anchor, key) else ())
+                   val () = $X.free_nodes(nodes)
+                   val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
+                   val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
+                 in text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen)) end
+               | ~TextEitherNone() => ()
+               | ~TextEitherNoRoom() => ())
+           end)))
+
+(* The place (chapter, anchor) is now the one the kept CFI is for: the CFI read with the record stays when the record held this
+   place, else it is cleared, and made for the place when a content node is its anchor *)
+fn _place_cfi_ask {index:int} (serial: int, book_index: int index, key: int, was_chapter: Int, was_anchor: Int, chapter: Nat, anchor: Int): void = let
+  val first = (key <> !_place_cfi_key): bool
+  val () = !_place_cfi_key := key
+  val () = !_place_cfi_chapter := chapter
+  val () = !_place_cfi_anchor := anchor
+  val () = !_place_cfi_generation := !_place_cfi_generation + 1
+  val @(kept, kept_len) = lib_place_cfi(book_index)
+  val () = $A.free<byte>(kept)
+  val unmoved = (if first then (if chapter = was_chapter then anchor = was_anchor else false) else false): bool
+in
+  if unmoved then (if kept_len > 0 then () else (if anchor >= 0 then _place_cfi_make(serial, key, chapter, anchor, !_place_cfi_generation) else ()))
+  else let
+    val empty = $A.alloc<byte>(1)
+    val () = lib_place_cfi_set(book_index, empty, 0)
+    val () = $A.free<byte>(empty)
+  in if anchor >= 0 then _place_cfi_make(serial, key, chapter, anchor, !_place_cfi_generation) else () end
+end
+
+(* The place (chapter, anchor) recorded for the book at book_index (key) of the open book serial, which was at (was_chapter, was_anchor)
+   before: when it is not the place the kept CFI is for, the CFI is cleared and made anew for it (none for a fixed page or a page
+   no content node starts, anchor -1). The CFI the record was read with is kept for the place the record held *)
+fn _place_cfi_follow {index:int} (serial: int, book_index: int index, key: int, was_chapter: Int, was_anchor: Int, chapter: Nat, anchor: Int): void = let
+  val asked = (if key = !_place_cfi_key then (if chapter = !_place_cfi_chapter then anchor = !_place_cfi_anchor else false) else false): bool
+in if asked then () else _place_cfi_ask(serial, book_index, key, was_chapter, was_anchor, chapter, anchor) end
+
 (* Whether a move is dated now: not while a book opens at the place it
    was left (its chapter shown, then its page, counted again as it
    settles and as its faces come in, at any time after: no move of the
@@ -1874,6 +2033,7 @@ in
     else if !_dated_chapter < 0 then ()
     else let
       val chapter_index = (if chapter > 0 then chapter - 1 else 0): Int
+      val place_chapter = (if chapter > 0 then chapter - 1 else 0): Nat
       val weighed = _weighed_stored(chapter_index, page, page_count)
       (* the end of the text is the end of the book: its last page, or the
          back matter after it, finishes it (#426) *)
@@ -1903,17 +2063,20 @@ in
             val () = !_dated_chapter := chapter_index
             val () = !_dated_page := page
           in !_dated_pages := page_count end else ())
-      in lib_nums_set(book_index, @{
+        val kept_anchor = (if holds then record.anchor else anchor): Int
+        val () = lib_nums_set(book_index, @{
         key = record.key, id_high = record.id_high, id_low = record.id_low, shelf = record.shelf, added = record.added, opened = now,
         chapter = chapter_index, chapters = (if chapter_count > 0 then (chapter_count: Int) else record.chapters), page = page,
-        pages = (if holds then record.pages else page_count), anchor = (if holds then record.anchor else anchor),
+        pages = (if holds then record.pages else page_count), anchor = kept_anchor,
         file_size = record.file_size, cover = record.cover, done = (if at_end then 1 else record.done), series_position = record.series_position, collections = record.collections,
         minutes_read = record.minutes_read + minutes_read, pages_read = record.pages_read + pages_read, finished_at = (if at_end then (if record.finished_at > 0 then record.finished_at else now) else record.finished_at),
         shelf_modified = record.shelf_modified, collections_modified = record.collections_modified,
         (* finished now: a change sync passes on *)
         finished_modified = (if at_end then (if record.done = 0 then stamp_now() else record.finished_modified) else record.finished_modified),
         minutes_elsewhere = record.minutes_elsewhere, pages_elsewhere = record.pages_elsewhere,
-        place_modified = (if moved then stamp_now() else record.place_modified), place_declined = record.place_declined, progress_weighted = weighed, text_directions = record.text_directions, want_to_read = record.want_to_read, want_modified = record.want_modified }) end)
+        place_modified = (if moved then stamp_now() else record.place_modified), place_declined = record.place_declined, progress_weighted = weighed, text_directions = record.text_directions, want_to_read = record.want_to_read, want_modified = record.want_modified })
+      (* the CFI of the place recorded (keyword: place-cfi) *)
+      in _place_cfi_follow(book_serial(), book_index, open_key_get(), record.chapter, record.anchor, place_chapter, kept_anchor) end)
       val () = lib_touch(book_index)
     in lib_save() end
 end
@@ -4149,30 +4312,6 @@ in dir_len end
    Images: read from the book, shown in the chapter's <img> elements
    ============================================================ *)
 
-(* Counts chapter loads: an image whose bytes arrive after another
-   chapter began loading is not shown (its element is gone) *)
-val _load_generation = ref<int>(0)
-
-(* The search's number: a new search makes the one before it stop *)
-val _search_generation = ref<int>(0)
-
-(* The number of the pass that counts the content nodes of the chapters that hold annotations (#525), so an annotation row says
-   where in the book its node is, as a search hit does. A new pass makes the one before it stop *)
-val _places_generation = ref<int>(0)
-
-(* The number of the latest script load (read aloud's): a newer load makes the one before it stop (quire#1302) *)
-val _script_generation = ref<int>(0)
-
-(* Whose generation a stepped take watches (quire#1301, #1302): the chapter loads', the search's, the places pass's or the script load's *)
-datatype text_watch = WatchLoad | WatchSearch | WatchPlaces | WatchScript
-
-fn _text_watch_current (watch: text_watch, generation: int): bool =
-  case+ watch of
-  | WatchLoad() => generation = !_load_generation
-  | WatchSearch() => generation = !_search_generation
-  | WatchPlaces() => generation = !_places_generation
-  | WatchScript() => generation = !_script_generation
-
 (* The image viewer's image's id, "image-full" *)
 fn _viewer_id (): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id_len), int id_len) = let
   val id = $A.alloc<byte>(10)
@@ -5700,51 +5839,6 @@ implement load_shown (outcome) =
   | NoRoomForChapter() => false
   | ChapterNotRead() => false
   | ChapterSuperseded() => false
-
-(* The promises of this module that hold a text or an outside text give them back (keyword: outside-chain) *)
-implement $P.dispose<text_either>(text) = text_either_free(text)
-implement $P.dispose<outside_text>(text) = outside_text_free(text)
-
-(* How many inflate blocks one step of a chapter's text takes before the load yields to the timer (quire#1080, #1300) *)
-#define TEXT_STEP_BLOCKS 16
-
-(* The most steps of one chapter's text: a stream of 256 MiB of at least 3 bits a block is under 700 million blocks, 16 a step, under 44 million
-   steps; a step is at least one block, so the count ends the recursion, and a text that needs more is abandoned and answers none, which the callers read as an unreadable chapter *)
-#define TEXT_STEPS_MOST 100000000
-
-(* A step given up: its state is freed and the compressed entry given back *)
-fn _chapter_text_dropped {arena_loc:addr}{kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}
-  (lent: $A.arrx_lent(l, n, arena_loc) | owner: piece_owner(n, arena_loc), step: text_step(kind, cs, l, n)): $P.promise(text_either, $P.Chained) = let
-  val back = text_step_abandon(step)
-  val () = piece_free(owner, $A.barr_to_arrx(lent | back))
-in $P.ret<text_either>(TextEitherNone()) end
-
-(* The inflate of a chapter's text a few blocks at a time, the timer between the steps: a load superseded since (its generation is
-   no longer the last) frees the state and the compressed entry and answers none (keyword: text-step, #1300) *)
-fun _chapter_text_steps {arena_loc:addr}{kind:$Z.inflate_kind}{cs:$A.cells}{l:agz}{n:pos}{fuel:nat} .<fuel>.
-  (lent: $A.arrx_lent(l, n, arena_loc) | fuel: int fuel, watch: text_watch, generation: int, owner: piece_owner(n, arena_loc), step: text_step(kind, cs, l, n))
-  : $P.promise(text_either, $P.Chained) =
-  case+ step of
-  | ~TextStepDone(back, taken) => let
-      val () = piece_free(owner, $A.barr_to_arrx(lent | back))
-    in $P.ret<text_either>(text_either_of_taken(taken)) end
-  | other =>
-    if fuel <= 0 then _chapter_text_dropped(lent | owner, other)
-    else if not(_text_watch_current(watch, generation)) then _chapter_text_dropped(lent | owner, other)
-    else let
-      val next = text_step_next(other, TEXT_STEP_BLOCKS)
-    in
-      (* a timer's status carries nothing *)
-      $P.and_then<Int><text_either>($P.vow($TM.timer_set(0)), llam(_) => _chapter_text_steps(lent | fuel - 1, watch, generation, owner, next))
-    end
-
-(* An entry's text, not checked against a sum, taken in steps while the watched generation is current: the search's and the places pass's
-   take (quire#1301); the compressed entry is lent as a barr and given back with the owner, whatever the answer *)
-fn _text_stepped {arena_loc:addr}{l:agz}{n:pos}{cs:$A.cells}
-  (length: $A.CLEN(cs, n), lent: $A.arrx_lent(l, n, arena_loc) | watch: text_watch, generation: int, owner: piece_owner(n, arena_loc),
-   compressed: $A.barr(l, n, cs), n: int n, method: $Z.compression): $P.promise(text_either, $P.Chained) = let
-  val first = text_step_start(length | entry_method_of(method), compressed, n, false, 0, 0)
-in _chapter_text_steps(lent | TEXT_STEPS_MOST, watch, generation, owner, first) end
 
 (* The text of the chapter entry [data_offset, data_offset + data_size): read as outside cells of the book's outside copy when it
    has one (the browser decompresses them), else taken in the app (zip's inflate, in steps) as before; the sum the archive states is

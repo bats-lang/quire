@@ -2644,6 +2644,14 @@ implement annot_cfi_fill (shown_chapter, data, bytes, nodes, index) =
     if made then _cfi_store(!_book_id_high, !_book_id_low) else ()
   end
 
+(* The CFI of a book's place, the start of its content node anchor in the chapter whose text is data (its place index in the spine),
+   written into buffer: how many bytes, 0 when it has none (quire#903, keyword: place-cfi) *)
+#pub fn annot_place_cfi_text {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{buffer_loc:agz}
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), index: Nat, anchor: Int,
+   buffer: !$A.arr(byte, buffer_loc, 256)): [k:nat | k < 256] int k
+
+implement annot_place_cfi_text (data, bytes, nodes, index, anchor, buffer) = _cfi_text(data, bytes, nodes, index, anchor, 0, buffer)
+
 (* ============================================================
    Backup and sync: a book's annotations as JSON
    ============================================================ *)
