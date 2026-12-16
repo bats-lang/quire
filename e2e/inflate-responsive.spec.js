@@ -15,6 +15,8 @@ import { test, expect } from './fixtures.js';
 import { start, readBook, dialog, rawMouse } from './helpers.js';
 import { book, plainChapter } from './pathological-books.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const LARGE_BYTES = 8 * 1024 * 1024;
 
 // the tasks the search is held through before the click: more than the synchronous inflate has before it is done (the

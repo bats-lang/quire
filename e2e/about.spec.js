@@ -9,6 +9,8 @@
 import { test, expect, onAndroid } from './fixtures.js';
 import { start, dialog, librarySettings, settingsScreen, settingsButton, libraryMenu, menuItem, librarySearch, libraryShown } from './helpers.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const about = page => dialog(page, 'About Quire');
 // each link's href, and the address it leads to from the app at
 // baseURL: the pages beside the app relative to it

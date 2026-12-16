@@ -13,6 +13,8 @@ import {
 } from './helpers.js';
 import { requestsDone } from './quiet.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const empty = /Import an EPUB file/;
 
 /** A file handed to the app opens its book (#959): the reader shows it, and the library is back for the

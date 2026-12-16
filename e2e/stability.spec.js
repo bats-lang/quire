@@ -12,6 +12,8 @@ import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const paged = { title: 'Stable', author: 'Stability', rawChapters: chapters(1, 90) };
 const vertical = { title: '縦書き', author: 'Stability', language: 'ja', rtl: true, rawChapters: japaneseChapters(1, 60) };
 
