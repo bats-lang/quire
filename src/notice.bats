@@ -557,7 +557,6 @@ fn _host (): host = if $BAPP.is_native_platform() then InApp() else InBrowser()
   | CataloguesNotRead
   | DictionariesNotRead
   | AnnotationsNotRead
-  | BookFileLost
   | BookStorageFailed
   | BookReplacedElsewhere
   | PartNotRead
@@ -607,6 +606,7 @@ fn _host (): host = if $BAPP.is_native_platform() then InApp() else InBrowser()
   | ReopenQuire
   | LibraryScreenSays
   | ImportAgain
+  | ReplaceDamagedCopy
   | OtherChapterOrReplace
   | ChooseAnotherFile
   | UpdateQuire
@@ -633,7 +633,6 @@ fn remedy_of (failed: failure): remedy =
   | CataloguesNotRead() => ReopenQuire()
   | DictionariesNotRead() => ReopenQuire()
   | AnnotationsNotRead() => ReopenQuire()
-  | BookFileLost() => ImportAgain()
   | BookStorageFailed() => OpenAgain()
   | BookReplacedElsewhere() => ReopenForNewFile()
   | PartNotRead() => OtherChapterOrReplace()
@@ -700,7 +699,6 @@ fn detail_source_of (failed: failure): detail_source =
   | CataloguesNotRead() => FromFailureAlone()
   | DictionariesNotRead() => FromFailureAlone()
   | AnnotationsNotRead() => FromFailureAlone()
-  | BookFileLost() => FromStores()
   | BookStorageFailed() => FromFailureAlone()
   | BookReplacedElsewhere() => FromFailureAlone()
   | PartNotRead() => FromFailureAlone()
@@ -736,7 +734,6 @@ fn _failure_name (failed: failure): [n:pos | n < 64] string n =
   | CataloguesNotRead() => "CataloguesNotRead"
   | DictionariesNotRead() => "DictionariesNotRead"
   | AnnotationsNotRead() => "AnnotationsNotRead"
-  | BookFileLost() => "BookFileLost"
   | BookStorageFailed() => "BookStorageFailed"
   | BookReplacedElsewhere() => "BookReplacedElsewhere"
   | PartNotRead() => "PartNotRead"
@@ -817,7 +814,6 @@ fn _what_put {l:agz}{at:nat | at <= 512}
   | CataloguesNotRead() => _put_text(out, 512, at, "Quire could not read your catalogues, so changes to them will not be saved")
   | DictionariesNotRead() => _put_text(out, 512, at, "Quire could not read your dictionaries, so changes to them will not be saved")
   | AnnotationsNotRead() => _put_text(out, 512, at, "This book's highlights and notes could not be read, so new ones cannot be made and the old ones are kept")
-  | BookFileLost() => _put_text(out, 512, at, "This book's file could not be read")
   | BookStorageFailed() => _put_text(out, 512, at, "This book could not be read from storage")
   | BookReplacedElsewhere() => _put_text(out, 512, at, "This book was replaced with another file in another tab, so Quire stopped reading the old one and went back to the library")
   | PartNotRead() =>
@@ -886,6 +882,7 @@ fn _remedy_put {l:agz}{at:nat | at <= 512}
   | ReopenQuire() => _put_text(out, 512, at, ". Reopen Quire to try again.")
   | LibraryScreenSays() => _put_text(out, 512, at, ". The library screen says why and what to do; then open or share the book again.")
   | ImportAgain() => _put_text(out, 512, at, ". Import the book again and choose Replace when Quire says it is already in your library.")
+  | ReplaceDamagedCopy() => _put_text(out, 512, at, ". The copy Quire stored is damaged: import the book again from the file you have and choose Replace when Quire says it is already in your library.")
   | OtherChapterOrReplace() => _put_text(out, 512, at, ". Choose another chapter in the contents, or import the book again and choose Replace.")
   | ChooseAnotherFile() => _put_text(out, 512, at, ". Choose another file, or get the book again from where you had it.")
   | UpdateQuire() => _put_text(out, 512, at, ". Update Quire.")
@@ -912,6 +909,7 @@ fn _reopens (next: remedy): bool =
   | ReopenQuire() => true
   | LibraryScreenSays() => false
   | ImportAgain() => false
+  | ReplaceDamagedCopy() => false
   | OtherChapterOrReplace() => false
   | ChooseAnotherFile() => false
   | UpdateQuire() => false
@@ -970,8 +968,64 @@ implement notice_settings_found (found) = !_settings_found := found
 #pub fn notice_view_found (found: store_found): void
 implement notice_view_found (found) = !_view_found := found
 
-(* A stored book's file is gone; records is how many records the library holds *)
-#pub fn notice_say_book_lost (records: int): void
+(* Why a stored book could not be reopened, one constructor for each cause a reopen can answer (quire#1448), indexed by
+   the number of the outcome it says (`book_opening` in src/import.bats has the same numbers), so a cause said as another
+   does not type-check (tests/static/reject/reopen-said-folded). Its words, its next step and its name are three total
+   matches, as a failure's are *)
+#pub datatype reopen_failure(int) =
+  | BookFileLost(2) of ()
+  | BookFileEmptied(3) of ()
+  | StoredNoContainer(4) of ()
+  | StoredSplit(5) of ()
+  | StoredCompression(6) of ()
+  | StoredContainerDamaged(7) of ()
+  | StoredNoPackagePath(8) of ()
+  | StoredNoPackage(9) of ()
+  | StoredPackageDamaged(10) of ()
+
+(* A stored book could not be reopened, for the cause failed; records is how many records the library holds *)
+#pub fn notice_say_reopen {c:int} (failed: reopen_failure(c), records: int): void
+
+(* Not stored: the file is gone, so the book is imported again; any other cause: the stored copy is there and damaged,
+   so it is replaced from the reader's own file *)
+fn _reopen_remedy_of {c:int} (failed: reopen_failure(c)): remedy =
+  case+ failed of
+  | BookFileLost() => ImportAgain()
+  | BookFileEmptied() => ReplaceDamagedCopy()
+  | StoredNoContainer() => ReplaceDamagedCopy()
+  | StoredSplit() => ReplaceDamagedCopy()
+  | StoredCompression() => ReplaceDamagedCopy()
+  | StoredContainerDamaged() => ReplaceDamagedCopy()
+  | StoredNoPackagePath() => ReplaceDamagedCopy()
+  | StoredNoPackage() => ReplaceDamagedCopy()
+  | StoredPackageDamaged() => ReplaceDamagedCopy()
+
+(* The cause's name in the details: the constructor's, as an issue can search it *)
+fn _reopen_failure_name {c:int} (failed: reopen_failure(c)): [n:pos | n < 64] string n =
+  case+ failed of
+  | BookFileLost() => "BookFileLost"
+  | BookFileEmptied() => "BookFileEmptied"
+  | StoredNoContainer() => "StoredNoContainer"
+  | StoredSplit() => "StoredSplit"
+  | StoredCompression() => "StoredCompression"
+  | StoredContainerDamaged() => "StoredContainerDamaged"
+  | StoredNoPackagePath() => "StoredNoPackagePath"
+  | StoredNoPackage() => "StoredNoPackage"
+  | StoredPackageDamaged() => "StoredPackageDamaged"
+
+(* What happened, without its next step and without a final period *)
+fn _reopen_what_put {l:agz}{at:nat | at <= 512}{c:int}
+  (out: !$A.arr(byte, l, 512), at: int at, failed: reopen_failure(c)): [stop:nat | at <= stop; stop <= 512] int stop =
+  case+ failed of
+  | BookFileLost() => _put_text(out, 512, at, "This book's file is not in Quire's storage, so it could not be opened")
+  | BookFileEmptied() => _put_text(out, 512, at, "This book's stored file is empty, so it could not be opened")
+  | StoredNoContainer() => _put_text(out, 512, at, "This book's stored file is no longer an EPUB: it has no container.xml")
+  | StoredSplit() => _put_text(out, 512, at, "This book's stored file reads as a zip split into segments, which an EPUB may not be")
+  | StoredCompression() => _put_text(out, 512, at, "This book's stored file has a file compressed in a way an EPUB may not use (only Deflate or none)")
+  | StoredContainerDamaged() => _put_text(out, 512, at, "This book's stored file has a damaged container.xml")
+  | StoredNoPackagePath() => _put_text(out, 512, at, "This book's stored file names no package document (.opf)")
+  | StoredNoPackage() => _put_text(out, 512, at, "This book's stored file has no package document (.opf)")
+  | StoredPackageDamaged() => _put_text(out, 512, at, "This book's stored file has a damaged package document (.opf)")
 
 fn _put_found {l:agz}{at:nat | at <= DETAILS_MAX}
   (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, found: store_found): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop =
@@ -1057,9 +1111,17 @@ in _error_buf_with(out, at, _reopens(next), reported) end
 
 implement notice_say (failed) = _say(failed, 0)
 
-implement notice_say_book_lost (records) = let
+(* The report says the cause and which stores held anything (store-lost): a store lost across the board shows with
+   any cause *)
+implement notice_say_reopen (failed, records) = let
   val () = !_records_held := records
-in _say(BookFileLost(), 0) end
+  val where_ = _host()
+  val next = _reopen_remedy_of(failed)
+  val reported = _report_make(_reopen_failure_name(failed), 0, ~1, FromStores())
+  val out = $A.alloc<byte>(512)
+  val at = _reopen_what_put(out, 0, failed)
+  val at = _remedy_put(out, at, next, where_)
+in _error_buf_with(out, at, _reopens(next), reported) end
 
 implement notice_say_part (chapter) = _say(PartNotRead(), chapter)
 

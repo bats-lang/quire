@@ -1169,45 +1169,108 @@ implement import_external (handed) =
    Reopening a stored book
    ============================================================ *)
 
-(* How a stored book's opening went: opened; its file not stored (an
-   archived book) or not a book quire can open; or its file could not be
-   read from storage, which another try may mend (#174) *)
-#pub datatype book_opening = BookOpened | BookFileMissing | BookFileUnreadable
+(* What a reopen of a stored book was answered that a reopen cannot be answered (quire#1448), named as it came. A
+   reopen skips the protection check (`_open_archive`: the book was checked when it was imported), its `_opf_store`
+   answers BookReopened and never adds, replaces or asks, and its book_begin, zip reads and book_finish run in one
+   synchronous step, so none of these can come; archive_outcome holds them for the imports, so one that comes on a
+   reopen is said as unexpected, with which it was, never as a cause of its own *)
+#pub datatype reopen_answer =
+  | AnsweredAdded
+  | AnsweredReplaced
+  | AnsweredLooksLike
+  | AnsweredNotFinished
+  | AnsweredNotInLibrary
+  | AnsweredDrmAdept
+  | AnsweredDrmLcp
+  | AnsweredDrmFairPlay
+  | AnsweredDrmKobo
+  | AnsweredDrmUnknown
 
-implement $P.dispose<book_opening>(_) = ()
+(* The archive's answer as the report names it: the constructor it came as *)
+#pub fn reopen_answer_name (answer: reopen_answer): [n:pos | n < 64] string n
 
-(* A stored book whose archive no longer opens: its file is gone for
-   reading, whichever part failed (each case written, so a new one
-   must be placed here) *)
-fn _reopen_failed (cause: archive_failure): book_opening =
+implement reopen_answer_name (answer) =
+  case+ answer of
+  | AnsweredAdded() => "BookAdded"
+  | AnsweredReplaced() => "BookReplaced"
+  | AnsweredLooksLike() => "BookLooksLike"
+  | AnsweredNotFinished() => "NotFinished"
+  | AnsweredNotInLibrary() => "NotInLibrary"
+  | AnsweredDrmAdept() => "DrmAdept"
+  | AnsweredDrmLcp() => "DrmLcp"
+  | AnsweredDrmFairPlay() => "DrmFairPlay"
+  | AnsweredDrmKobo() => "DrmKobo"
+  | AnsweredDrmUnknown() => "DrmUnknown"
+
+(* How a stored book's opening went, each outcome its own (quire#1448): opened; its file could not be read from storage,
+   which another try may mend (#174); its file not stored (an archived book), stored empty, or stored and failing as an
+   archive for one of the seven causes a reopen can answer; or an answer a reopen cannot get (BookReopenUnexpected). The
+   index is the outcome's number, which notice.bats's reopen_failure shares from 2 to 10, so reopen_failure_of cannot say
+   one cause as another *)
+#pub datatype book_opening(int) =
+  | BookOpened(0) of ()
+  | BookFileUnreadable(1) of ()
+  | BookNotStored(2) of ()
+  | BookFileEmpty(3) of ()
+  | BookNoContainer(4) of ()
+  | BookSplitArchive(5) of ()
+  | BookOtherCompression(6) of ()
+  | BookContainerNotRead(7) of ()
+  | BookNoPackagePath(8) of ()
+  | BookNoPackage(9) of ()
+  | BookPackageNotRead(10) of ()
+  | BookReopenUnexpected(11) of reopen_answer
+
+#pub typedef book_opened = [c:int] book_opening(c)
+
+implement $P.dispose<book_opened>(_) = ()
+
+(* What the notice says of a failed reopen, the cause of the same number (tests/static/reject/reopen-said-folded) *)
+#pub fn reopen_failure_of {c:int | 2 <= c; c <= 10} (opening: book_opening(c)): reopen_failure(c)
+
+implement reopen_failure_of (opening) =
+  case+ opening of
+  | BookNotStored() => BookFileLost()
+  | BookFileEmpty() => BookFileEmptied()
+  | BookNoContainer() => StoredNoContainer()
+  | BookSplitArchive() => StoredSplit()
+  | BookOtherCompression() => StoredCompression()
+  | BookContainerNotRead() => StoredContainerDamaged()
+  | BookNoPackagePath() => StoredNoPackagePath()
+  | BookNoPackage() => StoredNoPackage()
+  | BookPackageNotRead() => StoredPackageDamaged()
+
+(* A stored book whose archive no longer opens: the cause a reopen can answer, or the unexpected (each case written, so a
+   new one must be placed here) *)
+fn _reopen_failed (cause: archive_failure): book_opened =
   case+ cause of
-  | NoContainer() => BookFileMissing()
-  | SplitArchive() => BookFileMissing()
-  | OtherCompression() => BookFileMissing()
-  | ContainerNotRead() => BookFileMissing()
-  | NoPackagePath() => BookFileMissing()
-  | NoPackage() => BookFileMissing()
-  | PackageNotRead() => BookFileMissing()
-  | NotFinished() => BookFileMissing()
-  | NotInLibrary() => BookFileMissing()
-  | DrmAdept() => BookFileMissing()
-  | DrmLcp() => BookFileMissing()
-  | DrmFairPlay() => BookFileMissing()
-  | DrmKobo() => BookFileMissing()
-  | DrmUnknown() => BookFileMissing()
+  | NoContainer() => BookNoContainer()
+  | SplitArchive() => BookSplitArchive()
+  | OtherCompression() => BookOtherCompression()
+  | ContainerNotRead() => BookContainerNotRead()
+  | NoPackagePath() => BookNoPackagePath()
+  | NoPackage() => BookNoPackage()
+  | PackageNotRead() => BookPackageNotRead()
+  | NotFinished() => BookReopenUnexpected(AnsweredNotFinished())
+  | NotInLibrary() => BookReopenUnexpected(AnsweredNotInLibrary())
+  | DrmAdept() => BookReopenUnexpected(AnsweredDrmAdept())
+  | DrmLcp() => BookReopenUnexpected(AnsweredDrmLcp())
+  | DrmFairPlay() => BookReopenUnexpected(AnsweredDrmFairPlay())
+  | DrmKobo() => BookReopenUnexpected(AnsweredDrmKobo())
+  | DrmUnknown() => BookReopenUnexpected(AnsweredDrmUnknown())
 
 (* Puts library book (id_high, id_low), whose key is key, in the book cell from
    its stored file *)
-fn _open_stored_once (key: int, id_high: Int, id_low: Int): $P.promise(book_opening, $P.Chained) = let
+fn _open_stored_once (key: int, id_high: Int, id_low: Int): $P.promise(book_opened, $P.Chained) = let
   val file_key = lib_key(98, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(file_key)
   val stored = $BF.file_idb_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$BF.file_lookup><book_opening>(stored, llam(found) =>
+  $P.and_then<$BF.file_lookup><book_opened>(stored, llam(found) =>
     case+ found of
-    | ~$BF.FileAbsent() => $P.ret<book_opening>(BookFileMissing())
-    | ~$BF.FileUnreadable() => $P.ret<book_opening>(BookFileUnreadable())
+    | ~$BF.FileAbsent() => $P.ret<book_opened>(BookNotStored())
+    | ~$BF.FileUnreadable() => $P.ret<book_opened>(BookFileUnreadable())
     | ~$BF.FileFound(book_file) => let
         (* its outside copy into the slot first (keyword: outside-chain) *)
         val outside_key = lib_key(98, id_high, id_low)
@@ -1215,20 +1278,20 @@ in
         val outside_getting = outside_book_idb_get(outside_bytes, 15)
         val () = release_bytes(outside_frozen, outside_bytes)
       in
-        $P.and_then<bool><book_opening>(outside_getting, llam(_) => let
+        $P.and_then<bool><book_opened>(outside_getting, llam(_) => let
           val file_size = $BF.file_size(book_file)
         in
-          if file_size <= 0 then let val () = $BF.file_close(book_file) in $P.ret<book_opening>(BookFileMissing()) end
+          if file_size <= 0 then let val () = $BF.file_close(book_file) in $P.ret<book_opened>(BookFileEmpty()) end
           else let
             val serial = book_begin(book_file, file_size)
           in
-            $P.and_then<archive_outcome><book_opening>(_open_archive(serial, file_size, Reopen(), ~1, id_high, id_low), llam(outcome) =>
+            $P.and_then<archive_outcome><book_opened>(_open_archive(serial, file_size, Reopen(), ~1, id_high, id_low), llam(outcome) =>
               case+ outcome of
-              | ~BookReopened() => let val () = open_key_set(key) in $P.ret<book_opening>(BookOpened()) end
-              | ~BookAdded(_) => $P.ret<book_opening>(BookFileMissing())
-              | ~BookReplaced(_, found) => let val () = hrefs_free(found) in $P.ret<book_opening>(BookFileMissing()) end
-              | ~BookLooksLike(_) => $P.ret<book_opening>(BookFileMissing())
-              | ~ArchiveFailed(cause) => $P.ret<book_opening>(_reopen_failed(cause)))
+              | ~BookReopened() => let val () = open_key_set(key) in $P.ret<book_opened>(BookOpened()) end
+              | ~BookAdded(_) => $P.ret<book_opened>(BookReopenUnexpected(AnsweredAdded()))
+              | ~BookReplaced(_, found) => let val () = hrefs_free(found) in $P.ret<book_opened>(BookReopenUnexpected(AnsweredReplaced())) end
+              | ~BookLooksLike(_) => $P.ret<book_opened>(BookReopenUnexpected(AnsweredLooksLike()))
+              | ~ArchiveFailed(cause) => $P.ret<book_opened>(_reopen_failed(cause)))
           end
         end)
       end)
@@ -1245,21 +1308,30 @@ end
 #define STORAGE_FIRST_WAIT_MS 250
 
 fun _open_stored_try {tries:nat} .<tries>.
-  (key: int, id_high: Int, id_low: Int, tries: int tries, wait_ms: int): $P.promise(book_opening, $P.Chained) =
-  $P.and_then<book_opening><book_opening>(_open_stored_once(key, id_high, id_low), llam(opening) =>
+  (key: int, id_high: Int, id_low: Int, tries: int tries, wait_ms: int): $P.promise(book_opened, $P.Chained) =
+  $P.and_then<book_opened><book_opened>(_open_stored_once(key, id_high, id_low), llam(opening) =>
     case+ opening of
     | BookFileUnreadable() =>
-      if tries <= 0 then $P.ret<book_opening>(BookFileUnreadable())
+      if tries <= 0 then $P.ret<book_opened>(BookFileUnreadable())
       else let
         val () = ui_text("chapter-title", "Loading... (storage was slow, trying again)")
       in
-        $P.and_then<Int><book_opening>($P.vow($TM.timer_set(wait_ms)), llam(_) =>
+        $P.and_then<Int><book_opened>($P.vow($TM.timer_set(wait_ms)), llam(_) =>
           _open_stored_try(key, id_high, id_low, tries - 1, wait_ms * 2))
       end
-    | BookOpened() => $P.ret<book_opening>(BookOpened())
-    | BookFileMissing() => $P.ret<book_opening>(BookFileMissing()))
+    | BookOpened() => $P.ret<book_opened>(BookOpened())
+    | BookNotStored() => $P.ret<book_opened>(BookNotStored())
+    | BookFileEmpty() => $P.ret<book_opened>(BookFileEmpty())
+    | BookNoContainer() => $P.ret<book_opened>(BookNoContainer())
+    | BookSplitArchive() => $P.ret<book_opened>(BookSplitArchive())
+    | BookOtherCompression() => $P.ret<book_opened>(BookOtherCompression())
+    | BookContainerNotRead() => $P.ret<book_opened>(BookContainerNotRead())
+    | BookNoPackagePath() => $P.ret<book_opened>(BookNoPackagePath())
+    | BookNoPackage() => $P.ret<book_opened>(BookNoPackage())
+    | BookPackageNotRead() => $P.ret<book_opened>(BookPackageNotRead())
+    | BookReopenUnexpected(answer) => $P.ret<book_opened>(BookReopenUnexpected(answer)))
 
-#pub fn open_stored (key: int, id_high: Int, id_low: Int): $P.promise(book_opening, $P.Chained)
+#pub fn open_stored (key: int, id_high: Int, id_low: Int): $P.promise(book_opened, $P.Chained)
 
 implement open_stored (key, id_high, id_low) =
   _open_stored_try(key, id_high, id_low, STORAGE_RETRIES, STORAGE_FIRST_WAIT_MS)
