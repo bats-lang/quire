@@ -33,6 +33,9 @@ staload "clock.sats"
 staload "app.sats"
 staload "platform.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
+staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
+staload "unreadable.sats"
 staload "storage.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
@@ -369,21 +372,76 @@ in
   in _put_string(buffer, 0, "This book") end
 end
 
-fn _book_store_checked (storing: $P.promise($IDB.stored, $P.Chained), key: Int): void =
-  $P.finish<$IDB.stored>(storing, llam(status) =>
-    case+ status of
-    | $IDB.Stored() => ()
-    | $IDB.NotStored() => let
-      val message = $A.alloc<byte>(512)
-      val name_end = _title_into(message, key)
-      val () = notice_say_named(message, name_end, BookFileNotStored())
-    in $A.free<byte>(message) end)
+(* How the store of a book's file ended, each way it was not kept its own (keyword: kv-store, quire#1449) *)
+datavtype file_kept =
+  | FileKept of ()
+  | FileNotKeptIdb of ()                 (* IndexedDB did not keep it (a browser) *)
+  | FileNotKeptKv of (failure_found)     (* the app's file was not written, for this reason *)
+  | FileNotKeptEmpty of ()               (* the book's file holds no bytes *)
+  | FileNotKeptTooLarge of ()            (* over a piece's 256 MiB, or no memory for its bytes *)
+  | FileNotKeptNoBook of ()              (* no book was open to store *)
 
-(* The book's file, stored from the JS side under 'b' *)
-fn _store_file (id_high: Int, id_low: Int): $P.promise($IDB.stored, $P.Chained) = let
+fn _file_kept_free (kept: file_kept): void =
+  case+ kept of
+  | ~FileKept() => ()
+  | ~FileNotKeptIdb() => ()
+  | ~FileNotKeptKv(found) => failure_found_free(found)
+  | ~FileNotKeptEmpty() => ()
+  | ~FileNotKeptTooLarge() => ()
+  | ~FileNotKeptNoBook() => ()
+
+implement $P.dispose<file_kept>(kept) = _file_kept_free(kept)
+
+fn _book_not_stored (key: Int): void = let
+  val message = $A.alloc<byte>(512)
+  val name_end = _title_into(message, key)
+  val () = notice_say_named(message, name_end, BookFileNotStored())
+in $A.free<byte>(message) end
+
+fn _book_store_checked (storing: $P.promise(file_kept, $P.Chained), key: Int): void =
+  $P.finish<file_kept>(storing, llam(kept) =>
+    case+ kept of
+    | ~FileKept() => ()
+    | ~FileNotKeptIdb() => _book_not_stored(key)
+    | ~FileNotKeptKv(found) => let val () = failure_found_free(found) in _book_not_stored(key) end
+    | ~FileNotKeptEmpty() => _book_not_stored(key)
+    | ~FileNotKeptTooLarge() => _book_not_stored(key)
+    | ~FileNotKeptNoBook() => _book_not_stored(key))
+
+(* Bytes read whole written as the app's file of key (keyword: kv-store, quire#1449) *)
+fn _whole_put {lk:agz} (key: !$A.borrow(byte, lk, 15), whole: whole_bytes): $P.promise(file_kept, $P.Chained) =
+  case+ whole of
+  | ~WholeBytes(owner, piece, size) => let
+      val @(piece_frozen, piece_bytes) = $A.freeze<byte>(piece)
+      (* the bytes are read when the call is made (store_file's queue), so the piece goes back at once *)
+      val putting = $KV.kv_put(key, 15, piece_bytes, size)
+      val () = $A.drop<byte>(piece_frozen, piece_bytes)
+      val () = piece_free(owner, $A.thaw<byte>(piece_frozen))
+    in
+      $P.and_then<$KV.kv_stored><file_kept>(putting, llam(stored) =>
+        case+ kv_written_of(stored) of
+        | ~KvKept() => $P.ret<file_kept>(FileKept())
+        | ~KvNotKept(found) => $P.ret<file_kept>(FileNotKeptKv(found)))
+    end
+  | ~WholeEmpty() => $P.ret<file_kept>(FileNotKeptEmpty())
+  | ~WholeTooLarge() => $P.ret<file_kept>(FileNotKeptTooLarge())
+  | ~WholeNoBook() => $P.ret<file_kept>(FileNotKeptNoBook())
+
+(* The open book's file stored under key: in the app a file of its own files, which the WebView's eviction of
+   IndexedDB does not reach (keyword: kv-store, quire#1449; the library, the settings and the annotations are
+   there since quire#1458); in a browser IndexedDB, from the JS side, as before *)
+fn _book_file_put {lk:agz} (key: !$A.borrow(byte, lk, 15)): $P.promise(file_kept, $P.Chained) =
+  if $BAPP.is_native_platform() then _whole_put(key, book_whole())
+  else $P.and_then<$IDB.stored><file_kept>(book_idb_put(key, 15), llam(status) =>
+    case+ status of
+    | $IDB.Stored() => $P.ret<file_kept>(FileKept())
+    | $IDB.NotStored() => $P.ret<file_kept>(FileNotKeptIdb()))
+
+(* The book's file, stored under 'b' *)
+fn _store_file (id_high: Int, id_low: Int): $P.promise(file_kept, $P.Chained) = let
   val key = lib_key(98, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val storing = book_idb_put(key_bytes, 15)
+  val storing = _book_file_put(key_bytes)
   (* the outside copy beside it, for the renderer (keyword: outside-chain): a copy that is not stored leaves the book without
      book styles, as a book of the old library has none, so it is not the book's failure *)
   val outside_storing = outside_book_idb_put(key_bytes, 15)
@@ -1196,12 +1254,70 @@ fn _reopen_failed (cause: archive_failure): book_opening =
   | DrmKobo() => BookFileMissing()
   | DrmUnknown() => BookFileMissing()
 
+(* A book's file read from the store as content: a file JS holds, made from its bytes *)
+fn _file_of_content (content: stored_content): $BF.file_lookup =
+  case+ content of
+  | ~StoredContent(owner, piece, size) => let
+      val @(piece_frozen, piece_bytes) = $A.freeze<byte>(piece)
+      val file = $BF.file_store(piece_bytes, size)
+      val () = $A.drop<byte>(piece_frozen, piece_bytes)
+      val () = piece_free(owner, $A.thaw<byte>(piece_frozen))
+    in $BF.FileFound(file) end
+  | ~NoStoredContent() => $BF.FileAbsent()
+  | ~ContentUnreadable() => $BF.FileUnreadable()
+
+(* The book's file an app of before kept in IndexedDB (key's): found there, it is copied to the app's file
+   of key as it is opened, so the WebView's eviction no longer reaches it (keyword: kv-store, quire#1449). A
+   copy that is not kept leaves the file where it was, and is made again at the next open *)
+fn _book_file_of_idb {lk:agz} (key: $A.arr(byte, lk, 15)): $P.promise($BF.file_lookup, $P.Chained) = let
+  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
+  val reading = $BF.file_idb_get(key_bytes, 15)
+  val () = $A.drop<byte>(key_frozen, key_bytes)
+  val key = $A.thaw<byte>(key_frozen)
+in
+  $P.and_then<$BF.file_lookup><$BF.file_lookup>(reading, llam(found) =>
+    case+ found of
+    | ~$BF.FileFound(file) => let
+        val whole = file_whole(file)
+        val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
+        val copying = _whole_put(key_bytes, whole)
+        val () = release_bytes(key_frozen, key_bytes)
+        (* ignored: the book opens from IndexedDB either way, and an open copies it again *)
+        val () = $P.finish<file_kept>(copying, llam(kept) => _file_kept_free(kept))
+      in $P.ret<$BF.file_lookup>($BF.FileFound(file)) end
+    | ~$BF.FileAbsent() => let val () = $A.free<byte>(key) in $P.ret<$BF.file_lookup>($BF.FileAbsent()) end
+    | ~$BF.FileUnreadable() => let val () = $A.free<byte>(key) in $P.ret<$BF.file_lookup>($BF.FileUnreadable()) end)
+end
+
+(* The book's file stored under key (_book_file_put's): in the app the app's file, else the copy an app of
+   before kept in IndexedDB; in a browser IndexedDB *)
+fn _book_file_kv_get {lk:agz} (key: !$A.borrow(byte, lk, 15)): $P.promise($BF.file_lookup, $P.Chained) = let
+  val reading = $KV.kv_get(key, 15)
+  val kept_key = $A.alloc<byte>(15)
+  val () = $S.copy_from_borrow(key, 0, 15, kept_key, 0, 15, 15)
+in
+  $P.and_then<$KV.kv_lookup><$BF.file_lookup>(reading, llam(found) =>
+    case+ found of
+    | ~$KV.KvFound(blob) => let
+        val () = $A.free<byte>(kept_key)
+      in $P.ret<$BF.file_lookup>(_file_of_content(kv_lookup_content($KV.KvFound(blob)))) end
+    | ~$KV.KvAbsent() => _book_file_of_idb(kept_key)
+    | ~$KV.KvUnreadable(cause) => let
+        val () = $KV.kv_cause_free(cause)
+        val () = $A.free<byte>(kept_key)
+      in $P.ret<$BF.file_lookup>($BF.FileUnreadable()) end)
+end
+
+fn _book_file_get {lk:agz} (key: !$A.borrow(byte, lk, 15)): $P.promise($BF.file_lookup, $P.Chained) =
+  if $BAPP.is_native_platform() then _book_file_kv_get(key)
+  else $BF.file_idb_get(key, 15)
+
 (* Puts library book (id_high, id_low), whose key is key, in the book cell from
    its stored file *)
 fn _open_stored_once (key: int, id_high: Int, id_low: Int): $P.promise(book_opening, $P.Chained) = let
   val file_key = lib_key(98, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(file_key)
-  val stored = $BF.file_idb_get(key_bytes, 15)
+  val stored = _book_file_get(key_bytes)
   val () = release_bytes(key_frozen, key_bytes)
 in
   $P.and_then<$BF.file_lookup><book_opening>(stored, llam(found) =>

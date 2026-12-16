@@ -317,6 +317,22 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
 #pub fn piece_free {arena_loc:addr}{piece_loc:agz}{piece_size:pos}
   (owner: piece_owner(piece_size, arena_loc), piece: $A.arrx(byte, piece_loc, piece_size, arena_loc)): void
 
+(* A file's bytes read whole into a piece, for the app's own file of a book (keyword: kv-store, quire#1449),
+   each way there are none its own *)
+#pub datavtype whole_bytes =
+  | {arena_loc:addr}{piece_loc:agz}{size:pos} WholeBytes of (piece_owner(size, arena_loc), $A.arrx(byte, piece_loc, size, arena_loc), int size)
+  | WholeEmpty of ()       (* the file holds no bytes *)
+  | WholeTooLarge of ()    (* over a piece's 256 MiB, or no piece could be had for it *)
+  | WholeNoBook of ()      (* no book is open *)
+
+#pub fn whole_bytes_free (whole: whole_bytes): void
+
+(* f's bytes, read whole *)
+#pub fn file_whole {n:nat} (f: !$BF.infile(n)): whole_bytes
+
+(* The open book's file, read whole *)
+#pub fn book_whole (): whole_bytes
+
 (* Decompressed content, read whole into a piece *)
 #pub datavtype content_bytes =
   | {arena_loc:addr}{piece_loc:agz}{content_size:pos} ContentBytes of (piece_owner(content_size, arena_loc), $A.arrx(byte, piece_loc, content_size, arena_loc), int content_size)
@@ -680,6 +696,43 @@ in
   | _ => let
       val () = book_put(book)
     in stored_refused() end
+end
+
+implement whole_bytes_free (whole) =
+  case+ whole of
+  | ~WholeBytes(owner, piece, _) => piece_free(owner, piece)
+  | ~WholeEmpty() => ()
+  | ~WholeTooLarge() => ()
+  | ~WholeNoBook() => ()
+
+(* f's n bytes into a piece of their size, which is at most a piece's 256 MiB *)
+fn _whole_fits {n:pos | n <= 268435456} (f: !$BF.infile(n), n: int n): whole_bytes =
+  case+ piece_new(n) of
+  | ~Piece(owner, piece) => let
+      val () = $BF.file_read(f, 0, piece, n)
+    in WholeBytes(owner, piece, n) end
+  | ~NoPiece() => WholeTooLarge()
+
+implement file_whole (f) = let
+  val n = $BF.file_size(f)
+in
+  if n <= 0 then WholeEmpty()
+  else if n > 268435456 then WholeTooLarge()
+  else _whole_fits(f, n)
+end
+
+implement book_whole () = let
+  val book = book_take()
+in
+  case+ book of
+  | @OpenBook(book_file, _, _, _, _, _, _, _, _) => let
+      val whole = file_whole(book_file)
+      prval () = fold@(book)
+      val () = book_put(book)
+    in whole end
+  | _ => let
+      val () = book_put(book)
+    in WholeNoBook() end
 end
 
 implement book_read {file_size}{offset,read_len}{out_loc}{out_owner}{out_size} (serial, file_size, offset, out, read_len) = let
