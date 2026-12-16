@@ -7264,12 +7264,17 @@ end
 (* Lays the chapter out again (the window or the type changed), keeping
    the page on which the content at the page's top is; anew: the type or
    a face changed, which the inputs of the layout held do not name *)
+(* Whether the layout asked for is the one a face that arrived makes (reader_relayout_arrived): it is counted whole as it was, the
+   place the reader is at is the page's own and the face has changed what the first slice would hold (keyword: relayout-sliced) *)
+val _arriving = ref<bool>(false)
+
 fn _relayout (anew: bool): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
   (* a type or a face changed in a chapter of many nodes: it is laid out again in slices, not counted whole in this task
-     (keyword: relayout-sliced, quire#1450), so the slices pending are not completed first *)
-  val sliced = (anew && ~_is_fixed() && !_content_count > SLICE_FIRST_NODES): bool
+     (keyword: relayout-sliced, quire#1450), so the slices pending are not completed first; a chapter still being opened has no
+     counted place to keep, and a place with no node to land on is not found in the first slice, so those are completed first, as before *)
+  val sliced = (anew && ~(!_arriving) && ~_is_fixed() && ~(!_count_pending) && (!_anchor_kept >= 0 || !_anchor_last >= 0) && !_content_count > SLICE_FIRST_NODES): bool
   val () = (if sliced then () else _complete_now())
 in
   (* no chapter shown yet (a reload, a first open): nothing is laid out, and the chapter measures itself as it is shown;
@@ -9105,6 +9110,13 @@ end
 
 #pub fun reader_relayout (): void
 implement reader_relayout () = _relayout(true)
+
+(* The same for a face that arrived (quire#1450): counted whole, as before *)
+#pub fun reader_relayout_arrived (): void
+implement reader_relayout_arrived () = let
+  val () = !_arriving := true
+  val () = _relayout(true)
+in !_arriving := false end
 
 (* A relayout asked for after the area changed (bars: by the app's bars): its number, which the wait's end gives back
    (reader_relayout_due); a move of the reader's before the end does it at once (keyword: reader-moved) *)

@@ -25,6 +25,7 @@ staload IE = "wasm.bats-packages.dev/bridge/src/image_error.sats"
 staload MP = "wasm.bats-packages.dev/bridge/src/media_play.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload ME = "wasm.bats-packages.dev/bridge/src/media.sats"
+staload FF = "wasm.bats-packages.dev/bridge/src/fonts_families.sats"
 #use result as R
 staload "mem.sats"
 staload "unreadable.sats"
@@ -1578,7 +1579,7 @@ in _set_attr(id, $D.Aria("labelledby"), by) end
   | {count:nat} RSpeech(count + 1) of (regs(count), ($SP.speech_event) -<lincloptr1> void)
   | {count:nat} RInstallOffer(count + 1) of (regs(count), ($BAPP.install_offer) -<lincloptr1> void)
   | {count:nat} RAppLink(count + 1) of (regs(count), ([k:pos] $BD.dblob(k)) -<lincloptr1> void)
-  | {count:nat} RFonts(count + 1) of (regs(count), ($ME.fonts_status) -<lincloptr1> void)
+  | {count:nat} RFonts(count + 1) of (regs(count), ($FF.font_face) -<lincloptr1> void)
   | {count:nat} RSystemBars(count + 1) of (regs(count), ($SCR.system_bars) -<lincloptr1> void)
   | {count:nat} RBackButton(count + 1) of (regs(count), () -<lincloptr1> void)
   | {count:nat} RImageError(count + 1) of (regs(count), ($IE.image_error) -<lincloptr1> void)
@@ -1634,7 +1635,7 @@ fun _listen_all {count:nat | count <= 127} .<count>. (listeners: regs(count)): i
     in position + 1 end
   | ~RFonts(rest, callback) => let
       val position = _listen_all(rest)
-      val () = $ME.listen_fonts_loaded(position, callback)
+      val () = $FF.listen_fonts_loaded_families(position, callback)
     in position + 1 end
   | ~RBackButton(rest, callback) => let
       val position = _listen_all(rest)

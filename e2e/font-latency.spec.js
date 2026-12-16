@@ -31,3 +31,31 @@ for (const [name, paragraphs] of [['small', 5], ['large', 4000]]) {
     await expect(bookPage(page)).toBeVisible();
   });
 }
+
+// quire#1450 item 3: a face that arrives and is not one the layout holds does not count the chapter again; the reading font's own
+// face does. The page's FontFaceSet is given a face of a family by the test (a data URL of the app's own font), and the test waits for
+// the loadingdone it makes (an event, no clock) and a frame, then reads what was counted.
+for (const [family, reading, counts] of [['Literata', 'Inter', false], ['Inter', 'Inter', true]]) {
+  test(`a ${family} face that arrives while ${reading} is the reading font ${counts ? 'counts' : 'does not count'} the chapter again (quire#1450)`, async ({ page }) => {
+    await start(page);
+    await readBook(page, { title: 'Late face', author: 'Font Tests', rawChapters: chapters(1, 5) });
+    await openSettings(page);
+    await dialog(page, 'Reading settings').getByRole('button', { name: reading, exact: true }).click();
+    await expect(bookPage(page)).toBeVisible();
+    // every face the settings' tap brought has arrived: the set is idle before the face under test is added
+    await page.evaluate(() => document.fonts.ready);
+    const before = await counted(page);
+    await page.evaluate(async family => {
+      const face = new FontFace(family, 'url(inter-latin.woff2)', { weight: '123', style: 'oblique 3deg' });
+      const done = new Promise(resolve => document.fonts.addEventListener('loadingdone', resolve, { once: true }));
+      document.fonts.add(face);
+      await face.load();
+      await done;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, family);
+    const after = await counted(page);
+    console.log(`${family} face: counted ${before} before it arrived, ${after} after`);
+    if (counts) expect(after, 'whole-chapter counts after the face arrived').toBeGreaterThan(before);
+    else expect(after, 'whole-chapter counts after the face arrived').toBe(before);
+  });
+}

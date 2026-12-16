@@ -128,7 +128,7 @@ fn _intent_filters (): bool =
    Written over the file pwa wrote, with the same wasm name and root *)
 fn _bridge_with_image_error (): void = let
   var b = $B.create()
-  val () = $BR.produce_bridge_app_media_play(b, "app.wasm", "bats-root")
+  val () = $BR.produce_bridge_app_fonts_families(b, "app.wasm", "bats-root")
 in _write_file("dist/pwa/bridge.js", b, $F.CreateOrTruncate()) end
 
 (* The path of name as the bytes file calls take: name, then a NUL *)

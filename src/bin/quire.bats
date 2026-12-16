@@ -65,6 +65,8 @@ staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload BE = "wasm.bats-packages.dev/bridge/src/external.sats"
 staload BW = "wasm.bats-packages.dev/bridge/src/build_watch.sats"
 staload ME = "wasm.bats-packages.dev/bridge/src/media.sats"
+staload FF = "wasm.bats-packages.dev/bridge/src/fonts_families.sats"
+staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload BB = "wasm.bats-packages.dev/bridge/src/back_button.sats"
 
 (* ============================================================
@@ -1142,13 +1144,62 @@ fn _book_action {book:int} (book: int book, action: book_action): void =
    counted again *)
 fn _fonts_arrived (): void =
   if _in_reader() then let
-    val () = reader_relayout()
+    val () = reader_relayout_arrived()
   in
     (* the browser lays the text out with the face a moment after the
        event: the digits set upright are scaled to their cell by it then *)
     $P.finish<Int>($P.vow($TM.timer_set(150)), llam(_) => if _in_reader() then reader_tcy_refit() else ())
   end
   else ()
+
+(* Whether the family of a loaded face is the text *)
+fun _family_is {l:agz}{m:pos}{n:pos | n <= m}{i:nat | i <= n} .<n - i>.
+  (family: !$A.borrow(byte, l, m), name: $A.text(n), count: int n, i: int i): bool =
+  if i >= count then true
+  else if byte2int0($A.read<byte>(family, i)) != byte2int0($A.text_get(name, i)) then false
+  else _family_is(family, name, count, i + 1)
+
+(* Whether the face of a family that is not the layout's reading font or the book's: a face of the other reading fonts, or the symbols *)
+fn _family_other {n:pos}{k:nat | k + 1 <= n; k <= 64} (blob: !$BD.dblob(n), len: int k): bool =
+  if len >= 1 then let
+    val family = $A.alloc<byte>(64)
+    val () = $FF.face_family_read(blob, family, len)
+    val @(frozen, bytes) = $A.freeze<byte>(family)
+    val font = font_code(set_font_get())
+    val other = (if _family_is(bytes, $A.text_lit("Literata"), 8, 0) then font != font_code(Literata())
+      else if _family_is(bytes, $A.text_lit("Inter"), 5, 0) then font != font_code(Inter())
+      else if _family_is(bytes, $A.text_lit("Material"), 8, 0) then true
+      else false): bool
+    val () = release_bytes(frozen, bytes)
+  in other end
+  else false
+
+(* Whether a face that ended its load can change the layout (keyword: late-font, quire#1450): the layout holds the reading
+   font and the book's own faces, so a face of another reading font, or of the interface's symbols, changes nothing it
+   holds. What is not a loaded face of a named family (an error, a face still loading, nothing named, a read that threw,
+   a code never given) is taken as a change, as every loadingdone was before. *)
+fn _face_changes_layout (face: $FF.font_face): bool =
+  case+ face of
+  | ~$FF.FaceLoaded(blob) => let
+      val len = $FF.face_family_len(blob)
+    in
+      if len >= 1 then
+        (if len <= 64 then let
+           val other = _family_other(blob, len)
+           val () = $BD.blob_free(blob)
+         in ~other end
+         else let val () = $BD.blob_free(blob) in true end)
+      else let val () = $BD.blob_free(blob) in true end
+    end
+  | ~$FF.FaceError(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FaceLoading(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FaceUnloaded(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FaceStatusUnexpected(_, blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FacesNone() => true
+  | ~$FF.FacesUnreadable(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FacesEmpty() => true
+  | ~$FF.FacesNothing() => true
+  | ~$FF.FaceUnexpected(_, blob) => let val () = $BD.blob_free(blob) in true end
 
 (* The chapter laid out again once the area has settled: a resize, or the app's bars shown or hidden (the latest asks, the
    earlier are dropped; a move of the reader's before the 200 ms are over does it first, keyword: reader-moved, quire#1318) *)
@@ -3235,10 +3286,7 @@ fn _wire_platform {count:nat} (listeners: regs(count)): regs(count + 14) = let
      changes its pages: they are counted again, the place kept. Whether
      others are still loading or not, what has arrived has changed the
      layout (one still loading may never arrive) *)
-  val listeners = RFonts(listeners, llam(status) =>
-      case+ status of
-      | $ME.FontsSettled() => _fonts_arrived()
-      | $ME.FontsStillLoading() => _fonts_arrived())
+  val listeners = RFonts(listeners, llam(face) => if _face_changes_layout(face) then _fonts_arrived() else ())
   (* an image the engine failed to draw (a JPEG XL it cannot decode, or a
      corrupt file) is shown as its manifest fallback, when it has one
      (quire#1061) *)
