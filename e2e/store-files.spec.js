@@ -166,13 +166,22 @@ test('records an app of before kept in IndexedDB are moved to files at start, th
       tx.onerror = () => { db.close(); reject(tx.error); };
     };
   }), kept);
+  // the book's file (b and the book's id, quire#1474's key family): the app keeps it in IndexedDB itself, and the copy takes it too
+  const isBookKey = key => /^b[0-9a-f]{14}$/.test(key);
+  await expect.poll(async () => (await idbKeys(page)).some(isBookKey), { message: "the book's file is a key of IndexedDB" }).toBe(true);
+  const bookKey = (await idbKeys(page)).find(isBookKey);
+  const bookBytes = (await idbValues(page, [bookKey]))[bookKey];
+  expect(bookBytes, "the book's file in IndexedDB").toBeTruthy();
+  const copied = { ...kept, [bookKey]: bookBytes };
   const withoutStore = files => files.filter(([path]) => !path.startsWith('store/'));
   // the copy cut short after two files: those two are there, whole, and there is no marker
   const cut = await restart(page, withoutStore, 2);
   await expect.poll(() => cut.evaluate(() => window.__copyHeld || 0), { message: 'the copy reached its third file' }).toBe(1);
   const partial = await keyFiles(cut);
   expect(Object.keys(partial)).toHaveLength(2);
-  for (const [name, data] of Object.entries(partial)) expect(data, name).toBe(kept[name]);
+  // the copy takes every key IndexedDB holds (the book's file and cover too), so each file is compared with its own key
+  const partialSource = await idbValues(cut, Object.keys(partial).map(name => decodeURIComponent(name)));
+  for (const [name, data] of Object.entries(partial)) expect(data, name).toBe(partialSource[decodeURIComponent(name)]);
   expect(await cut.evaluate(() => window.__android.files.has('store/migrated'))).toBe(false);
   // the next start copies every record again, and writes the marker last
   const moved = await restart(cut, files => files, -1);
@@ -183,11 +192,11 @@ test('records an app of before kept in IndexedDB are moved to files at start, th
     .map(c => ({ method: c.method, path: c.options.path ?? null, to: c.options.to ?? null, data: c.options.data ?? null })));
   const marker = calls.findIndex(c => c.method === 'rename' && c.to === 'store/migrated');
   expect(marker, 'the marker is written').toBeGreaterThan(-1);
-  for (const name of names) {
+  for (const name of Object.keys(copied)) {
     const path = `store/${name}`;
     // before the marker: the record written whole (its very bytes), renamed over its file, and read back
     const written = calls.slice(0, marker).filter(c => c.method === 'writeFile' && c.path === `${path}.tmp`).pop();
-    expect(written?.data, `${name} written before the marker`).toBe(kept[name]);
+    expect(written?.data, `${name} written before the marker`).toBe(copied[name]);
     const renamed = calls.slice(0, marker).findLastIndex(c => c.method === 'rename' && c.to === path);
     expect(renamed, `${name} renamed before the marker`).toBeGreaterThan(-1);
     expect(calls.slice(renamed, marker).some(c => c.method === 'readFile' && c.path === path), `${name} read back before the marker`).toBe(true);
@@ -195,6 +204,8 @@ test('records an app of before kept in IndexedDB are moved to files at start, th
   // nothing was lost: the highlight is there, and IndexedDB still holds every record as it was
   await openBook(moved, 'Moved');
   await expect.poll(() => marks(moved)).toEqual({ size: 1, text: 'Para 1.0' });
-  const stillInIndexedDB = await idbValues(moved, names.map(name => decodeURIComponent(name)));
-  for (const name of names) expect(stillInIndexedDB[decodeURIComponent(name)], name).toBe(kept[name]);
+  // the book's file is a file of store/ under its own key, its bytes those IndexedDB holds
+  expect((await keyFiles(moved))[bookKey], `store/${bookKey}`).toBe(bookBytes);
+  const stillInIndexedDB = await idbValues(moved, Object.keys(copied).map(name => decodeURIComponent(name)));
+  for (const name of Object.keys(copied)) expect(stillInIndexedDB[decodeURIComponent(name)], name).toBe(copied[name]);
 });
