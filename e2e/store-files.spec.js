@@ -172,7 +172,9 @@ test('records an app of before kept in IndexedDB are moved to files at start, th
   await expect.poll(() => cut.evaluate(() => window.__copyHeld || 0), { message: 'the copy reached its third file' }).toBe(1);
   const partial = await keyFiles(cut);
   expect(Object.keys(partial)).toHaveLength(2);
-  for (const [name, data] of Object.entries(partial)) expect(data, name).toBe(kept[name]);
+  // the copy takes every key IndexedDB holds (the book's file and cover too), so each file is compared with its own key
+  const partialSource = await idbValues(cut, Object.keys(partial).map(name => decodeURIComponent(name)));
+  for (const [name, data] of Object.entries(partial)) expect(data, name).toBe(partialSource[decodeURIComponent(name)]);
   expect(await cut.evaluate(() => window.__android.files.has('store/migrated'))).toBe(false);
   // the next start copies every record again, and writes the marker last
   const moved = await restart(cut, files => files, -1);
