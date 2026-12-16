@@ -145,6 +145,8 @@
       "accept/codec-cut-is-a-loss",
       "accept/crc-shift-8",
       "accept/page-turn-fresh-copy",
+      "accept/reopen-failed-each",
+      "accept/reopen-notice-each",
       "accept/reopen-said-each",
       "accept/ruler-device-matched",
       "accept/ruler-drag-matched",
@@ -160,8 +162,11 @@
       "reject/cut-two-lengths-of-the-same-cells",
       "reject/fixed-box-zoom-zero",
       "reject/lay-writes-gap",
+      "reject/reopen-failed-folded",
+      "reject/reopen-remedy-folded",
       "reject/reopen-said-folded",
-      "reject/reopen-said-left-out"
+      "reject/reopen-said-left-out",
+      "reject/reopen-words-folded"
     ],
     "app-2": [
       "reject/library-view-unmatched",

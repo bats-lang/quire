@@ -189,46 +189,121 @@ in id end
 (* What to do with the OPF once it is read: nothing (a stored book
    reopened), add a new book to the library, add it as a new book without
    asking whether it is a newer file of one that is there (the reader said
-   it is not), or replace the stored file of library book library_index *)
-datatype import_mode = Reopen | AddNew | AddAlone | Replace
+   it is not), or replace the stored file of library book library_index.
+   The index is true for a reopen, false for an import, and an archive's
+   outcome has the same (quire#1448, keyword: reopen-held) *)
+datatype import_mode(bool) = Reopen(true) | AddNew(false) | AddAlone(false) | Replace(false)
 
-fn _is_reopen (mode: import_mode): bool =
+fn _is_reopen {reopen:bool} (mode: import_mode(reopen)): bool =
   case+ mode of Reopen() => true | AddNew() => false | AddAlone() => false | Replace() => false
 
 (* Why an archive could not be opened: no container.xml, or one that
    could not be read; no package (OPF) path in it, no package there, or
    one that could not be read; the book not finished, or not put in the
-   library; or the book declares a protection Quire cannot open (quire#427) *)
-datatype archive_failure =
-  | NoContainer | SplitArchive | OtherCompression | ContainerNotRead | NoPackagePath | NoPackage | PackageNotRead | NotFinished | NotInLibrary
-  | DrmAdept | DrmLcp | DrmFairPlay | DrmKobo | DrmUnknown
+   library; or the book declares a protection Quire cannot open (quire#427).
+   Indexed by whether it is a reopen's and by its number. A reopen can answer
+   only the seven of an archive (numbered as book_opening's), so a reopen
+   cannot be typed as answering the others: its protection was checked at
+   import, it adds nothing to the library, and it holds its book itself
+   (book_hold), so the book is always finished *)
+datatype archive_failure(bool, int) =
+  | {reopen:bool} NoContainer(reopen, 4) of ()
+  | {reopen:bool} SplitArchive(reopen, 5) of ()
+  | {reopen:bool} OtherCompression(reopen, 6) of ()
+  | {reopen:bool} ContainerNotRead(reopen, 7) of ()
+  | {reopen:bool} NoPackagePath(reopen, 8) of ()
+  | {reopen:bool} NoPackage(reopen, 9) of ()
+  | {reopen:bool} PackageNotRead(reopen, 10) of ()
+  | NotFinished(false, 11) of ()
+  | NotInLibrary(false, 12) of ()
+  | DrmAdept(false, 13) of ()
+  | DrmLcp(false, 14) of ()
+  | DrmFairPlay(false, 15) of ()
+  | DrmKobo(false, 16) of ()
+  | DrmUnknown(false, 17) of ()
 
 (* How opening an archive went: a book added or replaced (its key), a
    stored book reopened, a file that looks like a newer one of a book in
    the library (its index there: nothing was changed, the reader is
    asked), or a failure. A book replaced is the key of the book, with the
    chapters' hrefs of the new file, for the place and the notes to be
-   found in it. *)
-datavtype archive_outcome =
-  | BookAdded of Int
-  | BookReplaced of (Int, hrefs)
-  | BookLooksLike of Int
-  | BookReopened of ()
-  | ArchiveFailed of archive_failure
+   found in it. Indexed as the mode: only a reopen is reopened, and only
+   an import adds, replaces or asks *)
+datavtype archive_outcome(bool) =
+  | BookAdded(false) of Int
+  | BookReplaced(false) of (Int, hrefs)
+  | BookLooksLike(false) of Int
+  | BookReopened(true) of ()
+  | {reopen:bool}{number:int} ArchiveFailed(reopen) of archive_failure(reopen, number)
 
-implement $P.dispose<archive_outcome>(outcome) =
+(* An import's outcome, as it rides a promise *)
+vtypedef import_archive = archive_outcome(false)
+
+implement $P.dispose<import_archive>(outcome) =
   case+ outcome of
   | ~BookAdded(_) => ()
   | ~BookReplaced(_, found) => hrefs_free(found)
   | ~BookLooksLike(_) => ()
-  | ~BookReopened() => ()
   | ~ArchiveFailed(_cause) => ()
+
+(* Where an archive is read from (keyword: reopen-held): a reopen holds its book (book_hold), an import reads the book
+   cell by its serial, which another import can take while the reader is asked *)
+datavtype archive_source(bool, int) =
+  | {file_size:pos} SourceHeld(true, file_size) of book_held(file_size)
+  | {file_size:pos} SourceCell(false, file_size) of int
+
+(* Whether the book read was opened: a held book always is; an import's may have lost the cell to another *)
+datatype source_opened(bool) =
+  | {reopen:bool} SourceOpened(reopen) of ()
+  | SourceTaken(false) of ()
+
+fn _source_read {reopen:bool}{file_size:pos}{name_loc:agz}{name_size:pos}
+  (source: !archive_source(reopen, file_size), file_size: int file_size, name: !$A.borrow(byte, name_loc, name_size), name_size: int name_size)
+  : zip_got(file_size) =
+  case+ source of
+  | @SourceHeld(held) => let
+      val got = book_held_read(held, file_size, name, name_size)
+      prval () = fold@(source)
+    in got end
+  | @SourceCell(serial) => let
+      val got = book_zip_read(serial, file_size, name, name_size)
+      prval () = fold@(source)
+    in got end
+
+(* The book read let go: an archive that failed *)
+fn _source_abandon {reopen:bool}{file_size:int} (source: archive_source(reopen, file_size)): void =
+  case+ source of
+  | ~SourceHeld(held) => book_held_close(held)
+  | ~SourceCell(serial) => book_abandon(serial)
+
+(* An import's book left in the cell while the reader is asked (BookLooksLike) *)
+fn _source_left {file_size:int} (source: archive_source(false, file_size)): void =
+  case+ source of
+  | ~SourceCell(_) => ()
+
+(* The book read opened with its OPF's regions *)
+fn _source_open {reopen:bool}{file_size:pos}{data_offset:nat}{data_size:pos | data_offset + data_size <= file_size; data_size <= 268435456}{name_offset:nat}{name_len:pos | name_offset + name_len <= file_size; name_len < 65536}
+  (source: archive_source(reopen, file_size), file_size: int file_size, data_offset: int data_offset, data_size: int data_size, method: $Z.compression, name_offset: int name_offset, name_len: int name_len)
+  : source_opened(reopen) =
+  case+ source of
+  | ~SourceHeld(held) => let
+      val () = book_held_open(held, data_offset, data_size, method, name_offset, name_len)
+    in SourceOpened() end
+  | ~SourceCell(serial) =>
+    if book_finish(serial, file_size, data_offset, data_size, method, name_offset, name_len) then SourceOpened() else SourceTaken()
+
+(* An archive with no container.xml: refused for what it is (zipcheck), or not an EPUB *)
+fn _container_missing {reopen:bool} (): [number:int] archive_failure(reopen, number) =
+  case+ book_refusal() of
+  | ZipAllowed() => NoContainer()
+  | ZipSplit() => SplitArchive()
+  | ZipOtherCompression() => OtherCompression()
 
 implement $P.dispose<hrefs>(found) = hrefs_free(found)
 implement $P.dispose<outside_put>(_) = ()
 
 (* Why an archive could not be imported, matched case by case *)
-fn _archive_named (cause: archive_failure): named_failure =
+fn _archive_named {number:int} (cause: archive_failure(false, number)): named_failure =
   case+ cause of
   | NoContainer() => NotAnEpub()
   | SplitArchive() => ArchiveSplit()
@@ -345,13 +420,22 @@ in
   end
 end
 
-fn _cover_of {file_size:pos}{l:agz}{n:pos}{tree_size:nat}{opf_name_offset:nat}{opf_name_len:pos | opf_name_offset + opf_name_len <= file_size; opf_name_len < 65536}
-  (mode: import_mode, serial: int, file_size: int file_size, opf_name_offset: int opf_name_offset, opf_name_len: int opf_name_len, opf_bytes: !$A.borrow(byte, l, n), n: int n,
+(* A reopen keeps the cover stored at import; an import stores the one its OPF names *)
+fn _cover_of {reopen:bool}{file_size:pos}{l:agz}{n:pos}{tree_size:nat}{opf_name_offset:nat}{opf_name_len:pos | opf_name_offset + opf_name_len <= file_size; opf_name_len < 65536}
+  (source: !archive_source(reopen, file_size), file_size: int file_size, opf_name_offset: int opf_name_offset, opf_name_len: int opf_name_len, opf_bytes: !$A.borrow(byte, l, n), n: int n,
    nodes: !$X.xml_node_list(n, tree_size), id_high: Int, id_low: Int): image_type =
-  if _is_reopen(mode) then NotAnImage()
-  else case+ find_cover_href(opf_bytes, n, nodes) of
-  | ~xspan_at(href_offset, href_len) => _store_cover(serial, file_size, opf_name_offset, opf_name_len, opf_bytes, n, href_offset, href_len, id_high, id_low)
-  | ~xspan_none() => NotAnImage()
+  case+ source of
+  | @SourceHeld(_) => let
+      prval () = fold@(source)
+    in NotAnImage() end
+  | @SourceCell(serial) => let
+      val cell_serial = serial
+      prval () = fold@(source)
+    in
+      case+ find_cover_href(opf_bytes, n, nodes) of
+      | ~xspan_at(href_offset, href_len) => _store_cover(cell_serial, file_size, opf_name_offset, opf_name_len, opf_bytes, n, href_offset, href_len, id_high, id_low)
+      | ~xspan_none() => NotAnImage()
+    end
 
 (* The store of the book of key's file (in a new import, or over its
    old one) has ended: when it failed, the banner says so by its title.
@@ -396,7 +480,7 @@ in storing end
 fn _opf_add {file_size:pos}{l:agz}{n:pos}{series_offset,series_len:nat | series_offset + series_len <= n}
   (opf_bytes: !$A.borrow(byte, l, n), n: int n, title: xspan(n), author: xspan(n), cover: image_type,
    series_offset: int series_offset, series_len: int series_len, series_position: Int, file_size: int file_size,
-   text_directions: Int, id_high: Int, id_low: Int): archive_outcome = let
+   text_directions: Int, id_high: Int, id_low: Int): import_archive = let
   val storing = _store_file(id_high, id_low)
   val @(title_offset, title_len) = (case+ title of ~xspan_at(offset, span_len) => @(offset, span_len) | ~xspan_none() => @(0, 0)): [offset,span_len:nat | offset + span_len <= n] @(int offset, int span_len)
   val @(author_offset, author_len) = (case+ author of ~xspan_at(offset, span_len) => @(offset, span_len) | ~xspan_none() => @(0, 0)): [offset,span_len:nat | offset + span_len <= n] @(int offset, int span_len)
@@ -417,14 +501,14 @@ fn _hrefs_when {l:agz}{n:pos}{tree_size:nat}
    adds the book to the library, in Replace updates library book
    library_index (the file stored is the one of the book's id, the
    other's when it is a corrected file); stores the file under 'b' in both *)
-fn _opf_store {file_size:pos}{l:agz}{n:pos}{compressed_offset:nat}{compressed_size:pos | compressed_offset + compressed_size <= file_size; compressed_size <= 268435456}{opf_name_offset:nat}{opf_name_len:pos | opf_name_offset + opf_name_len <= file_size; opf_name_len < 65536}
-  (serial: int, file_size: int file_size, opf_bytes: !$A.borrow(byte, l, n), n: int n,
+fn _opf_store {reopen:bool}{file_size:pos}{l:agz}{n:pos}{compressed_offset:nat}{compressed_size:pos | compressed_offset + compressed_size <= file_size; compressed_size <= 268435456}{opf_name_offset:nat}{opf_name_len:pos | opf_name_offset + opf_name_len <= file_size; opf_name_len < 65536}
+  (source: archive_source(reopen, file_size), file_size: int file_size, opf_bytes: !$A.borrow(byte, l, n), n: int n,
    compressed_offset: int compressed_offset, compressed_size: int compressed_size, method: $Z.compression, opf_name_offset: int opf_name_offset, opf_name_len: int opf_name_len,
-   mode: import_mode, library_index: Int, id_high: Int, id_low: Int): archive_outcome = let
+   mode: import_mode(reopen), library_index: Int, id_high: Int, id_low: Int): archive_outcome(reopen) = let
   val nodes = $X.parse_document(opf_bytes, n)
   val @(title, author) = walk_opf_metadata(opf_bytes, nodes)
   val text_directions = opf_text_directions(opf_bytes, nodes)
-  val cover = _cover_of(mode, serial, file_size, opf_name_offset, opf_name_len, opf_bytes, n, nodes, id_high, id_low)
+  val cover = _cover_of(source, file_size, opf_name_offset, opf_name_len, opf_bytes, n, nodes, id_high, id_low)
   (* its series, for the library's order *)
   val @(series, series_position_found) = opf_series(opf_bytes, nodes)
   val series_position = g1ofg0(series_position_found)
@@ -435,15 +519,16 @@ fn _opf_store {file_size:pos}{l:agz}{n:pos}{compressed_offset:nat}{compressed_si
   val replacing = (case+ mode of Replace() => true | Reopen() => false | AddNew() => false | AddAlone() => false): bool
   val new_hrefs = _hrefs_when(replacing, opf_bytes, n, nodes)
   val () = $X.free_nodes(nodes)
-  val finished = book_finish(serial, file_size, compressed_offset, compressed_size, method, opf_name_offset, opf_name_len)
+  val opened = _source_open(source, file_size, compressed_offset, compressed_size, method, opf_name_offset, opf_name_len)
   val @(series_offset, series_len) = (case+ series of ~xspan_at(offset, span_len) => @(offset, span_len) | ~xspan_none() => @(0, 0)): [offset,span_len:nat | offset + span_len <= n] @(int offset, int span_len)
 in
-  if ~finished then let
+  case+ opened of
+  | SourceTaken() => let
     val () = xspan_free(title)
     val () = xspan_free(author)
     val () = hrefs_free(new_hrefs)
   in ArchiveFailed(NotFinished()) end
-  else case+ mode of
+  | SourceOpened() => (case+ mode of
   | Reopen() => let
       (* a record that lost its title, author, series, direction of text or size is rebuilt from the file it is
          read from (quire#510): what the book's own file says stands where a placeholder stood *)
@@ -489,7 +574,7 @@ in
     in
       if key > 0 then BookReplaced(key, new_hrefs)
       else let val () = hrefs_free(new_hrefs) in ArchiveFailed(NotInLibrary()) end
-    end
+    end)
 end
 
 (* After the OPF of book `serial` is read. A file whose title and author are
@@ -498,10 +583,10 @@ end
    is asked (BookLooksLike), since a corrected file of a book is, for the
    reader, that book; the OPF's own is read again after the answer
    (quire#425) *)
-fn _opf_done {file_size:pos}{l:agz}{n:pos}{compressed_offset:nat}{compressed_size:pos | compressed_offset + compressed_size <= file_size; compressed_size <= 268435456}{opf_name_offset:nat}{opf_name_len:pos | opf_name_offset + opf_name_len <= file_size; opf_name_len < 65536}
-  (serial: int, file_size: int file_size, opf_bytes: !$A.borrow(byte, l, n), n: int n,
+fn _opf_done {reopen:bool}{file_size:pos}{l:agz}{n:pos}{compressed_offset:nat}{compressed_size:pos | compressed_offset + compressed_size <= file_size; compressed_size <= 268435456}{opf_name_offset:nat}{opf_name_len:pos | opf_name_offset + opf_name_len <= file_size; opf_name_len < 65536}
+  (source: archive_source(reopen, file_size), file_size: int file_size, opf_bytes: !$A.borrow(byte, l, n), n: int n,
    compressed_offset: int compressed_offset, compressed_size: int compressed_size, method: $Z.compression, opf_name_offset: int opf_name_offset, opf_name_len: int opf_name_len,
-   mode: import_mode, library_index: Int, id_high: Int, id_low: Int): archive_outcome =
+   mode: import_mode(reopen), library_index: Int, id_high: Int, id_low: Int): archive_outcome(reopen) =
   case+ mode of
   | AddNew() => let
       val nodes = $X.parse_document(opf_bytes, n)
@@ -511,18 +596,20 @@ fn _opf_done {file_size:pos}{l:agz}{n:pos}{compressed_offset:nat}{compressed_siz
       val similar = lib_find_similar(opf_bytes, n, title_offset, title_len, author_offset, author_len)
       val () = $X.free_nodes(nodes)
     in
-      if similar >= 0 then BookLooksLike(similar)
-      else _opf_store(serial, file_size, opf_bytes, n, compressed_offset, compressed_size, method, opf_name_offset, opf_name_len, mode, library_index, id_high, id_low)
+      if similar >= 0 then let
+        val () = _source_left(source)
+      in BookLooksLike(similar) end
+      else _opf_store(source, file_size, opf_bytes, n, compressed_offset, compressed_size, method, opf_name_offset, opf_name_len, mode, library_index, id_high, id_low)
     end
-  | Reopen() => _opf_store(serial, file_size, opf_bytes, n, compressed_offset, compressed_size, method, opf_name_offset, opf_name_len, mode, library_index, id_high, id_low)
-  | AddAlone() => _opf_store(serial, file_size, opf_bytes, n, compressed_offset, compressed_size, method, opf_name_offset, opf_name_len, mode, library_index, id_high, id_low)
-  | Replace() => _opf_store(serial, file_size, opf_bytes, n, compressed_offset, compressed_size, method, opf_name_offset, opf_name_len, mode, library_index, id_high, id_low)
+  | Reopen() => _opf_store(source, file_size, opf_bytes, n, compressed_offset, compressed_size, method, opf_name_offset, opf_name_len, mode, library_index, id_high, id_low)
+  | AddAlone() => _opf_store(source, file_size, opf_bytes, n, compressed_offset, compressed_size, method, opf_name_offset, opf_name_len, mode, library_index, id_high, id_low)
+  | Replace() => _opf_store(source, file_size, opf_bytes, n, compressed_offset, compressed_size, method, opf_name_offset, opf_name_len, mode, library_index, id_high, id_low)
 
 (* The package document the container.xml names, path[0, path_len) being its
    full-path: a URL from the container's root, so percent-escapes are decoded and
    "./" and a leading "/" resolved (quire#433); frees path *)
-fn _read_package {file_size:pos}{l:agz}{path_len:pos | path_len < 65536}
-  (serial: int, file_size: int file_size, path: $A.arr(byte, l, path_len), path_len: int path_len): zip_got(file_size) = let
+fn _read_package {reopen:bool}{file_size:pos}{l:agz}{path_len:pos | path_len < 65536}
+  (source: !archive_source(reopen, file_size), file_size: int file_size, path: $A.arr(byte, l, path_len), path_len: int path_len): zip_got(file_size) = let
   val decoded_len = path_unescape(path, path_len, 0)
   val resolved_len = path_norm_in(path, path_len, decoded_len)
   val exact_len = (if resolved_len <= 0 then 1 else resolved_len): [exact_len:pos | exact_len <= path_len] int exact_len
@@ -530,30 +617,27 @@ fn _read_package {file_size:pos}{l:agz}{path_len:pos | path_len < 65536}
   val path = $S.copy_arr_region(path, 0, path_len, exact, exact_len, exact_len)
   val () = $A.free<byte>(path)
   val @(exact_frozen, exact_bytes) = $A.freeze<byte>(exact)
-  val got = book_zip_read(serial, file_size, exact_bytes, exact_len)
+  val got = _source_read(source, file_size, exact_bytes, exact_len)
   val () = release_bytes(exact_frozen, exact_bytes)
 in got end
 
-(* Reads the container.xml and OPF of book `serial` (the file_size-byte
-   file just put in the book cell), then _opf_done; the promise resolves with
-   how that went *)
-fn _open_archive_plain {file_size:pos} (serial: int, file_size: int file_size, mode: import_mode, library_index: Int, id_high: Int, id_low: Int)
-  : $P.promise(archive_outcome, $P.Chained) = let
+(* Reads the container.xml and OPF of the book of source (the file_size-byte
+   file just held or put in the book cell), then _opf_done; how that went *)
+fn _open_archive_read {reopen:bool}{file_size:pos}
+  (source: archive_source(reopen, file_size), file_size: int file_size, mode: import_mode(reopen), library_index: Int, id_high: Int, id_low: Int)
+  : archive_outcome(reopen) = let
   var container_chars = @[char][22]('M', 'E', 'T', 'A', '-', 'I', 'N', 'F', '/', 'c', 'o', 'n', 't', 'a', 'i', 'n', 'e', 'r', '.', 'x', 'm', 'l')
   val container_name = $S.from_char_array(container_chars, 22)
   val @(name_frozen, name_bytes) = $A.freeze<byte>(container_name)
-  val container = book_zip_read(serial, file_size, name_bytes, 22)
+  val container = _source_read(source, file_size, name_bytes, 22)
   val () = release_bytes(name_frozen, name_bytes)
 in
   case+ container of
   | ~ZipMissing() => let
       (* an archive refused for what it is (zipcheck) says so *)
-      val cause = (case+ book_refusal() of
-        | ZipAllowed() => NoContainer()
-        | ZipSplit() => SplitArchive()
-        | ZipOtherCompression() => OtherCompression()): archive_failure
-      val () = book_abandon(serial)
-    in $P.ret<archive_outcome>(ArchiveFailed(cause)) end
+      val cause = _container_missing{reopen}()
+      val () = _source_abandon(source)
+    in ArchiveFailed(cause) end
   | ~ZipGot(container_owner, container_data, container_size, container_method, _, _, _) => let
       (* the entry's bytes are lent as a barr and taken with its proofs (#1164, a piece of #850); an entry of
          over 1048576 bytes is taken whole too (arena-text) *)
@@ -576,8 +660,8 @@ in
                 val () = $A.cborrow_view_drop(xml_frozen, xml_bytes)
                 val () = $A.cborrow_drop(xml_frozen, xml_cells)
                 val () = text_give_back(xml_owner, $A.barr_thaw(xml_frozen))
-                val () = book_abandon(serial)
-              in $P.ret<archive_outcome>(ArchiveFailed(NoPackagePath())) end
+                val () = _source_abandon(source)
+              in ArchiveFailed(NoPackagePath()) end
             | ~xspan_at(opf_path_offset, opf_path_len) =>
               (* The OPF's path names a zip entry, so it is shorter than
                  65536 bytes (a zip name's limit): checked here *)
@@ -585,25 +669,25 @@ in
                 val () = $A.cborrow_view_drop(xml_frozen, xml_bytes)
                 val () = $A.cborrow_drop(xml_frozen, xml_cells)
                 val () = text_give_back(xml_owner, $A.barr_thaw(xml_frozen))
-                val () = book_abandon(serial)
-              in $P.ret<archive_outcome>(ArchiveFailed(NoPackagePath())) end
+                val () = _source_abandon(source)
+              in ArchiveFailed(NoPackagePath()) end
               else if opf_path_len >= 65536 then let
                 val () = $A.cborrow_view_drop(xml_frozen, xml_bytes)
                 val () = $A.cborrow_drop(xml_frozen, xml_cells)
                 val () = text_give_back(xml_owner, $A.barr_thaw(xml_frozen))
-                val () = book_abandon(serial)
-              in $P.ret<archive_outcome>(ArchiveFailed(NoPackagePath())) end
+                val () = _source_abandon(source)
+              in ArchiveFailed(NoPackagePath()) end
               else let
                 val path_buffer = $A.alloc<byte>(opf_path_len)
                 val () = $S.copy_from_borrow(xml_bytes, opf_path_offset, xml_size, path_buffer, 0, opf_path_len, opf_path_len)
                 val () = $A.cborrow_view_drop(xml_frozen, xml_bytes)
                 val () = $A.cborrow_drop(xml_frozen, xml_cells)
                 val () = text_give_back(xml_owner, $A.barr_thaw(xml_frozen))
-                val opf_entry = _read_package(serial, file_size, path_buffer, opf_path_len)
+                val opf_entry = _read_package(source, file_size, path_buffer, opf_path_len)
                 val () = (if ~_is_reopen(mode) then _stage("Reading metadata", 60) else ())
               in
                 case+ opf_entry of
-                | ~ZipMissing() => let val () = book_abandon(serial) in $P.ret<archive_outcome>(ArchiveFailed(NoPackage())) end
+                | ~ZipMissing() => let val () = _source_abandon(source) in ArchiveFailed(NoPackage()) end
                 | ~ZipGot(opf_owner, opf_data, opf_compressed_size, opf_method, opf_offset, opf_name_offset, opf_name_len) => let
                     (* the entry's bytes are lent as a barr and taken with its proofs (#1165, a piece of #850) *)
                     val taken_opf = (let
@@ -616,22 +700,22 @@ in
                     | ~TextTaken(_, _, _, _ | opf_content_owner, opf_content, opf_size) => let
                         val @(opf_frozen, opf_cells) = $A.barr_freeze(opf_content)
                         val opf_bytes = $A.cborrow_view(opf_frozen, opf_cells)
-                        val outcome = _opf_done(serial, file_size, opf_bytes, opf_size, opf_offset, opf_compressed_size, opf_method, opf_name_offset, opf_name_len, mode, library_index, id_high, id_low)
+                        val outcome = _opf_done(source, file_size, opf_bytes, opf_size, opf_offset, opf_compressed_size, opf_method, opf_name_offset, opf_name_len, mode, library_index, id_high, id_low)
                         val () = $A.cborrow_view_drop(opf_frozen, opf_bytes)
                         val () = $A.cborrow_drop(opf_frozen, opf_cells)
                         val () = text_give_back(opf_content_owner, $A.barr_thaw(opf_frozen))
-                      in $P.ret<archive_outcome>(outcome) end
+                      in outcome end
                     | other => let
                         val () = text_taken_free(other)
-                        val () = book_abandon(serial)
-                      in $P.ret<archive_outcome>(ArchiveFailed(PackageNotRead())) end
+                        val () = _source_abandon(source)
+                      in ArchiveFailed(PackageNotRead()) end
                   end
               end
           end
       | other => let
           val () = text_taken_free(other)
-          val () = book_abandon(serial)
-        in $P.ret<archive_outcome>(ArchiveFailed(ContainerNotRead())) end
+          val () = _source_abandon(source)
+        in ArchiveFailed(ContainerNotRead()) end
     end
 end
 
@@ -734,22 +818,20 @@ in
   end
 end
 
-(* Reads the container.xml and OPF of book `serial`, once the book is
-   known to declare no protection Quire cannot open (a stored book was
-   checked when it was imported); the promise resolves with how that
-   went *)
-fn _open_archive {file_size:pos} (serial: int, file_size: int file_size, mode: import_mode, library_index: Int, id_high: Int, id_low: Int)
-  : $P.promise(archive_outcome, $P.Chained) =
-  if _is_reopen(mode) then _open_archive_plain(serial, file_size, mode, library_index, id_high, id_low)
-  else
-    $P.and_then<protection><archive_outcome>(_protection_check(serial, file_size), llam(found) =>
-      case+ found of
-      | Unprotected() => _open_archive_plain(serial, file_size, mode, library_index, id_high, id_low)
-      | AdeptProtected() => let val () = book_abandon(serial) in $P.ret<archive_outcome>(ArchiveFailed(DrmAdept())) end
-      | LcpProtected() => let val () = book_abandon(serial) in $P.ret<archive_outcome>(ArchiveFailed(DrmLcp())) end
-      | FairPlayProtected() => let val () = book_abandon(serial) in $P.ret<archive_outcome>(ArchiveFailed(DrmFairPlay())) end
-      | KoboProtected() => let val () = book_abandon(serial) in $P.ret<archive_outcome>(ArchiveFailed(DrmKobo())) end
-      | UnknownProtected() => let val () = book_abandon(serial) in $P.ret<archive_outcome>(ArchiveFailed(DrmUnknown())) end)
+(* Reads the container.xml and OPF of book `serial` being imported, once the
+   book is known to declare no protection Quire cannot open (a stored book was
+   checked when it was imported, and its reopen reads its archive with
+   _open_archive_read alone); the promise resolves with how that went *)
+fn _open_archive {file_size:pos} (serial: int, file_size: int file_size, mode: import_mode(false), library_index: Int, id_high: Int, id_low: Int)
+  : $P.promise(import_archive, $P.Chained) =
+  $P.and_then<protection><import_archive>(_protection_check(serial, file_size), llam(found) =>
+    case+ found of
+    | Unprotected() => $P.ret<import_archive>(_open_archive_read(SourceCell(serial), file_size, mode, library_index, id_high, id_low))
+    | AdeptProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmAdept())) end
+    | LcpProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmLcp())) end
+    | FairPlayProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmFairPlay())) end
+    | KoboProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmKobo())) end
+    | UnknownProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmUnknown())) end)
 
 (* ============================================================
    Import
@@ -887,16 +969,13 @@ fn _import_added (key: Int): $P.promise(import_outcome, $P.Chained) = let
   val () = _kept_name_put(NoKeptName())
 in $P.ret<import_outcome>(Added(key)) end
 
-fn _import_finish (outcome: archive_outcome, file_high: Int, file_low: Int): $P.promise(import_outcome, $P.Chained) =
+fn _import_finish (outcome: import_archive, file_high: Int, file_low: Int): $P.promise(import_outcome, $P.Chained) =
   case+ outcome of
   | ~BookAdded(key) => _import_added(key)
   | ~BookReplaced(key, new_hrefs) =>
     $P.and_then<int><import_outcome>(_reanchor(key, new_hrefs, file_high, file_low), llam(_) => _import_added(key))
   (* an import neither reopens nor fails silently, and asks only once *)
   | ~BookLooksLike(_) => let
-      val () = _error(NotKeptInLibrary())
-    in $P.ret<import_outcome>(Failed()) end
-  | ~BookReopened() => let
       val () = _error(NotKeptInLibrary())
     in $P.ret<import_outcome>(Failed()) end
   | ~ArchiveFailed(cause) => let
@@ -934,13 +1013,9 @@ in
              val () = _error(NotKeptInLibrary())
            in $P.ret<import_outcome>(Failed()) end
          | ~$R.some(record) =>
-           $P.and_then<archive_outcome><import_outcome>(
-             _open_archive_plain(serial, file_size, Replace(), lib_index_of_key(similar_key), record.id_high, record.id_low),
-             llam(outcome) => _import_finish(outcome, id_high, id_low)))
+           _import_finish(_open_archive_read(SourceCell(serial), file_size, Replace(), lib_index_of_key(similar_key), record.id_high, record.id_low), id_high, id_low))
       | Declined() =>
-        $P.and_then<archive_outcome><import_outcome>(
-          _open_archive_plain(serial, file_size, AddAlone(), ~1, id_high, id_low),
-          llam(outcome) => _import_finish(outcome, id_high, id_low)))
+        _import_finish(_open_archive_read(SourceCell(serial), file_size, AddAlone(), ~1, id_high, id_low), id_high, id_low))
 end
 
 (* Imports the file_size-byte book_file with id (id_high, id_low) as a
@@ -948,9 +1023,9 @@ end
 fn _import_go {file_size:pos} (book_file: $BF.infile(file_size), file_size: int file_size, id_high: Int, id_low: Int, library_index: Int): $P.promise(import_outcome, $P.Chained) = let
   val () = _stage("Opening archive", 30)
   val serial = book_begin(book_file, file_size)
-  val mode = (if library_index < 0 then AddNew() else Replace()): import_mode
+  val mode = (if library_index < 0 then AddNew() else Replace()): import_mode(false)
 in
-  $P.and_then<archive_outcome><import_outcome>(_open_archive(serial, file_size, mode, library_index, id_high, id_low), llam(outcome) =>
+  $P.and_then<import_archive><import_outcome>(_open_archive(serial, file_size, mode, library_index, id_high, id_low), llam(outcome) =>
     case+ outcome of
     | ~BookLooksLike(similar) => _ask_newer(serial, file_size, similar, id_high, id_low)
     | other => _import_finish(other, id_high, id_low))
@@ -1169,44 +1244,12 @@ implement import_external (handed) =
    Reopening a stored book
    ============================================================ *)
 
-(* What a reopen of a stored book was answered that a reopen cannot be answered (quire#1448), named as it came. A
-   reopen skips the protection check (`_open_archive`: the book was checked when it was imported), its `_opf_store`
-   answers BookReopened and never adds, replaces or asks, and its book_begin, zip reads and book_finish run in one
-   synchronous step, so none of these can come; archive_outcome holds them for the imports, so one that comes on a
-   reopen is said as unexpected, with which it was, never as a cause of its own *)
-#pub datatype reopen_answer =
-  | AnsweredAdded
-  | AnsweredReplaced
-  | AnsweredLooksLike
-  | AnsweredNotFinished
-  | AnsweredNotInLibrary
-  | AnsweredDrmAdept
-  | AnsweredDrmLcp
-  | AnsweredDrmFairPlay
-  | AnsweredDrmKobo
-  | AnsweredDrmUnknown
-
-(* The archive's answer as the report names it: the constructor it came as *)
-#pub fn reopen_answer_name (answer: reopen_answer): [n:pos | n < 64] string n
-
-implement reopen_answer_name (answer) =
-  case+ answer of
-  | AnsweredAdded() => "BookAdded"
-  | AnsweredReplaced() => "BookReplaced"
-  | AnsweredLooksLike() => "BookLooksLike"
-  | AnsweredNotFinished() => "NotFinished"
-  | AnsweredNotInLibrary() => "NotInLibrary"
-  | AnsweredDrmAdept() => "DrmAdept"
-  | AnsweredDrmLcp() => "DrmLcp"
-  | AnsweredDrmFairPlay() => "DrmFairPlay"
-  | AnsweredDrmKobo() => "DrmKobo"
-  | AnsweredDrmUnknown() => "DrmUnknown"
-
 (* How a stored book's opening went, each outcome its own (quire#1448): opened; its file could not be read from storage,
    which another try may mend (#174); its file not stored (an archived book), stored empty, or stored and failing as an
-   archive for one of the seven causes a reopen can answer; or an answer a reopen cannot get (BookReopenUnexpected). The
-   index is the outcome's number, which notice.bats's reopen_failure shares from 2 to 10, so reopen_failure_of cannot say
-   one cause as another *)
+   archive for one of the seven causes a reopen can answer. A reopen can answer nothing else (archive_failure's index:
+   no protection, NotFinished or NotInLibrary, and no book added, replaced or alike), so none has a constructor. The
+   index is the outcome's number, which archive_failure shares from 4 to 10 and notice.bats's reopen_failure from 2 to
+   10, so _reopen_failed and reopen_failure_of cannot say one cause as another *)
 #pub datatype book_opening(int) =
   | BookOpened(0) of ()
   | BookFileUnreadable(1) of ()
@@ -1219,7 +1262,6 @@ implement reopen_answer_name (answer) =
   | BookNoPackagePath(8) of ()
   | BookNoPackage(9) of ()
   | BookPackageNotRead(10) of ()
-  | BookReopenUnexpected(11) of reopen_answer
 
 #pub typedef book_opened = [c:int] book_opening(c)
 
@@ -1240,9 +1282,9 @@ implement reopen_failure_of (opening) =
   | BookNoPackage() => StoredNoPackage()
   | BookPackageNotRead() => StoredPackageDamaged()
 
-(* A stored book whose archive no longer opens: the cause a reopen can answer, or the unexpected (each case written, so a
-   new one must be placed here) *)
-fn _reopen_failed (cause: archive_failure): book_opened =
+(* A stored book whose archive no longer opens: the cause of the same number (tests/static/reject/reopen-failed-folded;
+   each case written, so a new one must be placed here) *)
+fn _reopen_failed {c:int} (cause: archive_failure(true, c)): book_opening(c) =
   case+ cause of
   | NoContainer() => BookNoContainer()
   | SplitArchive() => BookSplitArchive()
@@ -1251,14 +1293,8 @@ fn _reopen_failed (cause: archive_failure): book_opened =
   | NoPackagePath() => BookNoPackagePath()
   | NoPackage() => BookNoPackage()
   | PackageNotRead() => BookPackageNotRead()
-  | NotFinished() => BookReopenUnexpected(AnsweredNotFinished())
-  | NotInLibrary() => BookReopenUnexpected(AnsweredNotInLibrary())
-  | DrmAdept() => BookReopenUnexpected(AnsweredDrmAdept())
-  | DrmLcp() => BookReopenUnexpected(AnsweredDrmLcp())
-  | DrmFairPlay() => BookReopenUnexpected(AnsweredDrmFairPlay())
-  | DrmKobo() => BookReopenUnexpected(AnsweredDrmKobo())
-  | DrmUnknown() => BookReopenUnexpected(AnsweredDrmUnknown())
 
+(* fixture: the-archive-answer-of-a-reopen *)
 (* Puts library book (id_high, id_low), whose key is key, in the book cell from
    its stored file *)
 fn _open_stored_once (key: int, id_high: Int, id_low: Int): $P.promise(book_opened, $P.Chained) = let
@@ -1282,17 +1318,13 @@ in
           val file_size = $BF.file_size(book_file)
         in
           if file_size <= 0 then let val () = $BF.file_close(book_file) in $P.ret<book_opened>(BookFileEmpty()) end
-          else let
-            val serial = book_begin(book_file, file_size)
-          in
-            $P.and_then<archive_outcome><book_opened>(_open_archive(serial, file_size, Reopen(), ~1, id_high, id_low), llam(outcome) =>
-              case+ outcome of
-              | ~BookReopened() => let val () = open_key_set(key) in $P.ret<book_opened>(BookOpened()) end
-              | ~BookAdded(_) => $P.ret<book_opened>(BookReopenUnexpected(AnsweredAdded()))
-              | ~BookReplaced(_, found) => let val () = hrefs_free(found) in $P.ret<book_opened>(BookReopenUnexpected(AnsweredReplaced())) end
-              | ~BookLooksLike(_) => $P.ret<book_opened>(BookReopenUnexpected(AnsweredLooksLike()))
-              | ~ArchiveFailed(cause) => $P.ret<book_opened>(_reopen_failed(cause)))
-          end
+          else (case+ book_hold(book_file, file_size) of
+            (* held, not put in the cell, so it is always finished (keyword: reopen-held) *)
+            | ~HoldMade(held) =>
+              (case+ _open_archive_read(SourceHeld(held), file_size, Reopen(), ~1, id_high, id_low) of
+               | ~BookReopened() => let val () = open_key_set(key) in $P.ret<book_opened>(BookOpened()) end
+               | ~ArchiveFailed(cause) => $P.ret<book_opened>(_reopen_failed(cause)))
+            | ~HoldNotArchive() => $P.ret<book_opened>(_reopen_failed(_container_missing{true}())))
         end)
       end)
 end
@@ -1312,24 +1344,23 @@ fun _open_stored_try {tries:nat} .<tries>.
   $P.and_then<book_opened><book_opened>(_open_stored_once(key, id_high, id_low), llam(opening) =>
     case+ opening of
     | BookFileUnreadable() =>
-      if tries <= 0 then $P.ret<book_opened>(BookFileUnreadable())
+      if tries <= 0 then $P.ret<book_opened>(opening)
       else let
         val () = ui_text("chapter-title", "Loading... (storage was slow, trying again)")
       in
         $P.and_then<Int><book_opened>($P.vow($TM.timer_set(wait_ms)), llam(_) =>
           _open_stored_try(key, id_high, id_low, tries - 1, wait_ms * 2))
       end
-    | BookOpened() => $P.ret<book_opened>(BookOpened())
-    | BookNotStored() => $P.ret<book_opened>(BookNotStored())
-    | BookFileEmpty() => $P.ret<book_opened>(BookFileEmpty())
-    | BookNoContainer() => $P.ret<book_opened>(BookNoContainer())
-    | BookSplitArchive() => $P.ret<book_opened>(BookSplitArchive())
-    | BookOtherCompression() => $P.ret<book_opened>(BookOtherCompression())
-    | BookContainerNotRead() => $P.ret<book_opened>(BookContainerNotRead())
-    | BookNoPackagePath() => $P.ret<book_opened>(BookNoPackagePath())
-    | BookNoPackage() => $P.ret<book_opened>(BookNoPackage())
-    | BookPackageNotRead() => $P.ret<book_opened>(BookPackageNotRead())
-    | BookReopenUnexpected(answer) => $P.ret<book_opened>(BookReopenUnexpected(answer)))
+    | BookOpened() => $P.ret<book_opened>(opening)
+    | BookNotStored() => $P.ret<book_opened>(opening)
+    | BookFileEmpty() => $P.ret<book_opened>(opening)
+    | BookNoContainer() => $P.ret<book_opened>(opening)
+    | BookSplitArchive() => $P.ret<book_opened>(opening)
+    | BookOtherCompression() => $P.ret<book_opened>(opening)
+    | BookContainerNotRead() => $P.ret<book_opened>(opening)
+    | BookNoPackagePath() => $P.ret<book_opened>(opening)
+    | BookNoPackage() => $P.ret<book_opened>(opening)
+    | BookPackageNotRead() => $P.ret<book_opened>(opening))
 
 #pub fn open_stored (key: int, id_high: Int, id_low: Int): $P.promise(book_opened, $P.Chained)
 

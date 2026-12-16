@@ -809,11 +809,6 @@ fn _reopen_answered {c:int}
   | BookNoPackagePath() => _reopen_failed_shown(opening)
   | BookNoPackage() => _reopen_failed_shown(opening)
   | BookPackageNotRead() => _reopen_failed_shown(opening)
-  (* an answer a reopen cannot get: said as unexpected, with which it was *)
-  | BookReopenUnexpected(answer) => let
-      val () = _show_library()
-      val () = notice_unexpected("reopening a stored book", "open_stored", CaseNamed(reopen_answer_name(answer)), NoAnswer())
-    in $P.ret<opened>(OpenedInLibrary()) end
 
 fn _open_book {book:int} (book: int book, cause: opening_cause): void =
   case+ lib_nums(book) of

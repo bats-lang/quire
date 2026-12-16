@@ -986,46 +986,46 @@ implement notice_view_found (found) = !_view_found := found
 (* A stored book could not be reopened, for the cause failed; records is how many records the library holds *)
 #pub fn notice_say_reopen {c:int} (failed: reopen_failure(c), records: int): void
 
+(* The next step of a failed reopen, by the number of its cause: import again only for a file not stored (2), replace
+   the stored copy for a cause of a stored file (3 to 10), so a cause given the other's step does not type-check
+   (tests/static/reject/reopen-remedy-folded) *)
+datatype reopen_remedy(int) =
+  | ReopenImportAgain(2) of ()
+  | {c:int | 3 <= c; c <= 10} ReopenReplaceCopy(c) of ()
+
 (* Not stored: the file is gone, so the book is imported again; any other cause: the stored copy is there and damaged,
    so it is replaced from the reader's own file *)
-fn _reopen_remedy_of {c:int} (failed: reopen_failure(c)): remedy =
+fn _reopen_remedy_of {c:int} (failed: reopen_failure(c)): reopen_remedy(c) =
   case+ failed of
-  | BookFileLost() => ImportAgain()
-  | BookFileEmptied() => ReplaceDamagedCopy()
-  | StoredNoContainer() => ReplaceDamagedCopy()
-  | StoredSplit() => ReplaceDamagedCopy()
-  | StoredCompression() => ReplaceDamagedCopy()
-  | StoredContainerDamaged() => ReplaceDamagedCopy()
-  | StoredNoPackagePath() => ReplaceDamagedCopy()
-  | StoredNoPackage() => ReplaceDamagedCopy()
-  | StoredPackageDamaged() => ReplaceDamagedCopy()
+  | BookFileLost() => ReopenImportAgain()
+  | BookFileEmptied() => ReopenReplaceCopy()
+  | StoredNoContainer() => ReopenReplaceCopy()
+  | StoredSplit() => ReopenReplaceCopy()
+  | StoredCompression() => ReopenReplaceCopy()
+  | StoredContainerDamaged() => ReopenReplaceCopy()
+  | StoredNoPackagePath() => ReopenReplaceCopy()
+  | StoredNoPackage() => ReopenReplaceCopy()
+  | StoredPackageDamaged() => ReopenReplaceCopy()
 
-(* The cause's name in the details: the constructor's, as an issue can search it *)
-fn _reopen_failure_name {c:int} (failed: reopen_failure(c)): [n:pos | n < 64] string n =
-  case+ failed of
-  | BookFileLost() => "BookFileLost"
-  | BookFileEmptied() => "BookFileEmptied"
-  | StoredNoContainer() => "StoredNoContainer"
-  | StoredSplit() => "StoredSplit"
-  | StoredCompression() => "StoredCompression"
-  | StoredContainerDamaged() => "StoredContainerDamaged"
-  | StoredNoPackagePath() => "StoredNoPackagePath"
-  | StoredNoPackage() => "StoredNoPackage"
-  | StoredPackageDamaged() => "StoredPackageDamaged"
+fn _reopen_remedy_said {c:int} (next: reopen_remedy(c)): remedy =
+  case+ next of
+  | ReopenImportAgain() => ImportAgain()
+  | ReopenReplaceCopy() => ReplaceDamagedCopy()
 
-(* What happened, without its next step and without a final period *)
-fn _reopen_what_put {l:agz}{at:nat | at <= 512}{c:int}
-  (out: !$A.arr(byte, l, 512), at: int at, failed: reopen_failure(c)): [stop:nat | at <= stop; stop <= 512] int stop =
+(* A cause's words, with the number of the cause written beside them in the same arm, so the words of one cause given
+   for another do not type-check (tests/static/reject/reopen-words-folded): its name in the details (the constructor's,
+   as an issue can search it), and what happened, without its next step and without a final period *)
+fn _reopen_words {c:int} (failed: reopen_failure(c)): [n,w:pos | n < 64; w < 256] @(int c, string n, string w) =
   case+ failed of
-  | BookFileLost() => _put_text(out, 512, at, "This book's file is not in Quire's storage, so it could not be opened")
-  | BookFileEmptied() => _put_text(out, 512, at, "This book's stored file is empty, so it could not be opened")
-  | StoredNoContainer() => _put_text(out, 512, at, "This book's stored file is no longer an EPUB: it has no container.xml")
-  | StoredSplit() => _put_text(out, 512, at, "This book's stored file reads as a zip split into segments, which an EPUB may not be")
-  | StoredCompression() => _put_text(out, 512, at, "This book's stored file has a file compressed in a way an EPUB may not use (only Deflate or none)")
-  | StoredContainerDamaged() => _put_text(out, 512, at, "This book's stored file has a damaged container.xml")
-  | StoredNoPackagePath() => _put_text(out, 512, at, "This book's stored file names no package document (.opf)")
-  | StoredNoPackage() => _put_text(out, 512, at, "This book's stored file has no package document (.opf)")
-  | StoredPackageDamaged() => _put_text(out, 512, at, "This book's stored file has a damaged package document (.opf)")
+  | BookFileLost() => @(2, "BookFileLost", "This book's file is not in Quire's storage, so it could not be opened")
+  | BookFileEmptied() => @(3, "BookFileEmptied", "This book's stored file is empty, so it could not be opened")
+  | StoredNoContainer() => @(4, "StoredNoContainer", "This book's stored file is no longer an EPUB: it has no container.xml")
+  | StoredSplit() => @(5, "StoredSplit", "This book's stored file reads as a zip split into segments, which an EPUB may not be")
+  | StoredCompression() => @(6, "StoredCompression", "This book's stored file has a file compressed in a way an EPUB may not use (only Deflate or none)")
+  | StoredContainerDamaged() => @(7, "StoredContainerDamaged", "This book's stored file has a damaged container.xml")
+  | StoredNoPackagePath() => @(8, "StoredNoPackagePath", "This book's stored file names no package document (.opf)")
+  | StoredNoPackage() => @(9, "StoredNoPackage", "This book's stored file has no package document (.opf)")
+  | StoredPackageDamaged() => @(10, "StoredPackageDamaged", "This book's stored file has a damaged package document (.opf)")
 
 fn _put_found {l:agz}{at:nat | at <= DETAILS_MAX}
   (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, found: store_found): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop =
@@ -1116,10 +1116,11 @@ implement notice_say (failed) = _say(failed, 0)
 implement notice_say_reopen (failed, records) = let
   val () = !_records_held := records
   val where_ = _host()
-  val next = _reopen_remedy_of(failed)
-  val reported = _report_make(_reopen_failure_name(failed), 0, ~1, FromStores())
+  val next = _reopen_remedy_said(_reopen_remedy_of(failed))
+  val @(_, name, what) = _reopen_words(failed)
+  val reported = _report_make(name, 0, ~1, FromStores())
   val out = $A.alloc<byte>(512)
-  val at = _reopen_what_put(out, 0, failed)
+  val at = _put_text(out, 512, 0, what)
   val at = _remedy_put(out, at, next, where_)
 in _error_buf_with(out, at, _reopens(next), reported) end
 

@@ -381,6 +381,31 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
 #pub fn book_zip_read {file_size:pos}{name_loc:agz}{name_size:pos}
   (serial: int, file_size: int file_size, name: !$A.borrow(byte, name_loc, name_size), name_size: int name_size): zip_got(file_size)
 
+(* A stored book being reopened, held by the reopen and not by the book cell (quire#1448, keyword: reopen-held): its file
+   and index, read with book_held_read and put in the cell by book_held_open, which cannot find the cell taken by another
+   book, so a reopen has no NotFinished *)
+#pub datavtype book_held(file_size:int) =
+  | BookHeld(file_size) of ($BF.infile(file_size), int file_size, book_index(file_size))
+
+(* What book_hold made of a file: the book held, or not an archive (its file closed; book_refusal says why) *)
+#pub datavtype book_hold_made(file_size:int) =
+  | HoldMade(file_size) of book_held(file_size)
+  | HoldNotArchive(file_size) of ()
+
+(* book_begin for a reopen: a new serial, no book in the cell, and book_file held with its index *)
+#pub fn book_hold {file_size:pos} (book_file: $BF.infile(file_size), file_size: int file_size): book_hold_made(file_size)
+
+(* index_read on the held book *)
+#pub fn book_held_read {file_size:pos}{name_loc:agz}{name_size:pos}
+  (held: !book_held(file_size), file_size: int file_size, name: !$A.borrow(byte, name_loc, name_size), name_size: int name_size): zip_got(file_size)
+
+(* The held book put in the cell as the open book, with its OPF's regions *)
+#pub fn book_held_open {file_size:pos}{data_offset:nat}{data_size:pos | data_offset + data_size <= file_size; data_size <= 268435456}{name_offset:nat}{name_len:pos | name_offset + name_len <= file_size; name_len < 65536}
+  (held: book_held(file_size), data_offset: int data_offset, data_size: int data_size, method: $Z.compression, name_offset: int name_offset, name_len: int name_len): void
+
+(* The held book let go: its file closed *)
+#pub fn book_held_close {file_size:int} (held: book_held(file_size)): void
+
 val _book = ref<open_book>(NoBook())
 
 val _book_serial = ref<int>(0)
@@ -904,6 +929,35 @@ in
     else let val () = book_put(Importing(book_file, open_size, index)) in false end
   | _ => let val () = book_put(book) in false end
 end
+
+(* as book_begin, with the book held instead of put in the cell (keyword: reopen-held) *)
+implement book_hold {file_size} (book_file, file_size) = let
+  val () = !_book_serial := !_book_serial + 1
+  val () = !_text_end := ~1
+  val () = !_refusal := ZipAllowed()
+  val () = book_put(NoBook())
+in
+  case+ book_index_make(book_file, file_size) of
+  | ~$R.some(index) => HoldMade(BookHeld(book_file, file_size, index))
+  | ~$R.none() => let
+      val () = $BF.file_close(book_file)
+    in HoldNotArchive() end
+end
+
+implement book_held_read {file_size}{name_loc}{name_size} (held, file_size, name, name_size) = let
+  val+ @BookHeld(book_file, _, index) = held
+  val got = index_read(book_file, index, file_size, name, name_size)
+  prval () = fold@(held)
+in got end
+
+implement book_held_open (held, data_offset, data_size, method, name_offset, name_len) = let
+  val+ ~BookHeld(book_file, open_size, index) = held
+in book_put(OpenBook(book_file, open_size, index, NoSpine(), data_offset, data_size, method, name_offset, name_len)) end
+
+implement book_held_close (held) = let
+  val+ ~BookHeld(book_file, _, index) = held
+  val () = book_index_free(index)
+in $BF.file_close(book_file) end
 
 implement book_find_entry {file_size}{name_loc}{name_size} (serial, file_size, name, name_size) = let
   val book = book_take()
