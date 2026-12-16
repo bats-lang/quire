@@ -1,13 +1,14 @@
 (* migration -- the reader's records moved from IndexedDB to the app's files, once (quire#1459, step 4 of
-   quire#1449; keyword: kv-store). In the Android app bridge's kv keeps the library, the settings and the
-   annotations in files under store/ (quire#1458); an app of before kept them in IndexedDB, which the WebView
-   can evict. At start, before any of them is read: when store/migrated is there, the files are the store;
-   when it is not, each key kv keeps is read from IndexedDB, written to its file, read back and compared, one
-   key after another, and store/migrated is written last. A start that ends before the marker (the app
-   killed, a failure) leaves no marker, so the next start copies every key again: the same key and the same
-   bytes, since nothing else writes those files before the marker (a copy that failed is said as the
-   library's failure, and the library and the settings are not saved that session). IndexedDB is not
-   changed: it stays the second copy. In a browser IndexedDB is the store, and nothing is moved. *)
+   quire#1449; keyword: kv-store). In the Android app bridge's kv keeps every key of the store in files under
+   store/ (the library, the settings and the annotations since quire#1458, every other key since quire#1474,
+   a book's file b included); an app of before kept them in IndexedDB, which the WebView can evict. At start,
+   before any of them is read: when store/migrated is there, the files are the store; when it is not, each
+   key IndexedDB holds is read there, written to its file, read back and compared, one key after another, and
+   store/migrated is written last. A start that ends before the marker (the app killed, a failure) leaves no
+   marker, so the next start copies every key again: the same key and the same bytes, since nothing else
+   writes those files before the marker (a copy that failed is said as the library's failure, and no record
+   a save rewrites whole is saved that session). IndexedDB is not changed: it stays the second copy. In a
+   browser IndexedDB is the store, and nothing is moved. *)
 
 #target wasm begin
 
@@ -28,7 +29,7 @@ staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 #pub datavtype store_moved =
   | StoreInBrowser of ()             (* a browser: IndexedDB is the store, and nothing is moved *)
   | StoreMarked of ()                (* store/migrated was there: the files are the store *)
-  | StoreStarted of ()               (* IndexedDB held no key kv keeps (a new install): the marker is written *)
+  | StoreStarted of ()               (* IndexedDB held no key (a new install): the marker is written *)
   | StoreMoved of (int)              (* this many keys were copied and read back equal, then the marker written *)
   | StoreNotMoved of (failure_found) (* the copy stopped, for this reason; there is no marker, so the next start copies again *)
 
@@ -57,44 +58,6 @@ implement $P.dispose<key_copy>(copy) =
   | ~KeyGone() => ()
   | ~KeyEmpty() => ()
   | ~KeyFailed(found) => failure_found_free(found)
-
-fn _byte {l:agz}{n,i:nat | i < n} (key: !$A.arr(byte, l, n), i: int i): int = byte2int0($A.get<byte>(key, i))
-
-fun _same_from {lk,lt:agz}{n,m:nat | m <= n}{i:nat | i <= m} .<m - i>.
-  (key: !$A.arr(byte, lk, n), text: !$A.arr(byte, lt, m), m: int m, i: int i): bool =
-  if i >= m then true
-  else if byte2int0($A.get<byte>(key, i)) <> byte2int0($A.get<byte>(text, i)) then false
-  else _same_from(key, text, m, i + 1)
-
-(* Whether the key's first m bytes are the text's *)
-fn _starts_with {lk:agz}{n:pos}{m:pos | m <= n} (key: !$A.arr(byte, lk, n), text: $A.text(m), m: int m): bool = let
-  val bytes = $A.alloc<byte>(m)
-  val () = $A.write_text(bytes, 0, text, m)
-  val same = _same_from(key, bytes, m, 0)
-  val () = $A.free<byte>(bytes)
-in same end
-
-fun _hex_from {l:agz}{n:nat}{i:nat | i <= n} .<n - i>. (key: !$A.arr(byte, l, n), n: int n, i: int i): bool =
-  if i >= n then true
-  else let
-    val c = _byte(key, i)
-  in
-    if c >= 48 then (if c <= 57 then _hex_from(key, n, i + 1) else if c >= 97 then (if c <= 102 then _hex_from(key, n, i + 1) else false) else false)
-    else false
-  end
-
-(* A book's annotations: "a" and the book's 14 hex digits (stored_key.bats's lib_key) *)
-fn _annotations_key {l:agz}{n:pos} (key: !$A.arr(byte, l, n), n: int n): bool =
-  if n <> 15 then false
-  else if _byte(key, 0) <> 97 then false
-  else _hex_from(key, n, 1)
-
-(* Whether kv keeps the key (keyword: kv-store, quire#1458): the library's records (library/...), the
-   settings ("set") and a book's annotations; IndexedDB stays the store of every other key, so it is not copied *)
-fn _kept_by_kv {l:agz}{n:pos} (key: !$A.arr(byte, l, n), n: int n): bool =
-  if n >= 8 then (if _starts_with(key, $A.text_lit("library/"), 8) then true else _annotations_key(key, n))
-  else if n = 3 then _starts_with(key, $A.text_lit("set"), 3)
-  else false
 
 (* The key of the marker: its file is store/migrated *)
 fn _marker_key (): [l:agz] $A.arr(byte, l, 8) = let
@@ -218,14 +181,14 @@ in
   $P.and_then<$KV.kv_stored><store_moved>(writing, llam(stored) =>
     case+ kv_written_of(stored) of
     | ~KvNotKept(found) => $P.ret<store_moved>(StoreNotMoved(found))
-    | ~KvKept() => $P.ret<store_moved>(if copied > 0 then StoreMoved(copied) else StoreStarted()))
+    | ~KvKept() => if copied > 0 then $P.ret<store_moved>(StoreMoved(copied)) else $P.ret<store_moved>(StoreStarted()))
 end
 
 (* The listing's keys could not be taken apart: a length past its end *)
 fn _listing_unreadable (): failure_found = FailureFound(KindBytesUnreadable(), NoUnexpectedText())
 
 (* Each key of the listing keys[at, total) (idb_list_keys's layout: a u16 little-endian length, the key)
-   that kv keeps copied, one after another; then the marker *)
+   copied, one after another; then the marker *)
 fun _walk {n:nat}{at:nat | at <= n} .<n - at>.
   (keys: $BD.dblob(n), total: int n, at: int at, copied: int): $P.promise(store_moved, $P.Chained) =
   if at >= total then let val () = $BD.blob_free(keys) in _mark(copied) end
@@ -245,21 +208,19 @@ fun _walk {n:nat}{at:nat | at <= n} .<n - at>.
       val () = $BD.blob_read(keys, at + 2, key, length)
       val next = at + 2 + length
     in
-      if _kept_by_kv(key, length) then
-        $P.and_then<key_copy><store_moved>(_copy(key, length), llam(copy) =>
-          case+ copy of
-          | ~KeyCopied() => _walk(keys, total, next, copied + 1)
-          | ~KeyGone() => _walk(keys, total, next, copied)
-          | ~KeyEmpty() => _walk(keys, total, next, copied)
-          | ~KeyFailed(found) => let val () = $BD.blob_free(keys) in $P.ret<store_moved>(StoreNotMoved(found)) end)
-      else let val () = $A.free<byte>(key) in _walk(keys, total, next, copied) end
+      $P.and_then<key_copy><store_moved>(_copy(key, length), llam(copy) =>
+        case+ copy of
+        | ~KeyCopied() => _walk(keys, total, next, copied + 1)
+        | ~KeyGone() => _walk(keys, total, next, copied)
+        | ~KeyEmpty() => _walk(keys, total, next, copied)
+        | ~KeyFailed(found) => let val () = $BD.blob_free(keys) in $P.ret<store_moved>(StoreNotMoved(found)) end)
     end
   end
 
-(* Every key IndexedDB holds, listed (the keys alone), and those kv keeps copied *)
+(* Every key IndexedDB holds, listed (the keys alone), and each copied *)
 fn _copy_all (): $P.promise(store_moved, $P.Chained) = let
-  val prefix = $A.alloc<byte>(1)
-  val @(prefix_frozen, prefix_bytes) = $A.freeze<byte>(prefix)
+  val key_prefix = $A.alloc<byte>(1)
+  val @(prefix_frozen, prefix_bytes) = $A.freeze<byte>(key_prefix)
   val @(empty, rest) = $A.borrow_split<byte>(prefix_frozen, prefix_bytes, 0)
   val listing = $IDB.idb_list_keys(empty, 0)
   val prefix_bytes = $A.borrow_join<byte>(prefix_frozen, empty, rest)

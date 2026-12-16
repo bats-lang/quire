@@ -3754,12 +3754,16 @@ fn _wire_retry {count:nat} (listeners: regs(count)): regs(count + 1) =
       | ~$R.some(RetryRead()) => _retry_read())
   in 0 end)
 
+(* The library read when its records are in the app's files, else not read *)
+fn _library_read_if (moved: bool): $P.promise(library_reading, $P.Chained) =
+  if moved then _library_read() else $P.ret<library_reading>(LibraryUnreadable())
+
 (* The settings, then the library, read where they are kept, and the library screen started on them; when the
    records could not be moved to the app's files (moved false) the library is not read (lib_not_moved said why);
    started: the start found no store and began one (keyword: store-restore) *)
 fn _stores_open (moved: bool, started: bool): $P.promise(int, $P.Chained) =
   $P.and_then<int><int>(set_load(), llam(state) =>
-    $P.and_then<library_reading><int>((if moved then _library_read() else $P.ret<library_reading>(LibraryUnreadable())), llam(reading) => let
+    $P.and_then<library_reading><int>(_library_read_if(moved), llam(reading) => let
       val () = lib_state_set(state)
       (* the screen's controls, with the brightness and the lock kept *)
       val () = screen_controls_start()
