@@ -67,7 +67,7 @@ fun _same_from {lk,lt:agz}{n,m:nat | m <= n}{i:nat | i <= m} .<m - i>.
   else _same_from(key, text, m, i + 1)
 
 (* Whether the key's first m bytes are the text's *)
-fn _starts_with {lk:agz}{n:pos}{m:pos | m <= n} (key: !$A.arr(byte, lk, n), text: $A.text(m), m: int m): bool = let
+fn _starts_with {lk:agz}{n:pos}{m:pos | m <= n; m <= 1048576} (key: !$A.arr(byte, lk, n), text: $A.text(m), m: int m): bool = let
   val bytes = $A.alloc<byte>(m)
   val () = $A.write_text(bytes, 0, text, m)
   val same = _same_from(key, bytes, m, 0)
