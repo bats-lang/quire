@@ -73,6 +73,13 @@ export async function stored(page) {
         ? [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
         : await hex(bytes);
     }
+    // the outside copies the app keeps in files (store_file_write_outside, quire#1474), named as the records of the
+    // second IndexedDB database (bats-outside, files) that holds them in a browser
+    for (const [path, data] of window.__deviceFiles || []) {
+      if (!path.startsWith('outside/')) continue;
+      const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+      records[`bats-outside/files ${JSON.stringify(decodeURIComponent(path.slice(8)))}`] = await hex(bytes);
+    }
     for (const { name } of await indexedDB.databases()) {
       const db = await new Promise((resolve, reject) => {
         const request = indexedDB.open(name);

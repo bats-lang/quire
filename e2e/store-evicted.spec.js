@@ -1,15 +1,16 @@
 // quire#1449, quire#1474: the Android WebView answers persist() with no and can evict the page's IndexedDB when the device
 // runs short of space. Every key of the store is the app's own file through bridge's kv (the library, the settings and the
 // annotations since quire#1458, every other key since quire#1474: a book's file, its cover, the reading log, the kept view, the
-// dictionaries and the catalogues among them), so after the eviction the book opens again with its cover and its place, the
-// minutes read are still counted, and the dictionaries and catalogues are still there. Deterministic: the eviction is DevTools'
+// dictionaries and the catalogues among them), and the book's outside copy (its styles) is the app's file under outside/
+// through bridge's store_file_write_outside (quire#1474), so after the eviction the book opens again with its cover, its styles
+// and its place, the minutes read are still counted, and the dictionaries and catalogues are still there. Deterministic: the eviction is DevTools'
 // clearing of the origin's IndexedDB, which resolves once it is done, with the device's files (e2e/fixtures.js) kept; the time
 // is the page's clock; no wait, no retry.
 
 import { test, expect, onAndroid } from './fixtures.js';
 import {
   start, readBook, chapters, card, pageShown, place, placeChanged, toLibrary, oneColumn, bookMenu, menuItem, dialog, libraryMenu,
-  librarySettings, settingsButton, settingsScreen, rawFile,
+  librarySettings, settingsButton, settingsScreen, rawFile, bookPage,
 } from './helpers.js';
 import { createStardict } from './create-stardict.js';
 
@@ -18,18 +19,32 @@ test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test take
 /** The names of the files the app has under store/ in the device's files */
 const storedNames = page => page.evaluate(() => [...window.__android.files.keys()].filter(k => k.startsWith('store/')).map(k => k.slice(6)));
 
-/** The names of the keys the page's IndexedDB holds (none when the app never made its store) */
-const idbKeys = page => page.evaluate(() => new Promise((resolve, reject) => {
-  const opened = indexedDB.open('bats');
+/** The names of the files the app has under outside/ in the device's files (the outside copies, quire#1474) */
+const outsideNames = page => page.evaluate(() => [...window.__android.files.keys()].filter(k => k.startsWith('outside/')).map(k => k.slice(8)));
+
+/** The names of the keys an IndexedDB database of the page holds in its object store (none when the app never made it):
+    the store's (bats, kv) and the outside copies' (bats-outside, files) */
+const idbKeysOf = (page, database, objectStore) => page.evaluate(([database, objectStore]) => new Promise((resolve, reject) => {
+  const opened = indexedDB.open(database);
   opened.onerror = () => reject(opened.error);
   opened.onsuccess = () => {
     const db = opened.result;
-    if (!db.objectStoreNames.contains('kv')) { db.close(); resolve([]); return; }
-    const keys = db.transaction('kv').objectStore('kv').getAllKeys();
+    if (!db.objectStoreNames.contains(objectStore)) { db.close(); resolve([]); return; }
+    const keys = db.transaction(objectStore).objectStore(objectStore).getAllKeys();
     keys.onsuccess = () => { db.close(); resolve(keys.result.map(String)); };
     keys.onerror = () => { db.close(); reject(keys.error); };
   };
-}));
+}), [database, objectStore]);
+
+/** The keys of both IndexedDB databases of the app, the store's and the outside copies' */
+const idbKeys = async page => ({ store: await idbKeysOf(page, 'bats', 'kv'), outside: await idbKeysOf(page, 'bats-outside', 'files') });
+const noIdbKeys = { store: [], outside: [] };
+
+/** A book style: the book's own sheet colours its paragraphs, a colour no default of the reader gives */
+const styledColor = 'rgb(0, 128, 0)';
+const styleSheet = { name: 'evicted.css', mediaType: 'text/css', data: `p{color:${styledColor}}` };
+const styledChapters = (n, paras) => chapters(n, paras).map(chapter => ({ ...chapter, head: '<link rel="stylesheet" type="text/css" href="evicted.css"/>' }));
+const paragraphColor = page => bookPage(page).locator('p').first().evaluate(paragraph => getComputedStyle(paragraph).color);
 
 /** The page's IndexedDB evicted, as the WebView's quota eviction does, with the app's files kept */
 async function evict(page) {
@@ -57,11 +72,13 @@ const statsPanel = page => dialog(page, 'Reading statistics');
 const dictionaries = page => dialog(page, 'Dictionaries');
 const catalogues = page => dialog(page, 'Catalogues');
 
-test('the WebView evicts IndexedDB in the app: the book opens from the app\'s file with its cover and its place, and the minutes read are kept (quire#1449, quire#1474)', async ({ page }, testInfo) => {
+test('the WebView evicts IndexedDB in the app: the book opens from the app\'s file with its cover, its styles and its place, and the minutes read are kept (quire#1449, quire#1474)', async ({ page }, testInfo) => {
   test.skip(!onAndroid(testInfo), 'in a browser IndexedDB is the store, so an eviction takes the library with it: the app keeps files');
   await page.clock.install({ time: new Date('2026-06-01T10:00:00Z') });
   await start(page);
-  await readBook(page, { title: 'Evicted', author: 'Store Tests', coverImage: true, rawChapters: chapters(2, 60) });
+  await readBook(page, { title: 'Evicted', author: 'Store Tests', coverImage: true, extraFiles: [styleSheet], rawChapters: styledChapters(2, 60) });
+  // the control: the book's style is shown before the eviction
+  await expect.poll(() => paragraphColor(page)).toBe(styledColor);
   await oneColumn(page);
   await readMinutes(page, 2);
   const { ch, p } = await place(page);
@@ -69,8 +86,11 @@ test('the WebView evicts IndexedDB in the app: the book opens from the app\'s fi
   // each is a file of store/: the book's file (b), its cover (c), the reading log, the kept view and the library's index
   const wanted = [/^b[0-9a-f]{14}$/, /^c[0-9a-f]{14}$/, /^rlog$/, /^view$/, /^library(%2F|\/)index$/];
   await expect.poll(async () => filesOf(await storedNames(page), wanted)).toEqual(wanted.map(() => true));
-  // and IndexedDB holds no key of the store
-  expect(await idbKeys(page)).toEqual([]);
+  // the book's outside copy (its styles) is a file of outside/
+  const outsideWanted = [/^b[0-9a-f]{14}$/];
+  await expect.poll(async () => filesOf(await outsideNames(page), outsideWanted)).toEqual([true]);
+  // and neither IndexedDB database holds a key
+  expect(await idbKeys(page)).toEqual(noIdbKeys);
   await evict(page);
   // the kept view is the library's
   await start(page);
@@ -92,6 +112,10 @@ test('the WebView evicts IndexedDB in the app: the book opens from the app\'s fi
   await pageShown(page);
   const reopened = await place(page);
   expect({ ch: reopened.ch, p: reopened.p }).toEqual({ ch, p });
+  // with the book's style
+  await expect.poll(() => paragraphColor(page)).toBe(styledColor);
+  // and IndexedDB still holds no key of either database
+  expect(await idbKeys(page)).toEqual(noIdbKeys);
 });
 
 test('the WebView evicts IndexedDB in the app: a dictionary and a catalogue added are still there (quire#1474)', async ({ page }, testInfo) => {
@@ -124,7 +148,7 @@ test('the WebView evicts IndexedDB in the app: a dictionary and a catalogue adde
   // each is a file of store/: the dictionaries' list, a dictionary's index (I), articles (D) and table (X), the catalogues
   const wanted = [/^dicts$/, /^I[0-9a-f]{14}$/, /^D[0-9a-f]{14}$/, /^X[0-9a-f]{14}$/, /^catalogues$/];
   await expect.poll(async () => filesOf(await storedNames(page), wanted)).toEqual(wanted.map(() => true));
-  expect(await idbKeys(page)).toEqual([]);
+  expect(await idbKeys(page)).toEqual(noIdbKeys);
   await evict(page);
   await start(page);
   await librarySettings(page);
