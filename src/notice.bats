@@ -581,6 +581,8 @@ fn _host (): host = if $BAPP.is_native_platform() then InApp() else InBrowser()
   | SelectionNotEnded
   | WordsNotStored
   | WordsFull
+  (* the library's records are gone and no backup was found to restore (keyword: store-restore, quire#1460) *)
+  | LibraryLost
 
 (* What failed to a file or book that has a name *)
 #pub datatype named_failure =
@@ -657,6 +659,7 @@ fn remedy_of (failed: failure): remedy =
   | SelectionNotEnded() => TapToEndSelection()
   | WordsNotStored() => ReopenQuire()
   | WordsFull() => DeleteSomeWords()
+  | LibraryLost() => RestoreBackup()
 
 fn named_remedy_of (failed: named_failure): remedy =
   case+ failed of
@@ -723,6 +726,7 @@ fn detail_source_of (failed: failure): detail_source =
   | SelectionNotEnded() => NothingToReport()
   | WordsNotStored() => FromFailureAlone()
   | WordsFull() => NothingToReport()
+  | LibraryLost() => FromStores()
 
 (* The failure's name in the details: the constructor's, as an issue can
    search it *)
@@ -758,6 +762,7 @@ fn _failure_name (failed: failure): [n:pos | n < 64] string n =
   | SelectionNotEnded() => "SelectionNotEnded"
   | WordsNotStored() => "WordsNotStored"
   | WordsFull() => "WordsFull"
+  | LibraryLost() => "LibraryLost"
 
 fn _named_failure_name (failed: named_failure): [n:pos | n < 64] string n =
   case+ failed of
@@ -852,6 +857,7 @@ fn _what_put {l:agz}{at:nat | at <= 512}
   | SelectionNotEnded() => _put_text(out, 512, at, "The highlight was saved, but the selection could not be cleared")
   | WordsNotStored() => _put_text(out, 512, at, "This word could not be kept in your words")
   | WordsFull() => _put_text(out, 512, at, "This word was not kept: your words are full")
+  | LibraryLost() => _put_text(out, 512, at, "Your library is no longer stored on this device: Quire found none of its books here, and the device kept no backup of it")
 
 (* What happened to the file or book named, after its name *)
 fn _named_what_put {l:agz}{at:nat | at <= 512}
@@ -1027,6 +1033,10 @@ fn _reopen_words {c:int} (failed: reopen_failure(c)): [n,w:pos | n < 64; w < 256
   | StoredNoPackage() => @(9, "StoredNoPackage", "This book's stored file has no package document (.opf)")
   | StoredPackageDamaged() => @(10, "StoredPackageDamaged", "This book's stored file has a damaged package document (.opf)")
 
+(* The library's records are gone and no backup was found to restore: the report names each store and what it
+   held (keyword: store-restore, quire#1460); records is how many records the library holds *)
+#pub fn notice_say_library_lost (records: int): void
+
 fn _put_found {l:agz}{at:nat | at <= DETAILS_MAX}
   (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, found: store_found): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop =
   case+ found of
@@ -1110,6 +1120,13 @@ fn _say (failed: failure, part: int): void = let
 in _error_buf_with(out, at, _reopens(next), reported) end
 
 implement notice_say (failed) = _say(failed, 0)
+
+(* A failure whose report names the stores, with the count of the library's records it gives *)
+fn _say_stores (failed: failure, records: int): void = let
+  val () = !_records_held := records
+in _say(failed, 0) end
+
+implement notice_say_library_lost (records) = _say_stores(LibraryLost(), records)
 
 (* The report says the cause and which stores held anything (store-lost): a store lost across the board shows with
    any cause *)

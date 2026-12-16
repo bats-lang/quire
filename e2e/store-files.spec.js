@@ -4,8 +4,9 @@
 // across the reload (e2e/fixtures.js), and the page's answers are waited for by what it shows.
 
 import { test, expect, onAndroid, androidInsets } from './fixtures.js';
-import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks, card } from './helpers.js';
+import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks, card, dialog } from './helpers.js';
 import { syncEnded } from './legacy-library.js';
+import { hide } from './sync-devices.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -267,4 +268,105 @@ test('records an app of before kept in IndexedDB are moved to files at start, it
   expect(await outsideFiles(moved), 'outside/').toEqual(outside);
   const outsideStill = await outsideIdbValues(moved, Object.keys(outside).map(name => decodeURIComponent(name)));
   for (const name of Object.keys(outside)) expect(outsideStill[decodeURIComponent(name)], `bats-outside ${name}`).toBe(outside[name]);
+});
+
+// quire#1460: when the library's records are gone (the app's files lost, or a browser's store), the backup the device kept is
+// offered for restoring, and with nothing to restore the failure's report names each store that held nothing (#1457's words).
+// Deterministic: the app is killed with no event, the store's records are taken away while it is not running, and the next
+// start's answers are waited for by what it shows.
+
+/** Whether the view kept for the next start names a book: its first four bytes, the book's key (little-endian), not negative */
+async function viewNamesBook(page) {
+  const { view } = await idbValues(page, ['view']);
+  if (!view) return false;
+  const bytes = Uint8Array.from(Buffer.from(view, 'base64'));
+  return bytes.length >= 4 && new DataView(bytes.buffer).getInt32(0, true) >= 0;
+}
+
+/** The app killed with no event and started again with the library's records gone: in the app every file of store/ (and,
+    unless backupKept, the backup/ that Auto Backup keeps) is taken from the device's files; in a browser the records kv keeps in
+    IndexedDB (the library's, the settings and a book's annotations) are deleted. The view kept for a reload stays */
+async function restartLost(page, testInfo, { backupKept }) {
+  if (onAndroid(testInfo)) return restart(page, files => files.filter(([path]) => !path.startsWith('store/') && (backupKept || !path.startsWith('backup/'))), -1);
+  const context = page.context();
+  await page.evaluate(() => {
+    for (const type of ['pagehide', 'visibilitychange', 'beforeunload', 'unload', 'freeze'])
+      window.addEventListener(type, event => event.stopImmediatePropagation(), true);
+  });
+  const deleted = await page.evaluate(() => new Promise((resolve, reject) => {
+    const opened = indexedDB.open('bats');
+    opened.onerror = () => reject(opened.error);
+    opened.onsuccess = () => {
+      const db = opened.result;
+      const tx = db.transaction('kv', 'readwrite');
+      let count = 0;
+      tx.objectStore('kv').openCursor().onsuccess = event => {
+        const cursor = event.target.result;
+        if (!cursor) return;
+        const key = String(cursor.key);
+        if (key.startsWith('library/') || key === 'set' || /^a[0-9a-f]{14}$/.test(key)) { cursor.delete(); count++; }
+        cursor.continue();
+      };
+      tx.oncomplete = () => { db.close(); resolve(count); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    };
+  }));
+  expect(deleted, 'the library\'s records and the settings were in IndexedDB').toBeGreaterThan(1);
+  await page.close();
+  const next = await context.newPage();
+  await next.goto('/');
+  return next;
+}
+
+test('the library\'s records gone with no backup to restore: the failure says so, and its report names each store that held nothing (quire#1460)', async ({ page, context }, testInfo) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await start(page);
+  await readBook(page, { title: 'Gone', author: 'Store Tests', rawChapters: chapters(2) });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
+  await expect.poll(() => rootClass(page)).toContain('th-sepia');
+  await page.keyboard.press('Escape');
+  // the settings are stored, and the view kept for the next start is the book
+  if (onAndroid(testInfo)) await expect.poll(() => storedNames(page)).toContain('set');
+  else await expect.poll(() => idbKeys(page)).toContain('set');
+  await expect.poll(() => viewNamesBook(page)).toBe(true);
+  const next = await restartLost(page, testInfo, { backupKept: false });
+  const alert = next.getByRole('alert');
+  await expect(alert).toContainText('Your library is no longer stored on this device');
+  await expect(card(next, 'Gone')).toHaveCount(0);
+  await expect(dialog(next, 'Restore your library?')).toHaveCount(0);
+  await alert.getByRole('button', { name: 'Copy details' }).click();
+  const report = await next.evaluate(() => navigator.clipboard.readText());
+  expect(report).toContain('Failure: LibraryLost');
+  expect(report).toMatch(/\nLibrary records: 0\n/);
+  expect(report).toMatch(/\nSettings: empty\n/);
+  expect(report).toMatch(/\nKept view: held$/);
+});
+
+/** The books of the backup the app keeps for Auto Backup (backup/quire-sync.json), as its JSON has them */
+const backedUpBooks = page => page.evaluate(() => {
+  const data = window.__android.files.get('backup/quire-sync.json');
+  return data ? JSON.parse(atob(data)).books : [];
+});
+
+test('the app\'s files gone and the backup Auto Backup keeps there: its restore is offered, and Restore puts it back (quire#1460)', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), "the app's files and the backup Android's Auto Backup keeps are the app's: a browser has neither");
+  await start(page);
+  await readBook(page, { title: 'Backed Up', author: 'Store Tests', rawChapters: chapters(2) });
+  await selectText(page, 0, 8);
+  await selectionButton(page, 'Highlight').click();
+  await expect.poll(() => marks(page)).toEqual({ size: 1, text: 'Para 1.0' });
+  // the app put in the background: a sync writes the backup, the highlight in it
+  await hide(page);
+  await expect.poll(async () => (await backedUpBooks(page)).map(book => (book.annotations || []).length)).toEqual([1]);
+  await expect.poll(() => viewNamesBook(page)).toBe(true);
+  const next = await restartLost(page, testInfo, { backupKept: true });
+  const offer = dialog(next, 'Restore your library?');
+  await expect(offer).toContainText('the device kept a backup of it');
+  // the restore is offered in place of the failure, which says none was found
+  await expect(next.getByText('Quire found none of its books here')).toHaveCount(0);
+  await offer.getByRole('button', { name: 'Restore' }).click();
+  const restored = dialog(next, 'Backup restored');
+  await expect(restored).toContainText('Restored 1 highlight or bookmark');
+  await expect(restored).toContainText('1 book in the backup is not in your library');
 });

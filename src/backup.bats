@@ -1745,6 +1745,13 @@ in
         end)
 end
 
+(* A backup the device kept (the file Android's Auto Backup restores), restored as a file the reader picked is: a
+   snapshot first, the report said and an Undo offered (keyword: store-restore, quire#1460). Frees the piece *)
+#pub fn backup_restore_kept {l:agz}{owner:addr}{n:pos | n <= 268435456}
+  (owner: piece_owner(n, owner), out: $A.arrx(byte, l, n, owner), n: int n): void
+
+implement backup_restore_kept (owner, out, n) = _restore_offering(owner, out, n)
+
 (* The file input backup-file's file count, or the open promise of its first *)
 fn _backup_file_count (): int = let
   val input_id = $A.alloc<byte>(11)
