@@ -10,6 +10,7 @@ import {
   librarySettings, settingsButton, restoreInput, exportedBackup,
   readingSettings, openReadingSettings, importOffered, emptyTrash,
 } from './helpers.js';
+import { store } from './legacy-library.js';
 
 const restored = page => dialog(page, 'Backup restored');
 const refused = page => dialog(page, 'Backup');
@@ -251,6 +252,64 @@ test('a highlight\'s CFIs are in the backup and the export, a restore keeps them
   expect(none.annotations[0]).toMatchObject({ kind: 'highlight', text: 'Para 2.0' });
   expect(none.annotations[0]).not.toHaveProperty('cfi');
   expect(none.annotations[0]).not.toHaveProperty('endCfi');
+  expect(errors).toEqual([]);
+});
+
+/** Whether a book's record holds the CFI text cfi (its cfip group, #903) */
+const recordHolds = async (page, cfi) => Object.entries(await store(page))
+  .some(([key, value]) => key.startsWith('library/book/') && String.fromCharCode(...Array.from(value)).includes(cfi));
+
+// The CFI of the place a book is left at (#903): in the backup (placeCfi) once the reader has rested there; a restore whose place
+// is taken puts the file's back, for a book imported after the restore too; a backup without the member restores the place with none
+test('the CFI of a book\'s place is in the backup, a restore puts it back, and a backup without it restores none (#903)', async ({ page }) => {
+  const errors = await start(page);
+  const file = epubFile(pagedBook('Cfi Place Backup', 'Cfi Tests'));
+  await importFiles(page, [file], 1);
+  await openBook(page, 'Cfi Place Backup');
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await place(page)).ch).toBe(2);
+  await expect.poll(() => recordHolds(page, 'epubcfi(/6/'), { timeout: 0 }).toBe(true);
+  await toLibrary(page);
+  const json = await exportBackup(page);
+  const [book] = JSON.parse(json).books;
+  expect(book.placeCfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+\)$/);
+
+  // a file's CFI, not one made here: the restore takes the file's place, and the CFI with it
+  const cfi = 'epubcfi(/6/4!/4/2/1:3)';
+  const other = JSON.parse(json);
+  other.books[0].placeCfi = cfi;
+  const otherPath = rawFile('quire-backup-cfi.json', JSON.stringify(other));
+  await factoryReset(page);
+  await importFiles(page, [file], 1);
+  await restoreBackup(page, otherPath);
+  await expect(restored(page)).toContainText('Restored 1 book');
+  await restored(page).getByRole('button', { name: 'Done' }).click();
+  await toLibrary(page).catch(() => {});
+  expect(JSON.parse(await exportBackup(page)).books[0].placeCfi).toBe(cfi);
+
+  // a book the library does not have keeps it until it is imported
+  await factoryReset(page);
+  await restoreBackup(page, otherPath);
+  await expect(restored(page)).toContainText('1 book in the backup is not in your library');
+  await restored(page).getByRole('button', { name: 'Done' }).click();
+  await toLibrary(page).catch(() => {});
+  await importFiles(page, [file], 1);
+  await expect.poll(() => recordHolds(page, cfi), { timeout: 0 }).toBe(true);
+  expect(JSON.parse(await exportBackup(page)).books[0].placeCfi).toBe(cfi);
+
+  // a backup of a build without the member: the place is restored, with no CFI
+  const bare = JSON.parse(json);
+  delete bare.books[0].placeCfi;
+  await factoryReset(page);
+  await importFiles(page, [file], 1);
+  await restoreBackup(page, rawFile('quire-backup-bare-place.json', JSON.stringify(bare)));
+  await expect(restored(page)).toContainText('Restored 1 book');
+  await restored(page).getByRole('button', { name: 'Done' }).click();
+  await toLibrary(page).catch(() => {});
+  const [none] = JSON.parse(await exportBackup(page)).books;
+  expect(none).toMatchObject({ chapter: book.chapter, anchor: book.anchor });
+  expect(none).not.toHaveProperty('placeCfi');
   expect(errors).toEqual([]);
 });
 

@@ -11,6 +11,7 @@ import {
   librarySettings, settingsButton, settingsScreen, restoreInput, exportedBackup, reload, jumpBack, quiet,
 } from './helpers.js';
 import { ioDone } from './relaunch.js';
+import { store } from './legacy-library.js';
 import { observe } from './quiet.js';
 import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
 import { progressBooks } from './progress-books.js';
@@ -539,6 +540,52 @@ test('the sync file has a highlight\'s CFIs once its chapter is shown, and none 
   expect(after).toHaveLength(1);
   expect(after[0].cfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+:\d+\)$/);
   expect(after[0].endCfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+:\d+\)$/);
+  expect(unexpected(a)).toEqual([]);
+  await a.context.close();
+});
+
+/** Whether a book's record on the device holds the CFI text cfi (its cfip group, #903) */
+const recordHolds = async (page, cfi) => Object.entries(await store(page))
+  .some(([key, value]) => key.startsWith('library/book/') && String.fromCharCode(...Array.from(value)).includes(cfi));
+
+// The CFI of the place a book is left at (#903) is in the sync file (placeCfi) once the reader has rested there; the file's place,
+// taken as the later change, brings its CFI into the library, and a file's place without one leaves the book none
+test('the sync file has the CFI of a book\'s place, and the place taken from it brings its CFI, or none (#903)', async ({ browser }) => {
+  const server = webdav();
+  const file = epubFile(book);
+  const a = await device(browser, server);
+  await importFiles(a.page, [file], 1);
+  await openBook(a.page, 'Shared Book');
+  await nextChapter(a.page, 2);
+  await expect.poll(() => recordHolds(a.page, 'epubcfi(/6/'), { timeout: 0 }).toBe(true);
+  await toLibrary(a.page);
+  await joinSync(a.page);
+  const written = server.json().books[0];
+  expect(written).toMatchObject({ chapter: 1 });
+  expect(written.placeCfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+\)$/);
+  // another device's place, at the same stamp and further, with its CFI: taken, CFI and all
+  const cfi = 'epubcfi(/6/6!/4/2/1:0)';
+  const other = (chapter, placeCfi) => {
+    const kept = server.json();
+    Object.assign(kept.books[0], { chapter, page: 0, anchor: -1, placeDevice: 1 });
+    if (placeCfi === undefined) delete kept.books[0].placeCfi;
+    else kept.books[0].placeCfi = placeCfi;
+    server.body = JSON.stringify(kept);
+    server.version++;
+  };
+  other(2, cfi);
+  await syncNow(a.page);
+  expect(server.json().books[0]).toMatchObject({ chapter: 2, placeCfi: cfi });
+  await expect.poll(() => recordHolds(a.page, cfi), { timeout: 0 }).toBe(true);
+  // the next sync writes the library's, which is the one taken
+  await syncNow(a.page);
+  expect(server.json().books[0]).toMatchObject({ chapter: 2, placeCfi: cfi });
+  // a file of a build without the member: its place is taken with no CFI
+  other(3, undefined);
+  await syncNow(a.page);
+  expect(server.json().books[0]).toMatchObject({ chapter: 3 });
+  expect(server.json().books[0]).not.toHaveProperty('placeCfi');
+  await expect.poll(() => recordHolds(a.page, cfi), { timeout: 0 }).toBe(false);
   expect(unexpected(a)).toEqual([]);
   await a.context.close();
 });
