@@ -6,6 +6,8 @@
 import { test, expect, onAndroid } from './fixtures.js';
 import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks } from './helpers.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const sheet = page => page.getByRole('dialog', { name: 'Reading settings' });
 const rootClass = page => page.locator('#bats-root').getAttribute('class');
 

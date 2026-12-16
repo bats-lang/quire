@@ -1,5 +1,5 @@
 {
-  "source": "the per-test times (seconds, summed for each spec, rounded) of the e2e (settings) job 151099205934 of check.yml run 49109916500, the slower of the two machines quire#1454 compares (artifact e2e-timings-settings: serial.json and parallel.json); the shard is balanced on them (quire#1454, keyword: settings shard)",
+  "source": "the per-test times (seconds, summed for each spec, rounded) of the e2e (settings) job 151099205934 of check.yml run 49109916500, the slower of the two machines quire#1454 compares (artifact e2e-timings-settings: serial.json and parallel.json); the shard is balanced on them (quire#1454, keyword: settings shard); store-files.spec.js, new since, from the e2e (settings) job 153142750498 of check.yml run 49711982558 (artifact e2e-timings-settings), its first run",
   "seconds": {
     "a11y.spec.js": 177,
     "about.spec.js": 44,
@@ -19,6 +19,7 @@
     "search.spec.js": 101,
     "search-responsive.spec.js": 61,
     "titles-redraw.spec.js": 31,
-    "vertical.spec.js": 157
+    "vertical.spec.js": 157,
+    "store-files.spec.js": 19
   }
 }
