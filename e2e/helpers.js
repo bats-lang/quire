@@ -262,9 +262,10 @@ export async function bookMenu(page, text) {
 
 /** The local time the app reads (its zone's offset, the one input of the auto theme's hour besides the clock) is `hour` o'clock when
     this is called, whatever the real time: the page's Date, timers and frames are the real ones, so the times it writes agree with the
-    test's own (quire#1464, keyword: local hour). Call it before the page loads; a spec that installs a clock does not need it */
-export async function pinLocalHour(page, hour) {
-  const now = new Date();
+    test's own (quire#1464, keyword: local hour). Call it before the page loads. `at` is the time the page's clock starts at: the real
+    time, or the time of a clock the test installs (the offset is kept, so the hour moves with that clock only by what it runs) */
+export async function pinLocalHour(page, hour, at = new Date()) {
+  const now = at;
   const offsetWest = now.getUTCHours() * 60 + now.getUTCMinutes() - hour * 60;
   await page.addInitScript(offset => { Date.prototype.getTimezoneOffset = () => offset; }, offsetWest);
 }

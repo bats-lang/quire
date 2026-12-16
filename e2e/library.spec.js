@@ -511,6 +511,24 @@ for (const [hour, theme] of [[12, 'th-light'], [23, 'th-night']]) {
   });
 }
 
+// the clock the page reads crosses 22:00 between the two reads, made by the test (a clock installed at 21:50, run for 11 minutes),
+// so it is the same at any real time of day: with the local hour pinned to 12 the reset gives back the colour the library had; the
+// run with the pin's line removed (what the test was before) gets the night colour every time (quire#1464, keyword: local hour)
+test('a factory reset gives the colour the library had when the clock passes 22:00 under a pinned local hour (quire#1464)', async ({ page }) => {
+  const evening = new Date('2026-06-01T21:50:00Z');
+  await page.clock.install({ time: evening });
+  await pinLocalHour(page, 12, evening);
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Evening', author: 'Z' })], 1);
+  const day = await bg(page);
+  await page.clock.runFor(11 * 60 * 1000);
+  await librarySettings(page);
+  await settingsButton(page, 'Remove all books').click();
+  await expect(cards(page)).toHaveCount(0);
+  await expect.poll(() => bg(page)).toBe(day);
+  await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain('th-light');
+});
+
 // the same reset after 22:00 by that clock: auto is what the clock says now, Night, not what the library showed before
 test('a factory reset after 22:00 gives the night theme auto shows then (quire#1464)', async ({ page }) => {
   await page.clock.install({ time: new Date(2026, 5, 1, 12, 0, 0) });
