@@ -11,6 +11,7 @@
       "font-latency.spec.js",
       "series.spec.js",
       "store-lost.spec.js",
+      "reopen-outcomes.spec.js",
       "spreads.spec.js",
       "sync-fastmail.spec.js",
       "sync-lost-groups.spec.js",
@@ -144,6 +145,9 @@
       "accept/codec-cut-is-a-loss",
       "accept/crc-shift-8",
       "accept/page-turn-fresh-copy",
+      "accept/reopen-failed-each",
+      "accept/reopen-notice-each",
+      "accept/reopen-said-each",
       "accept/ruler-device-matched",
       "accept/ruler-drag-matched",
       "accept/ruler-node-matched",
@@ -157,7 +161,12 @@
       "reject/crc-step-high-half-not-shifted",
       "reject/cut-two-lengths-of-the-same-cells",
       "reject/fixed-box-zoom-zero",
-      "reject/lay-writes-gap"
+      "reject/lay-writes-gap",
+      "reject/reopen-failed-folded",
+      "reject/reopen-remedy-folded",
+      "reject/reopen-said-folded",
+      "reject/reopen-said-left-out",
+      "reject/reopen-words-folded"
     ],
     "app-2": [
       "reject/library-view-unmatched",
