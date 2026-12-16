@@ -179,6 +179,8 @@ export function deviceFiles() {
   const call = (method, answer) => (options = {}) => {
     if (stopped) return new Promise(() => {});
     if (asked) asked.calls.push({ plugin: 'Filesystem', method, options });
+    // a spec's hold on a read (window.__deviceFilesHold(go, options) calls go() when the read may answer)
+    if (method === 'readFile' && window.__deviceFilesHold) return new Promise((resolve, reject) => window.__deviceFilesHold(() => answered(answer)(options).then(resolve, reject), options));
     return answered(answer)(options);
   };
   const missing = what => { throw new Error(`${what} does not exist`); };

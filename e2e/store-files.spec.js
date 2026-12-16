@@ -5,7 +5,7 @@
 
 import { test, expect, onAndroid, androidInsets } from './fixtures.js';
 import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks, card, dialog } from './helpers.js';
-import { syncEnded } from './legacy-library.js';
+import { syncEnded, storeRecords } from './legacy-library.js';
 import { hide } from './sync-devices.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
@@ -277,9 +277,9 @@ test('records an app of before kept in IndexedDB are moved to files at start, it
 
 /** Whether the view kept for the next start names a book: its first four bytes, the book's key (little-endian), not negative */
 async function viewNamesBook(page) {
-  const { view } = await idbValues(page, ['view']);
+  const { view } = await storeRecords(page, { pattern: '^view$' });
   if (!view) return false;
-  const bytes = Uint8Array.from(Buffer.from(view, 'base64'));
+  const bytes = Uint8Array.from(view);
   return bytes.length >= 4 && new DataView(bytes.buffer).getInt32(0, true) >= 0;
 }
 
@@ -287,7 +287,7 @@ async function viewNamesBook(page) {
     unless backupKept, the backup/ that Auto Backup keeps) is taken from the device's files; in a browser the records kv keeps in
     IndexedDB (the library's, the settings and a book's annotations) are deleted. The view kept for a reload stays */
 async function restartLost(page, testInfo, { backupKept }) {
-  if (onAndroid(testInfo)) return restart(page, files => files.filter(([path]) => !path.startsWith('store/') && (backupKept || !path.startsWith('backup/'))), -1);
+  if (onAndroid(testInfo)) return restart(page, files => files.filter(([path]) => (path === 'store/view' || !path.startsWith('store/')) && (backupKept || !path.startsWith('backup/'))), -1);
   const context = page.context();
   await page.evaluate(() => {
     for (const type of ['pagehide', 'visibilitychange', 'beforeunload', 'unload', 'freeze'])
