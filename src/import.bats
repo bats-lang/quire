@@ -1289,8 +1289,8 @@ in
     | ~$BF.FileUnreadable() => let val () = $A.free<byte>(key) in $P.ret<$BF.file_lookup>($BF.FileUnreadable()) end)
 end
 
-(* The book's file stored under key (_book_file_put's): in the app the app's file, else the copy an app of
-   before kept in IndexedDB; in a browser IndexedDB *)
+(* The book's file stored under key (_book_file_put's) in the app: the app's file, else the copy an app of
+   before kept in IndexedDB *)
 fn _book_file_kv_get {lk:agz} (key: !$A.borrow(byte, lk, 15)): $P.promise($BF.file_lookup, $P.Chained) = let
   val reading = $KV.kv_get(key, 15)
   val kept_key = $A.alloc<byte>(15)
