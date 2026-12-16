@@ -8,9 +8,8 @@
 // turns: so while it turns, the page's text is there twice (the copy is
 // hidden from assistive technology, and found here by its text alone).
 //
-// The turn on a long chapter is timed: the test, not its describe, is
-// tagged @serial (quire#1332), which `gen-pwa test` runs alone on one
-// worker before the rest (#499).
+// The turn on a long chapter is counted, as the paragraphs it adds to the document (quire#1456): the kept copy is shown
+// and none is made, with the page's clock held for the case that does make one.
 
 import { test, expect } from './fixtures.js';
 import { styledLong } from './book-css-books.js';
@@ -169,57 +168,58 @@ test.describe('a page turn', () => {
 // option is the context's; emulated here on the page itself)
 const lessMotion = ({ page }) => page.emulateMedia({ reducedMotion: 'reduce' });
 
-// How long, in ms, from a key's press to the first frame drawn after it
-// (the first frame of the turn it starts): watched from before the
-// press, then read once the frame has come
-const watchFirstFrame = (page) => page.evaluate(() => {
-  window.firstFrame = new Promise((resolve) => {
-    const onKey = () => {
-      window.removeEventListener('keydown', onKey, true);
-      const pressed = performance.now();
-      requestAnimationFrame(() => resolve(performance.now() - pressed));
-    };
-    window.addEventListener('keydown', onKey, true);
-  });
+// What a turn does before its first frame, as work and not as time (quire#1456, keyword: turn work): the paragraphs added to
+// the document from the key's press until the press has been handled. The copy of the page is kept between turns, so a turn
+// only scrolls it and shows it and adds none; a copy made at the turn (one that went stale under it) adds the page's whole
+// text, 900 paragraphs here (making it, appending it and laying out its columns is what took 110 to 200 ms). No clock
+const watchAdded = (page) => page.evaluate(() => {
+  const onKey = () => {
+    window.removeEventListener('keydown', onKey, true);
+    window.turnAdded = 0;
+    window.turnObserver = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          window.turnAdded += (node.localName === 'p' ? 1 : 0) + node.querySelectorAll('p').length;
+        }
+      }
+    });
+    window.turnObserver.observe(document, { childList: true, subtree: true });
+  };
+  window.addEventListener('keydown', onKey, true);
 });
-const firstFrame = (page) => page.evaluate(() => window.firstFrame);
+// read after the press has been handled: the observer's callback has run by then (a microtask after the handler)
+const addedParagraphs = (page) => page.evaluate(() => { window.turnObserver.disconnect(); return window.turnAdded; });
 
-test.describe('a page turn on a long chapter', () => {
-  // The copy is kept between turns, so a turn only scrolls it and shows
-  // it: its first frame comes about as soon as an instant turn's (with
-  // less motion: no copy at all). The two are measured in the same page,
-  // so a slower machine slows both: on a chapter of about 300 KB, here,
-  // making the copy at the turn took 110 to 200 ms, the kept copy 20 to
-  // 30, and an instant turn 11 to 24
-  test('starts within 30 ms of an instant turn\'s first frame', { tag: '@serial' }, async ({ page }) => {
+test.describe('a page turn on a long chapter, as work', () => {
+  test('a turn shows the kept copy and adds no paragraph, and one that makes the copy adds the page\'s text (quire#1456)', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-06-01T12:00:00Z') });
     await start(page);
     await readBook(page, { title: 'A Long Chapter', author: 'Turn Tests', rawChapters: chapters(2, 900) });
-    // the copy, made a moment after the chapter is shown, kept hidden
     await expect.poll(() => page.locator('[aria-hidden="true"] p').count()).toBeGreaterThan(0);
-    // six turns, on and back, each from the key to its first frame
-    const turns = async () => {
-      const times = [];
-      for (let i = 0; i < 6; i++) {
-        await watchFirstFrame(page);
+    // the turns that show the kept copy, animated and instant, on and back: none adds a paragraph
+    for (const motion of ['reduce', 'no-preference']) {
+      await page.emulateMedia({ reducedMotion: motion });
+      for (let i = 0; i < 4; i++) {
+        await watchAdded(page);
         await page.keyboard.press(i % 2 ? 'ArrowLeft' : 'ArrowRight');
-        times.push(await firstFrame(page));
+        expect(await addedParagraphs(page), `${motion}, turn ${i}`).toBe(0);
         await expect.poll(async () => (await place(page)).p).toBe(i % 2 ? 1 : 2);
         await expect.poll(() => copies(page)).toBe(1);
       }
-      times.sort((x, y) => x - y);
-      return times;
-    };
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    const instant = await turns();
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    const animated = await turns();
-    // the middle of each (the third of six): one slow frame (a collection,
-    // the machine busy) moves neither
-    const ms = (times) => times.map(Math.round).join(', ');
-    // printed, so each CI run shows the margin
-    console.log(`first frames: animated ${ms(animated)} ms, instant ${ms(instant)} ms`);
-    expect(animated[2], `first frames: animated ${ms(animated)} ms, instant ${ms(instant)} ms`)
-      .toBeLessThanOrEqual(instant[2] + 30);
+    }
+    // the count sees the cost: with the page's clock held, the layout goes stale (a resize) and the copy is not made
+    // again before the turn, so the turn makes it
+    const now = await clockNow(page);
+    await page.clock.pauseAt(new Date(now + 1000));
+    await page.evaluate(() => { window.resized = false; window.addEventListener('resize', () => { window.resized = true; }, { once: true }); });
+    await page.setViewportSize({ ...page.viewportSize(), width: Math.floor(page.viewportSize().width / 2) });
+    await expect.poll(() => page.evaluate(() => window.resized)).toBe(true);
+    // the relayout waits 200 ms after the resize and makes the copy stale; the copy is made again 300 ms after that
+    await page.clock.runFor(250);
+    await watchAdded(page);
+    await page.keyboard.press('ArrowRight');
+    expect(await addedParagraphs(page)).toBeGreaterThan(100);
   });
 });
 
