@@ -260,6 +260,15 @@ export async function bookMenu(page, text) {
   await expect(page.getByRole('menu', { name: 'Book menu' })).toBeVisible();
 }
 
+/** The local time the app reads (its zone's offset, the one input of the auto theme's hour besides the clock) is `hour` o'clock when
+    this is called, whatever the real time: the page's Date, timers and frames are the real ones, so the times it writes agree with the
+    test's own (quire#1464, keyword: local hour). Call it before the page loads; a spec that installs a clock does not need it */
+export async function pinLocalHour(page, hour) {
+  const now = new Date();
+  const offsetWest = now.getUTCHours() * 60 + now.getUTCMinutes() - hour * 60;
+  await page.addInitScript(offset => { Date.prototype.getTimezoneOffset = () => offset; }, offsetWest);
+}
+
 /** Opens the app on an empty library; returns the page's errors (a
     list that fills as they happen) */
 export async function start(page) {
