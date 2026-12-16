@@ -4,7 +4,9 @@
    a book's file b included); an app of before kept them in IndexedDB, which the WebView can evict. At start,
    before any of them is read: when store/migrated is there, the files are the store; when it is not, each
    key IndexedDB holds is read there, written to its file, read back and compared, one key after another, and
-   store/migrated is written last. A start that ends before the marker (the app killed, a failure) leaves no
+   then each key of the second database, bats-outside (a book's outside copy, its styles), is read there, written
+   to its outside file under outside/ (bridge's store_file_write_outside), read back and compared the same way
+   (quire#1474, listed by bridge's file_idb_list_keys_outside), and store/migrated is written last. A start that ends before the marker (the app killed, a failure) leaves no
    marker, so the next start copies every key again: the same key and the same bytes, since nothing else
    writes those files before the marker (a copy that failed is said as the library's failure, and no record
    a save rewrites whole is saved that session). IndexedDB is not changed: it stays the second copy. In a
@@ -24,13 +26,17 @@ staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
+staload BO = "wasm.bats-packages.dev/bridge/src/outside.sats"
+staload SF = "wasm.bats-packages.dev/bridge/src/store_file.sats"
+staload SO = "wasm.bats-packages.dev/bridge/src/store_outside.sats"
+staload OK = "wasm.bats-packages.dev/bridge/src/outside_keys.sats"
 
 (* How the start found the store, each way its own *)
 #pub datavtype store_moved =
   | StoreInBrowser of ()             (* a browser: IndexedDB is the store, and nothing is moved *)
   | StoreMarked of ()                (* store/migrated was there: the files are the store *)
   | StoreStarted of ()               (* IndexedDB held no key (a new install): the marker is written *)
-  | StoreMoved of (int)              (* this many keys were copied and read back equal, then the marker written *)
+  | StoreMoved of (int)              (* this many keys of both databases were copied and read back equal, then the marker written *)
   | StoreNotMoved of (failure_found) (* the copy stopped, for this reason; there is no marker, so the next start copies again *)
 
 implement $P.dispose<store_moved>(moved) =
@@ -167,6 +173,110 @@ in
          in $P.ret<key_copy>(KeyFailed(FailureFound(KindBytesUnreadable(), NoUnexpectedText()))) end))
 end
 
+(* The bytes of two outside files [at, size) the same, read a chunk at a time into each buffer *)
+fun _outside_chunks_same {lb,lc:agz}{size:pos}{at:nat | at <= size} .<size - at>.
+  (first: !$BO.infile_outside(size), second: !$BO.infile_outside(size),
+   first_buffer: !$A.arr(byte, lb, 4096), second_buffer: !$A.arr(byte, lc, 4096), size: int size, at: int at): bool =
+  if at >= size then true
+  else let
+    val c = _least(size - at)
+    val () = $BO.file_read_plain_outside(first, at, first_buffer, c)
+    val () = $BO.file_read_plain_outside(second, at, second_buffer, c)
+  in
+    if _bytes_same(first_buffer, second_buffer, 0, c, 0) then _outside_chunks_same(first, second, first_buffer, second_buffer, size, at + c)
+    else false
+  end
+
+(* Whether the outside file read back holds the very bytes of the copy IndexedDB holds *)
+fn _outside_same {size:pos}{m:nat}
+  (copied: !$BO.infile_outside(size), back: !$BO.infile_outside(m), size: int size): bool = let
+  val length = $BO.file_size_outside(back)
+in
+  if length <> size then false
+  else let
+    val first_buffer = $A.alloc<byte>(4096)
+    val second_buffer = $A.alloc<byte>(4096)
+    val same = _outside_chunks_same(copied, back, first_buffer, second_buffer, size, 0)
+    val () = $A.free<byte>(first_buffer)
+    val () = $A.free<byte>(second_buffer)
+  in same end
+end
+
+(* The key's outside file read back and compared with the copy IndexedDB holds; both files are closed *)
+fn _outside_read_back {lk:agz}{k:pos}{size:pos}
+  (key: $A.arr(byte, lk, k), k: int k, copied: $BO.infile_outside(size), size: int size): $P.promise(key_copy, $P.Chained) = let
+  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
+  val reading = $SO.store_file_read_outside(key_bytes, k)
+  val () = release_bytes(key_frozen, key_bytes)
+in
+  $P.and_then<$SO.store_read_outside_answer><key_copy>(reading, llam(answer) =>
+    case+ answer of
+    | ~$SO.StoreReadFoundOutside(back) => let
+        val same = _outside_same(copied, back, size)
+        val () = $BO.file_close_outside(back)
+        val () = $BO.file_close_outside(copied)
+      in
+        if same then $P.ret<key_copy>(KeyCopied())
+        else $P.ret<key_copy>(KeyFailed(FailureFound(KindUnexpected(), unexpected_literal("the outside file read back differs from what IndexedDB holds"))))
+      end
+    | ~$SO.StoreReadNoneOutside() => let
+        val () = $BO.file_close_outside(copied)
+      in $P.ret<key_copy>(KeyFailed(FailureFound(KindUnexpected(), unexpected_literal("the outside file written was not there to read back")))) end
+    | ~$SO.StoreReadNotHereOutside() => let
+        val () = $BO.file_close_outside(copied)
+      in $P.ret<key_copy>(KeyFailed(FailureFound(KindUnexpected(), unexpected_literal("StoreReadNotHereOutside")))) end
+    | ~$SO.StoreReadRejectedOutside(said) => let
+        val () = $BO.file_close_outside(copied)
+      in $P.ret<key_copy>(KeyFailed(failure_of_said(said, "StoreReadRejectedOutside"))) end
+    | ~$SO.StoreReadThrownOutside(said) => let
+        val () = $BO.file_close_outside(copied)
+      in $P.ret<key_copy>(KeyFailed(failure_of_said(said, "StoreReadThrownOutside"))) end
+    | ~$SO.StoreReadUnexpectedOutside(code) => let
+        val () = $BO.file_close_outside(copied)
+      in $P.ret<key_copy>(KeyFailed(failure_of_named_code("StoreReadUnexpectedOutside ", code))) end)
+end
+
+(* The copy IndexedDB holds written to the key's outside file *)
+fn _outside_write {lk:agz}{k:pos}{size:pos}
+  (key: $A.arr(byte, lk, k), k: int k, copied: $BO.infile_outside(size), size: int size): $P.promise(key_copy, $P.Chained) = let
+  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
+  val writing = $SO.store_file_write_outside(key_bytes, k, copied)
+  val () = $A.drop<byte>(key_frozen, key_bytes)
+  val key = $A.thaw<byte>(key_frozen)
+in
+  $P.and_then<$SF.store_write_answer><key_copy>(writing, llam(answer) =>
+    case+ store_written_of(answer) of
+    | ~KvNotKept(found) => let
+        val () = $A.free<byte>(key)
+        val () = $BO.file_close_outside(copied)
+      in $P.ret<key_copy>(KeyFailed(found)) end
+    | ~KvKept() => _outside_read_back(key, k, copied, size))
+end
+
+(* One key of the second database, bats-outside, copied: read there, written to its outside file, read back *)
+fn _copy_outside {lk:agz}{k:pos} (key: $A.arr(byte, lk, k), k: int k): $P.promise(key_copy, $P.Chained) = let
+  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
+  val reading = $BO.file_idb_get_outside(key_bytes, k)
+  val () = $A.drop<byte>(key_frozen, key_bytes)
+  val key = $A.thaw<byte>(key_frozen)
+in
+  $P.and_then<$BO.file_lookup_outside><key_copy>(reading, llam(found) =>
+    case+ found of
+    | ~$BO.NotFoundOutside() => let val () = $A.free<byte>(key) in $P.ret<key_copy>(KeyGone()) end
+    | ~$BO.LookupFailedOutside() => let
+        val () = $A.free<byte>(key)
+      in $P.ret<key_copy>(KeyFailed(FailureFound(KindUnexpected(), unexpected_literal("LookupFailedOutside")))) end
+    | ~$BO.FoundOutside(copied) => let
+        val size = $BO.file_size_outside(copied)
+      in
+        if size > 0 then _outside_write(key, k, copied, size)
+        else let
+          val () = $A.free<byte>(key)
+          val () = $BO.file_close_outside(copied)
+        in $P.ret<key_copy>(KeyEmpty()) end
+      end)
+end
+
 (* The marker written, last: from now on the files are the store *)
 fn _mark (copied: int): $P.promise(store_moved, $P.Chained) = let
   val key = _marker_key()
@@ -184,15 +294,36 @@ in
     | ~KvKept() => if copied > 0 then $P.ret<store_moved>(StoreMoved(copied)) else $P.ret<store_moved>(StoreStarted()))
 end
 
+(* Which database a listing's keys are of *)
+datatype key_source =
+  | SourceStore of ()                (* bats: the store, copied to the files of kv *)
+  | SourceOutside of ()              (* bats-outside: the outside copies, copied to the outside files *)
+
+(* One key of the source copied *)
+fn _copy_key {lk:agz}{k:pos} (source: key_source, key: $A.arr(byte, lk, k), k: int k): $P.promise(key_copy, $P.Chained) =
+  case+ source of
+  | SourceStore() => _copy(key, k)
+  | SourceOutside() => _copy_outside(key, k)
+
+(* How a walk of one listing ended *)
+datavtype walked =
+  | WalkedAll of (int)               (* every key listed was copied, gone or empty: the count copied so far, both listings *)
+  | WalkStopped of (failure_found)   (* the copy stopped, for this reason *)
+
+implement $P.dispose<walked>(ended) =
+  case+ ended of
+  | ~WalkedAll(_) => ()
+  | ~WalkStopped(found) => failure_found_free(found)
+
 (* The listing's keys could not be taken apart: a length past its end *)
 fn _listing_unreadable (): failure_found = FailureFound(KindBytesUnreadable(), NoUnexpectedText())
 
-(* Each key of the listing keys[at, total) (idb_list_keys's layout: a u16 little-endian length, the key)
-   copied, one after another; then the marker *)
+(* Each key of the listing keys[at, total) (idb_list_keys's layout, and file_idb_list_keys_outside's: a u16
+   little-endian length, the key) copied from the source, one after another *)
 fun _walk {n:nat}{at:nat | at <= n} .<n - at>.
-  (keys: $BD.dblob(n), total: int n, at: int at, copied: int): $P.promise(store_moved, $P.Chained) =
-  if at >= total then let val () = $BD.blob_free(keys) in _mark(copied) end
-  else if at + 2 > total then let val () = $BD.blob_free(keys) in $P.ret<store_moved>(StoreNotMoved(_listing_unreadable())) end
+  (source: key_source, keys: $BD.dblob(n), total: int n, at: int at, copied: int): $P.promise(walked, $P.Chained) =
+  if at >= total then let val () = $BD.blob_free(keys) in $P.ret<walked>(WalkedAll(copied)) end
+  else if at + 2 > total then let val () = $BD.blob_free(keys) in $P.ret<walked>(WalkStopped(_listing_unreadable())) end
   else let
     val two = $A.alloc<byte>(2)
     val () = $BD.blob_read(keys, at, two, 2)
@@ -201,23 +332,51 @@ fun _walk {n:nat}{at:nat | at <= n} .<n - at>.
     val () = $A.free<byte>(two)
     val length = low + 256 * high
   in
-    if length <= 0 then let val () = $BD.blob_free(keys) in $P.ret<store_moved>(StoreNotMoved(_listing_unreadable())) end
-    else if at + 2 + length > total then let val () = $BD.blob_free(keys) in $P.ret<store_moved>(StoreNotMoved(_listing_unreadable())) end
+    if length <= 0 then let val () = $BD.blob_free(keys) in $P.ret<walked>(WalkStopped(_listing_unreadable())) end
+    else if at + 2 + length > total then let val () = $BD.blob_free(keys) in $P.ret<walked>(WalkStopped(_listing_unreadable())) end
     else let
       val key = $A.alloc<byte>(length)
       val () = $BD.blob_read(keys, at + 2, key, length)
       val next = at + 2 + length
     in
-      $P.and_then<key_copy><store_moved>(_copy(key, length), llam(copy) =>
+      $P.and_then<key_copy><walked>(_copy_key(source, key, length), llam(copy) =>
         case+ copy of
-        | ~KeyCopied() => _walk(keys, total, next, copied + 1)
-        | ~KeyGone() => _walk(keys, total, next, copied)
-        | ~KeyEmpty() => _walk(keys, total, next, copied)
-        | ~KeyFailed(found) => let val () = $BD.blob_free(keys) in $P.ret<store_moved>(StoreNotMoved(found)) end)
+        | ~KeyCopied() => _walk(source, keys, total, next, copied + 1)
+        | ~KeyGone() => _walk(source, keys, total, next, copied)
+        | ~KeyEmpty() => _walk(source, keys, total, next, copied)
+        | ~KeyFailed(found) => let val () = $BD.blob_free(keys) in $P.ret<walked>(WalkStopped(found)) end)
     end
   end
 
-(* Every key IndexedDB holds, listed (the keys alone), and each copied *)
+(* The walk's end: the marker once every key is copied, else the reason it stopped *)
+fn _mark_walked (ended: walked): $P.promise(store_moved, $P.Chained) =
+  case+ ended of
+  | ~WalkedAll(copied) => _mark(copied)
+  | ~WalkStopped(found) => $P.ret<store_moved>(StoreNotMoved(found))
+
+(* Every key of the second database, bats-outside, listed and each copied (quire#1474); then the marker. A listing
+   that found no database made it, and it holds no key, as one that found it empty *)
+fn _copy_all_outside (copied: int): $P.promise(store_moved, $P.Chained) =
+  $P.and_then<$OK.outside_keys_answer><store_moved>($OK.file_idb_list_keys_outside(), llam(answer) =>
+    case+ answer of
+    | ~$OK.OutsideKeysFound(keys) => let
+        val total = $BD.blob_len(keys)
+      in $P.and_then<walked><store_moved>(_walk(SourceOutside(), keys, total, 0, copied), llam(ended) => _mark_walked(ended)) end
+    | ~$OK.OutsideKeysAbsent() => _mark(copied)
+    | ~$OK.OutsideKeysEmpty() => _mark(copied)
+    | ~$OK.OutsideKeysNoDatabase(reason) => $P.ret<store_moved>(StoreNotMoved(failure_of_cause($IDB.NoDatabase(reason))))
+    | ~$OK.OutsideKeysReadFailed(reason) => $P.ret<store_moved>(StoreNotMoved(failure_of_cause($IDB.ReadFailed(reason))))
+    | ~$OK.OutsideKeysUnfit(text) => $P.ret<store_moved>(StoreNotMoved(failure_of_said(text, "OutsideKeysUnfit")))
+    | ~$OK.OutsideKeysUnexpected(which, code) =>
+        $P.ret<store_moved>(StoreNotMoved(failure_of_cause($IDB.UnreadableUnexpected(which, code)))))
+
+(* The store's walk's end: the keys of bats-outside next, once every key of the store is copied *)
+fn _outside_after (ended: walked): $P.promise(store_moved, $P.Chained) =
+  case+ ended of
+  | ~WalkedAll(copied) => _copy_all_outside(copied)
+  | ~WalkStopped(found) => $P.ret<store_moved>(StoreNotMoved(found))
+
+(* Every key IndexedDB holds, listed (the keys alone), and each copied; then those of bats-outside *)
 fn _copy_all (): $P.promise(store_moved, $P.Chained) = let
   val key_prefix = $A.alloc<byte>(1)
   val @(prefix_frozen, prefix_bytes) = $A.freeze<byte>(key_prefix)
@@ -228,11 +387,11 @@ fn _copy_all (): $P.promise(store_moved, $P.Chained) = let
 in
   $P.and_then<$IDB.lookup><store_moved>(listing, llam(found) =>
     case+ found of
-    | ~$IDB.Absent() => _mark(0)
+    | ~$IDB.Absent() => _copy_all_outside(0)
     | ~$IDB.Unreadable(cause) => $P.ret<store_moved>(StoreNotMoved(failure_of_cause(cause)))
     | ~$IDB.Found(keys) => let
         val total = $BD.blob_len(keys)
-      in _walk(keys, total, 0, 0) end)
+      in $P.and_then<walked><store_moved>(_walk(SourceStore(), keys, total, 0, 0), llam(ended) => _outside_after(ended)) end)
 end
 
 implement store_move () =

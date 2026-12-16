@@ -17,6 +17,7 @@
 
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload SF = "wasm.bats-packages.dev/bridge/src/store_file.sats"
 staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 
 (* The ways a read of the library failed *)
@@ -290,5 +291,29 @@ implement kv_written_of (stored) =
   | ~$KV.KvBatchMalformed() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("KvBatchMalformed")))
   | ~$KV.KvJournalMalformed() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("KvJournalMalformed")))
   | ~$KV.KvWriteUnexpected(code) => KvNotKept(FailureFound(KindUnexpected(), _text_of_named_code("KvWriteUnexpected ", code)))
+
+(* What a write of an outside file of the app's own files answered (store_file_write_outside, keyword: outside-copy,
+   quire#1474): kept, or why not, each case kept apart as kv_written_of keeps kv's, with what the plugin or the throw said *)
+#pub fn store_written_of (answer: $SF.store_write_answer): kv_written
+
+implement store_written_of (answer) =
+  case+ answer of
+  | ~$SF.StoreWriteDone() => KvKept()
+  | ~$SF.StoreWriteNotHere() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("StoreWriteNotHere")))
+  | ~$SF.StoreWriteRejected(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "StoreWriteRejected")))
+  | ~$SF.StoreRenameRejected(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "StoreRenameRejected")))
+  | ~$SF.StoreWriteThrown(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "StoreWriteThrown")))
+  | ~$SF.StoreWriteUnexpected(code) => KvNotKept(FailureFound(KindUnexpected(), _text_of_named_code("StoreWriteUnexpected ", code)))
+
+(* A case of a plugin's or a listing's answer that says what went wrong as text (what the plugin rejected with, what
+   threw, a key that could not be written down), none when JS could not write it: the text, or the case's name *)
+#pub fn failure_of_said {n:pos | n < 256} (said: $R.option([m:nat] $BD.dblob(m)), name: string n): failure_found
+
+implement failure_of_said (said, name) = FailureFound(KindUnexpected(), _text_of_said(said, name))
+
+(* A code JS never gives, with the name of the case *)
+#pub fn failure_of_named_code {n:pos} (name: string n, code: int): failure_found
+
+implement failure_of_named_code (name, code) = FailureFound(KindUnexpected(), _text_of_named_code(name, code))
 
 end (* #target wasm *)
