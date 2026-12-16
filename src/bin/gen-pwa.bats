@@ -121,15 +121,15 @@ fn _intent_filters (): bool =
     val () = _write_file("dist/android/intent-filters.xml", b, $F.CreateOrTruncate())
   in true end
 
-(* The page's bridge.js with the book sections (bridge's produce_bridge_app_store_outside: the outside reads, keyword: outside-chain,
+(* The page's bridge.js with the book sections (bridge's produce_bridge_app_outside_keys: the outside reads, keyword: outside-chain,
    the image error atom of bridge#277, the media play atom of bridge#292, kv and the outside files kept in the app's
-   files, keyword: outside-copy, quire#1474): pwa's create_pwa writes the
+   files, keyword: outside-copy, quire#1474, and the keys of bats-outside listed for the start-up move, bridge#341): pwa's create_pwa writes the
    bridge without it, and the reader needs to be told which image the engine
    failed to draw, to show its manifest fallback (quire#1061).
    Written over the file pwa wrote, with the same wasm name and root *)
 fn _bridge_with_image_error (): void = let
   var b = $B.create()
-  val () = $BR.produce_bridge_app_store_outside(b, "app.wasm", "bats-root")
+  val () = $BR.produce_bridge_app_outside_keys(b, "app.wasm", "bats-root")
 in _write_file("dist/pwa/bridge.js", b, $F.CreateOrTruncate()) end
 
 (* The path of name as the bytes file calls take: name, then a NUL *)
