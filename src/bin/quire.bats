@@ -860,12 +860,16 @@ val _view_waits = ref<bool>(false)
 
 (* The view kept by the last run, as read at start: the library (none kept, none readable, or the library), or a
    book by its id, or by its key when it was kept before the id was (4 bytes) *)
-datatype view_kept =
+datavtype view_kept =
   | KeptLibrary
   | KeptBookKey of (Int)
   | KeptBookId of (Int, Int)
 
-implement $P.dispose<view_kept>(_) = ()
+implement $P.dispose<view_kept>(kept) =
+  case+ kept of
+  | ~KeptLibrary() => ()
+  | ~KeptBookKey(_) => ()
+  | ~KeptBookId(_, _) => ()
 
 fn _view_read (): $P.promise(view_kept, $P.Chained) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_view_key())
@@ -896,28 +900,26 @@ end
 
 (* The book the kept view names, in the library: found by its id, since its key is only the number it was given
    this session and a library read again gives other numbers; -1 for none *)
-fn _view_index (kept: view_kept): [index:int | index >= ~1] int index =
+fn _view_index (kept: view_kept): [index:int | index >= ~1] @(bool, int index) =
   case+ kept of
-  | KeptLibrary() => ~1
-  | KeptBookKey(key) => lib_index_of_key(key)
-  | KeptBookId(high, low) => lib_index_of_id(high, low)
+  | ~KeptLibrary() => @(false, ~1)
+  | ~KeptBookKey(key) => @(true, lib_index_of_key(key))
+  | ~KeptBookId(high, low) => @(true, lib_index_of_id(high, low))
 
 (* What says the library held anything, once it was read and holds no record (keyword: store-restore, quire#1460):
    the kept view naming a book, or a store the start began; a library that could not be read says nothing *)
-fn _library_trace (read: bool, kept: view_kept, started: bool): library_trace =
+fn _library_trace (read: bool, names_book: bool, started: bool): library_trace =
   if ~read then TraceNone()
   else if lib_count() > 0 then TraceNone()
-  else (case+ kept of
-    | KeptBookKey(_) => TraceViewKept()
-    | KeptBookId(_, _) => TraceViewKept()
-    | KeptLibrary() => if started then TraceStoreStarted() else TraceNone())
+  else if names_book then TraceViewKept()
+  else if started then TraceStoreStarted()
+  else TraceNone()
 
 (* The view kept by the last run: its book opened again, on its page,
    when it is still on a shelf it is read from; else the library. While a
    handed-over file is imported it waits, and a book opened from it is
    not replaced (handed-intent) *)
-fn _view_restore (kept: view_kept): $P.promise(int, $P.Chained) = let
-  val book = _view_index(kept)
+fn _view_restore {index:int | index >= ~1} (book: int index): $P.promise(int, $P.Chained) = let
   val readable = (if book < 0 then false else (case+ lib_nums(book) of
     | ~$R.none() => false
     | ~$R.some(book_numbers) => (case+ book_numbers.shelf of OnShelf() => true | Hidden() => true | _ => false))): bool
@@ -3624,7 +3626,7 @@ fn _intent_restore (was_reading: bool, previous: int): void = let
 in
   if !_view_waits then let
     val () = !_view_waits := false
-  in $P.finish<int>($P.and_then<view_kept><int>(_view_read(), llam(kept) => _view_restore(kept)), llam(_) => ()) end
+  in $P.finish<int>($P.and_then<view_kept><int>(_view_read(), llam(kept) => let val @(_, book) = _view_index(kept) in _view_restore(book) end), llam(_) => ()) end
   else ()
 end
 
@@ -3709,11 +3711,13 @@ fn _after_read (reading: library_reading, started: bool): $P.promise(int, $P.Cha
   val read = _was_read(reading)
   val () = _external_start(reading)
 in
-  $P.and_then<view_kept><int>(_view_read(), llam(kept) =>
-    $P.and_then<library_loss><int>(sync_loss_read(_library_trace(read, kept, started)), llam(loss) => let
+  $P.and_then<view_kept><int>(_view_read(), llam(kept) => let
+    val @(names_book, book) = _view_index(kept)
+  in
+    $P.and_then<library_loss><int>(sync_loss_read(_library_trace(read, names_book, started)), llam(loss) => let
       val () = sync_start()
     in
-      $P.and_then<int><int>($P.and_then<int><int>(_query_restore(), llam(_) => _view_restore(kept)), llam(view) => let
+      $P.and_then<int><int>($P.and_then<int><int>(_query_restore(), llam(_) => _view_restore(book)), llam(view) => let
         val () = sync_loss_said(loss)
         (* back from Dropbox's sign-in: Settings, where it was asked
            for, and the sync screen comes over it as the sign-in ends *)
