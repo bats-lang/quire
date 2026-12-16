@@ -921,8 +921,8 @@ end
 fn _view_index (kept: view_kept): [index:int | index >= ~1] @(bool, int index) =
   case+ kept of
   | ~KeptLibrary() => @(false, ~1)
-  | ~KeptBookKey(key) => @(true, lib_index_of_key(key))
-  | ~KeptBookId(high, low) => @(true, lib_index_of_id(high, low))
+  | ~KeptBookKey(key) => let val found = lib_index_of_key(key) in @(true, found) end
+  | ~KeptBookId(high, low) => let val found = lib_index_of_id(high, low) in @(true, found) end
 
 (* What says the library held anything, once it was read and holds no record (keyword: store-restore, quire#1460):
    the kept view naming a book, or a store the start began; a library that could not be read says nothing *)
