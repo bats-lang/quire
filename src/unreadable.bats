@@ -264,4 +264,31 @@ implement failure_of_kv_cause (cause) =
   | ~$KV.FileThrown(said) => FailureFound(KindUnexpected(), _text_of_said(said, "FileThrown"))
   | ~$KV.FileUnexpected(code) => FailureFound(KindUnexpected(), _text_of_named_code("FileUnexpected ", code))
 
+(* What a write through bridge's kv answered (keyword: kv-store, quire#1458): kept, or why not, each case
+   kept apart as failure_of_kv_cause keeps a read's, with what the plugin or the throw said *)
+#pub datavtype kv_written =
+  | KvKept of ()
+  | KvNotKept of failure_found
+
+#pub fn kv_written_free (written: kv_written): void
+
+implement kv_written_free (written) =
+  case+ written of
+  | ~KvKept() => ()
+  | ~KvNotKept(found) => failure_found_free(found)
+
+#pub fn kv_written_of (stored: $KV.kv_stored): kv_written
+
+implement kv_written_of (stored) =
+  case+ stored of
+  | ~$KV.KvStored() => KvKept()
+  | ~$KV.KvNotStoredIdb() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("KvNotStoredIdb")))
+  | ~$KV.KvWriteNotHere() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("KvWriteNotHere")))
+  | ~$KV.KvWriteRejected(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "KvWriteRejected")))
+  | ~$KV.KvRenameRejected(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "KvRenameRejected")))
+  | ~$KV.KvWriteThrown(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "KvWriteThrown")))
+  | ~$KV.KvBatchMalformed() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("KvBatchMalformed")))
+  | ~$KV.KvJournalMalformed() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("KvJournalMalformed")))
+  | ~$KV.KvWriteUnexpected(code) => KvNotKept(FailureFound(KindUnexpected(), _text_of_named_code("KvWriteUnexpected ", code)))
+
 end (* #target wasm *)

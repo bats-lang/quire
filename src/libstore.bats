@@ -1534,17 +1534,22 @@ implement batch_free {count} (batch) = let
       in free_each(rest) end
 in free_each(batch) end
 
-(* A batch written, all of it or none (one transaction in a browser, the journal in the app: keyword kv-journal): whether
-   it was kept. No promise of bridge's kv_stored is made here (quire#1151: its disposer is not seen from quire) *)
-#pub fun batch_commit {count:nat} (batch: batch(count)): $P.promise(bool, $P.Chained)
+(* A batch written, all of it or none (one transaction in a browser, the journal in the app: keyword kv-journal): kept,
+   or why not (kv_written_of). No promise of bridge's kv_stored is made here (quire#1151: its disposer is not seen from quire) *)
+#pub fun batch_commit {count:nat} (batch: batch(count)): $P.promise(kv_written, $P.Chained)
+
+implement $P.dispose<kv_written>(written) = kv_written_free(written)
+
+fn _not_kept {n:pos | n < 256} (why: string n): $P.promise(kv_written, $P.Chained) =
+  $P.ret<kv_written>(KvNotKept(FailureFound(KindUnexpected(), unexpected_literal(why))))
 
 implement batch_commit {count} (batch) = let
   val size = _batch_size(batch)
 in
-  if size <= 0 then let val () = batch_free(batch) in $P.ret<bool>(true) end
-  else if size > 268435456 then let val () = batch_free(batch) in $P.ret<bool>(false) end
+  if size <= 0 then let val () = batch_free(batch) in $P.ret<kv_written>(KvKept()) end
+  else if size > 268435456 then let val () = batch_free(batch) in _not_kept("the batch is larger than 256 MiB") end
   else (case+ piece_new(size) of
-    | ~NoPiece() => let val () = batch_free(batch) in $P.ret<bool>(false) end
+    | ~NoPiece() => let val () = batch_free(batch) in _not_kept("no memory for the batch") end
     | ~Piece(owner, out) => let
         val () = _batch_fill(out, size, 0, batch)
         val () = batch_free(batch)
@@ -1552,7 +1557,7 @@ in
         val stored = $KV.kv_write_all(out_bytes, size)
         val () = $A.drop<byte>(out_frozen, out_bytes)
         val () = piece_free(owner, $A.thaw<byte>(out_frozen))
-      in $P.and_then<$KV.kv_stored><bool>(stored, llam(written) => $P.ret<bool>(kv_stored_kept(written))) end)
+      in $P.and_then<$KV.kv_stored><kv_written>(stored, llam(written) => $P.ret<kv_written>(kv_written_of(written))) end)
 end
 
 end

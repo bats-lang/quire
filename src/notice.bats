@@ -1121,16 +1121,9 @@ implement kv_stored_free (stored) =
   | ~$KV.KvJournalMalformed() => ()
   | ~$KV.KvWriteUnexpected(_) => ()
 
-(* Whether a write of kv's was kept; any other answer is freed (its why is not asked here) *)
-#pub fn kv_stored_kept (stored: $KV.kv_stored): bool
-
-implement kv_stored_kept (stored) =
-  case+ stored of
-  | ~$KV.KvStored() => true
-  | other => let val () = kv_stored_free(other) in false end
-
-(* The same for a write through bridge's kv (keyword: kv-store, quire#1458): any write that was not kept is
-   said as save_failed says it, once a session *)
+(* The same for a write through bridge's kv (keyword: kv-store, quire#1458): each write that was not kept is
+   said as save_failed says it, once a session; that message names no cause (as for IndexedDB's NotStored), so
+   what the plugin said is freed with it *)
 #pub fn kv_save_checked {s:$P.promise_state} (saving: $P.promise($KV.kv_stored, s)): void
 
 implement save_failed () =
@@ -1148,7 +1141,14 @@ implement save_checked (saving) = $P.finish<$IDB.stored>(saving, llam(status) =>
 implement kv_save_checked (saving) = $P.finish<$KV.kv_stored>(saving, llam(status) =>
   case+ status of
   | ~$KV.KvStored() => ()
-  | other => let val () = kv_stored_free(other) in save_failed() end)
+  | ~$KV.KvNotStoredIdb() => save_failed()
+  | ~$KV.KvWriteNotHere() => save_failed()
+  | ~$KV.KvWriteRejected(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvRenameRejected(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvWriteThrown(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvBatchMalformed() => save_failed()
+  | ~$KV.KvJournalMalformed() => save_failed()
+  | ~$KV.KvWriteUnexpected(_) => save_failed())
 
 (* How long the copy status stays, in milliseconds *)
 #define COPIED_SHOWN 2000

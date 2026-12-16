@@ -2720,17 +2720,18 @@ in
             val batch = batch_add_index(_batch_of(planned, BatchNone()), index)
             val committing = batch_commit(batch)
           in
-            $P.and_then<bool><int>(committing, llam(kept) =>
-              if kept then let
+            $P.and_then<kv_written><int>(committing, llam(written) =>
+              case+ written of
+              | ~KvKept() => let
                   val () = _shadows_of(planned)
                   val () = index_shadow_put(IndexShadow(index))
                 in $P.ret<int>(count) end
               (* the records are not there: nothing is written piecemeal over a
-                 library that has not been converted *)
-              else let
+                 library that has not been converted; why, as kv said it, is the failure's text *)
+              | ~KvNotKept(found) => let
                   val () = _pending_free(planned)
                   val () = index_image_free(index)
-                  val () = _failed_unexpected("converting the old library: its records were not stored")
+                  val () = _read_failed(found, "kv_write_all")
                 in $P.ret<int>(count) end)
           end
       end)
