@@ -933,12 +933,12 @@ in lib_render() end
 (* Sets the book's shelf *)
 fn _set_shelf {book:int} (book: int book, shelf: shelf): void = lib_set_shelf(book, shelf)
 
-(* Deletes the stored data of book (id_high, id_low) under the key of letter *)
-fn _idb_delete {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
+(* Deletes the stored data of book (id_high, id_low) under the key of letter, and in the app the IndexedDB copy of
+   the app's earlier runs, so that copy does not come back at the next read (stored_delete) *)
+fn _stored_data_delete {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
   val key = lib_key(letter, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  (* ignored: a delete that fails leaves bytes nothing reads *)
-  val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
+  val () = stored_delete(key_bytes, 15)
 in release_bytes(key_frozen, key_bytes) end
 
 (* Archives the book: its record is kept and its file deleted. The file
@@ -969,7 +969,7 @@ fn _archive {book:int} (book: int book): void =
               | ~$R.none() => ()
               | ~$R.some(numbers_now) =>
                 if same_shelf(numbers_now.shelf, Archived()) then let
-                  val () = _idb_delete(98, id_high, id_low)
+                  val () = _stored_data_delete(98, id_high, id_low)
                 in if open_key_get() = key then open_key_set(0) else () end
                 else ())
           end)
