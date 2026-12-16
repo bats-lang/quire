@@ -20,10 +20,9 @@ staload "epub_xml.sats"
 staload "entity.sats"
 staload "mem.sats"
 staload "clock.sats"
-staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 staload "stored_file.sats"
 staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
-staload BO = "wasm.bats-packages.dev/bridge/src/outside.sats"
+staload "outside_chain.sats"
 staload "storage.sats"
 staload "bookrec.sats"
 staload "indexrec.sats"
@@ -796,13 +795,13 @@ fn _stored_delete {letter:nat | letter < 256} (letter: int letter, id_high: int,
   val () = stored_delete(key_bytes, 15)
 in release_bytes(key_frozen, key_bytes) end
 
-(* Deletes the outside copy (the second IndexedDB database, bats-outside) under the key with this letter of book
-   (id_high, id_low), as _stored_delete does the store's (keyword: outside-copy) *)
-fn _idb_delete_outside {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
+(* Deletes the outside copy under the key with this letter of book (id_high, id_low) where it is kept (the app's
+   outside files, and in the app the IndexedDB copy of its earlier runs; in a browser bats-outside), as _stored_delete
+   does the store's (keyword: outside-copy) *)
+fn _delete_outside {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
   val key = lib_key(letter, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  (* ignored: a delete that fails leaves bytes nothing reads *)
-  val () = $P.finish<$IDB.stored>($BO.file_idb_delete_outside(key_bytes, 15), llam(_) => ())
+  val () = outside_book_delete(key_bytes, 15)
 in release_bytes(key_frozen, key_bytes) end
 
 (* Sets the shelf of the book at index, and keeps and shows the
@@ -855,7 +854,7 @@ fn _delete_book {index:int} (index: int index): void =
       val () = _stored_delete(104, nums.id_high, nums.id_low)
       val () = _stored_delete(118, nums.id_high, nums.id_low)
       (* the book's file is in both stores (keyword: outside-copy) *)
-      val () = _idb_delete_outside(98, nums.id_high, nums.id_low)
+      val () = _delete_outside(98, nums.id_high, nums.id_low)
     in _remove(index) end
 
 (* The index of the first book in the Trash from i on, or -1 *)

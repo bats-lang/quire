@@ -403,7 +403,7 @@ fn _store_file (id_high: Int, id_low: Int): $P.promise(file_kept, $P.Chained) = 
   val storing = _book_file_put(key_bytes)
   (* the outside copy beside it, for the renderer (keyword: outside-chain): a copy that is not stored leaves the book without
      book styles, as a book of the old library has none, so it is not the book's failure *)
-  val outside_storing = outside_book_idb_put(key_bytes, 15)
+  val outside_storing = outside_book_put(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
   val () = $P.finish<outside_put>(outside_storing, llam(_) => ())
 in storing end
@@ -1229,7 +1229,7 @@ in
         (* its outside copy into the slot first (keyword: outside-chain) *)
         val outside_key = lib_key(98, id_high, id_low)
         val @(outside_frozen, outside_bytes) = $A.freeze<byte>(outside_key)
-        val outside_getting = outside_book_idb_get(outside_bytes, 15)
+        val outside_getting = outside_book_get(outside_bytes, 15)
         val () = release_bytes(outside_frozen, outside_bytes)
       in
         $P.and_then<bool><book_opening>(outside_getting, llam(_) => let

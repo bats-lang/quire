@@ -10,6 +10,8 @@
 #use promise as P
 #use zip as Z
 #use xml-tree as X
+#use result as R
+#use str as S
 
 staload "book.sats"
 staload "ui.sats"
@@ -20,6 +22,9 @@ staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 staload DB = "wasm.bats-packages.dev/dom/src/book.sats"
 staload BO = "wasm.bats-packages.dev/bridge/src/outside.sats"
+staload SF = "wasm.bats-packages.dev/bridge/src/store_file.sats"
+staload SO = "wasm.bats-packages.dev/bridge/src/store_outside.sats"
+staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload CB = "css/src/book.sats"
 #use css as C
 
@@ -174,45 +179,166 @@ implement outside_book_pick (kind, file_index) =
     val () = $A.free<byte>($A.thaw<byte>(id_frozen))
   in $P.and_then<$BO.opened_outside><bool>(opening, llam(opened) => $P.ret<bool>(_after_open(opened))) end
 
-(* Whether the slot's file was stored in the second IndexedDB database (a type of this package's own, so a promise of it is
-   disposed here, not by an implement for bridge's stored) *)
+(* Whether the slot's file was stored: in the app the outside file of the app's own files, in a browser the second
+   IndexedDB database (a type of this package's own, so a promise of it is disposed here, not by an implement for
+   bridge's answers) *)
 #pub datatype outside_put =
   | OutsidePutStored of ()
   | OutsidePutNot of ()
 
 implement $P.dispose<outside_put>(_) = ()
 
-(* The slot's file stored in the second IndexedDB database under key *)
-#pub fn outside_book_idb_put {key_loc:agz}{key_size:pos}
+(* What the plugin said with an answer of the outside store, freed: bridge's own disposer is not seen from here, so
+   each constructor is named (keyword: outside-copy, quire#1474) *)
+fn _outside_said_free (said: $R.option([n:nat] $BD.dblob(n))): void =
+  case+ said of
+  | ~$R.some(blob) => $BD.blob_free(blob)
+  | ~$R.none() => ()
+
+(* A write of the outside store as an outside_put: written whole and renamed, or not kept (what was said is freed: a
+   copy that is not kept leaves the book without book styles, which is not the book's failure) *)
+fn _put_of_write (answer: $SF.store_write_answer): outside_put =
+  case+ answer of
+  | ~$SF.StoreWriteDone() => OutsidePutStored()
+  | ~$SF.StoreWriteNotHere() => OutsidePutNot()
+  | ~$SF.StoreWriteRejected(said) => let val () = _outside_said_free(said) in OutsidePutNot() end
+  | ~$SF.StoreRenameRejected(said) => let val () = _outside_said_free(said) in OutsidePutNot() end
+  | ~$SF.StoreWriteThrown(said) => let val () = _outside_said_free(said) in OutsidePutNot() end
+  | ~$SF.StoreWriteUnexpected(_) => OutsidePutNot()
+
+fn _delete_answer_free (answer: $SF.store_delete_answer): void =
+  case+ answer of
+  | ~$SF.StoreDeleteDone() => ()
+  | ~$SF.StoreDeleteNone() => ()
+  | ~$SF.StoreDeleteNotHere() => ()
+  | ~$SF.StoreDeleteRejected(said) => _outside_said_free(said)
+  | ~$SF.StoreDeleteThrown(said) => _outside_said_free(said)
+  | ~$SF.StoreDeleteUnexpected(_) => ()
+
+(* The file stored under key: in the app the outside file of the app's own files, which the WebView's eviction of
+   IndexedDB does not reach (keyword: outside-copy, quire#1474); in a browser the second IndexedDB database, as before *)
+fn _file_put {key_loc:agz}{key_size:pos}{n:nat}
+  (key: !$A.borrow(byte, key_loc, key_size), key_size: int key_size, file: !$BO.infile_outside(n)): $P.promise(outside_put, $P.Chained) =
+  if $BAPP.is_native_platform() then
+    $P.and_then<$SF.store_write_answer><outside_put>($SO.store_file_write_outside(key, key_size, file), llam(answer) =>
+      $P.ret<outside_put>(_put_of_write(answer)))
+  else
+    $P.and_then<$IDB.stored><outside_put>($BO.file_idb_put_outside(key, key_size, file), llam(status) =>
+      case+ status of
+      | $IDB.Stored() => $P.ret<outside_put>(OutsidePutStored())
+      | $IDB.NotStored() => $P.ret<outside_put>(OutsidePutNot()))
+
+(* The slot's file stored under key, where the outside copy is kept (keyword: outside-copy) *)
+#pub fn outside_book_put {key_loc:agz}{key_size:pos}
   (key: !$A.borrow(byte, key_loc, key_size), key_size: int key_size): $P.promise(outside_put, $P.Chained)
 
-implement outside_book_idb_put (key, key_size) = let
+implement outside_book_put (key, key_size) = let
   val held = _slot_take()
 in
   case+ held of
   | @OutsideHeld(file, _) => let
-      val stored = $BO.file_idb_put_outside(key, key_size, file)
+      val stored = _file_put(key, key_size, file)
       prval () = fold@(held)
       val () = _slot_replace(held)
-    in
-      $P.and_then<$IDB.stored><outside_put>(stored, llam(status) =>
-        case+ status of
-        | $IDB.Stored() => $P.ret<outside_put>(OutsidePutStored())
-        | $IDB.NotStored() => $P.ret<outside_put>(OutsidePutNot()))
-    end
+    in stored end
   | ~OutsideEmpty() => $P.ret<outside_put>(OutsidePutNot())
 end
 
-(* The file stored under key in the second IndexedDB database, into the slot: whether it was found *)
-#pub fn outside_book_idb_get {key_loc:agz}{key_size:pos}
-  (key: !$A.borrow(byte, key_loc, key_size), key_size: int key_size): $P.promise(bool, $P.Chained)
-
-implement outside_book_idb_get (key, key_size) =
+(* The file found under key in the second IndexedDB database, into the slot: whether it was found *)
+fn _idb_get {key_loc:agz}{key_size:pos}
+  (key: !$A.borrow(byte, key_loc, key_size), key_size: int key_size): $P.promise(bool, $P.Chained) =
   $P.and_then<$BO.file_lookup_outside><bool>($BO.file_idb_get_outside(key, key_size), llam(found) =>
     case+ found of
     | ~$BO.FoundOutside(file) => let val () = _slot_set(file) in $P.ret<bool>(true) end
     | ~$BO.NotFoundOutside() => let val () = outside_slot_clear() in $P.ret<bool>(false) end
     | ~$BO.LookupFailedOutside() => let val () = outside_slot_clear() in $P.ret<bool>(false) end)
+
+(* The outside copy an app of before kept in the second IndexedDB database under the key, into the slot: found there,
+   it is copied to the app's outside file of the key (keyword: outside-copy, quire#1474). A copy that is not kept leaves
+   the copy where it was, and is made again at the next read *)
+fn _idb_get_copied {lk:agz}{nk:pos} (key: $A.arr(byte, lk, nk), nk: int nk): $P.promise(bool, $P.Chained) = let
+  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
+  val reading = $BO.file_idb_get_outside(key_bytes, nk)
+  val () = $A.drop<byte>(key_frozen, key_bytes)
+  val key = $A.thaw<byte>(key_frozen)
+in
+  $P.and_then<$BO.file_lookup_outside><bool>(reading, llam(found) =>
+    case+ found of
+    | ~$BO.FoundOutside(file) => let
+        val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
+        (* the bytes are read when the call is made (the store's queue), so the file goes to the slot at once *)
+        val copying = $SO.store_file_write_outside(key_bytes, nk, file)
+        val () = $A.drop<byte>(key_frozen, key_bytes)
+        val () = $A.free<byte>($A.thaw<byte>(key_frozen))
+        (* ignored: the copy is read from IndexedDB either way, and a read copies it again *)
+        val () = $P.finish<$SF.store_write_answer>(copying, llam(answer) => let val _ = _put_of_write(answer) in () end)
+        val () = _slot_set(file)
+      in $P.ret<bool>(true) end
+    | ~$BO.NotFoundOutside() => let
+        val () = $A.free<byte>(key)
+        val () = outside_slot_clear()
+      in $P.ret<bool>(false) end
+    | ~$BO.LookupFailedOutside() => let
+        val () = $A.free<byte>(key)
+        val () = outside_slot_clear()
+      in $P.ret<bool>(false) end)
+end
+
+(* The outside copy in the app: the app's outside file, else the copy an app of before kept in IndexedDB. A read that
+   fails leaves the book without book styles, as a book of the old library has none, so it is said by no failure *)
+fn _app_get {lk:agz}{nk:pos | nk <= 1048576} (key: !$A.borrow(byte, lk, nk), nk: int nk): $P.promise(bool, $P.Chained) = let
+  val reading = $SO.store_file_read_outside(key, nk)
+  val kept_key = $A.alloc<byte>(nk)
+  val () = $S.copy_from_borrow(key, 0, nk, kept_key, 0, nk, nk)
+in
+  $P.and_then<$SO.store_read_outside_answer><bool>(reading, llam(answer) =>
+    case+ answer of
+    | ~$SO.StoreReadFoundOutside(file) => let
+        val () = $A.free<byte>(kept_key)
+        val () = _slot_set(file)
+      in $P.ret<bool>(true) end
+    | ~$SO.StoreReadNoneOutside() => _idb_get_copied(kept_key, nk)
+    | ~$SO.StoreReadNotHereOutside() => let
+        val () = $A.free<byte>(kept_key)
+        val () = outside_slot_clear()
+      in $P.ret<bool>(false) end
+    | ~$SO.StoreReadRejectedOutside(said) => let
+        val () = _outside_said_free(said)
+        val () = $A.free<byte>(kept_key)
+        val () = outside_slot_clear()
+      in $P.ret<bool>(false) end
+    | ~$SO.StoreReadThrownOutside(said) => let
+        val () = _outside_said_free(said)
+        val () = $A.free<byte>(kept_key)
+        val () = outside_slot_clear()
+      in $P.ret<bool>(false) end
+    | ~$SO.StoreReadUnexpectedOutside(_) => let
+        val () = $A.free<byte>(kept_key)
+        val () = outside_slot_clear()
+      in $P.ret<bool>(false) end)
+end
+
+(* The file stored under key, into the slot: whether it was found (keyword: outside-copy) *)
+#pub fn outside_book_get {key_loc:agz}{key_size:pos | key_size <= 1048576}
+  (key: !$A.borrow(byte, key_loc, key_size), key_size: int key_size): $P.promise(bool, $P.Chained)
+
+implement outside_book_get (key, key_size) =
+  if $BAPP.is_native_platform() then _app_get(key, key_size)
+  else _idb_get(key, key_size)
+
+(* Deletes the outside copy under key where it is kept, and in the app the copy an app of before kept in IndexedDB
+   under it, so that copy is not read in its place (keyword: outside-copy) *)
+#pub fn outside_book_delete {key_loc:agz}{key_size:pos}
+  (key: !$A.borrow(byte, key_loc, key_size), key_size: int key_size): void
+
+implement outside_book_delete (key, key_size) = let
+  (* ignored: a delete that fails leaves bytes nothing reads *)
+  val () = $P.finish<$IDB.stored>($BO.file_idb_delete_outside(key, key_size), llam(_) => ())
+in
+  if $BAPP.is_native_platform() then
+    $P.finish<$SF.store_delete_answer>($SO.store_file_delete_outside(key, key_size), llam(answer) => _delete_answer_free(answer))
+  else ()
+end
 
 (* An entry of the file in the slot, [offset, offset + size) of it, read as outside cells, decompressed by the browser when method says
    and taken as text against the sum (want_high, want_low); none when there is no slot file of file_size bytes, or the entry is over 1 MiB *)
