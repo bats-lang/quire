@@ -35,7 +35,7 @@ staload "wordimage.sats"
 staload "wordstore.sats"
 staload "words_rules.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
-staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 
@@ -182,7 +182,7 @@ fun _forget_old {count:nat} .<count>. (words: stored_words(count), now: Int): vo
       val () = word_image_free(image)
       val () = (if numbers.deleted > 0 then
           (if now - numbers.deleted > words_tombstone_minutes() then
-            $P.finish<$IDB.stored>(wordstore_forget(id_high, id_low), llam(_) => ())
+            $P.finish<$KV.kv_stored>(wordstore_forget(id_high, id_low), llam(stored) => kv_stored_free(stored))
             (* ignored: a tombstone that stays is dropped at the next start (keyword: vocabulary) *)
           else ())
         else ())

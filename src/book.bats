@@ -286,9 +286,7 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
   | NothingStored of ()
   | StoredUnreadable of ()
 
-#pub fn lookup_bytes (found: $IDB.lookup): stored_bytes
-
-(* The same of what bridge's kv read (keyword: kv-store, quire#1458) *)
+(* What bridge's kv read, as stored bytes (keyword: kv-store, quire#1458) *)
 #pub fn kv_lookup_bytes (found: $KV.kv_lookup): stored_bytes
 
 (* The arena a piece of piece_size bytes at arena_loc came from: the
@@ -778,18 +776,6 @@ implement take_blob (payload) =
   case+ $EV.event_take(payload) of
   | ~$R.none() => NoBlobBytes()
   | ~$R.some(blob) => _blob_bytes(blob)
-
-implement lookup_bytes (found) =
-  case+ found of
-  | ~$IDB.Found(blob) =>
-    if $BD.blob_len(blob) <= 0 then let val () = $BD.blob_free(blob) in NothingStored() end
-    else (case+ _blob_bytes(blob) of
-      | ~BlobBytes(bytes, n) => StoredBytes(bytes, n)
-      (* over 1 MiB: not one of the reader's records, and not to be
-         saved over *)
-      | ~NoBlobBytes() => StoredUnreadable())
-  | ~$IDB.Absent() => NothingStored()
-  | ~$IDB.Unreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in StoredUnreadable() end
 
 implement kv_lookup_bytes (found) =
   case+ found of

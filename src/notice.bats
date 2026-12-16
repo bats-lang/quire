@@ -1098,8 +1098,6 @@ val _save_failure_told = ref<bool>(false)
    book, and says to free space too): it waits for a later failure *)
 #pub fn save_failed (): void
 
-#pub fn save_checked {s:$P.promise_state} (saving: $P.promise($IDB.stored, s)): void
-
 (* An answer of kv's write, freed: bridge's own disposer is not seen from here, so each constructor is named
    (keyword: kv-store, quire#1458) *)
 #pub fn kv_stored_free (stored: $KV.kv_stored): void
@@ -1121,9 +1119,8 @@ implement kv_stored_free (stored) =
   | ~$KV.KvJournalMalformed() => ()
   | ~$KV.KvWriteUnexpected(_) => ()
 
-(* The same for a write through bridge's kv (keyword: kv-store, quire#1458): each write that was not kept is
-   said as save_failed says it, once a session; that message names no cause (as for IndexedDB's NotStored), so
-   what the plugin said is freed with it *)
+(* Ends a write through bridge's kv (keyword: kv-store, quire#1458): each write that was not kept is said as
+   save_failed says it, once a session; that message names no cause, so what the plugin said is freed with it *)
 #pub fn kv_save_checked {s:$P.promise_state} (saving: $P.promise($KV.kv_stored, s)): void
 
 implement save_failed () =
@@ -1132,11 +1129,6 @@ implement save_failed () =
   else let
     val () = !_save_failure_told := true
   in notice_say(StorageFull()) end
-
-implement save_checked (saving) = $P.finish<$IDB.stored>(saving, llam(status) =>
-  case+ status of
-  | $IDB.Stored() => ()
-  | $IDB.NotStored() => save_failed())
 
 implement kv_save_checked (saving) = $P.finish<$KV.kv_stored>(saving, llam(status) =>
   case+ status of

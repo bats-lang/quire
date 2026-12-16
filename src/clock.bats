@@ -18,7 +18,8 @@
 
 staload "book.sats"
 staload "mem.sats"
-staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload "notice.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
 
 (* 2025-01-01T00:00Z in minutes since the epoch: no stamp is before it *)
@@ -44,7 +45,7 @@ fn _keep (): void = let
   (* ignored: each change keeps its own stamp with it, and the next
      stamp is at least the minute it is made in, so a latest stamp not
      stored costs at most an order among changes of the same minute *)
-  val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 5, record_bytes, 4), llam(_) => ())
+  val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 5, record_bytes, 4), llam(stored) => kv_stored_free(stored))
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(record_frozen, record_bytes) end
 
@@ -95,13 +96,13 @@ implement stamp_seen (stamp) =
 #pub fn stamp_load (): void
 implement stamp_load () = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_key())
-  val pending = $IDB.idb_get(key_bytes, 5)
+  val pending = $KV.kv_get(key_bytes, 5)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(pending, llam(found) => let
+  $P.finish<$KV.kv_lookup>(pending, llam(found) => let
     (* one that could not be read is taken as none: a stamp only orders
        changes, and the latest is kept as they are made *)
-    val () = (case+ lookup_bytes(found) of
+    val () = (case+ kv_lookup_bytes(found) of
       | ~NothingStored() => ()
       | ~StoredUnreadable() => ()
       | ~StoredBytes(record, n) =>

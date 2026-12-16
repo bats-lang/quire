@@ -29,6 +29,8 @@ staload "mem.sats"
 staload "library.sats"
 staload "stored_key.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
+staload "notice.sats"
 
 (* The book the tab opened and the file it opened (the halves of the
    file's id) *)
@@ -51,8 +53,8 @@ in byte0 + byte1 * 256 + byte2 * 65536 + high * 16777216 end
 
 (* The file the stored version names, as two halves: the book's own when
    none is kept *)
-fn _file_of (found: $IDB.lookup, book_high: Int, book_low: Int): @(Int, Int) =
-  case+ lookup_bytes(found) of
+fn _file_of (found: $KV.kv_lookup, book_high: Int, book_low: Int): @(Int, Int) =
+  case+ kv_lookup_bytes(found) of
   | ~NothingStored() => @(book_high, book_low)
   (* a read that failed says nothing of the file: the tab goes on *)
   | ~StoredUnreadable() => @(book_high, book_low)
@@ -76,10 +78,10 @@ implement file_version_remember (id_high, id_low) = let
   val () = !_file_low := id_low
   val () = !_remembered := true
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_key_of(id_high, id_low))
-  val stored = $IDB.idb_get(key_bytes, 15)
+  val stored = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(stored, llam(found) => let
+  $P.finish<$KV.kv_lookup>(stored, llam(found) => let
     val @(file_high, file_low) = _file_of(found, id_high, id_low)
   in
     (* only while the same book is the one remembered *)
@@ -107,10 +109,10 @@ implement file_version_changed () =
     val opened_high = !_file_high
     val opened_low = !_file_low
     val @(key_frozen, key_bytes) = $A.freeze<byte>(_key_of(id_high, id_low))
-    val stored = $IDB.idb_get(key_bytes, 15)
+    val stored = $KV.kv_get(key_bytes, 15)
     val () = release_bytes(key_frozen, key_bytes)
   in
-    $P.and_then<$IDB.lookup><int>(stored, llam(found) => let
+    $P.and_then<$KV.kv_lookup><int>(stored, llam(found) => let
       val @(file_high, file_low) = _file_of(found, id_high, id_low)
     in
       (* the book that is open may be another by now, and then there is nothing to say *)
@@ -131,7 +133,7 @@ fn _write (id_high: Int, id_low: Int, file_high: Int, file_low: Int): void = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_key_of(id_high, id_low))
   (* ignored: a record not kept leaves another tab reading the old file until
      it is reopened, which is the state before this record *)
-  val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 15, record_bytes, 8), llam(_) => ())
+  val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 15, record_bytes, 8), llam(stored) => kv_stored_free(stored))
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(record_frozen, record_bytes) end
 
@@ -145,7 +147,7 @@ implement file_version_store (id_high, id_low, file_high, file_low) =
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_key_of(id_high, id_low))
       (* ignored: a record not deleted names the file the book was replaced with
          before, and a tab then leaves a book it need not *)
-      val () = $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 15), llam(_) => ())
+      val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
     in release_bytes(key_frozen, key_bytes) end
     else _write(id_high, id_low, file_high, file_low))
   else _write(id_high, id_low, file_high, file_low)

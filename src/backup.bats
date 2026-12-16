@@ -850,7 +850,7 @@ implement backup_orphan_put (id_high, id_low, numbers) = let
   val () = _orphan_write(record, numbers, 0)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-  val () = save_checked($IDB.idb_put(key_bytes, 15, record_bytes, 4 + 4 * RECORD_NUMBERS))
+  val () = kv_save_checked($KV.kv_put(key_bytes, 15, record_bytes, 4 + 4 * RECORD_NUMBERS))
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(record_frozen, record_bytes) end
 
@@ -925,11 +925,11 @@ end
 
 implement backup_claim (id_high, id_low) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-  val pending = $IDB.idb_get(key_bytes, 15)
+  val pending = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(pending, llam(found) =>
-    case+ lookup_bytes(found) of
+  $P.finish<$KV.kv_lookup>(pending, llam(found) =>
+    case+ kv_lookup_bytes(found) of
     | ~NothingStored() => ()
     (* kept, claimed on a later import: nothing is lost by waiting *)
     | ~StoredUnreadable() => ()
@@ -945,7 +945,7 @@ in
         val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
         (* ignored: a record not deleted is applied again only if the
            book is imported again, which is harmless *)
-        val () = $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 15), llam(_) => ())
+        val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
       in release_bytes(key_frozen, key_bytes) end)
 end
 
