@@ -89,6 +89,7 @@
       "inflate-responsive.spec.js",
       "library-grouping.spec.js",
       "library-records.spec.js",
+      "store-files.spec.js",
       "library.spec.js",
       "look.spec.js",
       "math-layout.spec.js",
