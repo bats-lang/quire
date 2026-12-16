@@ -3741,7 +3741,8 @@ in
            for, and the sync screen comes over it as the sign-in ends *)
         val () = (if sync_returning() then _settings_open() else ())
       in $P.ret<int>(view) end)
-    end))
+    end)
+  end)
 end
 
 (* Try again: the library is read again, once (#374). It repeats the one
