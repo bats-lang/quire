@@ -999,9 +999,9 @@ in
         val place_cfi = $A.alloc<byte>(256)
         val place_cfi_len = _orphan_cfi_read(record, n, place_cfi)
         val () = $A.free<byte>(record)
-        (* the place's CFI is the kept one, saved with the numbers (keyword: place-cfi) *)
-        val book_index = lib_find(id_high, id_low)
-        val () = (if book_index >= 0 then lib_place_cfi_set(book_index, place_cfi, place_cfi_len) else ())
+        (* the place's CFI is the kept one, saved with the numbers; no book (-1) sets nothing. Not in an if: a branch
+           that takes the buffer by ! loses its address's agz at the join (keyword: place-cfi) *)
+        val () = lib_place_cfi_set(lib_find(id_high, id_low), place_cfi, place_cfi_len)
         val () = $A.free<byte>(place_cfi)
         val () = _claim_apply(id_high, id_low, numbers)
         val () = $A.free<Int>(numbers)
@@ -1357,6 +1357,14 @@ fn _report_day (): void = let
 in !_report := @{
   books = before.books, files_missing = before.files_missing, notes = before.notes, settings = before.settings, days = before.days + 1 } end
 
+(* The CFI of a restored book's place set (book_index >= 0, when its place is taken) or kept with its numbers under its
+   "o" key. A function of its own: the buffer is its universal, whose agz an if's branches keep (keyword: place-cfi) *)
+fn _place_cfi_restored {book_index:int}{numbers_loc,cfi_loc:agz}{cfi_len:nat | cfi_len < 256}
+  (book_index: int book_index, place_taken: bool, id_high: int, id_low: int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
+   place_cfi: !$A.arr(byte, cfi_loc, 256), place_cfi_len: int cfi_len): void =
+  if book_index >= 0 then (if place_taken then lib_place_cfi_set(book_index, place_cfi, place_cfi_len) else ())
+  else backup_orphan_put(id_high, id_low, numbers, place_cfi, place_cfi_len)
+
 (* Puts a book's state back from numbers (the book object at start): into
    the library when the book is there, else kept under its "o" key, with
    its place's CFI when its place is taken; its annotations from the
@@ -1379,10 +1387,9 @@ fn _restore_book {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | star
     (* the CFI goes with the place: the backup's when its place is taken (keyword: place-cfi) *)
     val place_cfi = $A.alloc<byte>(256)
     val place_cfi_len = backup_book_place_cfi(buf, n, start, place_cfi)
-    val () = (if book_index >= 0 then let
-        val () = backup_apply_numbers(book_index, numbers, (case+ mode of FromFile() => false | PutBack() => true))
-      in if place_taken then lib_place_cfi_set(book_index, place_cfi, place_cfi_len) else () end
-      else backup_orphan_put(id_high, id_low, numbers, place_cfi, place_cfi_len))
+    val () = (if book_index >= 0
+      then backup_apply_numbers(book_index, numbers, (case+ mode of FromFile() => false | PutBack() => true)) else ())
+    val () = _place_cfi_restored(book_index, place_taken, id_high, id_low, numbers, place_cfi, place_cfi_len)
     val () = $A.free<byte>(place_cfi)
     val () = _report_book(book_index >= 0)
     val () = (if annotations >= 0 then let

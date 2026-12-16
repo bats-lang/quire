@@ -3109,6 +3109,16 @@ in
       in $A.free<Int>(own) end)
 end
 
+(* The book read taken when its object closed, with the CFI of its place. A function of its own: the buffer is its
+   universal, whose agz an if's branches keep (keyword: place-cfi) *)
+fn _book_take_closed {numbers_loc,cfi_loc:agz}{cfi_len:nat | cfi_len < 256}
+  (closed: bool, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int,
+   place_cfi: !$A.arr(byte, cfi_loc, 256), place_cfi_len: int cfi_len): void =
+  if closed then let
+    val () = backup_numbers_seen(numbers)
+  in _book_take(numbers, id_high, id_low, place_cfi, place_cfi_len) end
+  else ()
+
 (* The book at file[start] read into numbers and taken *)
 fn _book_read_take {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | start < n}
   (file: !$A.arrx(byte, l, n, owner), n: int n, start: int start, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
@@ -3119,10 +3129,7 @@ fn _book_read_take {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | st
   val () = backup_numbers_reading(numbers, ~1, ~1)
   val place_cfi = $A.alloc<byte>(256)
   val place_cfi_len = backup_book_place_cfi(file, n, start, place_cfi)
-  val () = (if closed then let
-      val () = backup_numbers_seen(numbers)
-    in _book_take(numbers, id_high, id_low, place_cfi, place_cfi_len) end
-    else ())
+  val () = _book_take_closed(closed, numbers, id_high, id_low, place_cfi, place_cfi_len)
 in $A.free<byte>(place_cfi) end
 
 (* The file's books' numbers, taken: a library book's merged with its
