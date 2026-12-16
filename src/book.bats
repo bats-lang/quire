@@ -384,11 +384,11 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
 (* A stored book being reopened, held by the reopen and not by the book cell (quire#1448, keyword: reopen-held): its file
    and index, read with book_held_read and put in the cell by book_held_open, which cannot find the cell taken by another
    book, so a reopen has no NotFinished *)
-#pub datavtype book_held(file_size:int) =
+#pub datavtype book_held(file_size:pos) =
   | BookHeld(file_size) of ($BF.infile(file_size), int file_size, book_index(file_size))
 
 (* What book_hold made of a file: the book held, or not an archive (its file closed; book_refusal says why) *)
-#pub datavtype book_hold_made(file_size:int) =
+#pub datavtype book_hold_made(file_size:pos) =
   | HoldMade(file_size) of book_held(file_size)
   | HoldNotArchive(file_size) of ()
 
@@ -404,7 +404,7 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
   (held: book_held(file_size), data_offset: int data_offset, data_size: int data_size, method: $Z.compression, name_offset: int name_offset, name_len: int name_len): void
 
 (* The held book let go: its file closed *)
-#pub fn book_held_close {file_size:int} (held: book_held(file_size)): void
+#pub fn book_held_close {file_size:pos} (held: book_held(file_size)): void
 
 val _book = ref<open_book>(NoBook())
 
