@@ -783,6 +783,35 @@ in
   in notice_say_part(reader_chapter_asked()) end
 end
 
+(* A stored book's reopen that failed for a cause of its own: the library, with the notice of that cause (quire#1448) *)
+fn _reopen_failed_shown {c:int | 2 <= c; c <= 10} (opening: book_opening(c)): $P.promise(opened, $P.Chained) = let
+  val () = _show_library()
+  val () = notice_say_reopen(reopen_failure_of(opening), lib_count())
+in $P.ret<opened>(OpenedInLibrary()) end
+
+(* How a stored book's reopen went, each outcome its own (quire#1448): the book read from its place; or the library, with
+   the notice of the outcome *)
+fn _reopen_answered {c:int}
+  (opening: book_opening(c), id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool)
+  : $P.promise(opened, $P.Chained) =
+  case+ opening of
+  | BookOpened() => $P.and_then<int><opened>(annot_load(id_high, id_low), llam(_) =>
+    $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome))))
+  (* a passing failure of storage: importing again is not the fix *)
+  | BookFileUnreadable() => let
+      val () = _show_library()
+      val () = notice_say(BookStorageFailed())
+    in $P.ret<opened>(OpenedInLibrary()) end
+  | BookNotStored() => _reopen_failed_shown(opening)
+  | BookFileEmpty() => _reopen_failed_shown(opening)
+  | BookNoContainer() => _reopen_failed_shown(opening)
+  | BookSplitArchive() => _reopen_failed_shown(opening)
+  | BookOtherCompression() => _reopen_failed_shown(opening)
+  | BookContainerNotRead() => _reopen_failed_shown(opening)
+  | BookNoPackagePath() => _reopen_failed_shown(opening)
+  | BookNoPackage() => _reopen_failed_shown(opening)
+  | BookPackageNotRead() => _reopen_failed_shown(opening)
+
 fn _open_book {book:int} (book: int book, cause: opening_cause): void =
   case+ lib_nums(book) of
   | ~$R.none() => ()
@@ -831,19 +860,8 @@ fn _open_book {book:int} (book: int book, cause: opening_cause): void =
           $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome)))), llam(result) =>
           _opened_checked(result))
       else
-        $P.finish<opened>($P.and_then<book_opening><opened>(open_stored(book_numbers.key, id_high, id_low), llam(opening) =>
-          case+ opening of
-          | BookFileMissing() => let
-              val () = _show_library()
-              val () = notice_say_book_lost(lib_count())
-            in $P.ret<opened>(OpenedInLibrary()) end
-          (* a passing failure of storage: importing again is not the fix *)
-          | BookFileUnreadable() => let
-              val () = _show_library()
-              val () = notice_say(BookStorageFailed())
-            in $P.ret<opened>(OpenedInLibrary()) end
-          | BookOpened() => $P.and_then<int><opened>(annot_load(id_high, id_low), llam(_) =>
-            $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome))))), llam(result) =>
+        $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(book_numbers.key, id_high, id_low), llam(opening) =>
+          _reopen_answered(opening, id_high, id_low, chapter, page, pages, anchor, unread)), llam(result) =>
           _opened_checked(result))
     end
 
