@@ -573,13 +573,13 @@ fn _fetch {letter:nat | letter < 256} (letter: int letter, id: int, cell: ref(fi
   val stored = stored_file_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$BF.file_lookup><int>(stored, llam(found) =>
+  $P.and_then<stored_lookup><int>(stored, llam(found) =>
     case+ found of
-    | ~$BF.FileAbsent() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end
+    | ~StoredFileAbsent() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end
     (* not read: the dictionary stays unopened, and is read again at
        the next lookup *)
-    | ~$BF.FileUnreadable() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end
-    | ~$BF.FileFound(file) =>
+    | ~StoredFileUnreadable() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end
+    | ~StoredFileFound(file) =>
       if !_reading <> reading then let val () = $BF.file_close(file) in $P.ret<int>(0) end
       else let
         val size = $BF.file_size(file)

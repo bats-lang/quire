@@ -31,6 +31,12 @@ staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 
 #pub fn file_kept_free (kept: file_kept): void
 
+(* What stored_file_get found: bridge's file_lookup, owned here so a chain can carry it (dispose is quire's) *)
+#pub datavtype stored_lookup =
+  | StoredFileFound of ([n:nat] $BF.infile(n))
+  | StoredFileAbsent of ()
+  | StoredFileUnreadable of ()
+
 (* Bytes read whole written as the app's file of the key *)
 #pub fn whole_put {lk:agz}{nk:pos} (key: !$A.borrow(byte, lk, nk), nk: int nk, whole: whole_bytes): $P.promise(file_kept, $P.Chained)
 
@@ -41,7 +47,7 @@ staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 #pub fn stored_file_put {lk:agz}{nk:pos}{n:nat} (key: !$A.borrow(byte, lk, nk), nk: int nk, f: !$BF.infile(n)): $P.promise(file_kept, $P.Chained)
 
 (* The file stored under the key (by stored_file_put, or by the book's own store), as a file JS holds *)
-#pub fn stored_file_get {lk:agz}{nk:pos | nk <= 1048576} (key: !$A.borrow(byte, lk, nk), nk: int nk): $P.promise($BF.file_lookup, $P.Chained)
+#pub fn stored_file_get {lk:agz}{nk:pos | nk <= 1048576} (key: !$A.borrow(byte, lk, nk), nk: int nk): $P.promise(stored_lookup, $P.Chained)
 
 (* Deletes the key where the store keeps it, and in the app the copy an app of before kept in IndexedDB under it,
    so that copy is not read in its place (stored_file_get) *)
@@ -57,6 +63,12 @@ implement file_kept_free (kept) =
   | ~FileNotKeptNoBook() => ()
 
 implement $P.dispose<file_kept>(kept) = file_kept_free(kept)
+
+implement $P.dispose<stored_lookup>(found) =
+  case+ found of
+  | ~StoredFileFound(file) => $BF.file_close(file)
+  | ~StoredFileAbsent() => ()
+  | ~StoredFileUnreadable() => ()
 
 implement whole_put (key, nk, whole) =
   case+ whole of
@@ -87,26 +99,26 @@ implement stored_file_put (key, nk, f) =
   else idb_file_kept($BF.file_idb_put(key, nk, f))
 
 (* A file read from the store as content: a file JS holds, made from its bytes *)
-fn _file_of_content (content: stored_content): $BF.file_lookup =
+fn _file_of_content (content: stored_content): stored_lookup =
   case+ content of
   | ~StoredContent(owner, piece, size) => let
       val @(piece_frozen, piece_bytes) = $A.freeze<byte>(piece)
       val file = $BF.file_store(piece_bytes, size)
       val () = $A.drop<byte>(piece_frozen, piece_bytes)
       val () = piece_free(owner, $A.thaw<byte>(piece_frozen))
-    in $BF.FileFound(file) end
-  | ~NoStoredContent() => $BF.FileAbsent()
-  | ~ContentUnreadable() => $BF.FileUnreadable()
+    in StoredFileFound(file) end
+  | ~NoStoredContent() => StoredFileAbsent()
+  | ~ContentUnreadable() => StoredFileUnreadable()
 
 (* The file an app of before kept in IndexedDB under the key: found there, it is copied to the app's file of the
    key as it is read. A copy that is not kept leaves the file where it was, and is made again at the next read *)
-fn _file_of_idb {lk:agz}{nk:pos} (key: $A.arr(byte, lk, nk), nk: int nk): $P.promise($BF.file_lookup, $P.Chained) = let
+fn _file_of_idb {lk:agz}{nk:pos} (key: $A.arr(byte, lk, nk), nk: int nk): $P.promise(stored_lookup, $P.Chained) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
   val reading = $BF.file_idb_get(key_bytes, nk)
   val () = $A.drop<byte>(key_frozen, key_bytes)
   val key = $A.thaw<byte>(key_frozen)
 in
-  $P.and_then<$BF.file_lookup><$BF.file_lookup>(reading, llam(found) =>
+  $P.and_then<$BF.file_lookup><stored_lookup>(reading, llam(found) =>
     case+ found of
     | ~$BF.FileFound(file) => let
         val whole = file_whole(file)
@@ -115,27 +127,27 @@ in
         val () = release_bytes(key_frozen, key_bytes)
         (* ignored: the file is read from IndexedDB either way, and a read copies it again *)
         val () = $P.finish<file_kept>(copying, llam(kept) => file_kept_free(kept))
-      in $P.ret<$BF.file_lookup>($BF.FileFound(file)) end
-    | ~$BF.FileAbsent() => let val () = $A.free<byte>(key) in $P.ret<$BF.file_lookup>($BF.FileAbsent()) end
-    | ~$BF.FileUnreadable() => let val () = $A.free<byte>(key) in $P.ret<$BF.file_lookup>($BF.FileUnreadable()) end)
+      in $P.ret<stored_lookup>(StoredFileFound(file)) end
+    | ~$BF.FileAbsent() => let val () = $A.free<byte>(key) in $P.ret<stored_lookup>(StoredFileAbsent()) end
+    | ~$BF.FileUnreadable() => let val () = $A.free<byte>(key) in $P.ret<stored_lookup>(StoredFileUnreadable()) end)
 end
 
 (* The file in the app: the app's file, else the copy an app of before kept in IndexedDB *)
-fn _file_kv_get {lk:agz}{nk:pos | nk <= 1048576} (key: !$A.borrow(byte, lk, nk), nk: int nk): $P.promise($BF.file_lookup, $P.Chained) = let
+fn _file_kv_get {lk:agz}{nk:pos | nk <= 1048576} (key: !$A.borrow(byte, lk, nk), nk: int nk): $P.promise(stored_lookup, $P.Chained) = let
   val reading = $KV.kv_get(key, nk)
   val kept_key = $A.alloc<byte>(nk)
   val () = $S.copy_from_borrow(key, 0, nk, kept_key, 0, nk, nk)
 in
-  $P.and_then<$KV.kv_lookup><$BF.file_lookup>(reading, llam(found) =>
+  $P.and_then<$KV.kv_lookup><stored_lookup>(reading, llam(found) =>
     case+ found of
     | ~$KV.KvFound(blob) => let
         val () = $A.free<byte>(kept_key)
-      in $P.ret<$BF.file_lookup>(_file_of_content(kv_lookup_content($KV.KvFound(blob)))) end
+      in $P.ret<stored_lookup>(_file_of_content(kv_lookup_content($KV.KvFound(blob)))) end
     | ~$KV.KvAbsent() => _file_of_idb(kept_key, nk)
     | ~$KV.KvUnreadable(cause) => let
         val () = $KV.kv_cause_free(cause)
         val () = $A.free<byte>(kept_key)
-      in $P.ret<$BF.file_lookup>($BF.FileUnreadable()) end)
+      in $P.ret<stored_lookup>(StoredFileUnreadable()) end)
 end
 
 implement stored_delete (key, nk) = let

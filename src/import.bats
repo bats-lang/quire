@@ -1221,11 +1221,11 @@ fn _open_stored_once (key: int, id_high: Int, id_low: Int): $P.promise(book_open
   val stored = stored_file_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$BF.file_lookup><book_opening>(stored, llam(found) =>
+  $P.and_then<stored_lookup><book_opening>(stored, llam(found) =>
     case+ found of
-    | ~$BF.FileAbsent() => $P.ret<book_opening>(BookFileMissing())
-    | ~$BF.FileUnreadable() => $P.ret<book_opening>(BookFileUnreadable())
-    | ~$BF.FileFound(book_file) => let
+    | ~StoredFileAbsent() => $P.ret<book_opening>(BookFileMissing())
+    | ~StoredFileUnreadable() => $P.ret<book_opening>(BookFileUnreadable())
+    | ~StoredFileFound(book_file) => let
         (* its outside copy into the slot first (keyword: outside-chain) *)
         val outside_key = lib_key(98, id_high, id_low)
         val @(outside_frozen, outside_bytes) = $A.freeze<byte>(outside_key)
