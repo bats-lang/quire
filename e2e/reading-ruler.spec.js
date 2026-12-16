@@ -12,6 +12,8 @@ import {
   librarySettings, settingsButton, restoreInput, clockNow, touchPath,
 } from './helpers.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const sentences = k => `Sentence ${k} one is said here. Then comes a second one, which is a little longer than the first. Last of the three ends.`;
 // the first paragraph is long, so its lines are alike: a ruler of five lines lies inside it
 const paragraphs = `<p>${sentences(0)} ${'lorem ipsum dolor sit amet '.repeat(60)}</p>`

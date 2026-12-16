@@ -1046,6 +1046,28 @@ class ListedFixtures(unittest.TestCase):
                 self.module().listed_fixtures(['a'], '/r', {}, self.bats(f'accept/x\n{line}\n'))
 
 
+class SettingsParallel(unittest.TestCase):
+    """parallel-tests (quire#1468): a settings group's spec file lets each test take a worker's turn."""
+
+    CONFIGURE = "test.describe.configure({ mode: 'parallel' });"
+
+    def settings_specs(self):
+        return [name for group, members in GROUPS['e2e'].items() if group.startswith('settings') for name in members]
+
+    def test_the_settings_specs_are_found(self):
+        self.assertGreater(len(self.settings_specs()), 0)
+
+    def test_every_settings_spec_schedules_its_tests_one_at_a_time(self):
+        for name in self.settings_specs():
+            with self.subTest(name):
+                self.assertIn(self.CONFIGURE, (ROOT / 'e2e' / name).read_text())
+
+    def test_no_settings_spec_asks_for_serial_order(self):
+        for name in self.settings_specs():
+            with self.subTest(name):
+                self.assertNotIn("mode: 'serial'", (ROOT / 'e2e' / name).read_text())
+
+
 class SettingsShard(unittest.TestCase):
     """quire#1454 (keyword: settings shard): the settings group of e2e specs is split so each part's summed per-test time,
     taken from the slower hosted machine's run (tests/static/settings-timings.json), is within 25% of the others', and

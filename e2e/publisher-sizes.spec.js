@@ -20,6 +20,8 @@ import {
 } from './helpers.js';
 import { sizeBooks } from './size-books.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const respectSwitch = page => readingSettings(page).getByRole('button', { name: 'Respect the publisher\'s sizes', exact: true });
 
 /** The Size setting, from the reading settings' Look tab */
