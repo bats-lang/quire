@@ -908,23 +908,53 @@ in
     place_declined = before.place_declined, progress_weighted = progress_weighted, text_directions = before.text_directions, want_to_read = before.want_to_read, want_modified = before.want_modified }))
 end
 
-(* Library book id_high, id_low (when it is there) takes the numbers *)
-fn _claim_apply {numbers_loc:agz} (id_high: Int, id_low: Int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void = let
-  val book_index = lib_find(id_high, id_low)
-in
-  if book_index >= 0 then let
-    val () = backup_apply_numbers(book_index, numbers, true)
-    val () = lib_save()
-  in lib_render() end
-  else ()
-end
+(* The records a backup (or sync) kept for books not in the library, read for the imports under way, each with its
+   book's id, until the import that adds the book takes its own in the step that adds it (keyword: claim-before-add,
+   quire#1474) *)
+datavtype claims(int) =
+  | ClaimsNil(0) of ()
+  | {l:agz}{count:nat} ClaimsCons(count + 1) of (Int, Int, $A.arr(Int, l, BOOK_NUMBERS), claims(count))
 
-(* A book just imported takes the record a backup (or sync) kept for
-   it; the promise ends once it is taken, so the import shows the book only then and the reader
-   cannot open it before its place is there (keyword: kv-store, quire#1474) *)
-#pub fn backup_claim (id_high: Int, id_low: Int): $P.promise(int, $P.Chained)
+vtypedef claims_held = [count:nat] claims(count)
 
-implement backup_claim (id_high, id_low) = let
+fun _claims_free {count:nat} .<count>. (held: claims(count)): void =
+  case+ held of
+  | ~ClaimsNil() => ()
+  | ~ClaimsCons(_, _, numbers, rest) => let val () = $A.free<Int>(numbers) in _claims_free(rest) end
+
+val _claims = ref<claims_held>(ClaimsNil())
+
+fn _claims_swap (next: claims_held): claims_held = let
+  var previous: claims_held = next
+  val () = ref_exch_elt<claims_held>(_claims, previous)
+in previous end
+
+(* What a book's claim was: its numbers, or none read for it *)
+datavtype claim_found =
+  | ClaimNotFound of ()
+  | {l:agz} ClaimFound of ($A.arr(Int, l, BOOK_NUMBERS))
+
+(* The claim of book id_high, id_low taken out of held (the first, the latest read), and the rest *)
+fun _claims_out {count:nat} .<count>. (held: claims(count), id_high: Int, id_low: Int): @(claim_found, claims_held) =
+  case+ held of
+  | ~ClaimsNil() => @(ClaimNotFound(), ClaimsNil())
+  | ~ClaimsCons(high, low, numbers, rest) =>
+    if high = id_high then (if low = id_low then @(ClaimFound(numbers), rest)
+      else let val @(found, others) = _claims_out(rest, id_high, id_low) in @(found, ClaimsCons(high, low, numbers, others)) end)
+    else let val @(found, others) = _claims_out(rest, id_high, id_low) in @(found, ClaimsCons(high, low, numbers, others)) end
+
+(* The claim of book id_high, id_low, out of the claims held *)
+fn _claim_taken (id_high: Int, id_low: Int): claim_found = let
+  val @(found, rest) = _claims_out(_claims_swap(ClaimsNil()), id_high, id_low)
+  val () = _claims_free(_claims_swap(rest))
+in found end
+
+(* The record a backup (or sync) kept for book id_high, id_low, read and held for its import, which takes it as it adds
+   the book (backup_claim_take): read before the book is in the library, so no screen shows the book without it and the
+   reader cannot open it at its start and save that over it (keyword: claim-before-add, quire#1474) *)
+#pub fn backup_claim_read (id_high: Int, id_low: Int): $P.promise(int, $P.Chained)
+
+implement backup_claim_read (id_high, id_low) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
   val pending = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
@@ -941,15 +971,35 @@ in
           val numbers = backup_numbers_new()
           val () = _orphan_read(record, n, numbers)
           val () = $A.free<byte>(record)
-          val () = _claim_apply(id_high, id_low, numbers)
-          val () = $A.free<Int>(numbers)
-          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-          (* ignored: a record not deleted is applied again only if the
-             book is imported again, which is harmless *)
-          val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
-        in release_bytes(key_frozen, key_bytes) end)
+          val rest = _claims_swap(ClaimsNil())
+        in _claims_free(_claims_swap(ClaimsCons(id_high, id_low, numbers, rest))) end)
   in $P.ret<int>(0) end)
 end
+
+(* Library book book_index, just added as book id_high, id_low, takes the record read for it (backup_claim_read), in
+   the step that adds it; the record is then deleted (keyword: claim-before-add) *)
+#pub fn backup_claim_take {book_index:int} (book_index: int book_index, id_high: Int, id_low: Int): void
+
+implement backup_claim_take (book_index, id_high, id_low) =
+  case+ _claim_taken(id_high, id_low) of
+  | ~ClaimNotFound() => ()
+  | ~ClaimFound(numbers) => let
+      val () = backup_apply_numbers(book_index, numbers, true)
+      val () = $A.free<Int>(numbers)
+      val () = lib_save()
+      val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
+      (* ignored: a record not deleted is applied again only if the
+         book is imported again, which is harmless *)
+      val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
+    in release_bytes(key_frozen, key_bytes) end
+
+(* The record read for book id_high, id_low let go when its import added no book (keyword: claim-before-add) *)
+#pub fn backup_claim_forget (id_high: Int, id_low: Int): void
+
+implement backup_claim_forget (id_high, id_low) =
+  case+ _claim_taken(id_high, id_low) of
+  | ~ClaimNotFound() => ()
+  | ~ClaimFound(numbers) => $A.free<Int>(numbers)
 
 (* ============================================================
    Restore

@@ -10,6 +10,7 @@ import { test, expect, clientsServed } from './fixtures.js';
 import {
   epubFile, importFiles, openBook, place, toLibrary, chapters, dialog,
   librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, restoreOfferDeclined, importInput, cards,
+  openShelf, shelfBack, shelfTitle,
 } from './helpers.js';
 import { drive, CLIENT, SCOPE, capacitorPlayed, identityServicesPlayed, readHeld } from './sync-stores.js';
 
@@ -357,6 +358,12 @@ test('with no store chosen, the app keeps the file for Auto Backup, and a reinst
   held.armed = true;
   await importInput(b.page).setInputFiles([file]);
   await held.asked;
+  await expect(cards(b.page)).toHaveCount(0);
+  // nor does another drawing of the library show it: leaving a shelf's
+  // screen draws it again
+  await openShelf(b.page, 'Trash');
+  await shelfBack(b.page).click();
+  await expect(shelfTitle(b.page)).toBeHidden();
   await expect(cards(b.page)).toHaveCount(0);
   held.release();
   await expect(cards(b.page)).toHaveCount(1);

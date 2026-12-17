@@ -229,13 +229,12 @@ datatype archive_failure(bool, int) =
 (* How opening an archive went: a book added or replaced (its key), a
    stored book reopened, a file that looks like a newer one of a book in
    the library (its index there: nothing was changed, the reader is
-   asked), or a failure. A book added is its key and its id (the record a
-   backup kept for that id is taken before it is shown). A book replaced is the key of the book, with the
+   asked), or a failure. A book replaced is the key of the book, with the
    chapters' hrefs of the new file, for the place and the notes to be
    found in it. Indexed as the mode: only a reopen is reopened, and only
    an import adds, replaces or asks *)
 datavtype archive_outcome(bool) =
-  | BookAdded(false) of (Int, Int, Int)
+  | BookAdded(false) of Int
   | BookReplaced(false) of (Int, hrefs)
   | BookLooksLike(false) of Int
   | BookReopened(true) of ()
@@ -246,7 +245,7 @@ vtypedef import_archive = archive_outcome(false)
 
 implement $P.dispose<import_archive>(outcome) =
   case+ outcome of
-  | ~BookAdded(_, _, _) => ()
+  | ~BookAdded(_) => ()
   | ~BookReplaced(_, found) => hrefs_free(found)
   | ~BookLooksLike(_) => ()
   | ~ArchiveFailed(_cause) => ()
@@ -504,9 +503,13 @@ fn _opf_add {file_size:pos}{l:agz}{n:pos}{series_offset,series_len:nat | series_
   val @(author_offset, author_len) = (case+ author of ~xspan_at(offset, span_len) => @(offset, span_len) | ~xspan_none() => @(0, 0)): [offset,span_len:nat | offset + span_len <= n] @(int offset, int span_len)
   val key = lib_add(id_high, id_low, opf_bytes, n, title_offset, title_len, author_offset, author_len, series_offset, series_len, series_position, file_size, cover, $TM.epoch_minutes(), text_directions)
   val () = _book_store_checked(storing, key)
+  (* the record a backup kept for it, read before (_import_go), taken in this step: no screen shows the book
+     without it (keyword: claim-before-add, quire#1474) *)
+  val book_index = (if key > 0 then lib_find(id_high, id_low) else ~1): [found:int | found >= ~1] int found
+  val () = (if book_index >= 0 then backup_claim_take(book_index, id_high, id_low) else ())
   (* the storage holds a book of the reader's now: asked to be kept *)
   val () = (if key > 0 then platform_keep_storage() else ())
-in if key > 0 then BookAdded(key, id_high, id_low) else ArchiveFailed(NotInLibrary()) end
+in if key > 0 then BookAdded(key) else ArchiveFailed(NotInLibrary()) end
 
 (* The chapters' hrefs of the package, when a book is replaced by it (none otherwise) *)
 fn _hrefs_when {l:agz}{n:pos}{tree_size:nat}
@@ -987,9 +990,7 @@ in $P.ret<import_outcome>(Added(key)) end
 
 fn _import_finish (outcome: import_archive, file_high: Int, file_low: Int): $P.promise(import_outcome, $P.Chained) =
   case+ outcome of
-  (* the record a backup kept for it, if any, taken first: a book shown before could be opened at its start and
-     its place saved over the record's (keyword: kv-store, quire#1474) *)
-  | ~BookAdded(key, id_high, id_low) => $P.and_then<int><import_outcome>(backup_claim(id_high, id_low), llam(_) => _import_added(key))
+  | ~BookAdded(key) => _import_added(key)
   | ~BookReplaced(key, new_hrefs) =>
     $P.and_then<int><import_outcome>(_reanchor(key, new_hrefs, file_high, file_low), llam(_) => _import_added(key))
   (* an import neither reopens nor fails silently, and asks only once *)
@@ -1042,11 +1043,18 @@ fn _import_go {file_size:pos} (book_file: $BF.infile(file_size), file_size: int 
   val () = _stage("Opening archive", 30)
   val serial = book_begin(book_file, file_size)
   val mode = (if library_index < 0 then AddNew() else Replace()): import_mode(false)
+  (* a new book's record a backup kept, read before the book is added, which takes it (keyword: claim-before-add) *)
+  val claim_read = (if library_index < 0 then backup_claim_read(id_high, id_low) else $P.ret<int>(0)): $P.promise(int, $P.Chained)
+  val imported = $P.and_then<int><import_outcome>(claim_read, llam(_) =>
+    $P.and_then<import_archive><import_outcome>(_open_archive(serial, file_size, mode, library_index, id_high, id_low), llam(outcome) =>
+      case+ outcome of
+      | ~BookLooksLike(similar) => _ask_newer(serial, file_size, similar, id_high, id_low)
+      | other => _import_finish(other, id_high, id_low)))
 in
-  $P.and_then<import_archive><import_outcome>(_open_archive(serial, file_size, mode, library_index, id_high, id_low), llam(outcome) =>
-    case+ outcome of
-    | ~BookLooksLike(similar) => _ask_newer(serial, file_size, similar, id_high, id_low)
-    | other => _import_finish(other, id_high, id_low))
+  (* one the import did not take (no book added) is let go *)
+  $P.and_then<import_outcome><import_outcome>(imported, llam(done) => let
+    val () = backup_claim_forget(id_high, id_low)
+  in $P.ret<import_outcome>(done) end)
 end
 
 (* A book already in the library, brought again by the reader's own pick: asked whether it replaces
