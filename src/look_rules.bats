@@ -21,10 +21,12 @@ staload "declarations.sats"
    * a switch 51 by 31, a capsule, its knob 25 px and 2 px in
      (logicalSwitchWidth and logicalSwitchHeight; the knob's margin), its
      edge 1 px (html.css: a field's border is 1px solid) where Material's
-     is 2. The edge, the track's fill and the knob keep Material's roles,
-     each under the proof Material's switch states (E_edge_card,
-     E_accent_card, S_accentfg_accent): the HIG lets a switch take the
-     app's accent, and systemGreen is about 2.2:1 on white, under EDGEP;
+     is 2. The edge, the track's fill and the knob keep Material's roles:
+     the HIG lets a switch take the app's accent, and systemGreen is about
+     2.2:1 on white, under EDGEP. Each edge is drawn by edge_line, which
+     takes its EDGEP, and hig_rules takes those proofs from its caller
+     (E_edge_card off, E_accent_card on), so an edge drawn in a pair with
+     no proof does not type-check;
    * the knob moves on WebKit's spring (SpringSolver(1, 438.649, 31.416,
      0): 0.3 s, a damping ratio of 0.75), sampled as linear() over
      switchAnimationVisuallyOnDuration, 0.488 s; under reduced motion it
@@ -33,18 +35,17 @@ staload "declarations.sats"
      swatch and a choice of taps are not segments of text but samples
      and drawings, and keep their corners.
 
-   The rules take 998 bytes of the 1000 declared, in the adaptive sheet
-   (style.bats), so the main sheet's room (quire#1328) is not touched.
+   The rules take at most 998 bytes (the sum of the costs each call
+   declares; the compile holds them to the 1000 of the signature), in the
+   adaptive sheet (style.bats), so the main sheet's room (quire#1328) is
+   not touched.
 
    The targets stay 48 px and the spacing scale is the one scale: the
    HIG's 44 pt is met by 48. Only shapes, weights, motion and the font
    differ; no colour is declared but through Material's own roles *)
-#pub fn hig_rules {left:nat | left >= 1000} (sheet: sheet(left, false, false)): [after:nat | after >= left - 1000] sheet(after, false, false)
+#pub fn hig_rules {left:nat | left >= 1000} (edge_on_card: EDGEP(EDGE, CARD), accent_on_card: EDGEP(ACCENT, CARD) | sheet: sheet(left, false, false)): [after:nat | after >= left - 1000] sheet(after, false, false)
 
-implement hig_rules (sheet) = let
-  prval _ = E_edge_card
-  prval _ = E_accent_card
-  prval _ = S_accentfg_accent
+implement hig_rules (edge_on_card, accent_on_card | sheet) = let
   val sheet = rule(sheet, ".app[data-look=hig]")
   val sheet = lay(sheet, FontFamily(), "system-ui,-apple-system,sans-serif")
   val sheet = close(sheet)
@@ -55,10 +56,10 @@ implement hig_rules (sheet) = let
   val sheet = lay(sheet, Width(), "51px")
   val sheet = lay(sheet, Height(), "31px")
   val sheet = lay(sheet, BorderRadius(), "9999px")
-  val sheet = line(sheet, AllSides(), 1, RoleEdge())
+  val sheet = edge_line(edge_on_card | sheet, AllSides(), 1, RoleEdge(), RoleCard())
   val sheet = close(sheet)
   val sheet = rule(sheet, "[data-look=hig] .switch[aria-pressed=true] .track")
-  val sheet = line(sheet, AllSides(), 1, RoleAccent())
+  val sheet = edge_line(accent_on_card | sheet, AllSides(), 1, RoleAccent(), RoleCard())
   val sheet = close(sheet)
   val sheet = rule(sheet, "[data-look=hig] .switch .knob")
   val sheet = lay(sheet, Top(), "2px")

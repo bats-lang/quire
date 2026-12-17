@@ -11,6 +11,7 @@ import {
   libraryMenu, menuItem, dialog, librarySettings, settingsScreen,
   settingsButton, bookMenu, clickControl, topBar,
   readingSettings, openReadingSettings, selectText, rawFile, openSortMenu, shelfTitle, openShelf, emptyTrashDialog, toLibrary, openBook, visibleText,
+  emptyTrash, cards,
 } from './helpers.js';
 import { solidPng } from './create-epub.js';
 import { createStardict } from './create-stardict.js';
@@ -44,10 +45,35 @@ export async function syncSteps(page, checked, back = () => page.keyboard.press(
   }
 }
 
+/** The reader's Design (Settings of a book, Look: Device, Material or
+    Apple) set to the choice named, before anything is walked: a book is
+    read to reach the setting, then deleted for good, so the walk starts
+    from the empty library as it does with no choice (quire#1335, keyword:
+    platform look) */
+async function designChosen(page, choice) {
+  await readBook(page, { title: 'Designed Before The Walk', author: 'Chooser', rawChapters: chapters(1) });
+  await openReadingSettings(page, 'Look');
+  const design = readingSettings(page).getByRole('group', { name: 'Design' });
+  await design.getByRole('button', { name: choice, exact: true }).click();
+  await expect(design.getByRole('button', { name: choice, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(readingSettings(page)).toBeHidden();
+  await toLibrary(page);
+  await bookMenu(page, 'Designed Before The Walk');
+  await menuItem(page, 'Move to Trash').click();
+  await page.getByRole('status').filter({ has: page.getByRole('button', { name: 'Undo', exact: true }) })
+    .getByRole('button', { name: 'Dismiss' }).click();
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
+  await emptyTrash(page);
+  await expect(cards(page)).toHaveCount(0);
+}
+
 /** Walks every screen: look(screen) is called on each as it is shown
     (named), and back() closes the one on top, one step back (given
-    what it is when it is a step within a screen, not a screen) */
-export async function walkEveryScreen(page, { look, back }) {
+    what it is when it is a step within a screen, not a screen). With a
+    design (a choice of Settings' Design, 'Apple'), the walk is made in
+    that look, chosen before the first screen */
+export async function walkEveryScreen(page, { look, back, design }) {
   // Project Gutenberg's catalogue, played: one page holding one book,
   // with a next page, so its footer shows
   await page.route('https://www.gutenberg.org/**', route => route.fulfill({
@@ -59,6 +85,7 @@ export async function walkEveryScreen(page, { look, back }) {
       '<link rel="http://opds-spec.org/acquisition" href="/walked.epub" type="application/epub+zip"/></entry></feed>',
   }));
   await start(page);
+  if (design) await designChosen(page, design);
   const seen = new Set();
   const check = async screen => {
     await look(screen);

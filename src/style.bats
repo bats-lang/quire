@@ -183,7 +183,7 @@ implement adaptive_style () = let
   val sheet = rule(sheet, ".caf")
   val sheet = lay(sheet, TouchAction(), $GT.touch_action(page_turn_axes(), false))
   val sheet = close(sheet)
-  val sheet = hig_rules(sheet)
+  val sheet = hig_rules(E_edge_card, E_accent_card | sheet)
   val+ ~Sheet(builder) = sheet
   val @(bytes, length) = $B.to_arr(builder)
 in @(bytes, length) end

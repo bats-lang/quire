@@ -332,7 +332,7 @@
       "reject/crc-table-entry-of-another-byte",
       "reject/page-turn-held-lifted",
       "accept/hig-rules-use",
-      "reject/hig-rules-edge-of-a-text-pair"
+      "reject/hig-rules-edge-of-the-accent"
     ],
     "rejects-2": [
       "reject/cut-view-out-at-thaw",

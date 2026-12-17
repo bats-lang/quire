@@ -1,6 +1,0 @@
-function _static_hig_rules_edge_of_a_text_pair
-line 3
-the dynamic expression cannot be assigned the type [S2Eapp(S2Ecst(EDGEP); S2EVar(_), S2EVar(_))].
-mismatch of static terms (tyleq):
-The actual term is: S2Eapp(S2Ecst(SURF); S2Eapp(S2Ecst(ACCENTFG); ), S2Eapp(S2Ecst(ACCENT); ))
-The needed term is: S2Eapp(S2Ecst(EDGEP); S2EVar(_), S2EVar(_))

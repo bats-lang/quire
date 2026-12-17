@@ -442,26 +442,20 @@ test('in the app, every screen shows each control\'s whole text and each toggle\
   });
 });
 
-// quire#1335 (keyword: platform look): the same walk in Apple's look, the page told what Safari on a
-// Mac tells it (look.spec.js's row), so the look is chosen as a reader's Mac chooses it. Every
-// screen wears it and keeps every check of fits: no text cut, 48 px targets, the placeholders'
-// contrast, a chosen tab's cue that is not a tint alone
-test.describe("Apple's look", () => {
-  test.use({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15' });
-  test("in Apple's look, every screen shows each control's whole text and each toggle's state, and none is left unwalked", async ({ page }, testInfo) => {
-    test.skip(onAndroid(testInfo), "the Android app's shell wears Material by src/look.bats's table; Apple's look is a browser's on Apple's systems");
-    await page.addInitScript(() => {
-      Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
-      Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 0 });
-      Object.defineProperty(navigator, 'userAgentData', { get: () => undefined });
-    });
-    await walkEveryScreen(page, {
-      look: async screen => {
-        await expect(page.locator('#bats-root'), `the look on ${screen}`).toHaveAttribute('data-look', 'hig');
-        await fits(page, screen);
-      },
-      back: () => page.keyboard.press('Escape'),
-    });
+// quire#1335 (keyword: platform look): the same walk in Apple's look, as the walk above is made, the
+// Android app's own rows shown, and in every project, the android one too: the reader's Design set to
+// Apple (Settings of a book, Look) makes any shell HIG (src/look.bats, LookAlwaysHig). Every screen
+// wears it and keeps every check of fits: no text cut, 48 px targets, the placeholders' contrast, a
+// chosen tab's cue that is not a tint alone
+test("in the app, in Apple's look, every screen shows each control's whole text and each toggle's state, and none is left unwalked", async ({ page }) => {
+  await page.addInitScript(appPlayed);
+  await walkEveryScreen(page, {
+    design: 'Apple',
+    look: async screen => {
+      await expect(page.locator('#bats-root'), `the look on ${screen}`).toHaveAttribute('data-look', 'hig');
+      await fits(page, screen);
+    },
+    back: () => page.keyboard.press('Escape'),
   });
 });
 
