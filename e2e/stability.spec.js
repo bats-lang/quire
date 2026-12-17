@@ -253,18 +253,31 @@ test('the font faces and the window-size rules are in one style element', async 
     .filter(style => style.textContent.includes('@font-face') && /@media[^{]*width/.test(style.textContent)).length)).toBe(1);
 });
 
-// and that element asks the media of nothing but the window's size (keyword: fonts-with-media): a query of it whose match
-// changes otherwise (the system's motion setting, quire#1481's first head) makes the browser send the fonts' loadingdone,
-// and the app lays the open chapter out again and counts its pages anew, though the window is as it was
-test('the font faces\' style element queries nothing but the window\'s size', async ({ page }) => {
+/** Counts the fonts' loadingdone events (installed before the page opens) in `window.fontsDone` */
+function countFonts() {
+  window.fontsDone = 0;
+  document.fonts.addEventListener('loadingdone', () => { window.fontsDone += 1; });
+}
+
+// the system's motion setting changed sends no fonts' loadingdone (keyword: fonts-with-media): a query of it in a style
+// element that holds a layer or a font face has Chrome make the page's font faces again, and the app lays the open
+// chapter out again for the event and counts its pages anew (quire#1481's e2e (perf)). The first fonts' event has come
+// and the style and two frames have run before the count is read, and again after the change before it is read again
+test('the system\'s motion setting changed sends no fonts\' loadingdone', async ({ page }) => {
+  await page.addInitScript(countFonts);
   await start(page);
-  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('style')]
-    .filter(style => style.textContent.includes('@font-face') && style.textContent.includes('@media')).length)).toBe(1);
-  const conditions = await page.evaluate(() => [...document.querySelectorAll('style')]
-    .filter(style => style.textContent.includes('@font-face'))
-    .flatMap(style => [...style.sheet.cssRules].filter(rule => rule instanceof CSSMediaRule).map(rule => rule.conditionText)));
-  expect(conditions.filter(condition => !/^(\((max|min)-(width|height):\d+px\)( and \(orientation:(landscape|portrait)\))?\s*)$/.test(condition.replace(/: /g, ':'))),
-    'media queries of the font faces\' element that are not of the window\'s size').toEqual([]);
+  await expect.poll(() => page.evaluate(() => window.fontsDone)).toBeGreaterThan(0);
+  const settle = () => page.evaluate(async () => {
+    void document.body.offsetHeight;
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 0))));
+    return window.fontsDone;
+  });
+  const before = await settle();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await settle()).toBe(before);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  expect(await settle()).toBe(before);
 });
 
 /** Holds the page's fonts' loadingdone events from the listeners the app adds (installed before the page opens, so the

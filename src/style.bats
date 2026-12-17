@@ -158,9 +158,6 @@ implement app_style () = let
   val sheet = theme_swatch_rules(sheet)
   val sheet = reading_settings_rules(sheet)
   val sheet = switch_rules(sheet)
-  (* Apple's switch knob's motion: a query of the system's motion setting, so here and not with the font faces
-     (look_rules.bats, keyword: fonts-with-media) *)
-  val sheet = hig_motion_rules(sheet)
   val sheet = _room_kept(sheet)
   val+ ~Sheet(builder) = sheet
   val @(bytes, length) = $B.to_arr(builder)

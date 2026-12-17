@@ -5,6 +5,9 @@
 #target wasm begin
 
 #include "share/atspre_staload.hats"
+#use array as A
+#use builder as B
+
 staload "palette.sats"
 staload "palette_proofs.sats"
 staload "sheet.sats"
@@ -38,8 +41,8 @@ staload "declarations.sats"
    The rules take at most 818 bytes (the sum of the costs each call
    declares; the compile holds them to the 820 of the signature), in the
    adaptive sheet (style.bats), so the main sheet's room (quire#1328) is
-   not touched. The knob's motion is hig_motion_rules, in the main sheet:
-   see there.
+   not touched. The knob's motion is hig_motion_rules, in a sheet of its
+   own: see motion_style.
 
    The targets stay 48 px and the spacing scale is the one scale: the
    HIG's 44 pt is met by 48. Only shapes, weights, motion and the font
@@ -83,13 +86,7 @@ implement hig_rules (edge_on_card, accent_on_card | sheet) = let
 in sheet end
 
 (* The knob's motion (above: WebKit's spring), only where the system asks
-   for no less motion. Its media query is in the main sheet, never in the
-   adaptive one: that element holds the font faces, and a query of it whose
-   match changes (here, the system's motion setting) makes the browser send
-   the fonts' loadingdone, for which the app lays the open chapter out again
-   and counts its pages anew (keyword: fonts-with-media, quire#1328; the
-   ten thousand paragraphs' turns read a chapter whose count was gone,
-   quire#1481's e2e (perf)). At most 180 bytes *)
+   for no less motion. At most 180 bytes *)
 #pub fn hig_motion_rules {left:nat | left >= 180} (sheet: sheet(left, false, false)): [after:nat | after >= left - 180] sheet(after, false, false)
 
 implement hig_motion_rules (sheet) = let
@@ -98,6 +95,25 @@ implement hig_motion_rules (sheet) = let
   val sheet = lay(sheet, Transition(), "left .488s linear(0,0.234,0.595,0.852,0.981,1.024,1.027,1.017,1.008,1.002,1,0.999,1)")
   val sheet = close(sheet)
 in media_end(sheet) end
+
+(* The motion's own sheet (style-motion, app.bats), with no @layer and no
+   @font-face in it: when a query's match changes, Chrome builds that
+   sheet's rules again, and a sheet that holds a layer (the main sheet) or
+   a font face (the adaptive one) has the page's font faces made again
+   (style_engine.cc, ApplyRuleSetChanges: layer rules in a change that is
+   not an append count as every kind of rule changed, font faces among
+   them), so the fonts' loadingdone comes and the app counts the open
+   chapter's pages anew (keyword: fonts-with-media, quire#1328; quire#1481's
+   e2e (perf), the turns reading a chapter whose count was gone) *)
+#pub fn motion_style (): [l:agz][k:nat | k < 65536] @($A.arr(byte, l, $B.BUILDER_CAP), int k)
+
+implement motion_style () = let
+  val builder = $B.create()
+  val sheet: sheet(BUDGET, false, false) = Sheet(builder)
+  val sheet = hig_motion_rules(sheet)
+  val+ ~Sheet(builder) = sheet
+  val @(bytes, length) = $B.to_arr(builder)
+in @(bytes, length) end
 
 (* fixture: hig-rules *)
 
