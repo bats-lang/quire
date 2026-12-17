@@ -1902,7 +1902,7 @@ val _place_cfi_anchor = ref<Int>(~1)
 
 (* The CFI made (len bytes of buffer) kept for the book of key and the library saved, when one was made. A function of its
    own: the buffer is its universal, whose agz an if's branches keep (keyword: place-cfi) *)
-fn _place_cfi_keep {buffer_loc:agz}{len:nat | len < 256} (key: int, buffer: !$A.arr(byte, buffer_loc, 256), len: int len): void =
+fn _place_cfi_keep {buffer_loc:agz}{len:nat | len < 256} (key: int, buffer: !$A.arr(byte, buffer_loc, 255), len: int len): void =
   if len > 0 then let
     (* the book's index now, by its key: books may have been added or removed while the text was taken *)
     val () = lib_place_cfi_set(lib_index_of_key(key), buffer, len)
@@ -1914,7 +1914,7 @@ fn _place_cfi_of_text {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
   (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), chapter: Nat, anchor: Int, key: int, generation: int): void =
   (* a place recorded since asked for another: this one is stale (the arrays are parameters, so the branch keeps their address facts) *)
   if generation <> !_place_cfi_generation then () else let
-    val buffer = $A.alloc<byte>(256)
+    val buffer = $A.alloc<byte>(255)
     val len = annot_place_cfi_text(data, bytes, nodes, chapter, anchor, buffer)
     val () = _place_cfi_keep(key, buffer, len)
   in $A.free<byte>(buffer) end

@@ -1373,8 +1373,8 @@ in
     if ~found then 0
     else if value_start >= n then 0
     else if jr_key_is(key, key_len, "placeCfi") then let
-      val @(read_ok, cfi_len, _) = jr_str(buf, n, value_start, out, 256)
-    in if read_ok then (if cfi_len < 256 then cfi_len else 0) else 0 end
+      val @(read, _) = jr_str_whole(buf, n, value_start, out, 255)
+    in case+ read of ~StrWhole(cfi_len) => cfi_len | ~StrCut() => 0 | ~StrNone() => 0 end
     else _place_cfi_members(buf, n, jr_skip(buf, n, value_start), key, out)
   end
 end
