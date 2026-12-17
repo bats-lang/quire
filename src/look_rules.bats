@@ -1,0 +1,90 @@
+(* look_rules -- Apple's look (HIG): the tokens that differ from Material's,
+   written against the root's data-look (quire#688, quire#1335, keyword:
+   platform look) *)
+
+#target wasm begin
+
+#include "share/atspre_staload.hats"
+staload "palette.sats"
+staload "palette_proofs.sats"
+staload "sheet.sats"
+staload "declarations.sats"
+
+(* What a page in Apple's look draws otherwise, each value as Apple's
+   documentation or WebKit's own controls on iOS give it (read for
+   quire#1335 and written in quire#688, 2026-12-11):
+
+   * the system's font (HIG Typography: SF Pro is the system font of iOS,
+     iPadOS and macOS; WebKit's html.css sets its fields in system-ui);
+   * a field's corners 5 px (RenderThemeCocoa.mm,
+     defaultCornerRadiusForTextBasedControls);
+   * a switch 51 by 31, a capsule, its knob 25 px and 2 px in
+     (logicalSwitchWidth and logicalSwitchHeight; the knob's margin), its
+     edge 1 px (html.css: a field's border is 1px solid) where Material's
+     is 2. The edge, the track's fill and the knob keep Material's roles,
+     each under the proof Material's switch states (E_edge_card,
+     E_accent_card, S_accentfg_accent): the HIG lets a switch take the
+     app's accent, and systemGreen is about 2.2:1 on white, under EDGEP;
+   * the knob moves on WebKit's spring (SpringSolver(1, 438.649, 31.416,
+     0): 0.3 s, a damping ratio of 0.75), sampled as linear() over
+     switchAnimationVisuallyOnDuration, 0.488 s; under reduced motion it
+     does not move, it is there at once;
+   * a segment is a capsule (iOS 26's segmented control). A theme's
+     swatch and a choice of taps are not segments of text but samples
+     and drawings, and keep their corners.
+
+   The rules take 998 bytes of the 1000 declared, in the adaptive sheet
+   (style.bats), so the main sheet's room (quire#1328) is not touched.
+
+   The targets stay 48 px and the spacing scale is the one scale: the
+   HIG's 44 pt is met by 48. Only shapes, weights, motion and the font
+   differ; no colour is declared but through Material's own roles *)
+#pub fn hig_rules {left:nat | left >= 1000} (sheet: sheet(left, false, false)): [after:nat | after >= left - 1000] sheet(after, false, false)
+
+implement hig_rules (sheet) = let
+  prval _ = E_edge_card
+  prval _ = E_accent_card
+  prval _ = S_accentfg_accent
+  val sheet = rule(sheet, ".app[data-look=hig]")
+  val sheet = lay(sheet, FontFamily(), "system-ui,-apple-system,sans-serif")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] input:not([type=range]):not([type=file]),[data-look=hig] textarea,[data-look=hig] select")
+  val sheet = lay(sheet, BorderRadius(), "5px")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] .switch .track")
+  val sheet = lay(sheet, Width(), "51px")
+  val sheet = lay(sheet, Height(), "31px")
+  val sheet = lay(sheet, BorderRadius(), "9999px")
+  val sheet = line(sheet, AllSides(), 1, RoleEdge())
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] .switch[aria-pressed=true] .track")
+  val sheet = line(sheet, AllSides(), 1, RoleAccent())
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] .switch .knob")
+  val sheet = lay(sheet, Top(), "2px")
+  val sheet = lay(sheet, Left(), "2px")
+  val sheet = lay(sheet, Width(), "25px")
+  val sheet = lay(sheet, Height(), "25px")
+  val sheet = close(sheet)
+  (* on: the knob at the end, 2 px in from the 49 px inside the edge *)
+  val sheet = rule(sheet, "[data-look=hig] .switch[aria-pressed=true] .knob")
+  val sheet = lay(sheet, Left(), "22px")
+  val sheet = close(sheet)
+  val sheet = media(sheet, "(prefers-reduced-motion:no-preference)")
+  val sheet = rule(sheet, "[data-look=hig] .switch .knob")
+  val sheet = lay(sheet, Transition(), "left .488s linear(0,0.234,0.595,0.852,0.981,1.024,1.027,1.017,1.008,1.002,1,0.999,1)")
+  val sheet = close(sheet)
+  val sheet = media_end(sheet)
+  val sheet = rule(sheet, "[data-look=hig] .seg button:not(.themesw):not(.tapbtn)")
+  val sheet = lay(sheet, BorderRadius(), "9999px")
+  val sheet = close(sheet)
+  (* Inter's sample is set in Inter, as the other fonts' samples are in theirs (theme_swatch_rules): in Material the
+     interface's own face gave it, here the system's does not *)
+  val sheet = rule(sheet, "[data-look=hig] .seg button.own-font-inter")
+  val sheet = lay(sheet, FontFamily(), "Inter,sans-serif")
+  val sheet = close(sheet)
+in sheet end
+
+(* fixture: hig-rules *)
+
+end

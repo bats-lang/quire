@@ -330,7 +330,9 @@
       "reject/codec-drops-unknown-chunk",
       "reject/control-unmatched",
       "reject/crc-table-entry-of-another-byte",
-      "reject/page-turn-held-lifted"
+      "reject/page-turn-held-lifted",
+      "accept/hig-rules-use",
+      "reject/hig-rules-edge-of-a-text-pair"
     ],
     "rejects-2": [
       "reject/cut-view-out-at-thaw",
