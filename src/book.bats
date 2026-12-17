@@ -286,9 +286,7 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
   | NothingStored of ()
   | StoredUnreadable of ()
 
-#pub fn lookup_bytes (found: $IDB.lookup): stored_bytes
-
-(* The same of what bridge's kv read (keyword: kv-store, quire#1458) *)
+(* What bridge's kv read, as stored bytes (keyword: kv-store, quire#1458) *)
 #pub fn kv_lookup_bytes (found: $KV.kv_lookup): stored_bytes
 
 (* The arena a piece of piece_size bytes at arena_loc came from: the
@@ -316,6 +314,22 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
 
 #pub fn piece_free {arena_loc:addr}{piece_loc:agz}{piece_size:pos}
   (owner: piece_owner(piece_size, arena_loc), piece: $A.arrx(byte, piece_loc, piece_size, arena_loc)): void
+
+(* A file's bytes read whole into a piece, for the app's own file of a book (keyword: kv-store, quire#1449),
+   each way there are none its own *)
+#pub datavtype whole_bytes =
+  | {arena_loc:addr}{piece_loc:agz}{size:pos} WholeBytes of (piece_owner(size, arena_loc), $A.arrx(byte, piece_loc, size, arena_loc), int size)
+  | WholeEmpty of ()       (* the file holds no bytes *)
+  | WholeTooLarge of ()    (* over a piece's 256 MiB, or no piece could be had for it *)
+  | WholeNoBook of ()      (* no book is open *)
+
+#pub fn whole_bytes_free (whole: whole_bytes): void
+
+(* f's bytes, read whole *)
+#pub fn file_whole {n:nat} (f: !$BF.infile(n)): whole_bytes
+
+(* The open book's file, read whole *)
+#pub fn book_whole (): whole_bytes
 
 (* Decompressed content, read whole into a piece *)
 #pub datavtype content_bytes =
@@ -707,6 +721,43 @@ in
     in stored_refused() end
 end
 
+implement whole_bytes_free (whole) =
+  case+ whole of
+  | ~WholeBytes(owner, piece, _) => piece_free(owner, piece)
+  | ~WholeEmpty() => ()
+  | ~WholeTooLarge() => ()
+  | ~WholeNoBook() => ()
+
+(* f's n bytes into a piece of their size, which is at most a piece's 256 MiB *)
+fn _whole_fits {n:pos | n <= 268435456} (f: !$BF.infile(n), n: int n): whole_bytes =
+  case+ piece_new(n) of
+  | ~Piece(owner, piece) => let
+      val () = $BF.file_read(f, 0, piece, n)
+    in WholeBytes(owner, piece, n) end
+  | ~NoPiece() => WholeTooLarge()
+
+implement file_whole (f) = let
+  val n = $BF.file_size(f)
+in
+  if n <= 0 then WholeEmpty()
+  else if n > 268435456 then WholeTooLarge()
+  else _whole_fits(f, n)
+end
+
+implement book_whole () = let
+  val book = book_take()
+in
+  case+ book of
+  | @OpenBook(book_file, _, _, _, _, _, _, _, _) => let
+      val whole = file_whole(book_file)
+      prval () = fold@(book)
+      val () = book_put(book)
+    in whole end
+  | _ => let
+      val () = book_put(book)
+    in WholeNoBook() end
+end
+
 implement book_read {file_size}{offset,read_len}{out_loc}{out_owner}{out_size} (serial, file_size, offset, out, read_len) = let
   val book = book_take()
 in
@@ -750,18 +801,6 @@ implement take_blob (payload) =
   case+ $EV.event_take(payload) of
   | ~$R.none() => NoBlobBytes()
   | ~$R.some(blob) => _blob_bytes(blob)
-
-implement lookup_bytes (found) =
-  case+ found of
-  | ~$IDB.Found(blob) =>
-    if $BD.blob_len(blob) <= 0 then let val () = $BD.blob_free(blob) in NothingStored() end
-    else (case+ _blob_bytes(blob) of
-      | ~BlobBytes(bytes, n) => StoredBytes(bytes, n)
-      (* over 1 MiB: not one of the reader's records, and not to be
-         saved over *)
-      | ~NoBlobBytes() => StoredUnreadable())
-  | ~$IDB.Absent() => NothingStored()
-  | ~$IDB.Unreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in StoredUnreadable() end
 
 implement kv_lookup_bytes (found) =
   case+ found of

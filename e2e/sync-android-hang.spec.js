@@ -11,6 +11,7 @@
 import { test, expect, clientsServed } from './fixtures.js';
 import { epubFile, importFiles, chapters, dialog, librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, clockNow } from './helpers.js';
 import { drive, CLIENT, SCOPE, capacitorPlayed } from './sync-stores.js';
+import { storeKeys } from './legacy-library.js';
 
 async function device(browser, server) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
@@ -47,29 +48,9 @@ async function openSync(page) {
   await expect(panel(page)).toBeVisible();
 }
 
-/** Whether a token is kept on the device ("sync-google-token"), once
-    every write the app has started has reached IndexedDB */
-async function tokenKept(page) {
-  return page.evaluate(async () => {
-    if (!(await indexedDB.databases()).some(d => d.name === 'bats')) return false;
-    return new Promise((resolve, reject) => {
-      const opened = indexedDB.open('bats');
-      opened.onerror = () => reject(opened.error);
-      opened.onsuccess = () => {
-        const db = opened.result;
-        if (!db.objectStoreNames.contains('kv')) { db.close(); resolve(false); return; }
-        // a read-write transaction completes after every earlier one
-        const flush = db.transaction('kv', 'readwrite');
-        flush.oncomplete = () => {
-          const read = db.transaction('kv').objectStore('kv').get('sync-google-token');
-          read.onsuccess = () => { db.close(); resolve(read.result !== undefined); };
-          read.onerror = () => { db.close(); reject(read.error); };
-        };
-        flush.onerror = () => { db.close(); reject(flush.error); };
-      };
-    });
-  });
-}
+/** Whether a token is kept on the device ("sync-google-token"), where the app keeps it (the app's files of store/,
+    quire#1474) */
+const tokenKept = async page => (await storeKeys(page, /^sync-google-token$/)).length > 0;
 
 const book = { title: 'Hanging', author: 'Sync Tests', chapters: 2, rawChapters: chapters(2) };
 const WAITING = "Waiting for Google's consent screen. Finish it there, or stop waiting.";
@@ -159,8 +140,8 @@ test('a consent screen answered while it is awaited ends the wait', async ({ bro
   await expect(status(a.page)).toHaveText(/^Last synced on /);
   await expect(stop(a.page)).toBeHidden();
   await expect(syncNow(a.page)).toBeVisible();
-  // answered in time, its token is kept
-  expect(await tokenKept(a.page)).toBe(true);
+  // answered in time, its token is kept (written to the device's files, whose calls the panel does not wait for)
+  await expect.poll(() => tokenKept(a.page), { message: 'the token is a file of store/' }).toBe(true);
   expect(a.errors).toEqual([]);
   await a.context.close();
 });

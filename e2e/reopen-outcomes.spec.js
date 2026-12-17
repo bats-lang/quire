@@ -1,7 +1,7 @@
 // quire#1448: reopening a stored book says each outcome as its own case: its words, its
 // next step and its name in the report Copy details makes. Deterministic: the book's file
-// record (key "b" and 14 hex digits, src/stored_key.bats) is deleted or its bytes replaced in
-// the one IndexedDB store, and the page is reloaded, so the kept view reopens the book.
+// record (key "b" and 14 hex digits, src/stored_key.bats) is deleted or its bytes replaced where
+// the app keeps it (legacy-library.js put), and the page is reloaded, so the kept view reopens the book.
 //
 // A reopen cannot answer the rest of what an import can, and its type says so (src/import.bats,
 // book_opening): it owns its book (book_hold), so NotFinished is an import's alone; it does not
@@ -11,35 +11,19 @@
 import { test, expect } from './fixtures.js';
 import { start, readBook, chapters, reload, card } from './helpers.js';
 import { storedBytes } from './stored-bytes.js';
+import { storeKeys, put } from './legacy-library.js';
 
 const alert = page => page.getByRole('alert');
 
 const BOOK_FILE = /^b[0-9a-f]{14}$/;
 
-/** Deletes every book file record (bytes null) or replaces its bytes; the other records stay */
-const changeBookFiles = (page, bytes) => page.evaluate(({ bytes, pattern }) => new Promise((resolve, reject) => {
-  const bookFile = new RegExp(pattern);
-  const opened = indexedDB.open('bats');
-  opened.onerror = () => reject(opened.error);
-  opened.onsuccess = () => {
-    const db = opened.result;
-    const tx = db.transaction('kv', 'readwrite');
-    const store = tx.objectStore('kv');
-    let changed = 0;
-    store.openCursor().onsuccess = event => {
-      const cursor = event.target.result;
-      if (!cursor) return;
-      if (typeof cursor.key === 'string' && bookFile.test(cursor.key)) {
-        if (bytes === null) cursor.delete();
-        else cursor.update(new Uint8Array(bytes).buffer);
-        changed++;
-      }
-      cursor.continue();
-    };
-    tx.oncomplete = () => { db.close(); resolve(changed); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-  };
-}), { bytes, pattern: BOOK_FILE.source });
+/** Deletes every book file record (bytes null) or replaces its bytes, where the app keeps them (in the app its files of
+    store/, quire#1474); the other records stay. How many it changed */
+async function changeBookFiles(page, bytes) {
+  const keys = await storeKeys(page, BOOK_FILE);
+  for (const key of keys) await put(page, key, bytes);
+  return keys.length;
+}
 
 const IMPORT_AGAIN = 'Import the book again and choose Replace when Quire says it is already in your library.';
 const REPLACE_COPY = 'The copy Quire stored is damaged: import the book again from the file you have and choose Replace when Quire says it is already in your library.';

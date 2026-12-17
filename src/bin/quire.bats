@@ -21,6 +21,7 @@ staload "undo.sats"
 staload "backup.sats"
 staload "library.sats"
 staload "stored_key.sats"
+staload "stored_file.sats"
 staload "paths.sats"
 staload "settings.sats"
 staload "import.sats"
@@ -53,6 +54,7 @@ staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload CB = "wasm.bats-packages.dev/bridge/src/clipboard.sats"
 staload EV = "wasm.bats-packages.dev/bridge/src/event.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload NAV = "wasm.bats-packages.dev/bridge/src/nav.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
@@ -450,7 +452,7 @@ fn _view_save (book_key: int, id_high: int, id_low: int): void = let
   val @(value_frozen, value_bytes) = $A.freeze<byte>(value)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_view_key())
   (* ignored: a view not stored only opens the library next time *)
-  val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 4, value_bytes, 12), llam(_) => ())
+  val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 4, value_bytes, 12), llam(stored) => kv_stored_free(stored))
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(value_frozen, value_bytes) end
 
@@ -478,11 +480,11 @@ fn _query_save {l:agz}{size:nat}{query_len:nat | query_len <= size} (query: !$A.
   val () = (if query_len > 0 then (if query_len < 256 then let
       val @(value_frozen, value_bytes) = $A.freeze<byte>(_text_copy(query, query_len))
       (* ignored: a search not stored only opens the library unsearched *)
-      val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 5, value_bytes, query_len), llam(_) => ())
+      val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 5, value_bytes, query_len), llam(stored) => kv_stored_free(stored))
     in release_bytes(value_frozen, value_bytes) end
     (* ignored: a search not forgotten is only shown again next time *)
-    else $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 5), llam(_) => ()))
-    else $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 5), llam(_) => ()))
+    else $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 5), llam(stored) => kv_stored_free(stored)))
+    else $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 5), llam(stored) => kv_stored_free(stored)))
 in release_bytes(key_frozen, key_bytes) end
 
 (* The library's search field made empty, its query none and forgotten *)
@@ -518,11 +520,11 @@ in ui_focus("library-menu-button") end
 (* The search kept by the last run, in its field and the library's *)
 fn _query_restore (): $P.promise(int, $P.Chained) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_query_key())
-  val stored = $IDB.idb_get(key_bytes, 5)
+  val stored = $KV.kv_get(key_bytes, 5)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(stored, llam(found) =>
-    case+ lookup_bytes(found) of
+  $P.and_then<$KV.kv_lookup><int>(stored, llam(found) =>
+    case+ kv_lookup_bytes(found) of
     | ~NothingStored() => $P.ret<int>(0)
     (* the library unsearched, as when none is kept *)
     | ~StoredUnreadable() => $P.ret<int>(0)
@@ -653,11 +655,11 @@ in key end
 (* Reads whether the hint was shown in an earlier run *)
 fn _hint_load (): void = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_hint_key())
-  val stored = $IDB.idb_get(key_bytes, 4)
+  val stored = $KV.kv_get(key_bytes, 4)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(stored, llam(found) => let
-    val () = (case+ lookup_bytes(found) of
+  $P.finish<$KV.kv_lookup>(stored, llam(found) => let
+    val () = (case+ kv_lookup_bytes(found) of
       | ~NothingStored() => !_hint_seen := false
       (* taken as shown: a hint each session would nag *)
       | ~StoredUnreadable() => ()
@@ -675,7 +677,7 @@ fn _hint_offer (): void =
     val @(value_frozen, value_bytes) = $A.freeze<byte>(value)
     val @(key_frozen, key_bytes) = $A.freeze<byte>(_hint_key())
     (* ignored: a hint not stored as shown only shows once more *)
-    val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 4, value_bytes, 1), llam(_) => ())
+    val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 4, value_bytes, 1), llam(stored) => kv_stored_free(stored))
     val () = release_bytes(key_frozen, key_bytes)
     val () = release_bytes(value_frozen, value_bytes)
     val () = ui_show("turn-hint", true)
@@ -891,11 +893,11 @@ implement $P.dispose<view_kept>(kept) =
 
 fn _view_read (): $P.promise(view_kept, $P.Chained) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_view_key())
-  val stored = $IDB.idb_get(key_bytes, 4)
+  val stored = $KV.kv_get(key_bytes, 4)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><view_kept>(stored, llam(found) =>
-    case+ lookup_bytes(found) of
+  $P.and_then<$KV.kv_lookup><view_kept>(stored, llam(found) =>
+    case+ kv_lookup_bytes(found) of
     | ~NothingStored() => let val () = notice_view_found(StoreEmpty()) in $P.ret<view_kept>(KeptLibrary()) end
     (* the library, as when none is kept: only where it opens is lost *)
     | ~StoredUnreadable() => let val () = notice_view_found(StoreUnread()) in $P.ret<view_kept>(KeptLibrary()) end
@@ -961,12 +963,12 @@ in lib_render() end
 (* Sets the book's shelf *)
 fn _set_shelf {book:int} (book: int book, shelf: shelf): void = lib_set_shelf(book, shelf)
 
-(* Deletes the stored data of book (id_high, id_low) under the key of letter *)
-fn _idb_delete {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
+(* Deletes the stored data of book (id_high, id_low) under the key of letter, and in the app the IndexedDB copy of
+   the app's earlier runs, so that copy does not come back at the next read (stored_delete) *)
+fn _stored_data_delete {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
   val key = lib_key(letter, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  (* ignored: a delete that fails leaves bytes nothing reads *)
-  val () = $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 15), llam(_) => ())
+  val () = stored_delete(key_bytes, 15)
 in release_bytes(key_frozen, key_bytes) end
 
 (* Archives the book: its record is kept and its file deleted. The file
@@ -997,7 +999,7 @@ fn _archive {book:int} (book: int book): void =
               | ~$R.none() => ()
               | ~$R.some(numbers_now) =>
                 if same_shelf(numbers_now.shelf, Archived()) then let
-                  val () = _idb_delete(98, id_high, id_low)
+                  val () = _stored_data_delete(98, id_high, id_low)
                 in if open_key_get() = key then open_key_set(0) else () end
                 else ())
           end)
@@ -3777,6 +3779,19 @@ fn _wire_retry {count:nat} (listeners: regs(count)): regs(count + 1) =
       | ~$R.some(RetryRead()) => _retry_read())
   in 0 end)
 
+(* The records read at start beside the library and the settings, once the store is where they are read
+   (keyword: kv-store, quire#1474). Ignored: each load deals with its own value (a speed, the dictionaries and
+   the catalogues not read start as none) *)
+fn _records_load (): void = let
+  val () = $P.finish<int>(reader_speed_load(), llam(_) => ())
+  val () = _hint_load()
+  val () = lib_install_hint_load()
+  val () = stats_load()
+  val () = stamp_load()
+  val () = words_start()
+  val () = $P.finish<int>(dict_load(), llam(_) => _trash_dictionaries())
+in $P.finish<int>(catalogue_load(), llam(_) => ()) end
+
 (* The library read when its records are in the app's files, else not read *)
 fn _library_read_if (moved: bool): $P.promise(library_reading, $P.Chained) =
   if moved then _library_read() else $P.ret<library_reading>(LibraryUnreadable())
@@ -3827,32 +3842,26 @@ implement main0 () = let
   val () = aloud_offer()
   val () = sharing_show()
   val () = platform_start()
-  (* ignored: each load deals with its own value (a speed, the
-     dictionaries and the catalogues not read start as none) *)
-  val () = $P.finish<int>(reader_speed_load(), llam(_) => ())
-  val () = _hint_load()
-  val () = lib_install_hint_load()
-  val () = stats_load()
-  val () = stamp_load()
-  val () = words_start()
-  val () = $P.finish<int>(dict_load(), llam(_) => _trash_dictionaries())
-  val () = $P.finish<int>(catalogue_load(), llam(_) => ())
   (* nothing is shown until the view kept by the last run is known: a
      reader who was in a book comes back to it, not to the library *)
   val () = ui_show("library", false)
   (* in the app the records are moved from IndexedDB to the app's files first, once, before any of them is
-     read (keyword: kv-store, quire#1459) *)
+     read (keyword: kv-store, quire#1459, quire#1474) *)
   val loaded = $P.and_then<store_moved><int>(store_move(), llam(moved) =>
     case+ moved of
-    | ~StoreInBrowser() => _stores_open(true, false)
-    | ~StoreMarked() => _stores_open(true, false)
-    | ~StoreStarted() => _stores_open(true, true)
-    | ~StoreMoved(_) => _stores_open(true, false)
+    | ~StoreInBrowser() => let val () = _records_load() in _stores_open(true, false) end
+    | ~StoreMarked() => let val () = _records_load() in _stores_open(true, false) end
+    | ~StoreStarted() => let val () = _records_load() in _stores_open(true, true) end
+    | ~StoreKept() => let val () = _records_load() in _stores_open(true, false) end
+    | ~StoreMoved(_) => let val () = _records_load() in _stores_open(true, false) end
     | ~StoreNotMoved(found) => let
-        (* the files hold a copy that did not end: the library is not read, its failure is said, and the
-           settings read are not saved over this session, so the next start copies the same records again *)
+        (* the files hold a copy that did not end: the library is not read, its failure is said, and no
+           record a save rewrites whole is saved over this session, so the next start copies the same
+           records again *)
         val () = storage_unreadable(SettingsRecord())
+        val () = storage_not_moved()
         val () = lib_not_moved(found)
+        val () = _records_load()
       in _stores_open(false, false) end)
 (* ignored: each step deals with its own value (but see bats-lang/bridge#87:
    a library that could not be read is taken for none) *)

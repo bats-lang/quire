@@ -35,6 +35,7 @@ staload "jsonio.sats"
 staload "mem.sats"
 staload "clock.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload "unreadable.sats"
 staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "storage.sats"
 staload FE = "wasm.bats-packages.dev/bridge/src/fetch.sats"
@@ -370,7 +371,7 @@ fn _choice_save (kind: store_kind): void = let
   val () = $A.write_byte(choice, 4, _kind_code(kind))
   val @(choice_frozen, choice_bytes) = $A.freeze<byte>(choice)
   val @(choice_key_frozen, choice_key_bytes) = $A.freeze<byte>(_choice_key())
-  val () = save_checked($IDB.idb_put(choice_key_bytes, 4, choice_bytes, 5))
+  val () = kv_save_checked($KV.kv_put(choice_key_bytes, 4, choice_bytes, 5))
   val () = release_bytes(choice_key_frozen, choice_key_bytes)
 in release_bytes(choice_frozen, choice_bytes) end
 
@@ -396,7 +397,7 @@ fn _store_save (): void =
       val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
       val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, record_len)
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_fastmail_key())
-      val () = save_checked($IDB.idb_put(key_bytes, 13, used, record_len))
+      val () = kv_save_checked($KV.kv_put(key_bytes, 13, used, record_len))
       val () = release_bytes(key_frozen, key_bytes)
       val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
       val () = release_bytes(record_frozen, record_bytes)
@@ -411,7 +412,7 @@ fn _store_save (): void =
       val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
       val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, 6 + refresh_len)
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_dropbox_key())
-      val () = save_checked($IDB.idb_put(key_bytes, 12, used, 6 + refresh_len))
+      val () = kv_save_checked($KV.kv_put(key_bytes, 12, used, 6 + refresh_len))
       val () = release_bytes(key_frozen, key_bytes)
       val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
       val () = release_bytes(record_frozen, record_bytes)
@@ -426,7 +427,7 @@ fn _store_save (): void =
       val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
       val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, 6 + account_len)
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_android_key())
-      val () = save_checked($IDB.idb_put(key_bytes, 12, used, 6 + account_len))
+      val () = kv_save_checked($KV.kv_put(key_bytes, 12, used, 6 + account_len))
       val () = release_bytes(key_frozen, key_bytes)
       val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
       val () = release_bytes(record_frozen, record_bytes)
@@ -446,7 +447,7 @@ fn _store_save (): void =
       val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
       val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, record_len)
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_webdav_key())
-      val () = save_checked($IDB.idb_put(key_bytes, 11, used, record_len))
+      val () = kv_save_checked($KV.kv_put(key_bytes, 11, used, record_len))
       val () = release_bytes(key_frozen, key_bytes)
       val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
       val () = release_bytes(record_frozen, record_bytes)
@@ -458,22 +459,22 @@ fn _store_forget (): void = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_choice_key())
   (* checked as a save: a delete that failed would bring the store
      back next run, with the credentials the reader asked to forget *)
-  val () = save_checked($IDB.idb_delete(key_bytes, 4))
+  val () = kv_save_checked($KV.kv_delete(key_bytes, 4))
   val () = release_bytes(key_frozen, key_bytes)
   val @(webdav_frozen, webdav_bytes) = $A.freeze<byte>(_webdav_key())
-  val () = save_checked($IDB.idb_delete(webdav_bytes, 11))
+  val () = kv_save_checked($KV.kv_delete(webdav_bytes, 11))
   val () = release_bytes(webdav_frozen, webdav_bytes)
   val @(android_frozen, android_bytes) = $A.freeze<byte>(_android_key())
-  val () = save_checked($IDB.idb_delete(android_bytes, 12))
+  val () = kv_save_checked($KV.kv_delete(android_bytes, 12))
   val () = release_bytes(android_frozen, android_bytes)
   val @(dropbox_frozen, dropbox_bytes) = $A.freeze<byte>(_dropbox_key())
-  val () = save_checked($IDB.idb_delete(dropbox_bytes, 12))
+  val () = kv_save_checked($KV.kv_delete(dropbox_bytes, 12))
   val () = release_bytes(dropbox_frozen, dropbox_bytes)
   val @(fastmail_frozen, fastmail_bytes) = $A.freeze<byte>(_fastmail_key())
-  val () = save_checked($IDB.idb_delete(fastmail_bytes, 13))
+  val () = kv_save_checked($KV.kv_delete(fastmail_bytes, 13))
   val () = release_bytes(fastmail_frozen, fastmail_bytes)
   val @(google_frozen, google_bytes) = $A.freeze<byte>(_google_token_key())
-  val () = save_checked($IDB.idb_delete(google_bytes, 17))
+  val () = kv_save_checked($KV.kv_delete(google_bytes, 17))
 in release_bytes(google_frozen, google_bytes) end
 
 (* "QS1\n", this device's number, the last sync's minute, result and
@@ -489,7 +490,7 @@ fn _state_save (): void = let
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_state_key())
   (* never over a state that could not be read (#174) *)
-  val () = (if storage_savable(SyncStateRecord()) then save_checked($IDB.idb_put(key_bytes, 10, record_bytes, 20)) else ())
+  val () = (if storage_savable(SyncStateRecord()) then kv_save_checked($KV.kv_put(key_bytes, 10, record_bytes, 20)) else ())
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(record_frozen, record_bytes) end
 
@@ -1703,7 +1704,7 @@ fn _google_token_save {l:agz}{token_len:pos | token_len <= TOKEN_MAX}
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, 6 + token_len)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_google_token_key())
-  val () = save_checked($IDB.idb_put(key_bytes, 17, used, 6 + token_len))
+  val () = kv_save_checked($KV.kv_put(key_bytes, 17, used, 6 + token_len))
   val () = release_bytes(key_frozen, key_bytes)
   val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
 in release_bytes(record_frozen, record_bytes) end
@@ -1712,7 +1713,7 @@ in release_bytes(record_frozen, record_bytes) end
 fn _google_token_forget (): void = let
   val () = _token_free(_token_swap(NoToken()))
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_google_token_key())
-  val () = save_checked($IDB.idb_delete(key_bytes, 17))
+  val () = kv_save_checked($KV.kv_delete(key_bytes, 17))
 in release_bytes(key_frozen, key_bytes) end
 
 (* The Google store's token kept in record[0, n) (checked here, once) *)
@@ -4753,13 +4754,13 @@ end
 (* The store chosen, read with its credentials, then a sync *)
 fn _stores_load (): $P.promise(int, $P.Chained) = let
     val @(choice_frozen, choice_bytes) = $A.freeze<byte>(_choice_key())
-    val choice_pending = $IDB.idb_get(choice_bytes, 4)
+    val choice_pending = $KV.kv_get(choice_bytes, 4)
     val () = release_bytes(choice_frozen, choice_bytes)
   in
-    $P.and_then<$IDB.lookup><int>(choice_pending, llam(found) => let
+    $P.and_then<$KV.kv_lookup><int>(choice_pending, llam(found) => let
       (* the store chosen: its kind (none, and sync off, when it could
          not be read) *)
-      val kind = (case+ lookup_bytes(found) of
+      val kind = (case+ kv_lookup_bytes(found) of
         | ~NothingStored() => NoStoreKind()
         | ~StoredUnreadable() => NoStoreKind()
         | ~StoredBytes(record, n) => let
@@ -4770,11 +4771,11 @@ fn _stores_load (): $P.promise(int, $P.Chained) = let
       case+ kind of
       | AndroidKind() => let
         val @(android_frozen, android_bytes) = $A.freeze<byte>(_android_key())
-        val android_pending = $IDB.idb_get(android_bytes, 12)
+        val android_pending = $KV.kv_get(android_bytes, 12)
         val () = release_bytes(android_frozen, android_bytes)
       in
-        $P.and_then<$IDB.lookup><int>(android_pending, llam(found) => let
-          val () = (case+ lookup_bytes(found) of
+        $P.and_then<$KV.kv_lookup><int>(android_pending, llam(found) => let
+          val () = (case+ kv_lookup_bytes(found) of
             | ~NothingStored() => ()
             (* no store: sync stays off this session *)
             | ~StoredUnreadable() => ()
@@ -4784,11 +4785,11 @@ fn _stores_load (): $P.promise(int, $P.Chained) = let
               in _store_free(_store_swap(_store, read)) end)
           (* and the token kept, so this sync goes on with it *)
           val @(token_key_frozen, token_key_bytes) = $A.freeze<byte>(_google_token_key())
-          val token_pending = $IDB.idb_get(token_key_bytes, 17)
+          val token_pending = $KV.kv_get(token_key_bytes, 17)
           val () = release_bytes(token_key_frozen, token_key_bytes)
         in
-          $P.and_then<$IDB.lookup><int>(token_pending, llam(token_found) => let
-            val () = (case+ lookup_bytes(token_found) of
+          $P.and_then<$KV.kv_lookup><int>(token_pending, llam(token_found) => let
+            val () = (case+ kv_lookup_bytes(token_found) of
               (* none kept, or none read: sync pauses until Sync now *)
               | ~NothingStored() => ()
               | ~StoredUnreadable() => ()
@@ -4802,11 +4803,11 @@ fn _stores_load (): $P.promise(int, $P.Chained) = let
       end
       | DropboxKind() => let
         val @(dropbox_frozen, dropbox_bytes) = $A.freeze<byte>(_dropbox_key())
-        val dropbox_pending = $IDB.idb_get(dropbox_bytes, 12)
+        val dropbox_pending = $KV.kv_get(dropbox_bytes, 12)
         val () = release_bytes(dropbox_frozen, dropbox_bytes)
       in
-        $P.and_then<$IDB.lookup><int>(dropbox_pending, llam(found) => let
-          val () = (case+ lookup_bytes(found) of
+        $P.and_then<$KV.kv_lookup><int>(dropbox_pending, llam(found) => let
+          val () = (case+ kv_lookup_bytes(found) of
             | ~NothingStored() => ()
             (* no store: sync stays off this session *)
             | ~StoredUnreadable() => ()
@@ -4819,11 +4820,11 @@ fn _stores_load (): $P.promise(int, $P.Chained) = let
       end
       | FastmailKind() => let
         val @(fastmail_frozen, fastmail_bytes) = $A.freeze<byte>(_fastmail_key())
-        val fastmail_pending = $IDB.idb_get(fastmail_bytes, 13)
+        val fastmail_pending = $KV.kv_get(fastmail_bytes, 13)
         val () = release_bytes(fastmail_frozen, fastmail_bytes)
       in
-        $P.and_then<$IDB.lookup><int>(fastmail_pending, llam(found) => let
-          val () = (case+ lookup_bytes(found) of
+        $P.and_then<$KV.kv_lookup><int>(fastmail_pending, llam(found) => let
+          val () = (case+ kv_lookup_bytes(found) of
             | ~NothingStored() => ()
             (* no store: sync stays off this session *)
             | ~StoredUnreadable() => ()
@@ -4843,11 +4844,11 @@ fn _stores_load (): $P.promise(int, $P.Chained) = let
       in $P.ret<int>(0) end
       | WebDavKind() => let
         val @(webdav_frozen, webdav_bytes) = $A.freeze<byte>(_webdav_key())
-        val webdav_pending = $IDB.idb_get(webdav_bytes, 11)
+        val webdav_pending = $KV.kv_get(webdav_bytes, 11)
         val () = release_bytes(webdav_frozen, webdav_bytes)
       in
-        $P.and_then<$IDB.lookup><int>(webdav_pending, llam(found) => let
-          val () = (case+ lookup_bytes(found) of
+        $P.and_then<$KV.kv_lookup><int>(webdav_pending, llam(found) => let
+          val () = (case+ kv_lookup_bytes(found) of
             | ~NothingStored() => ()
             (* no store: sync stays off this session *)
             | ~StoredUnreadable() => ()
@@ -5108,13 +5109,13 @@ fn _dropbox_exchanged {code_loc,state_loc:agz}{code_len,state_len:pos | code_len
   (code: $A.arr(byte, code_loc, 512), code_len: int code_len, state: $A.arr(byte, state_loc, 512), state_len: int state_len,
    moment: return_moment): $P.promise(int, $P.Chained) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_dropbox_sign_in_key())
-  val pending = $IDB.idb_get(key_bytes, 20)
+  val pending = $KV.kv_get(key_bytes, 20)
   (* the sign-in is taken once: a reload does not take it again *)
-  val () = save_checked($IDB.idb_delete(key_bytes, 20))
+  val () = kv_save_checked($KV.kv_delete(key_bytes, 20))
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(pending, llam(found) =>
-    case+ lookup_bytes(found) of
+  $P.and_then<$KV.kv_lookup><int>(pending, llam(found) =>
+    case+ kv_lookup_bytes(found) of
     | ~StoredBytes(record, n) =>
       if n <> SIGN_IN_LEN then let
         val () = $A.free<byte>(record)
@@ -5267,19 +5268,20 @@ in
     val () = pkce_free(secrets)
     val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
     val @(key_frozen, key_bytes) = $A.freeze<byte>(_dropbox_sign_in_key())
-    val saving = $IDB.idb_put(key_bytes, 20, record_bytes, SIGN_IN_LEN)
+    val saving = $KV.kv_put(key_bytes, 20, record_bytes, SIGN_IN_LEN)
     val () = release_bytes(key_frozen, key_bytes)
     val () = release_bytes(record_frozen, record_bytes)
   in
     if url_len <= 0 then let
       val () = $A.free<byte>(url)
       (* ignored: nothing was sent, and the next sign-in writes it again *)
-      val () = $P.finish<$IDB.stored>(saving, llam(_) => ())
+      val () = $P.finish<$KV.kv_stored>(saving, llam(stored) => kv_stored_free(stored))
     in _ask_failed(DropboxSignInRefused()) end
-    else $P.finish<$IDB.stored>(saving, llam(status) =>
-      case+ status of
-      | $IDB.Stored() => _dropbox_page_open(url, url_len)
-      | $IDB.NotStored() => let
+    else $P.finish<$KV.kv_stored>(saving, llam(stored) =>
+      case+ kv_written_of(stored) of
+      | ~KvKept() => _dropbox_page_open(url, url_len)
+      | ~KvNotKept(found) => let
+          val () = failure_found_free(found)
           val () = $A.free<byte>(url)
         in _ask_failed(NoMemory()) end)
   end
@@ -5301,7 +5303,7 @@ fn _returned_handle (returned: dropbox_return, moment: return_moment): $P.promis
   | ~ReturnedRefused(canceled) => let
     (* the sign-in under way is over *)
     val @(key_frozen, key_bytes) = $A.freeze<byte>(_dropbox_sign_in_key())
-    val () = save_checked($IDB.idb_delete(key_bytes, 20))
+    val () = kv_save_checked($KV.kv_delete(key_bytes, 20))
     val () = release_bytes(key_frozen, key_bytes)
   in
     $P.and_then<int><int>(_after_stores(moment), llam(_) => let
@@ -5347,10 +5349,10 @@ implement sync_start () = let
   (* a return from Dropbox's sign-in page, taken from the address *)
   val () = _dropbox_return_take()
   val @(state_frozen, state_bytes) = $A.freeze<byte>(_state_key())
-  val state_pending = $IDB.idb_get(state_bytes, 10)
+  val state_pending = $KV.kv_get(state_bytes, 10)
   val () = release_bytes(state_frozen, state_bytes)
-  val state_read = $P.and_then<$IDB.lookup><bool>(state_pending, llam(found) => let
-    val readable = (case+ lookup_bytes(found) of
+  val state_read = $P.and_then<$KV.kv_lookup><bool>(state_pending, llam(found) => let
+    val readable = (case+ kv_lookup_bytes(found) of
       | ~NothingStored() => true
       | ~StoredUnreadable() => let val () = storage_unreadable(SyncStateRecord()) in false end
       | ~StoredBytes(record, n) =>

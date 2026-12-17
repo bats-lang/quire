@@ -707,20 +707,7 @@ fun _read_entries {l:agz}{owner:addr}{n:nat}{at:nat | at <= n}{count,kept:nat | 
   | LibraryNone of ()
   | LibraryFailed of (failure_found)
 
-#pub fun library_content (found: $IDB.lookup): library_content
-
-implement library_content (found) =
-  case+ found of
-  | ~$IDB.Unreadable(cause) => LibraryFailed(failure_of_cause(cause))
-  | ~$IDB.Absent() => LibraryNone()
-  | ~$IDB.Found(blob) =>
-    (case+ lookup_content($IDB.Found(blob)) of
-    | ~StoredContent(owner, piece, size) => LibraryContent(owner, piece, size)
-    | ~NoStoredContent() => LibraryNone()
-    (* the bytes could not be taken into memory *)
-    | ~ContentUnreadable() => LibraryFailed(FailureFound(KindBytesUnreadable(), NoUnexpectedText())))
-
-(* The same of what bridge's kv read (keyword: kv-store, quire#1458) *)
+(* What bridge's kv read, as the library's content (keyword: kv-store, quire#1458) *)
 #pub fun kv_library_content (found: $KV.kv_lookup): library_content
 
 implement kv_library_content (found) =

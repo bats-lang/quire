@@ -29,6 +29,7 @@ staload "opds.sats"
 staload "url.sats"
 staload "storage.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 
@@ -214,7 +215,7 @@ in stop end
 
 
 fun _write_entries {l:agz}{n:nat}{count:nat}{at:nat | at + ENTRY_MOST * count <= n} .<count>.
-  (out: !$A.arr(byte, l, n), at: int at, list: !catalogues(count)): [stop:nat | stop <= at + ENTRY_MOST * count] int stop =
+  (out: !$A.arr(byte, l, n), at: int at, list: !catalogues(count)): [stop:nat | at <= stop; stop <= at + ENTRY_MOST * count] int stop =
   case+ list of
   | CataloguesNil() => at
   | @CatalogueCons(id, name, address, rest) => let
@@ -255,7 +256,7 @@ in
     val @(key, key_len) = _storage_key()
     val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
     (* never over a list that could not be read *)
-    val () = (if storage_savable(CataloguesRecord()) then save_checked($IDB.idb_put(key_bytes, key_len, used, stop)) else ())
+    val () = (if storage_savable(CataloguesRecord()) then kv_save_checked($KV.kv_put(key_bytes, key_len, used, stop)) else ())
     val () = release_bytes(key_frozen, key_bytes)
     val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
   in release_bytes(out_frozen, out_bytes) end
@@ -314,11 +315,11 @@ fn _preset (): catalogues(1) =
 implement catalogue_load () = let
   val @(key, key_len) = _storage_key()
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $IDB.idb_get(key_bytes, key_len)
+  val stored = $KV.kv_get(key_bytes, key_len)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(stored, llam(found) =>
-    case+ lookup_bytes(found) of
+  $P.and_then<$KV.kv_lookup><int>(stored, llam(found) =>
+    case+ kv_lookup_bytes(found) of
     | ~NothingStored() => let val () = _list_put(CatalogueCell(_preset(), 2)) in $P.ret<int>(0) end
     | ~StoredUnreadable() => let val () = storage_unreadable(CataloguesRecord()) in $P.ret<int>(0) end
     | ~StoredBytes(data, n) =>

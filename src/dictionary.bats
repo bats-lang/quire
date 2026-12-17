@@ -49,6 +49,9 @@ staload "app.sats"
 staload "stardict.sats"
 staload "storage.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
+staload "stored_file.sats"
+staload "unreadable.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
@@ -377,7 +380,7 @@ fn _file_key {letter:nat | letter < 256} (letter: int letter, id: int): [l:agz] 
 (* The entries of list at out[at, ...): each its number, language,
    form, name's length and name, and types' length and types *)
 fun _write_entries {l:agz}{n:nat}{count:nat}{at:nat | at + ENTRY_MOST * count <= n} .<count>.
-  (out: !$A.arr(byte, l, n), at: int at, list: !dicts(count), state: dict_state): [stop:nat | stop <= at + ENTRY_MOST * count] int stop =
+  (out: !$A.arr(byte, l, n), at: int at, list: !dicts(count), state: dict_state): [stop:nat | at <= stop; stop <= at + ENTRY_MOST * count] int stop =
   case+ list of
   | DictsNil() => at
   | @DictsCons(id, language, form, name, name_len, types, types_len, rest) => let
@@ -417,7 +420,7 @@ in
     val @(key, key_len) = _id_bytes("dicts")
     val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
     (* never over a list that could not be read *)
-    val () = (if storage_savable(DictionariesRecord()) then save_checked($IDB.idb_put(key_bytes, key_len, used, stop)) else ())
+    val () = (if storage_savable(DictionariesRecord()) then kv_save_checked($KV.kv_put(key_bytes, key_len, used, stop)) else ())
     val () = release_bytes(key_frozen, key_bytes)
     val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
   in release_bytes(out_frozen, out_bytes) end
@@ -462,11 +465,11 @@ fun _parse_entries {l:agz}{n:pos}{at:nat | at <= n}{remaining:nat}{count:nat} .<
 implement dict_load () = let
   val @(key, key_len) = _id_bytes("dicts")
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $IDB.idb_get(key_bytes, key_len)
+  val stored = $KV.kv_get(key_bytes, key_len)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(stored, llam(found) =>
-    case+ lookup_bytes(found) of
+  $P.and_then<$KV.kv_lookup><int>(stored, llam(found) =>
+    case+ kv_lookup_bytes(found) of
     | ~NothingStored() => $P.ret<int>(0)
     | ~StoredUnreadable() => let val () = storage_unreadable(DictionariesRecord()) in $P.ret<int>(0) end
     | ~StoredBytes(data, n) =>
@@ -567,16 +570,18 @@ val _reading = ref<int>(0)
    number reading *)
 fn _fetch {letter:nat | letter < 256} (letter: int letter, id: int, cell: ref(file_slot), reading: int): $P.promise(int, $P.Chained) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_file_key(letter, id))
-  val stored = $BF.file_idb_get(key_bytes, 15)
+  val stored = stored_file_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$BF.file_lookup><int>(stored, llam(found) =>
+  $P.and_then<stored_lookup><int>(stored, llam(found) =>
     case+ found of
-    | ~$BF.FileAbsent() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end
+    | ~StoredFileAbsent() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end
+    (* a file of no bytes holds no part of a dictionary: as one not stored *)
+    | ~StoredFileEmpty() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end
     (* not read: the dictionary stays unopened, and is read again at
        the next lookup *)
-    | ~$BF.FileUnreadable() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end
-    | ~$BF.FileFound(file) =>
+    | ~StoredFileUnreadable() => let val () = _slot_put(cell, NoFile()) in $P.ret<int>(0) end
+    | ~StoredFileFound(file) =>
       if !_reading <> reading then let val () = $BF.file_close(file) in $P.ret<int>(0) end
       else let
         val size = $BF.file_size(file)
@@ -1861,7 +1866,7 @@ in
         val _ = _index_samples(syn, 4, table, table_size, 32 + 4 * idx_samples, syn_entries_at)
         val @(table_frozen, table_bytes) = $A.freeze<byte>(table)
         val @(key_frozen, key_bytes) = $A.freeze<byte>(_file_key(88, id))
-        val () = save_checked($IDB.idb_put(key_bytes, 15, table_bytes, table_size))
+        val () = kv_save_checked($KV.kv_put(key_bytes, 15, table_bytes, table_size))
         val () = release_bytes(key_frozen, key_bytes)
         val () = $A.drop<byte>(table_frozen, table_bytes)
         val () = piece_free(owner, $A.thaw<byte>(table_frozen))
@@ -1869,23 +1874,28 @@ in
 end
 
 (* A store's answer as whether it was kept *)
-fn _kept (status: $IDB.stored): bool =
-  case+ status of
-  | $IDB.Stored() => true
-  | $IDB.NotStored() => false
+fn _kept (kept: file_kept): bool =
+  case+ kept of
+  | ~FileKept() => true
+  | ~FileNotKeptIdb() => false
+  | ~FileNotKeptKv(found) => let val () = failure_found_free(found) in false end
+  | ~FileNotKeptEmpty() => false
+  | ~FileNotKeptTooLarge() => false
+  | ~FileNotKeptNoBook() => false
 
-(* The file cell holds, stored under letter for dictionary id from the
-   JS side, and closed: whether it was kept (a promise of bool, not of bridge's stored, quire#1151) *)
+(* The file cell holds, stored under letter for dictionary id (stored_file's: the app's file in the app,
+   IndexedDB in a browser; keyword: kv-store), and closed: whether it was kept (a promise of bool, not of
+   bridge's stored, quire#1151) *)
 fn _file_store {letter:nat | letter < 256} (cell: ref(file_slot), letter: int letter, id: int): $P.promise(bool, $P.Chained) =
   case+ _slot_take(cell) of
   | ~NoFile() => $P.ret<bool>(true)
   | ~FileSlot(file, _) => let
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_file_key(letter, id))
-      val stored = $BF.file_idb_put(key_bytes, 15, file)
+      val stored = stored_file_put(key_bytes, 15, file)
       val () = release_bytes(key_frozen, key_bytes)
-      (* the JS side took the file's bytes as the call was made *)
+      (* the bytes were taken as the call was made *)
       val () = $BF.file_close(file)
-    in $P.and_then<$IDB.stored><bool>(stored, llam(status) => $P.ret<bool>(_kept(status))) end
+    in $P.and_then<file_kept><bool>(stored, llam(kept) => $P.ret<bool>(_kept(kept))) end
 
 fn _free_entry {name_loc,types_loc:agz} (name: $A.arr(byte, name_loc, 256), types: $A.arr(byte, types_loc, 16)): void = let
   val () = $A.free<byte>(name)

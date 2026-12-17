@@ -1,0 +1,9 @@
+function _static_hig_rules_edge_of_the_accent
+line 3
+the dynamic expression cannot be assigned the type [S2Eapp(S2Ecst(EDGEP); S2Eapp(S2Ecst(EDGE); ), S2Eapp(S2Ecst(CARD); ))].
+mismatch of static terms (equal):
+The actual term is: S2Eapp(S2Ecst(ACCENT); )
+The needed term is: S2Eapp(S2Ecst(EDGE); )
+mismatch of static terms (tyleq):
+The actual term is: S2Eapp(S2Ecst(EDGEP); S2Eapp(S2Ecst(ACCENT); ), S2Eapp(S2Ecst(CARD); ))
+The needed term is: S2Eapp(S2Ecst(EDGEP); S2Eapp(S2Ecst(EDGE); ), S2Eapp(S2Ecst(CARD); ))

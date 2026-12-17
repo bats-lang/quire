@@ -11,6 +11,7 @@ staload "size_rules.sats"
 staload "book_rules.sats"
 staload "ruler_rules.sats"
 staload "bookshelf_rules.sats"
+staload "look_rules.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload "version.sats"
 
@@ -1318,6 +1319,11 @@ implement app_build () = let
   val () = ui_add("bats-root", "style-sizes", TStyle)
   val @(sizes_css, sizes_css_len) = size_style()
   val () = ui_text_buf("style-sizes", sizes_css, sizes_css_len)
+  (* Apple's switch's motion, a query of the system's motion setting in an element with no layer and no font face
+     (look_rules.bats's motion_style, keyword: fonts-with-media) *)
+  val () = ui_add("bats-root", "style-motion", TStyle)
+  val @(motion_css, motion_css_len) = motion_style()
+  val () = ui_text_buf("style-motion", motion_css, motion_css_len)
   val () = ui_add("bats-root", "style-ruler-rules", TStyle)
   val @(ruler_css, ruler_css_len) = ruler_style()
   val () = ui_text_buf("style-ruler-rules", ruler_css, ruler_css_len)

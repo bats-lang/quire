@@ -61,7 +61,7 @@ export async function stored(page) {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       // the files of the app are listed below, one record each (not the copy of them the page keeps for a restart)
-      if (key === 'android-files') continue;
+      if (key.startsWith('android-file:') || key === 'android-files-version') continue;
       records[`localStorage ${key}`] = localStorage.getItem(key);
     }
     // the records bridge's kv keeps in files in the app (quire#1458), named and written as its records in a
@@ -72,6 +72,13 @@ export async function stored(page) {
       records[`bats/kv ${JSON.stringify(decodeURIComponent(path.slice(6)))}`] = bytes.length <= 4096
         ? [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
         : await hex(bytes);
+    }
+    // the outside copies the app keeps in files (store_file_write_outside, quire#1474), named as the records of the
+    // second IndexedDB database (bats-outside, files) that holds them in a browser
+    for (const [path, data] of window.__deviceFiles || []) {
+      if (!path.startsWith('outside/')) continue;
+      const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+      records[`bats-outside/files ${JSON.stringify(decodeURIComponent(path.slice(8)))}`] = await hex(bytes);
     }
     for (const { name } of await indexedDB.databases()) {
       const db = await new Promise((resolve, reject) => {

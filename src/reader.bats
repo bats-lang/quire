@@ -54,6 +54,7 @@ staload "reading_ruler.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
 staload EV = "wasm.bats-packages.dev/bridge/src/event.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "storage.sats"
 staload ST = "wasm.bats-packages.dev/bridge/src/stash.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
@@ -193,7 +194,7 @@ fn _speed_save (): void = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_speed_key())
   (* ignored: a speed not stored only starts the time-left estimates
      over; never stored over one that could not be read (#174) *)
-  val () = (if storage_savable(ReadingSpeedRecord()) then $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 3, data_bytes, 8), llam(_) => ()) else ())
+  val () = (if storage_savable(ReadingSpeedRecord()) then $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 3, data_bytes, 8), llam(stored) => kv_stored_free(stored)) else ())
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(data_frozen, data_bytes) end
 
@@ -8645,11 +8646,11 @@ in byte0 + byte1 * 256 + byte2 * 65536 + high * 16777216 end
 #pub fun reader_speed_load (): $P.promise(int, $P.Chained)
 implement reader_speed_load () = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_speed_key())
-  val stored = $IDB.idb_get(key_bytes, 3)
+  val stored = $KV.kv_get(key_bytes, 3)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(stored, llam(found) =>
-    case+ lookup_bytes(found) of
+  $P.and_then<$KV.kv_lookup><int>(stored, llam(found) =>
+    case+ kv_lookup_bytes(found) of
     | ~NothingStored() => $P.ret<int>(0)
     (* the default speed this session, and the one learned is kept *)
     | ~StoredUnreadable() => let val () = storage_unreadable(ReadingSpeedRecord()) in $P.ret<int>(0) end

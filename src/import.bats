@@ -33,6 +33,10 @@ staload "clock.sats"
 staload "app.sats"
 staload "platform.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
+staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
+staload "unreadable.sats"
+staload "stored_file.sats"
 staload "storage.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
@@ -349,7 +353,7 @@ fn _store_a11y {l:agz}{n:pos}
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
   (* ignored: losing the summary only hides it until the next import,
      and a full storage is told by the saves that matter *)
-  val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 15, record_bytes, decoded_len + 6), llam(_) => ())
+  val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 15, record_bytes, decoded_len + 6), llam(stored) => kv_stored_free(stored))
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(record_frozen, record_bytes) end
 
@@ -393,7 +397,7 @@ in
           val key = lib_key(99, id_high, id_low)
           val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
           (* ignored: a cover not stored shows as the placeholder *)
-          val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 15, cover_bytes, cover_size), llam(_) => ())
+          val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 15, cover_bytes, cover_size), llam(stored) => kv_stored_free(stored))
           val () = release_bytes(key_frozen, key_bytes)
           val () = $A.drop<byte>(cover_frozen, cover_bytes)
           val () = piece_free(owner, $A.thaw<byte>(cover_frozen))
@@ -411,7 +415,7 @@ in
                 val key = lib_key(99, id_high, id_low)
                 val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
                 (* ignored: a cover not stored shows as the placeholder *)
-                val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 15, content_bytes, content_size), llam(_) => ())
+                val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 15, content_bytes, content_size), llam(stored) => kv_stored_free(stored))
                 val () = release_bytes(key_frozen, key_bytes)
                 val () = $A.drop<byte>(content_frozen, content_bytes)
               in piece_free(content_owner, $A.thaw<byte>(content_frozen)) end)
@@ -453,24 +457,37 @@ in
   in _put_string(buffer, 0, "This book") end
 end
 
-fn _book_store_checked (storing: $P.promise($IDB.stored, $P.Chained), key: Int): void =
-  $P.finish<$IDB.stored>(storing, llam(status) =>
-    case+ status of
-    | $IDB.Stored() => ()
-    | $IDB.NotStored() => let
-      val message = $A.alloc<byte>(512)
-      val name_end = _title_into(message, key)
-      val () = notice_say_named(message, name_end, BookFileNotStored())
-    in $A.free<byte>(message) end)
+fn _book_not_stored (key: Int): void = let
+  val message = $A.alloc<byte>(512)
+  val name_end = _title_into(message, key)
+  val () = notice_say_named(message, name_end, BookFileNotStored())
+in $A.free<byte>(message) end
 
-(* The book's file, stored from the JS side under 'b' *)
-fn _store_file (id_high: Int, id_low: Int): $P.promise($IDB.stored, $P.Chained) = let
+fn _book_store_checked (storing: $P.promise(file_kept, $P.Chained), key: Int): void =
+  $P.finish<file_kept>(storing, llam(kept) =>
+    case+ kept of
+    | ~FileKept() => ()
+    | ~FileNotKeptIdb() => _book_not_stored(key)
+    | ~FileNotKeptKv(found) => let val () = failure_found_free(found) in _book_not_stored(key) end
+    | ~FileNotKeptEmpty() => _book_not_stored(key)
+    | ~FileNotKeptTooLarge() => _book_not_stored(key)
+    | ~FileNotKeptNoBook() => _book_not_stored(key))
+
+(* The open book's file stored under key: in the app a file of its own files, which the WebView's eviction of
+   IndexedDB does not reach (keyword: kv-store, quire#1449; the library, the settings and the annotations are
+   there since quire#1458); in a browser IndexedDB, from the JS side, as before *)
+fn _book_file_put {lk:agz} (key: !$A.borrow(byte, lk, 15)): $P.promise(file_kept, $P.Chained) =
+  if $BAPP.is_native_platform() then whole_put(key, 15, book_whole())
+  else idb_file_kept(book_idb_put(key, 15))
+
+(* The book's file, stored under 'b' *)
+fn _store_file (id_high: Int, id_low: Int): $P.promise(file_kept, $P.Chained) = let
   val key = lib_key(98, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val storing = book_idb_put(key_bytes, 15)
+  val storing = _book_file_put(key_bytes)
   (* the outside copy beside it, for the renderer (keyword: outside-chain): a copy that is not stored leaves the book without
      book styles, as a book of the old library has none, so it is not the book's failure *)
-  val outside_storing = outside_book_idb_put(key_bytes, 15)
+  val outside_storing = outside_book_put(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
   val () = $P.finish<outside_put>(outside_storing, llam(_) => ())
 in storing end
@@ -486,8 +503,6 @@ fn _opf_add {file_size:pos}{l:agz}{n:pos}{series_offset,series_len:nat | series_
   val @(author_offset, author_len) = (case+ author of ~xspan_at(offset, span_len) => @(offset, span_len) | ~xspan_none() => @(0, 0)): [offset,span_len:nat | offset + span_len <= n] @(int offset, int span_len)
   val key = lib_add(id_high, id_low, opf_bytes, n, title_offset, title_len, author_offset, author_len, series_offset, series_len, series_position, file_size, cover, $TM.epoch_minutes(), text_directions)
   val () = _book_store_checked(storing, key)
-  (* the record a backup kept for it, if any *)
-  val () = (if key > 0 then backup_claim(id_high, id_low) else ())
   (* the storage holds a book of the reader's now: asked to be kept *)
   val () = (if key > 0 then platform_keep_storage() else ())
 in if key > 0 then BookAdded(key) else ArchiveFailed(NotInLibrary()) end
@@ -818,6 +833,31 @@ in
   end
 end
 
+(* The book an import just added takes claim, the record a backup kept for it; an import that added no
+   book lets it go (keyword: claim-before-add) *)
+fn _claim_settled (outcome: !import_archive, claim: backup_claim, id_high: Int, id_low: Int): void =
+  case+ outcome of
+  | BookAdded(key) => let
+      val book_index = lib_index_of_key(key)
+    in if book_index >= 0 then backup_claim_take(book_index, id_high, id_low, claim) else backup_claim_free(claim) end
+  | _ => backup_claim_free(claim)
+
+(* _open_archive_read of book `serial` as a new book, in the step that reads the record a backup kept for it: the read
+   is issued when nothing is left before the add, so a record written before it is what it reads, one written while it
+   is pending is given to it (backup_orphan_put), and the book is added and takes it with nothing drawn between
+   (keyword: claim-before-add, quire#1474) *)
+fn _open_archive_claimed {file_size:pos} (serial: int, file_size: int file_size, mode: import_mode(false), library_index: Int, id_high: Int, id_low: Int)
+  : $P.promise(import_archive, $P.Chained) =
+  $P.and_then<backup_claim><import_archive>(backup_claim_read(id_high, id_low), llam(claim) =>
+    (* another import or a reopen took the book cell while the read was pending: this book was not finished being read *)
+    if book_serial() <> serial then let
+      val () = backup_claim_free(claim)
+    in $P.ret<import_archive>(ArchiveFailed(NotFinished())) end
+    else let
+      val outcome = _open_archive_read(SourceCell(serial), file_size, mode, library_index, id_high, id_low)
+      val () = _claim_settled(outcome, claim, id_high, id_low)
+    in $P.ret<import_archive>(outcome) end)
+
 (* Reads the container.xml and OPF of book `serial` being imported, once the
    book is known to declare no protection Quire cannot open (a stored book was
    checked when it was imported, and its reopen reads its archive with
@@ -826,7 +866,11 @@ fn _open_archive {file_size:pos} (serial: int, file_size: int file_size, mode: i
   : $P.promise(import_archive, $P.Chained) =
   $P.and_then<protection><import_archive>(_protection_check(serial, file_size), llam(found) =>
     case+ found of
-    | Unprotected() => $P.ret<import_archive>(_open_archive_read(SourceCell(serial), file_size, mode, library_index, id_high, id_low))
+    | Unprotected() =>
+      (case+ mode of
+       | Replace() => $P.ret<import_archive>(_open_archive_read(SourceCell(serial), file_size, mode, library_index, id_high, id_low))
+       | AddNew() => _open_archive_claimed(serial, file_size, mode, library_index, id_high, id_low)
+       | AddAlone() => _open_archive_claimed(serial, file_size, mode, library_index, id_high, id_low))
     | AdeptProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmAdept())) end
     | LcpProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmLcp())) end
     | FairPlayProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmFairPlay())) end
@@ -1015,7 +1059,8 @@ in
          | ~$R.some(record) =>
            _import_finish(_open_archive_read(SourceCell(serial), file_size, Replace(), lib_index_of_key(similar_key), record.id_high, record.id_low), id_high, id_low))
       | Declined() =>
-        _import_finish(_open_archive_read(SourceCell(serial), file_size, AddAlone(), ~1, id_high, id_low), id_high, id_low))
+        $P.and_then<import_archive><import_outcome>(_open_archive_claimed(serial, file_size, AddAlone(), ~1, id_high, id_low),
+          llam(outcome) => _import_finish(outcome, id_high, id_low)))
 end
 
 (* Imports the file_size-byte book_file with id (id_high, id_low) as a
@@ -1300,18 +1345,20 @@ fn _reopen_failed {c:int} (cause: archive_failure(true, c)): book_opening(c) =
 fn _open_stored_once (key: int, id_high: Int, id_low: Int): $P.promise(book_opened, $P.Chained) = let
   val file_key = lib_key(98, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(file_key)
-  val stored = $BF.file_idb_get(key_bytes, 15)
+  val stored = stored_file_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$BF.file_lookup><book_opened>(stored, llam(found) =>
+  $P.and_then<stored_lookup><book_opened>(stored, llam(found) =>
     case+ found of
-    | ~$BF.FileAbsent() => $P.ret<book_opened>(BookNotStored())
-    | ~$BF.FileUnreadable() => $P.ret<book_opened>(BookFileUnreadable())
-    | ~$BF.FileFound(book_file) => let
+    | ~StoredFileAbsent() => $P.ret<book_opened>(BookNotStored())
+    (* the app's file holds no bytes: stored empty, as a browser's found file of none (below) *)
+    | ~StoredFileEmpty() => $P.ret<book_opened>(BookFileEmpty())
+    | ~StoredFileUnreadable() => $P.ret<book_opened>(BookFileUnreadable())
+    | ~StoredFileFound(book_file) => let
         (* its outside copy into the slot first (keyword: outside-chain) *)
         val outside_key = lib_key(98, id_high, id_low)
         val @(outside_frozen, outside_bytes) = $A.freeze<byte>(outside_key)
-        val outside_getting = outside_book_idb_get(outside_bytes, 15)
+        val outside_getting = outside_book_get(outside_bytes, 15)
         val () = release_bytes(outside_frozen, outside_bytes)
       in
         $P.and_then<bool><book_opened>(outside_getting, llam(_) => let
