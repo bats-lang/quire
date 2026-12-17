@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
+      # At most 4 of the org's ~20 runners, so a merge_group run arriving mid-nightly is not queued behind it (#1475)
+      max-parallel: 4
       matrix:
         group: ${{ fromJSON(needs.plan.outputs.groups) }}
     name: mutation (${{ matrix.group }})
