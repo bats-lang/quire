@@ -4,8 +4,8 @@
 // across the reload (e2e/fixtures.js), and the page's answers are waited for by what it shows.
 
 import { test, expect, onAndroid, androidInsets } from './fixtures.js';
-import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks, card, dialog } from './helpers.js';
-import { syncEnded, storeRecords } from './legacy-library.js';
+import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks, card, dialog, libraryShown, libraryMenu } from './helpers.js';
+import { syncEnded, storeRecords, put, reloadSettled } from './legacy-library.js';
 import { hide } from './sync-devices.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
@@ -369,4 +369,19 @@ test('the app\'s files gone and the backup Auto Backup keeps there: its restore 
   const restored = dialog(next, 'Backup restored');
   await expect(restored).toContainText('Restored 1 highlight or bookmark');
   await expect(restored).toContainText('1 book in the backup is not in your library');
+});
+
+test('the marker gone from a store the app kept, and the backup its sync wrote there: the next start offers no restore (quire#1474)', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), "the marker and the backup Android's Auto Backup keeps are the app's files: a browser has neither");
+  await start(page);
+  await syncEnded(page);
+  await expect.poll(() => page.evaluate(() => window.__android.files.has('backup/quire-sync.json')), { message: 'the sync wrote the backup' }).toBe(true);
+  // a start that finds no marker, IndexedDB empty and the files holding the store a start before began
+  await put(page, 'migrated', null);
+  await reloadSettled(page);
+  await expect(libraryShown(page)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__android.files.has('store/migrated')), { message: 'the marker written again' }).toBe(true);
+  await expect(dialog(page, 'Restore your library?')).toHaveCount(0);
+  // the library takes a click: no dialog is over it
+  await libraryMenu(page);
 });

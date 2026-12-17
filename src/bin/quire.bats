@@ -3852,6 +3852,7 @@ implement main0 () = let
     | ~StoreInBrowser() => let val () = _records_load() in _stores_open(true, false) end
     | ~StoreMarked() => let val () = _records_load() in _stores_open(true, false) end
     | ~StoreStarted() => let val () = _records_load() in _stores_open(true, true) end
+    | ~StoreKept() => let val () = _records_load() in _stores_open(true, false) end
     | ~StoreMoved(_) => let val () = _records_load() in _stores_open(true, false) end
     | ~StoreNotMoved(found) => let
         (* the files hold a copy that did not end: the library is not read, its failure is said, and no

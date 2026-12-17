@@ -6,7 +6,8 @@
    key IndexedDB holds is read there, written to its file, read back and compared, one key after another, and
    then each key of the second database, bats-outside (a book's outside copy, its styles), is read there, written
    to its outside file under outside/ (bridge's store_file_write_outside), read back and compared the same way
-   (quire#1474, listed by bridge's file_idb_list_keys_outside), and store/migrated is written last. A start that ends before the marker (the app killed, a failure) leaves no
+   (quire#1474, listed by bridge's file_idb_list_keys_outside), and store/migrated is written last. When none was
+   copied and the files hold keys, they are a store a start before began, not a new one (keyword: store-restore). A start that ends before the marker (the app killed, a failure) leaves no
    marker, so the next start copies every key again: the same key and the same bytes, since nothing else
    writes those files before the marker (a copy that failed is said as the library's failure, and no record
    a save rewrites whole is saved that session). IndexedDB is not changed: it stays the second copy. In a
@@ -35,7 +36,8 @@ staload OK = "wasm.bats-packages.dev/bridge/src/outside_keys.sats"
 #pub datavtype store_moved =
   | StoreInBrowser of ()             (* a browser: IndexedDB is the store, and nothing is moved *)
   | StoreMarked of ()                (* store/migrated was there: the files are the store *)
-  | StoreStarted of ()               (* IndexedDB held no key (a new install): the marker is written *)
+  | StoreStarted of ()               (* IndexedDB and the files held no key (a new install, or the files lost): the marker is written *)
+  | StoreKept of ()                  (* no marker, IndexedDB held no key, the files held keys: a store a start before began, the marker written again *)
   | StoreMoved of (int)              (* this many keys of both databases were copied and read back equal, then the marker written *)
   | StoreNotMoved of (failure_found) (* the copy stopped, for this reason; there is no marker, so the next start copies again *)
 
@@ -44,6 +46,7 @@ implement $P.dispose<store_moved>(moved) =
   | ~StoreInBrowser() => ()
   | ~StoreMarked() => ()
   | ~StoreStarted() => ()
+  | ~StoreKept() => ()
   | ~StoreMoved(_) => ()
   | ~StoreNotMoved(found) => failure_found_free(found)
 
@@ -277,8 +280,8 @@ in
       end)
 end
 
-(* The marker written, last: from now on the files are the store *)
-fn _mark (copied: int): $P.promise(store_moved, $P.Chained) = let
+(* The marker written, last: from now on the files are the store; held: the files held keys before it *)
+fn _mark (copied: int, held: bool): $P.promise(store_moved, $P.Chained) = let
   val key = _marker_key()
   val value = $A.alloc<byte>(1)
   val () = $A.write_byte(value, 0, 49)
@@ -291,8 +294,31 @@ in
   $P.and_then<$KV.kv_stored><store_moved>(writing, llam(stored) =>
     case+ kv_written_of(stored) of
     | ~KvNotKept(found) => $P.ret<store_moved>(StoreNotMoved(found))
-    | ~KvKept() => if copied > 0 then $P.ret<store_moved>(StoreMoved(copied)) else $P.ret<store_moved>(StoreStarted()))
+    | ~KvKept() =>
+      if copied > 0 then $P.ret<store_moved>(StoreMoved(copied))
+      else if held then $P.ret<store_moved>(StoreKept())
+      else $P.ret<store_moved>(StoreStarted()))
 end
+
+(* Nothing copied: the marker, once the files are listed. A key there is one a start before wrote after its marker (nothing
+   writes them before it but a copy, which leaves its keys in IndexedDB), so the store is not new and no restore is offered
+   over it (keyword: store-restore, quire#1474) *)
+fn _mark_after (copied: int): $P.promise(store_moved, $P.Chained) =
+  if copied > 0 then _mark(copied, false)
+  else let
+    val key_prefix = $A.alloc<byte>(1)
+    val @(prefix_frozen, prefix_bytes) = $A.freeze<byte>(key_prefix)
+    val @(empty, rest) = $A.borrow_split<byte>(prefix_frozen, prefix_bytes, 0)
+    val listing = $KV.kv_list_keys(empty, 0)
+    val prefix_bytes = $A.borrow_join<byte>(prefix_frozen, empty, rest)
+    val () = release_bytes(prefix_frozen, prefix_bytes)
+  in
+    $P.and_then<$KV.kv_lookup><store_moved>(listing, llam(found) =>
+      case+ found of
+      | ~$KV.KvFound(keys) => let val () = $BD.blob_free(keys) in _mark(0, true) end
+      | ~$KV.KvAbsent() => _mark(0, false)
+      | ~$KV.KvUnreadable(cause) => $P.ret<store_moved>(StoreNotMoved(failure_of_kv_cause(cause))))
+  end
 
 (* Which database a listing's keys are of *)
 datatype key_source =
@@ -351,7 +377,7 @@ fun _walk {n:nat}{at:nat | at <= n} .<n - at>.
 (* The walk's end: the marker once every key is copied, else the reason it stopped *)
 fn _mark_walked (ended: walked): $P.promise(store_moved, $P.Chained) =
   case+ ended of
-  | ~WalkedAll(copied) => _mark(copied)
+  | ~WalkedAll(copied) => _mark_after(copied)
   | ~WalkStopped(found) => $P.ret<store_moved>(StoreNotMoved(found))
 
 (* Every key of the second database, bats-outside, listed and each copied (quire#1474); then the marker. A listing
@@ -362,8 +388,8 @@ fn _copy_all_outside (copied: int): $P.promise(store_moved, $P.Chained) =
     | ~$OK.OutsideKeysFound(keys) => let
         val total = $BD.blob_len(keys)
       in $P.and_then<walked><store_moved>(_walk(SourceOutside(), keys, total, 0, copied), llam(ended) => _mark_walked(ended)) end
-    | ~$OK.OutsideKeysAbsent() => _mark(copied)
-    | ~$OK.OutsideKeysEmpty() => _mark(copied)
+    | ~$OK.OutsideKeysAbsent() => _mark_after(copied)
+    | ~$OK.OutsideKeysEmpty() => _mark_after(copied)
     | ~$OK.OutsideKeysNoDatabase(reason) => $P.ret<store_moved>(StoreNotMoved(failure_of_cause($IDB.NoDatabase(reason))))
     | ~$OK.OutsideKeysReadFailed(reason) => $P.ret<store_moved>(StoreNotMoved(failure_of_cause($IDB.ReadFailed(reason))))
     | ~$OK.OutsideKeysUnfit(text) => $P.ret<store_moved>(StoreNotMoved(failure_of_said(text, "OutsideKeysUnfit")))

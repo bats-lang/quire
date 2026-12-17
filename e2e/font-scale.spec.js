@@ -26,9 +26,8 @@
 
 import { test, expect } from './fixtures.js';
 import {
-  start, readBook, place, bookPage, chapters, openReadingSettings, readingSettings, libraryShown,
+  start, readBook, place, bookPage, chapters, openReadingSettings, readingSettings,
 } from './helpers.js';
-import { syncEnded } from './legacy-library.js';
 import { walkEveryScreen, appPlayed } from './walk.js';
 import { fits } from './fits.js';
 import { sheetReach } from './controls-shown.js';
@@ -96,10 +95,6 @@ for (const percent of SCALES) {
     await page.addInitScript(scaledBy(percent));
     await page.goto('/');
     expect(await page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize)), 'the scale reached the app').toBeGreaterThan(16 * percent / 100 - 1);
-    // the app's first start has begun its store and ended its sync (which writes the backup) before the walk loads it again: a
-    // second start that finds no store, with that backup kept, offers its restore (quire#1460), over the walk's first click
-    await expect(libraryShown(page)).toBeVisible();
-    await syncEnded(page);
     await walkEveryScreen(page, {
       look: screen => fits(page, `${screen} at ${percent}%`),
       back: () => page.keyboard.press('Escape'),
