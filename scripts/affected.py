@@ -308,10 +308,10 @@ def select(changes, tree):
 def describe_specs(selected, tree):
     """The specs a path selects, by their count (keyword: affected, quire#1442): the list is printed once,
     by the caller; a why-line for each shared module that named them repeated it."""
-    if selected == ALL or selected == set(tree.specs()):
-        return 'every spec'
     if not selected:
         return 'none'
+    if selected == ALL or selected == set(tree.specs()):
+        return 'every spec'
     return f'{len(selected)} spec' + ('' if len(selected) == 1 else 's')
 
 

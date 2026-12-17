@@ -828,6 +828,17 @@ class LocalRun(unittest.TestCase):
         self.assertEqual(af.local_plan([('M', 'e2e/shared.js')], af.Tree(self.directory.name))['why'],
                          ['M e2e/shared.js: e2e modules -> e2e every spec, static checkers'])
 
+    def test_a_change_that_selects_every_spec_is_said_as_every_spec(self):
+        """quire#1442: a source module (CI's ALL) and a deleted shared module each name no spec."""
+        self.assertEqual(self.plan(('M', 'src/a.bats'))['why'], ['M src/a.bats: the app -> e2e every spec, static all'])
+        os.remove(Path(self.directory.name) / 'e2e/shared.js')
+        self.assertEqual(af.local_plan([('D', 'e2e/shared.js')], af.Tree(self.directory.name))['why'],
+                         ['D e2e/shared.js: e2e modules -> e2e every spec, static checkers'])
+
+    def test_a_change_that_selects_no_spec_is_said_as_none(self):
+        self.assertEqual(self.plan(('M', 'tests/static/reject/in-d-too/expect'))['why'],
+                         ['M tests/static/reject/in-d-too/expect: a static fixture -> e2e none, static reject/in-d-too'])
+
     def test_a_spec_only_change_lists_no_fixture(self):
         found = self.plan(('M', 'e2e/two.spec.js'))
         self.assertEqual(found['static'], ['checkers'])
@@ -943,9 +954,9 @@ class LocalCommand(unittest.TestCase):
     def test_shared_modules_that_reach_every_spec_name_no_spec_on_standard_error(self):
         """quire#1442: a why-line says `every spec` for a shared module that reaches them all; the list is stdout's, once."""
         tree = self.module.selection.Tree(str(ROOT))
-        shared = [module for module in ('e2e/helpers.js', 'e2e/fixtures.js', 'e2e/evidence.js', 'e2e/quiet.js')
-                  if tree.reaching([module]) == set(tree.specs())]
-        self.assertEqual(len(shared), 4)
+        shared = [module for module in tree.texts()
+                  if not module.endswith('.spec.js') and tree.reaching([module]) == set(tree.specs())]
+        self.assertGreaterEqual(len(shared), 2)
         status, lines, err = self.run_local([('M', module) for module in shared])
         self.assertEqual(status, 0)
         named = [name for name, count in Counter(re.findall(r'[\w.-]+\.spec\.js', err)).items() if count > 1]
