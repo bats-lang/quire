@@ -837,8 +837,8 @@ end
    book lets it go (keyword: claim-before-add) *)
 fn _claim_settled (outcome: !import_archive, claim: backup_claim, id_high: Int, id_low: Int): void =
   case+ outcome of
-  | BookAdded(_) => let
-      val book_index = lib_find(id_high, id_low)
+  | BookAdded(key) => let
+      val book_index = lib_index_of_key(key)
     in if book_index >= 0 then backup_claim_take(book_index, id_high, id_low, claim) else backup_claim_free(claim) end
   | _ => backup_claim_free(claim)
 
@@ -848,10 +848,15 @@ fn _claim_settled (outcome: !import_archive, claim: backup_claim, id_high: Int, 
    (keyword: claim-before-add, quire#1474) *)
 fn _open_archive_claimed {file_size:pos} (serial: int, file_size: int file_size, mode: import_mode(false), library_index: Int, id_high: Int, id_low: Int)
   : $P.promise(import_archive, $P.Chained) =
-  $P.and_then<backup_claim><import_archive>(backup_claim_read(id_high, id_low), llam(claim) => let
-    val outcome = _open_archive_read(SourceCell(serial), file_size, mode, library_index, id_high, id_low)
-    val () = _claim_settled(outcome, claim, id_high, id_low)
-  in $P.ret<import_archive>(outcome) end)
+  $P.and_then<backup_claim><import_archive>(backup_claim_read(id_high, id_low), llam(claim) =>
+    (* another import or a reopen took the book cell while the read was pending: this book was not finished being read *)
+    if book_serial() <> serial then let
+      val () = backup_claim_free(claim)
+    in $P.ret<import_archive>(ArchiveFailed(NotFinished())) end
+    else let
+      val outcome = _open_archive_read(SourceCell(serial), file_size, mode, library_index, id_high, id_low)
+      val () = _claim_settled(outcome, claim, id_high, id_low)
+    in $P.ret<import_archive>(outcome) end)
 
 (* Reads the container.xml and OPF of book `serial` being imported, once the
    book is known to declare no protection Quire cannot open (a stored book was
@@ -864,7 +869,8 @@ fn _open_archive {file_size:pos} (serial: int, file_size: int file_size, mode: i
     | Unprotected() =>
       (case+ mode of
        | Replace() => $P.ret<import_archive>(_open_archive_read(SourceCell(serial), file_size, mode, library_index, id_high, id_low))
-       | _ => _open_archive_claimed(serial, file_size, mode, library_index, id_high, id_low))
+       | AddNew() => _open_archive_claimed(serial, file_size, mode, library_index, id_high, id_low)
+       | AddAlone() => _open_archive_claimed(serial, file_size, mode, library_index, id_high, id_low))
     | AdeptProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmAdept())) end
     | LcpProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmLcp())) end
     | FairPlayProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmFairPlay())) end

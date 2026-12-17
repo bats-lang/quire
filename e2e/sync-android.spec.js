@@ -16,9 +16,9 @@ import { drive, CLIENT, SCOPE, capacitorPlayed, identityServicesPlayed, readHeld
 
 /** A device running the app: Capacitor played, Drive routed, and the
     build's client (none when client is null) */
-async function device(browser, server, { mode = 'consent', files = [], client = CLIENT, held = null } = {}) {
+async function device(browser, server, { mode = 'consent', files = [], client = CLIENT, held = null, writing = null } = {}) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
-  const { files: kept, google } = await capacitorPlayed(context, { mode, token: server ? server.token : 'token-1', files, held });
+  const { files: kept, google } = await capacitorPlayed(context, { mode, token: server ? server.token : 'token-1', files, held, writing });
   if (server) await context.route('https://www.googleapis.com/**', server.handle);
   if (server) await context.route('https://oauth2.googleapis.com/revoke', server.revoke);
   await clientsServed(context, client ? { googleWebClient: client } : {});
@@ -414,6 +414,91 @@ test('the numbers a sync keeps for a book while its import asks about it are the
   await openBook(b.page, /\d+%/);
   await expect.poll(async () => (await place(b.page)).ch).toBe(3);
   expect(unexpected(b)).toEqual([]);
+  await b.context.close();
+});
+
+test('numbers a sync keeps for a book while its import reads the kept ones are the ones the import takes', async ({ browser }) => {
+  const file = epubFile(book);
+  const a = await device(browser, null);
+  await importFiles(a.page, [file], 1);
+  await openBook(a.page, 'Shared Book');
+  await nextChapter(a.page, 2);
+  await nextChapter(a.page, 3);
+  await toLibrary(a.page);
+  await hide(a.page);
+  const backedUp = () => {
+    const data = a.files.get('backup/quire-sync.json');
+    return data ? JSON.parse(Buffer.from(data, 'base64').toString()) : null;
+  };
+  await expect.poll(async () => (((await backedUp()) || { books: [] }).books[0] || {}).chapter).toBe(2);
+  const files = [...a.files.entries()];
+  // the book read further on: the file Auto Backup keeps a little later
+  await openBook(a.page, 'Shared Book');
+  await nextChapter(a.page, 4);
+  await toLibrary(a.page);
+  await hide(a.page);
+  await expect.poll(async () => (((await backedUp()) || { books: [] }).books[0] || {}).chapter).toBe(3);
+  const later = a.files.get('backup/quire-sync.json');
+  await a.context.close();
+  // reinstalled with the earlier file: the start's sync keeps the
+  // book's numbers (chapter 3) for its import, and ends (the one place a
+  // sync keeps its state)
+  const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
+  const held = readHeld(kept);
+  const writing = readHeld(path => path === 'backup/quire-sync.json');
+  const b = await device(browser, null, { files, held, writing });
+  await restoreOfferDeclined(b.page);
+  await expect.poll(() => [...b.files.keys()].some(kept)).toBe(true);
+  await expect.poll(() => b.files.has('store/sync-state')).toBe(true);
+  // the later file given back, and a sync run: held as it writes its
+  // merge, before it keeps the newer numbers (chapter 4)
+  b.files.set('backup/quire-sync.json', later);
+  writing.armed = true;
+  await hide(b.page);
+  await writing.asked;
+  // the import's read of the kept numbers held; the sync keeps the newer
+  // ones while that read is pending, and the import takes those
+  // (quire#1474)
+  held.armed = true;
+  await importInput(b.page).setInputFiles([file]);
+  await held.asked;
+  writing.release();
+  await writing.answered;
+  held.release();
+  await expect(cards(b.page)).toHaveCount(1);
+  await openBook(b.page, 'Shared Book');
+  await expect.poll(async () => (await place(b.page)).ch).toBe(4);
+  expect(unexpected(b)).toEqual([]);
+  await b.context.close();
+});
+
+test('a book whose cell another import takes while its kept numbers are read was not finished being read', async ({ browser }) => {
+  const file = epubFile(book);
+  const another = epubFile({ title: 'Another Book', author: 'Sync Tests', chapters: 2, rawChapters: chapters(2) });
+  const a = await device(browser, null);
+  await importFiles(a.page, [file], 1);
+  await openBook(a.page, 'Shared Book');
+  await nextChapter(a.page, 2);
+  await toLibrary(a.page);
+  await hide(a.page);
+  await expect.poll(() => a.files.has('backup/quire-sync.json')).toBe(true);
+  const files = [...a.files.entries()];
+  await a.context.close();
+  const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
+  const held = readHeld(kept);
+  const b = await device(browser, null, { files, held });
+  await restoreOfferDeclined(b.page);
+  await expect.poll(() => [...b.files.keys()].some(kept)).toBe(true);
+  // the import's read of the numbers held, and another import begun:
+  // the book cell is the other book's when the read answers
+  held.armed = true;
+  await importInput(b.page).setInputFiles([file]);
+  await held.asked;
+  await importInput(b.page).setInputFiles([another]);
+  held.release();
+  await expect(b.page.getByRole('alert')).toContainText('was not finished being read');
+  await expect(cards(b.page)).toHaveCount(1);
+  await expect(card(b.page, 'Another Book')).toHaveCount(1);
   await b.context.close();
 });
 
