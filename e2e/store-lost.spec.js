@@ -37,7 +37,7 @@ test('a book whose file is gone, with the records, settings and view kept: the r
   expect(await loseBookFiles(page)).toBeGreaterThan(0);
   await reload(page);
   // the kept view reopens the book, whose file is gone
-  await expect(alert(page)).toContainText("This book's file could not be read");
+  await expect(alert(page)).toContainText("This book's file is not in Quire's storage");
   await alert(page).getByRole('button', { name: 'Copy details' }).click();
   const report = await page.evaluate(() => navigator.clipboard.readText());
   expect(report).toContain('Failure: BookFileLost');

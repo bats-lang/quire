@@ -2914,6 +2914,15 @@ implement lib_retry_begin () =
   | RetryOffered() => let val () = !_retry_spent := true in RetryOffered() end
   | RetryNotOffered() => RetryNotOffered()
 
+(* The records could not be moved to the app's files (keyword: kv-store, quire#1459): the library is not read,
+   its failure is said as a read's, and no Try again is offered, since a read now would read a copy that did not
+   end; the next start copies again *)
+#pub fn lib_not_moved (found: failure_found): void
+
+implement lib_not_moved (found) = let
+  val () = !_retry_spent := true
+in _read_failed(found, "store_move") end
+
 (* ============================================================
    Setting unreadable records aside
    ============================================================ *)
