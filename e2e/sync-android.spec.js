@@ -6,6 +6,7 @@
 // token for the device's account, Filesystem keeps files in a map), and
 // Google Drive's API is a mock routed in each (no real network).
 
+import { basename } from 'node:path';
 import { test, expect, clientsServed } from './fixtures.js';
 import {
   epubFile, importFiles, openBook, place, toLibrary, chapters, dialog,
@@ -495,6 +496,9 @@ test('a book whose cell another import takes while its kept numbers are read was
   await importInput(b.page).setInputFiles([file]);
   await held.asked;
   await importInput(b.page).setInputFiles([another]);
+  // its name is written in the step that begins it, which puts its file
+  // in the book cell: shown, the cell is the other book's
+  await expect(b.page.locator('#import-count')).toHaveText(basename(another));
   held.release();
   await expect(b.page.getByRole('alert')).toContainText('was not finished being read');
   await expect(cards(b.page)).toHaveCount(1);

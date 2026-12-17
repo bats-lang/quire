@@ -322,7 +322,9 @@ export async function capacitorPlayed(context, { mode = 'consent', token = 'toke
 
 /** A read (or a write) of the app's files held until the test lets it go: once armed, the first call for a path that
     matches, after the first skip of them are let through, waits; asked settles as it is made, release lets it go on,
-    and answered settles once the page has a write's answer (the app's code that follows it run) */
+    and answered settles when the page, holding a released write's answer, tells so (just before its writeFile
+    returns): a reply the test sends after that reaches the page as a later task, once the app's code that the
+    answer runs in microtasks has run */
 export function readHeld(matches, skip = 0) {
   let asking, letting, answering, letGo = false, seen = 0;
   const asked = new Promise(resolve => { asking = resolve; });
