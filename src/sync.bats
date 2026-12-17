@@ -30,6 +30,7 @@ staload "wordsjson.sats"
 staload "wordstore.sats"
 staload "stats.sats"
 staload "backup.sats"
+staload "modal.sats"
 staload "jsonio.sats"
 staload "mem.sats"
 staload "clock.sats"
@@ -2374,6 +2375,73 @@ in
       in $P.ret<read_answer>(ReadFailed(BackupReadUnexpected(), 0)) end
     | ~$BACKUP.BackupReadFound(blob) => _backup_blob_taken(blob))
 end
+
+(* What says the library held anything once the start has read it and found none of its records (keyword:
+   store-restore, quire#1460) *)
+#pub datatype library_trace =
+  | TraceNone          (* the library holds records, or nothing says it held any: a library the reader emptied *)
+  | TraceStoreStarted  (* the start found no store of the app's files and began one: a new install, or the files lost *)
+  | TraceViewKept      (* the view kept by the last run names a book, and the library holds none *)
+
+(* What the start found when the library's records are gone *)
+#pub datavtype library_loss =
+  | LossNone of ()          (* nothing lost, or a new install: nothing is said *)
+  (* the backup the device kept: its restore is offered *)
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456} LossBackupKept of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
+  | LossNothingLeft of ()   (* no backup to restore: the loss is said, and its report names each store *)
+
+implement $P.dispose<library_loss>(loss) =
+  case+ loss of
+  | ~LossNone() => ()
+  | ~LossBackupKept(owner, file, _) => piece_free(owner, file)
+  | ~LossNothingLeft() => ()
+
+(* Nothing to restore: the loss is said only when something says the library held anything *)
+fn _loss_without_backup (trace: library_trace): library_loss =
+  case+ trace of
+  | TraceNone() => LossNone()
+  | TraceStoreStarted() => LossNone()
+  | TraceViewKept() => LossNothingLeft()
+
+fn _loss_backup (trace: library_trace): $P.promise(library_loss, $P.Chained) =
+  $P.and_then<read_answer><library_loss>(_backup_read(), llam(answer) =>
+    case+ answer of
+    | ~ReadFile(owner, file, n) => $P.ret<library_loss>(LossBackupKept(owner, file, n))
+    | ~ReadNothing() => $P.ret<library_loss>(_loss_without_backup(trace))
+    | ~ReadBackupNone() => $P.ret<library_loss>(_loss_without_backup(trace))
+    | ~ReadBackupEmpty() => $P.ret<library_loss>(_loss_without_backup(trace))
+    | ~ReadFailed(_, _) => $P.ret<library_loss>(_loss_without_backup(trace)))
+
+(* When the library's records are gone, the backup the device kept (the file Android's Auto Backup restores with
+   the app, and this app writes at each sync) read, before the start's sync writes it. A read that gives no file leaves
+   nothing to restore; one that failed is the sync's to say, as it reads the same file next (keyword: store-restore,
+   quire#1460) *)
+#pub fn sync_loss_read (trace: library_trace): $P.promise(library_loss, $P.Chained)
+
+implement sync_loss_read (trace) =
+  case+ trace of
+  | TraceNone() => $P.ret<library_loss>(LossNone())
+  | TraceStoreStarted() => _loss_backup(trace)
+  | TraceViewKept() => _loss_backup(trace)
+
+(* The loss said, once the library is shown: the backup's restore offered (Restore puts it back as a backup file
+   picked in Settings is, with its report and an Undo), else the failure whose report names each store and what it
+   held (keyword: store-restore, quire#1460) *)
+#pub fn sync_loss_said (loss: library_loss): void
+
+implement sync_loss_said (loss) =
+  case+ loss of
+  | ~LossNone() => ()
+  | ~LossNothingLeft() => notice_say_library_lost(lib_count())
+  | ~LossBackupKept(owner, file, n) => let
+      val asked = modal_open(QRestoreBackup(), "Restore your library?")
+      val () = modal_text_lit("Your library is no longer stored on this device, and the device kept a backup of it. Restore puts back what the backup holds.")
+    in
+      $P.finish<reply>(asked, llam(answer) =>
+        case+ answer of
+        | Accepted() => backup_restore_kept(owner, file, n)
+        | Declined() => piece_free(owner, file))
+    end
 
 (* fixture: the-text-bridge-kept-of-a *)
 (* The text bridge kept of a refused or thrown backup write is not shown: the banner names the outcome (keyword: backup-write-answer) *)

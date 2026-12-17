@@ -149,6 +149,15 @@ export async function showCollection(page, name) {
 
 export const dialog = (page, name) => page.getByRole('dialog', { name });
 
+/** A reinstall: the app's files are gone and Auto Backup gave the backup back, so its restore is offered (quire#1460);
+    declined here, the sync's own merge of that file is what is left */
+export async function restoreOfferDeclined(page) {
+  const offer = dialog(page, 'Restore your library?');
+  await expect(offer).toContainText('the device kept a backup of it');
+  await offer.getByRole('button', { name: 'Cancel' }).click();
+  await expect(offer).toBeHidden();
+}
+
 /** A menu item by its name */
 export const menuItem = (page, name) => page.getByRole('menuitem', { name, exact: true });
 

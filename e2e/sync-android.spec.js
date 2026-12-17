@@ -9,7 +9,7 @@
 import { test, expect, clientsServed } from './fixtures.js';
 import {
   epubFile, importFiles, openBook, place, toLibrary, chapters, dialog,
-  librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown,
+  librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, restoreOfferDeclined,
 } from './helpers.js';
 import { drive, CLIENT, SCOPE, capacitorPlayed, identityServicesPlayed } from './sync-stores.js';
 
@@ -346,6 +346,8 @@ test('with no store chosen, the app keeps the file for Auto Backup, and a reinst
   // reinstalled: Auto Backup gave the file back; the book, imported
   // again, opens at its place
   const b = await device(browser, null, { files });
+  // declined, the sync's merge alone brings the place back
+  await restoreOfferDeclined(b.page);
   await importFiles(b.page, [file], 1);
   await openBook(b.page, 'Shared Book');
   await expect.poll(async () => (await place(b.page)).ch).toBe(3);
