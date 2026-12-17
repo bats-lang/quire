@@ -315,15 +315,15 @@ export async function capacitorPlayed(context, { mode = 'consent', token = 'toke
   return { files: kept, google };
 }
 
-/** A read of the app's files held until the test lets it go: once armed, the first read of a path that matches
-    waits; asked settles as it is made, release lets it read */
-export function readHeld(matches) {
-  let asking, release;
+/** A read of the app's files held until the test lets it go: once armed, the first read of a path that matches,
+    after the first skip of them are let through, waits; asked settles as it is made, release lets it read */
+export function readHeld(matches, skip = 0) {
+  let asking, release, seen = 0;
   const asked = new Promise(resolve => { asking = resolve; });
   const released = new Promise(resolve => { release = resolve; });
   const held = {
     armed: false, asked, release,
-    matches: path => held.armed && matches(path),
+    matches: path => held.armed && matches(path) && seen++ >= skip,
     reached: () => { held.armed = false; asking(); return released; },
   };
   return held;

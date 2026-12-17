@@ -503,10 +503,6 @@ fn _opf_add {file_size:pos}{l:agz}{n:pos}{series_offset,series_len:nat | series_
   val @(author_offset, author_len) = (case+ author of ~xspan_at(offset, span_len) => @(offset, span_len) | ~xspan_none() => @(0, 0)): [offset,span_len:nat | offset + span_len <= n] @(int offset, int span_len)
   val key = lib_add(id_high, id_low, opf_bytes, n, title_offset, title_len, author_offset, author_len, series_offset, series_len, series_position, file_size, cover, $TM.epoch_minutes(), text_directions)
   val () = _book_store_checked(storing, key)
-  (* the record a backup kept for it, read before (_import_go), taken in this step: no screen shows the book
-     without it (keyword: claim-before-add, quire#1474) *)
-  val book_index = (if key > 0 then lib_find(id_high, id_low) else ~1): [found:int | found >= ~1] int found
-  val () = (if book_index >= 0 then backup_claim_take(book_index, id_high, id_low) else ())
   (* the storage holds a book of the reader's now: asked to be kept *)
   val () = (if key > 0 then platform_keep_storage() else ())
 in if key > 0 then BookAdded(key) else ArchiveFailed(NotInLibrary()) end
@@ -837,6 +833,26 @@ in
   end
 end
 
+(* The book an import just added takes claim, the record a backup kept for it; an import that added no
+   book lets it go (keyword: claim-before-add) *)
+fn _claim_settled (outcome: !import_archive, claim: backup_claim, id_high: Int, id_low: Int): void =
+  case+ outcome of
+  | BookAdded(_) => let
+      val book_index = lib_find(id_high, id_low)
+    in if book_index >= 0 then backup_claim_take(book_index, id_high, id_low, claim) else backup_claim_free(claim) end
+  | _ => backup_claim_free(claim)
+
+(* _open_archive_read of book `serial` as a new book, in the step that reads the record a backup kept for it: the read
+   is issued when nothing is left before the add, so a record written before it is what it reads, one written while it
+   is pending is given to it (backup_orphan_put), and the book is added and takes it with nothing drawn between
+   (keyword: claim-before-add, quire#1474) *)
+fn _open_archive_claimed {file_size:pos} (serial: int, file_size: int file_size, mode: import_mode(false), library_index: Int, id_high: Int, id_low: Int)
+  : $P.promise(import_archive, $P.Chained) =
+  $P.and_then<backup_claim><import_archive>(backup_claim_read(id_high, id_low), llam(claim) => let
+    val outcome = _open_archive_read(SourceCell(serial), file_size, mode, library_index, id_high, id_low)
+    val () = _claim_settled(outcome, claim, id_high, id_low)
+  in $P.ret<import_archive>(outcome) end)
+
 (* Reads the container.xml and OPF of book `serial` being imported, once the
    book is known to declare no protection Quire cannot open (a stored book was
    checked when it was imported, and its reopen reads its archive with
@@ -845,7 +861,10 @@ fn _open_archive {file_size:pos} (serial: int, file_size: int file_size, mode: i
   : $P.promise(import_archive, $P.Chained) =
   $P.and_then<protection><import_archive>(_protection_check(serial, file_size), llam(found) =>
     case+ found of
-    | Unprotected() => $P.ret<import_archive>(_open_archive_read(SourceCell(serial), file_size, mode, library_index, id_high, id_low))
+    | Unprotected() =>
+      (case+ mode of
+       | Replace() => $P.ret<import_archive>(_open_archive_read(SourceCell(serial), file_size, mode, library_index, id_high, id_low))
+       | _ => _open_archive_claimed(serial, file_size, mode, library_index, id_high, id_low))
     | AdeptProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmAdept())) end
     | LcpProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmLcp())) end
     | FairPlayProtected() => let val () = book_abandon(serial) in $P.ret<import_archive>(ArchiveFailed(DrmFairPlay())) end
@@ -1034,7 +1053,8 @@ in
          | ~$R.some(record) =>
            _import_finish(_open_archive_read(SourceCell(serial), file_size, Replace(), lib_index_of_key(similar_key), record.id_high, record.id_low), id_high, id_low))
       | Declined() =>
-        _import_finish(_open_archive_read(SourceCell(serial), file_size, AddAlone(), ~1, id_high, id_low), id_high, id_low))
+        $P.and_then<import_archive><import_outcome>(_open_archive_claimed(serial, file_size, AddAlone(), ~1, id_high, id_low),
+          llam(outcome) => _import_finish(outcome, id_high, id_low)))
 end
 
 (* Imports the file_size-byte book_file with id (id_high, id_low) as a
@@ -1043,18 +1063,11 @@ fn _import_go {file_size:pos} (book_file: $BF.infile(file_size), file_size: int 
   val () = _stage("Opening archive", 30)
   val serial = book_begin(book_file, file_size)
   val mode = (if library_index < 0 then AddNew() else Replace()): import_mode(false)
-  (* a new book's record a backup kept, read before the book is added, which takes it (keyword: claim-before-add) *)
-  val claim_read = (if library_index < 0 then backup_claim_read(id_high, id_low) else $P.ret<int>(0)): $P.promise(int, $P.Chained)
-  val imported = $P.and_then<int><import_outcome>(claim_read, llam(_) =>
-    $P.and_then<import_archive><import_outcome>(_open_archive(serial, file_size, mode, library_index, id_high, id_low), llam(outcome) =>
-      case+ outcome of
-      | ~BookLooksLike(similar) => _ask_newer(serial, file_size, similar, id_high, id_low)
-      | other => _import_finish(other, id_high, id_low)))
 in
-  (* one the import did not take (no book added) is let go *)
-  $P.and_then<import_outcome><import_outcome>(imported, llam(done) => let
-    val () = backup_claim_forget(id_high, id_low)
-  in $P.ret<import_outcome>(done) end)
+  $P.and_then<import_archive><import_outcome>(_open_archive(serial, file_size, mode, library_index, id_high, id_low), llam(outcome) =>
+    case+ outcome of
+    | ~BookLooksLike(similar) => _ask_newer(serial, file_size, similar, id_high, id_low)
+    | other => _import_finish(other, id_high, id_low))
 end
 
 (* A book already in the library, brought again by the reader's own pick: asked whether it replaces
