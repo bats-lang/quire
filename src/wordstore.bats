@@ -10,7 +10,9 @@
 #use str as S
 
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
-staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
+staload KU = "wasm.bats-packages.dev/bridge/src/kv_update.sats"
+staload "notice.sats"
 staload "bytes.sats"
 staload "crc.sats"
 staload "fields.sats"
@@ -233,15 +235,15 @@ implement wordstore_read () = let
   val key_prefix = $A.alloc<byte>(6)
   val () = $A.write_text(key_prefix, 0, $A.text_lit("words/"), 6)
   val @(key_prefix_frozen, key_prefix_bytes) = $A.freeze<byte>(key_prefix)
-  val stored = $IDB.idb_get_prefix(key_prefix_bytes, 6)
+  val stored = $KV.kv_get_prefix(key_prefix_bytes, 6)
   val () = release_bytes(key_prefix_frozen, key_prefix_bytes)
 in
-  $P.and_then<$IDB.lookup><words_read>(stored, llam(found) =>
+  $P.and_then<$KV.kv_lookup><words_read>(stored, llam(found) =>
     case+ found of
-    | ~$IDB.Unreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in $P.ret<words_read>(WordsUnreadable()) end
-    | ~$IDB.Absent() => $P.ret<words_read>(WordsRead(StoredWordsNone(), 0))
-    | ~$IDB.Found(blob) =>
-      (case+ lookup_content($IDB.Found(blob)) of
+    | ~$KV.KvUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in $P.ret<words_read>(WordsUnreadable()) end
+    | ~$KV.KvAbsent() => $P.ret<words_read>(WordsRead(StoredWordsNone(), 0))
+    | ~$KV.KvFound(blob) =>
+      (case+ kv_lookup_content($KV.KvFound(blob)) of
        | ~StoredContent(owner, piece, size) => let
            val @(words, count) = _read_entries(piece, size, 0, StoredWordsNone(), 0)
            val () = piece_free(owner, piece)
@@ -408,7 +410,7 @@ in
     else (case+ _tombstone(minute, stamp) of ~Made(image) => Apply(image) | ~NotMade() => NoApply())
 end
 
-fn _create_unchecked {contents:wordx} (image: word_image(contents), answer: $P.resolver(word_saved)): $IDB.writeback = let
+fn _create_unchecked {contents:wordx} (image: word_image(contents), answer: $P.resolver(word_saved)): $KU.kv_writeback = let
   val record = word_record_new(image)
   val () = word_image_free(image)
 in
@@ -417,19 +419,19 @@ in
       val () = word_record_free(record)
       val () = !_kept := !_kept + 1
       val () = $P.resolve<word_saved>(answer, WordSaved())
-    in $IDB.Write(bytes, count) end
+    in $KU.KvWrite(bytes, count) end
   | ~NoWordBytes() => let
       val () = word_record_free(record)
       val () = $P.resolve<word_saved>(answer, WordNotSaved())
-    in $IDB.Keep() end
+    in $KU.KvKeep() end
 end
 
 (* A new word: kept unless as many are kept as the store holds (keyword: vocabulary) *)
-fn _create {contents:wordx} (image: word_image(contents), answer: $P.resolver(word_saved)): $IDB.writeback =
+fn _create {contents:wordx} (image: word_image(contents), answer: $P.resolver(word_saved)): $KU.kv_writeback =
   if !_kept >= words_most() then let
     val () = word_image_free(image)
     val () = $P.resolve<word_saved>(answer, WordFull())
-  in $IDB.Keep() end
+  in $KU.KvKeep() end
   else _create_unchecked(image, answer)
 
 
@@ -446,7 +448,7 @@ implement word_edit_free (edit) =
 
 (* The edit applied to the record read: the image it makes patched into the record, which keeps a newer Quire's chunks (keyword: vocabulary) *)
 fn _decide_record {contents:wordx}{version,least_version:int}{chunks:extras}
-  (record: wordrecord(contents, version, least_version, chunks), edit: word_edit, answer: $P.resolver(word_saved)): $IDB.writeback = let
+  (record: wordrecord(contents, version, least_version, chunks), edit: word_edit, answer: $P.resolver(word_saved)): $KU.kv_writeback = let
   val own = word_record_image(record)
   val applied = _apply(edit, own)
   val () = word_image_free(own)
@@ -455,7 +457,7 @@ in
   | ~NoApply() => let
       val () = word_record_free(record)
       val () = $P.resolve<word_saved>(answer, WordKept())
-    in $IDB.Keep() end
+    in $KU.KvKeep() end
   | ~Apply(image) => let
       val patched = word_record_patch(record, image, word_group_all())
       val () = word_image_free(image)
@@ -464,16 +466,16 @@ in
       | ~WordBytes(bytes, count) => let
           val () = word_record_free(patched)
           val () = $P.resolve<word_saved>(answer, WordSaved())
-        in $IDB.Write(bytes, count) end
+        in $KU.KvWrite(bytes, count) end
       | ~NoWordBytes() => let
           val () = word_record_free(patched)
           val () = $P.resolve<word_saved>(answer, WordNotSaved())
-        in $IDB.Keep() end
+        in $KU.KvKeep() end
     end
 end
 
 (* A record written whole for a word that is not stored, or whose record cannot be read as one (keyword: vocabulary) *)
-fn _decide_absent (edit: word_edit, answer: $P.resolver(word_saved)): $IDB.writeback =
+fn _decide_absent (edit: word_edit, answer: $P.resolver(word_saved)): $KU.kv_writeback =
   case+ edit of
   | ~NoteLookup(image) => _create(image, answer)
   | ~PutWord(image, stamp) => let
@@ -482,24 +484,24 @@ fn _decide_absent (edit: word_edit, answer: $P.resolver(word_saved)): $IDB.write
       val () = changed.deleted := 0
       val made = _renumbered(image, changed)
       val () = word_image_free(image)
-    in case+ made of ~Made(restamped) => _create_unchecked(restamped, answer) | ~NotMade() => let val () = $P.resolve<word_saved>(answer, WordNotSaved()) in $IDB.Keep() end end
+    in case+ made of ~Made(restamped) => _create_unchecked(restamped, answer) | ~NotMade() => let val () = $P.resolve<word_saved>(answer, WordNotSaved()) in $KU.KvKeep() end end
   | ~MergeWord(image) => _create(image, answer)
-  | ~MasterWord(_) => let val () = $P.resolve<word_saved>(answer, WordKept()) in $IDB.Keep() end
-  | ~LearnWordAgain(_, _) => let val () = $P.resolve<word_saved>(answer, WordKept()) in $IDB.Keep() end
-  | ~ReviewWord(_, _, _) => let val () = $P.resolve<word_saved>(answer, WordKept()) in $IDB.Keep() end
-  | ~DeleteWord(_, _) => let val () = $P.resolve<word_saved>(answer, WordKept()) in $IDB.Keep() end
+  | ~MasterWord(_) => let val () = $P.resolve<word_saved>(answer, WordKept()) in $KU.KvKeep() end
+  | ~LearnWordAgain(_, _) => let val () = $P.resolve<word_saved>(answer, WordKept()) in $KU.KvKeep() end
+  | ~ReviewWord(_, _, _) => let val () = $P.resolve<word_saved>(answer, WordKept()) in $KU.KvKeep() end
+  | ~DeleteWord(_, _) => let val () = $P.resolve<word_saved>(answer, WordKept()) in $KU.KvKeep() end
 
 
 (* What an update of a word's record decides, from what it read (keyword: vocabulary) *)
-fn _decide (found: $IDB.lookup, edit: word_edit, answer: $P.resolver(word_saved)): $IDB.writeback =
+fn _decide (found: $KV.kv_lookup, edit: word_edit, answer: $P.resolver(word_saved)): $KU.kv_writeback =
   case+ found of
-  | ~$IDB.Unreadable(cause) => let
-      val () = $IDB.unreadable_cause_free(cause)
+  | ~$KV.KvUnreadable(cause) => let
+      val () = $KV.kv_cause_free(cause)
       val () = word_edit_free(edit)
       val () = $P.resolve<word_saved>(answer, WordNotSaved())
-    in $IDB.Keep() end
-  | ~$IDB.Absent() => _decide_absent(edit, answer)
-  | ~$IDB.Found(blob) => let
+    in $KU.KvKeep() end
+  | ~$KV.KvAbsent() => _decide_absent(edit, answer)
+  | ~$KV.KvFound(blob) => let
       val size = $BD.blob_len(blob)
     in
       if size <= 0 then let
@@ -509,7 +511,7 @@ fn _decide (found: $IDB.lookup, edit: word_edit, answer: $P.resolver(word_saved)
         val () = $BD.blob_free(blob)
         val () = word_edit_free(edit)
         val () = $P.resolve<word_saved>(answer, WordRefused())
-      in $IDB.Keep() end
+      in $KU.KvKeep() end
       else let
         val previous = $A.alloc<byte>(size)
         val () = $BD.blob_read(blob, 0, previous, size)
@@ -524,11 +526,11 @@ fn _decide (found: $IDB.lookup, edit: word_edit, answer: $P.resolver(word_saved)
         | ~WR_notquire() => let
             val () = word_edit_free(edit)
             val () = $P.resolve<word_saved>(answer, WordRefused())
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~WR_newer() => let
             val () = word_edit_free(edit)
             val () = $P.resolve<word_saved>(answer, WordRefused())
-          in $IDB.Keep() end
+          in $KU.KvKeep() end
         | ~WR_damaged() => _decide_absent(edit, answer)
       end
     end
@@ -544,24 +546,24 @@ implement wordstore_edit (id_high, id_low, edit) = let
   val key = wordstore_key(id_high, id_low)
   val @(answer, resolver) = $P.create<word_saved>()
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val updating = $IDB.idb_update(key_bytes, 20, llam(found) => _decide(found, edit, resolver))
+  val updating = $KU.kv_update(key_bytes, 20, llam(found) => _decide(found, edit, resolver))
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.updated><word_saved>(updating, llam(updated) =>
+  $P.and_then<$KU.kv_updated><word_saved>(updating, llam(updated) =>
     case+ updated of
-    | ~$IDB.Updated() => $P.vow(answer)
-    | ~$IDB.KeptAsRead() => $P.vow(answer)
-    | ~$IDB.UpdateUnreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in _unsaved(answer) end
-    | ~$IDB.NotUpdated(cause) => let val () = $IDB.write_failure_free(cause) in _unsaved(answer) end)
+    | ~$KU.KvUpdated() => $P.vow(answer)
+    | ~$KU.KvKeptAsRead() => $P.vow(answer)
+    | ~$KU.KvUpdateUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in _unsaved(answer) end
+    | ~$KU.KvNotUpdated(cause) => let val () = kv_stored_free(cause) in _unsaved(answer) end)
 end
 
 (* A word's record deleted for good (a tombstone kept long enough), the count of the records kept following (keyword: vocabulary) *)
-#pub fun wordstore_forget (id_high: Int, id_low: Int): $P.promise($IDB.stored, $P.Chained)
+#pub fun wordstore_forget (id_high: Int, id_low: Int): $P.promise($KV.kv_stored, $P.Chained)
 
 implement wordstore_forget (id_high, id_low) = let
   val key = wordstore_key(id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val deleting = $IDB.idb_delete(key_bytes, 20)
+  val deleting = $KV.kv_delete(key_bytes, 20)
   val () = release_bytes(key_frozen, key_bytes)
   val () = (if !_kept > 0 then !_kept := !_kept - 1 else ())
 in deleting end
@@ -583,11 +585,11 @@ implement $P.dispose<word_got>(got) = word_got_free(got)
 implement wordstore_get (id_high, id_low) = let
   val key = wordstore_key(id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $IDB.idb_get(key_bytes, 20)
+  val stored = $KV.kv_get(key_bytes, 20)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><word_got>(stored, llam(found) =>
-    case+ lookup_content(found) of
+  $P.and_then<$KV.kv_lookup><word_got>(stored, llam(found) =>
+    case+ kv_lookup_content(found) of
     | ~StoredContent(owner, piece, size) => let
         val read = _read_word(piece, 0, size)
         val () = piece_free(owner, piece)

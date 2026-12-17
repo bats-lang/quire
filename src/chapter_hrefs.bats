@@ -25,6 +25,8 @@ staload "mem.sats"
 staload "library.sats"
 staload "stored_key.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
+staload "notice.sats"
 
 (* A record's most bytes: what a read of storage gives whole *)
 #define HREFS_MOST 1048576
@@ -318,7 +320,7 @@ implement hrefs_store (id_high, id_low, found) =
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_key_of(id_high, id_low))
       (* ignored: a record not kept costs the next replace its re-anchoring by
          name, which then goes by number *)
-      val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 15, bytes_borrow, size), llam(_) => ())
+      val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 15, bytes_borrow, size), llam(stored) => kv_stored_free(stored))
       val () = release_bytes(key_frozen, key_bytes)
     in release_bytes(bytes_frozen, bytes_borrow) end
 
@@ -328,11 +330,11 @@ implement hrefs_store (id_high, id_low, found) =
 
 implement hrefs_load (id_high, id_low) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_key_of(id_high, id_low))
-  val stored = $IDB.idb_get(key_bytes, 15)
+  val stored = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><hrefs>(stored, llam(found) =>
-    case+ lookup_bytes(found) of
+  $P.and_then<$KV.kv_lookup><hrefs>(stored, llam(found) =>
+    case+ kv_lookup_bytes(found) of
     | ~NothingStored() => $P.ret<hrefs>(NoHrefs())
     | ~StoredUnreadable() => $P.ret<hrefs>(NoHrefs())
     | ~StoredBytes(bytes, size) => $P.ret<hrefs>(Hrefs(bytes, size)))

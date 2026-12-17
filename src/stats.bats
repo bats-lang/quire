@@ -17,6 +17,7 @@ staload "mem.sats"
 staload "library.sats"
 staload "local_time.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "storage.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
@@ -123,7 +124,7 @@ fn _save (): void = let
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_storage_key())
   (* never over a log that could not be read (#174) *)
-  val () = (if storage_savable(StatisticsRecord()) then save_checked($IDB.idb_put(key_bytes, 4, record_bytes, 8 + 8 * count)) else ())
+  val () = (if storage_savable(StatisticsRecord()) then kv_save_checked($KV.kv_put(key_bytes, 4, record_bytes, 8 + 8 * count)) else ())
   val () = release_bytes(key_frozen, key_bytes)
   val () = _days_free(entries)
 in release_bytes(record_frozen, record_bytes) end
@@ -165,18 +166,18 @@ fn _elsewhere_save (): void = let
   val () = _write_days(record, 8, entries)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_elsewhere_key())
-  val () = (if storage_savable(StatisticsRecord()) then save_checked($IDB.idb_put(key_bytes, 14, record_bytes, 8 + 8 * count)) else ())
+  val () = (if storage_savable(StatisticsRecord()) then kv_save_checked($KV.kv_put(key_bytes, 14, record_bytes, 8 + 8 * count)) else ())
   val () = release_bytes(key_frozen, key_bytes)
   val () = _days_free(entries)
 in release_bytes(record_frozen, record_bytes) end
 
 fn _elsewhere_load (): void = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_elsewhere_key())
-  val pending = $IDB.idb_get(key_bytes, 14)
+  val pending = $KV.kv_get(key_bytes, 14)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(pending, llam(found) => let
-    val () = (case+ lookup_bytes(found) of
+  $P.finish<$KV.kv_lookup>(pending, llam(found) => let
+    val () = (case+ kv_lookup_bytes(found) of
       | ~NothingStored() => ()
       | ~StoredUnreadable() => storage_unreadable(StatisticsRecord())
       | ~StoredBytes(record, n) =>
@@ -192,10 +193,10 @@ end
 #pub fn stats_load (): void
 implement stats_load () = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_storage_key())
-  val pending = $IDB.idb_get(key_bytes, 4)
+  val pending = $KV.kv_get(key_bytes, 4)
   val () = release_bytes(key_frozen, key_bytes)
-  val () = $P.finish<$IDB.lookup>(pending, llam(found) => let
-    val () = (case+ lookup_bytes(found) of
+  val () = $P.finish<$KV.kv_lookup>(pending, llam(found) => let
+    val () = (case+ kv_lookup_bytes(found) of
       | ~NothingStored() => ()
       (* a history that cannot be rebuilt: kept, not saved over *)
       | ~StoredUnreadable() => storage_unreadable(StatisticsRecord())

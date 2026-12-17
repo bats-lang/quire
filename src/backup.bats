@@ -838,6 +838,119 @@ fn _orphan_read {record_loc,numbers_loc:agz}{n:int | n >= 4 + 4 * RECORD_NUMBERS
   else if n >= 4 + 4 * 10 then _orphan_read_numbers(record, 10, numbers, 0)
   else _orphan_read_numbers(record, RECORD_NUMBERS_FIRST, numbers, 0)
 
+(* The record a backup (or sync) kept for a book not in the library, as an import holds it from its read to the step
+   that adds the book: its numbers, or none (keyword: claim-before-add, quire#1474) *)
+#pub datavtype backup_claim =
+  | ClaimNone of ()
+  | {l:agz} ClaimNumbers of ($A.arr(Int, l, BOOK_NUMBERS))
+
+implement $P.dispose<backup_claim>(claim) =
+  case+ claim of
+  | ~ClaimNone() => ()
+  | ~ClaimNumbers(numbers) => $A.free<Int>(numbers)
+
+#pub fn backup_claim_free (claim: backup_claim): void
+implement backup_claim_free (claim) = $P.dispose<backup_claim>(claim)
+
+(* The imports' reads of a kept record still pending, newest first, each with its book's id and the numbers of a
+   record written for the book since the read was issued, which the read does not see (keyword: claim-before-add) *)
+datavtype claims(int) =
+  | ClaimsNil(0) of ()
+  | {count:nat} ClaimsCons(count + 1) of (int, int, backup_claim, claims(count))
+
+vtypedef claims_held = [count:nat] claims(count)
+
+val _claims = ref<claims_held>(ClaimsNil())
+
+fn _claims_swap (next: claims_held): claims_held = let
+  var previous: claims_held = next
+  val () = ref_exch_elt<claims_held>(_claims, previous)
+in previous end
+
+fun _claims_free {count:nat} .<count>. (held: claims(count)): void =
+  case+ held of
+  | ~ClaimsNil() => ()
+  | ~ClaimsCons(_, _, claim, rest) => let val () = backup_claim_free(claim) in _claims_free(rest) end
+
+(* held as the pending reads, in place of the none that were taken out to make it *)
+fn _claims_set (held: claims_held): void = _claims_free(_claims_swap(held))
+
+fun _numbers_copy {from_loc,to_loc:agz}{i:nat | i <= BOOK_NUMBERS} .<BOOK_NUMBERS - i>.
+  (from: !$A.arr(Int, from_loc, BOOK_NUMBERS), to: !$A.arr(Int, to_loc, BOOK_NUMBERS), i: int i): void =
+  if i >= 23 then ()
+  else let val () = $A.set<Int>(to, i, $A.get<Int>(from, i)) in _numbers_copy(from, to, i + 1) end
+
+(* Each pending read of book id_high, id_low given numbers, the record just written for it *)
+fun _claims_written {count:nat}{numbers_loc:agz} .<count>.
+  (held: claims(count), id_high: int, id_low: int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): claims(count) =
+  case+ held of
+  | ~ClaimsNil() => ClaimsNil()
+  | ~ClaimsCons(high, low, claim, rest) =>
+    if high = id_high then (if low = id_low then let
+        val () = backup_claim_free(claim)
+        val copy = backup_numbers_new()
+        val () = _numbers_copy(numbers, copy, 0)
+      in ClaimsCons(high, low, ClaimNumbers(copy), _claims_written(rest, id_high, id_low, numbers)) end
+      else ClaimsCons(high, low, claim, _claims_written(rest, id_high, id_low, numbers)))
+    else ClaimsCons(high, low, claim, _claims_written(rest, id_high, id_low, numbers))
+
+(* What happened to the oldest pending read of a book *)
+datavtype claim_out =
+  | ClaimNotPending of ()
+  | ClaimPending of (backup_claim)
+
+(* The oldest pending read of book id_high, id_low out of held (the one whose read the store answers first), and the
+   rest *)
+fun _claims_out {count:nat} .<count>. (held: claims(count), id_high: int, id_low: int): @(claim_out, claims_held) =
+  case+ held of
+  | ~ClaimsNil() => @(ClaimNotPending(), ClaimsNil())
+  | ~ClaimsCons(high, low, claim, rest) => let
+      val @(older, others) = _claims_out(rest, id_high, id_low)
+    in
+      case+ older of
+      | ~ClaimNotPending() =>
+        if high = id_high then (if low = id_low then @(ClaimPending(claim), others)
+          else @(ClaimNotPending(), ClaimsCons(high, low, claim, others)))
+        else @(ClaimNotPending(), ClaimsCons(high, low, claim, others))
+      | ClaimPending(_) => @(older, ClaimsCons(high, low, claim, others))
+    end
+
+(* The record a backup (or sync) kept for book id_high, id_low, read for its import, which takes it in the step that
+   adds the book (backup_claim_take): no screen shows the book without it. A record written for the book while the
+   read is pending is the newest, and what the read answers (keyword: claim-before-add, quire#1474) *)
+#pub fn backup_claim_read (id_high: Int, id_low: Int): $P.promise(backup_claim, $P.Chained)
+
+implement backup_claim_read (id_high, id_low) = let
+  val () = _claims_set(ClaimsCons(id_high, id_low, ClaimNone(), _claims_swap(ClaimsNil())))
+  val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
+  val pending = $KV.kv_get(key_bytes, 15)
+  val () = release_bytes(key_frozen, key_bytes)
+in
+  $P.and_then<$KV.kv_lookup><backup_claim>(pending, llam(found) => let
+    val @(out, rest) = _claims_out(_claims_swap(ClaimsNil()), id_high, id_low)
+    val () = _claims_set(rest)
+    val read = (case+ kv_lookup_bytes(found) of
+      | ~NothingStored() => ClaimNone()
+      (* kept, claimed on a later import: nothing is lost by waiting *)
+      | ~StoredUnreadable() => ClaimNone()
+      | ~StoredBytes(record, n) =>
+        if n < 4 + 4 * RECORD_NUMBERS_FIRST then let val () = $A.free<byte>(record) in ClaimNone() end
+        else if byte2int0($A.get<byte>(record, 1)) <> 79 then let val () = $A.free<byte>(record) in ClaimNone() end
+        else let
+          val numbers = backup_numbers_new()
+          val () = _orphan_read(record, n, numbers)
+          val () = $A.free<byte>(record)
+        in ClaimNumbers(numbers) end): backup_claim
+  in
+    case+ out of
+    | ~ClaimNotPending() => $P.ret<backup_claim>(read)
+    | ~ClaimPending(written) =>
+      (case+ written of
+       | ~ClaimNone() => $P.ret<backup_claim>(read)
+       | ClaimNumbers(_) => let val () = backup_claim_free(read) in $P.ret<backup_claim>(written) end)
+  end)
+end
+
 (* Keeps numbers[3, 19) and when the place changed (a book's numbers from a backup or from sync,
    its collections as the library numbers them) under its "o" key, for
    when the book is imported *)
@@ -850,8 +963,10 @@ implement backup_orphan_put (id_high, id_low, numbers) = let
   val () = _orphan_write(record, numbers, 0)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-  val () = save_checked($IDB.idb_put(key_bytes, 15, record_bytes, 4 + 4 * RECORD_NUMBERS))
+  val () = kv_save_checked($KV.kv_put(key_bytes, 15, record_bytes, 4 + 4 * RECORD_NUMBERS))
   val () = release_bytes(key_frozen, key_bytes)
+  (* a read of it already pending does not see it: given to that read (keyword: claim-before-add) *)
+  val () = _claims_set(_claims_written(_claims_swap(ClaimsNil()), id_high, id_low, numbers))
 in release_bytes(record_frozen, record_bytes) end
 
 (* value in [low, high], or fallback *)
@@ -908,46 +1023,22 @@ in
     place_declined = before.place_declined, progress_weighted = progress_weighted, text_directions = before.text_directions, want_to_read = before.want_to_read, want_modified = before.want_modified }))
 end
 
-(* Library book id_high, id_low (when it is there) takes the numbers *)
-fn _claim_apply {numbers_loc:agz} (id_high: Int, id_low: Int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void = let
-  val book_index = lib_find(id_high, id_low)
-in
-  if book_index >= 0 then let
-    val () = backup_apply_numbers(book_index, numbers, true)
-    val () = lib_save()
-  in lib_render() end
-  else ()
-end
+(* Library book book_index, just added as book id_high, id_low, takes claim (backup_claim_read) in the step that adds
+   it; the record is then deleted, after every write of it that claim holds (keyword: claim-before-add) *)
+#pub fn backup_claim_take {book_index:int} (book_index: int book_index, id_high: Int, id_low: Int, claim: backup_claim): void
 
-(* A book just imported takes the record a backup (or sync) kept for
-   it *)
-#pub fn backup_claim (id_high: Int, id_low: Int): void
-
-implement backup_claim (id_high, id_low) = let
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-  val pending = $IDB.idb_get(key_bytes, 15)
-  val () = release_bytes(key_frozen, key_bytes)
-in
-  $P.finish<$IDB.lookup>(pending, llam(found) =>
-    case+ lookup_bytes(found) of
-    | ~NothingStored() => ()
-    (* kept, claimed on a later import: nothing is lost by waiting *)
-    | ~StoredUnreadable() => ()
-    | ~StoredBytes(record, n) =>
-      if n < 4 + 4 * RECORD_NUMBERS_FIRST then $A.free<byte>(record)
-      else if byte2int0($A.get<byte>(record, 1)) <> 79 then $A.free<byte>(record)
-      else let
-        val numbers = backup_numbers_new()
-        val () = _orphan_read(record, n, numbers)
-        val () = $A.free<byte>(record)
-        val () = _claim_apply(id_high, id_low, numbers)
-        val () = $A.free<Int>(numbers)
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-        (* ignored: a record not deleted is applied again only if the
-           book is imported again, which is harmless *)
-        val () = $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 15), llam(_) => ())
-      in release_bytes(key_frozen, key_bytes) end)
-end
+implement backup_claim_take (book_index, id_high, id_low, claim) =
+  case+ claim of
+  | ~ClaimNone() => ()
+  | ~ClaimNumbers(numbers) => let
+      val () = backup_apply_numbers(book_index, numbers, true)
+      val () = $A.free<Int>(numbers)
+      val () = lib_save()
+      val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
+      (* ignored: a record not deleted is applied again only if the
+         book is imported again, which is harmless *)
+      val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
+    in release_bytes(key_frozen, key_bytes) end
 
 (* ============================================================
    Restore

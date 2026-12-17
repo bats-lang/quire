@@ -20,9 +20,9 @@ staload "epub_xml.sats"
 staload "entity.sats"
 staload "mem.sats"
 staload "clock.sats"
-staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload "stored_file.sats"
 staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
-staload BO = "wasm.bats-packages.dev/bridge/src/outside.sats"
+staload "outside_chain.sats"
 staload "storage.sats"
 staload "bookrec.sats"
 staload "indexrec.sats"
@@ -787,32 +787,21 @@ in
   else lib_put(LibCell(_remove_at(books, index), count - 1))
 end
 
-(* Deletes the stored data under the key with this letter of book
-   (id_high, id_low) *)
-fn _idb_delete {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
+(* Deletes the stored data under the key with this letter of book (id_high, id_low), and in the app the
+   IndexedDB copy of the app's earlier runs (stored_delete's; keyword: kv-store), so it does not come back *)
+fn _stored_delete {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
   val key = lib_key(letter, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  (* ignored: a delete that fails leaves bytes nothing reads *)
-  val () = $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 15), llam(_) => ())
+  val () = stored_delete(key_bytes, 15)
 in release_bytes(key_frozen, key_bytes) end
 
-(* Deletes the annotations of book (id_high, id_low) where kv keeps them (keyword: kv-store, quire#1458); the
-   IndexedDB copy of the app's earlier runs is deleted by _idb_delete beside it, so a deleted book's notes
-   do not come back from it *)
-fn _kv_delete_annotations (id_high: int, id_low: int): void = let
-  val key = lib_key(97, id_high, id_low)
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  (* ignored: a delete that fails leaves bytes nothing reads *)
-  val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
-in release_bytes(key_frozen, key_bytes) end
-
-(* Deletes the outside copy (the second IndexedDB database, bats-outside) under the key with this letter of book
-   (id_high, id_low), as _idb_delete does the first (keyword: outside-copy) *)
-fn _idb_delete_outside {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
+(* Deletes the outside copy under the key with this letter of book (id_high, id_low) where it is kept (the app's
+   outside files, and in the app the IndexedDB copy of its earlier runs; in a browser bats-outside), as _stored_delete
+   does the store's (keyword: outside-copy) *)
+fn _delete_outside {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
   val key = lib_key(letter, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  (* ignored: a delete that fails leaves bytes nothing reads *)
-  val () = $P.finish<$IDB.stored>($BO.file_idb_delete_outside(key_bytes, 15), llam(_) => ())
+  val () = outside_book_delete(key_bytes, 15)
 in release_bytes(key_frozen, key_bytes) end
 
 (* Sets the shelf of the book at index, and keeps and shows the
@@ -858,15 +847,14 @@ fn _delete_book {index:int} (index: int index): void =
   case+ lib_nums(index) of
   | ~$R.none() => ()
   | ~$R.some(nums) => let
-      val () = _idb_delete(98, nums.id_high, nums.id_low)
-      val () = _idb_delete(99, nums.id_high, nums.id_low)
-      val () = _idb_delete(97, nums.id_high, nums.id_low)
-      val () = _kv_delete_annotations(nums.id_high, nums.id_low)
-      val () = _idb_delete(121, nums.id_high, nums.id_low)
-      val () = _idb_delete(104, nums.id_high, nums.id_low)
-      val () = _idb_delete(118, nums.id_high, nums.id_low)
+      val () = _stored_delete(98, nums.id_high, nums.id_low)
+      val () = _stored_delete(99, nums.id_high, nums.id_low)
+      val () = _stored_delete(97, nums.id_high, nums.id_low)
+      val () = _stored_delete(121, nums.id_high, nums.id_low)
+      val () = _stored_delete(104, nums.id_high, nums.id_low)
+      val () = _stored_delete(118, nums.id_high, nums.id_low)
       (* the book's file is in both stores (keyword: outside-copy) *)
-      val () = _idb_delete_outside(98, nums.id_high, nums.id_low)
+      val () = _delete_outside(98, nums.id_high, nums.id_low)
     in _remove(index) end
 
 (* The index of the first book in the Trash from i on, or -1 *)
@@ -999,8 +987,7 @@ fun _dictionary_files_delete {count:nat} .<count>. (keys: dict_file_keys(count))
   | ~DictFileKeysNil() => ()
   | ~DictFileKeysCons(key, rest) => let
       val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-      (* ignored: a delete that fails leaves bytes nothing reads *)
-      val () = $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 15), llam(_) => ())
+      val () = stored_delete(key_bytes, 15)
       val () = release_bytes(key_frozen, key_bytes)
     in _dictionary_files_delete(rest) end
 
@@ -2671,11 +2658,11 @@ fn _convert_legacy (): $P.promise(int, $P.Chained) = let
   val key = $A.alloc<byte>(3)
   val () = $A.write_text(key, 0, $A.text_lit("lib"), 3)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $IDB.idb_get(key_bytes, 3)
+  val stored = $KV.kv_get(key_bytes, 3)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(stored, llam(found) =>
-    case+ library_content(found) of
+  $P.and_then<$KV.kv_lookup><int>(stored, llam(found) =>
+    case+ kv_library_content(found) of
     | ~LibraryNone() => $P.ret<int>(0)
     (* said, with why, and never saved over (#174) *)
     | ~LibraryFailed(why) => let val () = _read_failed(why, "idb_get") in $P.ret<int>(0) end
@@ -3223,11 +3210,11 @@ fn _show_cover {base_len:pos | base_len <= 16}{index:nat}
   (base: string base_len, index: int index, id_high: int, id_low: int, cover: image_type, generation: int): void = let
   val key = lib_key(99, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $IDB.idb_get(key_bytes, 15)
+  val stored = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(stored, llam(found) =>
-    case+ lookup_content(found) of
+  $P.finish<$KV.kv_lookup>(stored, llam(found) =>
+    case+ kv_lookup_content(found) of
     | ~NoStoredContent() => ()
     (* the placeholder, as for a book without a cover *)
     | ~ContentUnreadable() => ()
@@ -3357,11 +3344,11 @@ implement lib_a11y_show (id_high, id_low) = let
   val () = ui_clear("book-info-a11y-list")
   val key = lib_key(121, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $IDB.idb_get(key_bytes, 15)
+  val stored = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(stored, llam(found) =>
-    case+ lookup_content(found) of
+  $P.finish<$KV.kv_lookup>(stored, llam(found) =>
+    case+ kv_lookup_content(found) of
     | ~NoStoredContent() => let
         (* imported before this was read *)
         val _ = _a11y_line(0, "Import this book's file again to see its accessibility information.")
@@ -3392,11 +3379,11 @@ end
 implement lib_show_cover_in (id, id_high, id_low, cover) = let
   val key = lib_key(99, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $IDB.idb_get(key_bytes, 15)
+  val stored = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(stored, llam(found) =>
-    case+ lookup_content(found) of
+  $P.finish<$KV.kv_lookup>(stored, llam(found) =>
+    case+ kv_lookup_content(found) of
     | ~NoStoredContent() => ()
     | ~ContentUnreadable() => ()
     | ~StoredContent(owner, buf, n) => let
@@ -3723,11 +3710,11 @@ fn _install_hint_show (): void =
 #pub fn lib_install_hint_load (): void
 implement lib_install_hint_load () = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_install_hint_key())
-  val stored = $IDB.idb_get(key_bytes, 12)
+  val stored = $KV.kv_get(key_bytes, 12)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(stored, llam(found) => let
-    val () = (case+ lookup_bytes(found) of
+  $P.finish<$KV.kv_lookup>(stored, llam(found) => let
+    val () = (case+ kv_lookup_bytes(found) of
       | ~NothingStored() => !_install_hint_dismissed := false
       (* taken as dismissed: a hint each session would nag *)
       | ~StoredUnreadable() => !_install_hint_dismissed := true
@@ -3744,7 +3731,7 @@ implement lib_install_hint_dismiss () = let
   val @(value_frozen, value_bytes) = $A.freeze<byte>(value)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_install_hint_key())
   (* ignored: a dismissal not stored only shows the hint once more *)
-  val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 12, value_bytes, 1), llam(_) => ())
+  val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 12, value_bytes, 1), llam(stored) => kv_stored_free(stored))
   val () = release_bytes(key_frozen, key_bytes)
   val () = release_bytes(value_frozen, value_bytes)
 in _install_hint_show() end

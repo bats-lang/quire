@@ -174,6 +174,11 @@ test('a layout made after a reload, before the chapter is shown, paints no place
     let holding = true;
     Object.defineProperty(window, 'releaseBookFile', { value: () => { holding = false; for (const go of held.splice(0)) go(); } });
     Object.defineProperty(window, 'bookFileHeld', { get: () => held.length });
+    // in the app the book's file is a file of the device's, its read held the same way (a base64 text of over 4 KiB of bytes)
+    window.__deviceFilesHold = (go, options) => {
+      if (holding && (window.__deviceFiles.get(options.path) || '').length > 5462) held.push(go);
+      else go();
+    };
     const own = Object.getOwnPropertyDescriptor(IDBRequest.prototype, 'onsuccess');
     Object.defineProperty(IDBRequest.prototype, 'onsuccess', {
       configurable: true,

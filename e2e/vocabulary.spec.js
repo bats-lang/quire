@@ -12,6 +12,7 @@ import {
 } from './helpers.js';
 import { createStardict } from './create-stardict.js';
 import { book as sharedBook, NOON, minutesLater, stores, sync, clockFixed, unexpected, closeSync } from './sync-devices.js';
+import { refuseWrites } from './legacy-library.js';
 
 const english = {
   name: 'Pocket English',
@@ -612,16 +613,8 @@ test('a lookup that cannot be written is said, and the word is not listed', asyn
   await readBook(page, novel('Vocabulary Unwritten'));
   // only a word's record is refused: a write of the reader's own (the place, after the book opens) that is
   // aborted too says "could not save your changes" over the selection toolbar, at a time that depends on the load
-  await page.evaluate(() => {
-    const put = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function (value, key) {
-      if (String(key).startsWith('words/')) {
-        this.transaction.abort();
-        return {};
-      }
-      return put.apply(this, arguments);
-    };
-  });
+  // (where the app keeps it: in the app its file, quire#1474)
+  await refuseWrites(page, /^words\//);
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowLeft');
   const [from, to] = at('Ephemeral');
