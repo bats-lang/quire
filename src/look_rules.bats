@@ -35,15 +35,16 @@ staload "declarations.sats"
      swatch and a choice of taps are not segments of text but samples
      and drawings, and keep their corners.
 
-   The rules take at most 998 bytes (the sum of the costs each call
-   declares; the compile holds them to the 1000 of the signature), in the
+   The rules take at most 818 bytes (the sum of the costs each call
+   declares; the compile holds them to the 820 of the signature), in the
    adaptive sheet (style.bats), so the main sheet's room (quire#1328) is
-   not touched.
+   not touched. The knob's motion is hig_motion_rules, in the main sheet:
+   see there.
 
    The targets stay 48 px and the spacing scale is the one scale: the
    HIG's 44 pt is met by 48. Only shapes, weights, motion and the font
    differ; no colour is declared but through Material's own roles *)
-#pub fn hig_rules {left:nat | left >= 1000} (edge_on_card: EDGEP(EDGE, CARD), accent_on_card: EDGEP(ACCENT, CARD) | sheet: sheet(left, false, false)): [after:nat | after >= left - 1000] sheet(after, false, false)
+#pub fn hig_rules {left:nat | left >= 820} (edge_on_card: EDGEP(EDGE, CARD), accent_on_card: EDGEP(ACCENT, CARD) | sheet: sheet(left, false, false)): [after:nat | after >= left - 820] sheet(after, false, false)
 
 implement hig_rules (edge_on_card, accent_on_card | sheet) = let
   val sheet = rule(sheet, ".app[data-look=hig]")
@@ -71,11 +72,6 @@ implement hig_rules (edge_on_card, accent_on_card | sheet) = let
   val sheet = rule(sheet, "[data-look=hig] .switch[aria-pressed=true] .knob")
   val sheet = lay(sheet, Left(), "22px")
   val sheet = close(sheet)
-  val sheet = media(sheet, "(prefers-reduced-motion:no-preference)")
-  val sheet = rule(sheet, "[data-look=hig] .switch .knob")
-  val sheet = lay(sheet, Transition(), "left .488s linear(0,0.234,0.595,0.852,0.981,1.024,1.027,1.017,1.008,1.002,1,0.999,1)")
-  val sheet = close(sheet)
-  val sheet = media_end(sheet)
   val sheet = rule(sheet, "[data-look=hig] .seg button:not(.themesw):not(.tapbtn)")
   val sheet = lay(sheet, BorderRadius(), "9999px")
   val sheet = close(sheet)
@@ -85,6 +81,23 @@ implement hig_rules (edge_on_card, accent_on_card | sheet) = let
   val sheet = lay(sheet, FontFamily(), "Inter,sans-serif")
   val sheet = close(sheet)
 in sheet end
+
+(* The knob's motion (above: WebKit's spring), only where the system asks
+   for no less motion. Its media query is in the main sheet, never in the
+   adaptive one: that element holds the font faces, and a query of it whose
+   match changes (here, the system's motion setting) makes the browser send
+   the fonts' loadingdone, for which the app lays the open chapter out again
+   and counts its pages anew (keyword: fonts-with-media, quire#1328; the
+   ten thousand paragraphs' turns read a chapter whose count was gone,
+   quire#1481's e2e (perf)). At most 180 bytes *)
+#pub fn hig_motion_rules {left:nat | left >= 180} (sheet: sheet(left, false, false)): [after:nat | after >= left - 180] sheet(after, false, false)
+
+implement hig_motion_rules (sheet) = let
+  val sheet = media(sheet, "(prefers-reduced-motion:no-preference)")
+  val sheet = rule(sheet, "[data-look=hig] .switch .knob")
+  val sheet = lay(sheet, Transition(), "left .488s linear(0,0.234,0.595,0.852,0.981,1.024,1.027,1.017,1.008,1.002,1,0.999,1)")
+  val sheet = close(sheet)
+in media_end(sheet) end
 
 (* fixture: hig-rules *)
 

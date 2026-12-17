@@ -253,6 +253,20 @@ test('the font faces and the window-size rules are in one style element', async 
     .filter(style => style.textContent.includes('@font-face') && /@media[^{]*width/.test(style.textContent)).length)).toBe(1);
 });
 
+// and that element asks the media of nothing but the window's size (keyword: fonts-with-media): a query of it whose match
+// changes otherwise (the system's motion setting, quire#1481's first head) makes the browser send the fonts' loadingdone,
+// and the app lays the open chapter out again and counts its pages anew, though the window is as it was
+test('the font faces\' style element queries nothing but the window\'s size', async ({ page }) => {
+  await start(page);
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('style')]
+    .filter(style => style.textContent.includes('@font-face') && style.textContent.includes('@media')).length)).toBe(1);
+  const conditions = await page.evaluate(() => [...document.querySelectorAll('style')]
+    .filter(style => style.textContent.includes('@font-face'))
+    .flatMap(style => [...style.sheet.cssRules].filter(rule => rule instanceof CSSMediaRule).map(rule => rule.conditionText)));
+  expect(conditions.filter(condition => !/^(\((max|min)-(width|height):\d+px\)( and \(orientation:(landscape|portrait)\))?\s*)$/.test(condition.replace(/: /g, ':'))),
+    'media queries of the font faces\' element that are not of the window\'s size').toEqual([]);
+});
+
 /** Holds the page's fonts' loadingdone events from the listeners the app adds (installed before the page opens, so the
     bridge's listener is one of them) while `window.fontsHeld` is true; `window.fontsLet()` ends the hold and sends what
     was held. A window that changes size can make the browser send one (its style is worked out again), and the app
