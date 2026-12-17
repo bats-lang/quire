@@ -175,18 +175,18 @@ end
 fn byte_at {l:agz}{n:pos}{i:int} (bytes: !$A.arr(byte, l, n), n: int n, i: int i): int =
   if i >= 0 then (if i < n then byte2int0($A.get<byte>(bytes, i)) else 0) else 0
 
-(* bytes[from, to) put into dst from at on; the next place *)
+(* bytes[from, to) put into target from at on; the next place *)
 fun put_span {l:agz}{n:pos}{dl:agz}{dn:pos}{from,to,at:nat | from <= to; to <= n} .<to - from>.
-  (bytes: !$A.arr(byte, l, n), n: int n, dst: !$A.arr(byte, dl, dn), dn: int dn, from: int from, to: int to, at: int at): [r:nat] int r =
+  (bytes: !$A.arr(byte, l, n), n: int n, target: !$A.arr(byte, dl, dn), dn: int dn, from: int from, to: int to, at: int at): [r:nat] int r =
   if from >= to then at
   else let
-    val () = (if at < dn then $A.set<byte>(dst, at, $A.get<byte>(bytes, from)) else ())
-  in put_span(bytes, n, dst, dn, from + 1, to, at + 1) end
+    val () = (if at < dn then $A.set<byte>(target, at, $A.get<byte>(bytes, from)) else ())
+  in put_span(bytes, n, target, dn, from + 1, to, at + 1) end
 
 (* the same, unless the group is dropped *)
 fn put_span_unless {l:agz}{n:pos}{dl:agz}{dn:pos}{from,to,at:nat | from <= to; to <= n}
-  (drop: bool, bytes: !$A.arr(byte, l, n), n: int n, dst: !$A.arr(byte, dl, dn), dn: int dn, from: int from, to: int to, at: int at): [r:nat] int r =
-  if drop then at else put_span(bytes, n, dst, dn, from, to, at)
+  (drop: bool, bytes: !$A.arr(byte, l, n), n: int n, target: !$A.arr(byte, dl, dn), dn: int dn, from: int from, to: int to, at: int at): [r:nat] int r =
+  if drop then at else put_span(bytes, n, target, dn, from, to, at)
 
 (* the size of the record without the groups dropped, each 16 bytes *)
 fn kept_size {n:pos | n >= 80} (n: int n, drop_prog: bool, drop_snum: bool, drop_tdir: bool): [k:int | k >= 12; k <= n] int k =
@@ -276,14 +276,14 @@ fn check_cfi (): void =
          val () = (if n >= 329 then (if n <= 1048576 then let
              (* the group follows TITL (279) and is 12 + 1 + 37 bytes *)
              val () = expect(byte_at(bytes, n, 279 + 4) = 99 && byte_at(bytes, n, 279 + 5) = 102, "the CFI group is cfip, after TITL")
-             val dst = $A.alloc<byte>(n - 50)
-             val at = put_span(bytes, n, dst, n - 50, 0, 279, 0)
-             val _ = put_span(bytes, n, dst, n - 50, 329, n, at)
-             val @(cut_code, cut_written) = classify(dst, n - 50, empty)
+             val shorter = $A.alloc<byte>(n - 50)
+             val at = put_span(bytes, n, shorter, n - 50, 0, 279, 0)
+             val _ = put_span(bytes, n, shorter, n - 50, 329, n, at)
+             val @(cut_code, cut_written) = classify(shorter, n - 50, empty)
              val () = expect(cut_code = 0, "a record without the CFI group is read whole, with no CFI")
              val () = expect(~cut_written, "a record without the CFI group is written with it")
-             val () = expect(rewritten_as(dst, n - 50, empty_bytes, empty_n), "a record without the CFI group is written as the record with no CFI")
-             val () = $A.free<byte>(dst)
+             val () = expect(rewritten_as(shorter, n - 50, empty_bytes, empty_n), "a record without the CFI group is written as the record with no CFI")
+             val () = $A.free<byte>(shorter)
            in () end else ()) else ())
          val () = $A.free<byte>(bytes)
          val () = $A.free<byte>(empty_bytes)

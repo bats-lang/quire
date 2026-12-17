@@ -578,51 +578,63 @@ fn _cfi_of (book_high: int, book_low: int, id_high: Int, id_low: Int, want_end: 
   val () = _cfi_put(cell)
 in found end
 
-(* The entries of the book at out[position], each after the one before *)
-fun _cfi_serialize {l:agz}{arena:addr}{n:int}{count:nat}{room:nat}{position:nat | position + CFI_STORED_MAX * room <= n} .<count>.
-  (out: !$A.arrx(byte, l, n, arena), position: int position, list: !cfi_entries(count), room: int room, book_high: int, book_low: int): [next:nat | position <= next; next <= n] int next =
+(* The entry of annotation (id_high, id_low) of the book at out[position], when it has one (at most CFI_STORED_MAX bytes:
+   10 and two lengths under 256) *)
+fun _cfi_entry_put {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | position + CFI_STORED_MAX <= n} .<count>.
+  (out: !$A.arrx(byte, l, n, arena), position: int position, list: !cfi_entries(count), book_high: int, book_low: int, id_high: Int, id_low: Int)
+  : [next:nat | position <= next; next <= position + CFI_STORED_MAX] int next =
   case+ list of
   | cfi_nil() => position
-  | @cfi_cons(other_book_high, other_book_low, id_high, id_low, start, start_len, finish, finish_len, rest) =>
-    (* room entries fit the piece: the others are not written (a book holds at most ANNOTATIONS_MAX) *)
-    if room <= 0 then let
-        prval () = fold@(list)
-      in position end
-    else if other_book_high = book_high && other_book_low = book_low then let
+  | @cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, rest) =>
+    if other_book_high = book_high && other_book_low = book_low && other_high = id_high && other_low = id_low then let
         val () = $A.write_i32(out, position, id_high)
         val () = $A.write_i32(out, position + 4, id_low)
         val () = $A.write_byte(out, position + 8, start_len)
         val () = _put_bytes(start, start_len, out, position + 9, 0)
         val () = $A.write_byte(out, position + 9 + start_len, finish_len)
         val () = _put_bytes(finish, finish_len, out, position + 10 + start_len, 0)
-        val next = _cfi_serialize(out, position + 10 + start_len + finish_len, rest, room - 1, book_high, book_low)
+        val next = position + 10 + start_len + finish_len
         prval () = fold@(list)
       in next end
     else let
-        val next = _cfi_serialize(out, position, rest, room, book_high, book_low)
+        val next = _cfi_entry_put(out, position, rest, book_high, book_low, id_high, id_low)
         prval () = fold@(list)
       in next end
 
+(* The entries of the book's live annotations at out[position], each after the one before: one entry at most for each
+   annotation, so the piece is sized by the annotations' count, which their type bounds by ANNOTATIONS_MAX *)
+fun _cfi_serialize {l:agz}{arena:addr}{n:int}{entry_count,count:nat}{position:nat | position + CFI_STORED_MAX * count <= n} .<count>.
+  (out: !$A.arrx(byte, l, n, arena), position: int position, annotations: !annotations(count), list: !cfi_entries(entry_count), book_high: int, book_low: int)
+  : [next:nat | position <= next; next <= n] int next =
+  case+ annotations of
+  | annotations_nil() => position
+  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, _, _, _, _, _, _, rest) => let
+      val @(id_high, id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
+      val after = _cfi_entry_put(out, position, list, book_high, book_low, id_high, id_low)
+      val next = _cfi_serialize(out, after, rest, list, book_high, book_low)
+      prval () = fold@(annotations)
+    in next end
+
 fn _cfi_key (letter_book_high: int, letter_book_low: int): [l:agz] $A.arr(byte, l, 15) = lib_key(102, letter_book_high, letter_book_low)
 
-(* The CFIs of the book written under its "f" key (none are written while none are held) *)
-fn _cfi_store (id_high: int, id_low: int): void = let
+(* The CFIs of the book's annotations written under its "f" key (none are written while none are held); an entry of an
+   annotation that is not among them is not written *)
+fn _cfi_store {count:nat | count <= ANNOTATIONS_MAX} (id_high: int, id_low: int, annotations: !annotations(count), count: int count): void = let
   val cell = _cfi_take()
   val+ @CfiCell(list) = cell
   val held = _cfi_len(list)
-  val total = (if held < ANNOTATIONS_MAX then held else ANNOTATIONS_MAX): [room:nat | room <= ANNOTATIONS_MAX] int room
 in
-  if total <= 0 then let
+  if held <= 0 then let
       prval () = fold@(cell)
     in _cfi_put(cell) end
-  else (case+ piece_new(4 + CFI_STORED_MAX * total) of
+  else (case+ piece_new(4 + CFI_STORED_MAX * count) of
     | ~NoPiece() => let
         prval () = fold@(cell)
       in _cfi_put(cell) end
     | ~Piece(owner, out) => let
         val () = $A.write_text(out, 0, $A.text_lit("QF1"), 3)
         val () = $A.write_byte(out, 3, 10)
-        val used_len = _cfi_serialize(out, 4, list, total, id_high, id_low)
+        val used_len = _cfi_serialize(out, 4, annotations, list, id_high, id_low)
         prval () = fold@(cell)
         val () = _cfi_put(cell)
         val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
@@ -664,7 +676,7 @@ in
       val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
       val () = $A.drop<byte>(out_frozen, out_bytes)
       val () = piece_free(owner, $A.thaw<byte>(out_frozen))
-    in _cfi_store(id_high, id_low) end
+    in _cfi_store(id_high, id_low, annotations, count) end
   end
 
 (* Whether the open book's annotations may be changed: they were read
@@ -2637,13 +2649,12 @@ implement annot_cfi_fill (shown_chapter, data, bytes, nodes, index) =
     val cell = _take()
     val+ @AnnotationsCell(annotations, count) = cell
     val made = _cfi_fill_walk(annotations, shown_chapter, data, bytes, nodes, index, start_buffer, finish_buffer)
+    val () = (if made then _cfi_store(!_book_id_high, !_book_id_low, annotations, count) else ())
     prval () = fold@(cell)
     val () = _put(cell)
     val () = $A.free<byte>(start_buffer)
     val () = $A.free<byte>(finish_buffer)
-  in
-    if made then _cfi_store(!_book_id_high, !_book_id_low) else ()
-  end
+  in () end
 
 (* The CFI of a book's place, the start of its content node anchor in the chapter whose text is data (its place index in the spine),
    written into buffer: how many bytes, 0 when it has none (quire#903, keyword: place-cfi) *)
