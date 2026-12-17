@@ -920,33 +920,35 @@ in
 end
 
 (* A book just imported takes the record a backup (or sync) kept for
-   it *)
-#pub fn backup_claim (id_high: Int, id_low: Int): void
+   it; the promise ends once it is taken, so the import shows the book only then and the reader
+   cannot open it before its place is there (keyword: kv-store, quire#1474) *)
+#pub fn backup_claim (id_high: Int, id_low: Int): $P.promise(int, $P.Chained)
 
 implement backup_claim (id_high, id_low) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
   val pending = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$KV.kv_lookup>(pending, llam(found) =>
-    case+ kv_lookup_bytes(found) of
-    | ~NothingStored() => ()
-    (* kept, claimed on a later import: nothing is lost by waiting *)
-    | ~StoredUnreadable() => ()
-    | ~StoredBytes(record, n) =>
-      if n < 4 + 4 * RECORD_NUMBERS_FIRST then $A.free<byte>(record)
-      else if byte2int0($A.get<byte>(record, 1)) <> 79 then $A.free<byte>(record)
-      else let
-        val numbers = backup_numbers_new()
-        val () = _orphan_read(record, n, numbers)
-        val () = $A.free<byte>(record)
-        val () = _claim_apply(id_high, id_low, numbers)
-        val () = $A.free<Int>(numbers)
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-        (* ignored: a record not deleted is applied again only if the
-           book is imported again, which is harmless *)
-        val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
-      in release_bytes(key_frozen, key_bytes) end)
+  $P.and_then<$KV.kv_lookup><int>(pending, llam(found) => let
+    val () = (case+ kv_lookup_bytes(found) of
+      | ~NothingStored() => ()
+      (* kept, claimed on a later import: nothing is lost by waiting *)
+      | ~StoredUnreadable() => ()
+      | ~StoredBytes(record, n) =>
+        if n < 4 + 4 * RECORD_NUMBERS_FIRST then $A.free<byte>(record)
+        else if byte2int0($A.get<byte>(record, 1)) <> 79 then $A.free<byte>(record)
+        else let
+          val numbers = backup_numbers_new()
+          val () = _orphan_read(record, n, numbers)
+          val () = $A.free<byte>(record)
+          val () = _claim_apply(id_high, id_low, numbers)
+          val () = $A.free<Int>(numbers)
+          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
+          (* ignored: a record not deleted is applied again only if the
+             book is imported again, which is harmless *)
+          val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
+        in release_bytes(key_frozen, key_bytes) end)
+  in $P.ret<int>(0) end)
 end
 
 (* ============================================================

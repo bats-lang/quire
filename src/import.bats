@@ -229,12 +229,13 @@ datatype archive_failure(bool, int) =
 (* How opening an archive went: a book added or replaced (its key), a
    stored book reopened, a file that looks like a newer one of a book in
    the library (its index there: nothing was changed, the reader is
-   asked), or a failure. A book replaced is the key of the book, with the
+   asked), or a failure. A book added is its key and its id (the record a
+   backup kept for that id is taken before it is shown). A book replaced is the key of the book, with the
    chapters' hrefs of the new file, for the place and the notes to be
    found in it. Indexed as the mode: only a reopen is reopened, and only
    an import adds, replaces or asks *)
 datavtype archive_outcome(bool) =
-  | BookAdded(false) of Int
+  | BookAdded(false) of (Int, Int, Int)
   | BookReplaced(false) of (Int, hrefs)
   | BookLooksLike(false) of Int
   | BookReopened(true) of ()
@@ -245,7 +246,7 @@ vtypedef import_archive = archive_outcome(false)
 
 implement $P.dispose<import_archive>(outcome) =
   case+ outcome of
-  | ~BookAdded(_) => ()
+  | ~BookAdded(_, _, _) => ()
   | ~BookReplaced(_, found) => hrefs_free(found)
   | ~BookLooksLike(_) => ()
   | ~ArchiveFailed(_cause) => ()
@@ -503,11 +504,9 @@ fn _opf_add {file_size:pos}{l:agz}{n:pos}{series_offset,series_len:nat | series_
   val @(author_offset, author_len) = (case+ author of ~xspan_at(offset, span_len) => @(offset, span_len) | ~xspan_none() => @(0, 0)): [offset,span_len:nat | offset + span_len <= n] @(int offset, int span_len)
   val key = lib_add(id_high, id_low, opf_bytes, n, title_offset, title_len, author_offset, author_len, series_offset, series_len, series_position, file_size, cover, $TM.epoch_minutes(), text_directions)
   val () = _book_store_checked(storing, key)
-  (* the record a backup kept for it, if any *)
-  val () = (if key > 0 then backup_claim(id_high, id_low) else ())
   (* the storage holds a book of the reader's now: asked to be kept *)
   val () = (if key > 0 then platform_keep_storage() else ())
-in if key > 0 then BookAdded(key) else ArchiveFailed(NotInLibrary()) end
+in if key > 0 then BookAdded(key, id_high, id_low) else ArchiveFailed(NotInLibrary()) end
 
 (* The chapters' hrefs of the package, when a book is replaced by it (none otherwise) *)
 fn _hrefs_when {l:agz}{n:pos}{tree_size:nat}
@@ -988,7 +987,9 @@ in $P.ret<import_outcome>(Added(key)) end
 
 fn _import_finish (outcome: import_archive, file_high: Int, file_low: Int): $P.promise(import_outcome, $P.Chained) =
   case+ outcome of
-  | ~BookAdded(key) => _import_added(key)
+  (* the record a backup kept for it, if any, taken first: a book shown before could be opened at its start and
+     its place saved over the record's (keyword: kv-store, quire#1474) *)
+  | ~BookAdded(key, id_high, id_low) => $P.and_then<int><import_outcome>(backup_claim(id_high, id_low), llam(_) => _import_added(key))
   | ~BookReplaced(key, new_hrefs) =>
     $P.and_then<int><import_outcome>(_reanchor(key, new_hrefs, file_high, file_low), llam(_) => _import_added(key))
   (* an import neither reopens nor fails silently, and asks only once *)

@@ -9,15 +9,15 @@
 import { test, expect, clientsServed } from './fixtures.js';
 import {
   epubFile, importFiles, openBook, place, toLibrary, chapters, dialog,
-  librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, restoreOfferDeclined,
+  librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, restoreOfferDeclined, importInput, cards,
 } from './helpers.js';
-import { drive, CLIENT, SCOPE, capacitorPlayed, identityServicesPlayed } from './sync-stores.js';
+import { drive, CLIENT, SCOPE, capacitorPlayed, identityServicesPlayed, readHeld } from './sync-stores.js';
 
 /** A device running the app: Capacitor played, Drive routed, and the
     build's client (none when client is null) */
-async function device(browser, server, { mode = 'consent', files = [], client = CLIENT } = {}) {
+async function device(browser, server, { mode = 'consent', files = [], client = CLIENT, held = null } = {}) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
-  const { files: kept, google } = await capacitorPlayed(context, { mode, token: server ? server.token : 'token-1', files });
+  const { files: kept, google } = await capacitorPlayed(context, { mode, token: server ? server.token : 'token-1', files, held });
   if (server) await context.route('https://www.googleapis.com/**', server.handle);
   if (server) await context.route('https://oauth2.googleapis.com/revoke', server.revoke);
   await clientsServed(context, client ? { googleWebClient: client } : {});
@@ -345,10 +345,21 @@ test('with no store chosen, the app keeps the file for Auto Backup, and a reinst
   await a.context.close();
   // reinstalled: Auto Backup gave the file back; the book, imported
   // again, opens at its place
-  const b = await device(browser, null, { files });
-  // declined, the sync's merge alone brings the place back
+  const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
+  const held = readHeld(kept);
+  const b = await device(browser, null, { files, held });
+  // declined, the sync's merge alone brings the place back: the start's
+  // sync keeps the book's numbers for its import
   await restoreOfferDeclined(b.page);
-  await importFiles(b.page, [file], 1);
+  await expect.poll(() => [...b.files.keys()].some(kept)).toBe(true);
+  // the import reads them, and until they are taken the book is not
+  // shown to be opened at its start (quire#1474)
+  held.armed = true;
+  await importInput(b.page).setInputFiles([file]);
+  await held.asked;
+  await expect(cards(b.page)).toHaveCount(0);
+  held.release();
+  await expect(cards(b.page)).toHaveCount(1);
   await openBook(b.page, 'Shared Book');
   await expect.poll(async () => (await place(b.page)).ch).toBe(3);
   expect(unexpected(b)).toEqual([]);

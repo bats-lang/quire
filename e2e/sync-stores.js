@@ -290,14 +290,17 @@ function googleAccount({ token, mode }) {
 /** The context runs the app: its Capacitor played, its Google account
     (googleAccount's: mode, and the token Google gives) and its files
     (files, [path, base64] pairs, are those it starts with: what Auto
-    Backup gave back), both returned */
-export async function capacitorPlayed(context, { mode = 'consent', token = 'token-1', files = [] } = {}) {
+    Backup gave back), both returned; held (readHeld's) holds a read of the files */
+export async function capacitorPlayed(context, { mode = 'consent', token = 'token-1', files = [], held = null } = {}) {
   // a reinstall gets back only backup/, the one folder Auto Backup keeps (bridge's backup_file); store/ is gone with the app (quire#1458)
   const kept = new Map([...files].filter(([path]) => path.startsWith('backup/')));
   const google = googleAccount({ token, mode });
   await context.exposeBinding('__google', (_, method, options) => google.answer(method, options));
   await context.exposeBinding('__fileWrite', (_, path, data) => { kept.set(path, data); });
-  await context.exposeBinding('__fileRead', (_, path) => kept.get(path));
+  await context.exposeBinding('__fileRead', async (_, path) => {
+    if (held && held.matches(path)) await held.reached();
+    return kept.get(path);
+  });
   await context.exposeBinding('__fileNames', () => [...kept.keys()]);
   await context.exposeBinding('__fileRename', (_, from, to) => {
     if (!kept.has(from)) throw new Error('Source does not exist');
@@ -310,6 +313,20 @@ export async function capacitorPlayed(context, { mode = 'consent', token = 'toke
   });
   await context.addInitScript(capacitor);
   return { files: kept, google };
+}
+
+/** A read of the app's files held until the test lets it go: once armed, the first read of a path that matches
+    waits; asked settles as it is made, release lets it read */
+export function readHeld(matches) {
+  let asking, release;
+  const asked = new Promise(resolve => { asking = resolve; });
+  const released = new Promise(resolve => { release = resolve; });
+  const held = {
+    armed: false, asked, release,
+    matches: path => held.armed && matches(path),
+    reached: () => { held.armed = false; asking(); return released; },
+  };
+  return held;
 }
 
 /** Google Identity Services, played in a browser page: each request
