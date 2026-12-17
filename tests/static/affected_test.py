@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
@@ -820,6 +821,12 @@ class LocalRun(unittest.TestCase):
         found = self.plan(('M', 'e2e/shared.js'))
         self.assertEqual(found['static'], ['checkers'])
         self.assertEqual(found['e2e'], {'e2e/one.spec.js'})
+        self.assertEqual(found['why'], ['M e2e/shared.js: e2e modules -> e2e 1 spec, static checkers'])
+
+    def test_a_module_every_spec_reaches_is_said_as_every_spec(self):
+        (Path(self.directory.name) / 'e2e/two.spec.js').write_text("import './shared.js';\n")
+        self.assertEqual(af.local_plan([('M', 'e2e/shared.js')], af.Tree(self.directory.name))['why'],
+                         ['M e2e/shared.js: e2e modules -> e2e every spec, static checkers'])
 
     def test_a_spec_only_change_lists_no_fixture(self):
         found = self.plan(('M', 'e2e/two.spec.js'))
@@ -932,6 +939,20 @@ class LocalCommand(unittest.TestCase):
     def test_a_spec_only_change_lists_no_fixture(self):
         status, lines, _ = self.run_local([('M', 'e2e/folders.spec.js')])
         self.assertEqual(lines, ['checkers', 'e2e/folders.spec.js'])
+
+    def test_shared_modules_that_reach_every_spec_name_no_spec_on_standard_error(self):
+        """quire#1442: a why-line says `every spec` for a shared module that reaches them all; the list is stdout's, once."""
+        tree = self.module.selection.Tree(str(ROOT))
+        shared = [module for module in ('e2e/helpers.js', 'e2e/fixtures.js', 'e2e/evidence.js', 'e2e/quiet.js')
+                  if tree.reaching([module]) == set(tree.specs())]
+        self.assertEqual(len(shared), 4)
+        status, lines, err = self.run_local([('M', module) for module in shared])
+        self.assertEqual(status, 0)
+        named = [name for name, count in Counter(re.findall(r'[\w.-]+\.spec\.js', err)).items() if count > 1]
+        self.assertEqual(named, [])
+        for module in shared:
+            self.assertIn(f'M {module}: e2e modules -> e2e every spec, static checkers', err)
+        self.assertEqual([line for line in lines if line.startswith('e2e/')], [f'e2e/{name}' for name in self.module.specs()])
 
     def test_the_sample_is_seeded_and_adds_other_fixtures(self):
         changes = [('M', 'src/bookimage.bats')]
