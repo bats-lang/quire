@@ -34,8 +34,7 @@ import { COST_FILE } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
 import { ended, eventOf, expectInOrder, gate, held, untilEvent, whenEnded } from './budget-wait.js';
 import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
-import { FIXED_MS, MARKED_TIMES, layoutBudget, openWorkOver } from './layout-budget.js';
-import { LAYOUT_CAP_MS } from './helpers.js';
+import { layoutBudget, openWorkOver } from './layout-budget.js';
 
 /**
  * The job's last step on `reports` (parsed JSON), run as the bats program `tools/evidence-check` runs it (quire#1193): the reports are
@@ -496,7 +495,7 @@ test('a layout budget leaves the test\'s timeout as the config set it: no budget
   info.timeout = 90000;
   info.setTimeout = (ms) => { info.timeout = ms; };
   // the giant-text tests count 44 layouts: the budget must not grow with them
-  const budget = layoutBudget(info, { layouts: 20, markedLayouts: 24 });
+  const budget = layoutBudget(info);
   expect(budget.expectMs, 'a step\'s wait ends on the page\'s state, with the test\'s timeout as its only limit').toBe(0);
   expect(info.timeout, 'the test\'s timeout is the config\'s').toBe(90000);
 });

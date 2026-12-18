@@ -30,7 +30,10 @@ import { layoutBudget } from './layout-budget.js';
 import { stores, NOON, minutesLater, hiddenSync, unexpected, painted } from './sync-devices.js';
 
 const MODES = ['pages', 'scrolled', 'columns'];
-const WORDS = 36000;
+/** Three whole pieces and part of a fourth (about 6720 words a piece): the steps read the first three, and more text is layout
+    work for nothing (quire#1494, keyword: layout work); the cuts of the first three are those of the longer text, since a cut is
+    a function of the text before it */
+const WORDS = 21000;
 
 /** Word i: w and five digits, with an accent or an emoji after most */
 const word = i => `w${String(i).padStart(5, '0')}${['é', '😀', '', 'ü✓'][i % 4]}`;
@@ -71,11 +74,6 @@ async function openBook(page, title) {
     (layoutBudget, quire#1494, keyword: layout work) */
 const budget = { expectMs: 0 };
 const following = () => expect.configure({ timeout: budget.expectMs });
-/** The layouts the test does, counted from the failing run of 2026-12-08: the
-    four rounds of highlightAll took 24 (6 each: the search, the go to, the
-    selection, the Highlight click, the mark, the close), and the rest of the
-    test, about 20 s unloaded, 20 more before the marks matter */
-const LAYOUTS = { markedLayouts: 24, layouts: 20 };
 const searchPanel = page => dialog(page, 'Search in book');
 const searchBar = page => page.getByRole('toolbar', { name: 'Search results' });
 
@@ -185,8 +183,8 @@ for (const mode of MODES) {
   // Area: "a page that was slow, not frozen" (e2e.md). Failures: 2026-10-14 (the runner looked about twice as slow) and 2026-10-15 (a different signature, the bars never came up, "Previous page" not visible in 15 s); a red here is read from runner-load.json and page-timing.json in the e2e-stall-captures artifact (#715, #749). Analysis: quire#600 (follow-up quire#604).
   test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB paint their own text, after a reload and a restored backup`, async ({ browser, page }, testInfo) => {
     // #600: this test failed on a runner twice as slow as usual, 71 s where it
-    // takes 24 s; its budget is the layouts it counts, not a time read (quire#1494)
-    Object.assign(budget, layoutBudget(testInfo, LAYOUTS));
+    // takes 24 s; its waits end on the page, within the config's timeout (quire#1494)
+    Object.assign(budget, layoutBudget(testInfo));
     const errors = await start(page);
     const file = epubFile(giantBook);
     await importFiles(page, [file], 1);
@@ -231,7 +229,7 @@ for (const mode of MODES) {
   });
 
   test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB are painted as made on the other device after a sync`, async ({ browser }, testInfo) => {
-    Object.assign(budget, layoutBudget(testInfo, LAYOUTS));
+    Object.assign(budget, layoutBudget(testInfo));
     const store = stores.webdav;
     const server = store.make();
     const a = await store.device(browser, server, NOON);
