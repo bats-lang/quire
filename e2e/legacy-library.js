@@ -215,3 +215,35 @@ export async function reloadSettled(page) {
   await reload(page);
   await syncEnded(page);
 }
+
+/** The report Copy details copies from the alert, once the device's facts that end it are answered (keyword: device-facts,
+    quire#1479): they are read when the loss is found, and the report is made again as each answers */
+export async function copiedReport(page) {
+  const alert = page.getByRole('alert');
+  let report = '';
+  await expect.poll(async () => {
+    await alert.getByRole('button', { name: 'Copy details' }).click();
+    report = await page.evaluate(() => navigator.clipboard.readText());
+    return report;
+  }).not.toContain('being read');
+  return report;
+}
+
+/** The device's facts as they end the report of a lost store, as the browser and the fixtures' app give them: the
+    storage's estimate is Chromium's own, in a browser there is no package-info plugin, and the app's is the fixtures'
+    (e2e/fixtures.js, androidApp) */
+export function deviceFacts(inApp) {
+  const none = 'not on this platform: there is no package-info plugin';
+  const lines = inApp ? [
+    'WebView version and date: com.google.android.webview version 140.0.7339.207, last updated 1764000000000 (milliseconds since 1970, as the package manager gave them)',
+    'App installed: 1765000000000 (milliseconds since 1970, as the package manager gave them)',
+    'App last updated: 1765500000000 (milliseconds since 1970, as the package manager gave them)',
+    'Signing key fingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef (SHA-256 of each signing certificate)',
+    'App id: dev.middlefield.quire',
+  ] : [
+    `WebView version and date: ${none}`, `App installed: ${none}`, `App last updated: ${none}`, `Signing key fingerprint: ${none}`,
+    `App id: ${none}`,
+  ];
+  const quoted = lines.map(line => line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp('\\nStorage quota and usage: [0-9]+ bytes used of a quota of [0-9]+ bytes\\n' + quoted.join('\\n') + '$');
+}

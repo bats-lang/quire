@@ -11,6 +11,9 @@ importers:
       '@bats-lang/capacitor-google-authorize':
         specifier: github:bats-lang/capacitor-plugins#0c5fa45f7a38a8bbce1645c912e5a81a2e495735&path:/packages/google-authorize
         version: https://codeload.github.com/bats-lang/capacitor-plugins/tar.gz/0c5fa45f7a38a8bbce1645c912e5a81a2e495735#path:/packages/google-authorize(@capacitor/core@8.5.3)
+      '@bats-lang/capacitor-package-info':
+        specifier: github:bats-lang/capacitor-plugins#c54bbbad7e76a4d4093f43ef98cd952445228ac3&path:/packages/package-info
+        version: https://codeload.github.com/bats-lang/capacitor-plugins/tar.gz/c54bbbad7e76a4d4093f43ef98cd952445228ac3#path:/packages/package-info(@capacitor/core@8.5.3)
       '@capacitor-community/screen-brightness':
         specifier: 8.0.0
         version: 8.0.0(@capacitor/core@8.5.3)
@@ -44,6 +47,12 @@ packages:
 
   '@bats-lang/capacitor-google-authorize@https://codeload.github.com/bats-lang/capacitor-plugins/tar.gz/0c5fa45f7a38a8bbce1645c912e5a81a2e495735#path:/packages/google-authorize':
     resolution: {gitHosted: true, integrity: sha512-mRjdr7G+dLZPjGVkFl7wUBBXk/uyr3Ov/G+YiV4drgeV9Kza+bAonrBjPSo/Nz8ZE70I+CKf3g6lR5Gt+2mxUA==, path: /packages/google-authorize, tarball: https://codeload.github.com/bats-lang/capacitor-plugins/tar.gz/0c5fa45f7a38a8bbce1645c912e5a81a2e495735}
+    version: 0.1.0
+    peerDependencies:
+      '@capacitor/core': '>=8.0.0'
+
+  '@bats-lang/capacitor-package-info@https://codeload.github.com/bats-lang/capacitor-plugins/tar.gz/c54bbbad7e76a4d4093f43ef98cd952445228ac3#path:/packages/package-info':
+    resolution: {gitHosted: true, integrity: sha512-J17yCtiSATXOq5rz4he4flAE0m87yA2G5xHmLjaoJ+HUQdeYmn6NqhiQCjs56NJkktfxXUmyaQTn3z+pXWXUWw==, path: /packages/package-info, tarball: https://codeload.github.com/bats-lang/capacitor-plugins/tar.gz/c54bbbad7e76a4d4093f43ef98cd952445228ac3}
     version: 0.1.0
     peerDependencies:
       '@capacitor/core': '>=8.0.0'
@@ -465,6 +474,10 @@ packages:
 snapshots:
 
   '@bats-lang/capacitor-google-authorize@https://codeload.github.com/bats-lang/capacitor-plugins/tar.gz/0c5fa45f7a38a8bbce1645c912e5a81a2e495735#path:/packages/google-authorize(@capacitor/core@8.5.3)':
+    dependencies:
+      '@capacitor/core': 8.5.3
+
+  '@bats-lang/capacitor-package-info@https://codeload.github.com/bats-lang/capacitor-plugins/tar.gz/c54bbbad7e76a4d4093f43ef98cd952445228ac3#path:/packages/package-info(@capacitor/core@8.5.3)':
     dependencies:
       '@capacitor/core': 8.5.3
 
