@@ -600,6 +600,8 @@ fn _library_shown (save_view: bool): void = let
   (* so do the audio and video of its chapters, and their files' URLs are revoked (quire#450) *)
   val () = reader_media_close()
   val () = window_close()
+  (* the place's CFI waiting for the reader to rest is made now, the book closed at it (keyword: place-cfi) *)
+  val () = reader_place_cfi_now()
   (* what sync brings for the book now goes to its stored record, and
      no place of another device's is offered *)
   val () = annot_close()
@@ -1495,6 +1497,34 @@ fn _export (destination: export_to): $P.promise(share_end, $P.Chained) = let
   val @(author, author_len) = lib_text(book, AuthorText())
 in annot_export(title, title_len, author, author_len, destination) end
 
+(* The annotations panel's Export and Share are held (aria-disabled, and a press does nothing) while the CFIs of the open book's
+   annotations that have none are made, from the panel's opening: so that a press exports each highlight and bookmark with its
+   CFI, and shares inside the press, whose transient activation the Web Share API needs (keyword: annotation-cfi) *)
+val _export_held = ref<bool>(false)
+(* One more each time the panel opens: a take that settles after a later opening does not free the buttons *)
+val _export_round = ref<int>(0)
+
+fn _export_hold (held: bool): void = let
+  val () = !_export_held := held
+in
+  if held then let
+    val () = ui_attr("annotations-export", ADisabled, "true")
+  in ui_attr("annotations-share", ADisabled, "true") end
+  else let
+    val () = ui_attr("annotations-export", ADisabled, "false")
+  in ui_attr("annotations-share", ADisabled, "false") end
+end
+
+fn _export_prepare (): void = let
+  val () = !_export_round := !_export_round + 1
+  val round = !_export_round
+in
+  if ~reader_annot_cfi_missing() then _export_hold(false)
+  else let
+    val () = _export_hold(true)
+  in $P.finish<int>(reader_annot_cfi_complete(), llam(_) => if round = !_export_round then _export_hold(false) else ()) end
+end
+
 (* The annotations shared: as a file where the platform shares files,
    else (or when it refuses this one as a file) as its text *)
 fn _share_annotations (way: share_as): void =
@@ -2090,7 +2120,11 @@ fn _wire_sync {count:nat} (listeners: regs(count)): regs(count + 3) = let
     in 0 end)
   val listeners = RCons(listeners, OnDocument(), "visibilitychange", llam(_) => let
       val () = (case+ $WN.get_visibility() of
-        | $WN.Hidden() => sync_run()
+        (* hidden, the reader rests where it is: the place's CFI waiting for that is made first, so the sync has it
+           when the chapter's text is at hand at once (keyword: place-cfi) *)
+        | $WN.Hidden() => let
+            val () = reader_place_cfi_now()
+          in sync_run() end
         (* shown again: the book may have been replaced by another file in another tab *)
         | $WN.Visible() => if _in_reader() then
             $P.finish<int>(file_version_changed(), llam(replaced) =>
@@ -2536,7 +2570,10 @@ fn _reader_key (pressed: key, held: modifiers): void =
   | MediaPrevious() => let val () = $EV.prevent_default() in _previous() end
   | HomeKey() => let val () = $EV.prevent_default() in reader_page(0) end
   | EndKey() => let val () = $EV.prevent_default() in reader_page(1000000) end
-  | LetterB() => annot_bookmark_toggle(reader_anchor())
+  | LetterB() => let
+      val () = annot_bookmark_toggle(reader_anchor())
+    (* its CFI is made as it is made (keyword: annotation-cfi) *)
+    in reader_annot_cfi_made() end
   | LetterT() => _chrome_toggle()
   | Slash() => let
       val () = $EV.prevent_default()
@@ -2967,6 +3004,8 @@ fn _highlight_swatch (style: highlight_style): void =
    The style is the one Highlight makes next *)
 fn _highlight_selection (style: highlight_style): void = let
   val index = annot_highlight(style)
+  (* its CFIs are made as it is made (keyword: annotation-cfi) *)
+  val () = reader_annot_cfi_made()
   val () = !_selection_style := style
   val () = _highlight_swatch(style)
 in if index >= 0 then annot_selection_end() else () end
@@ -2974,6 +3013,8 @@ in if index >= 0 then annot_selection_end() else () end
 fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
   val listeners = RCons(listeners, OnEl("bookmark-button"), "click", llam(_) => let
       val () = annot_bookmark_toggle(reader_anchor())
+      (* its CFI is made as it is made (keyword: annotation-cfi) *)
+      val () = reader_annot_cfi_made()
     in 0 end)
   val listeners = RCons(listeners, OnDocument(), "selectionchange", llam(_) =>
       if _in_reader() then let
@@ -3008,6 +3049,8 @@ fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
            cancelling it takes nothing away *)
         | ~$R.some(SelectionNote()) => let
             val index = annot_highlight(Yellow())
+            (* its CFIs are made as it is made (keyword: annotation-cfi) *)
+            val () = reader_annot_cfi_made()
             val () = annot_ask_note(index, ~annot_replaced())
           in false end
         | ~$R.some(SelectionCopy()) => let val () = _copy_selection() in false end
@@ -3039,6 +3082,7 @@ fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
   val listeners = RCons(listeners, OnEl("annotations-button"), "click", llam(_) => let
       val () = annot_render()
       val () = reader_annotation_places()
+      val () = _export_prepare()
       val () = layer_open(LAnnotations())
     in let val () = ui_focus("annotations-close") in 0 end end)
   val listeners = RCons(listeners, OnEl("annotations-panel"), "click", llam(h) => let
@@ -3054,8 +3098,8 @@ fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
         | ~$R.some(FilterOrange()) => annot_filter_set(OnlyOrange())
         | ~$R.some(FilterUnderlined()) => annot_filter_set(OnlyUnderlined())
         | ~$R.some(AnnotationsClose()) => layer_close(LAnnotations())
-        | ~$R.some(AnnotationsExport()) => $P.finish<share_end>(_export(ToDownload()), llam(_) => ())
-        | ~$R.some(AnnotationsShare()) => _share_annotations(share_as_now())
+        | ~$R.some(AnnotationsExport()) => if !_export_held then () else $P.finish<share_end>(_export(ToDownload()), llam(_) => ())
+        | ~$R.some(AnnotationsShare()) => if !_export_held then () else _share_annotations(share_as_now())
         | ~$R.none() =>
         if go_row >= 0 then let val () = layer_close(LAnnotations()) in _annotation_go(go_row) end
         else if note_row >= 0 then annot_ask_note(note_row, false)

@@ -380,7 +380,7 @@ in release_bytes(id_frozen, id_bytes) end
    so nothing can set a colour or anything else the stylesheet proves *)
 #pub datatype attr = AClass | ASelected | APressed | AValue | AControls
   | ATabindex | AValueNow | ACurrent | AGestureRegion | AHidden | ADescribedBy
-  | AChecked | ADir | ASheetSide | AExpanded | ALabel | ALook | ALayouts | ACounted
+  | AChecked | ADir | ASheetSide | AExpanded | ALabel | ALook | ALayouts | ACounted | ADisabled
 
 fn _attr_name (attribute: attr): $D.attribute =
   case+ attribute of
@@ -394,6 +394,7 @@ fn _attr_name (attribute: attr): $D.attribute =
   | ALook() => $D.Data("look")
   | ALayouts() => $D.Data("layouts")
   | ACounted() => $D.Data("counted")
+  | ADisabled() => $D.Aria("disabled")
 
 (* The attribute of element id: the literal value (non-empty) *)
 #pub fn ui_attr {id_len:pos | id_len < 256}{value_len:pos | value_len < 256}

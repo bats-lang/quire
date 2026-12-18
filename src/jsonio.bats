@@ -395,8 +395,8 @@ fn _four_hex {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}
 
 (* The UTF-8 of code_point at out[length, ...) when it fits in
    capacity: the new length, or length when it does not fit *)
-fn _write_utf8 {out_loc:agz}{capacity:nat}{length:nat | length <= capacity}
-  (out: !$A.arr(byte, out_loc, capacity), capacity: int capacity, length: int length, code_point: int)
+fn _write_utf8 {out_loc:agz}{size,capacity:nat | capacity <= size}{length:nat | length <= capacity}
+  (out: !$A.arr(byte, out_loc, size), capacity: int capacity, length: int length, code_point: int)
   : [new_length:int | length <= new_length; new_length <= capacity] int new_length =
   if code_point < 128 then
     (if length + 1 <= capacity then let
@@ -423,8 +423,8 @@ fn _write_utf8 {out_loc:agz}{capacity:nat}{length:nat | length <= capacity}
 
 (* code_point's UTF-8 at out[length, ...) unless the string is already
    full *)
-fn _emit {out_loc:agz}{capacity:nat}{length:nat | length <= capacity}
-  (full: bool, out: !$A.arr(byte, out_loc, capacity), capacity: int capacity, length: int length, code_point: int)
+fn _emit {out_loc:agz}{size,capacity:nat | capacity <= size}{length:nat | length <= capacity}
+  (full: bool, out: !$A.arr(byte, out_loc, size), capacity: int capacity, length: int length, code_point: int)
   : [new_length:int | length <= new_length; new_length <= capacity] int new_length =
   if full then length else _write_utf8(out, capacity, length, code_point)
 
@@ -435,27 +435,27 @@ fn _sequence_length (lead: int): [bytes:int | 1 <= bytes; bytes <= 4] int bytes 
 (* A string's contents from position (past its opening quote), decoded
    into out[length, capacity): once out is full the rest is read and
    dropped, a character at a time. Whether it closed, its length, where
-   it ends. *)
-fun _read_string {l,out_loc:agz}{owner:addr}{n,capacity:nat}{position:nat | position <= n}
+   it ends, and whether it was cut (a character did not fit) *)
+fun _read_string {l,out_loc:agz}{owner:addr}{n,size,capacity:nat | capacity <= size}{position:nat | position <= n}
   {length:nat | length <= capacity} .<n - position>.
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position,
-   out: !$A.arr(byte, out_loc, capacity), capacity: int capacity, length: int length, full: bool)
-  : [stop:int | position <= stop; stop <= n][total:nat | total <= capacity] @(bool, int total, int stop) =
-  if position >= n then @(false, length, position)
+   out: !$A.arr(byte, out_loc, size), capacity: int capacity, length: int length, full: bool)
+  : [stop:int | position <= stop; stop <= n][total:nat | total <= capacity] @(bool, int total, int stop, bool) =
+  if position >= n then @(false, length, position, full)
   else let val character = _byte_at(buf, position) in
-    if character = 34 then @(true, length, position + 1)
+    if character = 34 then @(true, length, position + 1, full)
     else if character = 92 then
-      (if position + 1 >= n then @(false, length, n)
+      (if position + 1 >= n then @(false, length, n, full)
        else let val escaped = _byte_at(buf, position + 1) in
          if escaped = 117 then
-           (if position + 6 > n then @(false, length, n)
+           (if position + 6 > n then @(false, length, n, full)
            else let
            val code_point = _four_hex(buf, n, position + 2)
          in
-           if code_point < 0 then @(false, length, n)
+           if code_point < 0 then @(false, length, n, full)
            else if (if code_point >= 55296 then code_point <= 56319 else false) then
              (* a high surrogate: its low one follows *)
-             (if position + 12 > n then @(false, length, n)
+             (if position + 12 > n then @(false, length, n, full)
               else if (if _byte_at(buf, position + 6) = 92 then _byte_at(buf, position + 7) = 117 else false) then let
                 val low = _four_hex(buf, n, position + 8)
               in
@@ -463,9 +463,9 @@ fun _read_string {l,out_loc:agz}{owner:addr}{n,capacity:nat}{position:nat | posi
                   val new_length = _emit(full, out, capacity, length,
                     65536 + (code_point - 55296) * 1024 + (low - 56320))
                 in _read_string(buf, n, position + 12, out, capacity, new_length, full || (new_length = length)) end
-                else @(false, length, n)
+                else @(false, length, n, full)
               end
-              else @(false, length, n))
+              else @(false, length, n, full))
            else let
              val new_length = _emit(full, out, capacity, length, code_point)
            in _read_string(buf, n, position + 6, out, capacity, new_length, full || (new_length = length)) end
@@ -504,8 +504,32 @@ fun _read_string {l,out_loc:agz}{owner:addr}{n,capacity:nat}{position:nat | posi
   : [stop:int | position < stop; stop <= n][length:nat | length <= capacity] @(bool, int length, int stop)
 
 implement jr_str (buf, n, position, out, capacity) =
-  if _byte_at(buf, position) = 34 then _read_string(buf, n, position + 1, out, capacity, 0, false)
+  if _byte_at(buf, position) = 34 then let
+    val @(closed, length, stop, _) = _read_string(buf, n, position + 1, out, capacity, 0, false)
+  in @(closed, length, stop) end
   else @(false, 0, position + 1)
+
+(* The string at position, decoded into out[0, capacity) of out's size bytes when it is whole: StrWhole and its length;
+   StrCut when it is longer (a string that does not fit is none, never a cut one); StrNone when there is no string *)
+#pub datavtype str_read(capacity:int) =
+  | {length:nat | length <= capacity} StrWhole(capacity) of (int length)
+  | StrCut(capacity) of ()
+  | StrNone(capacity) of ()
+
+#pub fn jr_str_whole {l,out_loc:agz}{owner:addr}{n,size,capacity:nat | capacity <= size}{position:nat | position < n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position,
+   out: !$A.arr(byte, out_loc, size), capacity: int capacity)
+  : [stop:int | position < stop; stop <= n] @(str_read(capacity), int stop)
+
+implement jr_str_whole (buf, n, position, out, capacity) =
+  if _byte_at(buf, position) = 34 then let
+    val @(closed, length, stop, cut) = _read_string(buf, n, position + 1, out, capacity, 0, false)
+  in
+    if ~closed then @(StrNone(), stop)
+    else if cut then @(StrCut(), stop)
+    else @(StrWhole(length), stop)
+  end
+  else @(StrNone(), position + 1)
 
 (* Whether the literal text is at position *)
 fun _literal_at {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{text_len:nat}{i:nat | i <= text_len}
@@ -539,7 +563,7 @@ fun _skip_value {l:agz}{owner:addr}{n:nat}{position:nat | position < n} .<n - po
 in
   if character = 34 then let
     val scratch = $A.alloc<byte>(1)
-    val @(closed, _, stop) = _read_string(buf, n, position + 1, scratch, 1, 0, true)
+    val @(closed, _, stop, _) = _read_string(buf, n, position + 1, scratch, 1, 0, true)
     val () = $A.free<byte>(scratch)
   in if closed then stop else n end
   else if character = 91 then (if depth >= 64 then n else _skip_items(buf, n, position + 1, depth + 1, 93))

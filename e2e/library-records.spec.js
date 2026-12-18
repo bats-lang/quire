@@ -8,7 +8,7 @@ import { test, expect } from './fixtures.js';
 import { legacyLibrary, hex7, bookKey, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 import {
   start, epubFile, importFiles, card, cards, titles, bookMenu, menuItem, dialog, reload,
-  librarySettings, settingsButton, settingsScreen, openShelf, emptyTrash,
+  librarySettings, settingsButton, settingsScreen, openShelf, emptyTrash, openBook, place, pagedBook, toLibrary,
 } from './helpers.js';
 import { seriesBooks } from './series-books.js';
 
@@ -368,7 +368,7 @@ test('a series position of 2.5 is kept in a group of its own, and the whole numb
 
 // A record written by a Quire before a group existed lacks it (#497): that is no loss and no damage. The
 // groups that were added to the format after records were first written (tools/record-gen/tables.json, "added").
-const addedGroups = ['prog', 'snum', 'tdir', 'want'];
+const addedGroups = ['cfip', 'prog', 'snum', 'tdir', 'want'];
 const without = (record, tags) => {
   const cut = chunks(record).filter(g => tags.includes(g.tag));
   expect(cut.map(g => g.tag).sort(), 'the record holds the groups to cut').toEqual([...tags].sort());
@@ -376,7 +376,7 @@ const without = (record, tags) => {
 };
 const tagsOf = record => chunks(record).map(g => g.tag);
 
-for (const missing of [['prog'], ['snum'], ['tdir'], ['want'], ['prog', 'snum'], ['prog', 'snum', 'tdir', 'want']]) {
+for (const missing of [['cfip'], ['prog'], ['snum'], ['tdir'], ['want'], ['prog', 'snum'], ['cfip', 'prog', 'snum', 'tdir', 'want']]) {
   test(`a record written before ${missing.join(', ')} existed opens whole with nothing said, and its save writes ${missing.length > 1 ? 'them' : 'it'} (#497)`, async ({ page }) => {
     await startWithLegacy(page, 6);
     await expect(cards(page)).toHaveCount(2);
@@ -585,6 +585,59 @@ test('a chunk this version does not know is kept whole, twice if it was there tw
   const kept = chunks(saved[bookKey(books[0])]).filter(one => one.tag === 'newa').map(one => String.fromCharCode(...one.data));
   expect(kept).toEqual(['first', 'second']);
   expect(damagedKeys(saved, bookId)).toHaveLength(0);
+});
+
+// The CFI of the place a book was left at is a group of its own, cfip (#903): a record that holds one opens whole, and a save
+// writes the same CFI back (the library keeps it beside the book), with nothing said or set aside
+test('a record with the CFI of its place keeps it through a save (#903)', async ({ page }) => {
+  await startWithLegacy(page, 6);
+  await expect(cards(page)).toHaveCount(2);
+  const record = (await store(page))[bookKey(books[0])];
+  const parts = partsOf(record);
+  const cfi = 'epubcfi(/6/4!/4/2/1:5)';
+  const bytes = [cfi.length, ...[...cfi].map(c => c.charCodeAt(0))];
+  const withCfi = assemble(record, before_end(parts.filter(part => part.tag !== 'cfip'), [makeChunk('cfip', bytes)]));
+  await put(page, bookKey(books[0]), withCfi);
+  await reloadSettled(page);
+  await expect(card(page, 'Alpha Tales')).toContainText('Ann Writer');
+  await expect(alert(page)).toBeHidden();
+  await bookMenu(page, 'Alpha Tales');
+  await menuItem(page, 'Hide').click();
+  await reload(page);
+  const saved = await store(page);
+  const group = chunks(saved[bookKey(books[0])]).find(one => one.tag === 'cfip');
+  expect(group, 'the cfip group is written').toBeDefined();
+  expect([...group.data]).toEqual(bytes);
+  expect(damagedKeys(saved, bookId)).toHaveLength(0);
+});
+
+// The CFI of the place a book is left at (#903): once the reader rests on a place, the record's cfip holds its CFI, made from the
+// chapter's text (anchor_cfi); another place clears it and has a CFI of its own, which the record keeps
+test('the record holds the CFI of the place the book is left at, and another place has another (#903)', async ({ page }) => {
+  const errors = await start(page);
+  await importFiles(page, [epubFile(pagedBook('Cfi Place', 'Cfi Tests'))], 1);
+  // the text of the one book record's cfip, '' when it has none
+  const placeCfi = async () => {
+    const saved = await store(page);
+    const records = Object.keys(saved).filter(key => key.startsWith('library/book/'));
+    expect(records, 'the one book has a record').toHaveLength(1);
+    const group = chunks(saved[records[0]]).find(one => one.tag === 'cfip');
+    return group ? String.fromCharCode(...group.data.slice(1, 1 + group.data[0])) : '';
+  };
+  await openBook(page, 'Cfi Place');
+  await expect.poll(async () => (await place(page)).ch, { timeout: 0 }).toBe(1);
+  await expect.poll(placeCfi, { timeout: 0 }).toMatch(/^epubcfi\(\/6\/\d+!\/.+\)$/);
+  const first = await placeCfi();
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await place(page)).ch, { timeout: 0 }).toBe(2);
+  await expect.poll(async () => { const now = await placeCfi(); return now !== '' && now !== first; }, { timeout: 0 }).toBe(true);
+  const second = await placeCfi();
+  expect(second).toMatch(/^epubcfi\(\/6\/\d+!\/.+\)$/);
+  await toLibrary(page);
+  await reload(page);
+  expect(await placeCfi(), 'the record keeps the CFI').toBe(second);
+  expect(errors).toEqual([]);
 });
 
 // ---- a group the record needs, lost (#510): the record is used, with the group's substitute ----

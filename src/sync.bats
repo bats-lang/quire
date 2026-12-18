@@ -3151,11 +3151,14 @@ fn _offer_other {own_loc,numbers_loc:agz}
    when it is imported. The file's place is taken when it is the later
    change (#302), unless the reader declined it here; for the open book
    it is offered instead, and only when another device read it: this
-   device's own place, written to the file, is never offered back *)
-fn _book_take {numbers_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int): void = let
+   device's own place, written to the file, is never offered back. The
+   file's place's CFI (place_cfi) goes with its place (keyword: place-cfi) *)
+fn _book_take {numbers_loc,cfi_loc:agz}{cfi_len:nat | cfi_len < 256}
+  (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int,
+   place_cfi: !$A.arr(byte, cfi_loc, 256), place_cfi_len: int cfi_len): void = let
   val book_index = lib_find(id_high, id_low)
 in
-  if book_index < 0 then backup_orphan_put(id_high, id_low, numbers)
+  if book_index < 0 then backup_orphan_put(id_high, id_low, numbers, place_cfi, place_cfi_len)
   else (case+ lib_nums(book_index) of
     | ~$R.none() => ()
     | ~$R.some(nums) => let
@@ -3166,11 +3169,24 @@ in
         val wanted = (if backup_numbers_place_later(own, numbers) then stamp > nums.place_declined else false): bool
         val elsewhere = (if device > 0 then device <> !_device_now else false): bool
         val () = _offer_other(own, numbers, (if is_open then (if wanted then elsewhere else false) else false), stamp)
+        (* the merge takes the file's place exactly when it is wanted and the book is not open *)
+        val place_taken = (if is_open then false else wanted): bool
         val () = backup_numbers_merge(own, numbers, (if is_open then true else ~wanted))
         val () = backup_numbers_reading(own, ~1, ~1)
         val () = backup_apply_numbers(book_index, own, true)
+        val () = (if place_taken then lib_place_cfi_set(book_index, place_cfi, place_cfi_len) else ())
       in $A.free<Int>(own) end)
 end
+
+(* The book read taken when its object closed, with the CFI of its place. A function of its own: the buffer is its
+   universal, whose agz an if's branches keep (keyword: place-cfi) *)
+fn _book_take_closed {numbers_loc,cfi_loc:agz}{cfi_len:nat | cfi_len < 256}
+  (closed: bool, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int,
+   place_cfi: !$A.arr(byte, cfi_loc, 256), place_cfi_len: int cfi_len): void =
+  if closed then let
+    val () = backup_numbers_seen(numbers)
+  in _book_take(numbers, id_high, id_low, place_cfi, place_cfi_len) end
+  else ()
 
 (* The book at file[start] read into numbers and taken *)
 fn _book_read_take {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | start < n}
@@ -3180,12 +3196,10 @@ fn _book_read_take {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | st
   val () = backup_map_collections(numbers, map)
   (* each device's time is read from its entry *)
   val () = backup_numbers_reading(numbers, ~1, ~1)
-in
-  if closed then let
-    val () = backup_numbers_seen(numbers)
-  in _book_take(numbers, id_high, id_low) end
-  else ()
-end
+  val place_cfi = $A.alloc<byte>(256)
+  val place_cfi_len = backup_book_place_cfi(file, n, start, place_cfi)
+  val () = _book_take_closed(closed, numbers, id_high, id_low, place_cfi, place_cfi_len)
+in $A.free<byte>(place_cfi) end
 
 (* The file's books' numbers, taken: a library book's merged with its
    own (the open book's place offered, not taken); one this device does
@@ -3248,10 +3262,13 @@ fun _annotations_take {left:nat} .<left>. (k: int, left: int left): void =
       if start < 0 then _words_take()
       else if left <= 0 then _words_take()
       else let
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-        val pending = $KV.kv_get(key_bytes, 15)
-        val () = release_bytes(key_frozen, key_bytes)
       in
+        (* the book's CFIs are read first, so that what is stored with them keeps them (keyword: annotation-cfi) *)
+        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) => let
+          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
+          val pending = $KV.kv_get(key_bytes, 15)
+          val () = release_bytes(key_frozen, key_bytes)
+        in
         $P.finish<$KV.kv_lookup>(pending, llam(found) => let
           val stored = kv_lookup_content(found)
           val readable = (case+ stored of ContentUnreadable() => false | _ => true): bool
@@ -3270,6 +3287,7 @@ fun _annotations_take {left:nat} .<left>. (k: int, left: int left): void =
                     else _content_free(own))
                 in _held_free(_held_swap(_written, Held(file_owner, bytes, size, names_at, books, devices))) end))
         in _annotations_take(k + 1, left - 1) end)
+        end)
       end
     end
 
@@ -3449,32 +3467,59 @@ in
 end
 
 (* The numbers of the book at file[start] (other's) merged into
-   numbers *)
-fn _merge_other {l,numbers_loc,other_loc:agz}{owner:addr}{n:nat}{start:nat | start < n}
+   numbers; when its place is taken, its place's CFI into place_cfi and
+   its length, else -1 (keyword: place-cfi) *)
+fn _merge_other {l,numbers_loc,other_loc,cfi_loc:agz}{owner:addr}{n:nat}{start:nat | start < n}
   (file: !$A.arrx(byte, l, n, owner), n: int n, start: int start,
-   numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), other: !$A.arr(Int, other_loc, BOOK_NUMBERS)): void = let
+   numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), other: !$A.arr(Int, other_loc, BOOK_NUMBERS),
+   place_cfi: !$A.arr(byte, cfi_loc, 256)): [len:int | ~1 <= len; len < 256] int len = let
   val @(closed, _, _, _) = backup_book_members(file, n, start, other)
-in if closed then backup_numbers_merge(numbers, other, false) else () end
+in
+  if closed then let
+    (* the merge takes the other place exactly when it is the later (keep_place false) *)
+    val place_taken = backup_numbers_place_later(numbers, other)
+    val () = backup_numbers_merge(numbers, other, false)
+  in if place_taken then backup_book_place_cfi(file, n, start, place_cfi) else ~1 end
+  else ~1
+end
 
 (* The numbers of the book at file[start] (none for -1) merged into
-   numbers *)
-fn _merge_from {l,numbers_loc:agz}{owner:addr}{n:nat}{start:int | ~1 <= start; start < n}
-  (file: !$A.arrx(byte, l, n, owner), n: int n, start: int start, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void =
-  if start < 0 then ()
+   numbers; the CFI of the place taken as _merge_other gives it *)
+fn _merge_from {l,numbers_loc,cfi_loc:agz}{owner:addr}{n:nat}{start:int | ~1 <= start; start < n}
+  (file: !$A.arrx(byte, l, n, owner), n: int n, start: int start, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
+   place_cfi: !$A.arr(byte, cfi_loc, 256)): [len:int | ~1 <= len; len < 256] int len =
+  if start < 0 then ~1
   else let
     val other = backup_numbers_new()
-    val () = _merge_other(file, n, start, numbers, other)
-  in $A.free<Int>(other) end
+    val len = _merge_other(file, n, start, numbers, other, place_cfi)
+    val () = $A.free<Int>(other)
+  in len end
 
 (* The file's copy of the book id_high, id_low's numbers merged into
-   numbers (this device's), when the file has it *)
-fn _merge_remote {numbers_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int): void =
+   numbers (this device's), when the file has it; the CFI of the place
+   taken as _merge_other gives it *)
+fn _merge_remote {numbers_loc,cfi_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int,
+  place_cfi: !$A.arr(byte, cfi_loc, 256)): [len:int | ~1 <= len; len < 256] int len =
   case+ _held_swap(_remote, NoHeld()) of
-  | ~NoHeld() => ()
+  | ~NoHeld() => ~1
   | ~Held(owner, file, n, names_at, books, devices) => let
       val start = _book_start(books, id_high, id_low)
-      val () = _merge_from(file, n, start, numbers)
-    in _held_free(_held_swap(_remote, Held(owner, file, n, names_at, books, devices))) end
+      val len = _merge_from(file, n, start, numbers, place_cfi)
+      val () = _held_free(_held_swap(_remote, Held(owner, file, n, names_at, books, devices)))
+    in len end
+
+(* Book book_index's members as backup_book_chunk writes them, with the
+   CFI of the file's place when it was taken (remote_len >= 0), else its
+   own (keyword: place-cfi) *)
+fn _book_chunk_placed {book_index:int}{numbers_loc,cfi_loc:agz}{remote_len:int | ~1 <= remote_len; remote_len < 256}
+  (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), first: bool,
+   remote_cfi: !$A.arr(byte, cfi_loc, 256), remote_cfi_len: int remote_len): jchunk =
+  if remote_cfi_len >= 0 then backup_book_chunk(book_index, numbers, first, remote_cfi, remote_cfi_len)
+  else let
+    val @(own_cfi, own_cfi_len) = lib_place_cfi(book_index)
+    val chunk = backup_book_chunk(book_index, numbers, first, own_cfi, own_cfi_len)
+    val () = $A.free<byte>(own_cfi)
+  in chunk end
 
 (* The annotations of book id_high, id_low: those stored here (own,
    its "a" key's content) merged with the file's *)
@@ -3551,23 +3596,31 @@ fun _books {book_index,count:nat | book_index <= count} .<count - book_index>. (
         val () = backup_numbers_collections(numbers, g1ofg0(_to_file(nums.collections, 0, 0)))
         (* its place this device's, unless the file's is the later *)
         val () = backup_numbers_place_device(numbers, !_device_now)
-        val () = _merge_remote(numbers, id_high, id_low)
+        val remote_cfi = $A.alloc<byte>(256)
+        val remote_cfi_len = _merge_remote(numbers, id_high, id_low, remote_cfi)
         (* its reading here and elsewhere, for a reader of the file (sync
            reads each device's from its entry) *)
         val () = backup_numbers_reading(numbers, nums.minutes_read + nums.minutes_elsewhere, nums.pages_read + nums.pages_elsewhere)
-        val () = _push(backup_book_chunk(book_index, numbers, ~(!_books_written)))
+        val () = _push(_book_chunk_placed(book_index, numbers, ~(!_books_written), remote_cfi, remote_cfi_len))
+        val () = $A.free<byte>(remote_cfi)
         val () = !_books_written := true
         val () = $A.free<Int>(numbers)
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-        val pending = $KV.kv_get(key_bytes, 15)
-        val () = release_bytes(key_frozen, key_bytes)
       in
+        (* the book's CFIs are read first: its annotations carry them (keyword: annotation-cfi) *)
+        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) => let
+          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
+          val pending = $KV.kv_get(key_bytes, 15)
+          val () = release_bytes(key_frozen, key_bytes)
+        in
         $P.finish<$KV.kv_lookup>(pending, llam(found) => let
           (* a record that could not be read is not taken for none: the
              file's annotations go back as they are *)
           val own = _content_of(kv_lookup_content(found))
+          val () = annot_cfi_book(id_high, id_low)
           val () = _push(_annotations_chunk(own, id_high, id_low))
+          val () = annot_cfi_forget(id_high, id_low)
         in _books(book_index + 1, count) end)
+        end)
       end)
 
 (* The merge of the file read (held in _remote) and this device's,

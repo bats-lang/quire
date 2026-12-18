@@ -172,7 +172,8 @@ test('a backup made before a replace restores onto the same book', async ({ page
   expect(restored.books).toHaveLength(1);
   // everything of the backup's, but the place: a restore takes the file's place only when it is
   // later than the library's, and the library's is (it was moved on after the backup)
-  const moved = ['chapter', 'page', 'pages', 'anchor', 'placeModified', 'progressWeighted', 'placeDevice', 'opened'];
+  // (the place's CFI is the place's, so it is the library's too, #903)
+  const moved = ['chapter', 'page', 'pages', 'anchor', 'placeCfi', 'placeModified', 'progressWeighted', 'placeDevice', 'opened'];
   const without = book => Object.fromEntries(Object.entries(book).filter(([key]) => !moved.includes(key)));
   expect(without(restored.books[0])).toEqual(without(backup.books[0]));
   for (const key of moved) expect(restored.books[0][key], key).toEqual(replaced.books[0][key]);

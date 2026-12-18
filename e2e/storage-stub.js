@@ -51,9 +51,12 @@ export async function healReads(page) {
     named name, as a browser's does (bridge reads the name, #374); in the
     app the Filesystem plugin rejects the read of the files with name as
     its message (quire#1458). For the next times reads (every one when
-    times is -1). The count is kept in localStorage, so a reload carries it on */
+    times is -1). The count is kept in localStorage, so a reload carries it on. The page loaded already neither fails
+    nor counts a read of the library: in the app it reads a book's record as it saves while it is hidden by the reload
+    (the place's CFI made at hide, quire#903), which is no read of the library at a start */
 export async function failLibrary(page, name, times = -1) {
   await page.evaluate(([name, times]) => {
+    localStorage.setItem('failLibraryFromLoad', String(Number(localStorage.getItem('stubLoads') || '0') + 1));
     localStorage.setItem('failReads', 'lib');
     localStorage.setItem('failName', name);
     localStorage.setItem('failLeft', String(times));
@@ -63,6 +66,11 @@ export async function failLibrary(page, name, times = -1) {
 /** Installed before every load: a read of a failing key errs */
 export async function stubReads(page) {
   await page.addInitScript(() => {
+    // which load this page is, for failLibrary's next load on
+    const load = Number(localStorage.getItem('stubLoads') || '0') + 1;
+    localStorage.setItem('stubLoads', String(load));
+    const libraryFailing = () => localStorage.getItem('failReads') === 'lib'
+      && load >= Number(localStorage.getItem('failLibraryFromLoad') || '0');
     const failing = key => {
       const which = localStorage.getItem('failReads');
       if (!which || typeof key !== 'string') return false;
@@ -92,7 +100,7 @@ export async function stubReads(page) {
     const getAll = IDBObjectStore.prototype.getAll;
     IDBObjectStore.prototype.getAll = function (range, ...rest) {
       const lower = range && typeof range.lower === 'string' ? range.lower : '';
-      if (lower.startsWith('library/') && localStorage.getItem('failReads') === 'lib') {
+      if (lower.startsWith('library/') && libraryFailing()) {
         const left = Number(localStorage.getItem('failLeft') ?? '-1');
         if (left !== 0) {
           if (left > 0) localStorage.setItem('failLeft', String(left - 1));
@@ -124,7 +132,7 @@ export async function stubReads(page) {
       const path = String(options && options.path);
       if (path.startsWith('store/')) {
         const key = decodeURIComponent(path.slice(6));
-        if (key.startsWith('library/') && localStorage.getItem('failReads') === 'lib' && libraryFails()) {
+        if (key.startsWith('library/') && libraryFailing() && libraryFails()) {
           const name = localStorage.getItem('failName') ?? 'Unable to read file';
           // a read that answers what is no base64: bridge's decoding of it throws (FileThrown, with what threw)
           if (name === 'InvalidCharacterError') return Promise.resolve({ data: '%' });
