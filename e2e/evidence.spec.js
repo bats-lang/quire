@@ -451,8 +451,7 @@ test('a step that ends while the event after it is held is in order, however lat
   desktopOnly(testInfo);
   const step = held();
   const after = held();
-  const readings = [0, 40000];
-  const judged = expectInOrder('the step ended first', [step.promise.then(() => 'ended'), after.promise], { boundMs: 30000, now: () => readings.shift() });
+  const judged = expectInOrder('the step ended first', [step.promise.then(() => 'ended'), after.promise]);
   step.release();
   expect(await judged).toBe('ended');
   after.release();
@@ -461,7 +460,7 @@ test('a step that ends while the event after it is held is in order, however lat
 test('readings of the one clock that come in order are in order, however far apart a loaded runner reads them (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   // the runner's read, the page's read 12 s later (an evaluate answered late), the runner's read just after
-  await expectInOrder('the page read between the runner\'s two reads', [1000, 13000, 13001], { boundMs: 10000 });
+  await expectInOrder('the page read between the runner\'s two reads', [1000, 13000, 13001]);
 });
 
 test('a step that ends after the event it must come before is out of order, however soon (quire#1494)', async ({}, testInfo) => {
@@ -470,11 +469,11 @@ test('a step that ends after the event it must come before is out of order, howe
   const after = held();
   after.release();
   await after.promise;
-  const judged = expectInOrder('the step ended first', [step.promise, after.promise], { boundMs: 30000, now: () => 0 });
+  const judged = expectInOrder('the step ended first', [step.promise, after.promise]);
   step.release();
   await expect(judged).rejects.toThrow('the step ended first');
   // and readings out of order: the page read before the runner's first read
-  await expect(expectInOrder('the page read between the runner\'s two reads', [1000, 999, 1001], { boundMs: 10000 })).rejects.toThrow('the page read between');
+  await expect(expectInOrder('the page read between the runner\'s two reads', [1000, 999, 1001])).rejects.toThrow('the page read between');
 });
 
 test('a root step ends with its process, but a read of a frozen renderer keeps its limit (quire#1445)', async ({}, testInfo) => {

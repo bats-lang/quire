@@ -511,7 +511,7 @@ for (const [hour, theme] of [[12, 'th-light'], [23, 'th-night']]) {
     const before = Date.now();
     const read = await page.evaluate(() => Date.now());
     const after = Date.now();
-    await expectInOrder('the page\'s Date is the real one: read between two reads of the runner\'s', [before, read, after], { boundMs: 10000 });
+    await expectInOrder('the page\'s Date is the real one: read between two reads of the runner\'s', [before, read, after]);
   });
 }
 

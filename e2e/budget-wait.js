@@ -131,17 +131,19 @@ export function held() {
 }
 
 /**
- * That a step ended before something else (quire#1494, keyword: event-order). `events` are promises (the first must settle while the later ones are
- * still pending: what it gives is answered) or readings of the one clock (numbers). `boundMs` and `now` are the bound and the clock the step's time is
- * measured against.
+ * That events came in order, judged by their order and never by the milliseconds between them (quire#1494, keyword: event-order): a loaded runner
+ * makes every step later in real time, not out of order. `events` are promises, the first a step and the others what it must end before (an event
+ * the test holds open with `held`, or the end a bound would have made, such as a timeout's line): the first must settle while the others are still
+ * pending, and what it gives is answered. Or they are readings of the one clock (numbers), each not before the one before it.
  */
-export async function expectInOrder(message, events, { boundMs, now = Date.now } = {}) {
+export async function expectInOrder(message, events) {
   if (events.every((event) => typeof event === 'number')) {
-    expect(Math.abs(events[1] - events[0]), message).toBeLessThan(boundMs);
+    expect(events, message).toEqual([...events].sort((earlier, later) => earlier - later));
     return undefined;
   }
-  const began = now();
+  const settled = events.map(() => false);
+  for (const [index, event] of events.entries()) Promise.resolve(event).then(() => { settled[index] = true; }, () => { settled[index] = true; });
   const value = await events[0];
-  expect(now() - began, message).toBeLessThan(boundMs);
+  expect(settled.slice(1), `${message}: the events it must end before were still pending`).toEqual(settled.slice(1).map(() => false));
   return value;
 }

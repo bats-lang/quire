@@ -261,7 +261,7 @@ test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by 
     const kept = await contents.evaluate(injection.make);
     // the injection stays until the check has failed: a check that waited for Contents would not end while it does
     const injected = held();
-    const failure = await expectInOrder(`Contents, ${injection.how}: failed without a wait`, [failureOf(() => expectContentsSaid(page)), injected.promise], { boundMs: 10000 });
+    const failure = await expectInOrder(`Contents, ${injection.how}: failed without a wait`, [failureOf(() => expectContentsSaid(page)), injected.promise]);
     injected.release();
     await contents.evaluate(injection.undo, kept);
     expect(failure, `Contents, ${injection.how}`).toMatch(/Expected value: "button, Contents"/);

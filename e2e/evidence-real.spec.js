@@ -304,7 +304,7 @@ test('heartbeat: a watchdog killed in the middle of the run fails the job at tha
   try {
     const ok = await run.until(/watchdog (\d+) beating/);
     kill(Number(ok[1]));
-    const { code } = await expectInOrder('the job ended when the watchdog did, not when the test would have', [run.finished, run.printed(NESTED_TIMED_OUT)], { boundMs: 30000 });
+    const { code } = await expectInOrder('the job ended when the watchdog did, not when the test would have', [run.finished, run.printed(NESTED_TIMED_OUT)]);
     expect(code, run.output()).not.toBe(0);
     expect(run.output()).toMatch(/EVIDENCE MISSING: watchdog: /);
     expect(evidenceCheck(run).text).toMatch(/EVIDENCE MISSING: watchdog/);
@@ -318,7 +318,7 @@ test('heartbeat: a ring that is stopped in the middle of the run fails the job a
   try {
     const ok = await run.until(/ring (\/sys\/kernel\/tracing\/instances\/quire-\d+) recording/);
     await pauseInstance(ok[1]);
-    const { code } = await expectInOrder('the job ended when the ring stopped, not when the test would have', [run.finished, run.printed(NESTED_TIMED_OUT)], { boundMs: 30000 });
+    const { code } = await expectInOrder('the job ended when the ring stopped, not when the test would have', [run.finished, run.printed(NESTED_TIMED_OUT)]);
     expect(code, run.output()).not.toBe(0);
     expect(run.output()).toMatch(/EVIDENCE MISSING: kernel ring: stopped/);
   } finally { run.child.kill('SIGKILL'); }
@@ -339,7 +339,7 @@ test('heartbeat: a watchdog that is alive and stops beating fails the job at tha
     // the monitor's line names the process the runner started: on CI's user that is `sudo`, the parent of the watchdog (the heartbeat's pid)
     parent = ownOfRun(run, Number((await run.until(/the watchdog (\d+) \(child and heartbeat\)/))[1]));
     kill(watchdog, 'SIGSTOP'); // not killed: its process is there and its child has not exited
-    await expectInOrder('the job said the watchdog was quiet before the test would have ended', [run.printed(/EVIDENCE MISSING: watchdog: no heartbeat for/), run.printed(NESTED_TIMED_OUT)], { boundMs: 30000 });
+    await expectInOrder('the job said the watchdog was quiet before the test would have ended', [run.printed(/EVIDENCE MISSING: watchdog: no heartbeat for/), run.printed(NESTED_TIMED_OUT)]);
     // A stopped watchdog still holds the run's output pipe, and so does its parent: sudo stops itself when its command is stopped (job control) and
     // stays stopped when the command is killed, so the pipe stays open and the run never closes (quire#749, job 119272940341: 90 s, the test's timeout).
     // Both are ended before the run's close is waited for; SIGKILL needs no continue.
@@ -392,7 +392,7 @@ test('heartbeat: a ring that is on and takes no events fails the job at that mom
   try {
     const ok = await run.until(/ring (\/sys\/kernel\/tracing\/instances\/quire-\d+) recording/);
     await silenceInstance(ok[1]); // every event off, tracing_on still 1
-    const { code } = await expectInOrder('the job ended when the ring took no events, not when the test would have', [run.finished, run.printed(NESTED_TIMED_OUT)], { boundMs: 30000 });
+    const { code } = await expectInOrder('the job ended when the ring took no events, not when the test would have', [run.finished, run.printed(NESTED_TIMED_OUT)]);
     expect(code, run.output()).not.toBe(0);
     expect(run.output()).toMatch(/EVIDENCE MISSING: kernel ring: takes no events: \d+ written, unchanged for \d+ s/);
     expect(run.output(), 'the ring was on').not.toMatch(/kernel ring: stopped/);

@@ -1108,7 +1108,7 @@ test('teardown does not wait for a native capture to end: stop() returns within 
   await frozen(pids, async () => {
     await stallWatch.started(page);
     // the capture of a frozen page takes longer than this: stop gives it TEARDOWN_MS, then ends its commands
-    await expectInOrder('stop() returned while the page was frozen', [stallWatch.stop(), thawing.promise], { boundMs: TEARDOWN_MOST_MS + 1500 });
+    await expectInOrder('stop() returned while the page was frozen', [stallWatch.stop(), thawing.promise]);
   });
   thawing.release();
 });
@@ -1283,7 +1283,7 @@ test('taking the evidence never fails or hangs a test, and says why when it cann
   try {
     const log = attemptsOf(page);
     const attemptAndHarvest = (async () => { await attempted(page, 'stuck', 1, async () => 'done'); await log.harvest(); })();
-    await expectInOrder('bounded by the metrics\' and the harvest\'s limits', [attemptAndHarvest, looping.promise], { boundMs: 6000 });
+    await expectInOrder('bounded by the metrics\' and the harvest\'s limits', [attemptAndHarvest, looping.promise]);
     const stuck = log.entries.find((each) => each.step === 'stuck');
     expect(stuck.outcome).toBe('ok');
     expect(stuck.devtools.unavailable).toMatch(/^not available: /);
