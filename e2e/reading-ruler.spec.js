@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import {
   start, readBook, bookPage, place, showChrome, topBar, control, readingSettings, openReadingSettings,
   rawMouse, exportedBackup, toLibrary, openBook, reload, oneColumn, rawFile, dialog,
-  librarySettings, settingsButton, restoreInput, clockNow, touchPath,
+  librarySettings, settingsButton, restoreInput, pauseClock, touchPath,
 } from './helpers.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
@@ -117,7 +117,7 @@ test('a ruler chosen under the settings sheet is placed by the retry after the s
   await start(page);
   await readBook(page, book('Retry'));
   // the clock stands still from here: the retry's moment comes only when the test runs it
-  await page.clock.pauseAt((await clockNow(page)) + 1000);
+  await pauseClock(page);
   await openReadingSettings(page, 'Look');
   const sheet = readingSettings(page);
   await sheet.getByRole('group', { name: 'Reading ruler', exact: true }).getByRole('button', { name: 'Grey bar', exact: true }).click();

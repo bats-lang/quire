@@ -7,7 +7,7 @@ import { reloadSettled, store, storeKeys, put } from './legacy-library.js';
 import { book as madeBook } from './pathological-books.js';
 import {
   start, readBook, place, showChrome, toLibrary, openBook, selectText, marks, chapters, dialog, epubFile, importFiles, rawMouse,
-  control, selectionButton, selectionPick, reload, pagedBook, librarySearch, libraryShown,
+  control, selectionButton, selectionPick, reload, pagedBook, librarySearch, libraryShown, pauseClock,
 } from './helpers.js';
 
 const panel = page => dialog(page, 'Annotations');
@@ -355,7 +355,7 @@ test('a book closed while its annotations\' CFIs are made, and another opened, e
   await readBook(page, madeBook('Cfi Held', [wordsChapter(1024 * 1024)]));
   // from here the page's timers run only when the test runs them
   await page.clock.install();
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   await selectText(page, 0, 8);
   await selectionButton(page, 'Highlight').click();
   await expect.poll(async () => (await marks(page)).size).toBe(1);

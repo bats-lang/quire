@@ -340,7 +340,7 @@ test('scrolled, the scroll a window swap makes itself is not the reader\'s move'
   const top = await topParagraph(page);
   expect(top).toBeTruthy();
   // from here only runFor moves the app's timers: the scroll's rest (150 ms) comes before the relayout's wait (200 ms)
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   await page.evaluate(() => { window.fontsHeld = true; });
   await swapWindow(page, { width: size.height, height: size.width });
   await page.evaluate(() => window.fontsLet());
@@ -367,7 +367,7 @@ test('scrolled, a hand scroll still resting when the window swaps is the reader\
   await settled(page);
   const was = await topParagraph(page);
   // from here only runFor moves the app's timers
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   // three paragraphs down by hand, the top of the screen at the start of a paragraph
   await scrollListening(page);
   await bookPage(page).evaluate(doc => {
@@ -415,7 +415,7 @@ test('scrolled, two window changes within a scroll\'s rest keep the paragraph', 
   const top = await topParagraph(page);
   expect(top).toBeTruthy();
   // from here only runFor moves the app's timers
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   await page.evaluate(() => { window.fontsHeld = true; });
   await resizeWindow(page, { width: size.height, height: size.width });
   // the second change, inside the first scroll's rest, to a width between the two, which lays the lines out anew
@@ -484,7 +484,7 @@ test('scrolled, a scroll\'s rest before a window change\'s resize event is no mo
   const top = await topParagraph(page);
   expect(top).toBeTruthy();
   // from here only runFor moves the app's timers
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   await page.evaluate(() => { window.fontsHeld = true; });
   await bookPage(page).evaluate(doc => {
     window.scrollSeenAt = doc.scrollTop;
@@ -528,7 +528,7 @@ test('scrolled, a hand scroll whose rest comes before a window change\'s resize 
   await settled(page);
   const was = await topParagraph(page);
   // from here only runFor moves the app's timers
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   // three paragraphs down by hand, the top of the screen at the start of a paragraph
   await scrollListening(page);
   await bookPage(page).evaluate(doc => {
