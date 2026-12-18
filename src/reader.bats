@@ -7189,6 +7189,8 @@ in
   in
     if ~load_shown(result) then $P.ret<load_outcome>(result)
     else let
+      (* the node an opening place is kept by, read before the page is shown: showing it clears that node (keyword: relayout-sliced, quire#1486) *)
+      val kept = _opening_anchor()
       (* settling from the first page shown, which records its position *)
       val () = !_settling := true
       (* the page a pages-on move lands on is laid out too *)
@@ -7199,8 +7201,8 @@ in
          (keyword: relayout-sliced); else the last slice's count does it (_recount_once) *)
       val opening = (if relaid && wish < 0 && delta = 0 && ~(!_count_pending) then
         (case+ reading_get() of @(_, page_count, _, _) => _opening_pages(page_count)) else false): bool
-      val () = (if opening then _show_kept(!_dated_page, _opening_anchor()) else ())
-      val () = _settle_start(if opening then _opening_anchor() else _settle_anchor(wish, delta, anchor))
+      val () = (if opening then _show_kept(!_dated_page, kept) else ())
+      val () = _settle_start(if opening then kept else _settle_anchor(wish, delta, anchor))
     in $P.ret<load_outcome>(result) end
   end)
 end
