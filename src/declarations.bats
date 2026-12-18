@@ -86,6 +86,14 @@ implement line (sheet, side, width, role) = let
   val () = raw(sheet, ";")
 in sheet end
 
+(* A control's edge in role edge on ground: the line above, with the proof
+   that it is 3:1 on the ground (EDGEP), for a line that identifies a control
+   (Apple's switch, keyword: platform look) *)
+#pub fn edge_line {left:nat | left >= 60}{media:bool}{width:pos | width <= 9}{edge,ground:colour_role}
+  (visible: EDGEP(edge, ground) | sheet: sheet(left, media, true), side: side, width: int width, edge: role_value(edge), ground: role_value(ground)): [after:nat | after >= left - 60] sheet(after, media, true)
+
+implement edge_line (visible | sheet, side, width, edge, ground) = line(sheet, side, width, edge)
+
 #pub fn no_line {left:nat | left >= 12}{media:bool}
   (sheet: sheet(left, media, true)): [after:nat | after >= left - 12] sheet(after, media, true)
 

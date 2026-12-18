@@ -149,6 +149,15 @@ export async function showCollection(page, name) {
 
 export const dialog = (page, name) => page.getByRole('dialog', { name });
 
+/** A reinstall: the app's files are gone and Auto Backup gave the backup back, so its restore is offered (quire#1460);
+    declined here, the sync's own merge of that file is what is left */
+export async function restoreOfferDeclined(page) {
+  const offer = dialog(page, 'Restore your library?');
+  await expect(offer).toContainText('the device kept a backup of it');
+  await offer.getByRole('button', { name: 'Cancel' }).click();
+  await expect(offer).toBeHidden();
+}
+
 /** A menu item by its name */
 export const menuItem = (page, name) => page.getByRole('menuitem', { name, exact: true });
 
@@ -260,6 +269,19 @@ export async function bookMenu(page, text) {
   await expect(page.getByRole('menu', { name: 'Book menu' })).toBeVisible();
 }
 
+/** The local time the app reads (its zone's offset, the one input of the auto theme's hour besides the clock) is `hour` o'clock when
+    this is called, whatever the real time (every test is held at noon by e2e/fixtures.js; this is for a test that needs another hour): the page's Date, timers and frames are the real ones, so the times it writes agree with the
+    test's own (quire#1464, keyword: local hour). Call it before the page loads. `at` is the time the page's clock starts at: the real
+    time, or the time of a clock the test installs (the offset is kept, so the hour moves with that clock only by what it runs) */
+export async function pinLocalHour(page, hour, at = new Date()) {
+  const now = new Date(at);
+  // within a day of the clock, and within the offsets a zone has (-840 to 720 minutes west), so the hour holds at any real time
+  const day = (now.getUTCHours() * 60 + now.getUTCMinutes() - hour * 60 + 1440) % 1440;
+  const offsetWest = day > 720 ? day - 1440 : day;
+  // the fixtures' noon (e2e/fixtures.js, holdLocalNoon) yields to the pinned offset, and a page with no fixture takes it here
+  await page.addInitScript(offset => { globalThis.__quirePinnedOffset = offset; Date.prototype.getTimezoneOffset = () => offset; }, offsetWest);
+}
+
 /** Opens the app on an empty library; returns the page's errors (a
     list that fills as they happen) */
 export async function start(page) {
@@ -353,6 +375,8 @@ export async function readBook(page, opts, { asOpened = false } = {}) {
     when the title ends in one (the made books' chapters are "Chapter N",
     and so is a chapter the contents do not name), else the title */
 export async function place(page) {
+  // the chapter's pages are counted once it is all in the page (quire#1422): the place is read with its total
+  await expect(indicator(page)).toHaveText(/ of \d+ in (chapter|book)\s*$|% of chapter\s*$/);
   const t = await indicator(page).textContent();
   const n = s => { const d = /(\d+)$/.exec(s); return d ? +d[1] : s; };
   // a spread shows two pages a screen, "pages 3–4 of 40": its place is

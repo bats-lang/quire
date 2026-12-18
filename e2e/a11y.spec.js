@@ -8,6 +8,8 @@ import {
   selectText, illegible, clickControl, pageShown,
 } from './helpers.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const audit = async page => {
   const r = await new AxeBuilder({ page }).analyze();
   return r.violations.map(v => `${v.id}: ${v.nodes.map(n => n.target.join(' ')).join(', ')}`);

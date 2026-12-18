@@ -21,6 +21,8 @@ import {
   readingSettings, openReadingSettings,
 } from './helpers.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const PIXEL_9_WIDTH = 1080 / 2.625;
 const PIXEL_9_HEIGHT = 2424 / 2.625;
 

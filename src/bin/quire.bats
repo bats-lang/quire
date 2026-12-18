@@ -21,6 +21,7 @@ staload "undo.sats"
 staload "backup.sats"
 staload "library.sats"
 staload "stored_key.sats"
+staload "stored_file.sats"
 staload "paths.sats"
 staload "settings.sats"
 staload "import.sats"
@@ -48,10 +49,12 @@ staload "back.sats"
 staload "reader_act.sats"
 staload "image_viewer.sats"
 staload "overlay_rules.sats"
+staload "migration.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload CB = "wasm.bats-packages.dev/bridge/src/clipboard.sats"
 staload EV = "wasm.bats-packages.dev/bridge/src/event.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload NAV = "wasm.bats-packages.dev/bridge/src/nav.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
@@ -65,6 +68,8 @@ staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload BE = "wasm.bats-packages.dev/bridge/src/external.sats"
 staload BW = "wasm.bats-packages.dev/bridge/src/build_watch.sats"
 staload ME = "wasm.bats-packages.dev/bridge/src/media.sats"
+staload FF = "wasm.bats-packages.dev/bridge/src/fonts_families.sats"
+staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload BB = "wasm.bats-packages.dev/bridge/src/back_button.sats"
 
 (* ============================================================
@@ -447,7 +452,7 @@ fn _view_save (book_key: int, id_high: int, id_low: int): void = let
   val @(value_frozen, value_bytes) = $A.freeze<byte>(value)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_view_key())
   (* ignored: a view not stored only opens the library next time *)
-  val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 4, value_bytes, 12), llam(_) => ())
+  val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 4, value_bytes, 12), llam(stored) => kv_stored_free(stored))
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(value_frozen, value_bytes) end
 
@@ -475,11 +480,11 @@ fn _query_save {l:agz}{size:nat}{query_len:nat | query_len <= size} (query: !$A.
   val () = (if query_len > 0 then (if query_len < 256 then let
       val @(value_frozen, value_bytes) = $A.freeze<byte>(_text_copy(query, query_len))
       (* ignored: a search not stored only opens the library unsearched *)
-      val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 5, value_bytes, query_len), llam(_) => ())
+      val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 5, value_bytes, query_len), llam(stored) => kv_stored_free(stored))
     in release_bytes(value_frozen, value_bytes) end
     (* ignored: a search not forgotten is only shown again next time *)
-    else $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 5), llam(_) => ()))
-    else $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 5), llam(_) => ()))
+    else $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 5), llam(stored) => kv_stored_free(stored)))
+    else $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 5), llam(stored) => kv_stored_free(stored)))
 in release_bytes(key_frozen, key_bytes) end
 
 (* The library's search field made empty, its query none and forgotten *)
@@ -515,11 +520,11 @@ in ui_focus("library-menu-button") end
 (* The search kept by the last run, in its field and the library's *)
 fn _query_restore (): $P.promise(int, $P.Chained) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_query_key())
-  val stored = $IDB.idb_get(key_bytes, 5)
+  val stored = $KV.kv_get(key_bytes, 5)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(stored, llam(found) =>
-    case+ lookup_bytes(found) of
+  $P.and_then<$KV.kv_lookup><int>(stored, llam(found) =>
+    case+ kv_lookup_bytes(found) of
     | ~NothingStored() => $P.ret<int>(0)
     (* the library unsearched, as when none is kept *)
     | ~StoredUnreadable() => $P.ret<int>(0)
@@ -595,6 +600,8 @@ fn _library_shown (save_view: bool): void = let
   (* so do the audio and video of its chapters, and their files' URLs are revoked (quire#450) *)
   val () = reader_media_close()
   val () = window_close()
+  (* the place's CFI waiting for the reader to rest is made now, the book closed at it (keyword: place-cfi) *)
+  val () = reader_place_cfi_now()
   (* what sync brings for the book now goes to its stored record, and
      no place of another device's is offered *)
   val () = annot_close()
@@ -650,11 +657,11 @@ in key end
 (* Reads whether the hint was shown in an earlier run *)
 fn _hint_load (): void = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_hint_key())
-  val stored = $IDB.idb_get(key_bytes, 4)
+  val stored = $KV.kv_get(key_bytes, 4)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(stored, llam(found) => let
-    val () = (case+ lookup_bytes(found) of
+  $P.finish<$KV.kv_lookup>(stored, llam(found) => let
+    val () = (case+ kv_lookup_bytes(found) of
       | ~NothingStored() => !_hint_seen := false
       (* taken as shown: a hint each session would nag *)
       | ~StoredUnreadable() => ()
@@ -672,7 +679,7 @@ fn _hint_offer (): void =
     val @(value_frozen, value_bytes) = $A.freeze<byte>(value)
     val @(key_frozen, key_bytes) = $A.freeze<byte>(_hint_key())
     (* ignored: a hint not stored as shown only shows once more *)
-    val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 4, value_bytes, 1), llam(_) => ())
+    val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 4, value_bytes, 1), llam(stored) => kv_stored_free(stored))
     val () = release_bytes(key_frozen, key_bytes)
     val () = release_bytes(value_frozen, value_bytes)
     val () = ui_show("turn-hint", true)
@@ -779,6 +786,35 @@ in
   in notice_say_part(reader_chapter_asked()) end
 end
 
+(* A stored book's reopen that failed for a cause of its own: the library, with the notice of that cause (quire#1448) *)
+fn _reopen_failed_shown {c:int | 2 <= c; c <= 10} (opening: book_opening(c)): $P.promise(opened, $P.Chained) = let
+  val () = _show_library()
+  val () = notice_say_reopen(reopen_failure_of(opening), lib_count())
+in $P.ret<opened>(OpenedInLibrary()) end
+
+(* How a stored book's reopen went, each outcome its own (quire#1448): the book read from its place; or the library, with
+   the notice of the outcome *)
+fn _reopen_answered {c:int}
+  (opening: book_opening(c), id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool)
+  : $P.promise(opened, $P.Chained) =
+  case+ opening of
+  | BookOpened() => $P.and_then<int><opened>(annot_load(id_high, id_low), llam(_) =>
+    $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome))))
+  (* a passing failure of storage: importing again is not the fix *)
+  | BookFileUnreadable() => let
+      val () = _show_library()
+      val () = notice_say(BookStorageFailed())
+    in $P.ret<opened>(OpenedInLibrary()) end
+  | BookNotStored() => _reopen_failed_shown(opening)
+  | BookFileEmpty() => _reopen_failed_shown(opening)
+  | BookNoContainer() => _reopen_failed_shown(opening)
+  | BookSplitArchive() => _reopen_failed_shown(opening)
+  | BookOtherCompression() => _reopen_failed_shown(opening)
+  | BookContainerNotRead() => _reopen_failed_shown(opening)
+  | BookNoPackagePath() => _reopen_failed_shown(opening)
+  | BookNoPackage() => _reopen_failed_shown(opening)
+  | BookPackageNotRead() => _reopen_failed_shown(opening)
+
 fn _open_book {book:int} (book: int book, cause: opening_cause): void =
   case+ lib_nums(book) of
   | ~$R.none() => ()
@@ -827,19 +863,8 @@ fn _open_book {book:int} (book: int book, cause: opening_cause): void =
           $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome)))), llam(result) =>
           _opened_checked(result))
       else
-        $P.finish<opened>($P.and_then<book_opening><opened>(open_stored(book_numbers.key, id_high, id_low), llam(opening) =>
-          case+ opening of
-          | BookFileMissing() => let
-              val () = _show_library()
-              val () = notice_say(BookFileLost())
-            in $P.ret<opened>(OpenedInLibrary()) end
-          (* a passing failure of storage: importing again is not the fix *)
-          | BookFileUnreadable() => let
-              val () = _show_library()
-              val () = notice_say(BookStorageFailed())
-            in $P.ret<opened>(OpenedInLibrary()) end
-          | BookOpened() => $P.and_then<int><opened>(annot_load(id_high, id_low), llam(_) =>
-            $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome))))), llam(result) =>
+        $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(book_numbers.key, id_high, id_low), llam(opening) =>
+          _reopen_answered(opening, id_high, id_low, chapter, page, pages, anchor, unread)), llam(result) =>
           _opened_checked(result))
     end
 
@@ -855,46 +880,78 @@ val _intent_phase = ref<intent_phase>(IntentNone())
    way, to be restored if that import ends without opening a book *)
 val _view_waits = ref<bool>(false)
 
+(* The view kept by the last run, as read at start: the library (none kept, none readable, or the library), or a
+   book by its id, or by its key when it was kept before the id was (4 bytes) *)
+datavtype view_kept =
+  | KeptLibrary
+  | KeptBookKey of (Int)
+  | KeptBookId of (Int, Int)
+
+implement $P.dispose<view_kept>(kept) =
+  case+ kept of
+  | ~KeptLibrary() => ()
+  | ~KeptBookKey(_) => ()
+  | ~KeptBookId(_, _) => ()
+
+fn _view_read (): $P.promise(view_kept, $P.Chained) = let
+  val @(key_frozen, key_bytes) = $A.freeze<byte>(_view_key())
+  val stored = $KV.kv_get(key_bytes, 4)
+  val () = release_bytes(key_frozen, key_bytes)
+in
+  $P.and_then<$KV.kv_lookup><view_kept>(stored, llam(found) =>
+    case+ kv_lookup_bytes(found) of
+    | ~NothingStored() => let val () = notice_view_found(StoreEmpty()) in $P.ret<view_kept>(KeptLibrary()) end
+    (* the library, as when none is kept: only where it opens is lost *)
+    | ~StoredUnreadable() => let val () = notice_view_found(StoreUnread()) in $P.ret<view_kept>(KeptLibrary()) end
+    | ~StoredBytes(value_bytes, n) => let
+      val () = notice_view_found(StoreHeld())
+    in
+      if n < 4 then let val () = $A.free<byte>(value_bytes) in $P.ret<view_kept>(KeptLibrary()) end
+      else let
+        val stored_key = _int32_at(value_bytes, 0)
+        val stored_high = (if n >= 12 then _int32_at(value_bytes, 4) else 0): Int
+        val stored_low = (if n >= 12 then _int32_at(value_bytes, 8) else 0): Int
+        val () = $A.free<byte>(value_bytes)
+      in
+        if stored_key < 0 then $P.ret<view_kept>(KeptLibrary())
+        else if n >= 12 then $P.ret<view_kept>(KeptBookId(stored_high, stored_low))
+        else $P.ret<view_kept>(KeptBookKey(stored_key))
+      end
+    end)
+end
+
+(* The book the kept view names, in the library: found by its id, since its key is only the number it was given
+   this session and a library read again gives other numbers; -1 for none *)
+fn _view_index (kept: view_kept): [index:int | index >= ~1] @(bool, int index) =
+  case+ kept of
+  | ~KeptLibrary() => @(false, ~1)
+  | ~KeptBookKey(key) => let val found = lib_index_of_key(key) in @(true, found) end
+  | ~KeptBookId(high, low) => let val found = lib_index_of_id(high, low) in @(true, found) end
+
+(* What says the library held anything, once it was read and holds no record (keyword: store-restore, quire#1460):
+   the kept view naming a book, or a store the start began; a library that could not be read says nothing *)
+fn _library_trace (read: bool, names_book: bool, started: bool): library_trace =
+  if ~read then TraceNone()
+  else if lib_count() > 0 then TraceNone()
+  else if names_book then TraceViewKept()
+  else if started then TraceStoreStarted()
+  else TraceNone()
+
 (* The view kept by the last run: its book opened again, on its page,
    when it is still on a shelf it is read from; else the library. While a
    handed-over file is imported it waits, and a book opened from it is
    not replaced (handed-intent) *)
-fn _view_restore (): $P.promise(int, $P.Chained) = let
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(_view_key())
-  val stored = $IDB.idb_get(key_bytes, 4)
-  val () = release_bytes(key_frozen, key_bytes)
+fn _view_restore {index:int | index >= ~1} (book: int index): $P.promise(int, $P.Chained) = let
+  val readable = (if book < 0 then false else (case+ lib_nums(book) of
+    | ~$R.none() => false
+    | ~$R.some(book_numbers) => (case+ book_numbers.shelf of OnShelf() => true | Hidden() => true | _ => false))): bool
 in
-  $P.and_then<$IDB.lookup><int>(stored, llam(found) => let
-    (* the book is found by its id: its key is only the number it was given
-       this session, and a library read again gives other numbers; a view
-       kept before the id was (4 bytes) is found by its key *)
-    val book = (case+ lookup_bytes(found) of
-      | ~NothingStored() => ~1
-      (* the library, as when none is kept: only where it opens is lost *)
-      | ~StoredUnreadable() => ~1
-      | ~StoredBytes(value_bytes, n) =>
-        if n < 4 then let val () = $A.free<byte>(value_bytes) in ~1 end
-        else let
-          val stored_key = _int32_at(value_bytes, 0)
-          val stored_high = (if n >= 12 then _int32_at(value_bytes, 4) else 0): Int
-          val stored_low = (if n >= 12 then _int32_at(value_bytes, 8) else 0): Int
-          val () = $A.free<byte>(value_bytes)
-        in
-          if stored_key < 0 then ~1
-          else if n >= 12 then lib_index_of_id(stored_high, stored_low)
-          else lib_index_of_key(stored_key)
-        end): [index:int | index >= ~1] int index
-    val readable = (if book < 0 then false else (case+ lib_nums(book) of
-      | ~$R.none() => false
-      | ~$R.some(book_numbers) => (case+ book_numbers.shelf of OnShelf() => true | Hidden() => true | _ => false))): bool
-  in
-    case+ !_intent_phase of
-    | IntentOpened() => $P.ret<int>(0)
-    | IntentImporting() => let val () = !_view_waits := true in $P.ret<int>(0) end
-    | IntentNone() =>
-      if readable then let val () = _open_book(book, LastRunKept()) in $P.ret<int>(0) end
-      else let val () = _show_library() in $P.ret<int>(0) end
-  end)
+  case+ !_intent_phase of
+  | IntentOpened() => $P.ret<int>(0)
+  | IntentImporting() => let val () = !_view_waits := true in $P.ret<int>(0) end
+  | IntentNone() =>
+    if readable then let val () = _open_book(book, LastRunKept()) in $P.ret<int>(0) end
+    else let val () = _show_library() in $P.ret<int>(0) end
 end
 
 (* ============================================================
@@ -908,12 +965,12 @@ in lib_render() end
 (* Sets the book's shelf *)
 fn _set_shelf {book:int} (book: int book, shelf: shelf): void = lib_set_shelf(book, shelf)
 
-(* Deletes the stored data of book (id_high, id_low) under the key of letter *)
-fn _idb_delete {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
+(* Deletes the stored data of book (id_high, id_low) under the key of letter, and in the app the IndexedDB copy of
+   the app's earlier runs, so that copy does not come back at the next read (stored_delete) *)
+fn _stored_data_delete {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
   val key = lib_key(letter, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  (* ignored: a delete that fails leaves bytes nothing reads *)
-  val () = $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 15), llam(_) => ())
+  val () = stored_delete(key_bytes, 15)
 in release_bytes(key_frozen, key_bytes) end
 
 (* Archives the book: its record is kept and its file deleted. The file
@@ -944,7 +1001,7 @@ fn _archive {book:int} (book: int book): void =
               | ~$R.none() => ()
               | ~$R.some(numbers_now) =>
                 if same_shelf(numbers_now.shelf, Archived()) then let
-                  val () = _idb_delete(98, id_high, id_low)
+                  val () = _stored_data_delete(98, id_high, id_low)
                 in if open_key_get() = key then open_key_set(0) else () end
                 else ())
           end)
@@ -1139,13 +1196,62 @@ fn _book_action {book:int} (book: int book, action: book_action): void =
    counted again *)
 fn _fonts_arrived (): void =
   if _in_reader() then let
-    val () = reader_relayout()
+    val () = reader_relayout_face()
   in
     (* the browser lays the text out with the face a moment after the
        event: the digits set upright are scaled to their cell by it then *)
     $P.finish<Int>($P.vow($TM.timer_set(150)), llam(_) => if _in_reader() then reader_tcy_refit() else ())
   end
   else ()
+
+(* Whether the family of a loaded face is the text *)
+fun _family_is {l:agz}{m:pos}{n:pos | n <= m}{i:nat | i <= n} .<n - i>.
+  (family: !$A.borrow(byte, l, m), name: $A.text(n), count: int n, i: int i): bool =
+  if i >= count then true
+  else if byte2int0($A.read<byte>(family, i)) != byte2int0($A.text_get(name, i)) then false
+  else _family_is(family, name, count, i + 1)
+
+(* Whether the face of a family that is not the layout's reading font or the book's: a face of the other reading fonts, or the symbols *)
+fn _family_other {n:pos}{k:nat | k + 1 <= n; k <= 64} (blob: !$BD.dblob(n), len: int k): bool =
+  if len >= 1 then let
+    val family = $A.alloc<byte>(64)
+    val () = $FF.face_family_read(blob, family, len)
+    val @(frozen, bytes) = $A.freeze<byte>(family)
+    val font = font_code(set_font_get())
+    val other = (if _family_is(bytes, $A.text_lit("Literata"), 8, 0) then font != font_code(Literata())
+      else if _family_is(bytes, $A.text_lit("Inter"), 5, 0) then font != font_code(Inter())
+      else if _family_is(bytes, $A.text_lit("Material"), 8, 0) then true
+      else false): bool
+    val () = release_bytes(frozen, bytes)
+  in other end
+  else false
+
+(* Whether a face that ended its load can change the layout (keyword: late-font, quire#1450): the layout holds the reading
+   font and the book's own faces, so a face of another reading font, or of the interface's symbols, changes nothing it
+   holds. What is not a loaded face of a named family (an error, a face still loading, nothing named, a read that threw,
+   a code never given) is taken as a change, as every loadingdone was before. *)
+fn _face_changes_layout (face: $FF.font_face): bool =
+  case+ face of
+  | ~$FF.FaceLoaded(blob) => let
+      val len = $FF.face_family_len(blob)
+    in
+      if len >= 1 then
+        (if len <= 64 then let
+           val other = _family_other(blob, len)
+           val () = $BD.blob_free(blob)
+         in ~other end
+         else let val () = $BD.blob_free(blob) in true end)
+      else let val () = $BD.blob_free(blob) in true end
+    end
+  | ~$FF.FaceError(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FaceLoading(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FaceUnloaded(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FaceStatusUnexpected(_, blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FacesNone() => true
+  | ~$FF.FacesUnreadable(blob) => let val () = $BD.blob_free(blob) in true end
+  | ~$FF.FacesEmpty() => true
+  | ~$FF.FacesNothing() => true
+  | ~$FF.FaceUnexpected(_, blob) => let val () = $BD.blob_free(blob) in true end
 
 (* The chapter laid out again once the area has settled: a resize, or the app's bars shown or hidden (the latest asks, the
    earlier are dropped; a move of the reader's before the 200 ms are over does it first, keyword: reader-moved, quire#1318) *)
@@ -1158,6 +1264,11 @@ end
 fn _settings_changed (): void = let
   val () = set_apply(lib_state_get())
 in if _in_reader() then reader_relayout() else () end
+
+(* The reading font chosen: the chapter is made again in slices, its text shown before its pages are counted (keyword: relayout-sliced, quire#1450) *)
+fn _font_changed (): void = let
+  val () = set_apply(lib_state_get())
+in if _in_reader() then reader_relayout_face() else () end
 
 (* The settings, applied (a reset, or its Undo): their sliders and
    everything they change, the screen's brightness and lock, and
@@ -1385,6 +1496,34 @@ fn _export (destination: export_to): $P.promise(share_end, $P.Chained) = let
   val @(title, title_len) = lib_text(book, TitleText())
   val @(author, author_len) = lib_text(book, AuthorText())
 in annot_export(title, title_len, author, author_len, destination) end
+
+(* The annotations panel's Export and Share are held (aria-disabled, and a press does nothing) while the CFIs of the open book's
+   annotations that have none are made, from the panel's opening: so that a press exports each highlight and bookmark with its
+   CFI, and shares inside the press, whose transient activation the Web Share API needs (keyword: annotation-cfi) *)
+val _export_held = ref<bool>(false)
+(* One more each time the panel opens: a take that settles after a later opening does not free the buttons *)
+val _export_round = ref<int>(0)
+
+fn _export_hold (held: bool): void = let
+  val () = !_export_held := held
+in
+  if held then let
+    val () = ui_attr("annotations-export", ADisabled, "true")
+  in ui_attr("annotations-share", ADisabled, "true") end
+  else let
+    val () = ui_attr("annotations-export", ADisabled, "false")
+  in ui_attr("annotations-share", ADisabled, "false") end
+end
+
+fn _export_prepare (): void = let
+  val () = !_export_round := !_export_round + 1
+  val round = !_export_round
+in
+  if ~reader_annot_cfi_missing() then _export_hold(false)
+  else let
+    val () = _export_hold(true)
+  in $P.finish<int>(reader_annot_cfi_complete(), llam(_) => if round = !_export_round then _export_hold(false) else ()) end
+end
 
 (* The annotations shared: as a file where the platform shares files,
    else (or when it refuses this one as a file) as its text *)
@@ -1981,7 +2120,11 @@ fn _wire_sync {count:nat} (listeners: regs(count)): regs(count + 3) = let
     in 0 end)
   val listeners = RCons(listeners, OnDocument(), "visibilitychange", llam(_) => let
       val () = (case+ $WN.get_visibility() of
-        | $WN.Hidden() => sync_run()
+        (* hidden, the reader rests where it is: the place's CFI waiting for that is made first, so the sync has it
+           when the chapter's text is at hand at once (keyword: place-cfi) *)
+        | $WN.Hidden() => let
+            val () = reader_place_cfi_now()
+          in sync_run() end
         (* shown again: the book may have been replaced by another file in another tab *)
         | $WN.Visible() => if _in_reader() then
             $P.finish<int>(file_version_changed(), llam(replaced) =>
@@ -2105,6 +2248,15 @@ fn _ruler_apply (): bool = let
   val () = (if _in_reader() then ruler_apply() else ())
 in true end
 
+(* Whether a reading settings' control is a font *)
+fn _typography_face (control: typography_control): bool =
+  case+ control of
+  | FontLiterata() => true
+  | FontInter() => true
+  | FontBook() => true
+  | FontAtkinson() => true
+  | _ => false
+
 (* A reading settings' control clicked: whether a setting changed *)
 fn _typography_chosen (control: typography_control): bool =
   case+ control of
@@ -2198,10 +2350,10 @@ fn _wire_settings {count:nat} (listeners: regs(count)): regs(count + 10) = let
       val () = (case+ tab of
         | ~$R.some(chosen) => _sheet_tab_choose(chosen)
         | ~$R.none() => ())
-      val changed = (case+ control of
-        | ~$R.none() => false
-        | ~$R.some(chosen) => _typography_chosen(chosen)): bool
-    in if changed then let val () = _settings_changed() in 0 end else 0 end)
+      val @(changed, face) = (case+ control of
+        | ~$R.none() => @(false, false)
+        | ~$R.some(chosen) => @(_typography_chosen(chosen), _typography_face(chosen))): @(bool, bool)
+    in if changed then let val () = (if face then _font_changed() else _settings_changed()) in 0 end else 0 end)
   (* the arrow keys, Home and End on the reading settings' tabs *)
   val listeners = RCons(listeners, OnEl("typography-tabs"), "keydown", llam(h) =>
       case+ take_blob(h) of
@@ -2418,7 +2570,10 @@ fn _reader_key (pressed: key, held: modifiers): void =
   | MediaPrevious() => let val () = $EV.prevent_default() in _previous() end
   | HomeKey() => let val () = $EV.prevent_default() in reader_page(0) end
   | EndKey() => let val () = $EV.prevent_default() in reader_page(1000000) end
-  | LetterB() => annot_bookmark_toggle(reader_anchor())
+  | LetterB() => let
+      val () = annot_bookmark_toggle(reader_anchor())
+    (* its CFI is made as it is made (keyword: annotation-cfi) *)
+    in reader_annot_cfi_made() end
   | LetterT() => _chrome_toggle()
   | Slash() => let
       val () = $EV.prevent_default()
@@ -2849,6 +3004,8 @@ fn _highlight_swatch (style: highlight_style): void =
    The style is the one Highlight makes next *)
 fn _highlight_selection (style: highlight_style): void = let
   val index = annot_highlight(style)
+  (* its CFIs are made as it is made (keyword: annotation-cfi) *)
+  val () = reader_annot_cfi_made()
   val () = !_selection_style := style
   val () = _highlight_swatch(style)
 in if index >= 0 then annot_selection_end() else () end
@@ -2856,6 +3013,8 @@ in if index >= 0 then annot_selection_end() else () end
 fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
   val listeners = RCons(listeners, OnEl("bookmark-button"), "click", llam(_) => let
       val () = annot_bookmark_toggle(reader_anchor())
+      (* its CFI is made as it is made (keyword: annotation-cfi) *)
+      val () = reader_annot_cfi_made()
     in 0 end)
   val listeners = RCons(listeners, OnDocument(), "selectionchange", llam(_) =>
       if _in_reader() then let
@@ -2890,6 +3049,8 @@ fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
            cancelling it takes nothing away *)
         | ~$R.some(SelectionNote()) => let
             val index = annot_highlight(Yellow())
+            (* its CFIs are made as it is made (keyword: annotation-cfi) *)
+            val () = reader_annot_cfi_made()
             val () = annot_ask_note(index, ~annot_replaced())
           in false end
         | ~$R.some(SelectionCopy()) => let val () = _copy_selection() in false end
@@ -2921,6 +3082,7 @@ fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
   val listeners = RCons(listeners, OnEl("annotations-button"), "click", llam(_) => let
       val () = annot_render()
       val () = reader_annotation_places()
+      val () = _export_prepare()
       val () = layer_open(LAnnotations())
     in let val () = ui_focus("annotations-close") in 0 end end)
   val listeners = RCons(listeners, OnEl("annotations-panel"), "click", llam(h) => let
@@ -2936,8 +3098,8 @@ fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
         | ~$R.some(FilterOrange()) => annot_filter_set(OnlyOrange())
         | ~$R.some(FilterUnderlined()) => annot_filter_set(OnlyUnderlined())
         | ~$R.some(AnnotationsClose()) => layer_close(LAnnotations())
-        | ~$R.some(AnnotationsExport()) => $P.finish<share_end>(_export(ToDownload()), llam(_) => ())
-        | ~$R.some(AnnotationsShare()) => _share_annotations(share_as_now())
+        | ~$R.some(AnnotationsExport()) => if !_export_held then () else $P.finish<share_end>(_export(ToDownload()), llam(_) => ())
+        | ~$R.some(AnnotationsShare()) => if !_export_held then () else _share_annotations(share_as_now())
         | ~$R.none() =>
         if go_row >= 0 then let val () = layer_close(LAnnotations()) in _annotation_go(go_row) end
         else if note_row >= 0 then annot_ask_note(note_row, false)
@@ -3232,10 +3394,7 @@ fn _wire_platform {count:nat} (listeners: regs(count)): regs(count + 14) = let
      changes its pages: they are counted again, the place kept. Whether
      others are still loading or not, what has arrived has changed the
      layout (one still loading may never arrive) *)
-  val listeners = RFonts(listeners, llam(status) =>
-      case+ status of
-      | $ME.FontsSettled() => _fonts_arrived()
-      | $ME.FontsStillLoading() => _fonts_arrived())
+  val listeners = RFonts(listeners, llam(face) => if _face_changes_layout(face) then _fonts_arrived() else ())
   (* an image the engine failed to draw (a JPEG XL it cannot decode, or a
      corrupt file) is shown as its manifest fallback, when it has one
      (quire#1061) *)
@@ -3531,7 +3690,7 @@ fn _intent_restore (was_reading: bool, previous: int): void = let
 in
   if !_view_waits then let
     val () = !_view_waits := false
-  in $P.finish<int>(_view_restore(), llam(_) => ()) end
+  in $P.finish<int>($P.and_then<view_kept><int>(_view_read(), llam(kept) => let val @(_, book) = _view_index(kept) in _view_restore(book) end), llam(_) => ()) end
   else ()
 end
 
@@ -3603,15 +3762,33 @@ fn _external_start (reading: library_reading): void =
    the last run. At start-up they run as soon as the read ends, unless it
    failed for a reason Try again could change: then they wait for the one
    retry (_retry_read), and run when it ends, whichever way. *)
-fn _after_read (reading: library_reading): $P.promise(int, $P.Chained) = let
+fn _was_read (reading: !library_reading): bool =
+  case+ reading of
+  | LibraryRead(_ | ) => true
+  | LibraryUnreadable() => false
+
+(* started: the start began the store, finding none (keyword: store-restore). When the library read holds no
+   record and something says it held some, the backup the device kept is read before sync starts (a sync writes
+   that file), and the loss is said over the library the view restore shows: its restore offered, else the
+   failure whose report names each store *)
+fn _after_read (reading: library_reading, started: bool): $P.promise(int, $P.Chained) = let
+  val read = _was_read(reading)
   val () = _external_start(reading)
-  val () = sync_start()
 in
-  $P.and_then<int><int>($P.and_then<int><int>(_query_restore(), llam(_) => _view_restore()), llam(view) => let
-    (* back from Dropbox's sign-in: Settings, where it was asked
-       for, and the sync screen comes over it as the sign-in ends *)
-    val () = (if sync_returning() then _settings_open() else ())
-  in $P.ret<int>(view) end)
+  $P.and_then<view_kept><int>(_view_read(), llam(kept) => let
+    val @(names_book, book) = _view_index(kept)
+  in
+    $P.and_then<library_loss><int>(sync_loss_read(_library_trace(read, names_book, started)), llam(loss) => let
+      val () = sync_start()
+    in
+      $P.and_then<int><int>($P.and_then<int><int>(_query_restore(), llam(_) => _view_restore(book)), llam(view) => let
+        val () = sync_loss_said(loss)
+        (* back from Dropbox's sign-in: Settings, where it was asked
+           for, and the sync screen comes over it as the sign-in ends *)
+        val () = (if sync_returning() then _settings_open() else ())
+      in $P.ret<int>(view) end)
+    end)
+  end)
 end
 
 (* Try again: the library is read again, once (#374). It repeats the one
@@ -3631,7 +3808,8 @@ fn _retry_read (): void =
       (* ignored: the steps deal with their own values *)
       $P.finish<int>($P.and_then<library_reading><int>(_library_read(), llam(reading) => let
         val () = lib_render()
-      in _after_read(reading) end), llam(_) => ())
+      (* a retry follows a store that held a library it could not read, not one the start began *)
+      in _after_read(reading, false) end), llam(_) => ())
     end
 
 (* Try again, on the library screen *)
@@ -3644,6 +3822,47 @@ fn _wire_retry {count:nat} (listeners: regs(count)): regs(count + 1) =
       | ~$R.none() => ()
       | ~$R.some(RetryRead()) => _retry_read())
   in 0 end)
+
+(* The records read at start beside the library and the settings, once the store is where they are read
+   (keyword: kv-store, quire#1474). Ignored: each load deals with its own value (a speed, the dictionaries and
+   the catalogues not read start as none) *)
+fn _records_load (): void = let
+  val () = $P.finish<int>(reader_speed_load(), llam(_) => ())
+  val () = _hint_load()
+  val () = lib_install_hint_load()
+  val () = stats_load()
+  val () = stamp_load()
+  val () = words_start()
+  val () = $P.finish<int>(dict_load(), llam(_) => _trash_dictionaries())
+in $P.finish<int>(catalogue_load(), llam(_) => ()) end
+
+(* The library read when its records are in the app's files, else not read *)
+fn _library_read_if (moved: bool): $P.promise(library_reading, $P.Chained) =
+  if moved then _library_read() else $P.ret<library_reading>(LibraryUnreadable())
+
+(* The settings, then the library, read where they are kept, and the library screen started on them; when the
+   records could not be moved to the app's files (moved false) the library is not read (lib_not_moved said why);
+   started: the start found no store and began one (keyword: store-restore) *)
+fn _stores_open (moved: bool, started: bool): $P.promise(int, $P.Chained) =
+  $P.and_then<int><int>(set_load(), llam(state) =>
+    $P.and_then<library_reading><int>(_library_read_if(moved), llam(reading) => let
+      val () = lib_state_set(state)
+      (* the screen's controls, with the brightness and the lock kept *)
+      val () = screen_controls_start()
+      val () = lib_render()
+    in
+      (* the steps that wait for the read (files handed to the app from
+         outside it, sync, the search and view kept): now, once the
+         library is read (#262), or, when it could not be read for a
+         reason Try again could change, after that retry. The bridge
+         keeps the files in their order meanwhile *)
+      case+ reading of
+      | ~LibraryRead(pf | ) => _after_read(LibraryRead(pf | ), started)
+      | ~LibraryUnreadable() =>
+        (case+ lib_retry_offer() of
+        | RetryOffered() => let val () = _library_shown(false) in $P.ret<int>(0) end
+        | RetryNotOffered() => _after_read(LibraryUnreadable(), started))
+    end))
 
 implement main0 () = let
   val () = app_build()
@@ -3667,41 +3886,27 @@ implement main0 () = let
   val () = aloud_offer()
   val () = sharing_show()
   val () = platform_start()
-  (* ignored: each load deals with its own value (a speed, the
-     dictionaries and the catalogues not read start as none) *)
-  val () = $P.finish<int>(reader_speed_load(), llam(_) => ())
-  val () = _hint_load()
-  val () = lib_install_hint_load()
-  val () = stats_load()
-  val () = stamp_load()
-  val () = words_start()
-  val () = $P.finish<int>(dict_load(), llam(_) => _trash_dictionaries())
-  val () = $P.finish<int>(catalogue_load(), llam(_) => ())
   (* nothing is shown until the view kept by the last run is known: a
      reader who was in a book comes back to it, not to the library *)
   val () = ui_show("library", false)
-  val loaded = $P.and_then<int><int>(set_load(), llam(state) => let
-      val () = ()
-    in
-      $P.and_then<library_reading><int>(_library_read(), llam(reading) => let
-        val () = lib_state_set(state)
-        (* the screen's controls, with the brightness and the lock kept *)
-        val () = screen_controls_start()
-        val () = lib_render()
-      in
-        (* the steps that wait for the read (files handed to the app from
-           outside it, sync, the search and view kept): now, once the
-           library is read (#262), or, when it could not be read for a
-           reason Try again could change, after that retry. The bridge
-           keeps the files in their order meanwhile *)
-        case+ reading of
-        | ~LibraryRead(pf | ) => _after_read(LibraryRead(pf | ))
-        | ~LibraryUnreadable() =>
-          (case+ lib_retry_offer() of
-          | RetryOffered() => let val () = _library_shown(false) in $P.ret<int>(0) end
-          | RetryNotOffered() => _after_read(LibraryUnreadable()))
-      end)
-    end)
+  (* in the app the records are moved from IndexedDB to the app's files first, once, before any of them is
+     read (keyword: kv-store, quire#1459, quire#1474) *)
+  val loaded = $P.and_then<store_moved><int>(store_move(), llam(moved) =>
+    case+ moved of
+    | ~StoreInBrowser() => let val () = _records_load() in _stores_open(true, false) end
+    | ~StoreMarked() => let val () = _records_load() in _stores_open(true, false) end
+    | ~StoreStarted() => let val () = _records_load() in _stores_open(true, true) end
+    | ~StoreKept() => let val () = _records_load() in _stores_open(true, false) end
+    | ~StoreMoved(_) => let val () = _records_load() in _stores_open(true, false) end
+    | ~StoreNotMoved(found) => let
+        (* the files hold a copy that did not end: the library is not read, its failure is said, and no
+           record a save rewrites whole is saved over this session, so the next start copies the same
+           records again *)
+        val () = storage_unreadable(SettingsRecord())
+        val () = storage_not_moved()
+        val () = lib_not_moved(found)
+        val () = _records_load()
+      in _stores_open(false, false) end)
 (* ignored: each step deals with its own value (but see bats-lang/bridge#87:
    a library that could not be read is taken for none) *)
 in $P.finish<int>(loaded, llam(_) => ()) end

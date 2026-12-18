@@ -217,7 +217,11 @@ function capacitor() {
         return googleAuthorize;
       },
       Filesystem: {
-        writeFile: async o => { await window.__fileWrite(o.path, o.data); return { uri: 'file:///' + o.path }; },
+        // (the page tells when it has the answer, so a test knows the app's code after it has run)
+        writeFile: async o => { await window.__fileWrite(o.path, o.data); window.__fileWriteAnswered(o.path); return { uri: 'file:///' + o.path }; },
+        // the app's store/ writes a file whole under a temporary name and renames it over the old one, and deletes a key
+        rename: async o => { await window.__fileRename(o.from, o.to); return {}; },
+        deleteFile: async o => { await window.__fileDelete(o.path); return {}; },
         // as Capacitor's: a directory's listing, and a call for a file not
         // there rejects (the app's console logs it, so the app makes none)
         readdir: async o => {
@@ -287,16 +291,53 @@ function googleAccount({ token, mode }) {
 /** The context runs the app: its Capacitor played, its Google account
     (googleAccount's: mode, and the token Google gives) and its files
     (files, [path, base64] pairs, are those it starts with: what Auto
-    Backup gave back), both returned */
-export async function capacitorPlayed(context, { mode = 'consent', token = 'token-1', files = [] } = {}) {
-  const kept = new Map(files);
+    Backup gave back), both returned; held (readHeld's) holds a read of the files, writing (readHeld's too) a write */
+export async function capacitorPlayed(context, { mode = 'consent', token = 'token-1', files = [], held = null, writing = null } = {}) {
+  // a reinstall gets back only backup/, the one folder Auto Backup keeps (bridge's backup_file); store/ is gone with the app (quire#1458)
+  const kept = new Map([...files].filter(([path]) => path.startsWith('backup/')));
   const google = googleAccount({ token, mode });
   await context.exposeBinding('__google', (_, method, options) => google.answer(method, options));
-  await context.exposeBinding('__fileWrite', (_, path, data) => { kept.set(path, data); });
-  await context.exposeBinding('__fileRead', (_, path) => kept.get(path));
+  await context.exposeBinding('__fileWrite', async (_, path, data) => {
+    kept.set(path, data);
+    if (writing && writing.matches(path)) await writing.reached();
+  });
+  await context.exposeBinding('__fileWriteAnswered', (_, path) => { if (writing) writing.told(path); });
+  await context.exposeBinding('__fileRead', async (_, path) => {
+    if (held && held.matches(path)) await held.reached();
+    return kept.get(path);
+  });
   await context.exposeBinding('__fileNames', () => [...kept.keys()]);
+  await context.exposeBinding('__fileRename', (_, from, to) => {
+    if (!kept.has(from)) throw new Error('Source does not exist');
+    kept.set(to, kept.get(from));
+    kept.delete(from);
+  });
+  await context.exposeBinding('__fileDelete', (_, path) => {
+    if (!kept.has(path)) throw new Error('File does not exist');
+    kept.delete(path);
+  });
   await context.addInitScript(capacitor);
   return { files: kept, google };
+}
+
+/** A read (or a write) of the app's files held until the test lets it go: once armed, the first call for a path that
+    matches, after the first skip of them are let through, waits; asked settles as it is made, release lets it go on,
+    and answered settles when the page, holding a released write's answer, tells so (just before its writeFile
+    returns): a reply the test sends after that reaches the page as a later task, once the app's code that the
+    answer runs in microtasks has run */
+export function readHeld(matches, skip = 0) {
+  let asking, letting, answering, letGo = false, seen = 0;
+  const asked = new Promise(resolve => { asking = resolve; });
+  const released = new Promise(resolve => { letting = resolve; });
+  const answered = new Promise(resolve => { answering = resolve; });
+  const held = {
+    armed: false, asked, answered,
+    release: () => { letGo = true; letting(); },
+    matches: path => held.armed && matches(path) && seen++ >= skip,
+    reached: () => { held.armed = false; asking(); return released; },
+    told: path => { if (letGo && matches(path)) answering(); },
+  };
+  return held;
 }
 
 /** Google Identity Services, played in a browser page: each request

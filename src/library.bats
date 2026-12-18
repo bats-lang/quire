@@ -20,8 +20,9 @@ staload "epub_xml.sats"
 staload "entity.sats"
 staload "mem.sats"
 staload "clock.sats"
-staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
-staload BO = "wasm.bats-packages.dev/bridge/src/outside.sats"
+staload "stored_file.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
+staload "outside_chain.sats"
 staload "storage.sats"
 staload "bookrec.sats"
 staload "indexrec.sats"
@@ -786,22 +787,21 @@ in
   else lib_put(LibCell(_remove_at(books, index), count - 1))
 end
 
-(* Deletes the stored data under the key with this letter of book
-   (id_high, id_low) *)
-fn _idb_delete {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
+(* Deletes the stored data under the key with this letter of book (id_high, id_low), and in the app the
+   IndexedDB copy of the app's earlier runs (stored_delete's; keyword: kv-store), so it does not come back *)
+fn _stored_delete {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
   val key = lib_key(letter, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  (* ignored: a delete that fails leaves bytes nothing reads *)
-  val () = $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 15), llam(_) => ())
+  val () = stored_delete(key_bytes, 15)
 in release_bytes(key_frozen, key_bytes) end
 
-(* Deletes the outside copy (the second IndexedDB database, bats-outside) under the key with this letter of book
-   (id_high, id_low), as _idb_delete does the first (keyword: outside-copy) *)
-fn _idb_delete_outside {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
+(* Deletes the outside copy under the key with this letter of book (id_high, id_low) where it is kept (the app's
+   outside files, and in the app the IndexedDB copy of its earlier runs; in a browser bats-outside), as _stored_delete
+   does the store's (keyword: outside-copy) *)
+fn _delete_outside {letter:nat | letter < 256} (letter: int letter, id_high: int, id_low: int): void = let
   val key = lib_key(letter, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  (* ignored: a delete that fails leaves bytes nothing reads *)
-  val () = $P.finish<$IDB.stored>($BO.file_idb_delete_outside(key_bytes, 15), llam(_) => ())
+  val () = outside_book_delete(key_bytes, 15)
 in release_bytes(key_frozen, key_bytes) end
 
 (* Sets the shelf of the book at index, and keeps and shows the
@@ -847,14 +847,16 @@ fn _delete_book {index:int} (index: int index): void =
   case+ lib_nums(index) of
   | ~$R.none() => ()
   | ~$R.some(nums) => let
-      val () = _idb_delete(98, nums.id_high, nums.id_low)
-      val () = _idb_delete(99, nums.id_high, nums.id_low)
-      val () = _idb_delete(97, nums.id_high, nums.id_low)
-      val () = _idb_delete(121, nums.id_high, nums.id_low)
-      val () = _idb_delete(104, nums.id_high, nums.id_low)
-      val () = _idb_delete(118, nums.id_high, nums.id_low)
+      val () = _stored_delete(98, nums.id_high, nums.id_low)
+      val () = _stored_delete(99, nums.id_high, nums.id_low)
+      val () = _stored_delete(97, nums.id_high, nums.id_low)
+      (* the annotations' CFIs (keyword: annotation-cfi) *)
+      val () = _stored_delete(102, nums.id_high, nums.id_low)
+      val () = _stored_delete(121, nums.id_high, nums.id_low)
+      val () = _stored_delete(104, nums.id_high, nums.id_low)
+      val () = _stored_delete(118, nums.id_high, nums.id_low)
       (* the book's file is in both stores (keyword: outside-copy) *)
-      val () = _idb_delete_outside(98, nums.id_high, nums.id_low)
+      val () = _delete_outside(98, nums.id_high, nums.id_low)
     in _remove(index) end
 
 (* The index of the first book in the Trash from i on, or -1 *)
@@ -987,8 +989,7 @@ fun _dictionary_files_delete {count:nat} .<count>. (keys: dict_file_keys(count))
   | ~DictFileKeysNil() => ()
   | ~DictFileKeysCons(key, rest) => let
       val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-      (* ignored: a delete that fails leaves bytes nothing reads *)
-      val () = $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 15), llam(_) => ())
+      val () = stored_delete(key_bytes, 15)
       val () = release_bytes(key_frozen, key_bytes)
     in _dictionary_files_delete(rest) end
 
@@ -1966,6 +1967,93 @@ fn _copy_plus {l:agz}{size,n:nat | n < 256; n <= size} (source: !$A.arr(byte, l,
   val () = _copy_from(source, 0, len, copy, 0)
 in copy end
 
+(* The CFI of the place each book was left at (quire#903, keyword: place-cfi): the record's
+   string group `cfip`, kept beside the books by their ids, as a string cannot sit in the
+   numbers of a book. A book with no entry has none (the empty string). *)
+datavtype place_cfis(int) =
+  | place_cfis_nil(0) of ()
+  | {count:nat}{l:agz}{n:nat | n < 256} place_cfis_cons(count + 1) of (Int, Int, $A.arr(byte, l, n + 1), int n, place_cfis(count))
+
+datavtype place_cfi_cell =
+  | {count:nat} PlaceCfiCell of (place_cfis(count))
+
+val _place_cfis = ref<place_cfi_cell>(PlaceCfiCell(place_cfis_nil()))
+
+fun place_cfis_free {count:nat} .<count>. (list: place_cfis(count)): void =
+  case+ list of
+  | ~place_cfis_nil() => ()
+  | ~place_cfis_cons(_, _, text, _, rest) => let val () = $A.free<byte>(text) in place_cfis_free(rest) end
+
+fn _place_cfi_take (): place_cfi_cell = let
+  var cell: place_cfi_cell = PlaceCfiCell(place_cfis_nil())
+  val () = ref_exch_elt<place_cfi_cell>(_place_cfis, cell)
+in cell end
+
+fn _place_cfi_put (cell: place_cfi_cell): void = let
+  var current: place_cfi_cell = cell
+  val () = ref_exch_elt<place_cfi_cell>(_place_cfis, current)
+  val+ ~PlaceCfiCell(list) = current
+in place_cfis_free(list) end
+
+(* The entry of this book dropped *)
+fun _place_cfis_drop {count:nat} .<count>. (list: place_cfis(count), id_high: Int, id_low: Int): [more:nat] place_cfis(more) =
+  case+ list of
+  | ~place_cfis_nil() => place_cfis_nil()
+  | ~place_cfis_cons(other_high, other_low, text, len, rest) =>
+    if other_high = id_high then (if other_low = id_low then let
+        val () = $A.free<byte>(text)
+      in _place_cfis_drop(rest, id_high, id_low) end
+      else place_cfis_cons(other_high, other_low, text, len, _place_cfis_drop(rest, id_high, id_low)))
+    else place_cfis_cons(other_high, other_low, text, len, _place_cfis_drop(rest, id_high, id_low))
+
+(* The CFI of this book as a copy of len bytes (0 when it has none) *)
+fun _place_cfis_copy {count:nat} .<count>. (list: !place_cfis(count), id_high: Int, id_low: Int)
+  : [m:agz][k:nat | k < 256] @($A.arr(byte, m, k + 1), int k) =
+  case+ list of
+  | place_cfis_nil() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
+  | place_cfis_cons(other_high, other_low, text, len, rest) =>
+    if other_high = id_high then (if other_low = id_low then let val copy = _copy_plus(text, len) in @(copy, len) end
+      else _place_cfis_copy(rest, id_high, id_low))
+    else _place_cfis_copy(rest, id_high, id_low)
+
+(* The CFI kept for the book, or the empty string, as a copy *)
+fn _place_cfi_of (id_high: Int, id_low: Int): [m:agz][k:nat | k < 256] @($A.arr(byte, m, k + 1), int k) = let
+  val cell = _place_cfi_take()
+  val+ PlaceCfiCell(list) = cell
+  val copy = _place_cfis_copy(list, id_high, id_low)
+  val () = _place_cfi_put(cell)
+in copy end
+
+(* The CFI of the book's place set (an empty one removes it) *)
+fn _place_cfi_set {l:agz}{size,n:nat | n < 256; n <= size} (id_high: Int, id_low: Int, text: !$A.arr(byte, l, size), len: int n): void = let
+  val+ ~PlaceCfiCell(list) = _place_cfi_take()
+  val dropped = _place_cfis_drop(list, id_high, id_low)
+in
+  if len <= 0 then _place_cfi_put(PlaceCfiCell(dropped))
+  else _place_cfi_put(PlaceCfiCell(place_cfis_cons(id_high, id_low, _copy_plus(text, len), len, dropped)))
+end
+
+(* The book's CFI removed with the book *)
+fn _place_cfi_forget (id_high: Int, id_low: Int): void = let
+  val+ ~PlaceCfiCell(list) = _place_cfi_take()
+in _place_cfi_put(PlaceCfiCell(_place_cfis_drop(list, id_high, id_low))) end
+
+(* The CFI of the place the book at index was left at, as a copy (0 bytes when it has none; keyword: place-cfi) *)
+#pub fn lib_place_cfi {index:int} (index: int index): [m:agz][k:nat | k < 256] @($A.arr(byte, m, k + 1), int k)
+
+implement lib_place_cfi (index) =
+  case+ lib_nums(index) of
+  | ~$R.none() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
+  | ~$R.some(nums) => _place_cfi_of(nums.id_high, nums.id_low)
+
+(* The CFI of the place the book at index was left at set (the caller saves; keyword: place-cfi) *)
+#pub fn lib_place_cfi_set {index:int}{l:agz}{size,n:nat | n < 256; n <= size} (index: int index, text: !$A.arr(byte, l, size), len: int n): void
+
+implement lib_place_cfi_set (index, text, len) =
+  case+ lib_nums(index) of
+  | ~$R.none() => ()
+  | ~$R.some(nums) => _place_cfi_set(nums.id_high, nums.id_low, text, len)
+
 (* The whole number of a series position that an older Quire reads in the
    SERI group (series_position_of's number: 0 when none, below one or
    over 99999) *)
@@ -2000,8 +2088,9 @@ fn _image_of_book (book: !book, position: Int): [x:bookx] book_imaged(x) = let
     file_size = nums.file_size, cover = image_code(nums.cover), done = nums.done, minutes_read = nums.minutes_read,
     pages_read = nums.pages_read
   }: book_numbers
+  val @(place_cfi, place_cfi_len) = _place_cfi_of(nums.id_high, nums.id_low)
 in book_image_make(numbers, _copy_plus(author, author_len), author_len, _copy_plus(series, series_len), series_len,
-     _copy_plus(title, title_len), title_len) end
+     _copy_plus(title, title_len), title_len, place_cfi, place_cfi_len) end
 
 (* The title of a stored book, 1 to 255 bytes: a book stored with none (its
    group lost) is shown as "Untitled" *)
@@ -2041,6 +2130,9 @@ fn _book_of_image {x:bookx} (image: !book_image(x)): book = let
   val @(title, title_len) = _title_of(image)
   val @(author, author_len) = _author_of(image)
   val @(series, series_len) = book_image_series(image)
+  val @(cfi, cfi_len) = book_image_place_cfi(image)
+  val () = _place_cfi_set(stored.id_high, stored.id_low, cfi, cfi_len)
+  val () = $A.free<byte>(cfi)
   val key = !_next_key
   val () = !_next_key := key + 1
   val nums = @{
@@ -2349,7 +2441,7 @@ fun _delete_all {count:nat} .<count>. (gone: ids(count)): void =
       val deleting = libstore_delete_book(id_high, id_low)
       val () = $P.finish<book_deleted>(deleting, llam(deleted) =>
         case+ deleted of
-        | BookDeleted() => _shadow_forget(id_high, id_low)
+        | BookDeleted() => let val () = _place_cfi_forget(id_high, id_low) in _shadow_forget(id_high, id_low) end
         | BookNotDeleted() => _save_failed())
     in _delete_all(rest) end
 
@@ -2659,11 +2751,11 @@ fn _convert_legacy (): $P.promise(int, $P.Chained) = let
   val key = $A.alloc<byte>(3)
   val () = $A.write_text(key, 0, $A.text_lit("lib"), 3)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $IDB.idb_get(key_bytes, 3)
+  val stored = $KV.kv_get(key_bytes, 3)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(stored, llam(found) =>
-    case+ library_content(found) of
+  $P.and_then<$KV.kv_lookup><int>(stored, llam(found) =>
+    case+ kv_library_content(found) of
     | ~LibraryNone() => $P.ret<int>(0)
     (* said, with why, and never saved over (#174) *)
     | ~LibraryFailed(why) => let val () = _read_failed(why, "idb_get") in $P.ret<int>(0) end
@@ -2708,18 +2800,18 @@ in
             val batch = batch_add_index(_batch_of(planned, BatchNone()), index)
             val committing = batch_commit(batch)
           in
-            $P.and_then<$IDB.stored><int>(committing, llam(status) =>
-              case+ status of
-              | $IDB.Stored() => let
+            $P.and_then<kv_written><int>(committing, llam(written) =>
+              case+ written of
+              | ~KvKept() => let
                   val () = _shadows_of(planned)
                   val () = index_shadow_put(IndexShadow(index))
                 in $P.ret<int>(count) end
               (* the records are not there: nothing is written piecemeal over a
-                 library that has not been converted *)
-              | $IDB.NotStored() => let
+                 library that has not been converted; why, as kv said it, is the failure's text *)
+              | ~KvNotKept(found) => let
                   val () = _pending_free(planned)
                   val () = index_image_free(index)
-                  val () = _failed_unexpected("converting the old library: its records were not stored")
+                  val () = _read_failed(found, "kv_write_all")
                 in $P.ret<int>(count) end)
           end
       end)
@@ -2902,6 +2994,15 @@ implement lib_retry_begin () =
   | RetryOffered() => let val () = !_retry_spent := true in RetryOffered() end
   | RetryNotOffered() => RetryNotOffered()
 
+(* The records could not be moved to the app's files (keyword: kv-store, quire#1459): the library is not read,
+   its failure is said as a read's, and no Try again is offered, since a read now would read a copy that did not
+   end; the next start copies again *)
+#pub fn lib_not_moved (found: failure_found): void
+
+implement lib_not_moved (found) = let
+  val () = !_retry_spent := true
+in _read_failed(found, "store_move") end
+
 (* ============================================================
    Setting unreadable records aside
    ============================================================ *)
@@ -2912,6 +3013,19 @@ implement lib_retry_begin () =
 
 implement lib_aside_count () = !_aside_count
 
+(* What a press of Set aside came to: the library could not be read, or how
+   many records were set aside and how many no longer needed it (one that
+   reads by now or is gone: in the app, a set aside the journal's replay
+   finished, keyword kv-journal) *)
+datavtype aside_tally =
+  | AsideUnread
+  | AsideTally of (int, int)
+
+implement $P.dispose<aside_tally>(tally) =
+  case+ tally of
+  | ~AsideUnread() => ()
+  | ~AsideTally(_, _) => ()
+
 (* One if the record was set aside *)
 fn _aside_added (result: aside_result): int =
   case+ result of
@@ -2920,22 +3034,31 @@ fn _aside_added (result: aside_result): int =
   | AsideNewer() => 0
   | AsideFailed() => 0
 
+(* One if the record no longer needs to be set aside *)
+fn _aside_cleared (result: aside_result): int =
+  case+ result of
+  | AsideDone() => 0
+  | AsideNotNeeded() => 1
+  | AsideNewer() => 0
+  | AsideFailed() => 0
+
 (* Each book of stored whose record cannot be used set aside, one
-   transaction each; the promise resolves with how many were *)
-fun _aside_books {count:nat} .<count>. (stored: stored_books(count), done: int): $P.promise(int, $P.Chained) =
+   transaction each; the promise resolves with how many were, and how many
+   no longer needed it *)
+fun _aside_books {count:nat} .<count>. (stored: stored_books(count), done: int, cleared: int): $P.promise(aside_tally, $P.Chained) =
   case+ stored of
-  | ~StoredNone() => $P.ret<int>(done)
+  | ~StoredNone() => $P.ret<aside_tally>(AsideTally(done, cleared))
   | ~StoredSome(one, rest) =>
     (case+ one of
      | ~WholeBook(_, _, image) => let
          val () = book_image_free(image)
-       in _aside_books(rest, done) end
+       in _aside_books(rest, done, cleared) end
      | ~LossyBook(_, _, image) => let
          val () = book_image_free(image)
-       in _aside_books(rest, done) end
+       in _aside_books(rest, done, cleared) end
      | ~EmptiedBook(_, _, image) => let
          val () = book_image_free(image)
-       in _aside_books(rest, done) end
+       in _aside_books(rest, done, cleared) end
      | ~UnusableBook(id_high, id_low, why) => let
          val settable = (case+ why of
            | UnusableNewer() => false
@@ -2943,23 +3066,21 @@ fun _aside_books {count:nat} .<count>. (stored: stored_books(count), done: int):
            | UnusableNotQuire() => true): bool
        in
          if settable then
-           $P.and_then<aside_result><int>(libstore_set_aside_book(id_high, id_low), llam(result) =>
-             _aside_books(rest, done + _aside_added(result)))
-         else _aside_books(rest, done)
+           $P.and_then<aside_result><aside_tally>(libstore_set_aside_book(id_high, id_low), llam(result) =>
+             _aside_books(rest, done + _aside_added(result), cleared + _aside_cleared(result)))
+         else _aside_books(rest, done, cleared)
        end)
 
 (* The collections' record, then each book's, set aside when it cannot be
    used. Every record is read again in the transaction that sets it aside,
    so a record that reads by now, or a newer Quire's, is left. Resolves
-   with how many were set aside, and -1 when the library could not be read
-   to find them *)
-#pub fn lib_set_aside (): $P.promise(int, $P.Chained)
-
-implement lib_set_aside () =
-  $P.and_then<library_read><int>(libstore_read(), llam(read) =>
+   with the tally, AsideUnread when the library could not be read to find
+   them *)
+fn lib_set_aside (): $P.promise(aside_tally, $P.Chained) =
+  $P.and_then<library_read><aside_tally>(libstore_read(), llam(read) =>
     case+ read of
-    | ~ReadFailed(found) => let val () = failure_found_free(found) in $P.ret<int>(~1) end
-    | ~ReadNothing() => $P.ret<int>(0)
+    | ~ReadFailed(found) => let val () = failure_found_free(found) in $P.ret<aside_tally>(AsideUnread()) end
+    | ~ReadNothing() => $P.ret<aside_tally>(AsideTally(0, 0))
     | ~ReadLibrary(index, stored, _) =>
       (case+ index of
        | ~UnusableIndex(why) => let
@@ -2969,13 +3090,13 @@ implement lib_set_aside () =
              | UnusableNotQuire() => true): bool
          in
            if settable then
-             $P.and_then<aside_result><int>(libstore_set_aside_index(), llam(result) =>
-               _aside_books(stored, _aside_added(result)))
-           else _aside_books(stored, 0)
+             $P.and_then<aside_result><aside_tally>(libstore_set_aside_index(), llam(result) =>
+               _aside_books(stored, _aside_added(result), _aside_cleared(result)))
+           else _aside_books(stored, 0, 0)
          end
        | other => let
            val () = stored_index_free(other)
-         in _aside_books(stored, 0) end))
+         in _aside_books(stored, 0, 0) end))
 
 (* Settings' row on what cannot be read: shown while there is something to
    set aside, or to say what was set aside *)
@@ -2992,20 +3113,22 @@ implement lib_aside_show () =
   in ui_show("settings-set-aside", false) end
   else ui_show("settings-aside", false)
 
-(* Set aside was pressed: what was set aside is counted off, and said *)
+(* Set aside was pressed: what was set aside, and what no longer needs it, is
+   counted off, and said *)
 #pub fn lib_aside_run (): void
 
 implement lib_aside_run () =
-  $P.finish<int>(lib_set_aside(), llam(done) => let
-    val () = (if done < 0 then notice_say(AsideNotRead())
-      else if done < !_aside_count then notice_say(AsideIncomplete())
-      else ())
-    val () = (if done > 0 then let
+  $P.finish<aside_tally>(lib_set_aside(), llam(tally) =>
+    case+ tally of
+    | ~AsideUnread() => let
+        val () = notice_say(AsideNotRead())
+      in lib_aside_show() end
+    | ~AsideTally(done, cleared) => let
+        val () = (if done + cleared < !_aside_count then notice_say(AsideIncomplete()) else ())
         val () = !_aside_done := !_aside_done + done
-        val left = !_aside_count - done
-      in !_aside_count := (if left > 0 then left else 0) end
-      else ())
-  in lib_aside_show() end)
+        val left = !_aside_count - done - cleared
+        val () = !_aside_count := (if left > 0 then left else 0)
+      in lib_aside_show() end)
 
 (* ============================================================
    The search query
@@ -3180,11 +3303,11 @@ fn _show_cover {base_len:pos | base_len <= 16}{index:nat}
   (base: string base_len, index: int index, id_high: int, id_low: int, cover: image_type, generation: int): void = let
   val key = lib_key(99, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $IDB.idb_get(key_bytes, 15)
+  val stored = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(stored, llam(found) =>
-    case+ lookup_content(found) of
+  $P.finish<$KV.kv_lookup>(stored, llam(found) =>
+    case+ kv_lookup_content(found) of
     | ~NoStoredContent() => ()
     (* the placeholder, as for a book without a cover *)
     | ~ContentUnreadable() => ()
@@ -3314,11 +3437,11 @@ implement lib_a11y_show (id_high, id_low) = let
   val () = ui_clear("book-info-a11y-list")
   val key = lib_key(121, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $IDB.idb_get(key_bytes, 15)
+  val stored = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(stored, llam(found) =>
-    case+ lookup_content(found) of
+  $P.finish<$KV.kv_lookup>(stored, llam(found) =>
+    case+ kv_lookup_content(found) of
     | ~NoStoredContent() => let
         (* imported before this was read *)
         val _ = _a11y_line(0, "Import this book's file again to see its accessibility information.")
@@ -3349,11 +3472,11 @@ end
 implement lib_show_cover_in (id, id_high, id_low, cover) = let
   val key = lib_key(99, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $IDB.idb_get(key_bytes, 15)
+  val stored = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(stored, llam(found) =>
-    case+ lookup_content(found) of
+  $P.finish<$KV.kv_lookup>(stored, llam(found) =>
+    case+ kv_lookup_content(found) of
     | ~NoStoredContent() => ()
     | ~ContentUnreadable() => ()
     | ~StoredContent(owner, buf, n) => let
@@ -3680,11 +3803,11 @@ fn _install_hint_show (): void =
 #pub fn lib_install_hint_load (): void
 implement lib_install_hint_load () = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_install_hint_key())
-  val stored = $IDB.idb_get(key_bytes, 12)
+  val stored = $KV.kv_get(key_bytes, 12)
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.finish<$IDB.lookup>(stored, llam(found) => let
-    val () = (case+ lookup_bytes(found) of
+  $P.finish<$KV.kv_lookup>(stored, llam(found) => let
+    val () = (case+ kv_lookup_bytes(found) of
       | ~NothingStored() => !_install_hint_dismissed := false
       (* taken as dismissed: a hint each session would nag *)
       | ~StoredUnreadable() => !_install_hint_dismissed := true
@@ -3701,7 +3824,7 @@ implement lib_install_hint_dismiss () = let
   val @(value_frozen, value_bytes) = $A.freeze<byte>(value)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_install_hint_key())
   (* ignored: a dismissal not stored only shows the hint once more *)
-  val () = $P.finish<$IDB.stored>($IDB.idb_put(key_bytes, 12, value_bytes, 1), llam(_) => ())
+  val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 12, value_bytes, 1), llam(stored) => kv_stored_free(stored))
   val () = release_bytes(key_frozen, key_bytes)
   val () = release_bytes(value_frozen, value_bytes)
 in _install_hint_show() end

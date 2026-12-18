@@ -23,6 +23,7 @@ staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
   | QNote                    (* a note: Cancel, Save *)
   | QNewCollection           (* a new collection's name: Cancel, Create *)
   | QRenameCollection        (* a collection's name: Cancel, Rename *)
+  | QRestoreBackup           (* a backup the device kept, found when the library's records are gone: Cancel, Restore (keyword: store-restore) *)
 
 (* What the dialog asks. A Harmful question's title, text, second
    button and its red marking all come from its harm (_harm_words,
@@ -103,6 +104,7 @@ fn _buttons (asked: !ask): @(lit, lit, tone) =
   | Harmless(QNote()) => @(dismiss_label(DismissQuestion()), "Save", Plain)
   | Harmless(QNewCollection()) => @(dismiss_label(DismissQuestion()), "Create", Plain)
   | Harmless(QRenameCollection()) => @(dismiss_label(DismissQuestion()), "Rename", Plain)
+  | Harmless(QRestoreBackup()) => @(dismiss_label(DismissQuestion()), "Restore", Plain)
   | Harmful(the_harm) => let val @(_, _, verb) = _harm_words(the_harm) in @(dismiss_label(DismissQuestion()), verb, Danger(the_harm)) end
 
 fn _show {title_len:pos | title_len < 256} (asked: ask, title: string title_len): $P.promise(reply, $P.Pending) = let

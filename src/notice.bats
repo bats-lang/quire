@@ -15,11 +15,15 @@
 staload "ui.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload CB = "wasm.bats-packages.dev/bridge/src/clipboard.sats"
 staload "version.sats"
 staload "mem.sats"
+staload "device.sats"
+staload SE = "wasm.bats-packages.dev/bridge/src/storage_estimate.sats"
+staload PI = "wasm.bats-packages.dev/bridge/src/package_info.sats"
 
 (* Where the error banner sits: at the top of the window (the reader with
    its bars away, and before any view is shown), in the library's flow
@@ -84,8 +88,16 @@ in ui_show("error-report", shown) end
    Android apps attach diagnostics from their settings: a settings or
    About place, not the alert): a later failure's details replace them, and
    they are held in memory only, never stored *)
+(* The failure whose report ends with the device's facts, made again as each fact is answered (keyword: device-facts,
+   quire#1479): none once any other report replaces it *)
+typedef failure_name = [n:pos | n < 64] string n
+
+val _loss_reported = ref<bool>(false)
+val _loss_name = ref<failure_name>("LibraryLost")
+
 fn _details_set (held: details): void = let
   val shown = (case+ held of Details(_, _) => true | NoDetails() => false): bool
+  val () = !_loss_reported := false
   val () = _details_free(_details_swap(held))
 in _details_buttons(shown) end
 
@@ -556,7 +568,6 @@ fn _host (): host = if $BAPP.is_native_platform() then InApp() else InBrowser()
   | CataloguesNotRead
   | DictionariesNotRead
   | AnnotationsNotRead
-  | BookFileLost
   | BookStorageFailed
   | BookReplacedElsewhere
   | PartNotRead
@@ -581,6 +592,8 @@ fn _host (): host = if $BAPP.is_native_platform() then InApp() else InBrowser()
   | SelectionNotEnded
   | WordsNotStored
   | WordsFull
+  (* the library's records are gone and no backup was found to restore (keyword: store-restore, quire#1460) *)
+  | LibraryLost
 
 (* What failed to a file or book that has a name *)
 #pub datatype named_failure =
@@ -606,6 +619,7 @@ fn _host (): host = if $BAPP.is_native_platform() then InApp() else InBrowser()
   | ReopenQuire
   | LibraryScreenSays
   | ImportAgain
+  | ReplaceDamagedCopy
   | OtherChapterOrReplace
   | ChooseAnotherFile
   | UpdateQuire
@@ -632,7 +646,6 @@ fn remedy_of (failed: failure): remedy =
   | CataloguesNotRead() => ReopenQuire()
   | DictionariesNotRead() => ReopenQuire()
   | AnnotationsNotRead() => ReopenQuire()
-  | BookFileLost() => ImportAgain()
   | BookStorageFailed() => OpenAgain()
   | BookReplacedElsewhere() => ReopenForNewFile()
   | PartNotRead() => OtherChapterOrReplace()
@@ -657,6 +670,7 @@ fn remedy_of (failed: failure): remedy =
   | SelectionNotEnded() => TapToEndSelection()
   | WordsNotStored() => ReopenQuire()
   | WordsFull() => DeleteSomeWords()
+  | LibraryLost() => RestoreBackup()
 
 fn named_remedy_of (failed: named_failure): remedy =
   case+ failed of
@@ -688,6 +702,7 @@ fn named_remedy_of (failed: named_failure): remedy =
 datatype detail_source =
   | FromFailureAlone
   | FromRecordNotes
+  | FromStores
   | NothingToReport
 
 fn detail_source_of (failed: failure): detail_source =
@@ -698,7 +713,6 @@ fn detail_source_of (failed: failure): detail_source =
   | CataloguesNotRead() => FromFailureAlone()
   | DictionariesNotRead() => FromFailureAlone()
   | AnnotationsNotRead() => FromFailureAlone()
-  | BookFileLost() => FromFailureAlone()
   | BookStorageFailed() => FromFailureAlone()
   | BookReplacedElsewhere() => FromFailureAlone()
   | PartNotRead() => FromFailureAlone()
@@ -723,6 +737,7 @@ fn detail_source_of (failed: failure): detail_source =
   | SelectionNotEnded() => NothingToReport()
   | WordsNotStored() => FromFailureAlone()
   | WordsFull() => NothingToReport()
+  | LibraryLost() => FromStores()
 
 (* The failure's name in the details: the constructor's, as an issue can
    search it *)
@@ -734,7 +749,6 @@ fn _failure_name (failed: failure): [n:pos | n < 64] string n =
   | CataloguesNotRead() => "CataloguesNotRead"
   | DictionariesNotRead() => "DictionariesNotRead"
   | AnnotationsNotRead() => "AnnotationsNotRead"
-  | BookFileLost() => "BookFileLost"
   | BookStorageFailed() => "BookStorageFailed"
   | BookReplacedElsewhere() => "BookReplacedElsewhere"
   | PartNotRead() => "PartNotRead"
@@ -759,6 +773,7 @@ fn _failure_name (failed: failure): [n:pos | n < 64] string n =
   | SelectionNotEnded() => "SelectionNotEnded"
   | WordsNotStored() => "WordsNotStored"
   | WordsFull() => "WordsFull"
+  | LibraryLost() => "LibraryLost"
 
 fn _named_failure_name (failed: named_failure): [n:pos | n < 64] string n =
   case+ failed of
@@ -815,7 +830,6 @@ fn _what_put {l:agz}{at:nat | at <= 512}
   | CataloguesNotRead() => _put_text(out, 512, at, "Quire could not read your catalogues, so changes to them will not be saved")
   | DictionariesNotRead() => _put_text(out, 512, at, "Quire could not read your dictionaries, so changes to them will not be saved")
   | AnnotationsNotRead() => _put_text(out, 512, at, "This book's highlights and notes could not be read, so new ones cannot be made and the old ones are kept")
-  | BookFileLost() => _put_text(out, 512, at, "This book's file could not be read")
   | BookStorageFailed() => _put_text(out, 512, at, "This book could not be read from storage")
   | BookReplacedElsewhere() => _put_text(out, 512, at, "This book was replaced with another file in another tab, so Quire stopped reading the old one and went back to the library")
   | PartNotRead() =>
@@ -854,6 +868,7 @@ fn _what_put {l:agz}{at:nat | at <= 512}
   | SelectionNotEnded() => _put_text(out, 512, at, "The highlight was saved, but the selection could not be cleared")
   | WordsNotStored() => _put_text(out, 512, at, "This word could not be kept in your words")
   | WordsFull() => _put_text(out, 512, at, "This word was not kept: your words are full")
+  | LibraryLost() => _put_text(out, 512, at, "Your library is no longer stored on this device: Quire found none of its books here, and the device kept no backup of it")
 
 (* What happened to the file or book named, after its name *)
 fn _named_what_put {l:agz}{at:nat | at <= 512}
@@ -884,6 +899,7 @@ fn _remedy_put {l:agz}{at:nat | at <= 512}
   | ReopenQuire() => _put_text(out, 512, at, ". Reopen Quire to try again.")
   | LibraryScreenSays() => _put_text(out, 512, at, ". The library screen says why and what to do; then open or share the book again.")
   | ImportAgain() => _put_text(out, 512, at, ". Import the book again and choose Replace when Quire says it is already in your library.")
+  | ReplaceDamagedCopy() => _put_text(out, 512, at, ". The copy Quire stored is damaged: import the book again from the file you have and choose Replace when Quire says it is already in your library.")
   | OtherChapterOrReplace() => _put_text(out, 512, at, ". Choose another chapter in the contents, or import the book again and choose Replace.")
   | ChooseAnotherFile() => _put_text(out, 512, at, ". Choose another file, or get the book again from where you had it.")
   | UpdateQuire() => _put_text(out, 512, at, ". Update Quire.")
@@ -910,6 +926,7 @@ fn _reopens (next: remedy): bool =
   | ReopenQuire() => true
   | LibraryScreenSays() => false
   | ImportAgain() => false
+  | ReplaceDamagedCopy() => false
   | OtherChapterOrReplace() => false
   | ChooseAnotherFile() => false
   | UpdateQuire() => false
@@ -951,6 +968,140 @@ fn _put_listed {l:agz}{at:nat | at <= DETAILS_MAX}
       val () = $A.free<byte>(text)
     in stop end
 
+(* Which stores held anything when a book's file was found gone (keyword:
+   store-lost, quire#1449): the library's records as many as are loaded, and
+   what the start's reads of the settings and of the kept view found. A
+   whole store lost shows as none of them held; one book's file lost as all
+   of them held *)
+#pub datatype store_found = StoreHeld | StoreEmpty | StoreUnread
+
+val _settings_found = ref<store_found>(StoreUnread())
+val _view_found = ref<store_found>(StoreUnread())
+val _records_held = ref<int>(0)
+
+#pub fn notice_settings_found (found: store_found): void
+implement notice_settings_found (found) = !_settings_found := found
+
+#pub fn notice_view_found (found: store_found): void
+implement notice_view_found (found) = !_view_found := found
+
+(* Why a stored book could not be reopened, one constructor for each cause a reopen can answer (quire#1448), indexed by
+   the number of the outcome it says (`book_opening` in src/import.bats has the same numbers), so a cause said as another
+   does not type-check (tests/static/reject/reopen-said-folded). Its words, its next step and its name are three total
+   matches, as a failure's are *)
+#pub datatype reopen_failure(int) =
+  | BookFileLost(2) of ()
+  | BookFileEmptied(3) of ()
+  | StoredNoContainer(4) of ()
+  | StoredSplit(5) of ()
+  | StoredCompression(6) of ()
+  | StoredContainerDamaged(7) of ()
+  | StoredNoPackagePath(8) of ()
+  | StoredNoPackage(9) of ()
+  | StoredPackageDamaged(10) of ()
+
+(* A stored book could not be reopened, for the cause failed; records is how many records the library holds *)
+#pub fn notice_say_reopen {c:int} (failed: reopen_failure(c), records: int): void
+
+(* The next step of a failed reopen, by the number of its cause: import again only for a file not stored (2), replace
+   the stored copy for a cause of a stored file (3 to 10), so a cause given the other's step does not type-check
+   (tests/static/reject/reopen-remedy-folded) *)
+datatype reopen_remedy(int) =
+  | ReopenImportAgain(2) of ()
+  | {c:int | 3 <= c; c <= 10} ReopenReplaceCopy(c) of ()
+
+(* Not stored: the file is gone, so the book is imported again; any other cause: the stored copy is there and damaged,
+   so it is replaced from the reader's own file *)
+fn _reopen_remedy_of {c:int} (failed: reopen_failure(c)): reopen_remedy(c) =
+  case+ failed of
+  | BookFileLost() => ReopenImportAgain()
+  | BookFileEmptied() => ReopenReplaceCopy()
+  | StoredNoContainer() => ReopenReplaceCopy()
+  | StoredSplit() => ReopenReplaceCopy()
+  | StoredCompression() => ReopenReplaceCopy()
+  | StoredContainerDamaged() => ReopenReplaceCopy()
+  | StoredNoPackagePath() => ReopenReplaceCopy()
+  | StoredNoPackage() => ReopenReplaceCopy()
+  | StoredPackageDamaged() => ReopenReplaceCopy()
+
+fn _reopen_remedy_said {c:int} (next: reopen_remedy(c)): remedy =
+  case+ next of
+  | ReopenImportAgain() => ImportAgain()
+  | ReopenReplaceCopy() => ReplaceDamagedCopy()
+
+(* A cause's words, with the number of the cause written beside them in the same arm, so the words of one cause given
+   for another do not type-check (tests/static/reject/reopen-words-folded): its name in the details (the constructor's,
+   as an issue can search it), and what happened, without its next step and without a final period *)
+fn _reopen_words {c:int} (failed: reopen_failure(c)): [n,w:pos | n < 64; w < 256] @(int c, string n, string w) =
+  case+ failed of
+  | BookFileLost() => @(2, "BookFileLost", "This book's file is not in Quire's storage, so it could not be opened")
+  | BookFileEmptied() => @(3, "BookFileEmptied", "This book's stored file is empty, so it could not be opened")
+  | StoredNoContainer() => @(4, "StoredNoContainer", "This book's stored file is no longer an EPUB: it has no container.xml")
+  | StoredSplit() => @(5, "StoredSplit", "This book's stored file reads as a zip split into segments, which an EPUB may not be")
+  | StoredCompression() => @(6, "StoredCompression", "This book's stored file has a file compressed in a way an EPUB may not use (only Deflate or none)")
+  | StoredContainerDamaged() => @(7, "StoredContainerDamaged", "This book's stored file has a damaged container.xml")
+  | StoredNoPackagePath() => @(8, "StoredNoPackagePath", "This book's stored file names no package document (.opf)")
+  | StoredNoPackage() => @(9, "StoredNoPackage", "This book's stored file has no package document (.opf)")
+  | StoredPackageDamaged() => @(10, "StoredPackageDamaged", "This book's stored file has a damaged package document (.opf)")
+
+(* The library's records are gone and no backup was found to restore: the report names each store and what it
+   held (keyword: store-restore, quire#1460); records is how many records the library holds *)
+#pub fn notice_say_library_lost (records: int): void
+
+fn _put_found {l:agz}{at:nat | at <= DETAILS_MAX}
+  (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, found: store_found): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop =
+  case+ found of
+  | StoreHeld() => _put_detail(out, at, "held")
+  | StoreEmpty() => _put_detail(out, at, "empty")
+  | StoreUnread() => _put_detail(out, at, "unread")
+
+(* The device's facts (keyword: device-facts, quire#1479): each the words device.bats made of its atom's outcome, as
+   it was when the loss was found, or being read until it is answered; none before any loss *)
+datavtype fact_held = FactNone | FactHeld of device_text
+
+fn _fact_free (held: fact_held): void =
+  case+ held of
+  | ~FactNone() => ()
+  | ~FactHeld(text) => device_text_free(text)
+
+val _storage_fact = ref<fact_held>(FactNone())
+val _webview_fact = ref<fact_held>(FactNone())
+val _app_fact = ref<fact_held>(FactNone())
+
+(* Which reading of the facts is the newest: the answers of an older one are let go *)
+val _facts_reading = ref<int>(0)
+
+fn _fact_swap (slot: ref(fact_held), held: fact_held): fact_held = let
+  var previous: fact_held = held
+  val () = ref_exch_elt<fact_held>(slot, previous)
+in previous end
+
+fn _put_fact {l:agz}{at:nat | at <= DETAILS_MAX}
+  (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, slot: ref(fact_held)): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop =
+  case+ _fact_swap(slot, FactNone()) of
+  | ~FactNone() => at
+  | ~FactHeld(text) => let
+      val @DeviceText(bytes, n) = text
+      val stop = _put_bytes(out, at, bytes, n, 0)
+      prval () = fold@(text)
+      val () = _fact_free(_fact_swap(slot, FactHeld(text)))
+    in stop end
+
+fn _put_device {l:agz}{at:nat | at <= DETAILS_MAX}
+  (out: !$A.arr(byte, l, DETAILS_MAX), at: int at): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop = let
+  val at = _put_fact(out, at, _storage_fact)
+  val at = _put_fact(out, at, _webview_fact)
+in _put_fact(out, at, _app_fact) end
+
+fn _put_stores {l:agz}{at:nat | at <= DETAILS_MAX}
+  (out: !$A.arr(byte, l, DETAILS_MAX), at: int at): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop = let
+  val at = _put_counted(out, at, "\nLibrary records:", !_records_held, true)
+  val at = _put_detail(out, at, "\nSettings: ")
+  val at = _put_found(out, at, !_settings_found)
+  val at = _put_detail(out, at, "\nKept view: ")
+  val at = _put_found(out, at, !_view_found)
+in _put_device(out, at) end
+
 fn _put_records {l:agz}{at:nat | at <= DETAILS_MAX}
   (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, source: detail_source)
   : [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop =
@@ -963,6 +1114,7 @@ fn _put_records {l:agz}{at:nat | at <= DETAILS_MAX}
       val at = _put_unlisted(out, at, seen)
       val () = !_notes_seen := 0
     in at end
+  | FromStores() => _put_stores(out, at)
   | FromFailureAlone() => at
   | NothingToReport() => at
 
@@ -975,13 +1127,8 @@ fn _put_records {l:agz}{at:nat | at <= DETAILS_MAX}
    are sending before they send it (Firefox's about:support and Signal's
    debug log both say what a report holds; neither holds the user's
    content) *)
-fn _report_make {name_len:pos | name_len < 64}
-  (name: string name_len, part: int, file_name_len: int, source: detail_source): bool =
-  if (case+ source of
-    | NothingToReport() => true
-    | FromFailureAlone() => false
-    | FromRecordNotes() => false): bool then false
-  else let
+fn _report_of {name_len:pos | name_len < 64}
+  (name: string name_len, part: int, file_name_len: int, source: detail_source): details = let
       val out = $A.alloc<byte>(DETAILS_MAX)
       val at = _put_detail(out, 0, "Quire ")
       val at = _put_detail(out, at, quire_version())
@@ -994,9 +1141,61 @@ fn _report_make {name_len:pos | name_len < 64}
       val at = _put_detail(out, at, "\nThis holds only the above and, for records, their ids, sizes and first bytes: no book text, titles or passwords.")
       val at = _put_records(out, at, source)
       val at = _details_end(out, at)
-      val () = (if at > 0 then _details_set(Details(out, at))
-        else let val () = $A.free<byte>(out) in _details_set(NoDetails()) end)
-    in true end
+    in
+      if at > 0 then Details(out, at)
+      else let val () = $A.free<byte>(out) in NoDetails() end
+    end
+
+fn _report_make {name_len:pos | name_len < 64}
+  (name: string name_len, part: int, file_name_len: int, source: detail_source): bool =
+  if (case+ source of
+    | NothingToReport() => true
+    | FromFailureAlone() => false
+    | FromRecordNotes() => false
+    | FromStores() => false): bool then false
+  else let
+    val () = _details_set(_report_of(name, part, file_name_len, source))
+  in true end
+
+(* The report of a lost store, which its device's facts end: made again as each fact is answered *)
+fn _loss_report_make {name_len:pos | name_len < 64} (name: string name_len): bool = let
+  val () = _details_set(_report_of(name, 0, ~1, FromStores()))
+  val () = !_loss_name := name
+  val () = !_loss_reported := true
+in true end
+
+(* A fact answered: kept, when it is of the newest reading, and the loss report made again with it, in place (its
+   banner's buttons as they are) *)
+fn _fact_said (slot: ref(fact_held), reading: int, text: device_text): void =
+  if reading <> !_facts_reading then device_text_free(text)
+  else let
+    val () = _fact_free(_fact_swap(slot, FactHeld(text)))
+  in
+    if !_loss_reported then _details_free(_details_swap(_report_of(!_loss_name, 0, ~1, FromStores()))) else ()
+  end
+
+(* The facts read when a loss is found: each said being read, then its atom's presence checked and, where there is
+   one, its answer asked *)
+fn _facts_read (): void = let
+  val reading = !_facts_reading + 1
+  val () = !_facts_reading := reading
+  val () = _fact_free(_fact_swap(_storage_fact, FactHeld(device_storage_pending())))
+  val () = _fact_free(_fact_swap(_webview_fact, FactHeld(device_webview_pending())))
+  val () = _fact_free(_fact_swap(_app_fact, FactHeld(device_app_pending())))
+  val () = (case+ device_storage_presence($SE.storage_estimate_available()) of
+    | ~DeviceSaid(text) => _fact_said(_storage_fact, reading, text)
+    | ~DeviceAsk() => $P.finish<$SE.estimate_answer>($SE.storage_estimate_answer(), llam(answer) =>
+        _fact_said(_storage_fact, reading, device_storage_answer(answer))))
+  val () = (case+ device_webview_presence($PI.webview_package_available()) of
+    | ~DeviceSaid(text) => _fact_said(_webview_fact, reading, text)
+    | ~DeviceAsk() => $P.finish<$PI.webview_package_outcome>($PI.webview_package_answer(), llam(outcome) =>
+        _fact_said(_webview_fact, reading, device_webview_answer(outcome))))
+in
+  case+ device_app_presence($PI.app_package_available()) of
+  | ~DeviceSaid(text) => _fact_said(_app_fact, reading, text)
+  | ~DeviceAsk() => $P.finish<$PI.app_package_outcome>($PI.app_package_answer(), llam(outcome) =>
+      _fact_said(_app_fact, reading, device_app_answer(outcome)))
+end
 
 (* The error banner, saying what failed and what to do next (the one
    place the reader's words for a failure are made, #360) *)
@@ -1017,6 +1216,34 @@ fn _say (failed: failure, part: int): void = let
 in _error_buf_with(out, at, _reopens(next), reported) end
 
 implement notice_say (failed) = _say(failed, 0)
+
+(* A failure whose report names the stores, with the count of the library's records it gives *)
+fn _say_stores (failed: failure, records: int): void = let
+  val () = !_records_held := records
+  val () = _facts_read()
+  val where_ = _host()
+  val next = remedy_of(failed)
+  val reported = _loss_report_make(_failure_name(failed))
+  val out = $A.alloc<byte>(512)
+  val at = _what_put(out, 0, failed, where_, 0)
+  val at = _remedy_put(out, at, next, where_)
+in _error_buf_with(out, at, _reopens(next), reported) end
+
+implement notice_say_library_lost (records) = _say_stores(LibraryLost(), records)
+
+(* The report says the cause and which stores held anything (store-lost): a store lost across the board shows with
+   any cause *)
+implement notice_say_reopen (failed, records) = let
+  val () = !_records_held := records
+  val where_ = _host()
+  val next = _reopen_remedy_said(_reopen_remedy_of(failed))
+  val @(_, name, what) = _reopen_words(failed)
+  val () = _facts_read()
+  val reported = _loss_report_make(name)
+  val out = $A.alloc<byte>(512)
+  val at = _put_text(out, 512, 0, what)
+  val at = _remedy_put(out, at, next, where_)
+in _error_buf_with(out, at, _reopens(next), reported) end
 
 implement notice_say_part (chapter) = _say(PartNotRead(), chapter)
 
@@ -1055,7 +1282,30 @@ val _save_failure_told = ref<bool>(false)
    book, and says to free space too): it waits for a later failure *)
 #pub fn save_failed (): void
 
-#pub fn save_checked {s:$P.promise_state} (saving: $P.promise($IDB.stored, s)): void
+(* An answer of kv's write, freed: bridge's own disposer is not seen from here, so each constructor is named
+   (keyword: kv-store, quire#1458) *)
+#pub fn kv_stored_free (stored: $KV.kv_stored): void
+
+fn _said_free (said: $R.option([n:nat] $BD.dblob(n))): void =
+  case+ said of
+  | ~$R.some(blob) => $BD.blob_free(blob)
+  | ~$R.none() => ()
+
+implement kv_stored_free (stored) =
+  case+ stored of
+  | ~$KV.KvStored() => ()
+  | ~$KV.KvNotStoredIdb() => ()
+  | ~$KV.KvWriteNotHere() => ()
+  | ~$KV.KvWriteRejected(said) => _said_free(said)
+  | ~$KV.KvRenameRejected(said) => _said_free(said)
+  | ~$KV.KvWriteThrown(said) => _said_free(said)
+  | ~$KV.KvBatchMalformed() => ()
+  | ~$KV.KvJournalMalformed() => ()
+  | ~$KV.KvWriteUnexpected(_) => ()
+
+(* Ends a write through bridge's kv (keyword: kv-store, quire#1458): each write that was not kept is said as
+   save_failed says it, once a session; that message names no cause, so what the plugin said is freed with it *)
+#pub fn kv_save_checked {s:$P.promise_state} (saving: $P.promise($KV.kv_stored, s)): void
 
 implement save_failed () =
   if !_save_failure_told then ()
@@ -1064,10 +1314,17 @@ implement save_failed () =
     val () = !_save_failure_told := true
   in notice_say(StorageFull()) end
 
-implement save_checked (saving) = $P.finish<$IDB.stored>(saving, llam(status) =>
+implement kv_save_checked (saving) = $P.finish<$KV.kv_stored>(saving, llam(status) =>
   case+ status of
-  | $IDB.Stored() => ()
-  | $IDB.NotStored() => save_failed())
+  | ~$KV.KvStored() => ()
+  | ~$KV.KvNotStoredIdb() => save_failed()
+  | ~$KV.KvWriteNotHere() => save_failed()
+  | ~$KV.KvWriteRejected(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvRenameRejected(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvWriteThrown(said) => let val () = _said_free(said) in save_failed() end
+  | ~$KV.KvBatchMalformed() => save_failed()
+  | ~$KV.KvJournalMalformed() => save_failed()
+  | ~$KV.KvWriteUnexpected(_) => save_failed())
 
 (* How long the copy status stays, in milliseconds *)
 #define COPIED_SHOWN 2000

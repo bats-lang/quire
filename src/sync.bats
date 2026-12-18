@@ -30,10 +30,13 @@ staload "wordsjson.sats"
 staload "wordstore.sats"
 staload "stats.sats"
 staload "backup.sats"
+staload "modal.sats"
 staload "jsonio.sats"
 staload "mem.sats"
 staload "clock.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload "unreadable.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "storage.sats"
 staload FE = "wasm.bats-packages.dev/bridge/src/fetch.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
@@ -368,7 +371,7 @@ fn _choice_save (kind: store_kind): void = let
   val () = $A.write_byte(choice, 4, _kind_code(kind))
   val @(choice_frozen, choice_bytes) = $A.freeze<byte>(choice)
   val @(choice_key_frozen, choice_key_bytes) = $A.freeze<byte>(_choice_key())
-  val () = save_checked($IDB.idb_put(choice_key_bytes, 4, choice_bytes, 5))
+  val () = kv_save_checked($KV.kv_put(choice_key_bytes, 4, choice_bytes, 5))
   val () = release_bytes(choice_key_frozen, choice_key_bytes)
 in release_bytes(choice_frozen, choice_bytes) end
 
@@ -394,7 +397,7 @@ fn _store_save (): void =
       val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
       val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, record_len)
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_fastmail_key())
-      val () = save_checked($IDB.idb_put(key_bytes, 13, used, record_len))
+      val () = kv_save_checked($KV.kv_put(key_bytes, 13, used, record_len))
       val () = release_bytes(key_frozen, key_bytes)
       val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
       val () = release_bytes(record_frozen, record_bytes)
@@ -409,7 +412,7 @@ fn _store_save (): void =
       val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
       val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, 6 + refresh_len)
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_dropbox_key())
-      val () = save_checked($IDB.idb_put(key_bytes, 12, used, 6 + refresh_len))
+      val () = kv_save_checked($KV.kv_put(key_bytes, 12, used, 6 + refresh_len))
       val () = release_bytes(key_frozen, key_bytes)
       val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
       val () = release_bytes(record_frozen, record_bytes)
@@ -424,7 +427,7 @@ fn _store_save (): void =
       val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
       val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, 6 + account_len)
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_android_key())
-      val () = save_checked($IDB.idb_put(key_bytes, 12, used, 6 + account_len))
+      val () = kv_save_checked($KV.kv_put(key_bytes, 12, used, 6 + account_len))
       val () = release_bytes(key_frozen, key_bytes)
       val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
       val () = release_bytes(record_frozen, record_bytes)
@@ -444,7 +447,7 @@ fn _store_save (): void =
       val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
       val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, record_len)
       val @(key_frozen, key_bytes) = $A.freeze<byte>(_webdav_key())
-      val () = save_checked($IDB.idb_put(key_bytes, 11, used, record_len))
+      val () = kv_save_checked($KV.kv_put(key_bytes, 11, used, record_len))
       val () = release_bytes(key_frozen, key_bytes)
       val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
       val () = release_bytes(record_frozen, record_bytes)
@@ -456,22 +459,22 @@ fn _store_forget (): void = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_choice_key())
   (* checked as a save: a delete that failed would bring the store
      back next run, with the credentials the reader asked to forget *)
-  val () = save_checked($IDB.idb_delete(key_bytes, 4))
+  val () = kv_save_checked($KV.kv_delete(key_bytes, 4))
   val () = release_bytes(key_frozen, key_bytes)
   val @(webdav_frozen, webdav_bytes) = $A.freeze<byte>(_webdav_key())
-  val () = save_checked($IDB.idb_delete(webdav_bytes, 11))
+  val () = kv_save_checked($KV.kv_delete(webdav_bytes, 11))
   val () = release_bytes(webdav_frozen, webdav_bytes)
   val @(android_frozen, android_bytes) = $A.freeze<byte>(_android_key())
-  val () = save_checked($IDB.idb_delete(android_bytes, 12))
+  val () = kv_save_checked($KV.kv_delete(android_bytes, 12))
   val () = release_bytes(android_frozen, android_bytes)
   val @(dropbox_frozen, dropbox_bytes) = $A.freeze<byte>(_dropbox_key())
-  val () = save_checked($IDB.idb_delete(dropbox_bytes, 12))
+  val () = kv_save_checked($KV.kv_delete(dropbox_bytes, 12))
   val () = release_bytes(dropbox_frozen, dropbox_bytes)
   val @(fastmail_frozen, fastmail_bytes) = $A.freeze<byte>(_fastmail_key())
-  val () = save_checked($IDB.idb_delete(fastmail_bytes, 13))
+  val () = kv_save_checked($KV.kv_delete(fastmail_bytes, 13))
   val () = release_bytes(fastmail_frozen, fastmail_bytes)
   val @(google_frozen, google_bytes) = $A.freeze<byte>(_google_token_key())
-  val () = save_checked($IDB.idb_delete(google_bytes, 17))
+  val () = kv_save_checked($KV.kv_delete(google_bytes, 17))
 in release_bytes(google_frozen, google_bytes) end
 
 (* "QS1\n", this device's number, the last sync's minute, result and
@@ -487,7 +490,7 @@ fn _state_save (): void = let
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_state_key())
   (* never over a state that could not be read (#174) *)
-  val () = (if storage_savable(SyncStateRecord()) then save_checked($IDB.idb_put(key_bytes, 10, record_bytes, 20)) else ())
+  val () = (if storage_savable(SyncStateRecord()) then kv_save_checked($KV.kv_put(key_bytes, 10, record_bytes, 20)) else ())
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(record_frozen, record_bytes) end
 
@@ -1701,7 +1704,7 @@ fn _google_token_save {l:agz}{token_len:pos | token_len <= TOKEN_MAX}
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, 6 + token_len)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_google_token_key())
-  val () = save_checked($IDB.idb_put(key_bytes, 17, used, 6 + token_len))
+  val () = kv_save_checked($KV.kv_put(key_bytes, 17, used, 6 + token_len))
   val () = release_bytes(key_frozen, key_bytes)
   val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
 in release_bytes(record_frozen, record_bytes) end
@@ -1710,7 +1713,7 @@ in release_bytes(record_frozen, record_bytes) end
 fn _google_token_forget (): void = let
   val () = _token_free(_token_swap(NoToken()))
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_google_token_key())
-  val () = save_checked($IDB.idb_delete(key_bytes, 17))
+  val () = kv_save_checked($KV.kv_delete(key_bytes, 17))
 in release_bytes(key_frozen, key_bytes) end
 
 (* The Google store's token kept in record[0, n) (checked here, once) *)
@@ -2373,6 +2376,73 @@ in
       in $P.ret<read_answer>(ReadFailed(BackupReadUnexpected(), 0)) end
     | ~$BACKUP.BackupReadFound(blob) => _backup_blob_taken(blob))
 end
+
+(* What says the library held anything once the start has read it and found none of its records (keyword:
+   store-restore, quire#1460) *)
+#pub datatype library_trace =
+  | TraceNone          (* the library holds records, or nothing says it held any: a library the reader emptied *)
+  | TraceStoreStarted  (* the start found no store of the app's files and began one: a new install, or the files lost *)
+  | TraceViewKept      (* the view kept by the last run names a book, and the library holds none *)
+
+(* What the start found when the library's records are gone *)
+#pub datavtype library_loss =
+  | LossNone of ()          (* nothing lost, or a new install: nothing is said *)
+  (* the backup the device kept: its restore is offered *)
+  | {owner:addr}{l:agz}{n:pos | n <= 268435456} LossBackupKept of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
+  | LossNothingLeft of ()   (* no backup to restore: the loss is said, and its report names each store *)
+
+implement $P.dispose<library_loss>(loss) =
+  case+ loss of
+  | ~LossNone() => ()
+  | ~LossBackupKept(owner, file, _) => piece_free(owner, file)
+  | ~LossNothingLeft() => ()
+
+(* Nothing to restore: the loss is said only when something says the library held anything *)
+fn _loss_without_backup (trace: library_trace): library_loss =
+  case+ trace of
+  | TraceNone() => LossNone()
+  | TraceStoreStarted() => LossNone()
+  | TraceViewKept() => LossNothingLeft()
+
+fn _loss_backup (trace: library_trace): $P.promise(library_loss, $P.Chained) =
+  $P.and_then<read_answer><library_loss>(_backup_read(), llam(answer) =>
+    case+ answer of
+    | ~ReadFile(owner, file, n) => $P.ret<library_loss>(LossBackupKept(owner, file, n))
+    | ~ReadNothing() => $P.ret<library_loss>(_loss_without_backup(trace))
+    | ~ReadBackupNone() => $P.ret<library_loss>(_loss_without_backup(trace))
+    | ~ReadBackupEmpty() => $P.ret<library_loss>(_loss_without_backup(trace))
+    | ~ReadFailed(_, _) => $P.ret<library_loss>(_loss_without_backup(trace)))
+
+(* When the library's records are gone, the backup the device kept (the file Android's Auto Backup restores with
+   the app, and this app writes at each sync) read, before the start's sync writes it. A read that gives no file leaves
+   nothing to restore; one that failed is the sync's to say, as it reads the same file next (keyword: store-restore,
+   quire#1460) *)
+#pub fn sync_loss_read (trace: library_trace): $P.promise(library_loss, $P.Chained)
+
+implement sync_loss_read (trace) =
+  case+ trace of
+  | TraceNone() => $P.ret<library_loss>(LossNone())
+  | TraceStoreStarted() => _loss_backup(trace)
+  | TraceViewKept() => _loss_backup(trace)
+
+(* The loss said, once the library is shown: the backup's restore offered (Restore puts it back as a backup file
+   picked in Settings is, with its report and an Undo), else the failure whose report names each store and what it
+   held (keyword: store-restore, quire#1460) *)
+#pub fn sync_loss_said (loss: library_loss): void
+
+implement sync_loss_said (loss) =
+  case+ loss of
+  | ~LossNone() => ()
+  | ~LossNothingLeft() => notice_say_library_lost(lib_count())
+  | ~LossBackupKept(owner, file, n) => let
+      val asked = modal_open(QRestoreBackup(), "Restore your library?")
+      val () = modal_text_lit("Your library is no longer stored on this device, and the device kept a backup of it. Restore puts back what the backup holds.")
+    in
+      $P.finish<reply>(asked, llam(answer) =>
+        case+ answer of
+        | Accepted() => backup_restore_kept(owner, file, n)
+        | Declined() => piece_free(owner, file))
+    end
 
 (* fixture: the-text-bridge-kept-of-a *)
 (* The text bridge kept of a refused or thrown backup write is not shown: the banner names the outcome (keyword: backup-write-answer) *)
@@ -3081,11 +3151,14 @@ fn _offer_other {own_loc,numbers_loc:agz}
    when it is imported. The file's place is taken when it is the later
    change (#302), unless the reader declined it here; for the open book
    it is offered instead, and only when another device read it: this
-   device's own place, written to the file, is never offered back *)
-fn _book_take {numbers_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int): void = let
+   device's own place, written to the file, is never offered back. The
+   file's place's CFI (place_cfi) goes with its place (keyword: place-cfi) *)
+fn _book_take {numbers_loc,cfi_loc:agz}{cfi_len:nat | cfi_len < 256}
+  (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int,
+   place_cfi: !$A.arr(byte, cfi_loc, 256), place_cfi_len: int cfi_len): void = let
   val book_index = lib_find(id_high, id_low)
 in
-  if book_index < 0 then backup_orphan_put(id_high, id_low, numbers)
+  if book_index < 0 then backup_orphan_put(id_high, id_low, numbers, place_cfi, place_cfi_len)
   else (case+ lib_nums(book_index) of
     | ~$R.none() => ()
     | ~$R.some(nums) => let
@@ -3096,11 +3169,24 @@ in
         val wanted = (if backup_numbers_place_later(own, numbers) then stamp > nums.place_declined else false): bool
         val elsewhere = (if device > 0 then device <> !_device_now else false): bool
         val () = _offer_other(own, numbers, (if is_open then (if wanted then elsewhere else false) else false), stamp)
+        (* the merge takes the file's place exactly when it is wanted and the book is not open *)
+        val place_taken = (if is_open then false else wanted): bool
         val () = backup_numbers_merge(own, numbers, (if is_open then true else ~wanted))
         val () = backup_numbers_reading(own, ~1, ~1)
         val () = backup_apply_numbers(book_index, own, true)
+        val () = (if place_taken then lib_place_cfi_set(book_index, place_cfi, place_cfi_len) else ())
       in $A.free<Int>(own) end)
 end
+
+(* The book read taken when its object closed, with the CFI of its place. A function of its own: the buffer is its
+   universal, whose agz an if's branches keep (keyword: place-cfi) *)
+fn _book_take_closed {numbers_loc,cfi_loc:agz}{cfi_len:nat | cfi_len < 256}
+  (closed: bool, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int,
+   place_cfi: !$A.arr(byte, cfi_loc, 256), place_cfi_len: int cfi_len): void =
+  if closed then let
+    val () = backup_numbers_seen(numbers)
+  in _book_take(numbers, id_high, id_low, place_cfi, place_cfi_len) end
+  else ()
 
 (* The book at file[start] read into numbers and taken *)
 fn _book_read_take {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | start < n}
@@ -3110,12 +3196,10 @@ fn _book_read_take {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | st
   val () = backup_map_collections(numbers, map)
   (* each device's time is read from its entry *)
   val () = backup_numbers_reading(numbers, ~1, ~1)
-in
-  if closed then let
-    val () = backup_numbers_seen(numbers)
-  in _book_take(numbers, id_high, id_low) end
-  else ()
-end
+  val place_cfi = $A.alloc<byte>(256)
+  val place_cfi_len = backup_book_place_cfi(file, n, start, place_cfi)
+  val () = _book_take_closed(closed, numbers, id_high, id_low, place_cfi, place_cfi_len)
+in $A.free<byte>(place_cfi) end
 
 (* The file's books' numbers, taken: a library book's merged with its
    own (the open book's place offered, not taken); one this device does
@@ -3178,12 +3262,15 @@ fun _annotations_take {left:nat} .<left>. (k: int, left: int left): void =
       if start < 0 then _words_take()
       else if left <= 0 then _words_take()
       else let
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-        val pending = $IDB.idb_get(key_bytes, 15)
-        val () = release_bytes(key_frozen, key_bytes)
       in
-        $P.finish<$IDB.lookup>(pending, llam(found) => let
-          val stored = lookup_content(found)
+        (* the book's CFIs are read first, so that what is stored with them keeps them (keyword: annotation-cfi) *)
+        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) => let
+          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
+          val pending = $KV.kv_get(key_bytes, 15)
+          val () = release_bytes(key_frozen, key_bytes)
+        in
+        $P.finish<$KV.kv_lookup>(pending, llam(found) => let
+          val stored = kv_lookup_content(found)
           val readable = (case+ stored of ContentUnreadable() => false | _ => true): bool
           val own = _content_of(stored)
           (* a record that could not be read is left as it is *)
@@ -3200,6 +3287,7 @@ fun _annotations_take {left:nat} .<left>. (k: int, left: int left): void =
                     else _content_free(own))
                 in _held_free(_held_swap(_written, Held(file_owner, bytes, size, names_at, books, devices))) end))
         in _annotations_take(k + 1, left - 1) end)
+        end)
       end
     end
 
@@ -3379,32 +3467,59 @@ in
 end
 
 (* The numbers of the book at file[start] (other's) merged into
-   numbers *)
-fn _merge_other {l,numbers_loc,other_loc:agz}{owner:addr}{n:nat}{start:nat | start < n}
+   numbers; when its place is taken, its place's CFI into place_cfi and
+   its length, else -1 (keyword: place-cfi) *)
+fn _merge_other {l,numbers_loc,other_loc,cfi_loc:agz}{owner:addr}{n:nat}{start:nat | start < n}
   (file: !$A.arrx(byte, l, n, owner), n: int n, start: int start,
-   numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), other: !$A.arr(Int, other_loc, BOOK_NUMBERS)): void = let
+   numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), other: !$A.arr(Int, other_loc, BOOK_NUMBERS),
+   place_cfi: !$A.arr(byte, cfi_loc, 256)): [len:int | ~1 <= len; len < 256] int len = let
   val @(closed, _, _, _) = backup_book_members(file, n, start, other)
-in if closed then backup_numbers_merge(numbers, other, false) else () end
+in
+  if closed then let
+    (* the merge takes the other place exactly when it is the later (keep_place false) *)
+    val place_taken = backup_numbers_place_later(numbers, other)
+    val () = backup_numbers_merge(numbers, other, false)
+  in if place_taken then backup_book_place_cfi(file, n, start, place_cfi) else ~1 end
+  else ~1
+end
 
 (* The numbers of the book at file[start] (none for -1) merged into
-   numbers *)
-fn _merge_from {l,numbers_loc:agz}{owner:addr}{n:nat}{start:int | ~1 <= start; start < n}
-  (file: !$A.arrx(byte, l, n, owner), n: int n, start: int start, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void =
-  if start < 0 then ()
+   numbers; the CFI of the place taken as _merge_other gives it *)
+fn _merge_from {l,numbers_loc,cfi_loc:agz}{owner:addr}{n:nat}{start:int | ~1 <= start; start < n}
+  (file: !$A.arrx(byte, l, n, owner), n: int n, start: int start, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
+   place_cfi: !$A.arr(byte, cfi_loc, 256)): [len:int | ~1 <= len; len < 256] int len =
+  if start < 0 then ~1
   else let
     val other = backup_numbers_new()
-    val () = _merge_other(file, n, start, numbers, other)
-  in $A.free<Int>(other) end
+    val len = _merge_other(file, n, start, numbers, other, place_cfi)
+    val () = $A.free<Int>(other)
+  in len end
 
 (* The file's copy of the book id_high, id_low's numbers merged into
-   numbers (this device's), when the file has it *)
-fn _merge_remote {numbers_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int): void =
+   numbers (this device's), when the file has it; the CFI of the place
+   taken as _merge_other gives it *)
+fn _merge_remote {numbers_loc,cfi_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int,
+  place_cfi: !$A.arr(byte, cfi_loc, 256)): [len:int | ~1 <= len; len < 256] int len =
   case+ _held_swap(_remote, NoHeld()) of
-  | ~NoHeld() => ()
+  | ~NoHeld() => ~1
   | ~Held(owner, file, n, names_at, books, devices) => let
       val start = _book_start(books, id_high, id_low)
-      val () = _merge_from(file, n, start, numbers)
-    in _held_free(_held_swap(_remote, Held(owner, file, n, names_at, books, devices))) end
+      val len = _merge_from(file, n, start, numbers, place_cfi)
+      val () = _held_free(_held_swap(_remote, Held(owner, file, n, names_at, books, devices)))
+    in len end
+
+(* Book book_index's members as backup_book_chunk writes them, with the
+   CFI of the file's place when it was taken (remote_len >= 0), else its
+   own (keyword: place-cfi) *)
+fn _book_chunk_placed {book_index:int}{numbers_loc,cfi_loc:agz}{remote_len:int | ~1 <= remote_len; remote_len < 256}
+  (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), first: bool,
+   remote_cfi: !$A.arr(byte, cfi_loc, 256), remote_cfi_len: int remote_len): jchunk =
+  if remote_cfi_len >= 0 then backup_book_chunk(book_index, numbers, first, remote_cfi, remote_cfi_len)
+  else let
+    val @(own_cfi, own_cfi_len) = lib_place_cfi(book_index)
+    val chunk = backup_book_chunk(book_index, numbers, first, own_cfi, own_cfi_len)
+    val () = $A.free<byte>(own_cfi)
+  in chunk end
 
 (* The annotations of book id_high, id_low: those stored here (own,
    its "a" key's content) merged with the file's *)
@@ -3481,23 +3596,31 @@ fun _books {book_index,count:nat | book_index <= count} .<count - book_index>. (
         val () = backup_numbers_collections(numbers, g1ofg0(_to_file(nums.collections, 0, 0)))
         (* its place this device's, unless the file's is the later *)
         val () = backup_numbers_place_device(numbers, !_device_now)
-        val () = _merge_remote(numbers, id_high, id_low)
+        val remote_cfi = $A.alloc<byte>(256)
+        val remote_cfi_len = _merge_remote(numbers, id_high, id_low, remote_cfi)
         (* its reading here and elsewhere, for a reader of the file (sync
            reads each device's from its entry) *)
         val () = backup_numbers_reading(numbers, nums.minutes_read + nums.minutes_elsewhere, nums.pages_read + nums.pages_elsewhere)
-        val () = _push(backup_book_chunk(book_index, numbers, ~(!_books_written)))
+        val () = _push(_book_chunk_placed(book_index, numbers, ~(!_books_written), remote_cfi, remote_cfi_len))
+        val () = $A.free<byte>(remote_cfi)
         val () = !_books_written := true
         val () = $A.free<Int>(numbers)
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-        val pending = $IDB.idb_get(key_bytes, 15)
-        val () = release_bytes(key_frozen, key_bytes)
       in
-        $P.finish<$IDB.lookup>(pending, llam(found) => let
+        (* the book's CFIs are read first: its annotations carry them (keyword: annotation-cfi) *)
+        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) => let
+          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
+          val pending = $KV.kv_get(key_bytes, 15)
+          val () = release_bytes(key_frozen, key_bytes)
+        in
+        $P.finish<$KV.kv_lookup>(pending, llam(found) => let
           (* a record that could not be read is not taken for none: the
              file's annotations go back as they are *)
-          val own = _content_of(lookup_content(found))
+          val own = _content_of(kv_lookup_content(found))
+          val () = annot_cfi_book(id_high, id_low)
           val () = _push(_annotations_chunk(own, id_high, id_low))
+          val () = annot_cfi_forget(id_high, id_low)
         in _books(book_index + 1, count) end)
+        end)
       end)
 
 (* The merge of the file read (held in _remote) and this device's,
@@ -4631,13 +4754,13 @@ end
 (* The store chosen, read with its credentials, then a sync *)
 fn _stores_load (): $P.promise(int, $P.Chained) = let
     val @(choice_frozen, choice_bytes) = $A.freeze<byte>(_choice_key())
-    val choice_pending = $IDB.idb_get(choice_bytes, 4)
+    val choice_pending = $KV.kv_get(choice_bytes, 4)
     val () = release_bytes(choice_frozen, choice_bytes)
   in
-    $P.and_then<$IDB.lookup><int>(choice_pending, llam(found) => let
+    $P.and_then<$KV.kv_lookup><int>(choice_pending, llam(found) => let
       (* the store chosen: its kind (none, and sync off, when it could
          not be read) *)
-      val kind = (case+ lookup_bytes(found) of
+      val kind = (case+ kv_lookup_bytes(found) of
         | ~NothingStored() => NoStoreKind()
         | ~StoredUnreadable() => NoStoreKind()
         | ~StoredBytes(record, n) => let
@@ -4648,11 +4771,11 @@ fn _stores_load (): $P.promise(int, $P.Chained) = let
       case+ kind of
       | AndroidKind() => let
         val @(android_frozen, android_bytes) = $A.freeze<byte>(_android_key())
-        val android_pending = $IDB.idb_get(android_bytes, 12)
+        val android_pending = $KV.kv_get(android_bytes, 12)
         val () = release_bytes(android_frozen, android_bytes)
       in
-        $P.and_then<$IDB.lookup><int>(android_pending, llam(found) => let
-          val () = (case+ lookup_bytes(found) of
+        $P.and_then<$KV.kv_lookup><int>(android_pending, llam(found) => let
+          val () = (case+ kv_lookup_bytes(found) of
             | ~NothingStored() => ()
             (* no store: sync stays off this session *)
             | ~StoredUnreadable() => ()
@@ -4662,11 +4785,11 @@ fn _stores_load (): $P.promise(int, $P.Chained) = let
               in _store_free(_store_swap(_store, read)) end)
           (* and the token kept, so this sync goes on with it *)
           val @(token_key_frozen, token_key_bytes) = $A.freeze<byte>(_google_token_key())
-          val token_pending = $IDB.idb_get(token_key_bytes, 17)
+          val token_pending = $KV.kv_get(token_key_bytes, 17)
           val () = release_bytes(token_key_frozen, token_key_bytes)
         in
-          $P.and_then<$IDB.lookup><int>(token_pending, llam(token_found) => let
-            val () = (case+ lookup_bytes(token_found) of
+          $P.and_then<$KV.kv_lookup><int>(token_pending, llam(token_found) => let
+            val () = (case+ kv_lookup_bytes(token_found) of
               (* none kept, or none read: sync pauses until Sync now *)
               | ~NothingStored() => ()
               | ~StoredUnreadable() => ()
@@ -4680,11 +4803,11 @@ fn _stores_load (): $P.promise(int, $P.Chained) = let
       end
       | DropboxKind() => let
         val @(dropbox_frozen, dropbox_bytes) = $A.freeze<byte>(_dropbox_key())
-        val dropbox_pending = $IDB.idb_get(dropbox_bytes, 12)
+        val dropbox_pending = $KV.kv_get(dropbox_bytes, 12)
         val () = release_bytes(dropbox_frozen, dropbox_bytes)
       in
-        $P.and_then<$IDB.lookup><int>(dropbox_pending, llam(found) => let
-          val () = (case+ lookup_bytes(found) of
+        $P.and_then<$KV.kv_lookup><int>(dropbox_pending, llam(found) => let
+          val () = (case+ kv_lookup_bytes(found) of
             | ~NothingStored() => ()
             (* no store: sync stays off this session *)
             | ~StoredUnreadable() => ()
@@ -4697,11 +4820,11 @@ fn _stores_load (): $P.promise(int, $P.Chained) = let
       end
       | FastmailKind() => let
         val @(fastmail_frozen, fastmail_bytes) = $A.freeze<byte>(_fastmail_key())
-        val fastmail_pending = $IDB.idb_get(fastmail_bytes, 13)
+        val fastmail_pending = $KV.kv_get(fastmail_bytes, 13)
         val () = release_bytes(fastmail_frozen, fastmail_bytes)
       in
-        $P.and_then<$IDB.lookup><int>(fastmail_pending, llam(found) => let
-          val () = (case+ lookup_bytes(found) of
+        $P.and_then<$KV.kv_lookup><int>(fastmail_pending, llam(found) => let
+          val () = (case+ kv_lookup_bytes(found) of
             | ~NothingStored() => ()
             (* no store: sync stays off this session *)
             | ~StoredUnreadable() => ()
@@ -4721,11 +4844,11 @@ fn _stores_load (): $P.promise(int, $P.Chained) = let
       in $P.ret<int>(0) end
       | WebDavKind() => let
         val @(webdav_frozen, webdav_bytes) = $A.freeze<byte>(_webdav_key())
-        val webdav_pending = $IDB.idb_get(webdav_bytes, 11)
+        val webdav_pending = $KV.kv_get(webdav_bytes, 11)
         val () = release_bytes(webdav_frozen, webdav_bytes)
       in
-        $P.and_then<$IDB.lookup><int>(webdav_pending, llam(found) => let
-          val () = (case+ lookup_bytes(found) of
+        $P.and_then<$KV.kv_lookup><int>(webdav_pending, llam(found) => let
+          val () = (case+ kv_lookup_bytes(found) of
             | ~NothingStored() => ()
             (* no store: sync stays off this session *)
             | ~StoredUnreadable() => ()
@@ -4986,13 +5109,13 @@ fn _dropbox_exchanged {code_loc,state_loc:agz}{code_len,state_len:pos | code_len
   (code: $A.arr(byte, code_loc, 512), code_len: int code_len, state: $A.arr(byte, state_loc, 512), state_len: int state_len,
    moment: return_moment): $P.promise(int, $P.Chained) = let
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_dropbox_sign_in_key())
-  val pending = $IDB.idb_get(key_bytes, 20)
+  val pending = $KV.kv_get(key_bytes, 20)
   (* the sign-in is taken once: a reload does not take it again *)
-  val () = save_checked($IDB.idb_delete(key_bytes, 20))
+  val () = kv_save_checked($KV.kv_delete(key_bytes, 20))
   val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(pending, llam(found) =>
-    case+ lookup_bytes(found) of
+  $P.and_then<$KV.kv_lookup><int>(pending, llam(found) =>
+    case+ kv_lookup_bytes(found) of
     | ~StoredBytes(record, n) =>
       if n <> SIGN_IN_LEN then let
         val () = $A.free<byte>(record)
@@ -5145,19 +5268,20 @@ in
     val () = pkce_free(secrets)
     val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
     val @(key_frozen, key_bytes) = $A.freeze<byte>(_dropbox_sign_in_key())
-    val saving = $IDB.idb_put(key_bytes, 20, record_bytes, SIGN_IN_LEN)
+    val saving = $KV.kv_put(key_bytes, 20, record_bytes, SIGN_IN_LEN)
     val () = release_bytes(key_frozen, key_bytes)
     val () = release_bytes(record_frozen, record_bytes)
   in
     if url_len <= 0 then let
       val () = $A.free<byte>(url)
       (* ignored: nothing was sent, and the next sign-in writes it again *)
-      val () = $P.finish<$IDB.stored>(saving, llam(_) => ())
+      val () = $P.finish<$KV.kv_stored>(saving, llam(stored) => kv_stored_free(stored))
     in _ask_failed(DropboxSignInRefused()) end
-    else $P.finish<$IDB.stored>(saving, llam(status) =>
-      case+ status of
-      | $IDB.Stored() => _dropbox_page_open(url, url_len)
-      | $IDB.NotStored() => let
+    else $P.finish<$KV.kv_stored>(saving, llam(stored) =>
+      case+ kv_written_of(stored) of
+      | ~KvKept() => _dropbox_page_open(url, url_len)
+      | ~KvNotKept(found) => let
+          val () = failure_found_free(found)
           val () = $A.free<byte>(url)
         in _ask_failed(NoMemory()) end)
   end
@@ -5179,7 +5303,7 @@ fn _returned_handle (returned: dropbox_return, moment: return_moment): $P.promis
   | ~ReturnedRefused(canceled) => let
     (* the sign-in under way is over *)
     val @(key_frozen, key_bytes) = $A.freeze<byte>(_dropbox_sign_in_key())
-    val () = save_checked($IDB.idb_delete(key_bytes, 20))
+    val () = kv_save_checked($KV.kv_delete(key_bytes, 20))
     val () = release_bytes(key_frozen, key_bytes)
   in
     $P.and_then<int><int>(_after_stores(moment), llam(_) => let
@@ -5225,10 +5349,10 @@ implement sync_start () = let
   (* a return from Dropbox's sign-in page, taken from the address *)
   val () = _dropbox_return_take()
   val @(state_frozen, state_bytes) = $A.freeze<byte>(_state_key())
-  val state_pending = $IDB.idb_get(state_bytes, 10)
+  val state_pending = $KV.kv_get(state_bytes, 10)
   val () = release_bytes(state_frozen, state_bytes)
-  val state_read = $P.and_then<$IDB.lookup><bool>(state_pending, llam(found) => let
-    val readable = (case+ lookup_bytes(found) of
+  val state_read = $P.and_then<$KV.kv_lookup><bool>(state_pending, llam(found) => let
+    val readable = (case+ kv_lookup_bytes(found) of
       | ~NothingStored() => true
       | ~StoredUnreadable() => let val () = storage_unreadable(SyncStateRecord()) in false end
       | ~StoredBytes(record, n) =>

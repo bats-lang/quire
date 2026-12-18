@@ -24,6 +24,7 @@ staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload EV = "wasm.bats-packages.dev/bridge/src/event.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 
 (* A book's entries, found once when it is opened: an entry's data
    [data_offset, data_offset + data_size) in the file of file_size
@@ -285,7 +286,8 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
   | NothingStored of ()
   | StoredUnreadable of ()
 
-#pub fn lookup_bytes (found: $IDB.lookup): stored_bytes
+(* What bridge's kv read, as stored bytes (keyword: kv-store, quire#1458) *)
+#pub fn kv_lookup_bytes (found: $KV.kv_lookup): stored_bytes
 
 (* The arena a piece of piece_size bytes at arena_loc came from: the
    current page's (lent out of the reader's window, see pages.bats), or
@@ -312,6 +314,22 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
 
 #pub fn piece_free {arena_loc:addr}{piece_loc:agz}{piece_size:pos}
   (owner: piece_owner(piece_size, arena_loc), piece: $A.arrx(byte, piece_loc, piece_size, arena_loc)): void
+
+(* A file's bytes read whole into a piece, for the app's own file of a book (keyword: kv-store, quire#1449),
+   each way there are none its own *)
+#pub datavtype whole_bytes =
+  | {arena_loc:addr}{piece_loc:agz}{size:pos} WholeBytes of (piece_owner(size, arena_loc), $A.arrx(byte, piece_loc, size, arena_loc), int size)
+  | WholeEmpty of ()       (* the file holds no bytes *)
+  | WholeTooLarge of ()    (* over a piece's 256 MiB, or no piece could be had for it *)
+  | WholeNoBook of ()      (* no book is open *)
+
+#pub fn whole_bytes_free (whole: whole_bytes): void
+
+(* f's bytes, read whole *)
+#pub fn file_whole {n:nat} (f: !$BF.infile(n)): whole_bytes
+
+(* The open book's file, read whole *)
+#pub fn book_whole (): whole_bytes
 
 (* Decompressed content, read whole into a piece *)
 #pub datavtype content_bytes =
@@ -347,6 +365,11 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
 
 #pub fn lookup_content (found: $IDB.lookup): stored_content
 
+(* The same of what bridge's kv read (keyword: kv-store, quire#1458): a read that failed, in a file or in
+   IndexedDB, is a content that is unreadable, as lookup_content has it *)
+#pub fn kv_lookup_content (found: $KV.kv_lookup): stored_content
+
+
 (* How bridge decompresses a zip entry's data: a deflated entry is raw
    deflate, a stored one is as it is *)
 #pub fn zip_compression (method: $Z.compression): $BD.compression
@@ -371,6 +394,31 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
    when another book is open *)
 #pub fn book_zip_read {file_size:pos}{name_loc:agz}{name_size:pos}
   (serial: int, file_size: int file_size, name: !$A.borrow(byte, name_loc, name_size), name_size: int name_size): zip_got(file_size)
+
+(* A stored book being reopened, held by the reopen and not by the book cell (quire#1448, keyword: reopen-held): its file
+   and index, read with book_held_read and put in the cell by book_held_open, which cannot find the cell taken by another
+   book, so a reopen has no NotFinished *)
+#pub datavtype book_held(file_size:int) =
+  | {file_size:pos} BookHeld(file_size) of ($BF.infile(file_size), int file_size, book_index(file_size))
+
+(* What book_hold made of a file: the book held, or not an archive (its file closed; book_refusal says why) *)
+#pub datavtype book_hold_made(file_size:int) =
+  | {file_size:pos} HoldMade(file_size) of book_held(file_size)
+  | HoldNotArchive(file_size) of ()
+
+(* book_begin for a reopen: a new serial, no book in the cell, and book_file held with its index *)
+#pub fn book_hold {file_size:pos} (book_file: $BF.infile(file_size), file_size: int file_size): book_hold_made(file_size)
+
+(* index_read on the held book *)
+#pub fn book_held_read {file_size:pos}{name_loc:agz}{name_size:pos}
+  (held: !book_held(file_size), file_size: int file_size, name: !$A.borrow(byte, name_loc, name_size), name_size: int name_size): zip_got(file_size)
+
+(* The held book put in the cell as the open book, with its OPF's regions *)
+#pub fn book_held_open {file_size:pos}{data_offset:nat}{data_size:pos | data_offset + data_size <= file_size; data_size <= 268435456}{name_offset:nat}{name_len:pos | name_offset + name_len <= file_size; name_len < 65536}
+  (held: book_held(file_size), data_offset: int data_offset, data_size: int data_size, method: $Z.compression, name_offset: int name_offset, name_len: int name_len): void
+
+(* The held book let go: its file closed *)
+#pub fn book_held_close {file_size:int} (held: book_held(file_size)): void
 
 val _book = ref<open_book>(NoBook())
 
@@ -673,6 +721,43 @@ in
     in stored_refused() end
 end
 
+implement whole_bytes_free (whole) =
+  case+ whole of
+  | ~WholeBytes(owner, piece, _) => piece_free(owner, piece)
+  | ~WholeEmpty() => ()
+  | ~WholeTooLarge() => ()
+  | ~WholeNoBook() => ()
+
+(* f's n bytes into a piece of their size, which is at most a piece's 256 MiB *)
+fn _whole_fits {n:pos | n <= 268435456} (f: !$BF.infile(n), n: int n): whole_bytes =
+  case+ piece_new(n) of
+  | ~Piece(owner, piece) => let
+      val () = $BF.file_read(f, 0, piece, n)
+    in WholeBytes(owner, piece, n) end
+  | ~NoPiece() => WholeTooLarge()
+
+implement file_whole (f) = let
+  val n = $BF.file_size(f)
+in
+  if n <= 0 then WholeEmpty()
+  else if n > 268435456 then WholeTooLarge()
+  else _whole_fits(f, n)
+end
+
+implement book_whole () = let
+  val book = book_take()
+in
+  case+ book of
+  | @OpenBook(book_file, _, _, _, _, _, _, _, _) => let
+      val whole = file_whole(book_file)
+      prval () = fold@(book)
+      val () = book_put(book)
+    in whole end
+  | _ => let
+      val () = book_put(book)
+    in WholeNoBook() end
+end
+
 implement book_read {file_size}{offset,read_len}{out_loc}{out_owner}{out_size} (serial, file_size, offset, out, read_len) = let
   val book = book_take()
 in
@@ -717,17 +802,15 @@ implement take_blob (payload) =
   | ~$R.none() => NoBlobBytes()
   | ~$R.some(blob) => _blob_bytes(blob)
 
-implement lookup_bytes (found) =
+implement kv_lookup_bytes (found) =
   case+ found of
-  | ~$IDB.Found(blob) =>
+  | ~$KV.KvFound(blob) =>
     if $BD.blob_len(blob) <= 0 then let val () = $BD.blob_free(blob) in NothingStored() end
     else (case+ _blob_bytes(blob) of
       | ~BlobBytes(bytes, n) => StoredBytes(bytes, n)
-      (* over 1 MiB: not one of the reader's records, and not to be
-         saved over *)
       | ~NoBlobBytes() => StoredUnreadable())
-  | ~$IDB.Absent() => NothingStored()
-  | ~$IDB.Unreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in StoredUnreadable() end
+  | ~$KV.KvAbsent() => NothingStored()
+  | ~$KV.KvUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in StoredUnreadable() end
 
 implement piece_new (piece_size) =
   case+ page_lend(piece_size) of
@@ -786,6 +869,16 @@ implement lookup_content (found) =
       | ~NoContentBytes() => ContentUnreadable())
   | ~$IDB.Absent() => NoStoredContent()
   | ~$IDB.Unreadable(cause) => let val () = $IDB.unreadable_cause_free(cause) in ContentUnreadable() end
+
+implement kv_lookup_content (found) =
+  case+ found of
+  | ~$KV.KvFound(blob) =>
+    if $BD.blob_len(blob) <= 0 then let val () = $BD.blob_free(blob) in NoStoredContent() end
+    else (case+ _blob_content(blob) of
+      | ~ContentBytes(owner, piece, size) => StoredContent(owner, piece, size)
+      | ~NoContentBytes() => ContentUnreadable())
+  | ~$KV.KvAbsent() => NoStoredContent()
+  | ~$KV.KvUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in ContentUnreadable() end
 
 implement zip_compression (method) =
   case+ method of
@@ -875,6 +968,35 @@ in
     else let val () = book_put(Importing(book_file, open_size, index)) in false end
   | _ => let val () = book_put(book) in false end
 end
+
+(* as book_begin, with the book held instead of put in the cell (keyword: reopen-held) *)
+implement book_hold {file_size} (book_file, file_size) = let
+  val () = !_book_serial := !_book_serial + 1
+  val () = !_text_end := ~1
+  val () = !_refusal := ZipAllowed()
+  val () = book_put(NoBook())
+in
+  case+ book_index_make(book_file, file_size) of
+  | ~$R.some(index) => HoldMade(BookHeld(book_file, file_size, index))
+  | ~$R.none() => let
+      val () = $BF.file_close(book_file)
+    in HoldNotArchive() end
+end
+
+implement book_held_read {file_size}{name_loc}{name_size} (held, file_size, name, name_size) = let
+  val+ @BookHeld(book_file, _, index) = held
+  val got = index_read(book_file, index, file_size, name, name_size)
+  prval () = fold@(held)
+in got end
+
+implement book_held_open (held, data_offset, data_size, method, name_offset, name_len) = let
+  val+ ~BookHeld(book_file, open_size, index) = held
+in book_put(OpenBook(book_file, open_size, index, NoSpine(), data_offset, data_size, method, name_offset, name_len)) end
+
+implement book_held_close (held) = let
+  val+ ~BookHeld(book_file, _, index) = held
+  val () = book_index_free(index)
+in $BF.file_close(book_file) end
 
 implement book_find_entry {file_size}{name_loc}{name_size} (serial, file_size, name, name_size) = let
   val book = book_take()

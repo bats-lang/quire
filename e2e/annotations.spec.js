@@ -3,9 +3,10 @@
 
 import { test, expect, onAndroid } from './fixtures.js';
 import { readFileSync } from 'node:fs';
-import { reloadSettled } from './legacy-library.js';
+import { reloadSettled, store, storeKeys, put } from './legacy-library.js';
+import { book as madeBook } from './pathological-books.js';
 import {
-  start, readBook, place, showChrome, toLibrary, openBook, selectText, marks, chapters, dialog,
+  start, readBook, place, showChrome, toLibrary, openBook, selectText, marks, chapters, dialog, epubFile, importFiles, rawMouse,
   control, selectionButton, selectionPick, reload, pagedBook, librarySearch, libraryShown,
 } from './helpers.js';
 
@@ -160,42 +161,27 @@ test('a highlight cites the print page it was made on, and one in a chapter with
 // Rewrites each annotations record stored as "QA3" (dated, with
 // deletions and print pages) as "QA1", the format before print pages;
 // how many were rewritten
-const storeAsQA1 = page => page.evaluate(() => new Promise((resolve, reject) => {
-  const opened = indexedDB.open('bats');
-  opened.onerror = () => reject(opened.error);
-  opened.onsuccess = () => {
-    const db = opened.result;
-    const tx = db.transaction('kv', 'readwrite');
-    const store = tx.objectStore('kv');
-    let rewritten = 0;
-    store.openCursor().onsuccess = event => {
-      const cursor = event.target.result;
-      if (!cursor) return;
-      const value = cursor.value;
-      const bytes = ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-        : value instanceof ArrayBuffer ? new Uint8Array(value) : null;
-      if (bytes && bytes.length >= 8 && String.fromCharCode(...bytes.subarray(0, 4)) === 'QA3\n') {
-        const out = [81, 65, 49, 10];
-        // past the deletions (a count, then 12 bytes each)
-        let position = 8 + 12 * (bytes[4] + bytes[5] * 256);
-        while (position + 40 <= bytes.length) {
-          const textLength = bytes[position + 36] + bytes[position + 37] * 256;
-          const noteAt = position + 38 + textLength;
-          const noteLength = bytes[noteAt] + bytes[noteAt + 1] * 256;
-          const labelAt = noteAt + 2 + noteLength;
-          // the eight numbers before when it changed, its text and note
-          out.push(...bytes.subarray(position, position + 32), ...bytes.subarray(position + 36, labelAt));
-          position = labelAt + 1 + bytes[labelAt];
-        }
-        cursor.update(new Uint8Array(out));
-        rewritten++;
-      }
-      cursor.continue();
-    };
-    tx.oncomplete = () => { db.close(); resolve(rewritten); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-  };
-}));
+const storeAsQA1 = async page => {
+  let rewritten = 0;
+  for (const [key, bytes] of Object.entries(await store(page))) {
+    if (bytes.length < 8 || String.fromCharCode(...bytes.slice(0, 4)) !== 'QA3\n') continue;
+    const out = [81, 65, 49, 10];
+    // past the deletions (a count, then 12 bytes each)
+    let position = 8 + 12 * (bytes[4] + bytes[5] * 256);
+    while (position + 40 <= bytes.length) {
+      const textLength = bytes[position + 36] + bytes[position + 37] * 256;
+      const noteAt = position + 38 + textLength;
+      const noteLength = bytes[noteAt] + bytes[noteAt + 1] * 256;
+      const labelAt = noteAt + 2 + noteLength;
+      // the eight numbers before when it changed, its text and note
+      out.push(...bytes.slice(position, position + 32), ...bytes.slice(position + 36, labelAt));
+      position = labelAt + 1 + bytes[labelAt];
+    }
+    await put(page, key, out);
+    rewritten++;
+  }
+  return rewritten;
+};
 
 test('annotations stored before print pages were kept (QA1) still load', async ({ page }) => {
   const errors = await start(page);
@@ -310,6 +296,114 @@ test('a bookmark can have a note, which is listed and exported', async ({ page }
   await panel(page).getByRole('button', { name: 'Export', exact: true }).click();
   const md = readFileSync(await (await download).path(), 'utf8');
   expect(md).toMatch(/\*\*Bookmark:\*\* [^\n]+\n\n\*\*Note:\*\* Come back here/);
+});
+
+// The export gives each highlight and bookmark it writes its CFI (#903), one made a moment ago too: the annotations panel makes
+// the CFIs not made yet from the chapter's text when it opens, and holds Export until they are made, so no reopen is needed
+test('a highlight and a bookmark with a note made just now are exported with their CFIs (#903)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, book);
+  await selectText(page, 0, 8);
+  await selectionButton(page, 'Highlight').click();
+  await expect.poll(() => marks(page)).toEqual({ size: 1, text: 'Para 1.0' });
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await place(page)).p).toBe(2);
+  await page.keyboard.press('b');
+  await showChrome(page);
+  await control(page, 'Contents').click();
+  await dialog(page, 'Contents').getByRole('tab', { name: 'Bookmarks' }).click();
+  const list = dialog(page, 'Contents').getByRole('tabpanel', { name: 'Bookmarks' });
+  await list.getByRole('button', { name: 'Add note' }).click();
+  await writeNote(page, 'Come back here');
+  await expect(list).toContainText('Come back here');
+  await page.keyboard.press('Escape');
+  await openPanel(page);
+  // Export is held while the CFIs are made, then pressed
+  await expect(panel(page).getByRole('button', { name: 'Export', exact: true })).toHaveAttribute('aria-disabled', 'false');
+  const download = page.waitForEvent('download');
+  await panel(page).getByRole('button', { name: 'Export', exact: true }).click();
+  const md = readFileSync(await (await download).path(), 'utf8');
+  // the highlight: its start and its end; the bookmark, one place: its start alone, after its note
+  expect(md).toMatch(/> Para 1\.0\n\n[^>]*?\*\*CFI:\*\* `epubcfi\(\/6\/\d+!\/[^`]+\)` to `epubcfi\(\/6\/\d+!\/[^`]+\)`\n/);
+  expect(md).toMatch(/\*\*Note:\*\* Come back here\n\n\*\*CFI:\*\* `epubcfi\(\/6\/\d+!\/[^`]+\)`\n/);
+  expect(md.match(/\*\*CFI:\*\* /g)).toHaveLength(2);
+  expect(errors).toEqual([]);
+});
+
+// pseudo-random words from a fixed seed, so the chapter needs many deflate blocks, each a step of its take (as in
+// inflate-responsive.spec.js)
+const wordsChapter = bytes => {
+  let seed = 20261218;
+  const next = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed; };
+  const word = () => Array.from({ length: 3 + (next() >>> 28) % 8 }, () => String.fromCharCode(97 + (next() >>> 24) % 26)).join('');
+  const paragraphs = [];
+  for (let size = 0; size < bytes;) {
+    const text = Array.from({ length: 60 }, word).join(' ');
+    paragraphs.push(`<p>${text}</p>`);
+    size += text.length + 7;
+  }
+  return { body: '<h1>Held</h1>' + paragraphs.join('') };
+};
+
+// The panel's Export and Share are held while the CFIs are made, from the panel's opening, so a press exports inside itself
+// (#903). A book closed while they are made, and another opened, has its own: the takes (the one a highlight starts as it is
+// made, and the panel's) are for the annotations' session, which the close ends. They are held open, not timed: the chapter is
+// about 1 MB of words (many deflate blocks, a step each, a timer between two), and the page's clock is paused before the
+// highlight is made, so each take waits for a timer that runs only when the test lets it, and the book is closed meanwhile
+test('a book closed while its annotations\' CFIs are made, and another opened, exports its own (#903)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, madeBook('Cfi Held', [wordsChapter(1024 * 1024)]));
+  // from here the page's timers run only when the test runs them
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await selectText(page, 0, 8);
+  await selectionButton(page, 'Highlight').click();
+  await expect.poll(async () => (await marks(page)).size).toBe(1);
+  await showChrome(page);
+  const press = async locator => {
+    const at = await locator.boundingBox();
+    await rawMouse(page, 'click', at.x + at.width / 2, at.y + at.height / 2);
+  };
+  await press(control(page, 'Annotations'));
+  const exportButton = panel(page).getByRole('button', { name: 'Export', exact: true });
+  await expect(exportButton).toHaveAttribute('aria-disabled', 'true');
+  // a press while held does nothing
+  let downloads = 0;
+  page.on('download', () => { downloads += 1; });
+  await press(exportButton);
+  await press(panel(page).getByRole('button', { name: 'Close' }));
+  await press(page.getByRole('button', { name: 'Back to library' }));
+  // the book is closed with its takes held: the page's timers run a task at a time, more than the takes' steps, and the takes,
+  // ended by the close, make and store no CFI (a take that went on would store the book's under its f key)
+  for (let task = 0; task < 200; task++) await page.clock.runFor(1);
+  expect(await storeKeys(page, /^f[0-9a-f]{14}$/), 'the takes ended by the close stored no CFI').toEqual([]);
+  await page.clock.resume();
+  await importFiles(page, [epubFile({ title: 'Cfi Other', author: 'Annotations Tests', rawChapters: chapters(2) })], 2);
+  await openBook(page, 'Cfi Other');
+  await selectText(page, 9, 14);
+  await selectionButton(page, 'Highlight').click();
+  await expect.poll(() => marks(page)).toEqual({ size: 1, text: 'lorem' });
+  await openPanel(page);
+  await expect(exportButton).toHaveAttribute('aria-disabled', 'false');
+  const otherDownload = page.waitForEvent('download');
+  await exportButton.click();
+  const other = readFileSync(await (await otherDownload).path(), 'utf8');
+  expect(other).toMatch(/^# Cfi Other\n/);
+  expect(other).toMatch(/> lorem\n\n[^>]*?\*\*CFI:\*\* `epubcfi\(/);
+  expect(other).not.toContain('Para 1.0');
+  expect(downloads, 'the press while held exported nothing').toBe(1);
+  await panel(page).getByRole('button', { name: 'Close' }).click();
+  await toLibrary(page);
+  // the first book's take, ended by the close, is taken again when its panel opens
+  await openBook(page, 'Cfi Held');
+  await openPanel(page);
+  await expect(exportButton).toHaveAttribute('aria-disabled', 'false');
+  const heldDownload = page.waitForEvent('download');
+  await exportButton.click();
+  const held = readFileSync(await (await heldDownload).path(), 'utf8');
+  expect(held).toMatch(/^# Cfi Held\n/);
+  expect(held.match(/\*\*CFI:\*\* `epubcfi\(/g)).toHaveLength(1);
+  expect(errors).toEqual([]);
 });
 
 test('the star bookmarks the page, lists it, and unbookmarks it', async ({ page }) => {

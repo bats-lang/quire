@@ -72,6 +72,7 @@ staload "page_turn_rules.sats"
 staload "panel_rules.sats"
 staload "reading_settings_rules.sats"
 staload "adaptive_rules.sats"
+staload "look_rules.sats"
 
 (* ============================================================
    The stylesheet
@@ -167,7 +168,8 @@ in @(bytes, length) end
    so the order of the cascade is the one it was), as the sizes', the ruler's and the book's are: the sheet's own bytes are
    proven to fit under 65536, and this one keeps the main sheet's room for the rules before it. The faces stay in one
    element with the window-size rules: the browser sends the fonts' loadingdone as a window changes size only then, and
-   the chapter is laid out at once for it (_fonts_arrived, keyword: fonts-with-media, quire#1328) *)
+   the chapter is laid out at once for it (_fonts_arrived, keyword: fonts-with-media, quire#1328). Apple's look (hig_rules,
+   keyword: platform look) is last here too: its rules follow Material's in the cascade, so each one it gives wins *)
 #pub fn adaptive_style (): [l:agz][k:nat | k < 65536] @($A.arr(byte, l, $B.BUILDER_CAP), int k)
 
 implement adaptive_style () = let
@@ -181,6 +183,7 @@ implement adaptive_style () = let
   val sheet = rule(sheet, ".caf")
   val sheet = lay(sheet, TouchAction(), $GT.touch_action(page_turn_axes(), false))
   val sheet = close(sheet)
+  val sheet = hig_rules(E_edge_card, E_accent_card | sheet)
   val+ ~Sheet(builder) = sheet
   val @(bytes, length) = $B.to_arr(builder)
 in @(bytes, length) end

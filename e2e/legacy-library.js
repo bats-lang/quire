@@ -39,34 +39,112 @@ export const bookKey = b => `library/book/${hex7(b.idHigh)}${hex7(b.idLow)}`;
 
 /* ---------------- the store, seen from the page ---------------- */
 
-/** Every key of the store with its bytes as numbers */
-export async function store(page) {
-  return page.evaluate(async () => {
+/** The keys the app's sync copy describes (the library's records, the settings and the annotations): a change to one
+    behind the app's back drops that copy (put, below) */
+const inSyncCopy = key => key.startsWith('library/') || key === 'set' || /^a[0-9a-f]{14}$/.test(key);
+
+/** Whether the page is the app (a native Capacitor with a Filesystem, whichever project or spec plays it): there bridge's
+    kv keeps every key in a file of store/ (quire#1458, and quire#1474's stored_file for the rest); in a browser IndexedDB */
+const isApp = page => page.evaluate(() => {
+  const capacitor = window.Capacitor;
+  return !!(capacitor && typeof capacitor.isNativePlatform === 'function' && capacitor.isNativePlatform() && capacitor.Plugins && capacitor.Plugins.Filesystem);
+});
+
+/** The file of store/ bridge's kv names a key with: every byte but A-Z, a-z, 0-9, '_' and '-' percent-escaped */
+const storePath = key => 'store/' + [...new TextEncoder().encode(key)].map(c =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 45
+    ? String.fromCharCode(c) : '%' + c.toString(16).toUpperCase().padStart(2, '0')).join('');
+
+/** The store's keys whose name matches pattern (a RegExp's source; every key when null), each with its bytes as numbers
+    when bytes is true (else null), read where the app keeps them: in the app the files of store/, read through the page's
+    Filesystem plugin, so the files are the device's whoever plays it (fixtures.js's deviceFiles, or a spec's own, as
+    sync-stores.js's); in a browser IndexedDB */
+export async function storeRecords(page, { pattern = null, bytes = true } = {}) {
+  if (await isApp(page)) return page.evaluate(async ({ pattern, bytes }) => {
+    const wanted = pattern === null ? () => true : key => new RegExp(pattern).test(key);
+    // the fixture's device is read past the app's calls, which answer nothing once put has stopped it
+    const fs = window.Capacitor.Plugins.Filesystem === window.__deviceFilesystem ? window.__deviceFilesDirect : window.Capacitor.Plugins.Filesystem;
+    const records = {};
+    const top = (await fs.readdir({ path: '', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f));
+    if (!top.includes('store')) return records;
+    for (const entry of (await fs.readdir({ path: 'store', directory: 'DATA' })).files) {
+      const name = typeof entry === 'object' ? entry.name : entry;
+      // a key's file (bridge's kv names it so), not a temporary one or the journal
+      if (!/^([A-Za-z0-9_-]|%[0-9A-F]{2})+$/.test(name)) continue;
+      const key = decodeURIComponent(name);
+      if (!wanted(key)) continue;
+      records[key] = bytes ? [...atob((await fs.readFile({ path: `store/${name}`, directory: 'DATA' })).data)].map(c => c.charCodeAt(0)) : null;
+    }
+    return records;
+  }, { pattern, bytes });
+  return page.evaluate(async ({ pattern, bytes }) => {
+    const wanted = pattern === null ? () => true : key => new RegExp(pattern).test(key);
+    const records = {};
+    // opening a database that does not exist would create it empty
+    if (!(await indexedDB.databases()).some(d => d.name === 'bats')) return records;
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('bats');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
+    if (!db.objectStoreNames.contains('kv')) { db.close(); return records; }
     const [keys, values] = await new Promise((resolve, reject) => {
       const tx = db.transaction('kv', 'readonly');
       const keysRequest = tx.objectStore('kv').getAllKeys();
-      const valuesRequest = tx.objectStore('kv').getAll();
-      tx.oncomplete = () => resolve([keysRequest.result, valuesRequest.result]);
+      const valuesRequest = bytes ? tx.objectStore('kv').getAll() : null;
+      tx.oncomplete = () => resolve([keysRequest.result, valuesRequest ? valuesRequest.result : []]);
       tx.onerror = () => reject(tx.error);
     });
     db.close();
-    const records = {};
-    keys.forEach((key, i) => {
+    for (let i = 0; i < keys.length; i++) {
+      const key = typeof keys[i] === 'string' ? keys[i] : new TextDecoder().decode(keys[i]);
+      if (!wanted(key)) continue;
+      if (!bytes) { records[key] = null; continue; }
       const value = values[i];
-      const bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-      records[key] = [...bytes];
-    });
+      const buffer = value instanceof Blob ? await value.arrayBuffer()
+        : value instanceof ArrayBuffer ? value
+        : value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+      records[key] = [...new Uint8Array(buffer)];
+    }
     return records;
-  });
+  }, { pattern, bytes });
 }
 
-/** Puts bytes under key (null: deletes the key) */
+/** Every key of the store with its bytes as numbers */
+export const store = page => storeRecords(page);
+
+/** The store's keys whose name matches pattern (a RegExp), where the app keeps them */
+export const storeKeys = async (page, pattern) => Object.keys(await storeRecords(page, { pattern: pattern.source, bytes: false }));
+
+/** Puts bytes under key (null: deletes the key), where the app keeps it; in the app on the fixture's device the app is stopped
+    first, so a spec reloads after its changes */
 export async function put(page, key, bytes) {
+  if (await isApp(page)) {
+    await page.evaluate(async ({ path, bytes, dropSyncCopy }) => {
+      const device = window.Capacitor.Plugins.Filesystem === window.__deviceFilesystem;
+      // the fixture's device: the app is stopped first, as a store is changed behind an app that is not running (its sync as
+      // the page hides at the reload that follows would write the library it holds over the change), and the change made
+      // past it
+      if (device) window.__deviceFilesStop();
+      const fs = device ? window.__deviceFilesDirect : window.Capacitor.Plugins.Filesystem;
+      // the sync copy the fixture's device keeps describes the library as it was, so a record changed behind the app's back
+      // drops it (a spec that plays its own files keeps its sync copy, which is its store)
+      if (dropSyncCopy && device) {
+        const names = (await fs.readdir({ path: '', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f));
+        const backups = names.includes('backup') ? (await fs.readdir({ path: 'backup', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f)) : [];
+        if (backups.includes('quire-sync.json')) await fs.deleteFile({ path: 'backup/quire-sync.json', directory: 'DATA' });
+      }
+      // a key not there is deleted as IndexedDB deletes one: nothing to do (the plugin rejects a delete of a missing file)
+      const there = async () => {
+        const top = (await fs.readdir({ path: '', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f));
+        if (!top.includes('store')) return false;
+        return (await fs.readdir({ path: 'store', directory: 'DATA' })).files.some(f => (typeof f === 'object' ? f.name : f) === path.slice(6));
+      };
+      if (bytes === null) { if (await there()) await fs.deleteFile({ path, directory: 'DATA' }); }
+      else await fs.writeFile({ path, data: btoa(String.fromCharCode(...bytes)), directory: 'DATA', recursive: true });
+    }, { path: storePath(key), bytes, dropSyncCopy: inSyncCopy(key) });
+    return;
+  }
   await page.evaluate(async ({ key, bytes }) => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('bats');
@@ -84,9 +162,38 @@ export async function put(page, key, bytes) {
   }, { key, bytes });
 }
 
+/** From now on a write of a key whose name matches pattern (a RegExp) is refused where the app keeps it, as when storage is
+    full: in the app the Filesystem plugin rejects the write of its file (bridge's kv writes a key's file whole under its name
+    and .tmp, then renames it), in a browser the IndexedDB put's transaction aborts (the one failure event the bridge listens for) */
+export async function refuseWrites(page, pattern) {
+  const app = await isApp(page);
+  await page.evaluate(({ app, pattern }) => {
+    const refused = key => new RegExp(pattern).test(key);
+    if (app) {
+      const fs = window.Capacitor.Plugins.Filesystem;
+      const write = fs.writeFile;
+      fs.writeFile = options => {
+        const path = String(options && options.path);
+        const name = path.startsWith('store/') && path.endsWith('.tmp') ? path.slice('store/'.length, -'.tmp'.length) : null;
+        if (name !== null && refused(decodeURIComponent(name))) return Promise.reject(new Error('No space left on device'));
+        return write.call(fs, options);
+      };
+      return;
+    }
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (refused(String(key))) {
+        this.transaction.abort();
+        return {};
+      }
+      return put.apply(this, arguments);
+    };
+  }, { app, pattern: pattern.source });
+}
+
 /** Removes every record of the library (as before it was converted) */
 export async function forgetRecords(page) {
-  for (const key of Object.keys(await store(page))) if (key.startsWith('library/')) await put(page, key, null);
+  for (const key of await storeKeys(page, /^library\//)) await put(page, key, null);
 }
 
 /** On the android project the app syncs as it opens (nothing chosen: Android's Auto Backup file is merged
@@ -99,7 +206,7 @@ export async function forgetRecords(page) {
     takes it away before it reloads and waits for it to be written again. Other projects do not sync. */
 export async function syncEnded(page) {
   if (test.info().project.name !== 'android') return;
-  await expect.poll(async () => 'sync-state' in await store(page), { message: 'the sync as the app opens has ended' }).toBe(true);
+  await expect.poll(async () => (await storeKeys(page, /^sync-state$/)).length > 0, { message: 'the sync as the app opens has ended' }).toBe(true);
 }
 
 /** reload, and wait until the sync the app makes as it opens has ended */
@@ -107,4 +214,36 @@ export async function reloadSettled(page) {
   await put(page, 'sync-state', null);
   await reload(page);
   await syncEnded(page);
+}
+
+/** The report Copy details copies from the alert, once the device's facts that end it are answered (keyword: device-facts,
+    quire#1479): they are read when the loss is found, and the report is made again as each answers */
+export async function copiedReport(page) {
+  const alert = page.getByRole('alert');
+  let report = '';
+  await expect.poll(async () => {
+    await alert.getByRole('button', { name: 'Copy details' }).click();
+    report = await page.evaluate(() => navigator.clipboard.readText());
+    return report;
+  }).not.toContain('being read');
+  return report;
+}
+
+/** The device's facts as they end the report of a lost store, as the browser and the fixtures' app give them: the
+    storage's estimate is Chromium's own, in a browser there is no package-info plugin, and the app's is the fixtures'
+    (e2e/fixtures.js, androidApp) */
+export function deviceFacts(inApp) {
+  const none = 'not on this platform: there is no package-info plugin';
+  const lines = inApp ? [
+    'WebView version and date: com.google.android.webview version 140.0.7339.207, last updated 1764000000000 (milliseconds since 1970, as the package manager gave them)',
+    'App installed: 1765000000000 (milliseconds since 1970, as the package manager gave them)',
+    'App last updated: 1765500000000 (milliseconds since 1970, as the package manager gave them)',
+    'Signing key fingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef (SHA-256 of each signing certificate)',
+    'App id: dev.middlefield.quire',
+  ] : [
+    `WebView version and date: ${none}`, `App installed: ${none}`, `App last updated: ${none}`, `Signing key fingerprint: ${none}`,
+    `App id: ${none}`,
+  ];
+  const quoted = lines.map(line => line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp('\\nStorage quota and usage: [0-9]+ bytes used of a quota of [0-9]+ bytes\\n' + quoted.join('\\n') + '$');
 }

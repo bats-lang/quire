@@ -10,6 +10,7 @@ import {
   librarySettings, settingsButton, settingsScreen, exportedBackup, askEmptyTrash, emptyTrashDialog,
 } from './helpers.js';
 import { createStardict } from './create-stardict.js';
+import { storeKeys, refuseWrites } from './legacy-library.js';
 
 const english = {
   name: 'Pocket English',
@@ -232,22 +233,9 @@ test('a dictionary is removed with Undo, and gone once the offer is dismissed', 
   expect(await dictionaryFiles(page), 'its files are kept in the Trash').toBeGreaterThan(0);
 });
 
-/** How many of the dictionaries' files are stored ('I', 'D', 'S', 'X' and the number) */
-const dictionaryFiles = page => page.evaluate(async () => {
-  const db = await new Promise((resolve, reject) => {
-    const request = indexedDB.open('bats');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  const keys = await new Promise((resolve, reject) => {
-    const tx = db.transaction('kv', 'readonly');
-    const request = tx.objectStore('kv').getAllKeys();
-    tx.oncomplete = () => resolve(request.result);
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
-  return keys.filter(key => /^[IDSX]0000000[0-9a-f]{7}$/.test(key)).length;
-});
+/** How many of the dictionaries' files are stored ('I', 'D', 'S', 'X' and the number), where the app keeps them (in the
+    app its files of store/, quire#1474) */
+const dictionaryFiles = async page => (await storeKeys(page, /^[IDSX]0000000[0-9a-f]{7}$/)).length;
 
 /** The Trash's own screen, opened from the library menu (quire#404) */
 async function showTrash(page) {
@@ -309,13 +297,8 @@ test('a dictionary is kept across a reload', async ({ page }) => {
 test('a dictionary whose files cannot be stored says so (quire#1151)', async ({ page }) => {
   await start(page);
   await openDictionaries(page);
-  // every IndexedDB put aborts, as when storage is full
-  await page.evaluate(() => {
-    IDBObjectStore.prototype.put = function () {
-      this.transaction.abort();
-      return {};
-    };
-  });
+  // every write of the store is refused, as when storage is full (in the app its files, quire#1474)
+  await refuseWrites(page, /^/);
   await dictionaries(page).getByRole('combobox', { name: 'Dictionary language' }).selectOption('en');
   await page.getByLabel('Import dictionary').setInputFiles(files(english));
   await expect(dictionaries(page).getByRole('status')).toHaveText(

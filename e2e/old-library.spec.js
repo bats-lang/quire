@@ -18,15 +18,18 @@ import {
   start, card, cards, reload, librarySettings, settingsButton, openBook, bookPage, openShelf, marks, toLibrary, bookMenu, menuItem,
 } from './helpers.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 // the groups each table added to the first one, in the order they were added
 const SHAPES = [
   { name: 'the first table, twelve groups', groups: [] },
   { name: 'the table with prog (bb473e5)', groups: ['prog'] },
   { name: 'the table with prog and tdir (04dcf63, builds 9ce1ae3 and aaa5dce)', groups: ['prog', 'tdir'] },
   { name: 'the table with prog, tdir and snum (6002bcf)', groups: ['prog', 'tdir', 'snum'] },
-  { name: 'the table with prog, tdir, snum and want (quire#1275, this build)', groups: ['prog', 'tdir', 'snum', 'want'] },
+  { name: 'the table with prog, tdir, snum and want (quire#1275, 9d0da5e)', groups: ['prog', 'tdir', 'snum', 'want'] },
+  { name: 'the table with prog, tdir, snum, want and cfip (this build)', groups: ['prog', 'tdir', 'snum', 'want', 'cfip'] },
 ];
-const ADDED = ['prog', 'snum', 'tdir', 'want'];
+const ADDED = ['cfip', 'prog', 'snum', 'tdir', 'want'];
 
 const real = JSON.parse(readFileSync(new URL('./old-libraries/9ce1ae3.json', import.meta.url), 'utf8'));
 const alert = page => page.getByRole('alert');
@@ -62,11 +65,13 @@ const chunk = (tag, data) => {
 };
 
 /** The record as the table with exactly these added groups wrote it: the real record (which has
-    prog and tdir) without the added groups it does not have, with snum and want (their defaults, none) when it has them */
+    prog and tdir) without the added groups it does not have, with snum, want and cfip (their defaults, none) when it has them */
 function asTable(record, groups) {
   const kept = chunksOf(record).filter(one => !ADDED.includes(one.tag) || groups.includes(one.tag));
   if (groups.includes('snum') && !kept.some(one => one.tag === 'snum')) kept.push({ tag: 'snum', bytes: chunk('snum', le32(0)) });
   if (groups.includes('want') && !kept.some(one => one.tag === 'want')) kept.push({ tag: 'want', bytes: chunk('want', [...le32(0), ...le32(0)]) });
+  // cfip holds one string, the empty one (a length byte of 0) when the book has no place CFI (#903)
+  if (groups.includes('cfip') && !kept.some(one => one.tag === 'cfip')) kept.push({ tag: 'cfip', bytes: chunk('cfip', [0]) });
   const end = kept.filter(one => one.tag === 'IEND');
   const rest = kept.filter(one => one.tag !== 'IEND').sort((a, b) => (a.tag < b.tag ? -1 : 1));
   return [...record.slice(0, 7), ...[...rest, ...end].flatMap(one => one.bytes)];
@@ -145,7 +150,7 @@ test('a book of build 9ce1ae3 opens, its chapters read, its highlight and place 
   const saved = await store(page);
   const gamma = Object.keys(old).find(key => key.startsWith('library/book/') && JSON.stringify(saved[key]) !== JSON.stringify(old[key]));
   expect(gamma, 'a record was saved').toBeDefined();
-  expect(tagsOf(saved[gamma])).toEqual(expect.arrayContaining(['prog', 'snum', 'tdir', 'want']));
+  expect(tagsOf(saved[gamma])).toEqual(expect.arrayContaining(['cfip', 'prog', 'snum', 'tdir', 'want']));
   expect(Object.keys(saved).filter(key => key.startsWith('library/damaged/'))).toHaveLength(0);
   await expect(alert(page)).toBeHidden();
 });

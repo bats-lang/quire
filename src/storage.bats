@@ -71,6 +71,19 @@ end
 #pub fn storage_savable (kind: record_kind): bool
 implement storage_savable (kind) = ~(!(_unread_cell(kind)))
 
+(* The records could not be moved to the app's files at start (keyword: kv-store, quire#1474): none that a save
+   rewrites whole is saved this session, so what the next start copies again is not written over; the library
+   says why, and no other banner is added *)
+#pub fn storage_not_moved (): void
+implement storage_not_moved () = let
+  val () = !_library_unread := true
+  val () = !_settings_unread := true
+  val () = !_statistics_unread := true
+  val () = !_reading_speed_unread := true
+  val () = !_catalogues_unread := true
+  val () = !_dictionaries_unread := true
+in !_sync_state_unread := true end
+
 (* How a read made again by the caller ended: the record was read, or
    was not *)
 #pub datatype read_attempt =

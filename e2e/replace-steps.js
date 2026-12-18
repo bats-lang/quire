@@ -5,6 +5,7 @@ import { expect } from './fixtures.js';
 import {
   importInput, importEnded, showChrome, toLibrary, dialog, menuItem, bookMenu, place, placeChanged, selectText, selectionButton, clickControl, bookPage, visibleText,
 } from './helpers.js';
+import { storeRecords } from './legacy-library.js';
 
 export const panel = page => dialog(page, 'Annotations');
 export const note = page => dialog(page, 'Note');
@@ -54,34 +55,10 @@ export async function inCollection(page, title, name) {
 }
 
 /** The size in bytes of each book's file as the library keeps it (the
-    entries "b<id>" of the app's store), by id */
+    entries "b<id>" of the app's store, where the app keeps them), by id */
 export async function fileSizes(page) {
-  return page.evaluate(async () => {
-    const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('bats');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const sizes = {};
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction('kv', 'readonly');
-      const cursor = tx.objectStore('kv').openCursor();
-      cursor.onsuccess = () => {
-        const at = cursor.result;
-        if (!at) return;
-        const key = typeof at.key === 'string' ? at.key : new TextDecoder().decode(at.key);
-        if (/^b[0-9a-f]{14}$/.test(key)) {
-          const v = at.value;
-          sizes[key.slice(1)] = v.size ?? v.byteLength ?? v.length;
-        }
-        at.continue();
-      };
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
-    return sizes;
-  });
+  const records = await storeRecords(page, { pattern: '^b[0-9a-f]{14}$' });
+  return Object.fromEntries(Object.entries(records).map(([key, bytes]) => [key.slice(1), bytes.length]));
 }
 
 /** Imports file again and chooses Replace */
@@ -112,38 +89,10 @@ export const replaceWithNewer = (page, file) => newerFile(page, file, 'Replace')
 /** The same file, imported as a book of its own (Add as new book) */
 export const addNewerAsNew = (page, file) => newerFile(page, file, 'Add as new book');
 
-/** The bytes of the cover the library keeps for each book ('c<id>'), by id */
+/** The bytes of the cover the library keeps for each book ('c<id>', where the app keeps them), by id */
 export async function coverBytes(page) {
-  return page.evaluate(async () => {
-    const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('bats');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const values = {};
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction('kv', 'readonly');
-      const cursor = tx.objectStore('kv').openCursor();
-      cursor.onsuccess = () => {
-        const at = cursor.result;
-        if (!at) return;
-        const key = typeof at.key === 'string' ? at.key : new TextDecoder().decode(at.key);
-        if (/^c[0-9a-f]{14}$/.test(key)) values[key.slice(1)] = at.value;
-        at.continue();
-      };
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
-    const bytes = {};
-    for (const [id, value] of Object.entries(values)) {
-      const buffer = value instanceof Blob ? await value.arrayBuffer()
-        : value instanceof ArrayBuffer ? value
-        : value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
-      bytes[id] = Array.from(new Uint8Array(buffer));
-    }
-    return bytes;
-  });
+  const records = await storeRecords(page, { pattern: '^c[0-9a-f]{14}$' });
+  return Object.fromEntries(Object.entries(records).map(([key, bytes]) => [key.slice(1), bytes]));
 }
 
 /** How many paragraphs begin on the page shown */

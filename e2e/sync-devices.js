@@ -7,7 +7,7 @@
 // sync.spec.js keeps its own copies of the small helpers it has; these
 // are the same steps, made to be shared.
 
-import { expect, googleStubbed, clientsServed } from './fixtures.js';
+import { expect, googleStubbed, clientsServed, deviceFiles } from './fixtures.js';
 import {
   start, importFiles, openBook, toLibrary, dialog, clickControl, librarySearch, librarySettings,
   settingsButton, settingsScreen, bookPage, selectText, selectionButton, reload, pageShown,
@@ -223,6 +223,7 @@ export const stores = {
     make: fastmail,
     device: (browser, server, time) => started(browser, time, async context => {
       await context.addInitScript(bareApp);
+      await context.addInitScript(deviceFiles);
       await context.route(`${FASTMAIL}/**`, server.handle);
     }),
     async join(d) {

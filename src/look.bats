@@ -13,7 +13,7 @@
    look_of's first argument, so the setting is one more column of the one
    table, not a second place that decides. The look is a typed value matched
    with case+, so a platform with no look does not type-check. Only the
-   choice is made here: each look's own rules follow in quire#1335. *)
+   choice is made here: Apple's own rules are look_rules.bats' (quire#1335). *)
 
 #target wasm begin
 

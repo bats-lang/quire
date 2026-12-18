@@ -12,6 +12,8 @@ import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 const paged = { title: 'Stable', author: 'Stability', rawChapters: chapters(1, 90) };
 const vertical = { title: '縦書き', author: 'Stability', language: 'ja', rtl: true, rawChapters: japaneseChapters(1, 60) };
 
@@ -249,6 +251,33 @@ test('the font faces and the window-size rules are in one style element', async 
   await start(page);
   await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('style')]
     .filter(style => style.textContent.includes('@font-face') && /@media[^{]*width/.test(style.textContent)).length)).toBe(1);
+});
+
+/** Counts the fonts' loadingdone events (installed before the page opens) in `window.fontsDone` */
+function countFonts() {
+  window.fontsDone = 0;
+  document.fonts.addEventListener('loadingdone', () => { window.fontsDone += 1; });
+}
+
+// the system's motion setting changed sends no fonts' loadingdone (keyword: fonts-with-media): a query of it in a style
+// element that holds a layer or a font face has Chrome make the page's font faces again, and the app lays the open
+// chapter out again for the event and counts its pages anew (quire#1481's e2e (perf)). The first fonts' event has come
+// and the style and two frames have run before the count is read, and again after the change before it is read again
+test('the system\'s motion setting changed sends no fonts\' loadingdone', async ({ page }) => {
+  await page.addInitScript(countFonts);
+  await start(page);
+  await expect.poll(() => page.evaluate(() => window.fontsDone)).toBeGreaterThan(0);
+  const settle = () => page.evaluate(async () => {
+    void document.body.offsetHeight;
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 0))));
+    return window.fontsDone;
+  });
+  const before = await settle();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await settle()).toBe(before);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  expect(await settle()).toBe(before);
 });
 
 /** Holds the page's fonts' loadingdone events from the listeners the app adds (installed before the page opens, so the

@@ -25,6 +25,18 @@ async function failPuts(page) {
   await page.evaluate(() => {
     window.putsFailed = 0;
     window.putsAborted = 0;
+    // in the app every key of the store is a file (quire#1458, quire#1474): a write of one is refused (the disk is full), counted as a put and its abort
+    const files = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() && window.Capacitor.Plugins.Filesystem;
+    if (files) {
+      files.writeFile = async options => {
+        if (!String(options.path).startsWith('store/')) throw new Error('refused');
+        window.putsFailed++;
+        await Promise.resolve();
+        window.putsAborted++;
+        throw new Error('No space left on device');
+      };
+      return;
+    }
     IDBObjectStore.prototype.put = function () {
       window.putsFailed++;
       // counted after the app's own listener of the abort, which was

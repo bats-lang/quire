@@ -16,7 +16,7 @@ staload "book.sats"
 staload "mem.sats"
 staload "local_time.sats"
 staload "jsonio.sats"
-staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "storage.sats"
 staload "palette.sats"
 staload "look.sats"
@@ -1298,7 +1298,7 @@ fn _save (sort: int): void = let
   val () = $A.write_text(key, 0, $A.text_lit("set"), 3)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
   (* never over settings that could not be read (#174) *)
-  val () = (if storage_savable(SettingsRecord()) then save_checked($IDB.idb_put(key_bytes, 3, record_bytes, record_size)) else ())
+  val () = (if storage_savable(SettingsRecord()) then kv_save_checked($KV.kv_put(key_bytes, 3, record_bytes, record_size)) else ())
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(record_frozen, record_bytes) end
 
@@ -1619,7 +1619,7 @@ implement set_load () = let
   val () = $A.write_byte(key, 1, 101)
   val () = $A.write_byte(key, 2, 116)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val pending = $IDB.idb_get(key_bytes, 3)
+  val pending = $KV.kv_get(key_bytes, 3)
   val () = release_bytes(key_frozen, key_bytes)
   (* The system's dark mode, for the auto theme, and its changes *)
   val media_query = $A.alloc<byte>(30)
@@ -1634,20 +1634,26 @@ implement set_load () = let
   val query_bytes = $A.borrow_join<byte>(query_frozen, query_text, query_rest)
   val () = release_bytes(query_frozen, query_bytes)
 in
-  $P.and_then<$IDB.lookup><int>(pending, llam(found) =>
-    case+ lookup_bytes(found) of
-    | ~NothingStored() => let val () = set_show() in $P.ret<int>(0) end
+  $P.and_then<$KV.kv_lookup><int>(pending, llam(found) =>
+    case+ kv_lookup_bytes(found) of
+    | ~NothingStored() => let
+        val () = notice_settings_found(StoreEmpty())
+        val () = set_show()
+      in $P.ret<int>(0) end
     (* the defaults this session, and the settings stored are kept *)
     | ~StoredUnreadable() => let
+        val () = notice_settings_found(StoreUnread())
         val () = storage_unreadable(SettingsRecord())
         val () = set_show()
       in $P.ret<int>(0) end
     | ~StoredBytes(record, n) =>
       if n < 8 then let
+        val () = notice_settings_found(StoreHeld())
         val () = $A.free<byte>(record)
         val () = set_show()
       in $P.ret<int>(0) end
       else let
+        val () = notice_settings_found(StoreHeld())
         val size = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 2))), 12, 32, 18)
         val line_height = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 3))), 12, 24, 16)
         val margin = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 4))), 0, 4, 2)

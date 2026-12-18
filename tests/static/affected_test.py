@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
@@ -820,6 +821,23 @@ class LocalRun(unittest.TestCase):
         found = self.plan(('M', 'e2e/shared.js'))
         self.assertEqual(found['static'], ['checkers'])
         self.assertEqual(found['e2e'], {'e2e/one.spec.js'})
+        self.assertEqual(found['why'], ['M e2e/shared.js: e2e modules -> e2e 1 spec, static checkers'])
+
+    def test_a_module_every_spec_reaches_is_said_as_every_spec(self):
+        (Path(self.directory.name) / 'e2e/two.spec.js').write_text("import './shared.js';\n")
+        self.assertEqual(af.local_plan([('M', 'e2e/shared.js')], af.Tree(self.directory.name))['why'],
+                         ['M e2e/shared.js: e2e modules -> e2e every spec, static checkers'])
+
+    def test_a_change_that_selects_every_spec_is_said_as_every_spec(self):
+        """quire#1442: a source module (CI's ALL) and a deleted shared module each name no spec."""
+        self.assertEqual(self.plan(('M', 'src/a.bats'))['why'], ['M src/a.bats: the app -> e2e every spec, static all'])
+        os.remove(Path(self.directory.name) / 'e2e/shared.js')
+        self.assertEqual(af.local_plan([('D', 'e2e/shared.js')], af.Tree(self.directory.name))['why'],
+                         ['D e2e/shared.js: e2e modules -> e2e every spec, static checkers'])
+
+    def test_a_change_that_selects_no_spec_is_said_as_none(self):
+        self.assertEqual(self.plan(('M', 'tests/static/reject/in-d-too/expect'))['why'],
+                         ['M tests/static/reject/in-d-too/expect: a static fixture -> e2e none, static reject/in-d-too'])
 
     def test_a_spec_only_change_lists_no_fixture(self):
         found = self.plan(('M', 'e2e/two.spec.js'))
@@ -907,6 +925,24 @@ class LocalCommand(unittest.TestCase):
         self.assertEqual((status, lines), (1, []))
         self.assertIn('error: bats is not on PATH', err)
 
+    def test_a_change_too_long_for_bats_is_the_whole_population_and_says_why(self):
+        """quire#1401: listed_fixtures gave no command (bats was not asked): local says the bound and lists every fixture."""
+        every = self.module.selection.fixture_members(self.module.selection.Tree(str(ROOT)))
+        self.asked = []
+        def stand_in(paths, repository, environment, run=None):
+            self.asked.append((paths, repository))
+            return None, list(every)
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(self.module.selection, 'git_changes', return_value=[('M', 'src/bookimage.bats')]), \
+                patch.object(self.module, 'listed_fixtures', side_effect=stand_in), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = self.module.local(GROUPS, ['origin/main'])
+        lines = out.getvalue().split('\n')[:-1]
+        self.assertEqual(status, 0)
+        self.assertEqual([line for line in lines if not line.startswith('e2e/')], sorted(every + ['check', 'checkers']))
+        self.assertIn(f'every fixture ({len(every)}), the static population whole', err.getvalue())
+        self.assertIn('65536 bytes', err.getvalue())
+
     def test_no_change_asks_bats_nothing(self):
         self.run_local([])
         self.assertEqual(self.asked, [])
@@ -914,6 +950,20 @@ class LocalCommand(unittest.TestCase):
     def test_a_spec_only_change_lists_no_fixture(self):
         status, lines, _ = self.run_local([('M', 'e2e/folders.spec.js')])
         self.assertEqual(lines, ['checkers', 'e2e/folders.spec.js'])
+
+    def test_shared_modules_that_reach_every_spec_name_no_spec_on_standard_error(self):
+        """quire#1442: a why-line says `every spec` for a shared module that reaches them all; the list is stdout's, once."""
+        tree = self.module.selection.Tree(str(ROOT))
+        shared = [module for module in tree.texts()
+                  if not module.endswith('.spec.js') and tree.reaching([module]) == set(tree.specs())]
+        self.assertGreaterEqual(len(shared), 2)
+        status, lines, err = self.run_local([('M', module) for module in shared])
+        self.assertEqual(status, 0)
+        named = [name for name, count in Counter(re.findall(r'[\w.-]+\.spec\.js', err)).items() if count > 1]
+        self.assertEqual(named, [])
+        for module in shared:
+            self.assertIn(f'M {module}: e2e modules -> e2e every spec, static checkers', err)
+        self.assertEqual([line for line in lines if line.startswith('e2e/')], [f'e2e/{name}' for name in self.module.specs()])
 
     def test_the_sample_is_seeded_and_adds_other_fixtures(self):
         changes = [('M', 'src/bookimage.bats')]
@@ -1040,10 +1090,102 @@ class ListedFixtures(unittest.TestCase):
             self.module().listed_fixtures(['a'], '/r', {}, run)
         self.assertIn('not on PATH', str(raised.exception))
 
+    @staticmethod
+    def line_bytes(command):
+        """What bats fixtures reads of its command line (env's args_read: every word of argv, argv[0] too, and a NUL after each)."""
+        return sum(len(word.encode()) + 1 for word in command)
+
+    def bats_at_its_bound(self):
+        """A stand-in for bats that refuses a line it cannot read, as bats#671 does (status 2, the bound named)."""
+        calls = []
+        def run(command, **options):
+            calls.append(command)
+            if self.line_bytes(command) >= 65536:
+                return subprocess.CompletedProcess(command, 2, '', 'error: bats fixtures: the command line is 65536 bytes or longer, '
+                                                   'the most bats fixtures reads; name fewer --only members\n')
+            return subprocess.CompletedProcess(command, 0, 'accept/x\n', '')
+        run.calls = calls
+        return run
+
+    def paths_making(self, total):
+        """Changed paths that make the --list-affected line exactly `total` bytes long."""
+        module = self.module()
+        command, _ = module.listed_fixtures(['p'], '/r', {'QUIRE_STATIC_WORK': '/w'}, self.bats(''))
+        rest = total - self.line_bytes(command) + 2
+        paths = [f'src/module{index:05}.bats' for index in range(rest // 21 - 1)]
+        rest -= self.line_bytes(paths)
+        return paths + ['s' * (rest - 1)]
+
+    def test_a_line_bats_fixtures_cannot_read_lists_every_fixture_and_asks_bats_nothing(self):
+        """quire#1401: a diff whose paths make a line of 65536 bytes or more (bats#659's bound) is the population whole."""
+        module, run = self.module(), self.bats_at_its_bound()
+        paths = self.paths_making(65536)
+        command, found = module.listed_fixtures(paths, '/r', {'QUIRE_STATIC_WORK': '/w'}, run)
+        self.assertEqual((command, run.calls), (None, []))
+        self.assertEqual(found, module.selection.fixture_members(module.selection.Tree(str(ROOT))))
+        self.assertGreater(len(found), 300)
+
+    def test_a_line_one_byte_under_the_bound_is_listed_by_bats(self):
+        run = self.bats_at_its_bound()
+        paths = self.paths_making(65535)
+        command, found = self.module().listed_fixtures(paths, '/r', {'QUIRE_STATIC_WORK': '/w'}, run)
+        self.assertEqual(self.line_bytes(command), 65535)
+        self.assertEqual((run.calls, found), ([command], ['accept/x']))
+
     def test_a_line_that_is_no_fixture_is_refused(self):
         for line in ('check', 'accept/', 'e2e/x.spec.js', 'accept/a/b'):
             with self.subTest(line), self.assertRaises(RuntimeError):
                 self.module().listed_fixtures(['a'], '/r', {}, self.bats(f'accept/x\n{line}\n'))
+
+
+class SettingsParallel(unittest.TestCase):
+    """parallel-tests (quire#1468): a settings group's spec file lets each test take a worker's turn."""
+
+    CONFIGURE = "test.describe.configure({ mode: 'parallel' });"
+
+    def settings_specs(self):
+        return [name for group, members in GROUPS['e2e'].items() if group.startswith('settings') for name in members]
+
+    def test_the_settings_specs_are_found(self):
+        self.assertGreater(len(self.settings_specs()), 0)
+
+    def test_every_settings_spec_schedules_its_tests_one_at_a_time(self):
+        for name in self.settings_specs():
+            with self.subTest(name):
+                self.assertIn(self.CONFIGURE, (ROOT / 'e2e' / name).read_text())
+
+    def test_no_settings_spec_asks_for_serial_order(self):
+        for name in self.settings_specs():
+            with self.subTest(name):
+                self.assertNotIn("mode: 'serial'", (ROOT / 'e2e' / name).read_text())
+
+
+class SettingsShard(unittest.TestCase):
+    """quire#1454 (keyword: settings shard): the settings group of e2e specs is split so each part's summed per-test time,
+    taken from the slower hosted machine's run (tests/static/settings-timings.json), is within 25% of the others', and
+    each part is well under the 26.2 minutes the one group took there (4 workers: the sum divided by 4 is the least wall time)."""
+
+    def parts(self):
+        return {name: members for name, members in GROUPS['e2e'].items() if name == 'settings' or re.fullmatch(r'settings-\d+', name)}
+
+    def timings(self):
+        return json.loads((ROOT / 'tests' / 'static' / 'settings-timings.json').read_text())['seconds']
+
+    def test_the_settings_specs_are_in_more_than_one_group(self):
+        self.assertGreater(len(self.parts()), 1)
+
+    def test_every_spec_of_a_part_has_a_time_and_every_time_a_spec(self):
+        listed = [spec for members in self.parts().values() for spec in members]
+        self.assertEqual(sorted(listed), sorted(self.timings()))
+
+    def test_the_parts_are_within_25_percent_of_each_other(self):
+        sums = [sum(self.timings()[spec] for spec in members) for members in self.parts().values()]
+        self.assertLessEqual(max(sums), 1.25 * min(sums), sums)
+
+    def test_each_part_runs_in_less_than_the_old_group_on_the_slower_machine(self):
+        old_wall = 26.2 * 60
+        for name, members in self.parts().items():
+            self.assertLess(sum(self.timings()[spec] for spec in members) / 4, old_wall / 2, name)
 
 
 def strip_hash_comments(text):

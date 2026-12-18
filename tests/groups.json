@@ -8,7 +8,11 @@
       "media.spec.js",
       "page-keys-modes.spec.js",
       "relaunch.spec.js",
+      "font-latency.spec.js",
       "series.spec.js",
+      "store-lost.spec.js",
+      "device-facts.spec.js",
+      "reopen-outcomes.spec.js",
       "spreads.spec.js",
       "sync-fastmail.spec.js",
       "sync-lost-groups.spec.js",
@@ -84,14 +88,18 @@
       "about.spec.js",
       "stability.spec.js",
       "fixed.spec.js",
-      "fractional-window.spec.js",
       "inflate-responsive.spec.js",
       "library-grouping.spec.js",
-      "library-records.spec.js",
+      "store-files.spec.js",
+      "store-evicted.spec.js",
       "library.spec.js",
       "look.spec.js",
+      "old-library.spec.js"
+    ],
+    "settings-2": [
+      "fractional-window.spec.js",
+      "library-records.spec.js",
       "math-layout.spec.js",
-      "old-library.spec.js",
       "publisher-sizes.spec.js",
       "reading-ruler.spec.js",
       "screen-reader.spec.js",
@@ -139,6 +147,9 @@
       "accept/codec-cut-is-a-loss",
       "accept/crc-shift-8",
       "accept/page-turn-fresh-copy",
+      "accept/reopen-failed-each",
+      "accept/reopen-notice-each",
+      "accept/reopen-said-each",
       "accept/ruler-device-matched",
       "accept/ruler-drag-matched",
       "accept/ruler-node-matched",
@@ -152,7 +163,12 @@
       "reject/crc-step-high-half-not-shifted",
       "reject/cut-two-lengths-of-the-same-cells",
       "reject/fixed-box-zoom-zero",
-      "reject/lay-writes-gap"
+      "reject/lay-writes-gap",
+      "reject/reopen-failed-folded",
+      "reject/reopen-remedy-folded",
+      "reject/reopen-said-folded",
+      "reject/reopen-said-left-out",
+      "reject/reopen-words-folded"
     ],
     "app-2": [
       "reject/library-view-unmatched",
@@ -315,7 +331,9 @@
       "reject/codec-drops-unknown-chunk",
       "reject/control-unmatched",
       "reject/crc-table-entry-of-another-byte",
-      "reject/page-turn-held-lifted"
+      "reject/page-turn-held-lifted",
+      "accept/hig-rules-use",
+      "reject/hig-rules-edge-of-the-accent"
     ],
     "rejects-2": [
       "reject/cut-view-out-at-thaw",

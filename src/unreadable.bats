@@ -13,9 +13,12 @@
 
 #include "share/atspre_staload.hats"
 #use array as A
+#use result as R
 
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload SF = "wasm.bats-packages.dev/bridge/src/store_file.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 
 (* The ways a read of the library failed *)
 #pub datasort failure =
@@ -213,6 +216,17 @@ fn _text_of_code (which: $IDB.idb_unexpected, code: int): unexpected_text = let
   val () = $A.free<byte>(digits)
 in UnexpectedText(out, stop, stop) end
 
+(* A code JS never gives, with the name of the case: "FileUnexpected 7" *)
+fn _text_of_named_code {n:pos} (name: string n, code: int): unexpected_text = let
+  val out = $A.alloc<byte>(48)
+  val named = _put_literal(out, 0, name)
+  val digits = $A.alloc<byte>(12)
+  val start = _digits_put(digits, 12, code)
+  val signed = _put_sign(out, named, code < 0)
+  val stop = _copy_digits(out, signed, digits, start)
+  val () = $A.free<byte>(digits)
+in UnexpectedText(out, stop, stop) end
+
 fn _of_reason (reason: $IDB.browser_reason): failure_found =
   case+ reason of
   | ~$IDB.Transient() => FailureFound(KindTransient(), NoUnexpectedText())
@@ -231,5 +245,75 @@ implement failure_of_cause (cause) =
   | ~$IDB.NoDatabase(reason) => _of_reason(reason)
   | ~$IDB.ReadFailed(reason) => _of_reason(reason)
   | ~$IDB.UnreadableUnexpected(which, code) => FailureFound(KindUnexpected(), _text_of_code(which, code))
+
+(* What a plugin or a throw said, as text, or the name of the case when it said nothing *)
+fn _text_of_said {n:pos | n < 256} (said: $R.option([m:nat] $BD.dblob(m)), name: string n): unexpected_text =
+  case+ said of
+  | ~$R.some(blob) => _text_of_blob(blob)
+  | ~$R.none() => unexpected_literal(name)
+
+(* Why kv's read failed (keyword: kv-store, quire#1458): a read of IndexedDB as above, and the file's
+   cases each kept apart; an empty file holds nothing a record could be read from *)
+#pub fn failure_of_kv_cause (cause: $KV.kv_cause): failure_found
+
+implement failure_of_kv_cause (cause) =
+  case+ cause of
+  | ~$KV.ViaIdb(why) => failure_of_cause(why)
+  | ~$KV.FileNotHere() => FailureFound(KindUnexpected(), unexpected_literal("FileNotHere"))
+  | ~$KV.FileEmpty() => FailureFound(KindBytesUnreadable(), NoUnexpectedText())
+  | ~$KV.FileRejected(said) => FailureFound(KindUnexpected(), _text_of_said(said, "FileRejected"))
+  | ~$KV.FileThrown(said) => FailureFound(KindUnexpected(), _text_of_said(said, "FileThrown"))
+  | ~$KV.FileUnexpected(code) => FailureFound(KindUnexpected(), _text_of_named_code("FileUnexpected ", code))
+
+(* What a write through bridge's kv answered (keyword: kv-store, quire#1458): kept, or why not, each case
+   kept apart as failure_of_kv_cause keeps a read's, with what the plugin or the throw said *)
+#pub datavtype kv_written =
+  | KvKept of ()
+  | KvNotKept of failure_found
+
+#pub fn kv_written_free (written: kv_written): void
+
+implement kv_written_free (written) =
+  case+ written of
+  | ~KvKept() => ()
+  | ~KvNotKept(found) => failure_found_free(found)
+
+#pub fn kv_written_of (stored: $KV.kv_stored): kv_written
+
+implement kv_written_of (stored) =
+  case+ stored of
+  | ~$KV.KvStored() => KvKept()
+  | ~$KV.KvNotStoredIdb() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("KvNotStoredIdb")))
+  | ~$KV.KvWriteNotHere() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("KvWriteNotHere")))
+  | ~$KV.KvWriteRejected(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "KvWriteRejected")))
+  | ~$KV.KvRenameRejected(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "KvRenameRejected")))
+  | ~$KV.KvWriteThrown(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "KvWriteThrown")))
+  | ~$KV.KvBatchMalformed() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("KvBatchMalformed")))
+  | ~$KV.KvJournalMalformed() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("KvJournalMalformed")))
+  | ~$KV.KvWriteUnexpected(code) => KvNotKept(FailureFound(KindUnexpected(), _text_of_named_code("KvWriteUnexpected ", code)))
+
+(* What a write of an outside file of the app's own files answered (store_file_write_outside, keyword: outside-copy,
+   quire#1474): kept, or why not, each case kept apart as kv_written_of keeps kv's, with what the plugin or the throw said *)
+#pub fn store_written_of (answer: $SF.store_write_answer): kv_written
+
+implement store_written_of (answer) =
+  case+ answer of
+  | ~$SF.StoreWriteDone() => KvKept()
+  | ~$SF.StoreWriteNotHere() => KvNotKept(FailureFound(KindUnexpected(), unexpected_literal("StoreWriteNotHere")))
+  | ~$SF.StoreWriteRejected(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "StoreWriteRejected")))
+  | ~$SF.StoreRenameRejected(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "StoreRenameRejected")))
+  | ~$SF.StoreWriteThrown(said) => KvNotKept(FailureFound(KindUnexpected(), _text_of_said(said, "StoreWriteThrown")))
+  | ~$SF.StoreWriteUnexpected(code) => KvNotKept(FailureFound(KindUnexpected(), _text_of_named_code("StoreWriteUnexpected ", code)))
+
+(* A case of a plugin's or a listing's answer that says what went wrong as text (what the plugin rejected with, what
+   threw, a key that could not be written down), none when JS could not write it: the text, or the case's name *)
+#pub fn failure_of_said {n:pos | n < 256} (said: $R.option([m:nat] $BD.dblob(m)), name: string n): failure_found
+
+implement failure_of_said (said, name) = FailureFound(KindUnexpected(), _text_of_said(said, name))
+
+(* A code JS never gives, with the name of the case *)
+#pub fn failure_of_named_code {n:pos} (name: string n, code: int): failure_found
+
+implement failure_of_named_code (name, code) = FailureFound(KindUnexpected(), _text_of_named_code(name, code))
 
 end (* #target wasm *)

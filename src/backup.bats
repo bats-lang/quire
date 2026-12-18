@@ -33,6 +33,7 @@ staload "undo.sats"
 staload "catalogues.sats"
 staload "screen_controls.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
+staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload BL = "wasm.bats-packages.dev/bridge/src/blob.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
@@ -513,13 +514,25 @@ fn _given {numbers_loc:agz}{slot:nat | slot < BOOK_NUMBERS} (numbers: !$A.arr(In
   val value = $A.get<Int>(numbers, slot)
 in if value < 0 then 0 else value end
 
+(* The place's CFI, ',"placeCfi":"epubcfi(...)"', when the book has one; absent is none (keyword: place-cfi) *)
+fn _place_cfi_json {l,cfi_loc:agz}{owner:addr}{n:nat}{cfi_size,cfi_len:nat | cfi_len < 256; cfi_len <= cfi_size}{position:nat | position + 1544 <= n}
+  (out: !$A.arrx(byte, l, n, owner), position: int position, place_cfi: !$A.arr(byte, cfi_loc, cfi_size), place_cfi_len: int cfi_len)
+  : [next:nat | next <= position + 1544] int next =
+  if place_cfi_len <= 0 then position
+  else let
+    val cfi_at = jw_lit(out, position, ",\"placeCfi\":")
+  in jw_str(out, cfi_at, place_cfi, place_cfi_len) end
+
 (* Book book_index's members (its title and author the library's, its
-   numbers numbers), up to its annotations' value; after another book's
-   closing brace when it is not the first *)
-#pub fn backup_book_chunk {book_index:int}{numbers_loc:agz}
-  (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), first: bool): jchunk
-implement backup_book_chunk (book_index, numbers, first) =
-  case+ piece_new(4096) of
+   numbers numbers, the CFI of its place place_cfi), up to its annotations'
+   value; after another book's closing brace when it is not the first. The
+   piece holds the title, the author and the CFI escaped at 6 bytes a byte
+   (1532 each) beside the numbers (keyword: place-cfi) *)
+#pub fn backup_book_chunk {book_index:int}{numbers_loc,cfi_loc:agz}{cfi_size,cfi_len:nat | cfi_len < 256; cfi_len <= cfi_size}
+  (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), first: bool,
+   place_cfi: !$A.arr(byte, cfi_loc, cfi_size), place_cfi_len: int cfi_len): jchunk
+implement backup_book_chunk (book_index, numbers, first, place_cfi, place_cfi_len) =
+  case+ piece_new(8192) of
   | ~NoPiece() => JNone()
   | ~Piece(owner, out) => let
       val @(title, title_len) = lib_text(book_index, TitleText())
@@ -574,6 +587,7 @@ implement backup_book_chunk (book_index, numbers, first) =
       val next = jw_int(out, next, _given(numbers, SLOT_PLACE_DEVICE))
       val next = jw_lit(out, next, ",\"progressWeighted\":")
       val next = jw_int(out, next, _given(numbers, SLOT_PROGRESS_WEIGHTED))
+      val next = _place_cfi_json(out, next, place_cfi, place_cfi_len)
       val next = jw_lit(out, next, ",\"annotations\":")
     in JChunk(owner, out, next) end
 
@@ -581,7 +595,9 @@ implement backup_book_chunk (book_index, numbers, first) =
 fn _book_chunk {book_index:int} (book_index: int book_index, nums: bnums, first: bool): jchunk = let
   val numbers = backup_numbers_new()
   val () = backup_numbers_of(nums, numbers)
-  val chunk = backup_book_chunk(book_index, numbers, first)
+  val @(place_cfi, place_cfi_len) = lib_place_cfi(book_index)
+  val chunk = backup_book_chunk(book_index, numbers, first, place_cfi, place_cfi_len)
+  val () = $A.free<byte>(place_cfi)
   val () = $A.free<Int>(numbers)
 in chunk end
 
@@ -703,28 +719,38 @@ fun _export_books {book_index,count:nat | book_index <= count} .<count - book_in
     | ~$R.none() => _export_books(book_index + 1, count, first, sink)
     | ~$R.some(numbers) => let
         val () = _push(_book_chunk(book_index, numbers, first))
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, numbers.id_high, numbers.id_low))
-        val pending = $IDB.idb_get(key_bytes, 15)
-        val () = release_bytes(key_frozen, key_bytes)
+        val book_high = numbers.id_high
+        val book_low = numbers.id_low
       in
-        $P.finish<$IDB.lookup>(pending, llam(found) =>
-          case+ lookup_content(found) of
+        (* the book's CFIs are read first: its annotations carry them (keyword: annotation-cfi) *)
+        $P.finish<int>(annot_cfi_load(book_high, book_low), llam(_) => let
+          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, book_high, book_low))
+          val pending = $KV.kv_get(key_bytes, 15)
+          val () = release_bytes(key_frozen, key_bytes)
+        in
+        $P.finish<$KV.kv_lookup>(pending, llam(found) =>
+          case+ kv_lookup_content(found) of
           | ~NoStoredContent() => let
               val () = _push(_text_chunk("[]"))
+              val () = annot_cfi_forget(book_high, book_low)
             in _export_books(book_index + 1, count, false, sink) end
           (* a backup that looks whole but lost a book's notes is worse
              than none: it is not made (#174) *)
           | ~ContentUnreadable() => let
+              val () = annot_cfi_forget(book_high, book_low)
               val () = _file_put(jfile_new{BACKUP_MAX_BYTES}())
             in _export_ended(sink, ExportNotesUnread()) end
           | ~StoredContent(content_owner, content, content_len) => let
+              val () = annot_cfi_book(book_high, book_low)
               val annotations = annot_json(content, content_len)
               val () = piece_free(content_owner, content)
               val () = (case+ annotations of
                 | ~JNone() => _push(_text_chunk("[]"))
                 | ~JChunk(annotations_owner, annotations_bytes, annotations_len) =>
                   _push(JChunk(annotations_owner, annotations_bytes, annotations_len)))
+              val () = annot_cfi_forget(book_high, book_low)
             in _export_books(book_index + 1, count, false, sink) end)
+        end)
       end)
 
 (* Starts making the backup, into sink *)
@@ -792,7 +818,9 @@ in pending end
    the shelf, the collections and being finished last changed, and when
    the place did, and the place's weighing by the chapters' sizes. A record
    kept by an earlier version has the first 9 (RECORD_NUMBERS_FIRST), 10, 13,
-   16 or 17 of them. *)
+   16 or 17 of them. After the numbers, the CFI of the place (keyword: place-cfi),
+   0 to 255 bytes, which an earlier version, reading the numbers only,
+   passes over. *)
 #define RECORD_NUMBERS 18
 #define RECORD_NUMBERS_FIRST 9
 
@@ -801,8 +829,8 @@ in pending end
 fn _record_slot {i:nat | i < RECORD_NUMBERS} (i: int i): [slot:nat | slot < BOOK_NUMBERS] int slot =
   if i < 16 then 3 + i else if i = 16 then SLOT_PLACE_MODIFIED else SLOT_PROGRESS_WEIGHTED
 
-fun _orphan_write {record_loc,numbers_loc:agz}{i:nat | i <= RECORD_NUMBERS} .<RECORD_NUMBERS - i>.
-  (record: !$A.arr(byte, record_loc, 4 + 4 * RECORD_NUMBERS),
+fun _orphan_write {record_loc,numbers_loc:agz}{size:int | size >= 4 + 4 * RECORD_NUMBERS}{i:nat | i <= RECORD_NUMBERS} .<RECORD_NUMBERS - i>.
+  (record: !$A.arr(byte, record_loc, size),
    numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), i: int i): void =
   if i >= RECORD_NUMBERS then ()
   else let
@@ -837,20 +865,177 @@ fn _orphan_read {record_loc,numbers_loc:agz}{n:int | n >= 4 + 4 * RECORD_NUMBERS
   else if n >= 4 + 4 * 10 then _orphan_read_numbers(record, 10, numbers, 0)
   else _orphan_read_numbers(record, RECORD_NUMBERS_FIRST, numbers, 0)
 
-(* Keeps numbers[3, 19) and when the place changed (a book's numbers from a backup or from sync,
-   its collections as the library numbers them) under its "o" key, for
-   when the book is imported *)
-#pub fn backup_orphan_put {numbers_loc:agz}
-  (id_high: int, id_low: int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void
-implement backup_orphan_put (id_high, id_low, numbers) = let
-  val record = $A.alloc<byte>(4 + 4 * RECORD_NUMBERS)
+(* record[4 + 4 * RECORD_NUMBERS + i, ...) := the CFI's bytes from i (keyword: place-cfi) *)
+fun _orphan_cfi_write {record_loc,cfi_loc:agz}{cfi_size,cfi_len:nat | cfi_len <= cfi_size}{i:nat | i <= cfi_len} .<cfi_len - i>.
+  (record: !$A.arr(byte, record_loc, 4 + 4 * RECORD_NUMBERS + cfi_len), place_cfi: !$A.arr(byte, cfi_loc, cfi_size),
+   place_cfi_len: int cfi_len, i: int i): void =
+  if i >= place_cfi_len then ()
+  else let
+    val () = $A.set<byte>(record, 4 + 4 * RECORD_NUMBERS + i, $A.get<byte>(place_cfi, i))
+  in _orphan_cfi_write(record, place_cfi, place_cfi_len, i + 1) end
+
+(* out[i, len) := the kept record's CFI's bytes from i *)
+fun _orphan_cfi_copy {record_loc,out_loc:agz}{n:nat}{len:nat | len < 256; 4 + 4 * RECORD_NUMBERS + len <= n}{i:nat | i <= len} .<len - i>.
+  (record: !$A.arr(byte, record_loc, n), out: !$A.arr(byte, out_loc, 255), len: int len, i: int i): void =
+  if i >= len then ()
+  else let
+    val () = $A.set<byte>(out, i, $A.get<byte>(record, 4 + 4 * RECORD_NUMBERS + i))
+  in _orphan_cfi_copy(record, out, len, i + 1) end
+
+(* The CFI of the place a kept record[0, n) holds, into out: its length, 0
+   when it holds none (a record of an earlier version; keyword: place-cfi) *)
+fn _orphan_cfi_read {record_loc,out_loc:agz}{n:nat}
+  (record: !$A.arr(byte, record_loc, n), n: int n, out: !$A.arr(byte, out_loc, 255)): [len:nat | len < 256] int len =
+  if n <= 4 + 4 * RECORD_NUMBERS then 0
+  else if n - (4 + 4 * RECORD_NUMBERS) >= 256 then 0
+  else let
+    val len = n - (4 + 4 * RECORD_NUMBERS)
+    val () = _orphan_cfi_copy(record, out, len, 0)
+  in len end
+
+(* The record a backup (or sync) kept for a book not in the library, as an import holds it from its read to the step
+   that adds the book: its numbers, or none (keyword: claim-before-add, quire#1474) *)
+#pub datavtype backup_claim =
+  | ClaimNone of ()
+  (* the numbers, and the place's CFI in 255 bytes with its length, 0 when the record holds none (keyword: place-cfi) *)
+  | {l,cfi_loc:agz}{cfi_len:nat | cfi_len < 256} ClaimNumbers of ($A.arr(Int, l, BOOK_NUMBERS), $A.arr(byte, cfi_loc, 255), int cfi_len)
+
+implement $P.dispose<backup_claim>(claim) =
+  case+ claim of
+  | ~ClaimNone() => ()
+  | ~ClaimNumbers(numbers, place_cfi, _) => let val () = $A.free<byte>(place_cfi) in $A.free<Int>(numbers) end
+
+#pub fn backup_claim_free (claim: backup_claim): void
+implement backup_claim_free (claim) = $P.dispose<backup_claim>(claim)
+
+(* The imports' reads of a kept record still pending, newest first, each with its book's id and the numbers of a
+   record written for the book since the read was issued, which the read does not see (keyword: claim-before-add) *)
+datavtype claims(int) =
+  | ClaimsNil(0) of ()
+  | {count:nat} ClaimsCons(count + 1) of (int, int, backup_claim, claims(count))
+
+vtypedef claims_held = [count:nat] claims(count)
+
+val _claims = ref<claims_held>(ClaimsNil())
+
+fn _claims_swap (next: claims_held): claims_held = let
+  var previous: claims_held = next
+  val () = ref_exch_elt<claims_held>(_claims, previous)
+in previous end
+
+fun _claims_free {count:nat} .<count>. (held: claims(count)): void =
+  case+ held of
+  | ~ClaimsNil() => ()
+  | ~ClaimsCons(_, _, claim, rest) => let val () = backup_claim_free(claim) in _claims_free(rest) end
+
+(* held as the pending reads, in place of the none that were taken out to make it *)
+fn _claims_set (held: claims_held): void = _claims_free(_claims_swap(held))
+
+(* to[i, len) := from's bytes from i (keyword: place-cfi) *)
+fun _cfi_copy {from_loc,to_loc:agz}{size,len:nat | len <= size; len <= 255}{i:nat | i <= len} .<len - i>.
+  (from: !$A.arr(byte, from_loc, size), to: !$A.arr(byte, to_loc, 255), len: int len, i: int i): void =
+  if i >= len then ()
+  else let val () = $A.set<byte>(to, i, $A.get<byte>(from, i)) in _cfi_copy(from, to, len, i + 1) end
+
+fun _numbers_copy {from_loc,to_loc:agz}{i:nat | i <= BOOK_NUMBERS} .<BOOK_NUMBERS - i>.
+  (from: !$A.arr(Int, from_loc, BOOK_NUMBERS), to: !$A.arr(Int, to_loc, BOOK_NUMBERS), i: int i): void =
+  if i >= 23 then ()
+  else let val () = $A.set<Int>(to, i, $A.get<Int>(from, i)) in _numbers_copy(from, to, i + 1) end
+
+(* Each pending read of book id_high, id_low given numbers and the place's CFI, the record just written for it *)
+fun _claims_written {count:nat}{numbers_loc,cfi_loc:agz}{cfi_size,cfi_len:nat | cfi_len < 256; cfi_len <= cfi_size} .<count>.
+  (held: claims(count), id_high: int, id_low: int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
+   place_cfi: !$A.arr(byte, cfi_loc, cfi_size), place_cfi_len: int cfi_len): claims(count) =
+  case+ held of
+  | ~ClaimsNil() => ClaimsNil()
+  | ~ClaimsCons(high, low, claim, rest) =>
+    if high = id_high then (if low = id_low then let
+        val () = backup_claim_free(claim)
+        val copy = backup_numbers_new()
+        val () = _numbers_copy(numbers, copy, 0)
+        val cfi_copy = $A.alloc<byte>(255)
+        val () = _cfi_copy(place_cfi, cfi_copy, place_cfi_len, 0)
+      in ClaimsCons(high, low, ClaimNumbers(copy, cfi_copy, place_cfi_len), _claims_written(rest, id_high, id_low, numbers, place_cfi, place_cfi_len)) end
+      else ClaimsCons(high, low, claim, _claims_written(rest, id_high, id_low, numbers, place_cfi, place_cfi_len)))
+    else ClaimsCons(high, low, claim, _claims_written(rest, id_high, id_low, numbers, place_cfi, place_cfi_len))
+
+(* What happened to the oldest pending read of a book *)
+datavtype claim_out =
+  | ClaimNotPending of ()
+  | ClaimPending of (backup_claim)
+
+(* The oldest pending read of book id_high, id_low out of held (the one whose read the store answers first), and the
+   rest *)
+fun _claims_out {count:nat} .<count>. (held: claims(count), id_high: int, id_low: int): @(claim_out, claims_held) =
+  case+ held of
+  | ~ClaimsNil() => @(ClaimNotPending(), ClaimsNil())
+  | ~ClaimsCons(high, low, claim, rest) => let
+      val @(older, others) = _claims_out(rest, id_high, id_low)
+    in
+      case+ older of
+      | ~ClaimNotPending() =>
+        if high = id_high then (if low = id_low then @(ClaimPending(claim), others)
+          else @(ClaimNotPending(), ClaimsCons(high, low, claim, others)))
+        else @(ClaimNotPending(), ClaimsCons(high, low, claim, others))
+      | ClaimPending(_) => @(older, ClaimsCons(high, low, claim, others))
+    end
+
+(* The record a backup (or sync) kept for book id_high, id_low, read for its import, which takes it in the step that
+   adds the book (backup_claim_take): no screen shows the book without it. A record written for the book while the
+   read is pending is the newest, and what the read answers (keyword: claim-before-add, quire#1474) *)
+#pub fn backup_claim_read (id_high: Int, id_low: Int): $P.promise(backup_claim, $P.Chained)
+
+implement backup_claim_read (id_high, id_low) = let
+  val () = _claims_set(ClaimsCons(id_high, id_low, ClaimNone(), _claims_swap(ClaimsNil())))
+  val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
+  val pending = $KV.kv_get(key_bytes, 15)
+  val () = release_bytes(key_frozen, key_bytes)
+in
+  $P.and_then<$KV.kv_lookup><backup_claim>(pending, llam(found) => let
+    val @(out, rest) = _claims_out(_claims_swap(ClaimsNil()), id_high, id_low)
+    val () = _claims_set(rest)
+    val read = (case+ kv_lookup_bytes(found) of
+      | ~NothingStored() => ClaimNone()
+      (* kept, claimed on a later import: nothing is lost by waiting *)
+      | ~StoredUnreadable() => ClaimNone()
+      | ~StoredBytes(record, n) =>
+        if n < 4 + 4 * RECORD_NUMBERS_FIRST then let val () = $A.free<byte>(record) in ClaimNone() end
+        else if byte2int0($A.get<byte>(record, 1)) <> 79 then let val () = $A.free<byte>(record) in ClaimNone() end
+        else let
+          val numbers = backup_numbers_new()
+          val () = _orphan_read(record, n, numbers)
+          val place_cfi = $A.alloc<byte>(255)
+          val place_cfi_len = _orphan_cfi_read(record, n, place_cfi)
+          val () = $A.free<byte>(record)
+        in ClaimNumbers(numbers, place_cfi, place_cfi_len) end): backup_claim
+  in
+    case+ out of
+    | ~ClaimNotPending() => $P.ret<backup_claim>(read)
+    | ~ClaimPending(written) =>
+      (case+ written of
+       | ~ClaimNone() => $P.ret<backup_claim>(read)
+       | ClaimNumbers(_, _, _) => let val () = backup_claim_free(read) in $P.ret<backup_claim>(written) end)
+  end)
+end
+
+(* Keeps numbers[3, 19), when the place changed and the place's CFI (a
+   book's numbers from a backup or from sync, its collections as the
+   library numbers them) under its "o" key, for when the book is imported *)
+#pub fn backup_orphan_put {numbers_loc,cfi_loc:agz}{cfi_size,cfi_len:nat | cfi_len < 256; cfi_len <= cfi_size}
+  (id_high: int, id_low: int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
+   place_cfi: !$A.arr(byte, cfi_loc, cfi_size), place_cfi_len: int cfi_len): void
+implement backup_orphan_put (id_high, id_low, numbers, place_cfi, place_cfi_len) = let
+  val record = $A.alloc<byte>(4 + 4 * RECORD_NUMBERS + place_cfi_len)
   val () = $A.write_text(record, 0, $A.text_lit("QO1"), 3)
   val () = $A.write_byte(record, 3, 10)
   val () = _orphan_write(record, numbers, 0)
+  val () = _orphan_cfi_write(record, place_cfi, place_cfi_len, 0)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-  val () = save_checked($IDB.idb_put(key_bytes, 15, record_bytes, 4 + 4 * RECORD_NUMBERS))
+  val () = kv_save_checked($KV.kv_put(key_bytes, 15, record_bytes, 4 + 4 * RECORD_NUMBERS + place_cfi_len))
   val () = release_bytes(key_frozen, key_bytes)
+  (* a read of it already pending does not see it: given to that read (keyword: claim-before-add) *)
+  val () = _claims_set(_claims_written(_claims_swap(ClaimsNil()), id_high, id_low, numbers, place_cfi, place_cfi_len))
 in release_bytes(record_frozen, record_bytes) end
 
 (* value in [low, high], or fallback *)
@@ -907,46 +1092,25 @@ in
     place_declined = before.place_declined, progress_weighted = progress_weighted, text_directions = before.text_directions, want_to_read = before.want_to_read, want_modified = before.want_modified }))
 end
 
-(* Library book id_high, id_low (when it is there) takes the numbers *)
-fn _claim_apply {numbers_loc:agz} (id_high: Int, id_low: Int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void = let
-  val book_index = lib_find(id_high, id_low)
-in
-  if book_index >= 0 then let
-    val () = backup_apply_numbers(book_index, numbers, true)
-    val () = lib_save()
-  in lib_render() end
-  else ()
-end
+(* Library book book_index, just added as book id_high, id_low, takes claim (backup_claim_read) in the step that adds
+   it; the record is then deleted, after every write of it that claim holds (keyword: claim-before-add) *)
+#pub fn backup_claim_take {book_index:int} (book_index: int book_index, id_high: Int, id_low: Int, claim: backup_claim): void
 
-(* A book just imported takes the record a backup (or sync) kept for
-   it *)
-#pub fn backup_claim (id_high: Int, id_low: Int): void
-
-implement backup_claim (id_high, id_low) = let
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-  val pending = $IDB.idb_get(key_bytes, 15)
-  val () = release_bytes(key_frozen, key_bytes)
-in
-  $P.finish<$IDB.lookup>(pending, llam(found) =>
-    case+ lookup_bytes(found) of
-    | ~NothingStored() => ()
-    (* kept, claimed on a later import: nothing is lost by waiting *)
-    | ~StoredUnreadable() => ()
-    | ~StoredBytes(record, n) =>
-      if n < 4 + 4 * RECORD_NUMBERS_FIRST then $A.free<byte>(record)
-      else if byte2int0($A.get<byte>(record, 1)) <> 79 then $A.free<byte>(record)
-      else let
-        val numbers = backup_numbers_new()
-        val () = _orphan_read(record, n, numbers)
-        val () = $A.free<byte>(record)
-        val () = _claim_apply(id_high, id_low, numbers)
-        val () = $A.free<Int>(numbers)
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-        (* ignored: a record not deleted is applied again only if the
-           book is imported again, which is harmless *)
-        val () = $P.finish<$IDB.stored>($IDB.idb_delete(key_bytes, 15), llam(_) => ())
-      in release_bytes(key_frozen, key_bytes) end)
-end
+implement backup_claim_take (book_index, id_high, id_low, claim) =
+  case+ claim of
+  | ~ClaimNone() => ()
+  | ~ClaimNumbers(numbers, place_cfi, place_cfi_len) => let
+      val () = backup_apply_numbers(book_index, numbers, true)
+      val () = $A.free<Int>(numbers)
+      (* the place's CFI is the kept one, saved with the numbers (keyword: place-cfi) *)
+      val () = lib_place_cfi_set(book_index, place_cfi, place_cfi_len)
+      val () = $A.free<byte>(place_cfi)
+      val () = lib_save()
+      val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
+      (* ignored: a record not deleted is applied again only if the
+         book is imported again, which is harmless *)
+      val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
+    in release_bytes(key_frozen, key_bytes) end
 
 (* ============================================================
    Restore
@@ -1192,6 +1356,40 @@ implement backup_book_members (buf, n, position, numbers) = let
   val () = $A.free<byte>(key)
 in @(closed, annotations, deleted, stop) end
 
+(* The placeCfi member of a book object's members from position, to its
+   closing brace, into out: its length, 0 when it has none or one over 255
+   bytes (keyword: place-cfi) *)
+fun _place_cfi_members {l,key_loc,out_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES),
+   out: !$A.arr(byte, out_loc, 256)): [len:nat | len < 256] int len = let
+  val next = jr_ws(buf, n, position)
+in
+  if next >= n then 0
+  else if jr_is(buf, n, next, 125) then 0
+  else if jr_is(buf, n, next, 44) then _place_cfi_members(buf, n, next + 1, key, out)
+  else let
+    val @(found, key_len, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in
+    if ~found then 0
+    else if value_start >= n then 0
+    else if jr_key_is(key, key_len, "placeCfi") then let
+      val @(read, _) = jr_str_whole(buf, n, value_start, out, 255)
+    in case+ read of ~StrWhole(cfi_len) => cfi_len | ~StrCut() => 0 | ~StrNone() => 0 end
+    else _place_cfi_members(buf, n, jr_skip(buf, n, value_start), key, out)
+  end
+end
+
+(* The CFI of the place of the book object whose opening brace is at
+   position, into out: its length, 0 when the file gives none (a file of
+   an earlier version; keyword: place-cfi) *)
+#pub fn backup_book_place_cfi {l,out_loc:agz}{owner:addr}{n:nat}{position:nat | position < n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, out: !$A.arr(byte, out_loc, 256)): [len:nat | len < 256] int len
+implement backup_book_place_cfi (buf, n, position, out) = let
+  val key = $A.alloc<byte>(KEY_BYTES)
+  val len = _place_cfi_members(buf, n, position + 1, key, out)
+  val () = $A.free<byte>(key)
+in len end
+
 (* The changes a backup's book does not date, dated now: a restore is
    a change of the user's, which sync passes on *)
 fn _dated {numbers_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void = let
@@ -1202,19 +1400,22 @@ in if $A.get<Int>(numbers, SLOT_FINISHED_MODIFIED) < 0 then $A.set<Int>(numbers,
 
 (* The place of library book book_index as a restore takes it, into
    numbers: as sync has it, the backup's when it is the later change,
-   else the one read here since *)
+   else the one read here since; whether it is the backup's (and so its
+   CFI, keyword: place-cfi) *)
 fn _place_kept {numbers_loc,own_loc:agz}
-  (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), own: !$A.arr(Int, own_loc, BOOK_NUMBERS)): void =
-  if backup_numbers_place_later(own, numbers) then () else _take_place(numbers, own)
+  (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), own: !$A.arr(Int, own_loc, BOOK_NUMBERS)): bool =
+  if backup_numbers_place_later(own, numbers) then true
+  else let val () = _take_place(numbers, own) in false end
 
-fn _place_restored {book_index:int}{numbers_loc:agz} (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void =
+fn _place_restored {book_index:int}{numbers_loc:agz} (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): bool =
   case+ lib_nums(book_index) of
-  | ~$R.none() => ()
+  | ~$R.none() => false
   | ~$R.some(nums) => let
       val own = backup_numbers_new()
       val () = backup_numbers_of(nums, own)
-      val () = _place_kept(numbers, own)
-    in $A.free<Int>(own) end
+      val taken = _place_kept(numbers, own)
+      val () = $A.free<Int>(own)
+    in taken end
 
 (* What a restore did, for the dialog that says so *)
 typedef restore_report = @{ books = int, files_missing = int, notes = int, settings = bool, days = int }
@@ -1256,11 +1457,20 @@ fn _report_day (): void = let
 in !_report := @{
   books = before.books, files_missing = before.files_missing, notes = before.notes, settings = before.settings, days = before.days + 1 } end
 
-(* Puts a book's state back from numbers: into the library when the
-   book is there, else kept under its "o" key; its annotations from the
+(* The CFI of a restored book's place set (book_index >= 0, when its place is taken) or kept with its numbers under its
+   "o" key. A function of its own: the buffer is its universal, whose agz an if's branches keep (keyword: place-cfi) *)
+fn _place_cfi_restored {book_index:int}{numbers_loc,cfi_loc:agz}{cfi_len:nat | cfi_len < 256}
+  (book_index: int book_index, place_taken: bool, id_high: int, id_low: int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
+   place_cfi: !$A.arr(byte, cfi_loc, 256), place_cfi_len: int cfi_len): void =
+  if book_index >= 0 then (if place_taken then lib_place_cfi_set(book_index, place_cfi, place_cfi_len) else ())
+  else backup_orphan_put(id_high, id_low, numbers, place_cfi, place_cfi_len)
+
+(* Puts a book's state back from numbers (the book object at start): into
+   the library when the book is there, else kept under its "o" key, with
+   its place's CFI when its place is taken; its annotations from the
    array at annotations *)
-fn _restore_book {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{annotations_start:int | ~1 <= annotations_start; annotations_start <= n}
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
+fn _restore_book {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | start < n}{annotations_start:int | ~1 <= annotations_start; annotations_start <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, start: int start, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
    map: !$A.arr(Int, map_loc, MAP_SIZE), annotations: int annotations_start): bool =
   if $A.get<Int>(numbers, 2) <> 1 then false
   else let
@@ -1271,12 +1481,16 @@ fn _restore_book {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{annotations_star
     val book_index = lib_find(id_high, id_low)
     val mode = !_mode
     (* the snapshot's place and shelf are put back as they were *)
-    val () = (case+ mode of
-      | FromFile() => (if book_index >= 0 then _place_restored(book_index, numbers) else ())
-      | PutBack() => ())
+    val place_taken = (case+ mode of
+      | FromFile() => (if book_index >= 0 then _place_restored(book_index, numbers) else true)
+      | PutBack() => true): bool
+    (* the CFI goes with the place: the backup's when its place is taken (keyword: place-cfi) *)
+    val place_cfi = $A.alloc<byte>(256)
+    val place_cfi_len = backup_book_place_cfi(buf, n, start, place_cfi)
     val () = (if book_index >= 0
-      then backup_apply_numbers(book_index, numbers, (case+ mode of FromFile() => false | PutBack() => true))
-      else backup_orphan_put(id_high, id_low, numbers))
+      then backup_apply_numbers(book_index, numbers, (case+ mode of FromFile() => false | PutBack() => true)) else ())
+    val () = _place_cfi_restored(book_index, place_taken, id_high, id_low, numbers, place_cfi, place_cfi_len)
+    val () = $A.free<byte>(place_cfi)
     val () = _report_book(book_index >= 0)
     val () = (if annotations >= 0 then let
         val count = annot_json_store(buf, n, annotations, id_high, id_low)
@@ -1298,7 +1512,7 @@ in
     val @(closed, annotations, _, stop) = backup_book_members(buf, n, next, numbers)
   in
     if ~closed then @(false, restored, stop)
-    else if _restore_book(buf, n, numbers, map, annotations) then _book_items(buf, n, stop, numbers, map, restored + 1)
+    else if _restore_book(buf, n, next, numbers, map, annotations) then _book_items(buf, n, stop, numbers, map, restored + 1)
     else _book_items(buf, n, stop, numbers, map, restored)
   end
   else @(false, restored, next)
@@ -1743,6 +1957,13 @@ in
             end
         end)
 end
+
+(* A backup the device kept (the file Android's Auto Backup restores), restored as a file the reader picked is: a
+   snapshot first, the report said and an Undo offered (keyword: store-restore, quire#1460). Frees the piece *)
+#pub fn backup_restore_kept {l:agz}{owner:addr}{n:pos | n <= 268435456}
+  (owner: piece_owner(n, owner), out: $A.arrx(byte, l, n, owner), n: int n): void
+
+implement backup_restore_kept (owner, out, n) = _restore_offering(owner, out, n)
 
 (* The file input backup-file's file count, or the open promise of its first *)
 fn _backup_file_count (): int = let
