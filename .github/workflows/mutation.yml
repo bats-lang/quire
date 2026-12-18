@@ -38,9 +38,7 @@ jobs:
           fetch-depth: 2
       - name: Set up bats
         uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
-      # The check runs in the background and its output, a sample of the machine every 30 s and its end are
-      # kept in a directory that is uploaded every 10 minutes while it runs, so a lost runner, which uploads no
-      # log of its step, leaves what its death needs (tools/job-watch, keyword: job watch, #1361)
+      # The check's record is uploaded every 10 minutes, so a lost runner leaves what its death needs (keyword: job watch, #1361)
       - name: Build the job watch command
         working-directory: tools/job-watch
         run: bats build
