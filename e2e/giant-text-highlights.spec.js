@@ -261,6 +261,14 @@ for (const mode of MODES) {
   });
 }
 
+test('the giant text is three whole pieces and part of a fourth: no text that no step reads is laid out (quire#1494)', async ({}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'no page: one project is enough');
+  // the steps read the first three pieces (targets, GOLDEN); every byte past them is layout work the runner does for nothing
+  const bytes = new TextEncoder().encode(giantText()).length;
+  expect(bytes, 'more than three pieces of at most 65536 bytes').toBeGreaterThan(3 * 65536);
+  expect(bytes, 'less than four').toBeLessThan(4 * 65536);
+});
+
 test('places stored by the build that made the cuts paint the same words now', async ({ page }, testInfo) => {
   const errors = await start(page);
   const file = epubFile(giantBook);

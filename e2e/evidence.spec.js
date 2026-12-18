@@ -489,19 +489,16 @@ test('an opening that laid the chapter out twice is over its budget, however soo
   expect(openWorkOver([['opening', 50, 100, 2]]).length, 'the second layout of the inputs held').toBe(1);
 });
 
-test('a layout budget is the layouts the test counts, whatever the runner\'s clock read before it or the layout reads now (quire#1494)', async ({}, testInfo) => {
+test('a layout budget leaves the test\'s timeout as the config set it: no budget grows with the work (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  const counted = { layouts: 20, markedLayouts: 24 };
-  const most = FIXED_MS + (counted.layouts + MARKED_TIMES * counted.markedLayouts) * LAYOUT_CAP_MS;
   // a stand-in of the test's info, at the config's budget
   const info = {};
   info.timeout = 90000;
   info.setTimeout = (ms) => { info.timeout = ms; };
-  // nothing is read: neither the page's layout nor the clock
-  const budget = layoutBudget(info, counted);
-  expect(budget.expectMs, 'a step\'s wait has no limit of its own').toBe(0);
-  expect(budget.testMs, 'the test\'s budget is the layouts counted, each at the cap').toBe(most);
-  expect(info.timeout).toBe(most);
+  // the giant-text tests count 44 layouts: the budget must not grow with them
+  const budget = layoutBudget(info, { layouts: 20, markedLayouts: 24 });
+  expect(budget.expectMs, 'a step\'s wait ends on the page\'s state, with the test\'s timeout as its only limit').toBe(0);
+  expect(info.timeout, 'the test\'s timeout is the config\'s').toBe(90000);
 });
 
 test('a root step ends with its process, but a read of a frozen renderer keeps its limit (quire#1445)', async ({}, testInfo) => {
