@@ -1381,9 +1381,6 @@ in
   $P.finish<Int>($P.vow($TM.timer_set(COPY_SETTLE_MS)), llam(_) =>
     if !_copy_asked <> number then ()
     else if !_sheet_laid then ()
-    (* the chapter's slices are still to come: a copy of it so far is stale at its last slice, which asks again
-       (keyword: render-slice, quire#1503) *)
-    else if !_count_pending then ()
     (* a chapter too big to slide a copy of (_chapter_heavy) is turned
        at once, so a copy made ahead is only a clone of its whole DOM:
        3 s of script for 30,000 nodes, in which the page does not answer.
@@ -7098,9 +7095,6 @@ in
         val () = annot_chapter_shown(!_content_count)
         val () = annot_marks()
         val () = _recount_once()
-        (* the chapter is whole: the copy kept for turns is made of it, whether or not the count changed (a turn's copy of
-           the chapter so far is stale; keyword: render-slice, quire#1503) *)
-        val () = _copy_stale()
         (* the count is whole now: the indicator says it, whether or not the count changed *)
         (* scrolled, the node the place is kept by is shown again: the page alone is the screenful's start, and a hand scroll within
            the screenful is where that node is (keyword: render-slice, quire#1443) *)
