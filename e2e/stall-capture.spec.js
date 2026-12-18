@@ -28,9 +28,30 @@ import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
-import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
+import { keepBrowserTrace, keepKernel, ringSeen, scriptOf, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
 import { ended, eventOf, gate, untilEvent, whenEnded } from './budget-wait.js';
 import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
+
+/**
+ * What a reading of the renderers' CPU (`rendererCpu`) or a kept trace's script reading (`scriptOf`) recorded, judged from the record
+ * (quire#1493, keyword: cpu record): an idle renderer is one whose reading took the profiler thread off, and a sampled script is one
+ * whose stack the profile sampled most
+ */
+function expectRecorded(record, sampled) {
+  if (Array.isArray(record)) {
+    const renderers = record.filter((process) => process.type === 'renderer');
+    expect(renderers.length, 'a renderer read').toBeGreaterThan(0);
+    expect(Math.max(...renderers.map((process) => process.cpuSeconds)), `the idle renderer's CPU, ${JSON.stringify(renderers)}`).toBeLessThan(FROZEN_CPU_SECONDS * 2);
+    return;
+  }
+  const busy = record.threads.find((thread) => thread.stacks.some((each) => each.stack.includes(sampled.name)));
+  expect(busy, JSON.stringify(record.threads.map((thread) => thread.stacks.slice(0, 2)))).toBeTruthy();
+  expect(busy.stacks[0].stack, 'the stack sampled most is the script\'s').toMatch(sampled.stack);
+  expect(busy.stacks[0].samples, `${busy.samples} samples in ${busy.sampledMs} ms`).toBeGreaterThan(10);
+}
+
+/** The script of the ring's sampling test: its call of the wasm is the stack sampled most */
+const BUSY_SCRIPT_SAMPLED = { name: 'quireBusyScript', stack: /quireBusyScript .*> wasm-function\[0\] wasm:\/\// };
 
 /** Resolves when the child has been started (its program is running): a wait of untilEvent, under the test's budget. */
 const started = (testInfo, child) => eventOf(testInfo, child, 'spawn', 'the child did not start');
@@ -459,10 +480,8 @@ test('Chrome\'s ring holds what V8 ran: the samples of a page\'s script and of i
     // and the reading written beside the trace (the failed test's attachment flight-browser-script): the page's thread, its script's stack the one sampled most
     expect(kept.scriptFile, JSON.stringify(kept)).toBe(`${kept.file}.script.json`);
     const script = JSON.parse(readFileSync(kept.scriptFile, 'utf8'));
+    expectRecorded(script, BUSY_SCRIPT_SAMPLED);
     const busy = script.threads.find((thread) => thread.stacks.some((each) => each.stack.includes('quireBusyScript')));
-    expect(busy, JSON.stringify(script.threads.map((thread) => thread.stacks.slice(0, 2)))).toBeTruthy();
-    expect(busy.stacks[0].stack, 'the stack sampled most is the script\'s call of the wasm').toMatch(/quireBusyScript .*> wasm-function\[0\] wasm:\/\//);
-    expect(busy.stacks[0].samples, `${busy.samples} samples in ${busy.sampledMs} ms`).toBeGreaterThan(10);
     expect(script.wasm[busy.pid], 'the wasm events of the page\'s process').toEqual(expect.objectContaining({ 'wasm.AsyncCompile': 1 }));
   } finally {
     await browser.close();
@@ -1378,7 +1397,7 @@ test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running,
     const idle = (await rendererCpu(browser, 2000)).filter((process) => process.type === 'renderer');
     expect(idle.length, 'the page\'s renderer').toBeGreaterThan(0);
     expect(Math.max(...idle.map((process) => process.profilerSeconds || 0)), 'the profiler thread used CPU in an idle renderer, and it was taken off').toBeGreaterThan(0);
-    expect(Math.max(...idle.map((process) => process.cpuSeconds)), `the idle renderer's CPU in 2 s, ${JSON.stringify(idle)}`).toBeLessThan(FROZEN_CPU_SECONDS * 2);
+    expectRecorded(idle);
     // the work is a fixed count of dependent multiply-adds (at least 4 cycles each, so at least 0.5 s of CPU on any machine); the window is held open until it is done
     const finished = gate(testInfo, 'the worker finished its 1e9 steps');
     await page.exposeFunction('workerFinished', () => finished.open());
@@ -1404,6 +1423,33 @@ test('rendererCpu given a promise makes its second read when the promise settles
   work.open();
   expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null }]);
   expect(reads.length).toBe(2);
+});
+
+// quire#1493, red first: an idle renderer's reading is judged by what the reading took off, not by how much CPU the runner gave the renderer
+// (keyword: cpu record). The browser is a stand-in, as in quire#1462's test: its second read is made when the test releases the work it holds
+// open, and answers a quarter of a second more than the first, which a runner under load gives an idle renderer
+test('an idle renderer\'s reading is judged by what it recorded, however much CPU the window gave it (quire#1493)', async ({}, testInfo) => {
+  let reads = 0;
+  const work = gate(testInfo, 'the stand-in window is released');
+  const browser = { newBrowserCDPSession: async () => ({ send: async () => { reads += 1; return { processInfo: [{ id: process.pid, type: 'renderer', cpuTime: reads === 1 ? 10 : 10.25 }] }; }, detach: async () => {} }) };
+  const measured = rendererCpu(browser, work.wait());
+  work.open();
+  expectRecorded(await measured);
+});
+
+// quire#1493, red first: the ring's sampling test is judged by the stack the profile sampled most, not by how many samples the runner's CPU
+// gave the script (keyword: cpu record). The trace is a fixed one, the script's call of the wasm sampled three times and nothing else
+test('a script\'s profile is judged by the stack it sampled most, however few samples the runner gave it (quire#1493)', async () => {
+  const nodes = [
+    { id: 1, callFrame: { functionName: '(root)', url: '', lineNumber: -1 } },
+    { id: 2, parent: 1, callFrame: { functionName: 'quireBusyScript', url: '', lineNumber: 0 } },
+    { id: 3, parent: 2, callFrame: { functionName: 'wasm-function[0]', url: 'wasm://wasm/0', lineNumber: 0 } },
+  ];
+  const events = [
+    { name: 'Profile', id: '0x1', pid: 7, tid: 8, args: { data: {} } },
+    { name: 'ProfileChunk', id: '0x1', pid: 7, tid: 9, args: { data: { cpuProfile: { nodes, samples: [3, 3, 3] }, timeDeltas: [1000, 1000, 1000] } } },
+  ];
+  expectRecorded(scriptOf(events), BUSY_SCRIPT_SAMPLED);
 });
 
 test('the calibration times a script loop and a wasm loop in the page and gives the same sum each time (quire#1422)', async ({ page }) => {
