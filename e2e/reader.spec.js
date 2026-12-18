@@ -8,7 +8,7 @@ import { TINY_PNG } from './create-epub.js';
 import {
   start, openBook, readBook, place, placeChanged, startsOnPage, onPage, visibleText, toLibrary,
   showChrome, chapters, card, bookPage, chapterTitle, expectChapter, control, jumpBack, librarySearch, openSettings, reload, dialog,
-  importFiles, indicator, chapterBody, oneColumn, selectText, selectionButton, selectionPick,
+  importFiles, indicator, chapterBody, epubFile, oneColumn, selectText, selectionButton, selectionPick,
   readingSettings, openReadingSettings, expectBarFollows, libraryShown,
   rawMouse, clockNow, expectMoment, touchPath, straight, scrollRested, quiet,
   indicatorTitled,
@@ -22,6 +22,23 @@ test('a book opens on its first page with its first chapter shown', async ({ pag
   expect(await place(page)).toMatchObject({ ch: 1, p: 1 });
   expect(await visibleText(page)).toContain('Para 1.0');
   await expectChapter(page, 'Chapter 1');
+  expect(errors).toEqual([]);
+});
+
+// A chapter opens at its first page before its pages are all counted (keyword: render-slice, quire#1422): the helper that opens a
+// book waits for the page and its chapter's title, not for the count (quire#1483). The slices after the first are held by the page's
+// clock, paused before the book is opened, so the count is pending until the test lets it go
+test('a book opens through the helpers while its chapter\'s count is held, and the count follows (quire#1483)', async ({ page }) => {
+  const errors = await start(page);
+  await importFiles(page, [epubFile(book('Count Held', 1, 400))], 1);
+  // from here the page's timers run only when the test runs them
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await openBook(page, 'Count Held', { asOpened: true });
+  await expect(indicator(page), 'the count is held: the place alone, no total').toHaveText(/^Chapter 1\s· pages? 1 in chapter\s*$/);
+  await page.clock.resume();
+  expect(await place(page)).toMatchObject({ ch: 1, p: 1 });
+  expect((await place(page)).t, 'the count, once the slices ran').toBeGreaterThan(1);
   expect(errors).toEqual([]);
 });
 
