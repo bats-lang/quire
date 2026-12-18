@@ -2680,7 +2680,8 @@ implement annot_cfi_fill (shown_chapter, data, bytes, nodes, index) =
   in () end
 
 (* The first chapter after after (spine place, from 0) holding an annotation of the open book that has no CFI, or ~1: the chapters
-   whose text the export takes again so that it gives each highlight and bookmark its CFI (keyword: annotation-cfi) *)
+   whose text the annotations panel takes again when it opens, before its Export and Share, so that an export gives each highlight
+   and bookmark its CFI (keyword: annotation-cfi) *)
 fun _cfi_missing_walk {count:nat} .<count>. (annotations: !annotations(count), after: Int, best: Int): Int =
   case+ annotations of
   | annotations_nil() => best

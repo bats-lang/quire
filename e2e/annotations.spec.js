@@ -298,8 +298,8 @@ test('a bookmark can have a note, which is listed and exported', async ({ page }
   expect(md).toMatch(/\*\*Bookmark:\*\* [^\n]+\n\n\*\*Note:\*\* Come back here/);
 });
 
-// The export gives each highlight and bookmark it writes its CFI (#903), one made a moment ago too: the export makes the CFIs
-// not made yet from the chapter's text before it writes, so no reopen and no other chapter shown is needed
+// The export gives each highlight and bookmark it writes its CFI (#903), one made a moment ago too: the annotations panel makes
+// the CFIs not made yet from the chapter's text when it opens, and holds Export until they are made, so no reopen is needed
 test('a highlight and a bookmark with a note made just now are exported with their CFIs (#903)', async ({ page }) => {
   const errors = await start(page);
   await readBook(page, book);
