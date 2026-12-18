@@ -252,6 +252,16 @@ test('a highlight\'s CFIs are in the backup and the export, a restore keeps them
   expect(none.annotations[0]).toMatchObject({ kind: 'highlight', text: 'Para 2.0' });
   expect(none.annotations[0]).not.toHaveProperty('cfi');
   expect(none.annotations[0]).not.toHaveProperty('endCfi');
+  // the export of the highlight restored without them gives it its CFIs: they are made from the chapter's text first
+  await openBook(page, 'Cfi Backup');
+  await showChrome(page);
+  await control(page, 'Annotations').click();
+  const barePanel = dialog(page, 'Annotations');
+  const bareDownload = page.waitForEvent('download');
+  await barePanel.getByRole('button', { name: 'Export', exact: true }).click();
+  const bareMd = readFileSync(await (await bareDownload).path(), 'utf8');
+  expect(bareMd).toContain('**CFI:** `' + book.annotations[0].cfi + '` to `' + book.annotations[0].endCfi + '`');
+  await barePanel.getByRole('button', { name: 'Close' }).click();
   expect(errors).toEqual([]);
 });
 

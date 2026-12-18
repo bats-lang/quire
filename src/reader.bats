@@ -1830,8 +1830,8 @@ val _script_generation = ref<int>(0)
 val _place_cfi_generation = ref<int>(0)
 
 (* Whose generation a stepped take watches (quire#1301, #1302, #903): the chapter loads', the search's, the places pass's, the script load's or the
-   place CFI's *)
-datatype text_watch = WatchLoad | WatchSearch | WatchPlaces | WatchScript | WatchPlaceCfi
+   place CFI's, or the open book's for the annotations' CFIs before an export *)
+datatype text_watch = WatchLoad | WatchSearch | WatchPlaces | WatchScript | WatchPlaceCfi | WatchAnnotCfi
 
 fn _text_watch_current (watch: text_watch, generation: int): bool =
   case+ watch of
@@ -1840,6 +1840,7 @@ fn _text_watch_current (watch: text_watch, generation: int): bool =
   | WatchPlaces() => generation = !_places_generation
   | WatchScript() => generation = !_script_generation
   | WatchPlaceCfi() => generation = !_place_cfi_generation
+  | WatchAnnotCfi() => generation = open_key_get()
 
 (* The promises of this module that hold a text or an outside text give them back (keyword: outside-chain) *)
 implement $P.dispose<text_either>(text) = text_either_free(text)
@@ -1950,6 +1951,58 @@ fn _place_cfi_make (serial: int, key: int, chapter: Nat, anchor: Int, generation
                | ~TextEitherNone() => ()
                | ~TextEitherNoRoom() => ())
            end)))
+
+(* The CFIs of the open book's annotations that have none, made chapter by chapter after after from each chapter's text taken
+   again: what an export waits for, so that it gives each highlight and bookmark its CFI, one made a moment ago, moved, or restored
+   or merged without one; a chapter whose text is not had is passed, and a book closed meanwhile (key) ends it (keyword:
+   annotation-cfi) *)
+(* The CFIs of chapter's annotations made from its text taken again, unless the book of key was closed meanwhile *)
+fn _annot_cfi_fill_if {chapter:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
+  (key: int, chapter: int chapter, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size)): void =
+  if open_key_get() = key then annot_cfi_fill(chapter, data, bytes, nodes, chapter) else ()
+
+#define ANNOT_CFI_CHAPTERS_MOST 400
+
+(* fuel: the chapters still to be taken; each holds one of the book's annotations, which are at most ANNOTATIONS_MAX (400, annot.bats),
+   and a chapter is taken once, so ANNOT_CFI_CHAPTERS_MOST is enough and ends the recursion *)
+fun _annot_cfi_from {fuel:nat} .<fuel>. (fuel: int fuel, serial: int, key: int, after: Int): $P.promise(int, $P.Chained) =
+  if fuel <= 0 then $P.ret<int>(0)
+  else if open_key_get() <> key then $P.ret<int>(0)
+  else let
+    val next = annot_cfi_missing_after(after)
+  in
+    if next < 0 then $P.ret<int>(0)
+    else (case+ book_chapter_get(serial, next) of
+      | ~ChaptersUnknown() => $P.ret<int>(0)
+      | ~ChapterNone(_) => _annot_cfi_from(fuel - 1, serial, key, next)
+      | ~ChapterGot(file_size, chapter_start, compressed_size, method, _, _, _, _, _) =>
+        (case+ piece_new(compressed_size) of
+         | ~NoPiece() => _annot_cfi_from(fuel - 1, serial, key, next)
+         | ~Piece(compressed_owner, compressed) => let
+             val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+           in
+             $P.and_then<text_either><int>(_text_stepped(compressed_length, compressed_lent | WatchAnnotCfi(), key, compressed_owner, compressed_barr,
+               compressed_size, method), llam(either) =>
+               case+ either of
+               | ~TextEither(_, _, _ | text_array_owner, xhtml, xhtml_size, _) => let
+                   val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
+                   val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
+                   val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
+                   val () = _annot_cfi_fill_if(key, next, xhtml_bytes, xhtml_cells, nodes)
+                   val () = $X.free_nodes(nodes)
+                   val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
+                   val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
+                   val () = text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen))
+                 in _annot_cfi_from(fuel - 1, serial, key, next) end
+               | ~TextEitherNone() => _annot_cfi_from(fuel - 1, serial, key, next)
+               | ~TextEitherNoRoom() => _annot_cfi_from(fuel - 1, serial, key, next))
+           end))
+  end
+
+#pub fn reader_annot_cfi_complete (): $P.promise(int, $P.Chained)
+
+implement reader_annot_cfi_complete () = _annot_cfi_from(ANNOT_CFI_CHAPTERS_MOST, book_serial(), open_key_get(), ~1)
 
 (* The place (chapter, anchor) is now the one the kept CFI is for: the CFI read with the record stays when the record held this
    place, else it is cleared, and made for the place when a content node is its anchor *)

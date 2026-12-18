@@ -297,6 +297,36 @@ test('a bookmark can have a note, which is listed and exported', async ({ page }
   expect(md).toMatch(/\*\*Bookmark:\*\* [^\n]+\n\n\*\*Note:\*\* Come back here/);
 });
 
+// The export gives each highlight and bookmark it writes its CFI (#903), one made a moment ago too: the export makes the CFIs
+// not made yet from the chapter's text before it writes, so no reopen and no other chapter shown is needed
+test('a highlight and a bookmark with a note made just now are exported with their CFIs (#903)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, book);
+  await selectText(page, 0, 8);
+  await selectionButton(page, 'Highlight').click();
+  await expect.poll(() => marks(page)).toEqual({ size: 1, text: 'Para 1.0' });
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await place(page)).p).toBe(2);
+  await page.keyboard.press('b');
+  await showChrome(page);
+  await control(page, 'Contents').click();
+  await dialog(page, 'Contents').getByRole('tab', { name: 'Bookmarks' }).click();
+  const list = dialog(page, 'Contents').getByRole('tabpanel', { name: 'Bookmarks' });
+  await list.getByRole('button', { name: 'Add note' }).click();
+  await writeNote(page, 'Come back here');
+  await expect(list).toContainText('Come back here');
+  await page.keyboard.press('Escape');
+  await openPanel(page);
+  const download = page.waitForEvent('download');
+  await panel(page).getByRole('button', { name: 'Export', exact: true }).click();
+  const md = readFileSync(await (await download).path(), 'utf8');
+  // the highlight: its start and its end; the bookmark, one place: its start alone, after its note
+  expect(md).toMatch(/> Para 1\.0\n\n[^>]*?\*\*CFI:\*\* `epubcfi\(\/6\/\d+!\/[^`]+\)` to `epubcfi\(\/6\/\d+!\/[^`]+\)`\n/);
+  expect(md).toMatch(/\*\*Note:\*\* Come back here\n\n\*\*CFI:\*\* `epubcfi\(\/6\/\d+!\/[^`]+\)`\n/);
+  expect(md.match(/\*\*CFI:\*\* /g)).toHaveLength(2);
+  expect(errors).toEqual([]);
+});
+
 test('the star bookmarks the page, lists it, and unbookmarks it', async ({ page }) => {
   await start(page);
   await readBook(page, book);

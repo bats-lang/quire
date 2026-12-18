@@ -1493,7 +1493,10 @@ fn _export (destination: export_to): $P.promise(share_end, $P.Chained) = let
   val book = lib_index_of_key(open_key_get())
   val @(title, title_len) = lib_text(book, TitleText())
   val @(author, author_len) = lib_text(book, AuthorText())
-in annot_export(title, title_len, author, author_len, destination) end
+in
+  (* the annotations' CFIs that are not made yet are made first, so the export gives each its CFI (keyword: annotation-cfi) *)
+  annot_export_after(reader_annot_cfi_complete(), title, title_len, author, author_len, destination)
+end
 
 (* The annotations shared: as a file where the platform shares files,
    else (or when it refuses this one as a file) as its text *)

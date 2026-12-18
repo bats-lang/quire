@@ -2578,6 +2578,14 @@ in
     in ending end
 end
 
+(* annot_export once ready has settled: the export waits for the CFIs being made (keyword: annotation-cfi) *)
+#pub fn annot_export_after {title_loc,author_loc:agz}{title_size,author_size:pos}{title_len:nat | title_len < title_size; title_len < 256}{author_len:nat | author_len < author_size; author_len < 256}
+  (ready: $P.promise(int, $P.Chained), title: $A.arr(byte, title_loc, title_size), title_len: int title_len, author: $A.arr(byte, author_loc, author_size), author_len: int author_len,
+   destination: export_to): $P.promise(share_end, $P.Chained)
+
+implement annot_export_after (ready, title, title_len, author, author_len, destination) =
+  $P.and_then<int><share_end>(ready, llam(_) => annot_export(title, title_len, author, author_len, destination))
+
 (* ============================================================
    The CFIs of the open book's annotations, made as a chapter is shown (quire#903, keyword: annotation-cfi)
    ============================================================ *)
@@ -2655,6 +2663,34 @@ implement annot_cfi_fill (shown_chapter, data, bytes, nodes, index) =
     val () = $A.free<byte>(start_buffer)
     val () = $A.free<byte>(finish_buffer)
   in () end
+
+(* The first chapter after after (spine place, from 0) holding an annotation of the open book that has no CFI, or ~1: the chapters
+   whose text the export takes again so that it gives each highlight and bookmark its CFI (keyword: annotation-cfi) *)
+fun _cfi_missing_walk {count:nat} .<count>. (annotations: !annotations(count), after: Int, best: Int): Int =
+  case+ annotations of
+  | annotations_nil() => best
+  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, _, _, _, _, _, _, rest) => let
+      val wanted = (if chapter > after then (if best < 0 then true else chapter < best) else false): bool
+      val missing = (if wanted then let
+          val @(id_high, id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
+          val @(have, have_len) = _cfi_of(!_book_id_high, !_book_id_low, id_high, id_low, false)
+          val () = $A.free<byte>(have)
+        in have_len <= 0 end else false): bool
+      val next = _cfi_missing_walk(rest, after, (if missing then chapter else best): Int)
+      prval () = fold@(annotations)
+    in next end
+
+#pub fn annot_cfi_missing_after (after: Int): Int
+
+implement annot_cfi_missing_after (after) =
+  if ~_changeable() then ~1
+  else let
+    val cell = _take()
+    val+ @AnnotationsCell(annotations, _) = cell
+    val found = _cfi_missing_walk(annotations, after, ~1)
+    prval () = fold@(cell)
+    val () = _put(cell)
+  in found end
 
 (* The CFI of a book's place, the start of its content node anchor in the chapter whose text is data (its place index in the spine),
    written into buffer: how many bytes, 0 when it has none (quire#903, keyword: place-cfi) *)
