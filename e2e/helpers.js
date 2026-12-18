@@ -358,9 +358,11 @@ export async function pageShown(page) {
     " · page 1 of 1 in chapter" with an empty title, which `place` cannot
     read (quire#1131, keyword: indicator-titled; since quire#1227 a layout
     before the first chapter is shown paints nothing). A title is the text before
-    the " · page" */
+    the " · page". The total is not waited for: a chapter opens at its first page before
+    its pages are all counted, "page 1 in chapter" (keyword: render-slice, quire#1483);
+    place() waits for the total where it is read */
 export async function indicatorTitled(page) {
-  await expect(indicator(page)).toHaveText(/\S.*\s· pages? \d+(–\d+)? of \d+ in chapter\s*$/);
+  await expect(indicator(page)).toHaveText(/\S.*\s· pages? \d+(–\d+)?( of \d+)? in chapter\s*$/);
 }
 
 /** Imports one book made from opts and opens it */
