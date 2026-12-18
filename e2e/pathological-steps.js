@@ -7,7 +7,7 @@
 import { expect } from './fixtures.js';
 import {
   bareFrameMs, bookPage, cards, card, dialog, epubFile, framesPassed, importFiles, indicator, marks, openReadingSettings,
-  place, rawMouse, readingSettings,
+  pauseClock, place, rawMouse, readingSettings,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
 
@@ -159,8 +159,7 @@ export async function heldTools(page) {
   ];
   // installed once; each hold pauses it, each release lets it run
   await page.clock.install();
-  // (the page's own now: it is ahead of the machine's after the first hold)
-  const hold = async () => page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  const hold = () => pauseClock(page);
   const release = async () => { await page.clock.resume(); await settled(page); };
   // a load hold makes the output of each decompression made from then on wait for the release
   await page.evaluate(() => {

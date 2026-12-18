@@ -7,6 +7,7 @@
 import { test, expect } from './fixtures.js';
 import {
   start, epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
+  clockNow, pauseClock,
 } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
@@ -137,6 +138,18 @@ async function scrollRested(page) {
   await page.evaluate(() => window.scrolled);
   await rested(page);
 }
+
+// The pause of the page's clock does not depend on how long the step before it takes (#1491): on a loaded machine more
+// than a second passed between the clock's read and the pause, and a pause at the read plus a second was in the past. The
+// clock is moved past that point between the two, by the test, not by waiting
+test('the page\'s clock is paused however far it runs between its read and the pause (#1491)', async ({ page }) => {
+  await page.clock.install();
+  await page.goto('/');
+  await pauseClock(page, () => page.clock.fastForward(5000));
+  const paused = await clockNow(page);
+  await page.clock.runFor(250);
+  expect(await clockNow(page)).toBe(paused + 250);
+});
 
 // the same with a book whose own sheet styles every paragraph (quire#1131, keyword: book css):
 // its container, rules and sizes change nothing about where the reader is
@@ -327,7 +340,7 @@ test('scrolled, the scroll a window swap makes itself is not the reader\'s move'
   const top = await topParagraph(page);
   expect(top).toBeTruthy();
   // from here only runFor moves the app's timers: the scroll's rest (150 ms) comes before the relayout's wait (200 ms)
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   await page.evaluate(() => { window.fontsHeld = true; });
   await swapWindow(page, { width: size.height, height: size.width });
   await page.evaluate(() => window.fontsLet());
@@ -354,7 +367,7 @@ test('scrolled, a hand scroll still resting when the window swaps is the reader\
   await settled(page);
   const was = await topParagraph(page);
   // from here only runFor moves the app's timers
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   // three paragraphs down by hand, the top of the screen at the start of a paragraph
   await scrollListening(page);
   await bookPage(page).evaluate(doc => {
@@ -402,7 +415,7 @@ test('scrolled, two window changes within a scroll\'s rest keep the paragraph', 
   const top = await topParagraph(page);
   expect(top).toBeTruthy();
   // from here only runFor moves the app's timers
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   await page.evaluate(() => { window.fontsHeld = true; });
   await resizeWindow(page, { width: size.height, height: size.width });
   // the second change, inside the first scroll's rest, to a width between the two, which lays the lines out anew
@@ -471,7 +484,7 @@ test('scrolled, a scroll\'s rest before a window change\'s resize event is no mo
   const top = await topParagraph(page);
   expect(top).toBeTruthy();
   // from here only runFor moves the app's timers
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   await page.evaluate(() => { window.fontsHeld = true; });
   await bookPage(page).evaluate(doc => {
     window.scrollSeenAt = doc.scrollTop;
@@ -515,7 +528,7 @@ test('scrolled, a hand scroll whose rest comes before a window change\'s resize 
   await settled(page);
   const was = await topParagraph(page);
   // from here only runFor moves the app's timers
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   // three paragraphs down by hand, the top of the screen at the start of a paragraph
   await scrollListening(page);
   await bookPage(page).evaluate(doc => {

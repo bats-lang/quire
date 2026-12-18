@@ -13,7 +13,7 @@
 
 import { test, expect } from './fixtures.js';
 import { styledLong } from './book-css-books.js';
-import { start, readBook, place, bookPage, chapters, clickControl, rawMouse, clockNow, expectMoment, placeChanged, touchPath, straight } from './helpers.js';
+import { start, readBook, place, bookPage, chapters, clickControl, rawMouse, clockNow, pauseClock, expectMoment, placeChanged, touchPath, straight } from './helpers.js';
 
 const book = (title, rtl = false) => ({ title, author: 'Turn Tests', rawChapters: chapters(2, 20), rtl });
 
@@ -210,8 +210,7 @@ test.describe('a page turn on a long chapter, as work', () => {
     }
     // the count sees the cost: with the page's clock held, the layout goes stale (a resize) and the copy is not made
     // again before the turn, so the turn makes it
-    const now = await clockNow(page);
-    await page.clock.pauseAt(new Date(now + 1000));
+    await pauseClock(page);
     await page.evaluate(() => { window.resized = false; window.addEventListener('resize', () => { window.resized = true; }, { once: true }); });
     await page.setViewportSize({ ...page.viewportSize(), width: Math.floor(page.viewportSize().width / 2) });
     await expect.poll(() => page.evaluate(() => window.resized)).toBe(true);
