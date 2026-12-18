@@ -13,7 +13,7 @@
 
 import { test, expect } from './fixtures.js';
 import { styledLong } from './book-css-books.js';
-import { start, readBook, importFiles, epubFile, openBook, indicator, place, bookPage, chapters, clickControl, rawMouse, clockNow, expectMoment, placeChanged, touchPath, straight } from './helpers.js';
+import { start, readBook, importFiles, epubFile, openBook, indicator, place, bookPage, chapters, clickControl, rawMouse, clockNow, pauseClock, expectMoment, placeChanged, touchPath, straight } from './helpers.js';
 
 const book = (title, rtl = false) => ({ title, author: 'Turn Tests', rawChapters: chapters(2, 20), rtl });
 
@@ -210,8 +210,7 @@ test.describe('a page turn on a long chapter, as work', () => {
     }
     // the count sees the cost: with the page's clock held, the layout goes stale (a resize) and the copy is not made
     // again before the turn, so the turn makes it
-    const now = await clockNow(page);
-    await page.clock.pauseAt(new Date(now + 1000));
+    await pauseClock(page);
     await page.evaluate(() => { window.resized = false; window.addEventListener('resize', () => { window.resized = true; }, { once: true }); });
     await page.setViewportSize({ ...page.viewportSize(), width: Math.floor(page.viewportSize().width / 2) });
     await expect.poll(() => page.evaluate(() => window.resized)).toBe(true);
@@ -231,7 +230,7 @@ test.describe('a page turn on a long chapter, as work', () => {
     const opts = { title: 'A Chapter in Slices', author: 'Turn Tests', rawChapters: chapters(2, 900) };
     await importFiles(page, [epubFile(opts)], 1);
     await page.clock.install();
-    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+    await pauseClock(page);
     await openBook(page, opts.title, { asOpened: true });
     await expect(indicator(page), 'the count is held: the place alone, no total').toHaveText(/^Chapter 1\s· pages? 1 in chapter\s*$/);
     // each timer due fires once, and those it sets are left for later: the next slice is held
