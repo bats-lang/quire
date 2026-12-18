@@ -941,33 +941,47 @@ async function otherPage(browser, title) {
   return { context, page, pids };
 }
 
-test('a busy page next to an idle healthy one: nothing is attached, the idle page answers throughout', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
-  desktopOnly(testInfo);
-  await page.setContent('<!doctype html><title>Busy</title>');
-  const other = await otherPage(browser, 'Idle');
-  try {
-    const session = await stallWatch.session(page);
-    await session.send('Runtime.evaluate', { expression: 'setTimeout(() => { const end = Date.now() + 12000; while (Date.now() < end); }, 0)' });
-    // the idle page is asked all the while the busy page is captured, and answers every time
-    let answered = 0;
-    let capture;
-    stallWatch.next(page).then((found) => { capture = found; });
-    while (!capture) {
-      expect(await other.page.evaluate(() => 1)).toBe(1);
-      answered += 1;
-      // the questions are the sampler of this test: one every 100 ms, so that the idle page stays idle (keyword: window)
-      await lasting(100);
+// A busy page captured next to another healthy page, which answers throughout and is not attached to: what makes it so is
+// what the capture chose (no renderer attached to, the other one among those it read), never how much CPU the other
+// renderer used over the window (quire#1488, keyword: window). The questions themselves make that renderer run (each
+// evaluate is a task it runs, with its IPC), and its CPU is read in ticks of 10 ms, so an idle page read exactly the 0.1 s
+// of FROZEN_CPU_SECONDS on a loaded runner (run 50292080857). The second page of the two cases works 40 ms of every 50
+// between its answers, so its renderer uses more than that over the window, and it still answers and is not attached to
+const healthyPages = [
+  ['a busy page next to an idle healthy one: nothing is attached, the idle page answers throughout', null],
+  ['a busy page next to a healthy one that works between its answers: nothing is attached, it answers throughout',
+    'setInterval(() => { const end = performance.now() + 40; while (performance.now() < end); }, 50)'],
+];
+for (const [title, work] of healthyPages) {
+  test(title, { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
+    desktopOnly(testInfo);
+    await page.setContent('<!doctype html><title>Busy</title>');
+    const other = await otherPage(browser, 'Idle');
+    try {
+      if (work) await other.page.evaluate(work);
+      const session = await stallWatch.session(page);
+      await session.send('Runtime.evaluate', { expression: 'setTimeout(() => { const end = Date.now() + 12000; while (Date.now() < end); }, 0)' });
+      // the other page is asked all the while the busy page is captured, and answers every time
+      let answered = 0;
+      let capture;
+      stallWatch.next(page).then((found) => { capture = found; });
+      while (!capture) {
+        expect(await other.page.evaluate(() => 1)).toBe(1);
+        answered += 1;
+        // one question every 100 ms, the sampler of this test
+        await lasting(100);
+      }
+      expect(capture.native, 'the busy page is presumed busy, so no renderer is attached to').toBeUndefined();
+      expect(capture.presumedBusy).toContain('presumed busy');
+      expect(answered, 'the other page answered while the busy page was captured').toBeGreaterThan(2);
+      // the capture read the other page's renderer, and (no native step above) attached to none (keyword: window)
+      expect(capture.rendererCpu.map((process) => process.pid), 'the capture read the other renderer').toContain(other.pids[0]);
+      await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
+    } finally {
+      await other.context.close();
     }
-    expect(capture.native, 'the busy page is presumed busy, so no renderer is attached to').toBeUndefined();
-    expect(capture.presumedBusy).toContain('presumed busy');
-    expect(answered, 'the idle page answered while the busy page was captured').toBeGreaterThan(2);
-    const idle = capture.rendererCpu.find((process) => other.pids.includes(process.pid));
-    expect(idle.cpuSeconds, 'the other renderer was idle').toBeLessThan(FROZEN_CPU_SECONDS);
-    await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
-  } finally {
-    await other.context.close();
-  }
-});
+  });
+}
 
 test('a frozen page next to an idle healthy one: every idle renderer is attached to (collateral)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
