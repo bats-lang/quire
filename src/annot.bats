@@ -33,6 +33,9 @@ staload "clock.sats"
 staload "chapter_hrefs.sats"
 staload "cfi.sats"
 staload "anchor_cfi.sats"
+staload "content_numbers.sats"
+staload "app.sats"
+staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "storage.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
@@ -3337,5 +3340,646 @@ in
     val () = _cfi_forget_book(id_high, id_low)
   in annotations_free(merged) end
 end
+
+(* ============================================================
+   Annotations another reading system made, imported (quire#904, keyword: cfi-import)
+   ============================================================ *)
+
+(* A Readium annotation set (github.com/readium/annotations: an object whose "items" are annotations): each names its chapter
+   by its target's "source" (the manifest item's href, matched as a corrected file's chapters are, quire#425) and its place by
+   an "EPUBCFISelector" (the CFI's steps after the spine item) or a "FragmentSelector" of a whole CFI ("epubcfi(/6/N!...)", the
+   form epub.js writes; with no source, its spine step names the chapter). Each is read into a pending import, then
+   resolved in its chapter's text (reader.bats) to a highlight, or a bookmark when its CFI is not a range; one that does not
+   resolve, or whose chapter this version has not, is kept under LOST_CHAPTER, "Not found in this version", never dropped *)
+#define IMPORT_CFI_MAX 1024
+#define IMPORT_HREF_MAX 1024
+#define IMPORT_FILE_MAX 16777216
+#define IMPORT_WORDS_MAX 120
+
+(* Each pending import: its chapter (-1 when none is known yet or none matched), its number in the file, the highlight style its
+   body names, its CFI, its target's source (none: 0 bytes), its quote (a TextQuoteSelector's, none: 0 bytes) and its note *)
+datavtype imports(int) =
+  | imports_nil(0) of ()
+  | {count:nat}{cfi_loc,href_loc,text_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX}{href_len:nat | href_len <= IMPORT_HREF_MAX}
+    {text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
+    imports_cons(count + 1) of (Int, Int, annotation_kind, $A.arr(byte, cfi_loc, cfi_len), int cfi_len, $A.arr(byte, href_loc, href_len + 1), int href_len,
+      $A.arr(byte, text_loc, text_len + 1), int text_len, $A.arr(byte, note_loc, note_len + 1), int note_len, imports(count))
+
+datavtype imports_cell =
+  | {count:nat} ImportsCell of (imports(count))
+
+val _imports = ref<imports_cell>(ImportsCell(imports_nil()))
+(* The annotations' session the import is for: one that settles once the book is closed adds nothing *)
+val _import_session = ref<int>(~1)
+
+(* How the file was read: not at all, read with no annotation Quire can place, or read with some *)
+datatype import_read = ImportNotRead | ImportNothing | ImportSome
+val _import_read = ref<import_read>(ImportNotRead())
+
+fun _imports_free {count:nat} .<count>. (list: imports(count)): void =
+  case+ list of
+  | ~imports_nil() => ()
+  | ~imports_cons(_, _, _, cfi, _, href, _, text, _, note, _, rest) => let
+      val () = $A.free<byte>(cfi)
+      val () = $A.free<byte>(href)
+      val () = $A.free<byte>(text)
+      val () = $A.free<byte>(note)
+    in _imports_free(rest) end
+
+fn _imports_take (): imports_cell = let
+  var cell: imports_cell = ImportsCell(imports_nil())
+  val () = ref_exch_elt<imports_cell>(_imports, cell)
+in cell end
+
+fn _imports_put (cell: imports_cell): void = let
+  var current: imports_cell = cell
+  val () = ref_exch_elt<imports_cell>(_imports, current)
+  val+ ~ImportsCell(list) = current
+in _imports_free(list) end
+
+(* ---------------- reading the file ---------------- *)
+
+(* The string at at (none when at is -1), at most most bytes of it (cut at a character), in an array of its length + 1 bytes *)
+fn _import_string {l:agz}{owner:addr}{n:nat}{at:int | ~1 <= at; at < n}{most:pos | most <= 2000}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, at: int at, most: int most): [text_loc:agz][text_len:nat | text_len <= most] @($A.arr(byte, text_loc, text_len + 1), int text_len) =
+  if at < 0 then let
+    val empty = $A.alloc<byte>(1)
+  in @(empty, 0) end
+  else let
+    val read = $A.alloc<byte>(most)
+    val @(found, read_len, _) = jr_str(buf, n, at, read, most)
+    val text_len = (if found then read_len else 0): [text_len:nat | text_len <= most] int text_len
+    val text = _copy_prefix(read, text_len)
+    val () = $A.free<byte>(read)
+  in @(text, text_len) end
+
+(* What a selector's "type" names: 1 an EPUBCFISelector, 2 a FragmentSelector, 3 a TextQuoteSelector, 0 any other *)
+fn _import_selector_type {l,key_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16)): int = let
+  val @(kind, kind_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "type"), 32)
+  val code = (if jr_key_is(kind, kind_len, "EPUBCFISelector") then 1 else if jr_key_is(kind, kind_len, "FragmentSelector") then 2
+    else if jr_key_is(kind, kind_len, "TextQuoteSelector") then 3 else 0): int
+  val () = $A.free<byte>(kind)
+in code end
+
+(* What a pending import's selectors gave so far: the CFI kept (its rank: 0 none, 1 a FragmentSelector's, 2 an EPUBCFISelector's,
+   which is kept over the other) and the quote's length *)
+fn _import_selector {l,key_loc,cfi_loc,quote_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}{cfi_len:nat | cfi_len <= IMPORT_CFI_MAX}{quote_len:nat | quote_len <= TEXT_MAX}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16),
+   cfi: !$A.arr(byte, cfi_loc, IMPORT_CFI_MAX), cfi_len: int cfi_len, rank: int,
+   quote: !$A.arr(byte, quote_loc, TEXT_MAX), quote_len: int quote_len)
+  : [cfi_after:nat | cfi_after <= IMPORT_CFI_MAX][quote_after:nat | quote_after <= TEXT_MAX] @(int cfi_after, int, int quote_after) = let
+  val code = _import_selector_type(buf, n, inside, key)
+  val is_cfi = (code = 1)
+  val is_fragment = (code = 2)
+  val is_quote = (code = 3)
+  val wanted = (if is_cfi then rank < 2 else if is_fragment then rank < 1 else false): bool
+in
+  if wanted then let
+    val value_at = jr_member(buf, n, inside, key, "value")
+  in
+    if value_at < 0 then @(cfi_len, rank, quote_len)
+    else let
+      val @(read, _) = jr_str_whole(buf, n, value_at, cfi, IMPORT_CFI_MAX)
+    in
+      case+ read of
+      | ~StrWhole(read_len) => if read_len > 0 then @(read_len, (if is_cfi then 2 else 1), quote_len) else @(cfi_len, rank, quote_len)
+      (* a CFI cut short points elsewhere: not taken *)
+      | ~StrCut() => @(cfi_len, rank, quote_len)
+      | ~StrNone() => @(cfi_len, rank, quote_len)
+    end
+  end
+  else if is_quote then let
+    val exact_at = jr_member(buf, n, inside, key, "exact")
+  in
+    if exact_at < 0 then @(cfi_len, rank, quote_len)
+    else let
+      val @(found, read_len, _) = jr_str(buf, n, exact_at, quote, TEXT_MAX)
+    in if found then @(cfi_len, rank, read_len) else @(cfi_len, rank, quote_len) end
+  end
+  else @(cfi_len, rank, quote_len)
+end
+
+(* The selectors of a target's array from position, to its closing bracket *)
+fun _import_selectors {l,key_loc,cfi_loc,quote_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n}{cfi_len:nat | cfi_len <= IMPORT_CFI_MAX}{quote_len:nat | quote_len <= TEXT_MAX} .<n - position>.
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16),
+   cfi: !$A.arr(byte, cfi_loc, IMPORT_CFI_MAX), cfi_len: int cfi_len, rank: int,
+   quote: !$A.arr(byte, quote_loc, TEXT_MAX), quote_len: int quote_len)
+  : [cfi_after:nat | cfi_after <= IMPORT_CFI_MAX][quote_after:nat | quote_after <= TEXT_MAX] @(int cfi_after, int, int quote_after) = let
+  val next = jr_ws(buf, n, position)
+in
+  if next >= n then @(cfi_len, rank, quote_len)
+  else if jr_is(buf, n, next, 93) then @(cfi_len, rank, quote_len)
+  else if jr_is(buf, n, next, 44) then _import_selectors(buf, n, next + 1, key, cfi, cfi_len, rank, quote, quote_len)
+  else let
+    val inside = jr_object(buf, n, next)
+    val @(cfi_after, rank_after, quote_after) = (if inside >= 0 then _import_selector(buf, n, inside, key, cfi, cfi_len, rank, quote, quote_len)
+      else @(cfi_len, rank, quote_len)): [cfi_after:nat | cfi_after <= IMPORT_CFI_MAX][quote_after:nat | quote_after <= TEXT_MAX] @(int cfi_after, int, int quote_after)
+    val after = jr_skip(buf, n, next)
+  in
+    if after <= next then @(cfi_after, rank_after, quote_after)
+    else _import_selectors(buf, n, after, key, cfi, cfi_after, rank_after, quote, quote_after)
+  end
+end
+
+(* A target's selectors, from its members at target: an array of them, or one *)
+fn _import_target {l,key_loc,cfi_loc,quote_loc:agz}{owner:addr}{n:nat}{target:nat | target <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, target: int target, key: !$A.arr(byte, key_loc, 16),
+   cfi: !$A.arr(byte, cfi_loc, IMPORT_CFI_MAX), quote: !$A.arr(byte, quote_loc, TEXT_MAX))
+  : [cfi_len:nat | cfi_len <= IMPORT_CFI_MAX][quote_len:nat | quote_len <= TEXT_MAX] @(int cfi_len, int, int quote_len) = let
+  val selector_at = jr_member(buf, n, target, key, "selector")
+in
+  if selector_at < 0 then @(0, 0, 0)
+  else if jr_is(buf, n, selector_at, 91) then _import_selectors(buf, n, selector_at + 1, key, cfi, 0, 0, quote, 0)
+  else let
+    val one = jr_object(buf, n, selector_at)
+  in if one >= 0 then _import_selector(buf, n, one, key, cfi, 0, 0, quote, 0) else @(0, 0, 0) end
+end
+
+(* The highlight style a body names: "underline" its highlight, else orange or yellow by its colour (yellow by default, as the
+   format has it) *)
+fn _import_style {l,key_loc:agz}{owner:addr}{n:nat}{inside:int | ~1 <= inside; inside <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16)): annotation_kind =
+  if inside < 0 then YellowHighlight()
+  else let
+    val @(look, look_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "highlight"), 16)
+    val underlined = jr_key_is(look, look_len, "underline")
+    val () = $A.free<byte>(look)
+    val @(colour, colour_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "color"), 16)
+    val orange = jr_key_is(colour, colour_len, "orange")
+    val () = $A.free<byte>(colour)
+  in if underlined then UnderlinedHighlight() else if orange then OrangeHighlight() else YellowHighlight() end
+
+(* The length of href[0, href_len) up to its fragment ("#..."), which names a place in the chapter, not the chapter *)
+fun _href_file {l:agz}{size:pos}{href_len:nat | href_len <= size}{i:nat | i <= href_len} .<href_len - i>.
+  (href: !$A.arr(byte, l, size), href_len: int href_len, i: int i): [file_len:nat | file_len <= href_len] int file_len =
+  if i >= href_len then href_len
+  else if byte2int0($A.get<byte>(href, i)) = 35 then i
+  else _href_file(href, href_len, i + 1)
+
+(* The annotation whose members start at inside, the number-th of the file, read into a pending import: whether it has a CFI *)
+fn _import_item {l,key_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16), number: Int): bool = let
+  val target = jr_object(buf, n, jr_member(buf, n, inside, key, "target"))
+in
+  if target < 0 then false
+  else let
+    val cfi = $A.alloc<byte>(IMPORT_CFI_MAX)
+    val quote = $A.alloc<byte>(TEXT_MAX)
+    val @(cfi_len, rank, quote_len) = _import_target(buf, n, target, key, cfi, quote)
+  in
+    if rank <= 0 then let
+      val () = $A.free<byte>(cfi)
+      val () = $A.free<byte>(quote)
+    in false end
+    else if cfi_len <= 0 then let
+      val () = $A.free<byte>(cfi)
+      val () = $A.free<byte>(quote)
+    in false end
+    else let
+      val @(source, source_len) = _import_string(buf, n, jr_member(buf, n, target, key, "source"), IMPORT_HREF_MAX)
+      val href_len = _href_file(source, source_len, 0)
+      val href = _copy_prefix(source, href_len)
+      val () = $A.free<byte>(source)
+      val body = jr_object(buf, n, jr_member(buf, n, inside, key, "body"))
+      val value_at = (if body >= 0 then jr_member(buf, n, body, key, "value") else ~1): [at:int | ~1 <= at; at < n] int at
+      val @(note, note_len) = _import_string(buf, n, value_at, NOTE_MAX)
+      val style = _import_style(buf, n, body, key)
+      val cfi_copy = $A.alloc<byte>(cfi_len)
+      val () = _copy_bytes(cfi, cfi_copy, cfi_len, 0)
+      val () = $A.free<byte>(cfi)
+      val text = _copy_prefix(quote, quote_len)
+      val () = $A.free<byte>(quote)
+      val kept_note = _copy_prefix(note, note_len)
+      val () = $A.free<byte>(note)
+      val+ ~ImportsCell(list) = _imports_take()
+      val () = _imports_put(ImportsCell(imports_cons(~1, number, style, cfi_copy, cfi_len, href, href_len, text, quote_len, kept_note, note_len, list)))
+    in true end
+  end
+end
+
+(* The annotations of the items array from position, to its closing bracket: how many were read *)
+fun _import_items {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16), number: Int, read: int): int = let
+  val next = jr_ws(buf, n, position)
+in
+  if next >= n then read
+  else if jr_is(buf, n, next, 93) then read
+  else if jr_is(buf, n, next, 44) then _import_items(buf, n, next + 1, key, number, read)
+  else let
+    val inside = jr_object(buf, n, next)
+    val taken = (if inside >= 0 then _import_item(buf, n, inside, key, number) else false): bool
+    val after = jr_skip(buf, n, next)
+    val read_after = (if taken then read + 1 else read): int
+  in
+    if after <= next then read_after
+    else _import_items(buf, n, after, key, number + 1, read_after)
+  end
+end
+
+(* The annotation set buf[0, n), read into pending imports: how many *)
+fn _import_items_in {l,key_loc:agz}{owner:addr}{n:pos}{root:nat | root <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, root: int root, key: !$A.arr(byte, key_loc, 16)): int = let
+  val items = jr_member(buf, n, root, key, "items")
+in
+  if items < 0 then 0
+  else if jr_is(buf, n, items, 91) then _import_items(buf, n, items + 1, key, 0, 0)
+  else 0
+end
+
+fn _import_set {l:agz}{owner:addr}{n:pos} (buf: !$A.arrx(byte, l, n, owner), n: int n): int = let
+  val start = jr_ws(buf, n, 0)
+in
+  if start >= n then 0
+  else let
+    val root = jr_object(buf, n, start)
+  in
+    if root < 0 then 0
+    else let
+      val key = $A.alloc<byte>(16)
+      val read = _import_items_in(buf, n, root, key)
+      val () = $A.free<byte>(key)
+    in read end
+  end
+end
+
+(* The chapter a whole CFI's spine step names: item N / 2 - 1 of the spine, as Quire writes its own; -1 for none *)
+fn _import_spine_chapter {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX} (cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len): Int = let
+  val copy = $A.alloc<byte>(cfi_len)
+  val () = _copy_bytes(cfi, copy, cfi_len, 0)
+  val @(copy_frozen, copy_bytes) = $A.freeze<byte>(copy)
+  val @(start, stop) = cfi_body(copy_bytes, cfi_len)
+  val @(spine, _) = cfi_spine(copy_bytes, start, stop)
+  val () = release_bytes(copy_frozen, copy_bytes)
+in
+  case+ spine of
+  | ~CfiSpineItem(step) => if step < 2 then ~1 else if (step / 2) * 2 <> step then ~1 else step / 2 - 1
+  | ~CfiNotSpine() => ~1
+end
+
+(* Each pending import's chapter: its source's in found (the book's chapters' hrefs); with no source, its CFI's spine step's
+   (the item N / 2 - 1, as Quire writes its own); none (-1) when its source names a file this version has not *)
+fun _import_chapters {count:nat} .<count>. (list: !imports(count), found: !hrefs): void =
+  case+ list of
+  | imports_nil() => ()
+  | @imports_cons(chapter, _, _, cfi, cfi_len, href, href_len, _, _, _, _, rest) => let
+      val matched = (if href_len > 0 then hrefs_find(found, href, href_len) else _import_spine_chapter(cfi, cfi_len)): Int
+      val () = chapter := matched
+      val () = _import_chapters(rest, found)
+      prval () = fold@(list)
+    in end
+
+#pub fn annot_import_chapters (found: !hrefs): void
+
+implement annot_import_chapters (found) = let
+  val cell = _imports_take()
+  val+ @ImportsCell(list) = cell
+  val () = _import_chapters(list, found)
+  prval () = fold@(cell)
+in _imports_put(cell) end
+
+(* The file the annotations panel's Import picked, read into pending imports for the open book (their chapters are found then,
+   annot_import_chapters): the promise settles once it is read (or could not be), with how many it holds (annot_import_end says
+   how it went) *)
+#pub fn annot_import_file (): $P.promise(int, $P.Chained)
+
+fn _import_input (): [l:agz] $A.arr(byte, l, 16) = let
+  val input_id = $A.alloc<byte>(16)
+  val () = $A.write_text(input_id, 0, $A.text_lit("annotations-file"), 16)
+in input_id end
+
+implement annot_import_file () = let
+  val () = _imports_put(ImportsCell(imports_nil()))
+  val () = !_import_read := ImportNotRead()
+  val () = !_import_session := (if _changeable() then !_session else ~1)
+  val @(id_frozen, id_bytes) = $A.freeze<byte>(_import_input())
+  val file_count = $BF.file_count(id_bytes, 16)
+  val () = release_bytes(id_frozen, id_bytes)
+in
+  (* no file chosen (the choice was cleared): nothing to import, and nothing to say *)
+  if file_count <= 0 then let val () = !_import_session := ~1 in $P.ret<int>(0) end
+  else if !_import_session < 0 then $P.ret<int>(0)
+  else let
+    val @(id_frozen, id_bytes) = $A.freeze<byte>(_import_input())
+    val pending = $BF.file_open_at(id_bytes, 16, 0)
+    val () = release_bytes(id_frozen, id_bytes)
+  in
+    $P.and_then<$BF.opened><int>(pending, llam(opened) => let
+      (* the file is taken from the input: its choice is cleared *)
+      val () = app_annotations_input()
+    in
+      case+ opened of
+      | ~$BF.NotOpened() => let val () = !_import_session := ~1 in $P.ret<int>(0) end
+      | ~$BF.OpenFailed() => $P.ret<int>(0)
+      | ~$BF.Opened(file) => let
+          val file_size = $BF.file_size(file)
+        in
+          if file_size <= 0 then let
+            val () = $BF.file_close(file)
+            val () = !_import_read := ImportNothing()
+          in $P.ret<int>(0) end
+          else if file_size > IMPORT_FILE_MAX then let
+            val () = $BF.file_close(file)
+            val () = !_import_read := ImportNothing()
+          in $P.ret<int>(0) end
+          else (case+ piece_new(file_size) of
+            | ~NoPiece() => let
+                val () = $BF.file_close(file)
+              in $P.ret<int>(0) end
+            | ~Piece(owner, out) => let
+                val () = $BF.file_read(file, 0, out, file_size)
+                val () = $BF.file_close(file)
+                val read = _import_set(out, file_size)
+                val () = piece_free(owner, out)
+                val () = !_import_read := (if read > 0 then ImportSome() else ImportNothing())
+              in $P.ret<int>(read) end)
+        end
+    end)
+  end
+end
+
+(* ---------------- resolving in a chapter ---------------- *)
+
+(* Whether cfi[0, cfi_len) is a range, read from a copy (a pending import keeps its own) *)
+fn _import_is_range {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX} (cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len): bool = let
+  val copy = $A.alloc<byte>(cfi_len)
+  val () = _copy_bytes(cfi, copy, cfi_len, 0)
+  val @(copy_frozen, copy_bytes) = $A.freeze<byte>(copy)
+  val is_range = cfi_is_range(copy_bytes, cfi_len)
+  val () = release_bytes(copy_frozen, copy_bytes)
+in is_range end
+
+(* Whether the import is still for the book open, in the session it began in *)
+fn _import_current (): bool =
+  if !_import_session < 0 then false
+  else if ~annot_session_current(!_import_session) then false
+  else _changeable()
+
+(* The first chapter after after (from 0) a pending import is in, or ~1 *)
+fun _import_after_walk {count:nat} .<count>. (list: !imports(count), after: Int, best: Int): Int =
+  case+ list of
+  | imports_nil() => best
+  | imports_cons(chapter, _, _, _, _, _, _, _, _, _, _, rest) => let
+      val wanted = (if chapter > after then (if best < 0 then true else chapter < best) else false): bool
+    in _import_after_walk(rest, after, (if wanted then chapter else best): Int) end
+
+fun _imports_count {count:nat} .<count>. (list: !imports(count)): int count =
+  case+ list of
+  | imports_nil() => 0
+  | imports_cons(_, _, _, _, _, _, _, _, _, _, _, rest) => 1 + _imports_count(rest)
+
+(* How many imports are pending: a bound of the chapters their resolving takes, one at most for each *)
+#pub fn annot_import_count (): [count:nat] int count
+
+implement annot_import_count () = let
+  val cell = _imports_take()
+  val+ @ImportsCell(list) = cell
+  val counted = _imports_count(list)
+  prval () = fold@(cell)
+  val () = _imports_put(cell)
+in counted end
+
+#pub fn annot_import_chapter_after (after: Int): Int
+
+implement annot_import_chapter_after (after) =
+  if ~_import_current() then ~1
+  else let
+    val cell = _imports_take()
+    val+ @ImportsCell(list) = cell
+    val found = _import_after_walk(list, after, ~1)
+    prval () = fold@(cell)
+    val () = _imports_put(cell)
+  in found end
+
+(* The byte position a place is at in the chapter's text (an element's name offset, or a place in text), -1 for none; and whether
+   it is inside a tag (an element's, so its text starts after the tag) *)
+fn _place_position (place: !cfi_place): Int =
+  case+ place of
+  | CfiElement(position) => position
+  | CfiText(position) => position
+  | CfiEmptyText(position) => position
+  | CfiNoPlace() => ~1
+
+fn _place_in_tag (place: !cfi_place): bool =
+  case+ place of
+  | CfiElement(_) => true
+  | CfiText(_) => false
+  | CfiEmptyText(_) => true
+  | CfiNoPlace() => false
+
+fn _place_free (place: cfi_place): void =
+  case+ place of
+  | ~CfiElement(_) => ()
+  | ~CfiText(_) => ()
+  | ~CfiEmptyText(_) => ()
+  | ~CfiNoPlace() => ()
+
+(* The text of data[from, until), its markup left out and each run of white space one space, into out[at, most): its length,
+   cut before a character that does not fit (entities are kept as written) *)
+fun _source_text {l:agz}{n:pos}{out_loc:agz}{most:pos | most <= TEXT_MAX}{at:nat | at <= most}{from:nat | from <= n} .<n - from>.
+  (data: !$A.borrow(byte, l, n), n: int n, from: int from, until: Int, out: !$A.arr(byte, out_loc, most + 1), most: int most, at: int at,
+   in_tag: bool, space: bool): [k:nat | k <= most] int k =
+  if from >= n then at
+  else if from >= until then at
+  else let
+    val c = $AR.low_byte(byte2int0($A.read<byte>(data, from)))
+  in
+    if in_tag then _source_text(data, n, from + 1, until, out, most, at, c <> 62, space)
+    else if c = 60 then _source_text(data, n, from + 1, until, out, most, at, true, space)
+    else if (if c = 32 then true else if c = 10 then true else if c = 9 then true else c = 13) then
+      _source_text(data, n, from + 1, until, out, most, at, false, at > 0)
+    else let
+      val gap = (if space then 1 else 0): [gap:nat | gap <= 1] int gap
+      val width = (if c >= 240 then 4 else if c >= 224 then 3 else if c >= 192 then 2 else 1): [width:int | 1 <= width; width <= 4] int width
+      val needed = (if c >= 128 then (if c < 192 then 1 else width) else 1): [needed:int | 1 <= needed; needed <= 4] int needed
+    in
+      if at + gap + needed > most then at
+      else let
+        val () = (if gap > 0 then $A.write_byte(out, at, 32) else ())
+        val () = $A.write_byte(out, at + gap, c)
+      in _source_text(data, n, from + 1, until, out, most, at + gap + 1, false, false) end
+    end
+  end
+
+(* An annotation imported into the open book's: the CFI was resolved, or it is kept as not found (none when the book has as many
+   as it holds) *)
+fn _import_add {text_loc,note_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
+  (kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int,
+   text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
+  val+ ~AnnotationsCell(annotations, count) = _take()
+in
+  if count >= ANNOTATIONS_MAX then let
+    val () = $A.free<byte>(text)
+    val () = $A.free<byte>(note)
+  in _put(AnnotationsCell(annotations, count)) end
+  else let
+    (* made in no page of this reader: no page and no print page *)
+    val label = $A.alloc<byte>(1)
+  in _put(AnnotationsCell(_insert(kind, chapter, start_node, start_offset, end_node, end_offset, 0, $TM.epoch_minutes(), stamp_now(), text, text_len, note, note_len, label, 0, annotations), count + 1)) end
+end
+
+(* Whether text[0, text_len) is the text of annotation index *)
+fn _same_text_at {text_loc:agz}{text_size:pos}{text_len:nat | text_len <= text_size} (index: int, text: !$A.arr(byte, text_loc, text_size), text_len: int text_len): bool = let
+  val cell = _take()
+  val+ @AnnotationsCell(annotations, _) = cell
+  val @(have, have_len) = _text_at(annotations, index)
+  prval () = fold@(cell)
+  val () = _put(cell)
+  fun same {have_loc:agz}{have_size:pos}{len:nat | len <= have_size; len <= text_size}{i:nat | i <= len} .<len - i>.
+    (have: !$A.arr(byte, have_loc, have_size), text: !$A.arr(byte, text_loc, text_size), len: int len, i: int i): bool =
+    if i >= len then true
+    else if byte2int0($A.get<byte>(have, i)) <> byte2int0($A.get<byte>(text, i)) then false
+    else same(have, text, len, i + 1)
+  val equal = (if have_len <> text_len then false else same(have, text, text_len, 0)): bool
+  val () = $A.free<byte>(have)
+in equal end
+
+(* What a pending import kept as not found shows: its quote (consumed), or, when it has none, its CFI *)
+fn _lost_text {cfi_loc,text_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX}{text_len:nat | text_len <= TEXT_MAX}
+  (cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len)
+  : [shown_loc:agz][shown_len:nat | shown_len <= TEXT_MAX] @($A.arr(byte, shown_loc, shown_len + 1), int shown_len) =
+  if text_len > 0 then @(text, text_len)
+  else let
+    val () = $A.free<byte>(text)
+    val shown_len = (if cfi_len <= TEXT_MAX then cfi_len else TEXT_MAX): [shown_len:pos | shown_len <= TEXT_MAX; shown_len <= cfi_len] int shown_len
+    val shown = $A.alloc<byte>(shown_len + 1)
+    val () = _copy_bytes(cfi, shown, shown_len, 0)
+  in @(shown, shown_len) end
+
+(* A pending import kept as not found in this version: under LOST_CHAPTER and its chapter (0 when none matched), its number in
+   the file as its node so that two are two, with its quote or, when it has none, its CFI as its text; one already kept so (the
+   same file imported again) is not added twice *)
+fn _import_lost {cfi_loc,text_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
+  (chapter: Int, number: Int, kind: annotation_kind, cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len,
+   text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
+  val kept_chapter = (if chapter >= 0 then LOST_CHAPTER + chapter else LOST_CHAPTER): Int
+  val @(shown, shown_len) = _lost_text(cfi, cfi_len, text, text_len)
+  val index = _index_of(kept_chapter, number, 0)
+in
+  if (if index >= 0 then _same_text_at(index, shown, shown_len) else false) then let
+    val () = $A.free<byte>(shown)
+  in $A.free<byte>(note) end
+  else _import_add(kind, kept_chapter, number, 0, number, 0, shown, shown_len, note, note_len)
+end
+
+(* A pending import of the chapter (its text data, its cells bytes, its nodes) resolved: a highlight between the places of its
+   CFI's range, or a bookmark at the place of a CFI that is not one, with its quote or the chapter's text there; one already there
+   is not added twice; one that does not resolve is kept as not found *)
+fn _import_resolve_one {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{cfi_loc,text_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX}
+  {text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
+  (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n,
+   chapter: Int, number: Int, style: annotation_kind, cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len,
+   text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
+  val is_range = _import_is_range(cfi, cfi_len)
+  val copy = $A.alloc<byte>(cfi_len)
+  val () = _copy_bytes(cfi, copy, cfi_len, 0)
+  val @(copy_frozen, copy_bytes) = $A.freeze<byte>(copy)
+  val @(start_place, finish_place) = cfi_resolve_range(data, nodes, copy_bytes, cfi_len)
+  val () = release_bytes(copy_frozen, copy_bytes)
+  val start_position = _place_position(start_place)
+  val start_in_tag = _place_in_tag(start_place)
+  val finish_position = _place_position(finish_place)
+  val () = _place_free(start_place)
+  val () = _place_free(finish_place)
+  val start = content_anchor_of(data, bytes, nodes, start_position)
+  val finish = (if is_range then content_anchor_of(data, bytes, nodes, finish_position) else content_anchor_of(data, bytes, nodes, start_position)): content_anchor
+  val kind = (if is_range then style else Bookmark()): annotation_kind
+in
+  case+ start of
+  | ~ContentAnchorNone() => let
+      val () = (case+ finish of ~ContentAnchorAt(_, _) => () | ~ContentAnchorNone() => ())
+    in _import_lost(chapter, number, kind, cfi, cfi_len, text, text_len, note, note_len) end
+  | ~ContentAnchorAt(start_node, start_offset) =>
+    (case+ finish of
+     | ~ContentAnchorNone() => _import_lost(chapter, number, kind, cfi, cfi_len, text, text_len, note, note_len)
+     | ~ContentAnchorAt(end_node, end_offset) =>
+       (* a range that ends before it starts, or where it starts, marks nothing *)
+       if (if is_range then (if start_node = end_node then start_offset >= end_offset else start_node > end_node) else false) then
+         _import_lost(chapter, number, kind, cfi, cfi_len, text, text_len, note, note_len)
+       else if _index_of(chapter, start_node, start_offset) >= 0 then let
+         val () = $A.free<byte>(text)
+       in $A.free<byte>(note) end
+       else if text_len > 0 then _import_add(kind, chapter, start_node, start_offset, end_node, end_offset, text, text_len, note, note_len)
+       else let
+         (* no quote: the chapter's own text between the places, or a bookmark's first words *)
+         val () = $A.free<byte>(text)
+         val most = (if is_range then TEXT_MAX else IMPORT_WORDS_MAX): [most:pos | most <= TEXT_MAX] int most
+         val out = $A.alloc<byte>(most + 1)
+         val from = (if start_position >= 0 then (if start_position <= size then start_position else size) else size): [from:nat | from <= n] int from
+         val until = (if is_range then finish_position else size): Int
+         val words_len = _source_text(data, size, from, until, out, most, 0, start_in_tag, false)
+         val words = _copy_prefix(out, words_len)
+         val () = $A.free<byte>(out)
+       in _import_add(kind, chapter, start_node, start_offset, end_node, end_offset, words, words_len, note, note_len) end)
+end
+
+(* The pending imports of the chapter resolved (and taken off the list), the others kept *)
+fun _import_resolve_walk {count:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat} .<count>.
+  (list: imports(count), shown_chapter: Int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n)
+  : [left:nat] imports(left) =
+  case+ list of
+  | ~imports_nil() => imports_nil()
+  | ~imports_cons(chapter, number, style, cfi, cfi_len, href, href_len, text, text_len, note, note_len, rest) =>
+    if chapter = shown_chapter then let
+      val () = _import_resolve_one(data, bytes, nodes, size, chapter, number, style, cfi, cfi_len, text, text_len, note, note_len)
+      val () = $A.free<byte>(cfi)
+      val () = $A.free<byte>(href)
+    in _import_resolve_walk(rest, shown_chapter, data, bytes, nodes, size) end
+    else imports_cons(chapter, number, style, cfi, cfi_len, href, href_len, text, text_len, note, note_len,
+      _import_resolve_walk(rest, shown_chapter, data, bytes, nodes, size))
+
+(* The pending imports of chapter (its text data of size bytes, its cells bytes, its nodes) resolved into the open book's
+   annotations and stored *)
+#pub fn annot_import_resolve {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
+  (chapter: Int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n): void
+
+implement annot_import_resolve (chapter, data, bytes, nodes, size) =
+  if ~_import_current() then ()
+  else let
+    val+ ~ImportsCell(list) = _imports_take()
+    val left = _import_resolve_walk(list, chapter, data, bytes, nodes, size)
+    val () = _imports_put(ImportsCell(left))
+  in _save() end
+
+(* Every pending import left kept as not found: its chapter is not in this version, or its text could not be had *)
+fun _import_lost_all {count:nat} .<count>. (list: imports(count)): void =
+  case+ list of
+  | ~imports_nil() => ()
+  | ~imports_cons(chapter, number, style, cfi, cfi_len, href, _, text, text_len, note, note_len, rest) => let
+      val is_range = _import_is_range(cfi, cfi_len)
+      val () = _import_lost(chapter, number, (if is_range then style else Bookmark()), cfi, cfi_len, text, text_len, note, note_len)
+      val () = $A.free<byte>(cfi)
+      val () = $A.free<byte>(href)
+    in _import_lost_all(rest) end
+
+(* The import ended: what is left kept as not found, the marks and the lists shown again; a file with no annotation Quire can
+   read, or one that could not be read, is said so *)
+#pub fn annot_import_end (): void
+
+implement annot_import_end () = let
+  val+ ~ImportsCell(list) = _imports_take()
+in
+  if ~_import_current() then let
+    val () = _imports_free(list)
+  in !_import_session := ~1 end
+  else let
+    val () = _import_lost_all(list)
+    val () = _save()
+    val () = !_import_session := ~1
+    val () = annot_marks()
+    val () = annot_star()
+    val () = _lists_render()
+  in
+    case+ !_import_read of
+    | ImportNotRead() => let
+        val () = modal_inform("Import annotations")
+      in modal_text_lit("The file could not be read.") end
+    | ImportNothing() => let
+        val () = modal_inform("Import annotations")
+      in modal_text_lit("This file holds no annotation with an EPUB CFI that Quire can read.") end
+    | ImportSome() => ()
+  end
+end
+
 
 end (* #target wasm *)

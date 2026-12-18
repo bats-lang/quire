@@ -7,7 +7,7 @@ import { reloadSettled, store, storeKeys, put } from './legacy-library.js';
 import { book as madeBook } from './pathological-books.js';
 import {
   start, readBook, place, showChrome, toLibrary, openBook, selectText, marks, chapters, dialog, epubFile, importFiles, rawMouse,
-  control, selectionButton, selectionPick, reload, pagedBook, librarySearch, libraryShown,
+  control, selectionButton, selectionPick, reload, pagedBook, librarySearch, libraryShown, rawFile,
 } from './helpers.js';
 
 const panel = page => dialog(page, 'Annotations');
@@ -674,4 +674,48 @@ test('a share sheet the reader closes says nothing', async ({ page }, testInfo) 
   await shareSelection(page);
   await expect.poll(() => page.evaluate(() => window.attempts)).toBe(1);
   await expect(page.getByRole('alert')).toBeHidden();
+});
+
+// Annotations another reading system made (#904): a Readium annotation set (github.com/readium/annotations) whose items name
+// their chapter by its href and their place by an EPUB CFI, the steps of an EPUBCFISelector or a whole CFI in the form
+// epub.js writes, imported from the annotations panel. Each that resolves is a highlight on its text in its chapter, in the
+// style its body names; one whose steps point at nothing in this version is kept under "Not found in this version", with its
+// quote and its note, never dropped
+test('annotations another reading system made are imported: each CFI marks its text, the one that does not resolve is kept as not found (#904)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, { title: 'Imported Marks', author: 'Annotations Tests', rawChapters: chapters(2) });
+  const set = {
+    '@context': 'http://www.w3.org/ns/anno.jsonld',
+    id: 'urn:uuid:0d2b6c1e-7f3a-4c55-9a51-904000000001',
+    type: 'AnnotationSet',
+    about: { 'dc:title': 'Imported Marks', 'dc:format': 'application/epub+zip' },
+    items: [
+      // the Readium form: the chapter by its href, the steps after the spine item, an orange highlight with a note
+      { type: 'Annotation', target: { source: 'chapter1.xhtml', selector: [{ type: 'EPUBCFISelector', value: '/4/4,/1:0,/1:8' }] },
+        body: { type: 'TextualBody', value: 'From another reader', color: 'orange' } },
+      // epub.js's form: a whole CFI, its spine step naming the second chapter
+      { type: 'Annotation', target: { selector: [{ type: 'FragmentSelector', conformsTo: 'http://www.idpf.org/epub/linking/cfi/epub-cfi.html',
+        value: 'epubcfi(/6/4!/4/4,/1:0,/1:8)' }] } },
+      // steps this version has no element for: kept, with its quote and its note
+      { type: 'Annotation', target: { source: 'chapter1.xhtml', selector: [
+        { type: 'TextQuoteSelector', exact: 'A passage this version lost' }, { type: 'EPUBCFISelector', value: '/4/400,/1:0,/1:5' }] },
+        body: { type: 'TextualBody', value: 'Kept all the same' } },
+    ],
+  };
+  await openPanel(page);
+  await panel(page).getByLabel('Import').setInputFiles(rawFile('marks.annotation', JSON.stringify(set)));
+  // the orange one is on its text in the chapter shown
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-3': ['Para 1.0'] });
+  await expect(panel(page).getByRole('button', { name: /^Orange.*Para 1\.0/ })).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: /^Yellow.*Para 2\.0/ })).toBeVisible();
+  await expect(panel(page)).toContainText('From another reader');
+  // the one that does not resolve, listed as not found, with its quote and its note
+  await expect(panel(page)).toContainText('Not found in this version');
+  await expect(panel(page)).toContainText('A passage this version lost');
+  await expect(panel(page)).toContainText('Kept all the same');
+  // the second chapter's is on its own text there
+  await panel(page).getByRole('button', { name: /Para 2\.0/ }).click();
+  await expect.poll(async () => (await place(page)).ch).toBe(2);
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-1': ['Para 2.0'] });
+  expect(errors).toEqual([]);
 });

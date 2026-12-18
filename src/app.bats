@@ -68,6 +68,12 @@ in ui_file_input("empty-import", "empty-import-file", "Import EPUB", ".epub,appl
 implement app_backup_input () =
   ui_file_input("settings-restore", "backup-file", "Restore backup", ".json,application/json", false)
 
+(* The annotations panel's Import, with no file chosen: a file of annotations another reading system made, a Readium
+   annotation set (quire#904, keyword: cfi-import) *)
+#pub fn app_annotations_input (): void
+implement app_annotations_input () =
+  ui_file_input("annotations-import", "annotations-file", "Import", ".annotation,.json,application/json,application/rd-annotations+json", false)
+
 (* The dictionaries' file input, with no file chosen: a dictionary's
    files are picked together *)
 #pub fn app_dictionary_input (): void
@@ -1240,6 +1246,9 @@ fn _annotations (): void = let
      (sharing.bats) *)
   val () = ui_text_btn("annotations-header", "annotations-share", "btn", "Share")
   val () = _hide("annotations-share")
+  (* annotations another reading system made, imported into the book (keyword: cfi-import) *)
+  val () = ui_el("annotations-header", "annotations-import", TDiv, "btn")
+  val () = app_annotations_input()
   val () = ui_icon_btn("annotations-header", "annotations-close", "ibtn", IcClose, "Close")
   (* which highlights are listed: every one, or one style's *)
   val () = ui_el("annotations-panel", "annotations-filter", TDiv, "seg afilter")
