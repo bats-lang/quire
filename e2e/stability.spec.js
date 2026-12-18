@@ -7,6 +7,7 @@
 import { test, expect } from './fixtures.js';
 import {
   start, epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
+  clockNow, pauseClock,
 } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
@@ -140,6 +141,18 @@ async function scrollRested(page) {
 
 // the same with a book whose own sheet styles every paragraph (quire#1131, keyword: book css):
 // its container, rules and sizes change nothing about where the reader is
+// The pause of the page's clock does not depend on how long the step before it takes (#1491): on a loaded machine more
+// than a second passed between the clock's read and the pause, and a pause at the read plus a second was in the past. The
+// clock is moved past that point between the two, by the test, not by waiting
+test('the page\'s clock is paused however far it runs between its read and the pause (#1491)', async ({ page }) => {
+  await page.clock.install();
+  await page.goto('/');
+  await pauseClock(page, () => page.clock.fastForward(5000));
+  const paused = await clockNow(page);
+  await page.clock.runFor(250);
+  expect(await clockNow(page)).toBe(paused + 250);
+});
+
 test('a styled book keeps its paragraph on the page shown through every setting change', async ({ page }) => {
   await page.goto('/');
   await readFar(page, { ...styledLong('Stable Styled', 1, 90), title: 'Stable Styled' });

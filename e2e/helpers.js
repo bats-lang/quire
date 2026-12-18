@@ -804,6 +804,16 @@ export function triesAllowanceMs(layoutMs) {
 /** What the page's clock reads, in milliseconds */
 export const clockNow = page => page.evaluate(() => Date.now());
 
+/** Pauses the page's installed clock, so from here only `runFor` moves the
+    app's timers (keyword: clock pause, #1491). `between` runs after the
+    clock is read and before it is paused: the test of #1491 moves the
+    clock there, as a loaded machine does */
+export async function pauseClock(page, between = async () => {}) {
+  const at = await clockNow(page);
+  await between();
+  await page.clock.pauseAt(new Date(at + 1000));
+}
+
 /** Runs the page's fake clock until it reads `since + ms` (it does not go
     back if it is past), and answers how far past `since` it reads */
 export async function runTo(page, since, ms) {
