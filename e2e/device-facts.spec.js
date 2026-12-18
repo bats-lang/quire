@@ -400,9 +400,10 @@ test('an answer whose text does not parse as JSON names the parser\'s error (qui
   expect(await answer({ appText: '{"a":' })).toBe(`${said} (UnexpectedEnd at byte 5), it is a value of type object, written as JSON: {"a":`);
   expect(await answer({ appText: '{x}' })).toBe(`${said} (UnexpectedByte at byte 1), it is a value of type object, written as JSON: {x}`);
   expect(await answer({ appText: '{"a":01}' })).toBe(`${said} (BadNumber at byte 5), it is a value of type object, written as JSON: {"a":01}`);
-  expect(await answer({ appText: '{"a":"\u0001"}' })).toMatch(new RegExp(`^${said} \\(ControlInString at byte 6\\), it is a value of type object`));
+  expect(await answer({ appText: '{"a":"' + String.fromCharCode(1) + '"}' })).toMatch(new RegExp(`^${said} \\(ControlInString at byte 6\\), it is a value of type object`));
   expect(await answer({ appText: '{"a":"\\q"}' })).toBe(`${said} (BadEscape at byte 6), it is a value of type object, written as JSON: {"a":"\\q"}`);
-  expect(await answer({ appText: '{"a":"\\u12"}' })).toBe(`${said} (BadHex at byte 6), it is a value of type object, written as JSON: {"a":"\\u12"}`);
+  const slash = String.fromCharCode(92); // a backslash, so no text of the spec holds a backslash before u (keyword: device-facts)
+  expect(await answer({ appText: `{"a":"${slash}u12"}` })).toBe(`${said} (BadHex at byte 6), it is a value of type object, written as JSON: {"a":"${slash}u12"}`);
   expect(await answer({ appBytes: [123, 34, 97, 34, 58, 34, 255, 34, 125] })).toMatch(new RegExp(`^${said} \\(InvalidUtf8 at byte 6\\), it is a value of type object`));
   expect(await answer({ appText: '{}x' })).toBe(`${said} (TrailingData at byte 2), it is a value of type object, written as JSON: {}x`);
 });
