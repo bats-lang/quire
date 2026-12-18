@@ -600,6 +600,8 @@ fn _library_shown (save_view: bool): void = let
   (* so do the audio and video of its chapters, and their files' URLs are revoked (quire#450) *)
   val () = reader_media_close()
   val () = window_close()
+  (* the place's CFI waiting for the reader to rest is made now, the book closed at it (keyword: place-cfi) *)
+  val () = reader_place_cfi_now()
   (* what sync brings for the book now goes to its stored record, and
      no place of another device's is offered *)
   val () = annot_close()
@@ -2118,7 +2120,11 @@ fn _wire_sync {count:nat} (listeners: regs(count)): regs(count + 3) = let
     in 0 end)
   val listeners = RCons(listeners, OnDocument(), "visibilitychange", llam(_) => let
       val () = (case+ $WN.get_visibility() of
-        | $WN.Hidden() => sync_run()
+        (* hidden, the reader rests where it is: the place's CFI waiting for that is made first, so the sync has it
+           when the chapter's text is at hand at once (keyword: place-cfi) *)
+        | $WN.Hidden() => let
+            val () = reader_place_cfi_now()
+          in sync_run() end
         (* shown again: the book may have been replaced by another file in another tab *)
         | $WN.Visible() => if _in_reader() then
             $P.finish<int>(file_version_changed(), llam(replaced) =>
@@ -2564,7 +2570,10 @@ fn _reader_key (pressed: key, held: modifiers): void =
   | MediaPrevious() => let val () = $EV.prevent_default() in _previous() end
   | HomeKey() => let val () = $EV.prevent_default() in reader_page(0) end
   | EndKey() => let val () = $EV.prevent_default() in reader_page(1000000) end
-  | LetterB() => annot_bookmark_toggle(reader_anchor())
+  | LetterB() => let
+      val () = annot_bookmark_toggle(reader_anchor())
+    (* its CFI is made as it is made (keyword: annotation-cfi) *)
+    in reader_annot_cfi_made() end
   | LetterT() => _chrome_toggle()
   | Slash() => let
       val () = $EV.prevent_default()
@@ -2995,6 +3004,8 @@ fn _highlight_swatch (style: highlight_style): void =
    The style is the one Highlight makes next *)
 fn _highlight_selection (style: highlight_style): void = let
   val index = annot_highlight(style)
+  (* its CFIs are made as it is made (keyword: annotation-cfi) *)
+  val () = reader_annot_cfi_made()
   val () = !_selection_style := style
   val () = _highlight_swatch(style)
 in if index >= 0 then annot_selection_end() else () end
@@ -3002,6 +3013,8 @@ in if index >= 0 then annot_selection_end() else () end
 fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
   val listeners = RCons(listeners, OnEl("bookmark-button"), "click", llam(_) => let
       val () = annot_bookmark_toggle(reader_anchor())
+      (* its CFI is made as it is made (keyword: annotation-cfi) *)
+      val () = reader_annot_cfi_made()
     in 0 end)
   val listeners = RCons(listeners, OnDocument(), "selectionchange", llam(_) =>
       if _in_reader() then let
@@ -3036,6 +3049,8 @@ fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
            cancelling it takes nothing away *)
         | ~$R.some(SelectionNote()) => let
             val index = annot_highlight(Yellow())
+            (* its CFIs are made as it is made (keyword: annotation-cfi) *)
+            val () = reader_annot_cfi_made()
             val () = annot_ask_note(index, ~annot_replaced())
           in false end
         | ~$R.some(SelectionCopy()) => let val () = _copy_selection() in false end

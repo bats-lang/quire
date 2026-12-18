@@ -515,7 +515,9 @@ test('the minutes read on each device are summed', async ({ browser }) => {
 });
 
 // A highlight's CFIs (#903) are in the sync file once its chapter has been shown (cfi, endCfi); before, the members are absent
-test('the sync file has a highlight\'s CFIs once its chapter is shown, and none before (#903)', async ({ browser }) => {
+// A highlight's CFIs are made as it is made (#903), from its chapter's text taken again, so the first sync after it has them,
+// and a sync after that changes nothing (none comes later, when the chapter is next shown)
+test('the sync file has a highlight\'s CFIs from the first sync after it is made, and the next changes nothing (#903)', async ({ browser }) => {
   const server = webdav();
   const file = epubFile(book);
   const time = new Date('2026-06-01T10:00:00Z');
@@ -527,19 +529,17 @@ test('the sync file has a highlight\'s CFIs once its chapter is shown, and none 
   await selectionButton(a.page, 'Highlight').click();
   await toLibrary(a.page);
   await syncNow(a.page);
-  // made as the chapter was open: no CFIs yet
-  const before = server.json().books[0].annotations;
-  expect(before).toHaveLength(1);
-  expect(before[0]).not.toHaveProperty('cfi');
-  expect(before[0]).not.toHaveProperty('endCfi');
-  // the chapter shown again makes them
+  const first = server.json().books[0].annotations;
+  expect(first).toHaveLength(1);
+  expect(first[0].cfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+:\d+\)$/);
+  expect(first[0].endCfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+:\d+\)$/);
+  // the chapter shown again makes nothing new
+  const body = server.body;
   await openBook(a.page, 'Shared Book');
   await toLibrary(a.page);
   await syncNow(a.page);
-  const after = server.json().books[0].annotations;
-  expect(after).toHaveLength(1);
-  expect(after[0].cfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+:\d+\)$/);
-  expect(after[0].endCfi).toMatch(/^epubcfi\(\/6\/\d+!\/.+:\d+\)$/);
+  expect(server.json().books[0].annotations).toEqual(first);
+  expect(server.json().books[0].placeCfi).toBe(JSON.parse(body).books[0].placeCfi);
   expect(unexpected(a)).toEqual([]);
   await a.context.close();
 });

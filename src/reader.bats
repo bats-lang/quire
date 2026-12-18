@@ -1889,8 +1889,9 @@ in _chapter_text_steps(lent | TEXT_STEPS_MOST, watch, generation, owner, first) 
 
 (* ============================================================
    The CFI of the reader's place (quire#903, keyword: place-cfi): the record's group cfip holds the CFI of the place it holds, or
-   none. A place recorded that is not the one the CFI kept is for clears it, and once the reader rests there (PLACE_CFI_REST_MS)
-   the chapter's text is taken again and anchor_cfi makes it from the content node the place is kept by
+   none. A place recorded that is not the one the CFI kept is for clears it, and once the reader rests there (PLACE_CFI_REST_MS,
+   or at once when the book closes or the app is hidden) the chapter's text is taken again and anchor_cfi makes it from the
+   content node the place is kept by
    ============================================================ *)
 
 (* How long the reader stays on a place before its CFI is made: a page turned meanwhile asks for the next one instead *)
@@ -1920,11 +1921,9 @@ fn _place_cfi_of_text {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
     val () = _place_cfi_keep(key, buffer, len)
   in $A.free<byte>(buffer) end
 
-(* The CFI of the place (chapter, anchor) of the book of key made once the reader has rested on it, from the chapter's text taken
-   again, unless a place recorded since asked for another (generation) *)
-fn _place_cfi_make (serial: int, key: int, chapter: Nat, anchor: Int, generation: int): void =
-  (* a timer's status carries nothing *)
-  $P.finish<Int>($P.vow($TM.timer_set(PLACE_CFI_REST_MS)), llam(_) =>
+(* The CFI of the place (chapter, anchor) of the book of key made from the chapter's text taken again, unless a place recorded
+   since asked for another (generation) *)
+fn _place_cfi_take (serial: int, key: int, chapter: Nat, anchor: Int, generation: int): void =
     if generation <> !_place_cfi_generation then ()
     else (case+ book_chapter_get(serial, chapter) of
       | ~ChaptersUnknown() => ()
@@ -1950,7 +1949,39 @@ fn _place_cfi_make (serial: int, key: int, chapter: Nat, anchor: Int, generation
                  in text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen)) end
                | ~TextEitherNone() => ()
                | ~TextEitherNoRoom() => ())
-           end)))
+           end))
+
+(* The make waiting for the reader to rest, and what it is for: the book's serial, key, chapter and content node (keyword:
+   place-cfi) *)
+val _place_cfi_waiting = ref<bool>(false)
+val _place_cfi_serial = ref<int>(0)
+val _place_cfi_waiting_chapter = ref<Nat>(0)
+
+(* The CFI of the place made once the reader has rested on it (PLACE_CFI_REST_MS), unless a place recorded since asked for
+   another (generation) *)
+fn _place_cfi_make (serial: int, key: int, chapter: Nat, anchor: Int, generation: int): void = let
+  val () = !_place_cfi_waiting := true
+  val () = !_place_cfi_serial := serial
+  val () = !_place_cfi_waiting_chapter := chapter
+in
+  (* a timer's status carries nothing *)
+  $P.finish<Int>($P.vow($TM.timer_set(PLACE_CFI_REST_MS)), llam(_) =>
+    if generation <> !_place_cfi_generation then ()
+    else let
+      val () = !_place_cfi_waiting := false
+    in _place_cfi_take(serial, key, chapter, anchor, generation) end)
+end
+
+(* The book leaves the reader: the place's CFI waiting for the reader to rest is made at once, since the reader rests there now,
+   so the library's record has it when the close's save and the syncs after it come, not at a moment of its own later
+   (keyword: place-cfi) *)
+#pub fn reader_place_cfi_now (): void
+implement reader_place_cfi_now () =
+  if ~(!_place_cfi_waiting) then ()
+  else let
+    val () = !_place_cfi_waiting := false
+    val () = !_place_cfi_generation := !_place_cfi_generation + 1
+  in _place_cfi_take(!_place_cfi_serial, !_place_cfi_key, !_place_cfi_waiting_chapter, !_place_cfi_anchor, !_place_cfi_generation) end
 
 (* The CFIs of the open book's annotations that have none, made chapter by chapter after after from each chapter's text taken
    again: what the annotations panel takes when it opens, its Export and Share held until it settles, so that an export gives each
@@ -2010,6 +2041,19 @@ implement reader_annot_cfi_missing () = annot_cfi_missing_after(~1) >= 0
 
 implement reader_annot_cfi_complete () = _annot_cfi_from(annot_count(), book_serial(), annot_session(), ~1)
 
+(* The CFIs of the shown chapter's annotations that have none, made from its text taken again: what a highlight or a bookmark
+   just made takes, so that its CFIs are stored as it is made, not when its chapter is next shown (a relaunch, a sync and the
+   next show then change nothing of it; keyword: annotation-cfi) *)
+#pub fn reader_annot_cfi_made (): void
+implement reader_annot_cfi_made () =
+  case+ reading_get() of
+  | @(_, _, chapter, _) => let
+      val before = (if chapter > 0 then chapter - 2 else ~1): Int
+    in
+      if annot_cfi_missing_after(before) <> before + 1 then ()
+      else $P.finish<int>(_annot_cfi_from(1, book_serial(), annot_session(), before), llam(_) => ())
+    end
+
 (* The place (chapter, anchor) is now the one the kept CFI is for: the CFI read with the record stays when the record held this
    place, else it is cleared, and made for the place when a content node is its anchor *)
 fn _place_cfi_ask {index:int} (serial: int, book_index: int index, key: int, was_chapter: Int, was_anchor: Int, chapter: Nat, anchor: Int): void = let
@@ -2018,6 +2062,8 @@ fn _place_cfi_ask {index:int} (serial: int, book_index: int index, key: int, was
   val () = !_place_cfi_chapter := chapter
   val () = !_place_cfi_anchor := anchor
   val () = !_place_cfi_generation := !_place_cfi_generation + 1
+  (* a make waiting is for the place before: a new one is started below when this place needs it *)
+  val () = !_place_cfi_waiting := false
   val @(kept, kept_len) = lib_place_cfi(book_index)
   val () = $A.free<byte>(kept)
   val unmoved = (if first then (if chapter = was_chapter then anchor = was_anchor else false) else false): bool

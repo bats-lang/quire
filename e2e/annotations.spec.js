@@ -346,20 +346,20 @@ const wordsChapter = bytes => {
 };
 
 // The panel's Export and Share are held while the CFIs are made, from the panel's opening, so a press exports inside itself
-// (#903). A book closed while they are made, and another opened, has its own: the take is for the annotations' session, which the
-// close ends. The take is held open, not timed: its chapter is about 1 MB of words (many deflate blocks, a step each, a timer
-// between two), and the page's clock is paused before the panel opens, so the take waits for a timer that runs only when the
-// test lets it, and the book is closed meanwhile
+// (#903). A book closed while they are made, and another opened, has its own: the takes (the one a highlight starts as it is
+// made, and the panel's) are for the annotations' session, which the close ends. They are held open, not timed: the chapter is
+// about 1 MB of words (many deflate blocks, a step each, a timer between two), and the page's clock is paused before the
+// highlight is made, so each take waits for a timer that runs only when the test lets it, and the book is closed meanwhile
 test('a book closed while its annotations\' CFIs are made, and another opened, exports its own (#903)', async ({ page }) => {
   const errors = await start(page);
   await readBook(page, madeBook('Cfi Held', [wordsChapter(1024 * 1024)]));
+  // from here the page's timers run only when the test runs them
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
   await selectText(page, 0, 8);
   await selectionButton(page, 'Highlight').click();
   await expect.poll(async () => (await marks(page)).size).toBe(1);
   await showChrome(page);
-  // from here the page's timers run only when the test runs them
-  await page.clock.install();
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
   const press = async locator => {
     const at = await locator.boundingBox();
     await rawMouse(page, 'click', at.x + at.width / 2, at.y + at.height / 2);
@@ -373,10 +373,10 @@ test('a book closed while its annotations\' CFIs are made, and another opened, e
   await press(exportButton);
   await press(panel(page).getByRole('button', { name: 'Close' }));
   await press(page.getByRole('button', { name: 'Back to library' }));
-  // the book is closed with its take held: the page's timers run a task at a time, more than the take's steps, and the take,
-  // ended by the close, makes and stores no CFI (a take that went on would store the book's under its f key)
+  // the book is closed with its takes held: the page's timers run a task at a time, more than the takes' steps, and the takes,
+  // ended by the close, make and store no CFI (a take that went on would store the book's under its f key)
   for (let task = 0; task < 200; task++) await page.clock.runFor(1);
-  expect(await storeKeys(page, /^f[0-9a-f]{14}$/), 'the take ended by the close stored no CFI').toEqual([]);
+  expect(await storeKeys(page, /^f[0-9a-f]{14}$/), 'the takes ended by the close stored no CFI').toEqual([]);
   await page.clock.resume();
   await importFiles(page, [epubFile({ title: 'Cfi Other', author: 'Annotations Tests', rawChapters: chapters(2) })], 2);
   await openBook(page, 'Cfi Other');
