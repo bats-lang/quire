@@ -12,6 +12,7 @@ import {
   rawMouse, quiet, pinLocalHour,
 } from './helpers.js';
 import { requestsDone } from './quiet.js';
+import { expectInOrder } from './budget-wait.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -507,8 +508,10 @@ for (const [hour, theme] of [[12, 'th-light'], [23, 'th-night']]) {
     await pinLocalHour(page, hour);
     await start(page);
     await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain(theme);
-    const apart = await page.evaluate(real => Math.abs(Date.now() - real), Date.now());
-    expect(apart).toBeLessThan(10000);
+    const before = Date.now();
+    const read = await page.evaluate(() => Date.now());
+    const after = Date.now();
+    await expectInOrder('the page\'s Date is the real one: read between two reads of the runner\'s', [before, read, after], { boundMs: 10000 });
   });
 }
 

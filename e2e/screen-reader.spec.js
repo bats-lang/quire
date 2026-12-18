@@ -6,6 +6,7 @@
 // each test carries in its report.
 
 import { test, expect } from './fixtures.js';
+import { expectInOrder, held } from './budget-wait.js';
 import { start, readBook, showChrome, control, dialog, topBar, chapters } from './helpers.js';
 import { tocLevelBooks } from './toc-levels-books.js';
 import { spoken, announced, NOT_SIMULATED } from './screen-reader.js';
@@ -258,11 +259,12 @@ test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by 
   const contents = await bottomBar(page).getByRole('button', { name: 'Contents', exact: true }).elementHandle();
   for (const injection of INJECTIONS) {
     const kept = await contents.evaluate(injection.make);
-    const began = Date.now();
-    const failure = await failureOf(() => expectContentsSaid(page));
+    // the injection stays until the check has failed: a check that waited for Contents would not end while it does
+    const injected = held();
+    const failure = await expectInOrder(`Contents, ${injection.how}: failed without a wait`, [failureOf(() => expectContentsSaid(page)), injected.promise], { boundMs: 10000 });
+    injected.release();
     await contents.evaluate(injection.undo, kept);
     expect(failure, `Contents, ${injection.how}`).toMatch(/Expected value: "button, Contents"/);
-    expect(Date.now() - began, `Contents, ${injection.how}: failed without a wait`).toBeLessThan(10000);
   }
   // each entry of the panel hidden, then the nesting taken away
   const panel = await nestedContents(page);

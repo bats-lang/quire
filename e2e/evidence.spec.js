@@ -32,7 +32,7 @@ import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
-import { ended, eventOf, gate, untilEvent, whenEnded } from './budget-wait.js';
+import { ended, eventOf, expectInOrder, gate, held, untilEvent, whenEnded } from './budget-wait.js';
 import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
 
 /**
@@ -442,6 +442,39 @@ test('a red test prints, in the job log, the assertion that failed, where, and t
   } finally { console.error = real; if (recorder === undefined) delete process.env.QUIRE_NO_RECORDER; else process.env.QUIRE_NO_RECORDER = recorder; }
   expect(said.filter((line) => line.startsWith('[red] timedOut: evidence.spec.js > a test')).join('\n')).toContain('(in the step: expect.poll: a renderer is in an untimed futex wait)');
   expect(redLine('t', 'failed', { message: 'x'.repeat(5000) }, machine).length).toBeLessThan(1000);
+});
+
+// The end of a step judged by the order of events (quire#1494, keyword: event-order): a step held open by the test, and a clock that reads late across it
+// as a loaded runner's does, the way a spec's step and the thing it must end before were judged by the milliseconds between them. No sleep: the steps are
+// held and let go by the test, and the clock is a stand-in
+test('a step that ends while the event after it is held is in order, however late the runner\'s clock reads across it (quire#1494)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const step = held();
+  const after = held();
+  const readings = [0, 40000];
+  const judged = expectInOrder('the step ended first', [step.promise.then(() => 'ended'), after.promise], { boundMs: 30000, now: () => readings.shift() });
+  step.release();
+  expect(await judged).toBe('ended');
+  after.release();
+});
+
+test('readings of the one clock that come in order are in order, however far apart a loaded runner reads them (quire#1494)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // the runner's read, the page's read 12 s later (an evaluate answered late), the runner's read just after
+  await expectInOrder('the page read between the runner\'s two reads', [1000, 13000, 13001], { boundMs: 10000 });
+});
+
+test('a step that ends after the event it must come before is out of order, however soon (quire#1494)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const step = held();
+  const after = held();
+  after.release();
+  await after.promise;
+  const judged = expectInOrder('the step ended first', [step.promise, after.promise], { boundMs: 30000, now: () => 0 });
+  step.release();
+  await expect(judged).rejects.toThrow('the step ended first');
+  // and readings out of order: the page read before the runner's first read
+  await expect(expectInOrder('the page read between the runner\'s two reads', [1000, 999, 1001], { boundMs: 10000 })).rejects.toThrow('the page read between');
 });
 
 test('a root step ends with its process, but a read of a frozen renderer keeps its limit (quire#1445)', async ({}, testInfo) => {

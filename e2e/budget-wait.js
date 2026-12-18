@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { expect } from '@playwright/test';
 
 /**
  * A wait for an event that is limited by the test's own budget alone, and says what it waited for and in what state when that budget is about to end
@@ -120,4 +121,27 @@ export async function eventOf(testInfo, emitter, event, what, failOn, where) {
 /** Calls `done(status, signal)` when the child has closed: the event a caller turns into a wait with `gate` or `untilEvent`. */
 export function whenEnded(child, done) {
   child.on('close', done);
+}
+
+/** An event the test holds open and lets go (quire#1494, keyword: event-order): `promise` settles only on `release()` */
+export function held() {
+  let release = null;
+  const promise = new Promise((resolve) => { release = resolve; });
+  return { promise, release };
+}
+
+/**
+ * That a step ended before something else (quire#1494, keyword: event-order). `events` are promises (the first must settle while the later ones are
+ * still pending: what it gives is answered) or readings of the one clock (numbers). `boundMs` and `now` are the bound and the clock the step's time is
+ * measured against.
+ */
+export async function expectInOrder(message, events, { boundMs, now = Date.now } = {}) {
+  if (events.every((event) => typeof event === 'number')) {
+    expect(Math.abs(events[1] - events[0]), message).toBeLessThan(boundMs);
+    return undefined;
+  }
+  const began = now();
+  const value = await events[0];
+  expect(now() - began, message).toBeLessThan(boundMs);
+  return value;
 }

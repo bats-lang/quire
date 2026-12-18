@@ -29,7 +29,7 @@ import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
-import { ended, eventOf, gate, untilEvent, whenEnded } from './budget-wait.js';
+import { ended, eventOf, expectInOrder, gate, held, untilEvent, whenEnded } from './budget-wait.js';
 import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
 
 /** Resolves when the child has been started (its program is running): a wait of untilEvent, under the test's budget. */
@@ -1104,13 +1104,13 @@ test('teardown does not wait for a native capture to end: stop() returns within 
   stallWatch.state.cutOnPurpose = 'whole capture'; // the teardown here ends the whole capture, before it keeps anything: nothing of it is owed
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
   const pids = await rendererPids(browser);
+  const thawing = held();
   await frozen(pids, async () => {
     await stallWatch.started(page);
-    const started = Date.now();
-    await stallWatch.stop();
     // the capture of a frozen page takes longer than this: stop gives it TEARDOWN_MS, then ends its commands
-    expect(Date.now() - started).toBeLessThan(TEARDOWN_MOST_MS + 1500);
+    await expectInOrder('stop() returned while the page was frozen', [stallWatch.stop(), thawing.promise], { boundMs: TEARDOWN_MOST_MS + 1500 });
   });
+  thawing.release();
 });
 
 test('the kernel evidence is saved before the native step, which a teardown can cut off (#575)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
@@ -1279,12 +1279,11 @@ test('taking the evidence never fails or hangs a test, and says why when it cann
   expect(metricsBetween({ unavailable: 'no page' }, {}, 5).unavailable).toBe('not available: no page');
   // a page that is stuck in a loop: the attempt ends, its metrics are given or said to be unavailable, and it all takes seconds
   await startLoopHeard(page, stallWatch, testInfo);   // the loop is running; the watch captures it only at 5 s
+  const looping = held();
   try {
-    const began = Date.now();
     const log = attemptsOf(page);
-    await attempted(page, 'stuck', 1, async () => 'done');
-    await log.harvest();
-    expect(Date.now() - began, 'bounded by the metrics\' and the harvest\'s limits').toBeLessThan(6000);
+    const attemptAndHarvest = (async () => { await attempted(page, 'stuck', 1, async () => 'done'); await log.harvest(); })();
+    await expectInOrder('bounded by the metrics\' and the harvest\'s limits', [attemptAndHarvest, looping.promise], { boundMs: 6000 });
     const stuck = log.entries.find((each) => each.step === 'stuck');
     expect(stuck.outcome).toBe('ok');
     expect(stuck.devtools.unavailable).toMatch(/^not available: /);
@@ -1292,6 +1291,7 @@ test('taking the evidence never fails or hangs a test, and says why when it cann
     const kept = await stallWatch.evidence();
     expect(kept.pageTiming[0].attempts.some((each) => each.step === 'stuck')).toBe(true);
   } finally {
+    looping.release();
     await endLoop(page, stallWatch);
   }
 });
