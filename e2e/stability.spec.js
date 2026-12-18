@@ -588,6 +588,23 @@ for (const how of ['killed', 'quit']) {
   });
 }
 
+// the same when a face arrives once the book is open again (keyword: relayout-sliced, quire#1486): its relayout opens at
+// the page the place was kept on, by the node the hand scroll left at the top, not at that page's start, a paragraph
+// before. A loaded runner brought the fonts' event after the chapter was shown (run 50292080857); here it is held
+// (holdFonts) from the open on, and let once the chapter is shown
+test('scrolled, a hand scroll within one screenful is the place kept when a face arrives after the app opens again', async ({ context, page }) => {
+  const top = await handScrolledBook(context, page);
+  await context.addInitScript(holdFonts);
+  await context.addInitScript(() => { window.fontsHeld = true; });
+  const next = await relaunch(page, 'quit');
+  await expect(bookPage(next)).toBeVisible();
+  await rested(next);
+  expect(await topParagraph(next)).toBe(top);
+  await next.evaluate(() => window.fontsLet());
+  await rested(next);
+  expect(await topParagraph(next)).toBe(top);
+});
+
 // reader acts, settle: the node the place is kept by outlasts each layout made while the book opens
 test('scrolled, a hand scroll within one screenful is the place each layout made while the app opens keeps', async ({ context, page }) => {
   const top = await handScrolledBook(context, page);
