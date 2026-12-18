@@ -403,10 +403,10 @@ export function profilerSeconds(before, after) {
 
 /**
  * Each renderer process's CPU time (s) over `window`, from the browser's own session, less what the recorder's profiler thread used (`profilerSeconds`).
- * `window` is a number of ms, or a promise (quire#1462, keyword: cpu-gate): the second read is then made when it settles, so a test that holds
+ * `root` is /proc, or a stand-in of it (a test's). `window` is a number of ms, or a promise (quire#1462, keyword: cpu-gate): the second read is then made when it settles, so a test that holds
  * work open reads the CPU of that work, not of a span of the clock the runner may have given the renderer less than a span of (`overSeconds` is null).
  */
-export async function rendererCpu(browser, window) {
+export async function rendererCpu(browser, window, root = '/proc') {
   const ms = typeof window === 'number' ? window : null;
   let session;
   try {
@@ -420,14 +420,14 @@ export async function rendererCpu(browser, window) {
       return result.value ? result.value.processInfo : null;
     };
     const before = await read();
-    const threadsBefore = new Map((before || []).filter((process) => process.type === 'renderer').map((process) => [process.id, threadTicks(process.id)]));
+    const threadsBefore = new Map((before || []).filter((process) => process.type === 'renderer').map((process) => [process.id, threadTicks(process.id, root)]));
     await (ms === null ? window : lasting(ms));
     const after = await read();
     if (!before || !after) return { error: 'SystemInfo.getProcessInfo did not answer' };
     return after.map((process) => {
       const earlier = before.find((other) => other.id === process.id);
       // a renderer that began after the first read has no earlier CPU (null) and no earlier threads; the clamp is the ticks' 10 ms against cpuTime's exact seconds
-      const profiler = earlier && process.type === 'renderer' ? profilerSeconds(threadsBefore.get(process.id), threadTicks(process.id)) : 0;
+      const profiler = earlier && process.type === 'renderer' ? profilerSeconds(threadsBefore.get(process.id), threadTicks(process.id, root)) : 0;
       const result = { pid: process.id, type: process.type, cpuSeconds: earlier ? +Math.max(0, process.cpuTime - earlier.cpuTime - profiler).toFixed(3) : null, overSeconds: ms === null ? null : ms / 1000 };
       if (profiler) result.profilerSeconds = profiler;
       // what the browser counted before the profiler thread was taken off, so the take-off is read from the record (keyword: cpu record)
