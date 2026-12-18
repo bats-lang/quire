@@ -9,10 +9,10 @@ staload "palette_proofs.sats"
 staload "sheet.sats"
 staload "declarations.sats"
 
-#pub fn shell_rules {left:nat | left >= 9926} (sheet: sheet(left, false, false)): [after:nat | after >= left - 9926] sheet(after, false, false)
+#pub fn shell_rules {left:nat | left >= 9953} (sheet: sheet(left, false, false)): [after:nat | after >= left - 9953] sheet(after, false, false)
 
 (* The library page, from body on *)
-fn shell_rules_library_page {left:nat | left >= 1919} (sheet: sheet(left, false, false)): [after:nat | after >= left - 1919] sheet(after, false, false) = let
+fn shell_rules_library_page {left:nat | left >= 1946} (sheet: sheet(left, false, false)): [after:nat | after >= left - 1946] sheet(after, false, false) = let
   val sheet = rule(sheet, "body")
   val sheet = spaced(sheet, Margin(), SpaceNone())
   val sheet = surf(S_fg_bg | sheet, RoleText(), RoleGround())
@@ -76,10 +76,12 @@ fn shell_rules_library_page {left:nat | left >= 1919} (sheet: sheet(left, false,
   val sheet = line(sheet, AllSides(), 1, RoleAccent())
   val sheet = close(sheet)
   (* Import while the library cannot be read (its input is inert,
-     #374): not the accent's call to act but the muted text on the card,
+     #374), and a button held while what it acts on is made (the
+     annotations' Export and Share while their CFIs are made, quire#903,
+     keyword: annotation-cfi): not the accent's call to act but the muted text on the card,
      a pair proven in every theme, with a cursor that says no (Material 3
      draws a disabled button with its container and text faded) *)
-  val sheet = rule(sheet, "#import-button:has(input[inert]),#empty-import:has(input[inert])")
+  val sheet = rule(sheet, "#import-button:has(input[inert]),#empty-import:has(input[inert]),.btn[aria-disabled='true']")
   val sheet = surf(S_muted_card | sheet, RoleMuted(), RoleCard())
   val sheet = lay(sheet, Cursor(), "not-allowed")
   val sheet = close(sheet)

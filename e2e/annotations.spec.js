@@ -3,9 +3,10 @@
 
 import { test, expect, onAndroid } from './fixtures.js';
 import { readFileSync } from 'node:fs';
-import { reloadSettled, store, put } from './legacy-library.js';
+import { reloadSettled, store, storeKeys, put } from './legacy-library.js';
+import { book as madeBook } from './pathological-books.js';
 import {
-  start, readBook, place, showChrome, toLibrary, openBook, selectText, marks, chapters, dialog,
+  start, readBook, place, showChrome, toLibrary, openBook, selectText, marks, chapters, dialog, epubFile, importFiles, rawMouse,
   control, selectionButton, selectionPick, reload, pagedBook, librarySearch, libraryShown,
 } from './helpers.js';
 
@@ -317,6 +318,8 @@ test('a highlight and a bookmark with a note made just now are exported with the
   await expect(list).toContainText('Come back here');
   await page.keyboard.press('Escape');
   await openPanel(page);
+  // Export is held while the CFIs are made, then pressed
+  await expect(panel(page).getByRole('button', { name: 'Export', exact: true })).toHaveAttribute('aria-disabled', 'false');
   const download = page.waitForEvent('download');
   await panel(page).getByRole('button', { name: 'Export', exact: true }).click();
   const md = readFileSync(await (await download).path(), 'utf8');
@@ -324,6 +327,82 @@ test('a highlight and a bookmark with a note made just now are exported with the
   expect(md).toMatch(/> Para 1\.0\n\n[^>]*?\*\*CFI:\*\* `epubcfi\(\/6\/\d+!\/[^`]+\)` to `epubcfi\(\/6\/\d+!\/[^`]+\)`\n/);
   expect(md).toMatch(/\*\*Note:\*\* Come back here\n\n\*\*CFI:\*\* `epubcfi\(\/6\/\d+!\/[^`]+\)`\n/);
   expect(md.match(/\*\*CFI:\*\* /g)).toHaveLength(2);
+  expect(errors).toEqual([]);
+});
+
+// pseudo-random words from a fixed seed, so the chapter needs many deflate blocks, each a step of its take (as in
+// inflate-responsive.spec.js)
+const wordsChapter = bytes => {
+  let seed = 20261218;
+  const next = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed; };
+  const word = () => Array.from({ length: 3 + (next() >>> 28) % 8 }, () => String.fromCharCode(97 + (next() >>> 24) % 26)).join('');
+  const paragraphs = [];
+  for (let size = 0; size < bytes;) {
+    const text = Array.from({ length: 60 }, word).join(' ');
+    paragraphs.push(`<p>${text}</p>`);
+    size += text.length + 7;
+  }
+  return { body: '<h1>Held</h1>' + paragraphs.join('') };
+};
+
+// The panel's Export and Share are held while the CFIs are made, from the panel's opening, so a press exports inside itself
+// (#903). A book closed while they are made, and another opened, has its own: the take is for the annotations' session, which the
+// close ends. The take is held open, not timed: its chapter is about 1 MB of words (many deflate blocks, a step each, a timer
+// between two), and the page's clock is paused before the panel opens, so the take waits for a timer that runs only when the
+// test lets it, and the book is closed meanwhile
+test('a book closed while its annotations\' CFIs are made, and another opened, exports its own (#903)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, madeBook('Cfi Held', [wordsChapter(1024 * 1024)]));
+  await selectText(page, 0, 8);
+  await selectionButton(page, 'Highlight').click();
+  await expect.poll(async () => (await marks(page)).size).toBe(1);
+  await showChrome(page);
+  // from here the page's timers run only when the test runs them
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  const press = async locator => {
+    const at = await locator.boundingBox();
+    await rawMouse(page, 'click', at.x + at.width / 2, at.y + at.height / 2);
+  };
+  await press(control(page, 'Annotations'));
+  const exportButton = panel(page).getByRole('button', { name: 'Export', exact: true });
+  await expect(exportButton).toHaveAttribute('aria-disabled', 'true');
+  // a press while held does nothing
+  let downloads = 0;
+  page.on('download', () => { downloads += 1; });
+  await press(exportButton);
+  await press(panel(page).getByRole('button', { name: 'Close' }));
+  await press(page.getByRole('button', { name: 'Back to library' }));
+  // the book is closed with its take held: the page's timers run a task at a time, more than the take's steps, and the take,
+  // ended by the close, makes and stores no CFI (a take that went on would store the book's under its f key)
+  for (let task = 0; task < 200; task++) await page.clock.runFor(1);
+  expect(await storeKeys(page, /^f[0-9a-f]{14}$/), 'the take ended by the close stored no CFI').toEqual([]);
+  await page.clock.resume();
+  await importFiles(page, [epubFile({ title: 'Cfi Other', author: 'Annotations Tests', rawChapters: chapters(2) })], 2);
+  await openBook(page, 'Cfi Other');
+  await selectText(page, 9, 14);
+  await selectionButton(page, 'Highlight').click();
+  await expect.poll(() => marks(page)).toEqual({ size: 1, text: 'lorem' });
+  await openPanel(page);
+  await expect(exportButton).toHaveAttribute('aria-disabled', 'false');
+  const otherDownload = page.waitForEvent('download');
+  await exportButton.click();
+  const other = readFileSync(await (await otherDownload).path(), 'utf8');
+  expect(other).toMatch(/^# Cfi Other\n/);
+  expect(other).toMatch(/> lorem\n\n[^>]*?\*\*CFI:\*\* `epubcfi\(/);
+  expect(other).not.toContain('Para 1.0');
+  expect(downloads, 'the press while held exported nothing').toBe(1);
+  await panel(page).getByRole('button', { name: 'Close' }).click();
+  await toLibrary(page);
+  // the first book's take, ended by the close, is taken again when its panel opens
+  await openBook(page, 'Cfi Held');
+  await openPanel(page);
+  await expect(exportButton).toHaveAttribute('aria-disabled', 'false');
+  const heldDownload = page.waitForEvent('download');
+  await exportButton.click();
+  const held = readFileSync(await (await heldDownload).path(), 'utf8');
+  expect(held).toMatch(/^# Cfi Held\n/);
+  expect(held.match(/\*\*CFI:\*\* `epubcfi\(/g)).toHaveLength(1);
   expect(errors).toEqual([]);
 });
 

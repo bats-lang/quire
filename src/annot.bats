@@ -125,6 +125,9 @@ val _book_id_low = ref<int>(0)
 (* Whether that book is open in the reader, its annotations read: what
    sync brings for it is merged into them, not into its stored record *)
 val _book_open = ref<bool>(false)
+(* One more each time a book's annotations are loaded or the book is closed: a take of the CFIs before an export (reader.bats) is for
+   the session it began in, and ends when it is not the current one (keyword: annotation-cfi) *)
+val _session = ref<int>(0)
 
 (* ============================================================
    Ids and deletions
@@ -909,6 +912,7 @@ implement annot_cfi_forget (id_high, id_low) = _cfi_forget_book(id_high, id_low)
 #pub fn annot_load (id_high: int, id_low: int): $P.promise(int, $P.Chained)
 
 implement annot_load (id_high, id_low) = let
+  val () = !_session := !_session + 1
   val () = !_book_id_high := id_high
   val () = !_book_id_low := id_low
   val () = !_book_open := false
@@ -948,7 +952,26 @@ end
 (* The book is closed: what sync brings for it now goes to its stored
    record *)
 #pub fn annot_close (): void
-implement annot_close () = !_book_open := false
+implement annot_close () = let
+  val () = !_session := !_session + 1
+in !_book_open := false end
+
+(* The session of the open book's annotations, and whether it is still the current one with the book open (keyword: annotation-cfi) *)
+#pub fn annot_session (): int
+implement annot_session () = !_session
+
+#pub fn annot_session_current (session: int): bool
+implement annot_session_current (session) = if !_book_open then session = !_session else false
+
+(* How many annotations the open book has: a bound of the chapters a take of their CFIs visits, one at most for each *)
+#pub fn annot_count (): [count:nat] int count
+implement annot_count () = let
+  val cell = _take()
+  val+ @AnnotationsCell(_, count) = cell
+  val counted = count
+  prval () = fold@(cell)
+  val () = _put(cell)
+in counted end
 
 (* ============================================================
    In the reader
@@ -2577,14 +2600,6 @@ in
       val () = piece_free(owner, $A.thaw<byte>(out_frozen))
     in ending end
 end
-
-(* annot_export once ready has settled: the export waits for the CFIs being made (keyword: annotation-cfi) *)
-#pub fn annot_export_after {title_loc,author_loc:agz}{title_size,author_size:pos}{title_len:nat | title_len < title_size; title_len < 256}{author_len:nat | author_len < author_size; author_len < 256}
-  (ready: $P.promise(int, $P.Chained), title: $A.arr(byte, title_loc, title_size), title_len: int title_len, author: $A.arr(byte, author_loc, author_size), author_len: int author_len,
-   destination: export_to): $P.promise(share_end, $P.Chained)
-
-implement annot_export_after (ready, title, title_len, author, author_len, destination) =
-  $P.and_then<int><share_end>(ready, llam(_) => annot_export(title, title_len, author, author_len, destination))
 
 (* ============================================================
    The CFIs of the open book's annotations, made as a chapter is shown (quire#903, keyword: annotation-cfi)
