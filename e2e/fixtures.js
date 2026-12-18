@@ -54,7 +54,8 @@ export async function androidInsets(page) {
     plugins bridge calls), played in the page: the app runs natively, so
     bridge takes its Android branch (the system bars for full screen,
     ScreenOrientation, ScreenBrightness, Share, the files Auto Backup
-    keeps, the Browser tab and app links, Google's authorization).
+    keeps, the Browser tab and app links, Google's authorization, the
+    package manager's facts of the app and the WebView).
     What each plugin was asked is kept in window.__android, and which
     system bars are hidden (`hidden`: SystemBars with no bar named hides
     or shows both, as Capacitor's SystemBars.java does; a new process
@@ -65,6 +66,15 @@ export async function androidInsets(page) {
     window.__android.back(), which calls the App plugin's backButton
     listeners as Android does; minimizeApp is kept with the calls */
 export function androidApp() {
+  // getAppPackage's and getWebViewPackage's answers, as the plugin documents them (its definitions.ts); an init script runs
+  // alone, so they are here and not at the module's top
+  const ANDROID_PACKAGE = {
+    packageName: 'dev.middlefield.quire', versionName: '1.0', firstInstallTime: '1765000000000', lastUpdateTime: '1765500000000',
+    signingCertificatesSha256: ['0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'],
+  };
+  const ANDROID_WEBVIEW_PACKAGE = {
+    webViewPackage: { packageName: 'com.google.android.webview', versionName: '140.0.7339.207', lastUpdateTime: '1764000000000' },
+  };
   // the device's files, which deviceFiles (below) reads from the origin's local storage: the ones the app keeps across a restart (quire#1458)
   const asked = window.__android = { calls: [], files: new Map(), brightness: -1, hidden: { status: false, navigation: false }, listeners: {} };
   // Android's Back, as the App plugin hands it to the page once a
@@ -99,6 +109,12 @@ export function androidApp() {
           return Promise.resolve({ remove: () => Promise.resolve() });
         },
         minimizeApp: call('App', 'minimizeApp'),
+      },
+      // the package manager's facts of the app and of the WebView (bats-lang/capacitor-plugins' package-info, keyword: device-facts,
+      // quire#1479): e2e/device-facts.spec.js plays its other answers
+      PackageInfo: {
+        getAppPackage: call('PackageInfo', 'getAppPackage', () => ANDROID_PACKAGE),
+        getWebViewPackage: call('PackageInfo', 'getWebViewPackage', () => ANDROID_WEBVIEW_PACKAGE),
       },
       GoogleAuthorize: {
         authorizationForScopes: call('GoogleAuthorize', 'authorizationForScopes', () => ({ authorization: null })),

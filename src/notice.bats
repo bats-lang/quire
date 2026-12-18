@@ -21,6 +21,9 @@ staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload CB = "wasm.bats-packages.dev/bridge/src/clipboard.sats"
 staload "version.sats"
 staload "mem.sats"
+staload "device.sats"
+staload SE = "wasm.bats-packages.dev/bridge/src/storage_estimate.sats"
+staload PI = "wasm.bats-packages.dev/bridge/src/package_info.sats"
 
 (* Where the error banner sits: at the top of the window (the reader with
    its bars away, and before any view is shown), in the library's flow
@@ -85,8 +88,16 @@ in ui_show("error-report", shown) end
    Android apps attach diagnostics from their settings: a settings or
    About place, not the alert): a later failure's details replace them, and
    they are held in memory only, never stored *)
+(* The failure whose report ends with the device's facts, made again as each fact is answered (keyword: device-facts,
+   quire#1479): none once any other report replaces it *)
+typedef failure_name = [n:pos | n < 64] string n
+
+val _loss_reported = ref<bool>(false)
+val _loss_name = ref<failure_name>("LibraryLost")
+
 fn _details_set (held: details): void = let
   val shown = (case+ held of Details(_, _) => true | NoDetails() => false): bool
+  val () = !_loss_reported := false
   val () = _details_free(_details_swap(held))
 in _details_buttons(shown) end
 
@@ -1044,13 +1055,52 @@ fn _put_found {l:agz}{at:nat | at <= DETAILS_MAX}
   | StoreEmpty() => _put_detail(out, at, "empty")
   | StoreUnread() => _put_detail(out, at, "unread")
 
+(* The device's facts (keyword: device-facts, quire#1479): each the words device.bats made of its atom's outcome, as
+   it was when the loss was found, or being read until it is answered; none before any loss *)
+datavtype fact_held = FactNone | FactHeld of device_text
+
+fn _fact_free (held: fact_held): void =
+  case+ held of
+  | ~FactNone() => ()
+  | ~FactHeld(text) => device_text_free(text)
+
+val _storage_fact = ref<fact_held>(FactNone())
+val _webview_fact = ref<fact_held>(FactNone())
+val _app_fact = ref<fact_held>(FactNone())
+
+(* Which reading of the facts is the newest: the answers of an older one are let go *)
+val _facts_reading = ref<int>(0)
+
+fn _fact_swap (slot: ref(fact_held), held: fact_held): fact_held = let
+  var previous: fact_held = held
+  val () = ref_exch_elt<fact_held>(slot, previous)
+in previous end
+
+fn _put_fact {l:agz}{at:nat | at <= DETAILS_MAX}
+  (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, slot: ref(fact_held)): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop =
+  case+ _fact_swap(slot, FactNone()) of
+  | ~FactNone() => at
+  | ~FactHeld(text) => let
+      val @DeviceText(bytes, n) = text
+      val stop = _put_bytes(out, at, bytes, n, 0)
+      prval () = fold@(text)
+      val () = _fact_free(_fact_swap(slot, FactHeld(text)))
+    in stop end
+
+fn _put_device {l:agz}{at:nat | at <= DETAILS_MAX}
+  (out: !$A.arr(byte, l, DETAILS_MAX), at: int at): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop = let
+  val at = _put_fact(out, at, _storage_fact)
+  val at = _put_fact(out, at, _webview_fact)
+in _put_fact(out, at, _app_fact) end
+
 fn _put_stores {l:agz}{at:nat | at <= DETAILS_MAX}
   (out: !$A.arr(byte, l, DETAILS_MAX), at: int at): [stop:nat | at <= stop; stop <= DETAILS_MAX] int stop = let
   val at = _put_counted(out, at, "\nLibrary records:", !_records_held, true)
   val at = _put_detail(out, at, "\nSettings: ")
   val at = _put_found(out, at, !_settings_found)
   val at = _put_detail(out, at, "\nKept view: ")
-in _put_found(out, at, !_view_found) end
+  val at = _put_found(out, at, !_view_found)
+in _put_device(out, at) end
 
 fn _put_records {l:agz}{at:nat | at <= DETAILS_MAX}
   (out: !$A.arr(byte, l, DETAILS_MAX), at: int at, source: detail_source)
@@ -1077,14 +1127,8 @@ fn _put_records {l:agz}{at:nat | at <= DETAILS_MAX}
    are sending before they send it (Firefox's about:support and Signal's
    debug log both say what a report holds; neither holds the user's
    content) *)
-fn _report_make {name_len:pos | name_len < 64}
-  (name: string name_len, part: int, file_name_len: int, source: detail_source): bool =
-  if (case+ source of
-    | NothingToReport() => true
-    | FromFailureAlone() => false
-    | FromRecordNotes() => false
-    | FromStores() => false): bool then false
-  else let
+fn _report_of {name_len:pos | name_len < 64}
+  (name: string name_len, part: int, file_name_len: int, source: detail_source): details = let
       val out = $A.alloc<byte>(DETAILS_MAX)
       val at = _put_detail(out, 0, "Quire ")
       val at = _put_detail(out, at, quire_version())
@@ -1097,9 +1141,61 @@ fn _report_make {name_len:pos | name_len < 64}
       val at = _put_detail(out, at, "\nThis holds only the above and, for records, their ids, sizes and first bytes: no book text, titles or passwords.")
       val at = _put_records(out, at, source)
       val at = _details_end(out, at)
-      val () = (if at > 0 then _details_set(Details(out, at))
-        else let val () = $A.free<byte>(out) in _details_set(NoDetails()) end)
-    in true end
+    in
+      if at > 0 then Details(out, at)
+      else let val () = $A.free<byte>(out) in NoDetails() end
+    end
+
+fn _report_make {name_len:pos | name_len < 64}
+  (name: string name_len, part: int, file_name_len: int, source: detail_source): bool =
+  if (case+ source of
+    | NothingToReport() => true
+    | FromFailureAlone() => false
+    | FromRecordNotes() => false
+    | FromStores() => false): bool then false
+  else let
+    val () = _details_set(_report_of(name, part, file_name_len, source))
+  in true end
+
+(* The report of a lost store, which its device's facts end: made again as each fact is answered *)
+fn _loss_report_make {name_len:pos | name_len < 64} (name: string name_len): bool = let
+  val () = _details_set(_report_of(name, 0, ~1, FromStores()))
+  val () = !_loss_name := name
+  val () = !_loss_reported := true
+in true end
+
+(* A fact answered: kept, when it is of the newest reading, and the loss report made again with it, in place (its
+   banner's buttons as they are) *)
+fn _fact_said (slot: ref(fact_held), reading: int, text: device_text): void =
+  if reading <> !_facts_reading then device_text_free(text)
+  else let
+    val () = _fact_free(_fact_swap(slot, FactHeld(text)))
+  in
+    if !_loss_reported then _details_free(_details_swap(_report_of(!_loss_name, 0, ~1, FromStores()))) else ()
+  end
+
+(* The facts read when a loss is found: each said being read, then its atom's presence checked and, where there is
+   one, its answer asked *)
+fn _facts_read (): void = let
+  val reading = !_facts_reading + 1
+  val () = !_facts_reading := reading
+  val () = _fact_free(_fact_swap(_storage_fact, FactHeld(device_storage_pending())))
+  val () = _fact_free(_fact_swap(_webview_fact, FactHeld(device_webview_pending())))
+  val () = _fact_free(_fact_swap(_app_fact, FactHeld(device_app_pending())))
+  val () = (case+ device_storage_presence($SE.storage_estimate_available()) of
+    | ~DeviceSaid(text) => _fact_said(_storage_fact, reading, text)
+    | ~DeviceAsk() => $P.finish<$SE.estimate_answer>($SE.storage_estimate_answer(), llam(answer) =>
+        _fact_said(_storage_fact, reading, device_storage_answer(answer))))
+  val () = (case+ device_webview_presence($PI.webview_package_available()) of
+    | ~DeviceSaid(text) => _fact_said(_webview_fact, reading, text)
+    | ~DeviceAsk() => $P.finish<$PI.webview_package_outcome>($PI.webview_package_answer(), llam(outcome) =>
+        _fact_said(_webview_fact, reading, device_webview_answer(outcome))))
+in
+  case+ device_app_presence($PI.app_package_available()) of
+  | ~DeviceSaid(text) => _fact_said(_app_fact, reading, text)
+  | ~DeviceAsk() => $P.finish<$PI.app_package_outcome>($PI.app_package_answer(), llam(outcome) =>
+      _fact_said(_app_fact, reading, device_app_answer(outcome)))
+end
 
 (* The error banner, saying what failed and what to do next (the one
    place the reader's words for a failure are made, #360) *)
@@ -1124,7 +1220,14 @@ implement notice_say (failed) = _say(failed, 0)
 (* A failure whose report names the stores, with the count of the library's records it gives *)
 fn _say_stores (failed: failure, records: int): void = let
   val () = !_records_held := records
-in _say(failed, 0) end
+  val () = _facts_read()
+  val where_ = _host()
+  val next = remedy_of(failed)
+  val reported = _loss_report_make(_failure_name(failed))
+  val out = $A.alloc<byte>(512)
+  val at = _what_put(out, 0, failed, where_, 0)
+  val at = _remedy_put(out, at, next, where_)
+in _error_buf_with(out, at, _reopens(next), reported) end
 
 implement notice_say_library_lost (records) = _say_stores(LibraryLost(), records)
 
@@ -1135,7 +1238,8 @@ implement notice_say_reopen (failed, records) = let
   val where_ = _host()
   val next = _reopen_remedy_said(_reopen_remedy_of(failed))
   val @(_, name, what) = _reopen_words(failed)
-  val reported = _report_make(name, 0, ~1, FromStores())
+  val () = _facts_read()
+  val reported = _loss_report_make(name)
   val out = $A.alloc<byte>(512)
   val at = _put_text(out, 512, 0, what)
   val at = _remedy_put(out, at, next, where_)

@@ -5,9 +5,9 @@
 // and 14 hex digits, src/stored_key.bats) is deleted from the store, where the
 // app keeps it, and the book is opened again; no wait, no retry.
 
-import { test, expect } from './fixtures.js';
+import { test, expect, onAndroid } from './fixtures.js';
 import { start, readBook, chapters, reload, card } from './helpers.js';
-import { storeKeys, put } from './legacy-library.js';
+import { storeKeys, put, copiedReport, deviceFacts } from './legacy-library.js';
 
 const alert = page => page.getByRole('alert');
 
@@ -19,7 +19,7 @@ async function loseBookFiles(page) {
   return keys.length;
 }
 
-test('a book whose file is gone, with the records, settings and view kept: the report names each store and what it held (quire#1449)', async ({ page, context }) => {
+test('a book whose file is gone, with the records, settings and view kept: the report names each store and what it held (quire#1449), and the device\'s facts (quire#1479)', async ({ page, context }, testInfo) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await start(page);
   await readBook(page, { title: 'Vanished', author: 'Store Tests', rawChapters: chapters(2) });
@@ -27,12 +27,12 @@ test('a book whose file is gone, with the records, settings and view kept: the r
   await reload(page);
   // the kept view reopens the book, whose file is gone
   await expect(alert(page)).toContainText("This book's file is not in Quire's storage");
-  await alert(page).getByRole('button', { name: 'Copy details' }).click();
-  const report = await page.evaluate(() => navigator.clipboard.readText());
+  const report = await copiedReport(page);
   expect(report).toContain('Failure: BookFileLost');
   expect(report).toMatch(/\nLibrary records: 1\n/);
   // the record exists only once a setting was changed or saved: the line says which, whichever it is
   expect(report).toMatch(/\nSettings: (held|empty)\n/);
-  expect(report).toMatch(/\nKept view: held$/);
+  expect(report).toMatch(/\nKept view: held\n/);
+  expect(report).toMatch(deviceFacts(onAndroid(testInfo)));
   await expect(card(page, 'Vanished')).toBeVisible();
 });

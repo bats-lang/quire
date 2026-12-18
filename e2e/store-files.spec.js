@@ -5,7 +5,7 @@
 
 import { test, expect, onAndroid, androidInsets } from './fixtures.js';
 import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks, card, dialog, libraryShown, libraryMenu } from './helpers.js';
-import { syncEnded, storeRecords, put, reloadSettled } from './legacy-library.js';
+import { syncEnded, storeRecords, put, reloadSettled, copiedReport, deviceFacts } from './legacy-library.js';
 import { hide } from './sync-devices.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
@@ -318,7 +318,7 @@ async function restartLost(page, testInfo, { backupKept }) {
   return next;
 }
 
-test('the library\'s records gone with no backup to restore: the failure says so, and its report names each store that held nothing (quire#1460)', async ({ page, context }, testInfo) => {
+test('the library\'s records gone with no backup to restore: the failure says so, and its report names each store that held nothing (quire#1460) and the device\'s facts (quire#1479)', async ({ page, context }, testInfo) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await start(page);
   await readBook(page, { title: 'Gone', author: 'Store Tests', rawChapters: chapters(2) });
@@ -335,12 +335,12 @@ test('the library\'s records gone with no backup to restore: the failure says so
   await expect(alert).toContainText('Your library is no longer stored on this device');
   await expect(card(next, 'Gone')).toHaveCount(0);
   await expect(dialog(next, 'Restore your library?')).toHaveCount(0);
-  await alert.getByRole('button', { name: 'Copy details' }).click();
-  const report = await next.evaluate(() => navigator.clipboard.readText());
+  const report = await copiedReport(next);
   expect(report).toContain('Failure: LibraryLost');
   expect(report).toMatch(/\nLibrary records: 0\n/);
   expect(report).toMatch(/\nSettings: empty\n/);
-  expect(report).toMatch(/\nKept view: held$/);
+  expect(report).toMatch(/\nKept view: held\n/);
+  expect(report).toMatch(deviceFacts(onAndroid(testInfo)));
 });
 
 /** The books of the backup the app keeps for Auto Backup (backup/quire-sync.json), as its JSON has them */
