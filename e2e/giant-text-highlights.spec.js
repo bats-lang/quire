@@ -42,9 +42,8 @@ const giantBook = {
   toc: [{ label: 'Chapter 1', href: 'chapter1.xhtml' }],
 };
 
-/** The reading arrangement: Pages, Scroll, or Two columns. The steps follow
-    the layout of the chapter the book was opened at (`budget`, measured
-    before this runs), so the Reading settings click waits as long as it. */
+/** The reading arrangement: Pages, Scroll, or Two columns. The Reading
+    settings click is given the layout's cap (`budget`, layout-budget.js). */
 async function arrange(page, mode) {
   await openReadingSettings(page, 'Page', { layoutMs: budget.layoutMs });
   if (mode === 'pages') {
@@ -68,9 +67,9 @@ async function openBook(page, title) {
   await expect(indicator(page)).toContainText(/ page \d|pages \d|% of chapter/);
 }
 
-/** The assertions that follow a layout wait as long as the layout does (#600):
-    set by each test from its measure (layoutBudget), 15 s until then */
-const budget = { expectMs: 15000 };
+/** The assertions that follow a layout end when the page is in their state, with the test's budget as their only limit
+    (layoutBudget, quire#1494, keyword: layout work) */
+const budget = { expectMs: 0 };
 const following = () => expect.configure({ timeout: budget.expectMs });
 /** The layouts the test does, counted from the failing run of 2026-12-08: the
     four rounds of highlightAll took 24 (6 each: the search, the go to, the
@@ -144,19 +143,11 @@ function targets(cuts) {
   ];
 }
 
-/** The budgets again from the layout the page has now, for what is left to do
-    (#1389: one reading at the start does not hold when the runner's load
-    changes while the test runs) */
-async function followLayout(page, left) {
-  Object.assign(budget, await budget.follow(page, left));
-}
-
 async function highlightAll(page, cuts) {
   const quotes = [];
   expectedMarks.count = 0;
   const rounds = targets(cuts);
-  for (const [round, target] of rounds.entries()) {
-    await followLayout(page, { layouts: LAYOUTS.layouts, markedLayouts: LAYOUTS.markedLayouts * (rounds.length - round) / rounds.length });
+  for (const target of rounds) {
     await goTo(page, target.from);
     quotes.push(await selectWords(page, target.from, target.to));
     await following()(selectionButton(page, 'Highlight')).toBeVisible();
@@ -194,16 +185,12 @@ for (const mode of MODES) {
   // Area: "a page that was slow, not frozen" (e2e.md). Failures: 2026-10-14 (the runner looked about twice as slow) and 2026-10-15 (a different signature, the bars never came up, "Previous page" not visible in 15 s); a red here is read from runner-load.json and page-timing.json in the e2e-stall-captures artifact (#715, #749). Analysis: quire#600 (follow-up quire#604).
   test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB paint their own text, after a reload and a restored backup`, async ({ browser, page }, testInfo) => {
     // #600: this test failed on a runner twice as slow as usual, 71 s where it
-    // takes 24 s; what each step may take follows the layout measured below
-    const startedAt = Date.now();
-    Object.assign(budget, { expectMs: 15000 });
+    // takes 24 s; its budget is the layouts it counts, not a time read (quire#1494)
+    Object.assign(budget, layoutBudget(testInfo, LAYOUTS));
     const errors = await start(page);
     const file = epubFile(giantBook);
     await importFiles(page, [file], 1);
     await openBook(page, 'Giant Text');
-    // measured before the arrangement is set: the Reading settings click
-    // already follows the chapter's layout
-    Object.assign(budget, await layoutBudget(page, testInfo, startedAt, LAYOUTS));
     await arrange(page, mode);
     const cuts = await pieces(page);
     // three pieces or more, each under 64 KiB and cut where white space is
@@ -214,7 +201,6 @@ for (const mode of MODES) {
     await expectPainted(page, quotes);
 
     // the chapter shown again
-    await followLayout(page, { layouts: LAYOUTS.layouts });
     await toLibrary(page, { layoutMs: budget.layoutMs });
     await reload(page);
     await openBook(page, 'Giant Text');
@@ -245,8 +231,7 @@ for (const mode of MODES) {
   });
 
   test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB are painted as made on the other device after a sync`, async ({ browser }, testInfo) => {
-    const startedAt = Date.now();
-    Object.assign(budget, { expectMs: 15000 });
+    Object.assign(budget, layoutBudget(testInfo, LAYOUTS));
     const store = stores.webdav;
     const server = store.make();
     const a = await store.device(browser, server, NOON);
@@ -257,7 +242,6 @@ for (const mode of MODES) {
       await store.join(d, server);
     }
     await openBook(a.page, 'Giant Text');
-    Object.assign(budget, await layoutBudget(a.page, testInfo, startedAt, LAYOUTS));
     await arrange(a.page, mode);
     const cuts = await pieces(a.page);
     const quotes = await highlightAll(a.page, cuts);

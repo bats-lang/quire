@@ -29,7 +29,7 @@ import {
   bareFrameMs, rawMouse,
 } from './helpers.js';
 import { pageMargins } from './page-margins.js';
-import { openWorkOver } from './layout-budget.js';
+import { layoutsHeld, openWorkOver } from './layout-budget.js';
 import { calibrate } from './calibration.js';
 import {
   tableBook, novelBook, nestedBook, shortParagraphsBook, unbrokenBook, singleFileChapter, plainChapter, book,
@@ -50,8 +50,8 @@ test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screensh
 
 /** The open budget: notes are [what, the app's ms, Chrome's ms for the
     arrangement it laid out, or none for the arrangement shown now, the
-    layouts the reader made], judged by openWorkOver (layout-budget.js) */
-// Each step is held to Chrome's time for the arrangement it laid out, since a scrolled column costs Chrome half a paged chapter (quire#1237)
+    layouts the reader made], judged by openWorkOver (layout-budget.js): by
+    the layouts, each once; the times are printed (quire#1494, keyword: open work) */
 async function expectOpenBudget(page, notes) {
   // Chrome's time for the arrangement shown is taken last, after the turns the
   // test times: the copy it makes is garbage afterwards, and a collection must
@@ -428,6 +428,7 @@ test.describe('a single-file book of 5 MB', () => {
       const importMs = Date.now() - importStarted;
       const bigOpen = await opened(page, 'Single File', 'Novel chapter');
       await settled(page);
+      const bigLayouts = await layoutsHeld(page);
       const big = await operations(page, slow);
       // the same turns with the error banner up (#538): a selector that asks
       // :has() of the root re-evaluates over the chapter at each change of
@@ -461,7 +462,7 @@ test.describe('a single-file book of 5 MB', () => {
       within('the highlight', big.highlight, small.highlight, 8);
       // a turn: as soon as an instant one, as page-turn.spec.js holds it
       expect.soft(big.turns.animated[2], log).toBeLessThanOrEqual(big.turns.instant[2] + slack(big.turns.instant[2]));
-      await expectOpenBudget(page, [['opening the 5 MB chapter', bigOpen]]);
+      await expectOpenBudget(page, [['opening the 5 MB chapter', bigOpen, undefined, bigLayouts]]);
       // and as soon as the small chapter's. Scrolled, the first frame is
       // compared. Paged (a scroll across 1800 columns), Chrome itself takes
       // about a second to draw the next page of this chapter whatever the
@@ -573,8 +574,10 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       test.info().annotations.push({ type: 'calibration', description: JSON.stringify(calibration) });
       const openMs = await openTimed(page, shortParagraphsBook(), slow);
       const openBase = await openedBaseMs(page);
+      const openLayouts = await layoutsHeld(page);
       const arrangeMs = await arrange(page, mode, slow);
       await settled(page);
+      const arrangeLayouts = await layoutsHeld(page);
       // shown and paged: the first paragraphs are on the page and the chapter fills many screens
       await expect(bookPage(page)).toContainText('Short chapter');
       expect(await screensOf(page), 'screens').toBeGreaterThan(mode === 'scrolled' ? 50 : 100);
@@ -596,7 +599,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       await goToResult(page, slow);
       expect((await marks(page)).text).toBe(TAIL_WORD);
       await expect.poll(async () => (await where(page)).end).toBe(true);
-      await expectOpenBudget(page, [['opening', openMs, openBase], [`choosing ${mode}`, arrangeMs]]);
+      await expectOpenBudget(page, [['opening', openMs, openBase, openLayouts], [`choosing ${mode}`, arrangeMs, undefined, arrangeLayouts]]);
       expect(errors).toEqual([]);
     });
   }
@@ -615,8 +618,10 @@ test.describe('one paragraph of a megabyte without a space', () => {
       // the waits of this test are as long as the test itself
       const openMs = await openTimed(page, unbrokenBook(), slow);
       const openBase = await openedBaseMs(page);
+      const openLayouts = await layoutsHeld(page);
       const arrangeMs = await arrange(page, mode, slow);
       await settled(page);
+      const arrangeLayouts = await layoutsHeld(page);
       await slow(bookPage(page)).toContainText('Unbroken chapter');
       // the run is broken to the page's width, as a line with no place to
       // break is, so it fills the pages a megabyte of letters should
@@ -638,7 +643,7 @@ test.describe('one paragraph of a megabyte without a space', () => {
       await page.keyboard.press('End');
       await slow.poll(async () => (await where(page)).end).toBe(true);
       await slow(bookPage(page)).toContainText(TAIL_WORD);
-      await expectOpenBudget(page, [['opening', openMs, openBase], [`choosing ${mode}`, arrangeMs]]);
+      await expectOpenBudget(page, [['opening', openMs, openBase, openLayouts], [`choosing ${mode}`, arrangeMs, undefined, arrangeLayouts]]);
       expect(errors).toEqual([]);
     });
   }
