@@ -16,10 +16,14 @@ staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload SE = "wasm.bats-packages.dev/bridge/src/storage_estimate.sats"
 staload PI = "wasm.bats-packages.dev/bridge/src/package_info.sats"
 
-#define TEXT_MOST 1048576
+(* A fact's lines hold at most 256 KiB, so the three facts (768 KiB) always fit the report's 1 MiB after its first
+   lines; what does not fit a fact is cut visibly, with CUT_SAID at its end (keyword: device-cut) *)
+#define TEXT_MOST 262144
+#define CUT_SAID "\n[the fact is cut here: a fact holds 256 KiB]"
+#define CUT_SAID_LEN 45
 
 (* A fact's lines as the report puts them, each after a newline: the first n bytes of the array, its whole size *)
-#pub datavtype device_text = {l:agz}{n:pos | n <= 1048576} DeviceText of ($A.arr(byte, l, n), int n)
+#pub datavtype device_text = {l:agz}{n:pos | n <= 262144} DeviceText of ($A.arr(byte, l, n), int n)
 
 #pub fn device_text_free (text: device_text): void
 
@@ -51,11 +55,22 @@ in $A.free<byte>(bytes) end
    Writing the words
    ============================================================ *)
 
+(* Every writer below puts what fits and stops only when the line is full, so a fact that lost anything is TEXT_MOST
+   bytes long, which _text_of says (keyword: device-cut) *)
+fun _put_prefix {l:agz}{n:nat}{at:nat | at <= TEXT_MOST}{j:nat | j <= n} .<n - j>.
+  (out: !$A.arr(byte, l, TEXT_MOST), at: int at, text: $A.text(n), n: int n, j: int j)
+  : [stop:nat | at <= stop; stop <= TEXT_MOST] int stop =
+  if j >= n then at
+  else if at >= TEXT_MOST then at
+  else let
+    val () = $A.set<byte>(out, at, $A.text_get(text, j))
+  in _put_prefix(out, at + 1, text, n, j + 1) end
+
 fn _put {l:agz}{n:nat}{at:nat | at <= TEXT_MOST}
   (out: !$A.arr(byte, l, TEXT_MOST), at: int at, text: string n): [stop:nat | at <= stop; stop <= TEXT_MOST] int stop = let
   val n = g1u2i(string1_length(text))
 in
-  if at + n > TEXT_MOST then at
+  if at + n > TEXT_MOST then _put_prefix(out, at, $A.text_lit(text), n, 0)
   else let
     val () = $A.write_text(out, at, $A.text_lit(text), n)
   in at + n end
@@ -301,8 +316,10 @@ in
     in _put_raw(out, at, raw) end
 end
 
-(* The words from out[0, at) as a fact's text, and the room let go *)
+(* The words from out[0, at) as a fact's text, and the room let go; a full line, which may have lost words, ends
+   with CUT_SAID in its last bytes (keyword: device-cut) *)
 fn _text_of {l:agz}{at:pos | at <= TEXT_MOST} (out: $A.arr(byte, l, TEXT_MOST), at: int at): device_text = let
+  val () = (if at >= TEXT_MOST then $A.write_text(out, TEXT_MOST - CUT_SAID_LEN, $A.text_lit(CUT_SAID), CUT_SAID_LEN) else ())
   val text = $A.alloc<byte>(at)
   fun copy {t:agz}{j:nat | j <= at} .<at - j>.
     (text: !$A.arr(byte, t, at), out: !$A.arr(byte, l, TEXT_MOST), j: int j): void =

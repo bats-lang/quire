@@ -39,7 +39,26 @@ function deviceScenario(key) {
     odd: () => () => Promise.resolve({ usage: '12', quota: 34 }),
     'usage-throws': () => () => Promise.resolve({ get usage() { throw new Error('usage unreadable'); }, quota: 1 }),
     'quota-throws': () => () => Promise.resolve({ usage: 5, get quota() { throw new Error('quota unreadable'); } }),
+    // a rejection of each typeof, and in each form JS writes a value down
+    'refused-true': () => () => Promise.reject(true),
+    'refused-bigint': () => () => Promise.reject(10n),
+    'refused-symbol': () => () => Promise.reject(Symbol('gone')),
+    'refused-function': () => () => Promise.reject(() => 7),
+    'refused-undefined': () => () => Promise.reject(undefined),
+    'refused-no-string': () => () => Promise.reject({ toJSON() { throw new Error('no JSON'); }, toString() { throw new Error('no String'); } }),
+    'refused-long': () => () => Promise.reject('x'.repeat(1048577)),
+    'long-usage': () => () => Promise.resolve({ usage: 'x'.repeat(1048577), quota: 2 }),
   };
+  // what the served bridge.js calls when it is rewritten with DEVICE_HOOKS: a text that cannot be kept, nor its
+  // typeof, a typeof of no name here, and the bytes of the app's answer
+  if (wanted.keep) window.__deviceEncode = () => { throw new TypeError('the text cannot be kept'); };
+  if (wanted.keep === 'none') window.__deviceEncodeType = window.__deviceEncode;
+  if (wanted.unnamed) window.__deviceUnnamed = true;
+  if (wanted.appText !== undefined || wanted.appBytes) {
+    const encoder = new TextEncoder();
+    window.__deviceEncode = text => text.startsWith('{"packageName"')
+      ? (wanted.appBytes ? new Uint8Array(wanted.appBytes) : encoder.encode(wanted.appText)) : encoder.encode(text);
+  }
   if (wanted.storage === 'lookup-throws') {
     // the check finds it, the call's own lookup throws
     let looked = 0;
@@ -78,6 +97,16 @@ function deviceScenario(key) {
     'field-odd': () => () => Promise.resolve({ webViewPackage: 'x' }),
     'time-odd': () => () => Promise.resolve({ ...app, firstInstallTime: 'soon' }),
     'two-keys': () => () => Promise.resolve({ ...app, signingCertificatesSha256: [app.signingCertificatesSha256[0], 'f'.repeat(64)] }),
+    // each field of the answers, each with a flaw of its own
+    'name-missing': () => () => Promise.resolve({ ...app, packageName: undefined }),
+    'version-number': () => () => Promise.resolve({ ...app, versionName: 7 }),
+    'installed-empty': () => () => Promise.resolve({ ...app, firstInstallTime: '' }),
+    'updated-word': () => () => Promise.resolve({ ...app, lastUpdateTime: 'later' }),
+    'keys-text': () => () => Promise.resolve({ ...app, signingCertificatesSha256: 'abc' }),
+    'keys-none': () => () => Promise.resolve({ ...app, signingCertificatesSha256: [] }),
+    'key-short': () => () => Promise.resolve({ ...app, signingCertificatesSha256: ['abc'] }),
+    'code-unknown': () => () => rejection('SOMETHING_ELSE', 'what is this'),
+    'message-number': () => () => Promise.reject({ code: 'UNEXPECTED', message: 5 }),
   };
   const plugin = {};
   const method = (name, scenario, whole) => {
@@ -96,6 +125,9 @@ function deviceScenario(key) {
   };
   Object.defineProperty(capacitor.Plugins, 'PackageInfo', { configurable: true, get: lookups[wanted.plugin] || (() => plugin) });
 }
+
+/** The line a fact ends with when what it says is longer than a fact holds (keyword: device-cut) */
+const CUT = '[the fact is cut here: a fact holds 256 KiB]';
 
 /** The line of the report that starts with label */
 const line = (report, label) => report.split('\n').find(l => l.startsWith(label + ': ')) || `(no line ${label})`;
@@ -170,6 +202,25 @@ test('the storage\'s quota and usage: each answer of navigator.storage.estimate 
   expect(quota).toContain('unexpected: reading the quota of the answer threw a value of type object, written as JSON: {');
   expect(quota).toContain('quota unreadable');
   expect(quota).toContain('; its usage a value of type number, written as JSON: 5');
+  // each typeof, and each form a value is written in
+  const rejected = 'Storage quota and usage: refused, with a value of type';
+  expect(await storage('refused-true')).toBe(`${rejected} boolean, written as JSON: true`);
+  expect(await storage('refused-bigint')).toBe(`${rejected} bigint, written as JSON: "10"`);
+  expect(await storage('refused-symbol')).toBe(`${rejected} symbol, written as String of it, JSON gave none: Symbol(gone)`);
+  expect(await storage('refused-function')).toBe(`${rejected} function, written as String of it, JSON gave none: () => 7`);
+  expect(await storage('refused-undefined')).toBe(`${rejected} undefined, with no text`);
+  expect(await storage('refused-no-string')).toBe(`${rejected} object, written as its type, String threw: object`);
+});
+
+test('a fact longer than a fact holds is cut where it is said, and the facts after it are whole (quire#1479)', async ({ page, context }, testInfo) => {
+  await lostBook(page, context, testInfo);
+  const report = await reportOf(page, { storage: 'refused-long' });
+  const storage = line(report, 'Storage quota and usage');
+  expect(storage.startsWith('Storage quota and usage: refused, with a value of type string, written as JSON, of 1048579 bytes, the first 1 MiB kept: "xxxx')).toBe(true);
+  // a fact holds 256 KiB: its newline, its line, and the line that says where it is cut
+  expect(storage.length).toBe(262144 - 2 - CUT.length);
+  expect(report).toContain(`${storage}\n${CUT}\nWebView version and date: `);
+  expect(line(report, 'App id')).toMatch(/^App id: /);
 });
 
 test('the storage\'s estimate not yet answered is said as being read, then as answered (quire#1479)', async ({ page, context }, testInfo) => {
@@ -293,6 +344,14 @@ const ANSWER_CODES = [
   ['return 1 + answer + used + 100000 * estimateKeep(id, 2, quota);', 'return 8 + answer + used + 100000 * estimateKeep(id, 2, quota);'],
   ['.then(v => 1 + 10 * estimateKeep(id, 0, v), e => 2 + 10 * estimateKeep(id, 0, e))', '.then(v => 8 + 10 * estimateKeep(id, 0, v), e => 2 + 10 * estimateKeep(id, 0, e))'],
 ];
+// bridge.js with what estimateKeep does replaced by the scenario's hooks, where they are set (deviceScenario)
+const DEVICE_HOOKS = [
+  ['const kind = estimateTypes.indexOf(typeof v) + 1 || 9;', 'const kind = globalThis.__deviceUnnamed ? 9 : estimateTypes.indexOf(typeof v) + 1 || 9;'],
+  ['estimateTexts.set(id * 3 + slot, pendBlob(utf8.encode(text)));',
+    'estimateTexts.set(id * 3 + slot, pendBlob(globalThis.__deviceEncode ? globalThis.__deviceEncode(text) : utf8.encode(text)));'],
+  ['estimateTexts.set(id * 3 + slot, pendBlob(utf8.encode(typeof v)));',
+    'estimateTexts.set(id * 3 + slot, pendBlob(globalThis.__deviceEncodeType ? globalThis.__deviceEncodeType(typeof v) : utf8.encode(typeof v)));'],
+];
 const PRESENCE_CODES = [
   ['return (s && s.estimate) ? 1 : 2;', 'return 4;'],
   [" ? 1 : 2; }\n    catch (e) { return 3 + 10 * estimateKeep(-1, 1, e); }", " ? 4 : 4; }\n    catch (e) { return 3 + 10 * estimateKeep(-1, 1, e); }"],
@@ -305,6 +364,47 @@ test('an answer with a code JS never gives is said as such, with the texts JS ke
   expect(appLines(report)[0]).toBe(`App installed: ${SEE}`);
   expect(appLines(report)[4]).toMatch(/^App package answer: unexpected: answer code [0-9]+8, which JS never gives, kept with the text: \{"packageName":"dev\.middlefield\.quire",/);
   expect(line(report, 'WebView version and date')).toMatch(/^WebView version and date: unexpected: answer code [0-9]+8, which JS never gives, kept with the text: \{"webViewPackage":\{/);
+  // a text JS kept over 1 MiB, with a code JS never gives: its length and its first 1 MiB, cut where the fact is
+  const long = line(await reportOf(page, { storage: 'long-usage' }), 'Storage quota and usage');
+  expect(long).toMatch(/^Storage quota and usage: unexpected: answer code [0-9]+8, which JS never gives, kept with a text of 1048599 bytes, the first 1 MiB kept: \{"usage":"xxxx/);
+});
+
+test('a value whose text JS could not keep, nor its typeof, or whose typeof has no name here, is said as such (quire#1479)', async ({ page, context }, testInfo) => {
+  await lostBook(page, context, testInfo, { bridge: DEVICE_HOOKS });
+  const storage = async scenario => line(await reportOf(page, scenario), 'Storage quota and usage');
+  const refused = 'Storage quota and usage: refused, with a value of type';
+  expect(await storage({ storage: 'refused-true', keep: 'type' })).toBe(`${refused} boolean, written as its type, its text could not be kept: boolean`);
+  expect(await storage({ storage: 'refused-true', keep: 'none' })).toBe(`${refused} boolean, whose text could not be kept`);
+  expect(await storage({ storage: 'refused-function', unnamed: true })).toBe(`${refused} of no type named here, written as String of it, JSON gave none: () => 7`);
+});
+
+test('every field of the plugin\'s answers, each with a flaw of its own, is said by name (quire#1479)', async ({ page, context }, testInfo) => {
+  await lostBook(page, context, testInfo, { asApp: true });
+  const answer = async app => appLines(await reportOf(page, { app }))[4];
+  const said = 'App package answer: unexpected: the field';
+  expect(await answer('name-missing')).toContain(`${said} packageName of the plugin's answer is missing, in a value of type object, written as JSON: {`);
+  expect(await answer('version-number')).toContain(`${said} versionName of the plugin's answer is not a string, in a value of type object, written as JSON: {`);
+  expect(await answer('installed-empty')).toContain(`${said} firstInstallTime of the plugin's answer is empty, in a value of type object, written as JSON: {`);
+  expect(await answer('updated-word')).toContain(`${said} lastUpdateTime of the plugin's answer is not decimal digits, in a value of type object, written as JSON: {`);
+  expect(await answer('keys-text')).toContain(`${said} signingCertificatesSha256 of the plugin's answer is not a list, in a value of type object, written as JSON: {`);
+  expect(await answer('keys-none')).toContain(`${said} signingCertificatesSha256 of the plugin's answer lists no certificate, in a value of type object, written as JSON: {`);
+  expect(await answer('key-short')).toContain(`${said} signingCertificatesSha256 of the plugin's answer has an entry that is not 64 lowercase hex digits, in a value of type object, written as JSON: {`);
+  expect(await answer('code-unknown')).toContain(`${said} code of the plugin's rejection is one no method documents, in a value of type object, written as JSON: {`);
+  expect(await answer('message-number')).toBe(`${said} message of the plugin's rejection is not a string, in a value of type object, written as JSON: {"code":"UNEXPECTED","message":5}`);
+});
+
+test('an answer whose text does not parse as JSON names the parser\'s error (quire#1479)', async ({ page, context }, testInfo) => {
+  await lostBook(page, context, testInfo, { asApp: true, bridge: DEVICE_HOOKS });
+  const answer = async scenario => appLines(await reportOf(page, scenario))[4];
+  const said = 'App package answer: unexpected: the plugin\'s answer does not parse as JSON';
+  expect(await answer({ appText: '{"a":' })).toBe(`${said} (UnexpectedEnd at byte 5), it is a value of type object, written as JSON: {"a":`);
+  expect(await answer({ appText: '{x}' })).toBe(`${said} (UnexpectedByte at byte 1), it is a value of type object, written as JSON: {x}`);
+  expect(await answer({ appText: '{"a":01}' })).toBe(`${said} (BadNumber at byte 5), it is a value of type object, written as JSON: {"a":01}`);
+  expect(await answer({ appText: '{"a":"\u0001"}' })).toMatch(new RegExp(`^${said} \\(ControlInString at byte 6\\), it is a value of type object`));
+  expect(await answer({ appText: '{"a":"\\q"}' })).toBe(`${said} (BadEscape at byte 6), it is a value of type object, written as JSON: {"a":"\\q"}`);
+  expect(await answer({ appText: '{"a":"\\u12"}' })).toBe(`${said} (BadHex at byte 6), it is a value of type object, written as JSON: {"a":"\\u12"}`);
+  expect(await answer({ appBytes: [123, 34, 97, 34, 58, 34, 255, 34, 125] })).toMatch(new RegExp(`^${said} \\(InvalidUtf8 at byte 6\\), it is a value of type object`));
+  expect(await answer({ appText: '{}x' })).toBe(`${said} (TrailingData at byte 2), it is a value of type object, written as JSON: {}x`);
 });
 
 test('a check with a code JS never gives is said as such (quire#1479)', async ({ page, context }, testInfo) => {
