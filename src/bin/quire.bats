@@ -3010,7 +3010,7 @@ fn _highlight_selection (style: highlight_style): void = let
   val () = _highlight_swatch(style)
 in if index >= 0 then annot_selection_end() else () end
 
-fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
+fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 8) = let
   val listeners = RCons(listeners, OnEl("bookmark-button"), "click", llam(_) => let
       val () = annot_bookmark_toggle(reader_anchor())
       (* its CFI is made as it is made (keyword: annotation-cfi) *)
@@ -3105,6 +3105,13 @@ fn _wire_annotations {count:nat} (listeners: regs(count)): regs(count + 7) = let
         else if note_row >= 0 then annot_ask_note(note_row, false)
         else if delete_row >= 0 then annot_delete_highlight(delete_row)
         else ())
+    in 0 end)
+  (* a file of annotations another reading system made, picked to import into the open book: read, resolved chapter by
+     chapter, and what does not resolve kept as not found (the input is made again to be cleared: its events are taken on its
+     box; keyword: cfi-import) *)
+  val listeners = RCons(listeners, OnEl("annotations-import"), "change", llam(_) => let
+      val () = $P.finish<int>($P.and_then<int><int>(annot_import_file(), llam(read) =>
+        if read > 0 then reader_annot_import() else $P.ret<int>(0)), llam(_) => annot_import_end())
     in 0 end)
   (* a note opened over the page: gone to, or closed *)
   val listeners = RCons(listeners, OnEl("footnote"), "click", llam(h) => let

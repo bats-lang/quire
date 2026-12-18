@@ -197,6 +197,16 @@ fun _count_lines {l:agz}{n:pos}{position:nat | position <= n} .<n - position>.
   else if byte2int0($A.get<byte>(blob, position)) = LINE_FEED then _count_lines(blob, n, position + 1, count + 1)
   else _count_lines(blob, n, position + 1, count)
 
+(* The chapter (from 0) whose href is href[0, href_len), or -1 when none is (or no hrefs are known): the chapter an annotation
+   another reading system made names by its target's source (quire#904, keyword: cfi-import) *)
+#pub fn hrefs_find {l:agz}{size:pos}{href_len:nat | href_len <= size} (found: !hrefs, href: !$A.arr(byte, l, size), href_len: int href_len): Int
+
+implement hrefs_find (found, href, href_len) =
+  if href_len <= 0 then ~1
+  else case+ found of
+  | Hrefs(bytes, size) => _find_line(href, 0, href_len, bytes, size, 0, 0)
+  | NoHrefs() => ~1
+
 (* The number of chapters found.hrefs names; -1 when it names none *)
 #pub fn hrefs_count (found: !hrefs): Int
 

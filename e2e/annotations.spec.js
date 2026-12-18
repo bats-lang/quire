@@ -7,7 +7,7 @@ import { reloadSettled, store, storeKeys, put } from './legacy-library.js';
 import { book as madeBook } from './pathological-books.js';
 import {
   start, readBook, place, showChrome, toLibrary, openBook, selectText, marks, chapters, dialog, epubFile, importFiles, rawMouse,
-  control, selectionButton, selectionPick, reload, pagedBook, librarySearch, libraryShown,
+  control, selectionButton, selectionPick, reload, pagedBook, librarySearch, libraryShown, rawFile,
 } from './helpers.js';
 
 const panel = page => dialog(page, 'Annotations');
@@ -674,4 +674,173 @@ test('a share sheet the reader closes says nothing', async ({ page }, testInfo) 
   await shareSelection(page);
   await expect.poll(() => page.evaluate(() => window.attempts)).toBe(1);
   await expect(page.getByRole('alert')).toBeHidden();
+});
+
+// Annotations another reading system made (#904): a Readium annotation set (github.com/readium/annotations) whose items name
+// their chapter by its href and their place by an EPUB CFI, the steps of an EPUBCFISelector or a whole CFI in the form
+// epub.js writes, imported from the annotations panel. Each that resolves is a highlight on its text in its chapter, in the
+// style its body names; one whose steps point at nothing in this version is kept under "Not found in this version", with its
+// quote and its note, never dropped
+test('annotations another reading system made are imported: each CFI marks its text, the one that does not resolve is kept as not found (#904)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, { title: 'Imported Marks', author: 'Annotations Tests', rawChapters: chapters(2) });
+  const set = {
+    '@context': 'http://www.w3.org/ns/anno.jsonld',
+    id: 'urn:uuid:0d2b6c1e-7f3a-4c55-9a51-904000000001',
+    type: 'AnnotationSet',
+    about: { 'dc:title': 'Imported Marks', 'dc:format': 'application/epub+zip' },
+    items: [
+      // the Readium form: the chapter by its href, the steps after the spine item, an orange highlight with a note
+      { type: 'Annotation', target: { source: 'chapter1.xhtml', selector: [{ type: 'EPUBCFISelector', value: '/4/4,/1:0,/1:8' }] },
+        body: { type: 'TextualBody', value: 'From another reader', color: 'orange' } },
+      // epub.js's form: a whole CFI, its spine step naming the second chapter
+      { type: 'Annotation', target: { selector: [{ type: 'FragmentSelector', conformsTo: 'http://www.idpf.org/epub/linking/cfi/epub-cfi.html',
+        value: 'epubcfi(/6/4!/4/4,/1:0,/1:8)' }] } },
+      // steps this version has no element for: kept, with its quote and its note
+      { type: 'Annotation', target: { source: 'chapter1.xhtml', selector: [
+        { type: 'TextQuoteSelector', exact: 'A passage this version lost' }, { type: 'EPUBCFISelector', value: '/4/400,/1:0,/1:5' }] },
+        body: { type: 'TextualBody', value: 'Kept all the same' } },
+    ],
+  };
+  await openPanel(page);
+  await panel(page).getByLabel('Import').setInputFiles(rawFile('marks.annotation', JSON.stringify(set)));
+  // the orange one is on its text in the chapter shown
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-3': ['Para 1.0'] });
+  await expect(panel(page).getByRole('button', { name: /^Orange.*Para 1\.0/ })).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: /^Yellow.*Para 2\.0/ })).toBeVisible();
+  await expect(panel(page)).toContainText('From another reader');
+  // the one that does not resolve, listed as not found, with its quote and its note
+  await expect(panel(page)).toContainText('Not found in this version');
+  await expect(panel(page)).toContainText('A passage this version lost');
+  await expect(panel(page)).toContainText('Kept all the same');
+  // the second chapter's is on its own text there
+  await panel(page).getByRole('button', { name: /Para 2\.0/ }).click();
+  await expect.poll(async () => (await place(page)).ch).toBe(2);
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-1': ['Para 2.0'] });
+  expect(errors).toEqual([]);
+});
+
+// KOReader's book settings (#904): the sidecar metadata.epub.lua it keeps beside a book, a Lua table its frontend/dump.lua
+// writes, whose annotations each carry the epubcfi crengine makes from the highlight's xpointers (ldomEPubCFI::toRangeString,
+// which puts the common steps before the first comma). Each that resolves is a highlight in its style; one whose steps point
+// at nothing in this version is kept under "Not found in this version"; a page bookmark, which has no epubcfi, is not read
+test('KOReader\'s book settings are imported: each epubcfi marks its text, the one that does not resolve is kept as not found (#904)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, { title: 'KOReader Marks', author: 'Annotations Tests', rawChapters: chapters(2) });
+  const settings = [
+    '-- we can read Lua syntax here!',
+    'return {',
+    '    ["annotations"] = {',
+    '        [1] = {',
+    '            ["chapter"] = "Chapter 1",',
+    '            ["color"] = "orange",',
+    '            ["datetime"] = "2025-11-02 09:14:31",',
+    '            ["drawer"] = "lighten",',
+    '            ["epubcfi"] = "epubcfi(/6/2!/4/4,/1:0,/1:8)",',
+    '            ["note"] = "Said \\"here\\"\\',
+    'on two lines",',
+    '            ["page"] = "/body/DocFragment[1]/body/p[1]/text().0",',
+    '            ["pageno"] = 1,',
+    '            ["pos0"] = "/body/DocFragment[1]/body/p[1]/text().0",',
+    '            ["pos1"] = "/body/DocFragment[1]/body/p[1]/text().8",',
+    '            ["text"] = "Para 1.0",',
+    '        },',
+    '        [2] = {',
+    '            ["chapter"] = "Chapter 2",',
+    '            ["color"] = "red",',
+    '            ["datetime"] = "2025-11-02 09:20:05",',
+    '            ["drawer"] = "underscore",',
+    '            ["epubcfi"] = "epubcfi(/6/4!/4,/4/1:0,/4/1:8)",',
+    '            ["page"] = "/body/DocFragment[2]/body/p[1]/text().0",',
+    '            ["pageno"] = 3,',
+    '            ["pos0"] = "/body/DocFragment[2]/body/p[1]/text().0",',
+    '            ["pos1"] = "/body/DocFragment[2]/body/p[1]/text().8",',
+    '            ["text"] = "Para 2.0",',
+    '        },',
+    '        [3] = {',
+    '            ["chapter"] = "Chapter 1",',
+    '            ["color"] = "yellow",',
+    '            ["datetime"] = "2025-11-02 09:31:47",',
+    '            ["drawer"] = "lighten",',
+    '            ["epubcfi"] = "epubcfi(/6/2!/4/400,/1:0,/1:5)",',
+    '            ["note"] = "Kept from KOReader",',
+    '            ["page"] = "/body/DocFragment[1]/body/p[200]/text().0",',
+    '            ["pageno"] = 2,',
+    '            ["pos0"] = "/body/DocFragment[1]/body/p[200]/text().0",',
+    '            ["pos1"] = "/body/DocFragment[1]/body/p[200]/text().5",',
+    '            ["text"] = "A passage KOReader kept",',
+    '        },',
+    '        [4] = {',
+    '            ["chapter"] = "Chapter 2",',
+    '            ["datetime"] = "2025-11-02 09:40:12",',
+    '            ["page"] = "/body/DocFragment[2]/body/p[3]/text().0",',
+    '            ["pageno"] = 4,',
+    '            ["text"] = "in Chapter 2",',
+    '        },',
+    '    },',
+    '    ["doc_path"] = "/mnt/onboard/KOReader Marks.epub",',
+    '    ["summary"] = {',
+    '        ["status"] = "reading",',
+    '    },',
+    '}',
+    '',
+  ].join('\n');
+  await openPanel(page);
+  await panel(page).getByLabel('Import').setInputFiles(rawFile('metadata.epub.lua', settings));
+  // the orange one, with its note as Lua wrote it (its escapes read back), on its text in the chapter shown
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-3': ['Para 1.0'] });
+  await expect(panel(page).getByRole('button', { name: /^Orange.*Para 1\.0/ })).toBeVisible();
+  await expect(panel(page)).toContainText('Said "here"');
+  await expect(panel(page)).toContainText('on two lines');
+  // the underscore one, in the second chapter
+  await expect(panel(page).getByRole('button', { name: /^Underlined.*Para 2\.0/ })).toBeVisible();
+  // the one that does not resolve, listed as not found, with its text and its note
+  await expect(panel(page)).toContainText('Not found in this version');
+  await expect(panel(page)).toContainText('A passage KOReader kept');
+  await expect(panel(page)).toContainText('Kept from KOReader');
+  await panel(page).getByRole('button', { name: /Para 2\.0/ }).click();
+  await expect.poll(async () => (await place(page)).ch).toBe(2);
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-4': ['Para 2.0'] });
+  expect(errors).toEqual([]);
+});
+
+// What epub.js's reader keeps (#904): futurepress/epubjs-reader saves its settings as JSON (saveSettings), its "annotations"
+// each {annotatedAt, anchor, body}, the anchor a CFI of a place (a note on it, a bookmark here), and its "bookmarks" CFIs of
+// places; one of epub.js's own Annotations ({type, cfiRange, data}) is a highlight. Each that resolves is in its chapter; the
+// one whose steps point at nothing in this version is kept under "Not found in this version" with its note
+test('what epub.js\'s reader kept is imported: each CFI marks its place, the one that does not resolve is kept as not found (#904)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, { title: 'Epub.js Marks', author: 'Annotations Tests', rawChapters: chapters(2) });
+  const settings = {
+    bookPath: '/books/Epub.js Marks.epub',
+    restore: true,
+    bookmarks: ['epubcfi(/6/4!/4/4/1:0)'],
+    annotations: [
+      { annotatedAt: '2025-11-02T09:14:31.000Z', anchor: 'epubcfi(/6/2!/4/4/1:0)', body: 'From the epub.js reader' },
+      null,
+      { annotatedAt: '2025-11-02T09:31:47.000Z', anchor: 'epubcfi(/6/2!/4/400/1:3)', body: 'Kept from epub.js' },
+      { type: 'highlight', cfiRange: 'epubcfi(/6/4!/4/4,/1:0,/1:8)', data: {} },
+    ],
+    contained: false,
+    bookKey: 'epubjsreader:0.3.93:localhost:/books/Epub.js Marks.epub',
+    styles: { fontSize: '100%' },
+    previousLocationCfi: 'epubcfi(/6/2!/4/2/1:0)',
+  };
+  await openPanel(page);
+  await panel(page).getByLabel('Import').setInputFiles(rawFile('epubjs-reader.json', JSON.stringify(settings)));
+  // the highlight, on its text in the second chapter
+  await expect(panel(page).getByRole('button', { name: /^Yellow.*Para 2\.0/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await showChrome(page);
+  await control(page, 'Contents').click();
+  await dialog(page, 'Contents').getByRole('tab', { name: 'Bookmarks' }).click();
+  const list = dialog(page, 'Contents').getByRole('tabpanel', { name: 'Bookmarks' });
+  // the note on a place, a bookmark with its note; the bookmark of the second chapter; the one that does not resolve, kept
+  await expect(list).toContainText('From the epub.js reader');
+  await expect(list).toContainText('Para 1.0');
+  await expect(list).toContainText('Para 2.0');
+  await expect(list).toContainText('Not found in this version');
+  await expect(list).toContainText('Kept from epub.js');
+  await expect(list).toContainText('epubcfi(/6/2!/4/400/1:3)');
+  expect(errors).toEqual([]);
 });
