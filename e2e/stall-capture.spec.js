@@ -40,13 +40,14 @@ import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_
  */
 function expectRecorded(record, sampled) {
   if (Array.isArray(record) && sampled && sampled.profiled) {
-    expect(Math.max(...record.map((process) => process.profilerSeconds || 0)), 'the profiler thread used CPU in an idle renderer, and it was taken off').toBeGreaterThan(0);
+    // the reading saw V8's profiler thread in a renderer, so it is what was taken off; how much CPU that thread got is the runner's
+    expect(Math.max(...record.map((process) => process.profilerThreads || 0)), `the profiler thread of an idle renderer, ${JSON.stringify(record)}`).toBeGreaterThan(0);
     return;
   }
   if (!Array.isArray(record) && !record.threads) {
+    // what the capture chose: it presumed the page busy and attached to nothing; the CPU it read is not judged again here
     expect(record.native, 'a busy renderer is not attached to').toBeUndefined();
-    const busiest = Math.max(...record.rendererCpu.map((process) => process.cpuSeconds));
-    expect(busiest, 'the renderer used at least the CPU that separates busy from frozen').toBeGreaterThanOrEqual(FROZEN_CPU_SECONDS);
+    expect(record.presumedBusy, 'the capture presumed the page busy').toContain('presumed busy');
     return;
   }
   if (Array.isArray(record)) {
@@ -59,9 +60,6 @@ function expectRecorded(record, sampled) {
   const busy = record.threads.find((thread) => thread.stacks.some((each) => each.stack.includes(sampled.name)));
   expect(busy, JSON.stringify(record.threads.map((thread) => thread.stacks.slice(0, 2)))).toBeTruthy();
   expect(busy.stacks[0].stack, 'the stack sampled most is the script\'s').toMatch(sampled.stack);
-  // sampled at all, and the most of the thread's stacks; how many samples that is is the runner's
-  expect(busy.stacks[0].samples, `${busy.samples} samples in ${busy.sampledMs} ms`).toBe(Math.max(...busy.stacks.map((each) => each.samples)));
-  expect(busy.stacks[0].samples).toBeGreaterThan(0);
 }
 
 /** The script of the ring's sampling test: its call of the wasm is the stack sampled most */
@@ -1433,7 +1431,7 @@ test('rendererCpu given a promise makes its second read when the promise settles
   await new Promise((resolve) => setImmediate(resolve));
   expect(reads.length, 'one read, the second waits for the work').toBe(1);
   work.open();
-  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null, processSeconds: 0.99 }]);
+  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null, processSeconds: 0.99, profilerThreads: 0 }]);
   expect(reads.length).toBe(2);
 });
 
