@@ -61,7 +61,7 @@ export function testBudgetMs({ currentMs, elapsedMs, layoutMs, layouts, markedLa
     in the arrangement and with the marks the page has now, and sets the
     budgets for what is left to do (the counts are the ones left). The layout
     taken is the largest read so far, so a budget only grows. */
-export async function layoutBudget(page, testInfo, startedAt, { floorExpectMs = 15000, layouts = 0, markedLayouts = 0 } = {}) {
+export async function layoutBudget(page, testInfo, startedAt, { floorExpectMs = 15000, layouts = 0, markedLayouts = 0, now = Date.now } = {}) {
   const budget = { layoutMs: 0, expectMs: floorExpectMs, testMs: testInfo.timeout };
   const readings = [];
   async function follow(pageNow, left, reads) {
@@ -70,7 +70,7 @@ export async function layoutBudget(page, testInfo, startedAt, { floorExpectMs = 
     // the budgets take the layout as LAYOUT_CAP_MS bounds it (helpers.js), so a
     // reading of a minute gives the timeouts of 30 s, not of a minute
     const cappedMs = layoutCapped(layoutMs);
-    const elapsedMs = Date.now() - startedAt;
+    const elapsedMs = now() - startedAt;
     const expectMs = stepExpectMs(layoutMs, floorExpectMs);
     const testMs = testBudgetMs({ currentMs: testInfo.timeout, elapsedMs, layoutMs, layouts: left.layouts, markedLayouts: left.markedLayouts });
     testInfo.setTimeout(testMs);
@@ -84,4 +84,12 @@ export async function layoutBudget(page, testInfo, startedAt, { floorExpectMs = 
   await follow(page, { layouts, markedLayouts }, 2);
   budget.follow = (pageNow, left) => follow(pageNow, { layouts: left.layouts ?? 0, markedLayouts: left.markedLayouts ?? 0 }, 1);
   return budget;
+}
+
+/** Opening steps over their budget (quire#1494, keyword: open work): notes are [what, the app's ms, Chrome's ms for the same DOM, the layouts the
+    reader made of the inputs it holds], judged as main judged them: the app's time at most OPEN_TIMES Chrome's and OPEN_ALLOWANCE_MS more */
+export const OPEN_TIMES = 3;
+export const OPEN_ALLOWANCE_MS = 1000;
+export function openWorkOver(notes) {
+  return notes.filter(([, tookMs, baseMs]) => tookMs > OPEN_TIMES * baseMs + OPEN_ALLOWANCE_MS).map(([what, tookMs, baseMs]) => `${what}: ${Math.round(tookMs)} ms against Chrome's ${Math.round(baseMs)} ms`);
 }

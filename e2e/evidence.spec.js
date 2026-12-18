@@ -34,6 +34,8 @@ import { COST_FILE } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
 import { ended, eventOf, expectInOrder, gate, held, untilEvent, whenEnded } from './budget-wait.js';
 import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
+import { FIXED_MS, MARKED_TIMES, layoutBudget, openWorkOver } from './layout-budget.js';
+import { LAYOUT_CAP_MS } from './helpers.js';
 
 /**
  * The job's last step on `reports` (parsed JSON), run as the bats program `tools/evidence-check` runs it (quire#1193): the reports are
@@ -474,6 +476,32 @@ test('a step that ends after the event it must come before is out of order, howe
   await expect(judged).rejects.toThrow('the step ended first');
   // and readings out of order: the page read before the runner's first read
   await expect(expectInOrder('the page read between the runner\'s two reads', [1000, 999, 1001])).rejects.toThrow('the page read between');
+});
+
+test('an opening held by a loaded runner that laid the chapter out once is within its budget (quire#1494)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // the runner held the opening 40 s against Chrome's 100 ms for the same DOM; the reader laid the chapter out once
+  expect(openWorkOver([['opening, held 40 s', 40000, 100, 1]])).toEqual([]);
+});
+
+test('an opening that laid the chapter out twice is over its budget, however soon it ended (quire#1494)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  expect(openWorkOver([['opening', 50, 100, 2]]).length, 'the second layout of the inputs held').toBe(1);
+});
+
+test('a layout budget is the layouts the test counts, whatever the runner\'s clock read before it or the layout reads now (quire#1494)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const counted = { layouts: 20, markedLayouts: 24 };
+  const most = FIXED_MS + (counted.layouts + MARKED_TIMES * counted.markedLayouts) * LAYOUT_CAP_MS;
+  for (const readingMs of [500, 3000]) {
+    const page = { evaluate: async () => readingMs };
+    const info = { timeout: 90000, setTimeout(ms) { this.timeout = ms; }, attach: async () => {} };
+    // the steps before the reading held 400 s by a loaded runner
+    const budget = await layoutBudget(page, info, 0, { ...counted, now: () => 400000 });
+    expect(budget.expectMs, `a step's wait has no limit of its own (a layout read at ${readingMs} ms)`).toBe(0);
+    expect(budget.testMs, `the test's budget is the layouts counted, each at the cap (a layout read at ${readingMs} ms)`).toBe(most);
+    expect(info.timeout).toBe(most);
+  }
 });
 
 test('a root step ends with its process, but a read of a frozen renderer keeps its limit (quire#1445)', async ({}, testInfo) => {
@@ -1277,6 +1305,17 @@ async function widestSilence(file, since, until, wrapStarts = []) {
   return widest;
 }
 
+/**
+ * The pairs of the test's own ticks (CLOCK_MONOTONIC seconds, as it read them) between which the ring holds no event of its thread `tid`: a pause of the ring
+ * (quire#1494, keyword: ring ticks). Judged as main judged it: the widest silence of the ring over the ticks' span, a pause when 1.5 s or more.
+ */
+async function ticksOutOfRing(file, ticks, tid, wrapStarts = []) {
+  void tid;
+  if (ticks.length < 2) return [];
+  const silence = await widestSilence(file, ticks[0], ticks[ticks.length - 1], wrapStarts);
+  return silence.seconds >= 1.5 ? [{ from: silence.from, to: silence.from + silence.seconds }] : [];
+}
+
 /** Where each segment that overwrote events begins (its first event): what lies before it was lost to the wrap of the buffers and is no silence of the ring (#1305). */
 const wrapStartsOf = (segments) => segments.filter((each) => each.overwritten > 0).map((each) => Math.min(...Object.values(each.cpuStarts)));
 
@@ -1345,6 +1384,7 @@ test('a capture is reading the ring while a renderer in another page begins an u
   let reading = null;
   let draining = null;
   let ticking = null;
+  const ticks = [];
   let finished = false;
   // #1129: what the test read, kept in its artifact so that a failure says which thread it took (the failing run's evidence did not)
   const record = { early: [], taken: null, waiter: null, ring: null, ringOfThread: null, readAgain: null, nextFile: null, from: 0 };
@@ -1355,7 +1395,8 @@ test('a capture is reading the ring while a renderer in another page begins an u
     // this process is in the ring's tree and idle while the capture waits: it ticks, so that a silence of the ring is a pause and not a quiet tree (the first run of
     // this test measured 2.9 s of silence in the 3 s sleep below, with the ring recording). Each tick wakes the main thread: a sched_wakeup and a sched_switch.
     // clock: a tick that keeps this process awake (a source of wakeups for the ring), a period and not a limit: nothing waits for it
-    ticking = setInterval(() => {}, 100);
+    // each tick is read on the ring's clock as it runs, so a pause is told by the ticks the ring has no event of (keyword: ring ticks)
+    ticking = setInterval(() => { ticks.push(Number(process.hrtime.bigint()) / 1e9); }, 100);
     let capturing = true;
     reading = keepKernel(pipe, process.env).finally(() => { capturing = false; });
     // the capture has taken its snapshot when its segment is begun (flight-tracefs.js writes the segment's file right after the swap)
@@ -1399,8 +1440,8 @@ test('a capture is reading the ring while a renderer in another page begins an u
     record.ring = { address: history.address, lines: history.ringLines, start: history.ringStart, end: history.ringEnd, completeFrom: history.ringCompleteFrom, segments: history.segments, cpuStarts: history.cpuStarts, onAddress: history.onAddress.events, snapshotAt, hangAt, arrivedAt, readAt: held.readAt };
     // no hole: from the first capture's snapshot to the end of the next one the ring has no silence of seconds (a ring paused for the capture has the length of the capture);
     // events the buffers overwrote are not a silence (#1305), so the segments say where a wrap begins
-    const silence = await widestSilence(next.file, snapshotAt, Number(process.hrtime.bigint()) / 1e9, wrapStartsOf(history.segments));
-    expect.soft(silence.seconds, `the widest silence of the ring after the first capture's snapshot began at ${silence.from}`).toBeLessThan(1.5);
+    const paused = await ticksOutOfRing(next.file, ticks.filter((at) => at >= snapshotAt), process.pid, wrapStartsOf(history.segments));
+    expect.soft(paused, 'the ticks of this process after the first capture\'s snapshot with no event of it in the ring between them').toEqual([]);
     record.nextFile = next.file;
     record.from = history.waiter.waits.length ? history.waiter.waits[0].at : snapshotAt;
     record.readAgain = { at: Number(process.hrtime.bigint()) / 1e9, waits: await untimedWaits(own) };
@@ -1429,6 +1470,38 @@ test('a capture is reading the ring while a renderer in another page begins an u
     await draining.catch(() => {});
     await own.close().catch(() => {});
   }
+});
+
+/** A stand-in ring: a line of thread `tid` at each time (quire#1494, keyword: ring ticks) */
+const ringOfTimes = (path, tid, times) => {
+  const line = (task, at) => `  ${task}    [001] .....   ${at.toFixed(6)}: sys_enter_epoll_pwait(epfd: 0x13)`;
+  // the ring holds the whole span: an event of another task before the first time and after the last
+  const lines = [line('kworker-7', times[0] - 1), ...times.map((at) => line(`node-${tid}`, at)), line('kworker-7', times[times.length - 1] + 1)];
+  writeFileSync(path, gzipSync(`${lines.join('\n')}\n`));
+};
+const tickRange = (from, to) => Array.from({ length: Math.round((to - from) * 10) + 1 }, (_, index) => from + index / 10);
+
+test('a tick the runner held late is no pause of the ring: each tick before and after it is in the ring (quire#1494)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // a loaded runner held the test's tick 1.8 s, and nothing of the tree ran meanwhile: the ring is quiet, not paused
+  const ticks = [10.0, 10.1, 10.2, 12.0, 12.1];
+  const ring = testInfo.outputPath('held-tick.txt.gz');
+  ringOfTimes(ring, 4242, ticks.map((at) => at + 0.001));
+  expect(await ticksOutOfRing(ring, ticks, 4242), 'every pair of ticks has an event of the thread between them').toEqual([]);
+});
+
+test('a pause of the ring shorter than the old bound is found by the ticks it lost (quire#1494)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // the ring paused from 20.35 to 20.75: the events of the ticks 20.4 to 20.7 are not in it, and the widest silence is 0.5 s
+  const ticks = tickRange(20.0, 21.0);
+  const ring = testInfo.outputPath('paused.txt.gz');
+  ringOfTimes(ring, 4242, ticks.filter((at) => at < 20.35 || at > 20.75).map((at) => at + 0.001));
+  const paused = await ticksOutOfRing(ring, ticks, 4242);
+  expect(paused.length, `the pairs of ticks with no event between them: ${JSON.stringify(paused)}`).toBe(4);
+  // and an event of another thread is not one of this one
+  const other = testInfo.outputPath('other-thread.txt.gz');
+  ringOfTimes(other, 4343, ticks.map((at) => at + 0.001));
+  expect((await ticksOutOfRing(other, ticks, 4242)).length, 'the ring holds only another thread').toBe(ticks.length - 1);
 });
 
 test('a gap where the buffers wrapped is no silence of the ring, a pause still is (#1305, CI run 47401540332: 5.18 s between the segments, the second had overwritten 3124111 of 7880038)', async ({}, testInfo) => {
