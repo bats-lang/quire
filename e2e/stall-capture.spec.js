@@ -943,8 +943,8 @@ async function otherPage(browser, title) {
 
 // A busy page captured next to another healthy page, which answers throughout and is not attached to: what makes it so is
 // what the capture chose (no renderer attached to, the other one among those it read), never how much CPU the other
-// renderer used over the window (quire#1488, keyword: window). The questions themselves make that renderer run (an
-// evaluate is a task of its, with its IPC), and its CPU is read in ticks of 10 ms, so an idle page read exactly the 0.1 s
+// renderer used over the window (quire#1488, keyword: window). The questions themselves make that renderer run (each
+// evaluate is a task it runs, with its IPC), and its CPU is read in ticks of 10 ms, so an idle page read exactly the 0.1 s
 // of FROZEN_CPU_SECONDS on a loaded runner (run 50292080857). The second page of the two cases works 40 ms of every 50
 // between its answers, so its renderer uses more than that over the window, and it still answers and is not attached to
 const healthyPages = [
@@ -974,10 +974,8 @@ for (const [title, work] of healthyPages) {
       expect(capture.native, 'the busy page is presumed busy, so no renderer is attached to').toBeUndefined();
       expect(capture.presumedBusy).toContain('presumed busy');
       expect(answered, 'the other page answered while the busy page was captured').toBeGreaterThan(2);
-      // the other page's renderer was read by the capture, and it chose not to attach to it (keyword: window)
+      // the capture read the other page's renderer, and (no native step above) attached to none (keyword: window)
       expect(capture.rendererCpu.map((process) => process.pid), 'the capture read the other renderer').toContain(other.pids[0]);
-      const attached = capture.native && Array.isArray(capture.native.renderers) ? capture.native.renderers.map((renderer) => renderer.pid) : [];
-      expect(attached, 'the other renderer was not attached to').not.toContain(other.pids[0]);
       await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
     } finally {
       await other.context.close();
