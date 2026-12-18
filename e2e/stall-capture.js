@@ -430,6 +430,8 @@ export async function rendererCpu(browser, window) {
       const profiler = earlier && process.type === 'renderer' ? profilerSeconds(threadsBefore.get(process.id), threadTicks(process.id)) : 0;
       const result = { pid: process.id, type: process.type, cpuSeconds: earlier ? +Math.max(0, process.cpuTime - earlier.cpuTime - profiler).toFixed(3) : null, overSeconds: ms === null ? null : ms / 1000 };
       if (profiler) result.profilerSeconds = profiler;
+      // what the browser counted before the profiler thread was taken off, so the take-off is read from the record (keyword: cpu record)
+      if (earlier && process.type === 'renderer') result.processSeconds = +(process.cpuTime - earlier.cpuTime).toFixed(3);
       return result;
     });
   } catch (error) {

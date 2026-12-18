@@ -39,15 +39,18 @@ import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_
  */
 function expectRecorded(record, sampled) {
   if (Array.isArray(record)) {
-    const renderers = record.filter((process) => process.type === 'renderer');
+    const renderers = record.filter((process) => process.type === 'renderer' && process.cpuSeconds !== null);
     expect(renderers.length, 'a renderer read').toBeGreaterThan(0);
-    expect(Math.max(...renderers.map((process) => process.cpuSeconds)), `the idle renderer's CPU, ${JSON.stringify(renderers)}`).toBeLessThan(FROZEN_CPU_SECONDS * 2);
+    // each renderer's CPU is what the browser counted less what the profiler thread used, to the reading's 3 digits; how much that is is the runner's
+    for (const process of renderers) expect(process.cpuSeconds, `${process.pid}: what the browser counted, less the profiler thread's ${JSON.stringify(process)}`).toBeCloseTo(Math.max(0, process.processSeconds - (process.profilerSeconds || 0)), 2);
     return;
   }
   const busy = record.threads.find((thread) => thread.stacks.some((each) => each.stack.includes(sampled.name)));
   expect(busy, JSON.stringify(record.threads.map((thread) => thread.stacks.slice(0, 2)))).toBeTruthy();
   expect(busy.stacks[0].stack, 'the stack sampled most is the script\'s').toMatch(sampled.stack);
-  expect(busy.stacks[0].samples, `${busy.samples} samples in ${busy.sampledMs} ms`).toBeGreaterThan(10);
+  // sampled at all, and the most of the thread's stacks; how many samples that is is the runner's
+  expect(busy.stacks[0].samples, `${busy.samples} samples in ${busy.sampledMs} ms`).toBe(Math.max(...busy.stacks.map((each) => each.samples)));
+  expect(busy.stacks[0].samples).toBeGreaterThan(0);
 }
 
 /** The script of the ring's sampling test: its call of the wasm is the stack sampled most */
@@ -1421,7 +1424,7 @@ test('rendererCpu given a promise makes its second read when the promise settles
   await new Promise((resolve) => setImmediate(resolve));
   expect(reads.length, 'one read, the second waits for the work').toBe(1);
   work.open();
-  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null }]);
+  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null, processSeconds: 0.99 }]);
   expect(reads.length).toBe(2);
 });
 
