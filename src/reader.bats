@@ -7029,8 +7029,10 @@ fn _opening_pages (count: Int): bool =
   if !_dating then false else if count <= 0 then false else count = !_dated_pages
 
 (* The chapter's pages are counted again, and the place kept is shown again when the count changed or the node it is kept by is no longer
-   on the page shown (each time the chapter settles, and when the last slice of a chapter made in slices is in the page) *)
-fn _recount_once (): void =
+   on the page shown (each time the chapter settles, and when the last slice of a chapter made in slices is in the page); whole: the
+   chapter just came whole into the page, so it is counted whole even when a settle's count of it while it was being made gave the
+   same number (keyword: pieces-held, quire#1508) *)
+fn _recount_as (whole: bool): void =
   (case+ reading_get() of
         | @(page, page_count, _, _) => let
             val count_now = _pages_now()
@@ -7051,9 +7053,12 @@ fn _recount_once (): void =
               val @(target_page, target_anchor) = _place_kept(page, page_count)
               val () = _measure_pagination()
             in _show_kept(target_page, target_anchor) end
-            else if moved then _show_kept(page, anchor)
-            else ()
+            else let
+              val () = (if whole then _measure_pagination() else ())
+            in if moved then _show_kept(page, anchor) else () end
           end)
+
+fn _recount_once (): void = _recount_as(false)
 
 (* ============================================================
    The slices after the first (keyword: render-slice, quire#1422)
@@ -7133,7 +7138,7 @@ in
         val () = !_count_pending := false
         val () = annot_chapter_shown(!_content_count)
         val () = annot_marks()
-        val () = _recount_once()
+        val () = _recount_as(true)
         (* the chapter is whole: the copy kept for turns is made of it, whether or not the count changed (a turn's copy of
            the chapter so far is stale; keyword: render-slice, quire#1503) *)
         val () = _copy_stale()
