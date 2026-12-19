@@ -181,13 +181,12 @@ const GOLDEN = [
 /** The giant text imported and opened on `page`, and the test's budget made after it (quire#1494, keyword: layout work): `runner` is the runner's
     clock across the steps before the budget (heldClock: a red's reads late across them); answers the book's file */
 async function openedWithBudget(page, testInfo, runner) {
-  const startedAt = runner.now();
   const file = epubFile(giantBook);
   await runner.across(async () => {
     await importFiles(page, [file], 1);
     await openBook(page, 'Giant Text');
   })();
-  Object.assign(budget, await layoutBudget(testInfo, { page, startedAt, now: runner.now }));
+  Object.assign(budget, layoutBudget(testInfo));
   expectConfigBudget(testInfo);
   return file;
 }
@@ -195,7 +194,6 @@ async function openedWithBudget(page, testInfo, runner) {
 /** Two devices of one WebDAV store with the giant text, opened on the first, and the test's budget made after it (quire#1494, keyword:
     layout work): `runner` as for openedWithBudget */
 async function devicesWithBudget(browser, testInfo, runner) {
-  const startedAt = runner.now();
   const store = stores.webdav;
   const server = store.make();
   const devices = await runner.across(async () => {
@@ -209,7 +207,7 @@ async function devicesWithBudget(browser, testInfo, runner) {
     await openBook(a.page, 'Giant Text');
     return { a, b };
   })();
-  Object.assign(budget, await layoutBudget(testInfo, { page: devices.a.page, startedAt, now: runner.now }));
+  Object.assign(budget, layoutBudget(testInfo));
   expectConfigBudget(testInfo);
   return { store, server, ...devices };
 }

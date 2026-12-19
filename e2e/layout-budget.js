@@ -17,22 +17,10 @@
 //   helpers that still size one are quire#1510).
 
 import { expect } from '@playwright/test';
-import { bareFrameMs, layoutCapped, stepExpectMs } from './helpers.js';
-
-/** What main's budget gave a layout once marks exist, in times the reading, and what is no layout (main's figures, #600) */
-const MARKED_TIMES = 2;
-const FIXED_MS = 20000;
-/** The layouts the giant-text tests do, counted from the failing run of 2026-12-08 (#600) */
-const LAYOUTS = { markedLayouts: 24, layouts: 20 };
-
-/** The waits of a test on a long chapter in columns, judged as main judged them: the layout read twice on `page`, the test's timeout made from
-    the time elapsed since `startedAt` on `now` and the layouts at the reading, and a step's wait from the reading */
-export async function layoutBudget(testInfo, { page, startedAt, now = Date.now }) {
-  const layoutMs = Math.max(await bareFrameMs(page), await bareFrameMs(page));
-  const cappedMs = layoutCapped(layoutMs);
-  const testMs = Math.max(testInfo.timeout, now() - startedAt + FIXED_MS + (LAYOUTS.layouts + MARKED_TIMES * LAYOUTS.markedLayouts) * cappedMs);
-  testInfo.setTimeout(testMs);
-  return { layoutMs, expectMs: stepExpectMs(layoutMs, 15000), testMs };
+/** The waits of a test on a long chapter in columns: none of its own (`expectMs` 0); the test's timeout is left as it is (`testMs`, for
+    the record) */
+export function layoutBudget(testInfo) {
+  return { expectMs: 0, testMs: testInfo.timeout };
 }
 
 /** The test's budget is the config's (quire#1494, keyword: layout work): none was made from the work or the runner's clock */
