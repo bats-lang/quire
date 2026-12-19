@@ -1604,6 +1604,15 @@ class StallSerial(unittest.TestCase):
             text = "test('x', async ({ page, stallWatch }, testInfo) => {\n  " + body + "\n});\n"
             self.assertEqual(len(self.found_in(text, 'evidence.spec.js')), 1, body)
 
+    def test_in_a_recorder_spec_the_watch_handed_to_a_helper_is_a_use_and_the_fixture_list_is_not(self):
+        # quire#1494: a red that uses the watch only through its site's helpers names it as an argument
+        for body in ("await startLoopHeard(page, stallWatch, testInfo);", "await endLoop(page, stallWatch);", "await use(stallWatch);"):
+            text = "test('x', async ({ page, stallWatch }, testInfo) => {\n  " + body + "\n});\n"
+            self.assertEqual(len(self.found_in(text, 'evidence.spec.js')), 1, body)
+        for fixtures in ("{ page, stallWatch }", "{ stallWatch, page }", "{ stallWatch }"):
+            text = "test('x', async (" + fixtures + ") => {\n  expect(1).toBe(1);\n});\n"
+            self.assertEqual(self.found_in(text, 'evidence.spec.js'), [], fixtures)
+
     def test_in_a_recorder_spec_a_tagged_test_that_names_none_of_them_is_found_and_one_that_names_one_is_not(self):
         found = self.found_in("test('x', { tag: '@serial' }, async () => {\n  expect(1).toBe(1);\n});\n", 'evidence.spec.js')
         self.assertEqual(len(found), 1)
