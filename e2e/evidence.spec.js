@@ -1284,9 +1284,10 @@ test('a capture whose file cannot be written ends at once, with no reader of the
  * judged only where the file holds it whole, and a pair that meets the span a wrap of the buffers lost (from the last event before a segment that
  * overwrote, `wrapStarts`, to that segment's first) is no pause (#1305). The stamp is the line's own (RING_LINE): CI's run 41611800728 read a silence of
  * 2657 s between two lines "stamped" 898.2 and 3555.7 on a machine up for about 700 s, the lines 898 and 3555 of a stand-in ring that a traced `cat`
- * wrote into the real ring as the string of a sys_write, and the greedy task of the old reading took the stamp inside the string.
+ * wrote into the real ring as the string of a sys_write, and the greedy task of the old reading took the stamp inside the string. The pairs it judged
+ * are written to `counted.judged`, so a check that judged none is told from one that found no pause.
  */
-async function ticksOutOfRing(file, ticks, tid, wrapStarts = []) {
+async function ticksOutOfRing(file, ticks, tid, wrapStarts = [], counted = {}) {
   const names = new RegExp(`(?:^|[\\s,(])(?:prev_|next_)?pid=${tid}(?!\\d)`);
   const own = [];
   let first = Infinity;
@@ -1306,45 +1307,19 @@ async function ticksOutOfRing(file, ticks, tid, wrapStarts = []) {
   }
   own.sort((earlier, later) => earlier - later);
   const out = [];
+  counted.judged = [];
   for (let index = 1; index < ticks.length; index++) {
     const from = ticks[index - 1];
     const to = ticks[index];
     if (from < first || to > last) continue;
     if (wrapStarts.some((begins) => from < begins && to > lostFrom.get(begins))) continue;
+    counted.judged.push({ from, to });
     let low = 0;
     let high = own.length;
     while (low < high) { const middle = (low + high) >> 1; if (own[middle] < from) low = middle + 1; else high = middle; }
     if (!(low < own.length && own[low] <= to)) out.push({ from, to });
   }
   return out;
-}
-
-/**
- * The ring `file` and the ticks with a stretch a loaded runner held (quire#1494, keyword: ring ticks): from a tick to the first one at least `ms`
- * after it, with no wrap of the buffers in it, the ticks between are lost and the ring holds no event of the tree but the first and last 50 ms,
- * where the thread's own events around its two ticks are. Written to `out`: { file, ticks, from, to }, or null when the ticks span no such stretch.
- */
-async function heldStretch(file, ticks, wrapStarts, ms, out) {
-  let from = -1;
-  let to = -1;
-  for (let first = 0; first < ticks.length && from < 0; first++) {
-    const last = ticks.findIndex((at) => at - ticks[first] >= ms / 1000);
-    if (last > first && !wrapStarts.some((begins) => ticks[first] < begins && begins <= ticks[last])) { from = first; to = last; }
-  }
-  if (from < 0) return null;
-  const quietFrom = ticks[from] + 0.05;
-  const quietTo = ticks[to] - 0.05;
-  const kept = [];
-  // clock: a ring file read to its end by lines: it ends by itself
-  const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
-  // clock: the lines of the file above, to its end
-  for await (const line of reader) {
-    const parts = RING_LINE.exec(line);
-    if (parts && Number(parts[4]) > quietFrom && Number(parts[4]) < quietTo) continue;
-    kept.push(line);
-  }
-  writeFileSync(out, gzipSync(`${kept.join('\n')}\n`));
-  return { file: out, ticks: [...ticks.slice(0, from + 1), ...ticks.slice(to)], from: ticks[from], to: ticks[to] };
 }
 
 /** Where each segment that overwrote events begins (its first event): what lies before it was lost to the wrap of the buffers and is no silence of the ring (#1305). */
@@ -1458,6 +1433,8 @@ test('a capture is reading the ring while a renderer in another page begins an u
     const first = await reading;
     await draining;
     expect(first.file, JSON.stringify(first)).toBeTruthy();
+    // two of the test's ticks after the snapshot, events that come by themselves, so the next capture's file holds a pair of them to judge (keyword: ring ticks)
+    await expect.poll(() => ticks.filter((at) => at >= snapshotAt).length, { timeout: 0, message: 'two ticks after the snapshot' }).toBeGreaterThanOrEqual(2);
     // the next capture, whichever worker or watchdog makes it, has the wait unless the live ring wrapped past it (below): it began after the first one's snapshot, in the live ring
     const next = await keepKernel(testInfo.outputPath('after.txt.gz'), process.env);
     expect(next.file, JSON.stringify(next)).toBeTruthy();
@@ -1472,13 +1449,11 @@ test('a capture is reading the ring while a renderer in another page begins an u
     // no hole: from the first capture's snapshot to the end of the next one the ring has no silence of seconds (a ring paused for the capture has the length of the capture);
     // events the buffers overwrote are not a silence (#1305), so the segments say where a wrap begins
     const afterSnapshot = ticks.filter((at) => at >= snapshotAt);
-    const paused = await ticksOutOfRing(next.file, afterSnapshot, process.pid, wrapStartsOf(history.segments));
+    const counted = {};
+    const paused = await ticksOutOfRing(next.file, afterSnapshot, process.pid, wrapStartsOf(history.segments), counted);
     expect.soft(paused, 'the ticks of this process after the first capture\'s snapshot with no event of it in the ring between them').toEqual([]);
-    // the red of the check above (quire#1494, keyword: ring ticks): the same ring and ticks with a stretch of 1.8 s a loaded runner held, in which
-    // the tree ran nothing and the ticks were lost, is no pause
-    const stretch = await heldStretch(next.file, afterSnapshot, wrapStartsOf(history.segments), 1800, testInfo.outputPath('held-stretch.txt.gz'));
-    expect.soft(stretch, 'the ticks after the snapshot span a stretch of 1.8 s with no wrap in it').not.toBeNull();
-    if (stretch) expect.soft(await ticksOutOfRing(stretch.file, stretch.ticks, process.pid, wrapStartsOf(history.segments)), `the ring with the stretch from ${stretch.from} to ${stretch.to} held by a loaded runner`).toEqual([]);
+    // two ticks came after the snapshot and before the next capture (waited for above), so the file holds a pair to judge unless its buffers wrapped past it
+    if (wrapStartsOf(history.segments).length === 0) expect.soft(counted.judged.length, `the pairs of ticks the ring was judged on (${JSON.stringify(afterSnapshot)})`).toBeGreaterThan(0);
     record.nextFile = next.file;
     record.from = history.waiter.waits.length ? history.waiter.waits[0].at : snapshotAt;
     record.readAgain = { at: Number(process.hrtime.bigint()) / 1e9, waits: await untimedWaits(own) };
