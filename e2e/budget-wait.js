@@ -20,8 +20,9 @@ export const testBegan = (testInfo) => {
   return began.get(testInfo);
 };
 
-/** The time (Date.now() scale) at which the test's budget ends, less the margin; it follows `test.setTimeout`, which a test may call after it began. */
-export const budgetEnd = (testInfo) => testBegan(testInfo) + testInfo.timeout - BUDGET_MARGIN_MS;
+/** The time (Date.now() scale) at which the test's budget ends, less the margin; it follows `test.setTimeout`, which a test may call after it began.
+    A timeout of 0 is none (Playwright's), so the budget never ends. */
+export const budgetEnd = (testInfo) => (testInfo.timeout ? testBegan(testInfo) + testInfo.timeout - BUDGET_MARGIN_MS : Infinity);
 
 /**
  * Waits until `ready()` gives a value other than undefined, woken by `subscribe(wake)` (an event: a file written, a capture ended; it returns the function
@@ -120,4 +121,24 @@ export async function eventOf(testInfo, emitter, event, what, failOn, where) {
 /** Calls `done(status, signal)` when the child has closed: the event a caller turns into a wait with `gate` or `untilEvent`. */
 export function whenEnded(child, done) {
   child.on('close', done);
+}
+
+/** An event the test holds open and lets go (quire#1494, keyword: event-order): `promise` settles only on `release()` */
+export function held() {
+  let release = null;
+  const promise = new Promise((resolve) => { release = resolve; });
+  return { promise, release };
+}
+
+/**
+ * A stand-in for the runner's clock across a step that a loaded runner held `ms` (quire#1494, keyword: event-order): `now()` reads `ms` behind
+ * the real clock until the step given to `across` has ended, and the real clock after it, so on this clock the step took `ms` more. No sleep:
+ * a red holds its own step open this long on it. A judgement by elapsed time (main's) read it and failed; whileHeld reads no clock.
+ */
+export function heldClock(ms) {
+  let behind = ms;
+  return {
+    now: () => Date.now() - behind,
+    across: (step) => async (...args) => { try { return await step(...args); } finally { behind = 0; } },
+  };
 }
