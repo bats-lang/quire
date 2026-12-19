@@ -15,11 +15,12 @@ for (const [name, paragraphs] of [['small', 5], ['large', 4000]]) {
     await start(page);
     await readBook(page, { title: `Faces ${name}`, author: 'Font Tests', rawChapters: chapters(1, paragraphs) });
     await openSettings(page);
-    const before = await counted(page);
-    // the count as of the first frame after the click: a frame callback asked in the click's capture phase
+    // the count as the click comes and as of the first frame after it: a frame callback asked in the click's capture phase
     await page.evaluate(() => {
+      window.countedAtClick = null;
       window.countedAtFrame = null;
       document.addEventListener('click', () => {
+        window.countedAtClick = Number(document.getElementById('reader').getAttribute('data-counted'));
         requestAnimationFrame(() => { window.countedAtFrame = Number(document.getElementById('reader').getAttribute('data-counted')); });
       }, { capture: true, once: true });
     });
@@ -37,6 +38,7 @@ for (const [name, paragraphs] of [['small', 5], ['large', 4000]]) {
     await expect.poll(() => counted(page), { timeout: 0, message: 'the face that arrived counts the chapter again' }).toBeGreaterThan(opened);
     await dialog(page, 'Reading settings').getByRole('button', { name: 'Inter', exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.countedAtFrame), { timeout: 0 }).not.toBeNull();
+    const before = await page.evaluate(() => window.countedAtClick);
     const atFrame = await page.evaluate(() => window.countedAtFrame);
     console.log(`${name}: counted ${before} before the tap, ${atFrame} at the first frame, ${await counted(page)} now`);
     // a chapter of a few nodes is laid out whole at once (it is one slice, and counting it is short); a chapter of many is
