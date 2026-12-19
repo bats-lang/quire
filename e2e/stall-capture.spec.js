@@ -156,8 +156,8 @@ async function frozen(pids, during) {
 }
 
 /**
- * What a capture of a busy page holds: gdb was never attached to a renderer that used CPU. The capture chose busy by FROZEN_CPU_SECONDS over the
- * reading it records, so a check of that reading against the same constant is the capture's choice again (quire#1493, keyword: cpu record)
+ * What a capture of a busy page holds: gdb was never attached to a renderer whose main thread was runnable. The capture decides that by
+ * `busyRenderers` (quire#1493, keyword: runnable reads), and the spec judges what it chose (keyword: cpu record)
  */
 function expectBusyNotFrozen(capture) {
   expectRecorded(capture);
@@ -1441,7 +1441,8 @@ test('rendererCpu given a promise makes its second read when the promise settles
   await new Promise((resolve) => setImmediate(resolve));
   expect(reads.length, 'one read, the second waits for the work').toBe(1);
   work.open();
-  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null, processSeconds: 0.99, profilerThreads: 0 }]);
+  // the stand-in renderer is this process, whose main thread reads its own state while it runs: one read, at the promise's end (keyword: runnable reads)
+  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null, processSeconds: 0.99, profilerThreads: 0, mainThreadStates: 'R' }]);
   expect(reads.length).toBe(2);
 });
 

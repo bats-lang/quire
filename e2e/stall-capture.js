@@ -75,13 +75,13 @@ const TIMEOUT_MARGIN_MS = 15000;
 // command that can never answer (a frozen renderer's gdb, stack tools, /proc reads) has a limit, so a capture never hangs the run; a command that ends by itself (dmesg,
 // readelf, dpkg, the version calls, gzip) has none: its exit is the event (quire#1445)
 const CPU_WINDOW_MS = 1000;             // the renderers' CPU time is read over this long
-// A renderer is frozen, not busy, when it used less CPU than this over
-// CPU_WINDOW_MS. Measured here (a 2 s window, Chrome headless shell): a
+// What a frozen renderer's CPU is under over CPU_WINDOW_MS; the capture does not decide by it (a starved busy renderer is under it too): it decides by
+// the main thread's state (quire#1493, keyword: runnable reads). Measured here (a 2 s window, Chrome headless shell): a
 // renderer in a synchronous loop used 0.98 s of CPU per second, an idle
 // one and a SIGSTOPped one 0 s, and the frozen renderers of #575 and #591
 // 0 s and 0.02 s. A page that is only slow (heavy layout: pathological.spec.js,
-// #522's 15 s layout, a loaded runner) spends about a second a second, so it
-// is far above this and is not attached to.
+// #522's 15 s layout, a loaded runner) spends about a second a second, and
+// its main thread is runnable, so it is not attached to.
 export const FROZEN_CPU_SECONDS = 0.1;
 const GDB_SECONDS = 15;                 // the backtraces: `timeout` ends gdb after this plus CORE_SECONDS (and kills it 1 s later)
 // A core file of each frozen renderer is written by the same gdb, after the
@@ -391,12 +391,17 @@ export function mainThreadState(pid, root = '/proc') {
   }
 }
 
+/** How many reads of a main thread's state found it runnable (R). */
+const runnableReads = (letters) => [...(letters || '')].filter((letter) => letter === 'R').length;
+
 /**
  * The renderers of a reading (`rendererCpu`) that are busy, not frozen, when their page does not answer: the one decision `capture` makes of it
- * (keyword: runnable reads)
+ * (keyword: runnable reads). A renderer is busy when its main thread was runnable (R) at more than half of the reads: a thread that runs script is
+ * runnable whether the runner gives it the CPU or makes it wait for it, so how much CPU it got does not decide. A frozen one waits (S, D) or is
+ * stopped (T), and is runnable only while it handles a signal (V8's profiler signals the main thread: flight-watchdog.js, WAIT_CPU_SECONDS)
  */
 export function busyRenderers(renderers) {
-  return renderers.filter((process) => process.cpuSeconds >= FROZEN_CPU_SECONDS);
+  return renderers.filter((process) => 2 * runnableReads(process.mainThreadStates) > (process.mainThreadStates || '').length);
 }
 
 /** Each thread of a process, tid -> { comm, ticks } (user + system), from /proc/<pid>/task (`root` is /proc). A process that is gone throws. */
@@ -995,9 +1000,9 @@ async function captureArmed(page, armed, reason, browser, save, scope, corePathF
       // to a page that is frozen, which is a failing test anyway)
       const renderers = processes.filter((process) => process.type === 'renderer' && process.cpuSeconds !== null);
       const busy = busyRenderers(renderers);
-      result.frozenBelowCpuSeconds = FROZEN_CPU_SECONDS;
+      result.busyWhenRunnable = `more than half of ${MAIN_THREAD_READS} reads of the main thread's state over ${CPU_WINDOW_MS / 1000} s`;
       if (busy.length) {
-        result.presumedBusy = `renderer ${busy.map((process) => `${process.pid} used ${process.cpuSeconds} s of CPU`).join(', ')} over ${CPU_WINDOW_MS / 1000} s, so the page is presumed busy, not frozen, and nothing is attached`;
+        result.presumedBusy = `renderer ${busy.map((process) => `${process.pid}'s main thread was runnable at ${runnableReads(process.mainThreadStates)} of ${process.mainThreadStates.length} reads (${process.cpuSeconds} s of CPU)`).join(', ')} over ${CPU_WINDOW_MS / 1000} s, so the page is presumed busy, not frozen, and nothing is attached`;
       } else if (renderers.length) {
         // everything /proc holds of the frozen processes is read now, before the rings and the native step, which take tens of seconds
         // and outlast the test: a context that closes under them takes the renderers, and a read made after finds /proc/<pid> gone
