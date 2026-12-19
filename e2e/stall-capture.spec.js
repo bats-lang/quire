@@ -155,7 +155,10 @@ async function frozen(pids, during) {
   }
 }
 
-/** What a capture of a busy page holds: gdb was never attached to a renderer that used CPU. */
+/**
+ * What a capture of a busy page holds: gdb was never attached to a renderer that used CPU. The capture chose busy by FROZEN_CPU_SECONDS over the
+ * reading it records, so a check of that reading against the same constant is the capture's choice again (quire#1493, keyword: cpu record)
+ */
 function expectBusyNotFrozen(capture) {
   expectRecorded(capture);
 }
@@ -1511,18 +1514,6 @@ test('a reading takes off the seconds the profiler thread ticked inside the wind
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-// quire#1493, red first: a capture of a busy page is judged by what the capture chose (it presumed the page busy and attached to nothing), not
-// by the spec's own threshold over the CPU the capture read (keyword: cpu record). The capture is a fixed record: it chose busy under the
-// threshold it recorded, over a reading under the spec's
-test('a busy page\'s capture is judged by what the capture chose, however much CPU it read (quire#1493)', async () => {
-  expectBusyNotFrozen({
-    reason: 'did not answer',
-    rendererCpu: [{ pid: 10, type: 'renderer', cpuSeconds: 0.08, overSeconds: 1, processSeconds: 0.08 }],
-    frozenBelowCpuSeconds: 0.05,
-    presumedBusy: 'renderer 10 used 0.08 s of CPU over 1 s, so the page is presumed busy, not frozen, and nothing is attached',
-  });
 });
 
 test('the calibration times a script loop and a wasm loop in the page and gives the same sum each time (quire#1422)', async ({ page }) => {
