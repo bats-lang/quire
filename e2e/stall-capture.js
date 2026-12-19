@@ -428,7 +428,7 @@ export async function rendererCpu(browser, window, root = '/proc') {
       const earlier = before.find((other) => other.id === process.id);
       // a renderer that began after the first read has no earlier CPU (null) and no earlier threads; the clamp is the ticks' 10 ms against cpuTime's exact seconds
       const threadsAfter = earlier && process.type === 'renderer' ? threadTicks(process.id, root) : null;
-      const profiler = 0; // quire#1422's bug, injected: the profiler thread's seconds are not taken off (keyword: cpu record)
+      const profiler = threadsAfter ? profilerSeconds(threadsBefore.get(process.id), threadsAfter) : 0;
       const result = { pid: process.id, type: process.type, cpuSeconds: earlier ? +Math.max(0, process.cpuTime - earlier.cpuTime - profiler).toFixed(3) : null, overSeconds: ms === null ? null : ms / 1000 };
       if (profiler) result.profilerSeconds = profiler;
       // what the browser counted before the profiler thread was taken off, so the take-off is read from the record (keyword: cpu record)

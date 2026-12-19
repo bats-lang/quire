@@ -1401,9 +1401,9 @@ test('the CPU the profiler thread used is not the renderer\'s: a renderer that o
 const WORKER_OF_STEPS = `(() => { const worker = new Worker(URL.createObjectURL(new Blob(['let x = 1; for (let i = 0; i < 1e9; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0; postMessage(x);']))); worker.onmessage = () => window.workerFinished(); })()`;
 
 // quire#1422, red first: the ring's profiler category starts V8's profiler thread in every renderer; the CPU of a renderer that does nothing must not hold it.
-// The browser is one of the test's own, with the ring's categories on; `rendererCpu` is what the stall watch reads. A rendererCpu that does not take the
-// profiler thread off reads the 0.1 to 0.15 s a second the profiler used as the page's, and an idle renderer is over FROZEN_CPU_SECONDS.
-test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running, uses less CPU than a renderer that is busy (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
+// The browser is one of the test's own, with the ring's categories on; `rendererCpu` is what the stall watch reads. How much CPU the runner gives the
+// profiler thread is not judged here (quire#1493): that the take-off is made is the stand-in test's below, on ticks it sets.
+test('an idle renderer under Chrome\'s ring has V8\'s profiler thread, its reading is what the browser counted less that thread\'s, and a renderer that runs 1e9 steps is over 0.5 s (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
   desktopOnly(testInfo);
   const browser = await playwright.chromium.launch(launchOptions);
   try {
