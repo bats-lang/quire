@@ -24,8 +24,9 @@ import { test, expect } from './fixtures.js';
 import { writeFileSync } from 'node:fs';
 import {
   start, epubFile, importFiles, card, toLibrary, reload, bookPage, dialog, marks, selectionButton,
-  librarySettings, settingsButton, restoreInput, exportedBackup, openReadingSettings, readingSettings, indicator,
+  librarySettings, settingsButton, restoreInput, exportedBackup, openReadingSettings, readingSettings, indicator, control,
 } from './helpers.js';
+import { timersDrained } from './quiet.js';
 import { layoutBudget } from './layout-budget.js';
 import { stores, NOON, minutesLater, hiddenSync, unexpected, painted } from './sync-devices.js';
 
@@ -298,6 +299,98 @@ test('places stored by the build that made the cuts paint the same words now', a
   expect(errors).toEqual([]);
 });
 
+
+// A reader's action on the giant text is answered without waiting for a build of the whole chapter (quire#1507, keyword:
+// layout-held). Chrome lays the chapter out whole, in one task, when the app makes its DOM anew: a render of it (the
+// page's own) or a clone of it (the copy kept for turns). The test holds such a build open: once armed, the first node
+// appended into the page, or a clone of the page, asks a URL the test answers only when it lets the hold go (a
+// synchronous request, so the task that builds the chapter, and would lay it out, does not end). An action whose answer
+// waits for such a build is never answered while it is held, however fast the runner; one that does not is answered,
+// however slow, since every wait from the arming on has the test's own budget (timeout: 0); the setup before it keeps the
+// limits of its helpers. A layout forced in an action's own task (the measure of a choice of columns, quire#1508) is no
+// build and is not held. Then the hold is shown to be live: opening the chapter again builds it, the build is held, and
+// the opening is answered once the test lets it go.
+test('a search, a go to, a close, a selection, a Highlight click and Back to library on the giant text are answered while a build of the chapter is held (quire#1507)', async ({ page }) => {
+  let release;
+  const released = new Promise(resolve => { release = resolve; });
+  let held = 0;
+  await page.context().route('**/quire-1507-held-layout', async route => {
+    held++;
+    await released;
+    await route.fulfill({ status: 204, body: '' });
+  });
+  await page.addInitScript(() => {
+    window.__layoutHoldArmed = false;
+    const hold = () => {
+      window.__layoutHoldArmed = false;
+      const request = new XMLHttpRequest();
+      request.open('GET', '/quire-1507-held-layout', false);
+      request.send();
+    };
+    // armed only once the book is open, so the page (made with the reader, kept for the app's life) is there
+    const inPage = node => document.getElementById('page').contains(node);
+    const clone = Node.prototype.cloneNode;
+    Node.prototype.cloneNode = function (deep) {
+      if (window.__layoutHoldArmed && this.id === 'page') hold();
+      return clone.call(this, deep);
+    };
+    const append = Node.prototype.appendChild;
+    Node.prototype.appendChild = function (child) {
+      if (window.__layoutHoldArmed && inPage(this)) hold();
+      return append.call(this, child);
+    };
+  });
+  const errors = await start(page);
+  await importFiles(page, [epubFile(giantBook)], 1);
+  await openBook(page, 'Giant Text');
+  // two columns, as the test of the columns that ran out of its time on a runner (quire#1506)
+  await openReadingSettings(page, 'Page');
+  await readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'Two', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(readingSettings(page)).toBeHidden({ timeout: 0 });
+  await expect.poll(() => indicator(page).textContent(), { timeout: 0 }).toMatch(/pages 1–2 of/);
+  // armed once the columns are chosen: a build that would come after it is held. The copy kept for turns, made a moment
+  // after the page changed, may come before or after; the go to's render of the chapter, where an app makes one, comes
+  // after, so such an app is held at the go to at the latest
+  await page.evaluate(() => { window.__layoutHoldArmed = true; });
+  const cuts = await pieces(page);
+  expect(cuts.length).toBeGreaterThanOrEqual(3);
+  const target = cuts[1].first[1];
+  // a search, and its result gone to: the page shows another place of the chapter it holds
+  await page.keyboard.press('/');
+  const box = searchPanel(page).getByRole('searchbox', { name: 'Search in book' });
+  await expect(box, 'the search is answered while a build of the chapter is held').toBeFocused({ timeout: 0 });
+  await box.fill(target);
+  await expect(searchPanel(page).getByRole('status'), 'the search is answered while a build of the chapter is held').toHaveText('1 result', { timeout: 0 });
+  await searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first().click();
+  await expect(searchPanel(page), 'the go to is answered while a build of the chapter is held').toBeHidden({ timeout: 0 });
+  await expect.poll(async () => (await marks(page)).size, { timeout: 0, message: 'the hit is marked while a build of the chapter is held' }).toBe(1);
+  // the close
+  await searchBar(page).getByRole('button', { name: 'Close search' }).click();
+  await expect(searchBar(page), 'the close is answered while a build of the chapter is held').toBeHidden({ timeout: 0 });
+  await expect.poll(async () => (await marks(page)).size, { timeout: 0, message: 'the hit is unmarked while a build of the chapter is held' }).toBe(0);
+  // a selection, and the Highlight click
+  const quote = await selectWords(page, target, cuts[1].first[2]);
+  await expect(selectionButton(page, 'Highlight'), 'the selection is answered while a build of the chapter is held').toBeVisible({ timeout: 0 });
+  await selectionButton(page, 'Highlight').click();
+  await expect.poll(async () => (await marks(page)).size, { timeout: 0, message: 'the Highlight click is answered while a build of the chapter is held' }).toBe(1);
+  await expect.poll(() => paintedTexts(page), { timeout: 0 }).toEqual([quote]);
+  // what the actions began has ended, and none of it built the chapter anew
+  await timersDrained(page, { timeout: 0 });
+  // Back to library, on the bar the actions above left up
+  await expect(control(page, 'Previous page'), 'the bars are up while a build of the chapter is held').toBeVisible({ timeout: 0 });
+  await page.getByRole('button', { name: 'Back to library' }).click();
+  await expect(card(page, 'Giant Text'), 'Back to library is answered while a build of the chapter is held').toBeVisible({ timeout: 0 });
+  // the hold is live: opening the chapter again builds it, and the build is held until the test lets it go. The click is
+  // not awaited first: a build begun in the task of one of its input events holds the event's answer, which the click waits for
+  const opening = card(page, 'Giant Text').click();
+  await expect.poll(() => held, { timeout: 0, message: 'the opening\'s build of the chapter is held' }).toBe(1);
+  release();
+  await opening;
+  await expect(indicator(page)).toContainText(/pages \d+–\d+ of/, { timeout: 0 });
+  await expect.poll(() => paintedTexts(page), { timeout: 0 }).toEqual([quote]);
+  expect(errors).toEqual([]);
+});
 
 // A blank text of 64 KiB or more between the page's blocks makes no element,
 // but takes the numbers its pieces would (render's _skip_spans), and search and
