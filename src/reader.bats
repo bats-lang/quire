@@ -7201,8 +7201,9 @@ fun _slice_tick {fuel:nat} .<fuel>. (fuel: int fuel): void =
   else $P.finish<Int>($P.and_then<Int><Int>($P.vow($TM.timer_set(0)), llam(_) => $P.ret<Int>(if _slice_run() > 0 then 1 else 0)),
     llam(more) => if more > 0 then _slice_tick(fuel - 1) else ())
 
-(* The first slice is in the page and shown: the others follow *)
-fn _slice_kick (): void = if !_count_pending then _slice_tick(100000000) else ()
+(* The first slice is in the page: the others follow once a frame has shown it, so the count the last one makes comes after the
+   first page is drawn, however fast the slices run (keyword: render-slice, pieces-held, quire#1508) *)
+fn _slice_kick (): void = if !_count_pending then $P.finish<Int>($TM.animation_frame(), llam(_) => _slice_tick(100000000)) else ()
 
 (* What the reader asked for while a jump's chapter was still loading (keyword: reader-moved, quire#1318): the jump lands
    on it, in the layout the load made, not on the page it was going to. The page of a Home or an End (_jump_wish, -1
