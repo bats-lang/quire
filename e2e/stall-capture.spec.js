@@ -1551,7 +1551,7 @@ test('a renderer whose main thread stays runnable is busy however little CPU it 
 // runnable at every read (the handler, or the wait for a CPU to run it on, on a loaded runner), but the kernel counts each sleep. A thread that runs
 // script never sleeps, however long the runner keeps it from the CPU (keyword: main thread sleeps). The stand-in /proc gives each read the state and
 // the count of sleeps the test set for that step
-test('a frozen main thread that the profiler keeps runnable at every read is frozen, by the sleeps the kernel counts, and a starved busy one, or one that began a few sleeps, is busy (quire#1493)', async () => {
+test('a frozen main thread that the profiler keeps runnable at every read is frozen, by the sleeps the kernel counts, and a starved busy one, or one that began twice the sleeps measured of a busy loop, is busy (quire#1493)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
   const thread = (pid, state, sleeps) => {
     mkdirSync(`${root}/${pid}/task/${pid}`, { recursive: true });
@@ -1564,16 +1564,17 @@ test('a frozen main thread that the profiler keeps runnable at every read is fro
   try {
     // 10 runs script on a loaded runner (runnable, never asleep, 0.05 s of CPU); 20 is frozen under the profiler (runnable at every read, asleep
     // 500 times between them, 0.02 s of CPU); 30 is frozen with no profiler (asleep, no sleep begun in the window); 40 is stopped; 50 runs script and
-    // began 9 sleeps (the most main-thread-sleeps.js measured of a busy loop, in the window where V8's profiler started)
-    const states = { 10: 'RRRRRRRRRR', 20: 'RRRRRRRRRR', 30: 'SSSSSSSSSS', 40: 'TTTTTTTTTT', 50: 'RRRRRRRRRR' };
-    const sleeps = { 10: () => 23, 20: (step) => 8604 + 500 * (step + 1), 30: () => 21, 40: () => 5, 50: (step) => (step < 0 ? 40 : 49) };
-    const cpu = { 10: 0.05, 20: 0.02, 30: 0, 40: 0, 50: 0.9 };
-    const pids = [10, 20, 30, 40, 50];
+    // began 194 sleeps, and 60 is frozen under the profiler and began 1200: twice the most main-thread-sleeps.js measured of a busy loop (97, with 4
+    // spinning programs a CPU) and half the least of a hung page (2401), so the bound keeps a factor of 2 from each
+    const states = { 10: 'RRRRRRRRRR', 20: 'RRRRRRRRRR', 30: 'SSSSSSSSSS', 40: 'TTTTTTTTTT', 50: 'RRRRRRRRRR', 60: 'RRRRRRRRRR' };
+    const sleeps = { 10: () => 23, 20: (step) => 8604 + 500 * (step + 1), 30: () => 21, 40: () => 5, 50: (step) => (step < 0 ? 40 : 234), 60: (step) => (step < 0 ? 300 : 1500) };
+    const cpu = { 10: 0.05, 20: 0.02, 30: 0, 40: 0, 50: 0.9, 60: 0.03 };
+    const pids = [10, 20, 30, 40, 50, 60];
     let reads = 0;
     const browser = { newBrowserCDPSession: async () => ({ send: async () => { reads += 1; return { processInfo: pids.map((id) => ({ id, type: 'renderer', cpuTime: reads === 1 ? 10 : 10 + cpu[id] })) }; }, detach: async () => {} }) };
     for (const pid of pids) thread(pid, '?', sleeps[pid](-1));
     const reading = await rendererCpu(browser, async (step) => { for (const pid of pids) thread(pid, states[pid][step], sleeps[pid](step)); }, root);
-    expect(reading.map((process) => process.mainThreadSleeps), 'the sleeps each main thread began in the window').toEqual([0, 5000, 0, 0, 9]);
+    expect(reading.map((process) => process.mainThreadSleeps), 'the sleeps each main thread began in the window').toEqual([0, 5000, 0, 0, 194, 1200]);
     expect(busyRenderers(reading).map((process) => process.pid), `the busy renderers of ${JSON.stringify(reading)}`).toEqual([10, 50]);
   } finally {
     rmSync(root, { recursive: true, force: true });
