@@ -13,7 +13,7 @@
 
 import { test, expect } from './fixtures.js';
 import { styledLong } from './book-css-books.js';
-import { start, readBook, place, bookPage, chapters, clickControl, rawMouse, clockNow, pauseClock, expectMoment, placeChanged, touchPath, straight } from './helpers.js';
+import { start, readBook, importFiles, epubFile, openBook, indicator, place, bookPage, chapters, clickControl, rawMouse, clockNow, pauseClock, expectMoment, placeChanged, touchPath, straight } from './helpers.js';
 
 const book = (title, rtl = false) => ({ title, author: 'Turn Tests', rawChapters: chapters(2, 20), rtl });
 
@@ -219,6 +219,31 @@ test.describe('a page turn on a long chapter, as work', () => {
     await watchAdded(page);
     await page.keyboard.press('ArrowRight');
     expect(await addedParagraphs(page)).toBeGreaterThan(100);
+  });
+
+  // The kept copy is of the whole chapter (quire#1503; keywords: turn work, render-slice): a copy made while the rest of the
+  // chapter is still to come is stale when its last slice is in, and is made again a moment later, inside the next turn. The
+  // slices after the first are held by the page's clock, paused before the book is opened; the clock is then run past the
+  // moment a copy is made (300 ms) with one slice run and the rest held, as a slow runner's late slices are
+  test('no copy is kept while the chapter is still being made, and the copy kept once it is whole adds no paragraph to a turn (quire#1503)', async ({ page }) => {
+    await start(page);
+    const opts = { title: 'A Chapter in Slices', author: 'Turn Tests', rawChapters: chapters(2, 900) };
+    await importFiles(page, [epubFile(opts)], 1);
+    await page.clock.install();
+    await pauseClock(page);
+    await openBook(page, opts.title, { asOpened: true });
+    await expect(indicator(page), 'the count is held: the place alone, no total').toHaveText(/^Chapter 1\s· pages? 1 in chapter\s*$/);
+    // each timer due fires once, and those it sets are left for later: the next slice is held
+    await page.clock.fastForward(400);
+    await expect(indicator(page), 'the slices are held').toHaveText(/^Chapter 1\s· pages? 1 in chapter\s*$/);
+    expect(await page.locator('[aria-hidden="true"] p').count(), 'a copy of the chapter so far').toBe(0);
+    await page.clock.resume();
+    await expect.poll(() => page.locator('[aria-hidden="true"] p').count()).toBe(900);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await watchAdded(page);
+    await page.keyboard.press('ArrowRight');
+    expect(await addedParagraphs(page)).toBe(0);
+    await expect.poll(async () => (await place(page)).p).toBe(2);
   });
 });
 
