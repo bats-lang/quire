@@ -156,8 +156,8 @@ async function frozen(pids, during) {
 }
 
 /**
- * What a capture of a busy page holds: gdb was never attached to a renderer whose main thread was runnable. The capture decides that by
- * `busyRenderers` (quire#1493, keyword: runnable reads), and the spec judges what it chose (keyword: cpu record)
+ * What a capture of a busy page holds: gdb was never attached to a renderer whose main thread ran script (slept none of the window). The capture decides that by
+ * `busyRenderers` (quire#1493, keyword: main thread sleeps), and the spec judges what it chose (keyword: cpu record)
  */
 function expectBusyNotFrozen(capture) {
   expectRecorded(capture);
@@ -1441,7 +1441,7 @@ test('rendererCpu given a promise makes its second read when the promise settles
   await new Promise((resolve) => setImmediate(resolve));
   expect(reads.length, 'one read, the second waits for the work').toBe(1);
   work.open();
-  // the stand-in renderer is this process, whose main thread reads its own state while it runs: one read, at the promise's end (keyword: runnable reads)
+  // the stand-in renderer is this process, whose main thread reads its own state while it runs: one read, at the promise's end (keyword: main thread sleeps)
   // how many times this process's main thread slept while the test held the window is its event loop's, so the count is any number (keyword: main thread sleeps)
   expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null, processSeconds: 0.99, profilerThreads: 0, mainThreadStates: 'R', mainThreadSleeps: expect.any(Number) }]);
   expect(reads.length).toBe(2);
@@ -1519,9 +1519,9 @@ test('a reading takes off the seconds the profiler thread ticked inside the wind
 });
 
 // quire#1493, red first: whether the renderer of a page that does not answer is busy or frozen is what `capture` decides, by `busyRenderers`, before it
-// attaches gdb. A renderer that runs script is runnable (R) whether the runner gives it the CPU or makes it wait for it, and a frozen one waits (S) or is
-// stopped (T) however long its profiler's signals take to handle (keyword: runnable reads). The stand-in /proc gives each read of the main thread the state
-// the test set for that step, and the stand-in browser counts the CPU a starved busy renderer and a profiled frozen one were measured at
+// attaches gdb. A renderer that runs script is runnable (R) and never sleeps whether the runner gives it the CPU or makes it wait for it, and a frozen one
+// sleeps, or waits (S) or is stopped (T) (keyword: main thread sleeps). The stand-in /proc gives each read of the main thread the state and the sleeps the test
+// set for that step, and the stand-in browser counts the CPU a starved busy renderer and a profiled frozen one were measured at
 test('a renderer whose main thread stays runnable is busy however little CPU it got, and one that waits is frozen however much it used (quire#1493)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
   const thread = (pid, state, sleeps) => {

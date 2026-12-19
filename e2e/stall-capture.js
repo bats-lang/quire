@@ -76,7 +76,7 @@ const TIMEOUT_MARGIN_MS = 15000;
 // readelf, dpkg, the version calls, gzip) has none: its exit is the event (quire#1445)
 const CPU_WINDOW_MS = 1000;             // the renderers' CPU time is read over this long
 // What a frozen renderer's CPU is under over CPU_WINDOW_MS; the capture does not decide by it (a starved busy renderer is under it too): it decides by
-// the main thread's state (quire#1493, keyword: runnable reads). Measured here (a 2 s window, Chrome headless shell): a
+// the sleeps of the main thread (quire#1493, keyword: main thread sleeps). Measured here (a 2 s window, Chrome headless shell): a
 // renderer in a synchronous loop used 0.98 s of CPU per second, an idle
 // one and a SIGSTOPped one 0 s, and the frozen renderers of #575 and #591
 // 0 s and 0.02 s. A page that is only slow (heavy layout: pathological.spec.js,
@@ -378,7 +378,7 @@ const TICKS_PER_SECOND = 100; // USER_HZ, 100 on Linux for every architecture th
 // of flight-recorder.js): about 0.1 to 0.15 s of CPU a second in a renderer that does nothing. That is the recorder's own cost, not the page's, so it is not the
 // page's CPU: a renderer that used only that is idle (a frozen page, a page that waits), as it was before the recorder held the category.
 const PROFILER_THREAD = /^v8:Prof/;
-// How many times a reading reads the state of each renderer's main thread over its window (keyword: runnable reads)
+// How many times a reading reads the state of each renderer's main thread over its window (keyword: main thread sleeps)
 export const MAIN_THREAD_READS = 10;
 
 /** The state letter of a process's main thread (the leader, /proc/<pid>/stat: R runnable, S or D waiting, T stopped), or ? when it cannot be read. `root` is /proc. */
@@ -404,17 +404,16 @@ export function mainThreadSleeps(pid, root = '/proc') {
   }
 }
 
-/** How many reads of a main thread's state found it runnable (R). */
-const runnableReads = (letters) => [...(letters || '')].filter((letter) => letter === 'R').length;
-
 /**
  * The renderers of a reading (`rendererCpu`) that are busy, not frozen, when their page does not answer: the one decision `capture` makes of it
- * (keyword: runnable reads). A renderer is busy when its main thread was runnable (R) at more than half of the reads: a thread that runs script is
- * runnable whether the runner gives it the CPU or makes it wait for it, so how much CPU it got does not decide. A frozen one waits (S, D) or is
- * stopped (T), and is runnable only while it handles a signal (V8's profiler signals the main thread: flight-watchdog.js, WAIT_CPU_SECONDS)
+ * (keyword: main thread sleeps). A renderer is busy when its main thread began no sleep over the window and was runnable (R) at the last read: a
+ * thread that runs script never blocks, whether the runner gives it the CPU or keeps it waiting for one. A frozen one sleeps: under V8's profiler it
+ * is woken by each signal and sleeps again (thousands of times a second, and the handler or the wait for a CPU can keep it runnable at every read,
+ * flight-watchdog.js's `waitedCall`), and with no profiler it sleeps through the window, waiting (S, D) or stopped (T) at the last read.
+ * How much CPU, time or how many reads found it runnable do not decide
  */
 export function busyRenderers(renderers) {
-  return renderers.filter((process) => 2 * runnableReads(process.mainThreadStates) > (process.mainThreadStates || '').length);
+  return renderers.filter((process) => process.mainThreadSleeps === 0 && (process.mainThreadStates || '').endsWith('R'));
 }
 
 /** Each thread of a process, tid -> { comm, ticks } (user + system), from /proc/<pid>/task (`root` is /proc). A process that is gone throws. */
@@ -444,12 +443,12 @@ export function profilerSeconds(before, after) {
  * `root` is /proc, or a stand-in of it (a test's). `window` is a number of ms, or a promise (quire#1462, keyword: cpu-gate): the second read is then made when it settles, so a test that holds
  * work open reads the CPU of that work, not of a span of the clock the runner may have given the renderer less than a span of (`overSeconds` is null).
  * `window` may also be a function, called with each step's number (0 to MAIN_THREAD_READS - 1) for a promise that ends the step: a test's, which sets what each read finds.
- * Each renderer's record has the state letters of its main thread, one a step (`mainThreadStates`, keyword: runnable reads).
+ * Each renderer's record has the state letters of its main thread, one a step (`mainThreadStates`, keyword: main thread sleeps).
  */
 export async function rendererCpu(browser, window, root = '/proc') {
   const ms = typeof window === 'number' ? window : null;
   // a window of a number of ms is MAIN_THREAD_READS steps of a part of it, a promise one step, and a function a step a call (a test's, which sets each one): after
-  // each step the state of every renderer's main thread is read (keyword: runnable reads)
+  // each step the state of every renderer's main thread is read (keyword: main thread sleeps)
   const steps = typeof window === 'function' ? window : ms === null ? null : () => lasting(ms / MAIN_THREAD_READS);
   let session;
   try {
@@ -1022,9 +1021,9 @@ async function captureArmed(page, armed, reason, browser, save, scope, corePathF
       // to a page that is frozen, which is a failing test anyway)
       const renderers = processes.filter((process) => process.type === 'renderer' && process.cpuSeconds !== null);
       const busy = busyRenderers(renderers);
-      result.busyWhenRunnable = `more than half of ${MAIN_THREAD_READS} reads of the main thread's state over ${CPU_WINDOW_MS / 1000} s`;
+      result.busyWhen = `the main thread began no sleep over ${CPU_WINDOW_MS / 1000} s and was runnable at the last read`;
       if (busy.length) {
-        result.presumedBusy = `renderer ${busy.map((process) => `${process.pid}'s main thread was runnable at ${runnableReads(process.mainThreadStates)} of ${process.mainThreadStates.length} reads (${process.cpuSeconds} s of CPU)`).join(', ')} over ${CPU_WINDOW_MS / 1000} s, so the page is presumed busy, not frozen, and nothing is attached`;
+        result.presumedBusy = `renderer ${busy.map((process) => `${process.pid}'s main thread slept 0 times and ran or waited to run (${process.mainThreadStates}, ${process.cpuSeconds} s of CPU)`).join(', ')} over ${CPU_WINDOW_MS / 1000} s, so the page is presumed busy, not frozen, and nothing is attached`;
       } else if (renderers.length) {
         // everything /proc holds of the frozen processes is read now, before the rings and the native step, which take tens of seconds
         // and outlast the test: a context that closes under them takes the renderers, and a read made after finds /proc/<pid> gone
