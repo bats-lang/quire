@@ -4,7 +4,7 @@
 // of a row whose whole is a way to its place.
 
 import { test, expect } from './fixtures.js';
-import { start, readBook, place, indicator, showChrome, chapters, control, dialog, selectText, selectionButton, bookPage } from './helpers.js';
+import { start, readBook, place, indicator, showChrome, chapters, chapterBody, control, dialog, selectText, selectionButton, bookPage } from './helpers.js';
 
 const book = { title: 'Where Things Are', author: 'Places Tests', rawChapters: chapters(3, 30) };
 const contentsRows = page => dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).locator('.tocline');
@@ -110,5 +110,32 @@ test('a place is read from the text it was checked in (quire#1508)', async ({ pa
     expect(await place(page)).toEqual({ ch: 2, p: 1, t: 32 });
   } finally {
     locator.textContent = read;
+  }
+});
+
+test('a turn into a chapter made in slices shows that chapter uncounted, never the chapter before it (quire#1508)', async ({ page }) => {
+  // each text the indicator is given, with the chapter whose paragraphs the page holds at that moment
+  await page.addInitScript(() => {
+    window.__shown = [];
+    new MutationObserver(() => {
+      const status = [...document.querySelectorAll('[role="status"]')].find(e => e.getAttribute('aria-label') === 'Page');
+      const text = status ? status.textContent.trim() : '';
+      const held = /Para (\d+)\.\d+/.exec(document.body.textContent);
+      const last = window.__shown[window.__shown.length - 1];
+      if (text && (!last || last.text !== text)) window.__shown.push({ text, held: held ? +held[1] : 0 });
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  await start(page);
+  await readBook(page, { title: 'Turned Into Slices', author: 'Places Tests', rawChapters: [{ body: chapterBody(1, 1) }, { body: chapterBody(2, 400) }] });
+  const before = await place(page);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await place(page)).ch).not.toBe(before.ch);
+  const shown = await page.evaluate(() => window.__shown);
+  console.log(`the indicator's texts: ${shown.map(e => `${e.text} [page holds chapter ${e.held}]`).join(' | ')}`);
+  const uncounted = shown.filter(e => !/ of \d+ in chapter$/.test(e.text));
+  expect(uncounted.length).toBeGreaterThan(0);
+  for (const e of uncounted) {
+    expect(shown.slice(0, shown.indexOf(e)).filter(c => c.held === e.held && / of \d+ in chapter$/.test(c.text)), `a count of chapter ${e.held} shown before "${e.text}"`).toEqual([]);
+    expect(e.held, `"${e.text}" shown while the page holds the chapter before the turn`).not.toBe(shown[0].held);
   }
 });
