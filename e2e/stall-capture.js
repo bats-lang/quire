@@ -433,7 +433,7 @@ export const BUSY_SLEEPS_MOST = 500;
  * main thread could not be read at an end of the window (null sleeps, its renderer exited) is not judged busy
  */
 export function busyRenderers(renderers) {
-  return renderers.filter((process) => process.mainThreadSleeps < BUSY_SLEEPS_MOST && process.mainThreadStates.endsWith('R'));
+  return renderers.filter((process) => process.mainThreadSleeps !== null && process.mainThreadSleeps < BUSY_SLEEPS_MOST && process.mainThreadStates.endsWith('R'));
 }
 
 /** The renderers of a reading that `capture` gives `busyRenderers`: those there at the window's start (a renderer that began in it has no earlier CPU, null) */
@@ -1117,7 +1117,9 @@ export function summary(result) {
   const lines = [`[stall-capture] ${result.reason}: ${result.url}`, `  ${result.verdict}`];
   if (result.test) lines.push(`  test: ${result.test} (${result.project}); the page was ${result.pageAgeMs} ms old at the capture, armed after ${result.armedAfterMs} ms`);
   if (Array.isArray(result.rendererCpu)) {
-    lines.push(`  renderer CPU over 1 s: ${result.rendererCpu.map((process) => `${process.pid} ${process.cpuSeconds}s`).join(', ')}`);
+    // what busyRenderers decided by (the main thread's sleeps and states), and the CPU beside it (keyword: main thread sleeps)
+    lines.push(`  renderers over ${CPU_WINDOW_MS / 1000} s: ${result.rendererCpu.map((process) => `${process.pid} ${process.cpuSeconds}s${process.mainThreadStates === undefined ? '' : ` ${process.mainThreadSleeps} sleeps ${process.mainThreadStates}`}`).join(', ')}`);
+    if (result.presumedBusy) lines.push(`  ${result.presumedBusy}`);
     for (const process of result.rendererCpu) {
       if (process.threads) lines.push(`  renderer ${process.pid} threads: ${process.threads.join('; ')}`);
       if (process.mainThread) lines.push(`  renderer ${process.pid} main thread: syscall ${process.mainThread.syscall}; kernel stack ${process.mainThread.kernelStack.replace(/\s+/g, ' ').slice(0, 300)}`);
