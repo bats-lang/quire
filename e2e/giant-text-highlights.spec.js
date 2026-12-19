@@ -312,8 +312,8 @@ test('places stored by the build that made the cuts paint the same words now', a
 // synchronous request, so the task that builds the chapter, and would lay it out, does not end). An action whose answer
 // waits for such a build is never answered while it is held, however fast the runner; one that does not is answered,
 // however slow, since every wait from the arming on has the test's own budget (timeout: 0); the setup before it keeps the
-// limits of its helpers. A layout forced in an action's own task (the measure of a choice of columns, quire#1508) is no
-// build and is not held. Then the hold is shown to be live: opening the chapter again builds it, the build is held, and
+// limits of its helpers. A choice of columns makes the chapter again in slices (quire#1508): that build is let end before
+// the hold is armed, once the indicator gives its count. Then the hold is shown to be live: opening the chapter again builds it, the build is held, and
 // the opening is answered once the test lets it go.
 test('a search, a go to, a close, a selection, a Highlight click and Back to library on the giant text are answered while a build of the chapter is held (quire#1507)', async ({ page }) => {
   let release;
