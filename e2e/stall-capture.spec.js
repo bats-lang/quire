@@ -30,7 +30,7 @@ import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, scriptOf, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
 import { ended, eventOf, gate, untilEvent, whenEnded } from './budget-wait.js';
-import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
+import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, busyRenderers, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, MAIN_THREAD_READS, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
 
 /**
  * What a reading of the renderers' CPU (`rendererCpu`) or a kept trace's script reading (`scriptOf`) recorded, judged from the record
@@ -1511,6 +1511,35 @@ test('a reading takes off the seconds the profiler thread ticked inside the wind
     const measured = rendererCpu(browser, work.wait(), root);
     work.open();
     expectRecorded(await measured, { takenOff: true });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// quire#1493, red first: whether the renderer of a page that does not answer is busy or frozen is what `capture` decides, by `busyRenderers`, before it
+// attaches gdb. A renderer that runs script is runnable (R) whether the runner gives it the CPU or makes it wait for it, and a frozen one waits (S) or is
+// stopped (T) however long its profiler's signals take to handle (keyword: runnable reads). The stand-in /proc gives each read of the main thread the state
+// the test set for that step, and the stand-in browser counts the CPU a starved busy renderer and a profiled frozen one were measured at
+test('a renderer whose main thread stays runnable is busy however little CPU it got, and one that waits is frozen however much it used (quire#1493)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
+  const thread = (pid, state) => {
+    mkdirSync(`${root}/${pid}/task/${pid}`, { recursive: true });
+    const stat = `${pid} (CrRendererMain) ${state} 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0\n`;
+    writeFileSync(`${root}/${pid}/stat`, stat);
+    writeFileSync(`${root}/${pid}/task/${pid}/stat`, stat);
+    writeFileSync(`${root}/${pid}/task/${pid}/comm`, 'CrRendererMain\n');
+  };
+  try {
+    // 10 runs script and gets 0.05 s of CPU; 20 waits in a futex, and is runnable at one read, handling a profiler's signal; 30 is stopped
+    const states = { 10: 'RRRRRRRRRR', 20: 'SSSSRSSSSS', 30: 'TTTTTTTTTT' };
+    const cpu = { 10: 0.05, 20: 0.5, 30: 0 };
+    let reads = 0;
+    const browser = { newBrowserCDPSession: async () => ({ send: async () => { reads += 1; return { processInfo: [10, 20, 30].map((id) => ({ id, type: 'renderer', cpuTime: reads === 1 ? 10 : 10 + cpu[id] })) }; }, detach: async () => {} }) };
+    for (const pid of [10, 20, 30]) thread(pid, '?');
+    const reading = await rendererCpu(browser, async (step) => { for (const pid of [10, 20, 30]) thread(pid, states[pid][step]); }, root);
+    expect(reading.map((process) => process.mainThreadStates), 'one read of each main thread a step').toEqual([states[10], states[20], states[30]]);
+    expect(states[10].length).toBe(MAIN_THREAD_READS);
+    expect(busyRenderers(reading).map((process) => process.pid), `the busy renderers of ${JSON.stringify(reading)}`).toEqual([10]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -378,6 +378,26 @@ const TICKS_PER_SECOND = 100; // USER_HZ, 100 on Linux for every architecture th
 // of flight-recorder.js): about 0.1 to 0.15 s of CPU a second in a renderer that does nothing. That is the recorder's own cost, not the page's, so it is not the
 // page's CPU: a renderer that used only that is idle (a frozen page, a page that waits), as it was before the recorder held the category.
 const PROFILER_THREAD = /^v8:Prof/;
+// How many times a reading reads the state of each renderer's main thread over its window (keyword: runnable reads)
+export const MAIN_THREAD_READS = 10;
+
+/** The state letter of a process's main thread (the leader, /proc/<pid>/stat: R runnable, S or D waiting, T stopped), or ? when it cannot be read. `root` is /proc. */
+export function mainThreadState(pid, root = '/proc') {
+  try {
+    const stat = readFileSync(`${root}/${pid}/stat`, 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3);
+  } catch (error) {
+    return '?';
+  }
+}
+
+/**
+ * The renderers of a reading (`rendererCpu`) that are busy, not frozen, when their page does not answer: the one decision `capture` makes of it
+ * (keyword: runnable reads)
+ */
+export function busyRenderers(renderers) {
+  return renderers.filter((process) => process.cpuSeconds >= FROZEN_CPU_SECONDS);
+}
 
 /** Each thread of a process, tid -> { comm, ticks } (user + system), from /proc/<pid>/task (`root` is /proc). A process that is gone throws. */
 export function threadTicks(pid, root = '/proc') {
@@ -405,9 +425,14 @@ export function profilerSeconds(before, after) {
  * Each renderer process's CPU time (s) over `window`, from the browser's own session, less what the recorder's profiler thread used (`profilerSeconds`).
  * `root` is /proc, or a stand-in of it (a test's). `window` is a number of ms, or a promise (quire#1462, keyword: cpu-gate): the second read is then made when it settles, so a test that holds
  * work open reads the CPU of that work, not of a span of the clock the runner may have given the renderer less than a span of (`overSeconds` is null).
+ * `window` may also be a function, called with each step's number (0 to MAIN_THREAD_READS - 1) for a promise that ends the step: a test's, which sets what each read finds.
+ * Each renderer's record has the state letters of its main thread, one a step (`mainThreadStates`, keyword: runnable reads).
  */
 export async function rendererCpu(browser, window, root = '/proc') {
   const ms = typeof window === 'number' ? window : null;
+  // a window of a number of ms is MAIN_THREAD_READS steps of a part of it, a promise one step, and a function a step a call (a test's, which sets each one): after
+  // each step the state of every renderer's main thread is read (keyword: runnable reads)
+  const steps = typeof window === 'function' ? window : ms === null ? null : () => lasting(ms / MAIN_THREAD_READS);
   let session;
   try {
     session = (await within(browser.newBrowserCDPSession(), COMMAND_MS)).value;
@@ -421,7 +446,14 @@ export async function rendererCpu(browser, window, root = '/proc') {
     };
     const before = await read();
     const threadsBefore = new Map((before || []).filter((process) => process.type === 'renderer').map((process) => [process.id, threadTicks(process.id, root)]));
-    await (ms === null ? window : lasting(ms));
+    const states = new Map([...threadsBefore.keys()].map((pid) => [pid, '']));
+    const readStates = () => { for (const [pid, letters] of states) states.set(pid, letters + mainThreadState(pid, root)); };
+    if (steps) {
+      for (let step = 0; step < MAIN_THREAD_READS; step += 1) { await steps(step); readStates(); }
+    } else {
+      await window;
+      readStates();
+    }
     const after = await read();
     if (!before || !after) return { error: 'SystemInfo.getProcessInfo did not answer' };
     return after.map((process) => {
@@ -431,6 +463,7 @@ export async function rendererCpu(browser, window, root = '/proc') {
       const profiler = threadsAfter ? profilerSeconds(threadsBefore.get(process.id), threadsAfter) : 0;
       const result = { pid: process.id, type: process.type, cpuSeconds: earlier ? +Math.max(0, process.cpuTime - earlier.cpuTime - profiler).toFixed(3) : null, overSeconds: ms === null ? null : ms / 1000 };
       if (profiler) result.profilerSeconds = profiler;
+      if (states.has(process.id)) result.mainThreadStates = states.get(process.id);
       // what the browser counted before the profiler thread was taken off, so the take-off is read from the record (keyword: cpu record)
       if (threadsAfter) {
         result.processSeconds = +(process.cpuTime - earlier.cpuTime).toFixed(3);
@@ -961,7 +994,7 @@ async function captureArmed(page, armed, reason, browser, save, scope, corePathF
       // attached to are the idle ones (the other pages' too: collateral, next
       // to a page that is frozen, which is a failing test anyway)
       const renderers = processes.filter((process) => process.type === 'renderer' && process.cpuSeconds !== null);
-      const busy = renderers.filter((process) => process.cpuSeconds >= FROZEN_CPU_SECONDS);
+      const busy = busyRenderers(renderers);
       result.frozenBelowCpuSeconds = FROZEN_CPU_SECONDS;
       if (busy.length) {
         result.presumedBusy = `renderer ${busy.map((process) => `${process.pid} used ${process.cpuSeconds} s of CPU`).join(', ')} over ${CPU_WINDOW_MS / 1000} s, so the page is presumed busy, not frozen, and nothing is attached`;
