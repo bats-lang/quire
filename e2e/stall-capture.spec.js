@@ -37,7 +37,8 @@ import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_
  * What a reading of the renderers' CPU (`rendererCpu`) or a kept trace's script reading (`scriptOf`) recorded, judged from the record
  * (quire#1493, keyword: cpu record): an idle renderer is one whose reading took the profiler thread off, a sampled script is one
  * whose stack the profile sampled most, and a capture (a record with neither) is of a busy page when the capture chose so.
- * `sampled` is the script's name and stack, or `{ profiled: true }` for a reading that ran under the ring's profiler
+ * `sampled` is the script's name and stack, `{ profiled: true }` for a reading that ran under the ring's profiler, or `{ takenOff: true }` for a reading
+ * whose profiler thread ticked in the window, so that it took the profiler's seconds off what the browser counted
  */
 function expectRecorded(record, sampled) {
   if (Array.isArray(record) && sampled && sampled.takenOff) {
@@ -1518,7 +1519,7 @@ test('a reading takes off the seconds the profiler thread ticked inside the wind
 // quire#1493, red first: whether the renderer of a page that does not answer is busy or frozen is what `capture` decides, by `busyRenderers`, before it
 // attaches gdb. A renderer that runs script is runnable (R) and begins fewer than BUSY_SLEEPS_MOST sleeps whether the runner gives it the CPU or makes it wait
 // for it, and a frozen one sleeps, or waits (S) or is stopped (T) (keyword: main thread sleeps). The stand-in /proc gives each read of the main thread the state and the sleeps the test
-// set for that step, and the stand-in browser counts the CPU a starved busy renderer and a profiled frozen one were measured at
+// set for that step, and the stand-in browser counts little CPU for each (a starved busy renderer, a profiled frozen one)
 test('a renderer whose main thread stays runnable is busy however little CPU it got, and one that waits is frozen however much it used (quire#1493)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
   const thread = (pid, state, sleeps) => {
@@ -1551,7 +1552,7 @@ test('a renderer whose main thread stays runnable is busy however little CPU it 
 // runnable at every read (the handler, or the wait for a CPU to run it on, on a loaded runner), but the kernel counts each sleep. A thread that runs
 // script begins fewer than BUSY_SLEEPS_MOST, however long the runner keeps it from the CPU (keyword: main thread sleeps). The stand-in /proc gives each read the state and
 // the count of sleeps the test set for that step
-test('a frozen main thread that the profiler keeps runnable at every read is frozen, by the sleeps the kernel counts, and a starved busy one, or one that began twice the sleeps measured of a busy loop, is busy (quire#1493)', async () => {
+test('a frozen main thread that the profiler keeps runnable at every read is frozen, by the sleeps the kernel counts, and a starved busy one, or one that began fewer than BUSY_SLEEPS_MOST sleeps, is busy (quire#1493)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
   const thread = (pid, state, sleeps) => {
     mkdirSync(`${root}/${pid}/task/${pid}`, { recursive: true });

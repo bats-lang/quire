@@ -77,7 +77,7 @@ const TIMEOUT_MARGIN_MS = 15000;
 // readelf, dpkg, the version calls, gzip) has none: its exit is the event (quire#1445)
 const CPU_WINDOW_MS = 1000;             // the renderers' CPU time is read over this long
 // What a frozen renderer's CPU is under over CPU_WINDOW_MS; the capture does not decide by it (a starved busy renderer is under it too): it decides by
-// the sleeps of the main thread (quire#1493, keyword: main thread sleeps). Measured here (a 2 s window, Chrome headless shell): a
+// the sleeps of the main thread (quire#1493, keyword: main thread sleeps). Measured when the constant was set, before quire#1493 (a 2 s window, Chrome headless shell): a
 // renderer in a synchronous loop used 0.98 s of CPU per second, an idle
 // one and a SIGSTOPped one 0 s, and the frozen renderers of #575 and #591
 // 0 s and 0.02 s. A page that is only slow (heavy layout: pathological.spec.js,

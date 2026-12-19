@@ -3,7 +3,7 @@
  * (quire#1493, keyword: main thread sleeps), so the pages measured are the pages tested.
  */
 
-/** A page with an endless loop to call: `spinForever` counts its turns, so its count passes 2^31 after about 2 s of CPU. */
+/** A page with an endless loop to call: `spinForever` counts its turns (`turns += 1`), past 2^31 when it runs long enough. */
 export const LOOPS = `<!doctype html><title>Endless loops</title><script>
 function spinForever() { let turns = 0; for (;;) { turns += 1; } }
 function spinForeverAnnounced() { console.log('spinning'); spinForever(); }
