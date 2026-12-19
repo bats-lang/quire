@@ -46,7 +46,7 @@ import { callOfThread, diskEvidence, futexEvidence, futexWordMemory, missingEvid
 import { runnerLoad, sampleRunner } from './runner-load.js';
 import { waitedCall } from './flight-watchdog.js';
 import { pressRecord } from './press-record.js';
-import { untilEvent } from './budget-wait.js';
+import { held, untilEvent } from './budget-wait.js';
 
 // the duration of an instrument (the CPU window, the probe's cadence) is `lasting` of preflight.js, the one span helper (quire#976, keyword: window)
 export { lasting };
@@ -1362,6 +1362,16 @@ export function stallWatch(browser, testInfo) {
     async session(page) {
       if (!sessions.has(page)) sessions.set(page, page.context().newCDPSession(page));
       return sessions.get(page);
+    },
+    /**
+     * A capture the test holds running (quire#1494, keyword: event-order): `{ promise, release }`, with the promise among the captures stop()
+     * waits for until `release()`, so a stop() that waited for every capture to end would not return while it is held.
+     */
+    holdCapture() {
+      const hold = held();
+      running.add(hold.promise);
+      hold.promise.finally(() => running.delete(hold.promise));
+      return hold;
     },
     /**
      * The test is over: no capture starts, and the ones running are waited for, but not for ever (a native step started at the margin

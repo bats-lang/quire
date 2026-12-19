@@ -21,8 +21,9 @@ export function directoryChanged(directory, ms, also = []) {
   });
 }
 
-/** Resolves true when the file exists (now, or when it is made), false at the limit `ms`: the caller's budget. The directory is
-    watched before the file is looked for, so a file made between the two is not missed. */
+/** Resolves true when the file exists (now, or when it is made), false at the limit `ms`: the caller's budget, none when `ms` is not given
+    (quire#1494: the run that holds a case makes the file). The directory is watched before the file is looked for, so a file made between
+    the two is not missed. */
 export function fileAppears(path, ms) {
   return new Promise((resolve) => {
     let limit = null;
@@ -33,7 +34,7 @@ export function fileAppears(path, ms) {
       resolve(found);
     };
     try { watcher = watch(dirname(path), () => { if (existsSync(path)) finish(true); }); } catch (failure) { /* a directory that cannot be watched is looked at at the limit */ }
-    limit = setTimeout(() => { finish(existsSync(path)); }, Math.max(ms, 0));
+    if (ms !== undefined) limit = setTimeout(() => { finish(existsSync(path)); }, Math.max(ms, 0));
     if (existsSync(path)) finish(true);
   });
 }

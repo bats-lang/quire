@@ -26,7 +26,8 @@ import {
   start, epubFile, importFiles, card, toLibrary, reload, bookPage, dialog, marks, selectionButton,
   librarySettings, settingsButton, restoreInput, exportedBackup, openReadingSettings, readingSettings, indicator,
 } from './helpers.js';
-import { layoutBudget, pageAnswered } from './layout-budget.js';
+import { expectConfigBudget, layoutBudget, pageAnswered } from './layout-budget.js';
+import { heldClock } from './budget-wait.js';
 import { stores, NOON, minutesLater, hiddenSync, unexpected, painted } from './sync-devices.js';
 
 const MODES = ['pages', 'scrolled', 'columns'];
@@ -177,16 +178,49 @@ const GOLDEN = [
   { node: 10, offset: 16, endNode: 10, endOffset: 46, text: 'w13444é w13445😀 w13446 w13447' },
 ];
 
+/** The giant text imported and opened on `page`, and the test's budget made after it (quire#1494, keyword: layout work): `runner` is the runner's
+    clock across the steps before the budget (heldClock: a red's reads late across them); answers the book's file */
+async function openedWithBudget(page, testInfo, runner) {
+  const startedAt = runner.now();
+  const file = epubFile(giantBook);
+  await runner.across(async () => {
+    await importFiles(page, [file], 1);
+    await openBook(page, 'Giant Text');
+  })();
+  Object.assign(budget, await layoutBudget(testInfo, { page, startedAt, now: runner.now }));
+  expectConfigBudget(testInfo);
+  return file;
+}
+
+/** Two devices of one WebDAV store with the giant text, opened on the first, and the test's budget made after it (quire#1494, keyword:
+    layout work): `runner` as for openedWithBudget */
+async function devicesWithBudget(browser, testInfo, runner) {
+  const startedAt = runner.now();
+  const store = stores.webdav;
+  const server = store.make();
+  const devices = await runner.across(async () => {
+    const a = await store.device(browser, server, NOON);
+    const b = await store.device(browser, server, minutesLater(NOON, 1));
+    const file = epubFile(giantBook);
+    for (const d of [a, b]) {
+      await importFiles(d.page, [file], 1);
+      await store.join(d, server);
+    }
+    await openBook(a.page, 'Giant Text');
+    return { a, b };
+  })();
+  Object.assign(budget, await layoutBudget(testInfo, { page: devices.a.page, startedAt, now: runner.now }));
+  expectConfigBudget(testInfo);
+  return { store, server, ...devices };
+}
+
 for (const mode of MODES) {
   // Area: "a page that was slow, not frozen" (e2e.md). Failures: 2026-10-14 (the runner looked about twice as slow) and 2026-10-15 (a different signature, the bars never came up, "Previous page" not visible in 15 s); a red here is read from runner-load.json and page-timing.json in the e2e-stall-captures artifact (#715, #749). Analysis: quire#600 (follow-up quire#604).
   test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB paint their own text, after a reload and a restored backup`, async ({ browser, page }, testInfo) => {
     // #600: this test failed on a runner twice as slow as usual, 71 s where it
     // takes 24 s; its waits end on the page, within the config's timeout (quire#1494)
-    Object.assign(budget, layoutBudget(testInfo));
     const errors = await start(page);
-    const file = epubFile(giantBook);
-    await importFiles(page, [file], 1);
-    await openBook(page, 'Giant Text');
+    const file = await openedWithBudget(page, testInfo, heldClock(0));
     await arrange(page, mode);
     const cuts = await pieces(page);
     // three pieces or more, each under 64 KiB and cut where white space is
@@ -229,17 +263,7 @@ for (const mode of MODES) {
   });
 
   test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB are painted as made on the other device after a sync`, async ({ browser }, testInfo) => {
-    Object.assign(budget, layoutBudget(testInfo));
-    const store = stores.webdav;
-    const server = store.make();
-    const a = await store.device(browser, server, NOON);
-    const b = await store.device(browser, server, minutesLater(NOON, 1));
-    const file = epubFile(giantBook);
-    for (const d of [a, b]) {
-      await importFiles(d.page, [file], 1);
-      await store.join(d, server);
-    }
-    await openBook(a.page, 'Giant Text');
+    const { store, server, a, b } = await devicesWithBudget(browser, testInfo, heldClock(0));
     await arrange(a.page, mode);
     const cuts = await pieces(a.page);
     const quotes = await highlightAll(a.page, cuts);
@@ -338,3 +362,19 @@ for (const spaces of [65536, 131068, 131070, 196600]) {
     expect(errors).toEqual([]);
   });
 }
+
+// The reds of the two tests above (quire#1494, keyword: layout work): the steps before the budget held 400 s by a loaded runner (the runner's
+// clock reads that late across them); the test's budget stays the config's
+test('the budget of the giant text after a restored backup\'s opening is the config\'s, on a runner that held the steps before it 400 s (quire#1494)', async ({ page }, testInfo) => {
+  const errors = await start(page);
+  await openedWithBudget(page, testInfo, heldClock(400000));
+  expect(errors).toEqual([]);
+});
+
+test('the budget of the giant text after a sync\'s opening is the config\'s, on a runner that held the steps before it 400 s (quire#1494)', async ({ browser }, testInfo) => {
+  const { a, b } = await devicesWithBudget(browser, testInfo, heldClock(400000));
+  expect(unexpected(a)).toEqual([]);
+  expect(unexpected(b)).toEqual([]);
+  await a.context.close();
+  await b.context.close();
+});

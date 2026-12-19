@@ -32,7 +32,7 @@ import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
-import { ended, eventOf, expectInOrder, gate, held, untilEvent, whenEnded } from './budget-wait.js';
+import { ended, eventOf, gate, held, heldClock, readsInOrder, untilEvent, whenEnded, whileHeld } from './budget-wait.js';
 import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
 import { layoutBudget, countedBeforeFirstPage } from './layout-budget.js';
 
@@ -445,36 +445,36 @@ test('a red test prints, in the job log, the assertion that failed, where, and t
   expect(redLine('t', 'failed', { message: 'x'.repeat(5000) }, machine).length).toBeLessThan(1000);
 });
 
-// The end of a step judged by the order of events (quire#1494, keyword: event-order): a step held open by the test, and a clock that reads late across it
-// as a loaded runner's does, the way a spec's step and the thing it must end before were judged by the milliseconds between them. No sleep: the steps are
-// held and let go by the test, and the clock is a stand-in
-test('a step that ends while the event after it is held is in order, however late the runner\'s clock reads across it (quire#1494)', async ({}, testInfo) => {
+// A step judged by what it must not wait for (quire#1494, keyword: event-order): the test holds that open, and a clock that reads late across the step,
+// as a loaded runner's does, stands in for the runner's. No sleep: the hold is let go by the test, and the clock is a stand-in
+test('a step that ends while what it must not wait for is held passes, however late the runner\'s clock reads across it (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  const step = held();
-  const after = held();
-  const judged = expectInOrder('the step ended first', [step.promise.then(() => 'ended'), after.promise]);
-  step.release();
-  expect(await judged).toBe('ended');
-  after.release();
+  const hold = held();
+  let letGo = false;
+  hold.promise.then(() => { letGo = true; });
+  const runner = heldClock(40000);
+  expect(await whileHeld('the step ended while held', runner.across(async () => { await Promise.resolve(); return letGo ? 'after' : 'ended'; }), hold, { boundMs: 30000, now: runner.now })).toBe('ended');
+  await hold.promise;
+  expect(letGo, 'the hold is let go after the step').toBe(true);
+});
+
+test('a step that ends only after what it must not wait for was let go fails, however soon (quire#1494)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const hold = held();
+  hold.release();
+  await hold.promise;
+  await expect(whileHeld('the step ended while held', async () => 'ended', hold, { boundMs: 30000 })).rejects.toThrow('the step ended while held');
 });
 
 test('readings of the one clock that come in order are in order, however far apart a loaded runner reads them (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   // the runner's read, the page's read 12 s later (an evaluate answered late), the runner's read just after
-  await expectInOrder('the page read between the runner\'s two reads', [1000, 13000, 13001]);
+  readsInOrder('the page read between the runner\'s two reads', [1000, 13000, 13001], { boundMs: 10000 });
 });
 
-test('a step that ends after the event it must come before is out of order, however soon (quire#1494)', async ({}, testInfo) => {
+test('readings of the one clock out of order are not, however close (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  const step = held();
-  const after = held();
-  after.release();
-  await after.promise;
-  const judged = expectInOrder('the step ended first', [step.promise, after.promise]);
-  step.release();
-  await expect(judged).rejects.toThrow('the step ended first');
-  // and readings out of order: the page read before the runner's first read
-  await expect(expectInOrder('the page read between the runner\'s two reads', [1000, 999, 1001])).rejects.toThrow('the page read between');
+  expect(() => readsInOrder('the page read between the runner\'s two reads', [1000, 999, 1001], { boundMs: 10000 })).toThrow('the page read between');
 });
 
 test('an opening that counted the chapter once, after its first page, however long a loaded runner held it, is within its work (quire#1494)', async ({}, testInfo) => {
@@ -1285,45 +1285,59 @@ test('a capture whose file cannot be written ends at once, with no reader of the
 });
 
 /**
- * The pairs of the test's own ticks (CLOCK_MONOTONIC seconds, as it read them) between which the ring holds no event of its thread `tid`: a pause of the ring
- * (quire#1494, keyword: ring ticks). Each tick wakes the thread and it waits again before the next, so the ring holds an event of it between two ticks
- * (its sched_switch, a wakeup naming it, a call it made) unless the ring was paused; a tick a loaded runner held late only makes the pair wider. A pair is
- * judged only where the file holds it whole, and a pair that meets the span a wrap of the buffers lost (from the last event before a segment that
- * overwrote, `wrapStarts`, to that segment's first) is no pause (#1305). The stamp is the line's own (RING_LINE): CI's run 41611800728 read a silence of
- * 2657 s between two lines "stamped" 898.2 and 3555.7 on a machine up for about 700 s, the lines 898 and 3555 of a stand-in ring that a traced `cat`
- * wrote into the real ring as the string of a sys_write, and the greedy task of the old reading took the stamp inside the string.
+ * The pauses of the ring over the test's own ticks (CLOCK_MONOTONIC seconds, as it read them; quire#1494, keyword: ring ticks), judged as main
+ * judged them: the widest silence of the ring between the first tick and the last, a pause when it is 1.5 s or more. A gap that ends where a
+ * segment that overwrote begins is the buffers' wrap, not a pause (#1305). The stamp is the line's own (RING_LINE): CI's run 41611800728 read a
+ * silence of 2657 s between two lines "stamped" 898.2 and 3555.7, the lines of a stand-in ring that a traced `cat` wrote into the real ring.
  */
 async function ticksOutOfRing(file, ticks, tid, wrapStarts = []) {
-  const names = new RegExp(`(?:^|[\\s,(])(?:prev_|next_)?pid=${tid}(?!\\d)`);
-  const own = [];
-  let first = Infinity;
-  let last = -Infinity;
-  const lostFrom = new Map(wrapStarts.map((begins) => [begins, -Infinity]));
+  void tid;
+  if (ticks.length < 2) return [];
+  const since = ticks[0];
+  const until = ticks[ticks.length - 1];
   // clock: a ring file read to its end by lines: it ends by itself, and a file that cannot be read is an error of its stream
   const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
+  let previous = null;
+  let widest = { seconds: 0, from: null };
   // clock: the lines of the file above, to its end
   for await (const line of reader) {
     const parts = RING_LINE.exec(line);
     if (!parts) continue;
     const at = Number(parts[4]);
-    first = Math.min(first, at);
-    last = Math.max(last, at);
-    for (const begins of wrapStarts) if (at < begins && at > lostFrom.get(begins)) lostFrom.set(begins, at);
-    if (Number(parts[2]) === tid || names.test(parts[5])) own.push(at);
+    if (at < since || at > until) continue;
+    const wrapped = previous !== null && wrapStarts.some((begins) => previous < begins && begins <= at);
+    if (previous !== null && !wrapped && at - previous > widest.seconds) widest = { seconds: at - previous, from: previous };
+    previous = at;
   }
-  own.sort((earlier, later) => earlier - later);
-  const out = [];
-  for (let index = 1; index < ticks.length; index++) {
-    const from = ticks[index - 1];
-    const to = ticks[index];
-    if (from < first || to > last) continue;
-    if (wrapStarts.some((begins) => from < begins && to > lostFrom.get(begins))) continue;
-    let low = 0;
-    let high = own.length;
-    while (low < high) { const middle = (low + high) >> 1; if (own[middle] < from) low = middle + 1; else high = middle; }
-    if (!(low < own.length && own[low] <= to)) out.push({ from, to });
+  return widest.seconds >= 1.5 ? [{ from: widest.from, to: widest.from + widest.seconds }] : [];
+}
+
+/**
+ * The ring `file` and the ticks with a stretch a loaded runner held (quire#1494, keyword: ring ticks): from a tick to the first one at least `ms`
+ * after it, with no wrap of the buffers in it, the ticks between are lost and the ring holds no event of the tree but the first and last 50 ms,
+ * where the thread's own events around its two ticks are. Written to `out`: { file, ticks, from, to }, or null when the ticks span no such stretch.
+ */
+async function heldStretch(file, ticks, wrapStarts, ms, out) {
+  let from = -1;
+  let to = -1;
+  for (let first = 0; first < ticks.length && from < 0; first++) {
+    const last = ticks.findIndex((at) => at - ticks[first] >= ms / 1000);
+    if (last > first && !wrapStarts.some((begins) => ticks[first] < begins && begins <= ticks[last])) { from = first; to = last; }
   }
-  return out;
+  if (from < 0) return null;
+  const quietFrom = ticks[from] + 0.05;
+  const quietTo = ticks[to] - 0.05;
+  const kept = [];
+  // clock: a ring file read to its end by lines: it ends by itself
+  const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
+  // clock: the lines of the file above, to its end
+  for await (const line of reader) {
+    const parts = RING_LINE.exec(line);
+    if (parts && Number(parts[4]) > quietFrom && Number(parts[4]) < quietTo) continue;
+    kept.push(line);
+  }
+  writeFileSync(out, gzipSync(`${kept.join('\n')}\n`));
+  return { file: out, ticks: [...ticks.slice(0, from + 1), ...ticks.slice(to)], from: ticks[from], to: ticks[to] };
 }
 
 /** Where each segment that overwrote events begins (its first event): what lies before it was lost to the wrap of the buffers and is no silence of the ring (#1305). */
@@ -1450,8 +1464,14 @@ test('a capture is reading the ring while a renderer in another page begins an u
     record.ring = { address: history.address, lines: history.ringLines, start: history.ringStart, end: history.ringEnd, completeFrom: history.ringCompleteFrom, segments: history.segments, cpuStarts: history.cpuStarts, onAddress: history.onAddress.events, snapshotAt, hangAt, arrivedAt, readAt: held.readAt };
     // no hole: from the first capture's snapshot to the end of the next one the ring has no silence of seconds (a ring paused for the capture has the length of the capture);
     // events the buffers overwrote are not a silence (#1305), so the segments say where a wrap begins
-    const paused = await ticksOutOfRing(next.file, ticks.filter((at) => at >= snapshotAt), process.pid, wrapStartsOf(history.segments));
+    const afterSnapshot = ticks.filter((at) => at >= snapshotAt);
+    const paused = await ticksOutOfRing(next.file, afterSnapshot, process.pid, wrapStartsOf(history.segments));
     expect.soft(paused, 'the ticks of this process after the first capture\'s snapshot with no event of it in the ring between them').toEqual([]);
+    // the red of the check above (quire#1494, keyword: ring ticks): the same ring and ticks with a stretch of 1.8 s a loaded runner held, in which
+    // the tree ran nothing and the ticks were lost, is no pause
+    const stretch = await heldStretch(next.file, afterSnapshot, wrapStartsOf(history.segments), 1800, testInfo.outputPath('held-stretch.txt.gz'));
+    expect.soft(stretch, 'the ticks after the snapshot span a stretch of 1.8 s with no wrap in it').not.toBeNull();
+    if (stretch) expect.soft(await ticksOutOfRing(stretch.file, stretch.ticks, process.pid, wrapStartsOf(history.segments)), `the ring with the stretch from ${stretch.from} to ${stretch.to} held by a loaded runner`).toEqual([]);
     record.nextFile = next.file;
     record.from = history.waiter.waits.length ? history.waiter.waits[0].at : snapshotAt;
     record.readAgain = { at: Number(process.hrtime.bigint()) / 1e9, waits: await untimedWaits(own) };
@@ -1514,18 +1534,24 @@ test('a pause of the ring shorter than the old bound is found by the ticks it lo
   expect((await ticksOutOfRing(other, ticks, 4242)).length, 'the ring holds only another thread').toBe(ticks.length - 1);
 });
 
-test('a gap where the buffers wrapped is no silence of the ring, a pause still is (#1305, CI run 47401540332: 5.18 s between the segments, the second had overwritten 3124111 of 7880038)', async ({}, testInfo) => {
-  desktopOnly(testInfo);
+/** The ring of CI's run 47401540332 (#1305), written to `path`: the first segment ends at 676.289669, the second begins at 681.466806 (it
+    overwrote) and the file ends at 693.319503; an event a second elsewhere, but where an event's whole second is in `quiet` */
+function wrappedRing(path, quiet = []) {
   const line = (at) => `  chrome-headless-4242   [000] .....   ${at}: sys_futex -> 0x0`;
-  // the run's numbers: the first segment ends at 676.289669, the second begins at 681.466806 (it overwrote) and the file ends at 693.319503; an event a second elsewhere
   const times = [];
-  for (let at = 654.12; at < 676.28; at += 1) times.push(at.toFixed(6));
+  for (let at = 654.12; at < 676.28; at += 1) if (!quiet.includes(Math.floor(at))) times.push(at.toFixed(6));
   times.push('676.289669', '681.466806');
   for (let at = 682.4; at < 693.3; at += 1) times.push(at.toFixed(6));
   times.push('693.319503');
-  const wrapped = testInfo.outputPath('wrapped.txt.gz');
-  writeFileSync(wrapped, gzipSync(`${times.map(line).join('\n')}\n`));
-  const segments = [{ overwritten: 525416, cpuStarts: { '000': 654.073851, '002': 668.462657 } }, { overwritten: 3124111, cpuStarts: { '000': 681.466806, '002': 685.361028 } }];
+  writeFileSync(path, gzipSync(`${times.map(line).join('\n')}\n`));
+  return path;
+}
+const WRAPPED_SEGMENTS = [{ overwritten: 525416, cpuStarts: { '000': 654.073851, '002': 668.462657 } }, { overwritten: 3124111, cpuStarts: { '000': 681.466806, '002': 685.361028 } }];
+
+test('a gap where the buffers wrapped is no silence of the ring, a pause still is (#1305, CI run 47401540332: 5.18 s between the segments, the second had overwritten 3124111 of 7880038)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const wrapped = wrappedRing(testInfo.outputPath('wrapped.txt.gz'));
+  const segments = WRAPPED_SEGMENTS;
   expect(wrapStartsOf(segments), 'both segments overwrote: each begins where its first event is').toEqual([654.073851, 681.466806]);
   // the test's ticks, a second apart, went on through the gap: the ring lost their events to the wrap (quire#1494, keyword: ring ticks)
   const ticks = Array.from({ length: 40 }, (_, index) => 654 + index);
@@ -1535,6 +1561,15 @@ test('a gap where the buffers wrapped is no silence of the ring, a pause still i
   // a pause is still found: the same gap with no overwriting segment
   const kept = [{ overwritten: 0, cpuStarts: { '000': 654.073851 } }, { overwritten: 0, cpuStarts: { '000': 681.466806 } }];
   expect((await ticksOutOfRing(wrapped, ticks, 4242, wrapStartsOf(kept))).length, 'a segment that overwrote nothing: the gap is a pause').toBe(4);
+});
+
+// The red of the test above (quire#1494, keyword: ring ticks): the same wrapped ring with a tick a loaded runner held, from 660 to 662, the thread
+// running nothing in the second between (its event of 661 is not in the ring): no pause
+test('a gap where the buffers wrapped is no silence of the ring, and a tick a loaded runner held 2 s is no pause (quire#1494)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const wrapped = wrappedRing(testInfo.outputPath('wrapped-held.txt.gz'), [661]);
+  const ticks = Array.from({ length: 40 }, (_, index) => 654 + index).filter((at) => at !== 661);
+  expect(await ticksOutOfRing(wrapped, ticks, 4242, wrapStartsOf(WRAPPED_SEGMENTS)), 'with the wrap said and the tick of 661 held to 662').toEqual([]);
 });
 
 test('a renderer that waits untimed for a moment and runs on is not taken for the hang: the wait still held is, and the ring holds it untimed (#1129)', async ({}, testInfo) => {

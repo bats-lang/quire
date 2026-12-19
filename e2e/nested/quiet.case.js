@@ -6,5 +6,5 @@ import { fileAppears } from '../changed.js';
 
 test('quiet', async ({ page }) => {
   await page.setContent('<p>quiet</p>');
-  if (process.env.QUIRE_NESTED_GO) expect(await fileAppears(join(process.cwd(), 'go'), 600000), 'the run made go').toBe(true);
+  if (process.env.QUIRE_NESTED_GO) expect(await fileAppears(join(process.cwd(), 'go')), 'the run made go').toBe(true);
 });

@@ -10,7 +10,7 @@ import {
   pauseClock, place, rawMouse, readingSettings,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
-import { countAtFirstPage } from './layout-budget.js';
+import { countAtFirstPage, openWorkOver } from './layout-budget.js';
 
 
 /** How much of a long book a window shows as many columns as the desktop's
@@ -78,6 +78,28 @@ export async function openTimed(page, opts, slow) {
   // pages, are there once the count is whole, which is not what the open is measured by
   await slow(indicator(page)).toHaveText(/ of \d+ in chapter|% of chapter/);
   return elapsed;
+}
+
+/**
+ * Opens the book `opts` with the rest of its chapter's build held open by the page's clock (quire#1422, quire#1494, keyword: open held): the clock
+ * is paused before the click, so the browser's task between two slices of the build (a timer of the page's) does not come until the test lets it
+ * go. While held, the first page shows `firstText` and a key is pressed; then the clock runs and the count is filled in. Judged as main judged an
+ * opening: its milliseconds on `runner` (heldClock: a red's reads late across the held opening) at most three times Chrome's time and a second.
+ */
+export async function openHeld(page, opts, slow, { firstText }, runner) {
+  await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
+  await page.clock.install();
+  await pauseClock(page);
+  const started = runner.now();
+  await runner.across(async () => {
+    await card(page, opts.title).click();
+    await slow(bookPage(page)).toContainText(firstText);
+    await page.keyboard.press('ArrowRight');
+  })();
+  await page.clock.resume();
+  await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+  const tookMs = runner.now() - started;
+  expect.soft(openWorkOver([['opening, held', tookMs, await bareFrameMs(page)]]), 'the opening over its budget').toEqual([]);
 }
 
 /** Where the reader is, in one shape for every arrangement: the chapter,

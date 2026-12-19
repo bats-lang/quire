@@ -6,7 +6,7 @@
 // each test carries in its report.
 
 import { test, expect } from './fixtures.js';
-import { expectInOrder } from './budget-wait.js';
+import { held, heldClock, whileHeld } from './budget-wait.js';
 import { start, readBook, showChrome, control, dialog, topBar, chapters } from './helpers.js';
 import { tocLevelBooks } from './toc-levels-books.js';
 import { spoken, announced, NOT_SIMULATED } from './screen-reader.js';
@@ -202,14 +202,15 @@ async function failureOf(check) {
   return null;
 }
 
-/** The check of Contents, made inaccessible, failed without a wait (quire#1494, keyword: event-order): `check` is the check run, and the
-    order is judged; what it failed with is answered */
-async function contentsFailedFirst(page, how, check) {
-  // the event is a polling check of the same phrase, begun first, which gives up at the expect timeout of the config while the injection
-  // stays: a check that waited for Contents would end with it or after it. It ends by itself (said, once the injection is undone)
-  const polling = expect.poll(async () => (await said(bottomBar(page), ['button'])).controls, { message: `a polling check of Contents, ${how}` })
-    .toContain('button, Contents');
-  return expectInOrder(`Contents, ${how}: failed without a wait`, [failureOf(check), polling]);
+/**
+ * The check of Contents, with Contents made inaccessible by `injection`, failed while it was (quire#1494, keyword: event-order): the injection is
+ * held until the check ended, then undone; what it failed with is answered. `runner` is the runner's clock across the check (heldClock)
+ */
+async function contentsFailedWhileInaccessible(contents, injection, check, runner) {
+  const kept = await contents.evaluate(injection.make);
+  const hold = held();
+  const inaccessible = { promise: hold.promise, release: async () => { await contents.evaluate(injection.undo, kept); hold.release(); } };
+  return whileHeld(`Contents, ${injection.how}: failed without a wait`, runner.across(() => failureOf(check)), inaccessible, { boundMs: 10000, now: runner.now });
 }
 
 // how a control is made inaccessible, and how it is put back as it was
@@ -262,20 +263,16 @@ test('Virtual Screen Reader (simulation): a bar control made inaccessible fails 
   expect(errors).toEqual([]);
 });
 
-// The red of the test below (quire#1494, keyword: event-order): its own check held open, a check that waits for Contents to be said until the
-// injection is undone, is out of order, so the order judged there is one that a waiting check fails
-test('Virtual Screen Reader (simulation): a check of Contents that waits for it fails the order of "failed without a wait" (quire#1494)', async ({ page }) => {
+// The red of the test below (quire#1494, keyword: event-order): its own check of Contents held past its bound by a loaded runner (the runner's
+// clock reads 10001 ms late across it), with Contents still inaccessible
+test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by name, on a runner that held the check past its bound (quire#1494)', async ({ page }) => {
   const errors = await start(page);
   await fourLevels(page);
   const contents = await bottomBar(page).getByRole('button', { name: 'Contents', exact: true }).elementHandle();
-  const injection = INJECTIONS[0];
-  const kept = await contents.evaluate(injection.make);
-  // the check held open: it waits until Contents is said, which it is once the injection is undone
-  const waiting = () => expect(() => expectContentsSaid(page)).toPass();
-  const judged = contentsFailedFirst(page, injection.how, waiting);
-  const outcome = await judged.then(() => 'in order', (error) => plain(error.message));
-  await contents.evaluate(injection.undo, kept);
-  expect(outcome, 'a waiting check is out of order').toMatch(/failed without a wait: the events it must end before were still pending/);
+  for (const injection of INJECTIONS) {
+    const failure = await contentsFailedWhileInaccessible(contents, injection, () => expectContentsSaid(page), heldClock(10001));
+    expect(failure, `Contents, ${injection.how}`).toMatch(/Expected value: "button, Contents"/);
+  }
   expect(errors).toEqual([]);
 });
 
@@ -285,9 +282,7 @@ test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by 
   // the bottom bar's Contents, each way: the check before the click fails by its phrase
   const contents = await bottomBar(page).getByRole('button', { name: 'Contents', exact: true }).elementHandle();
   for (const injection of INJECTIONS) {
-    const kept = await contents.evaluate(injection.make);
-    const failure = await contentsFailedFirst(page, injection.how, () => expectContentsSaid(page));
-    await contents.evaluate(injection.undo, kept);
+    const failure = await contentsFailedWhileInaccessible(contents, injection, () => expectContentsSaid(page), heldClock(0));
     expect(failure, `Contents, ${injection.how}`).toMatch(/Expected value: "button, Contents"/);
   }
   // each entry of the panel hidden, then the nesting taken away

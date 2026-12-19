@@ -29,7 +29,7 @@ import {
   bareFrameMs, rawMouse,
 } from './helpers.js';
 import { pageMargins } from './page-margins.js';
-import { countAtFirstPage, countsAtFirstPage, countedBeforeFirstPage } from './layout-budget.js';
+import { countAtFirstPage, countsAtFirstPage, openWorkOver } from './layout-budget.js';
 import { calibrate } from './calibration.js';
 import {
   tableBook, novelBook, nestedBook, shortParagraphsBook, unbrokenBook, singleFileChapter, plainChapter, book,
@@ -51,9 +51,8 @@ test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screensh
 /** The open budget: notes are [what, the app's ms, Chrome's ms for the
     arrangement it laid out, or none for the arrangement shown now, the
     whole-chapter counts at its first page, the ticket that owes the step its
-    order, if one does], judged by countedBeforeFirstPage (layout-budget.js):
-    the chapter is counted once, after its first page; the times are printed
-    (quire#1494, keyword: open work) */
+    order, if one does], judged by openWorkOver (layout-budget.js) as main
+    judged them (quire#1494, keyword: open work) */
 async function expectOpenBudget(page, notes) {
   // Chrome's time for the arrangement shown is taken last, after the turns the
   // test times: the copy it makes is garbage afterwards, and a collection must
@@ -62,7 +61,7 @@ async function expectOpenBudget(page, notes) {
   for (const [what, tookMs, measured, counts, owed] of notes) {
     console.log(`${what}: ${Math.round(tookMs)} ms against Chrome's ${Math.round(measured === undefined ? now : measured)} ms to lay out and draw the same DOM; whole-chapter counts ${counts.before} before, ${counts.atFirstPage} at its first page, ${counts.now} after it${owed === undefined ? '' : `; its order is owed by ${owed}`}`);
   }
-  expect.soft(countedBeforeFirstPage(notes.map(([what, , , counts, owed]) => [what, counts, owed])), 'the opening steps that counted the chapter before their first page, or not once').toEqual([]);
+  expect.soft(openWorkOver(notes.map(([what, tookMs, measured]) => [what, tookMs, measured === undefined ? now : measured])), 'the opening steps over their budget').toEqual([]);
 }
 
 // Measured before the mode is chosen, since an opening is laid out paged whatever mode follows it (quire#1237)

@@ -21,8 +21,9 @@ export const testBegan = (testInfo) => {
   return began.get(testInfo);
 };
 
-/** The time (Date.now() scale) at which the test's budget ends, less the margin; it follows `test.setTimeout`, which a test may call after it began. */
-export const budgetEnd = (testInfo) => testBegan(testInfo) + testInfo.timeout - BUDGET_MARGIN_MS;
+/** The time (Date.now() scale) at which the test's budget ends, less the margin; it follows `test.setTimeout`, which a test may call after it began.
+    A timeout of 0 is none (Playwright's), so the budget never ends. */
+export const budgetEnd = (testInfo) => (testInfo.timeout ? testBegan(testInfo) + testInfo.timeout - BUDGET_MARGIN_MS : Infinity);
 
 /**
  * Waits until `ready()` gives a value other than undefined, woken by `subscribe(wake)` (an event: a file written, a capture ended; it returns the function
@@ -131,28 +132,34 @@ export function held() {
 }
 
 /**
- * That events came in order, judged by their order and never by the milliseconds between them (quire#1494, keyword: event-order): a loaded runner
- * makes every step later in real time, not out of order. `events` are promises, the first a step and the others what it must end before: events
- * that exist and come by themselves (the end a bound would have made, such as a timeout's line, a capture the watch begins, a polling check that
- * gives up), never one the test lets go after the step, which can never come first. The first must settle while the others are still pending,
- * and what it gives is answered; one of the others that comes first fails the check at once. Or they are readings of the one clock (numbers),
- * each not before the one before it.
+ * A stand-in for the runner's clock across a step that a loaded runner held `ms` (quire#1494, keyword: event-order): `now()` reads `ms` behind
+ * the real clock until the step given to `across` has ended, and the real clock after it, so on this clock the step took `ms` more. No sleep:
+ * a red holds its own step open this long by the clock it gives the judgement.
  */
-export async function expectInOrder(message, events) {
-  if (events.every((event) => typeof event === 'number')) {
-    expect(events, message).toEqual([...events].sort((earlier, later) => earlier - later));
-    return undefined;
+export function heldClock(ms) {
+  let behind = ms;
+  return {
+    now: () => Date.now() - behind,
+    across: (step) => async (...args) => { try { return await step(...args); } finally { behind = 0; } },
+  };
+}
+
+/**
+ * A step and the thing the test holds open that it must not wait for (quire#1494, keyword: event-order): `hold` is `{ promise, release }`. Judged
+ * as main judged each site: the step's milliseconds on `now` under `boundMs`; then the hold is let go.
+ */
+export async function whileHeld(message, step, hold, { boundMs, now = Date.now }) {
+  const began = now();
+  try {
+    const value = await step();
+    expect(now() - began, message).toBeLessThan(boundMs);
+    return value;
+  } finally {
+    await hold.release();
   }
-  const settled = events.map(() => false);
-  // an event the step must end before that comes first fails the check then, without waiting for the step: a step held open by a red is told at once
-  let early = () => {};
-  const cameFirst = new Promise((resolve) => { early = resolve; });
-  for (const [index, event] of events.entries()) {
-    Promise.resolve(event).then(() => { settled[index] = true; if (index > 0) early(); }, () => { settled[index] = true; if (index > 0) early(); });
-  }
-  const step = Promise.resolve(events[0]).then((value) => ({ value }), (error) => ({ error }));
-  const first = await Promise.race([step, cameFirst.then(() => ({ early: true }))]);
-  expect(settled.slice(1), `${message}: the events it must end before were still pending`).toEqual(settled.slice(1).map(() => false));
-  if (first.error !== undefined) throw first.error;
-  return first.value;
+}
+
+/** Readings of the one clock around a step (quire#1494, keyword: event-order), judged as main judged them: the second within `boundMs` of the first */
+export function readsInOrder(message, readings, { boundMs }) {
+  expect(Math.abs(readings[1] - readings[0]), message).toBeLessThan(boundMs);
 }
