@@ -114,7 +114,7 @@ test('a place is read from the text it was checked in (quire#1508)', async ({ pa
 });
 
 test('a turn into a chapter made in slices shows that chapter uncounted, never the chapter before it (quire#1508)', async ({ page }) => {
-  // each text the indicator is given, with the chapter whose paragraphs the page holds at that moment
+  // each text the indicator is given, with the chapter whose paragraphs the page holds at that moment (keyword: render-slice)
   await page.addInitScript(() => {
     window.__shown = [];
     new MutationObserver(() => {
