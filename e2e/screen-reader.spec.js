@@ -6,7 +6,8 @@
 // each test carries in its report.
 
 import { test, expect } from './fixtures.js';
-import { held, heldClock, whileHeld } from './budget-wait.js';
+import { held, heldClock } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
 import { start, readBook, showChrome, control, dialog, topBar, chapters } from './helpers.js';
 import { tocLevelBooks } from './toc-levels-books.js';
 import { spoken, announced, NOT_SIMULATED } from './screen-reader.js';

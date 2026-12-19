@@ -32,7 +32,8 @@ import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
-import { ended, eventOf, gate, held, heldClock, readsInOrder, untilEvent, whenEnded, whileHeld } from './budget-wait.js';
+import { ended, eventOf, gate, held, heldClock, untilEvent, whenEnded } from './budget-wait.js';
+import { readsInOrder, whileHeld } from './event-order.js';
 import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
 import { layoutBudget, countedBeforeFirstPage } from './layout-budget.js';
 

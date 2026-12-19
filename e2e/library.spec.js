@@ -12,7 +12,8 @@ import {
   rawMouse, quiet, pinLocalHour,
 } from './helpers.js';
 import { requestsDone } from './quiet.js';
-import { heldClock, readsInOrder } from './budget-wait.js';
+import { heldClock } from './budget-wait.js';
+import { readsInOrder } from './event-order.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 

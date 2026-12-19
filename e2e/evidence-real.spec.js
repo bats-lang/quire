@@ -17,7 +17,8 @@ import { OUT_VARIABLE, INSTANCE_VARIABLE, isRoot, pauseInstance, removeInstance,
 import { processTable, tree } from './flight-watchdog.js';
 import { lasting, resumeUntilRunning } from './preflight.js';
 import { evidenceCheckRun } from './evidence.js';
-import { held, heldClock, whileHeld } from './budget-wait.js';
+import { held, heldClock } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
 
 test.describe.configure({ mode: 'parallel' });
 
