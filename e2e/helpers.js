@@ -377,9 +377,9 @@ export async function readBook(page, opts, { asOpened = false } = {}) {
     when the title ends in one (the made books' chapters are "Chapter N",
     and so is a chapter the contents do not name), else the title */
 export async function place(page) {
-  // the chapter's pages are counted once it is all in the page (quire#1422): the place is read with its total
-  await expect(indicator(page)).toHaveText(/ of \d+ in (chapter|book)\s*$|% of chapter\s*$/);
-  const t = await indicator(page).textContent();
+  // the chapter's pages are counted once it is all in the page (quire#1422): the place is the one read that has its total (keyword: render-slice, quire#1508)
+  let t = '';
+  await expect.poll(async () => (t = await indicator(page).textContent())).toMatch(/ of \d+ in (chapter|book)\s*$|% of chapter\s*$/);
   const n = s => { const d = /(\d+)$/.exec(s); return d ? +d[1] : s; };
   // a spread shows two pages a screen, "pages 3–4 of 40": its place is
   // counted in screens, as a turn is
