@@ -299,6 +299,62 @@ test('places stored by the build that made the cuts paint the same words now', a
 });
 
 
+// A reader's action on the giant text is answered without waiting for a whole-chapter layout (quire#1507, keyword:
+// layout held). The layout the app makes of the whole chapter where no input asks for it (the copy of the page kept
+// for turns: a clone of the page, laid out as the page is, in a task of its own) is held open by the test: a
+// clone of the page asks a URL the test holds (a synchronous request, so the task that would lay the clone out
+// does not end until the test lets it go). An action that waited for that layout is never answered while it is
+// held, however fast the runner; one that did not is answered, however slow. Then the hold is let go.
+test('a search, a go to, a close, a selection and a Highlight click on the giant text are answered while the whole-chapter layout is held (quire#1507)', async ({ page }) => {
+  let release;
+  const released = new Promise(resolve => { release = resolve; });
+  let held = 0;
+  await page.context().route('**/quire-1507-held-layout', async route => {
+    held++;
+    await released;
+    await route.fulfill({ status: 204, body: '' });
+  });
+  await page.addInitScript(() => {
+    const clone = Node.prototype.cloneNode;
+    Node.prototype.cloneNode = function (deep) {
+      if (this instanceof Element && this.id === 'page') {
+        const request = new XMLHttpRequest();
+        request.open('GET', '/quire-1507-held-layout', false);
+        try { request.send(); } catch (error) { /* the hold is the request's wait, not its answer */ }
+      }
+      return clone.call(this, deep);
+    };
+  });
+  const errors = await start(page);
+  await importFiles(page, [epubFile(giantBook)], 1);
+  await openBook(page, 'Giant Text');
+  const cuts = await pieces(page);
+  expect(cuts.length).toBeGreaterThanOrEqual(3);
+  const target = cuts[1].first[1];
+  // a search, and its result gone to: the page shows another place
+  await page.keyboard.press('/');
+  const box = searchPanel(page).getByRole('searchbox', { name: 'Search in book' });
+  await expect(box, 'the search is answered while the layout is held').toBeFocused();
+  await box.fill(target);
+  await expect(searchPanel(page).getByRole('status'), 'the search is answered while the layout is held').toHaveText('1 result');
+  await searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first().click();
+  await expect(searchPanel(page), 'the go to is answered while the layout is held').toBeHidden();
+  await expect.poll(async () => (await marks(page)).size, { message: 'the hit is marked while the layout is held' }).toBe(1);
+  // the close
+  await searchBar(page).getByRole('button', { name: 'Close search' }).click();
+  await expect(searchBar(page), 'the close is answered while the layout is held').toBeHidden();
+  await expect.poll(async () => (await marks(page)).size, { message: 'the hit is unmarked while the layout is held' }).toBe(0);
+  // a selection, and the Highlight click
+  const quote = await selectWords(page, target, cuts[1].first[2]);
+  await expect(selectionButton(page, 'Highlight'), 'the selection is answered while the layout is held').toBeVisible();
+  await selectionButton(page, 'Highlight').click();
+  await expect.poll(async () => (await marks(page)).size, { message: 'the Highlight click is answered while the layout is held' }).toBe(1);
+  await expect.poll(() => paintedTexts(page)).toEqual([quote]);
+  expect(held, 'no whole-chapter layout was asked while the reader acted').toBe(0);
+  release();
+  expect(errors).toEqual([]);
+});
+
 // A blank text of 64 KiB or more between the page's blocks makes no element,
 // but takes the numbers its pieces would (render's _skip_spans), and search and
 // read aloud count them by _skip_count, where a text that is shown is cut by
