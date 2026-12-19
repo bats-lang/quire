@@ -12,6 +12,10 @@ function spinForeverAnnounced() { console.log('spinning'); spinForever(); }
 /** The loop of LOOPS, started where a test starts it. */
 export const SPIN_FOREVER = 'setTimeout(spinForever, 0)';
 
+/** The page a synchronous task keeps busy (BUSY_FOR_12_S), and an idle page beside it. */
+export const BUSY_PAGE = '<!doctype html><title>Busy</title>';
+export const IDLE_PAGE = '<!doctype html><title>Idle</title><p>Idle</p>';
+
 /** A synchronous task that ends by itself after 12 s (heavy layout, a loaded runner). */
 export const BUSY_FOR_12_S = 'setTimeout(() => { const end = Date.now() + 12000; while (Date.now() < end); }, 0)';
 

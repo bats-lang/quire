@@ -75,9 +75,10 @@ const TIMEOUT_MARGIN_MS = 15000;
 // The native stacks (#575, #591) of a page judged frozen. Every external
 // command that can never answer (a frozen renderer's gdb, stack tools, /proc reads) has a limit, so a capture never hangs the run; a command that ends by itself (dmesg,
 // readelf, dpkg, the version calls, gzip) has none: its exit is the event (quire#1445)
-const CPU_WINDOW_MS = 1000;             // the renderers' CPU time is read over this long
+// the renderers' main threads and CPU time are read over this long; main-thread-sleeps.js measures the same window (keyword: main thread sleeps)
+export const CPU_WINDOW_MS = 1000;
 // What a frozen renderer's CPU is under over CPU_WINDOW_MS; the capture does not decide by it (a starved busy renderer is under it too): it decides by
-// the sleeps of the main thread (quire#1493, keyword: main thread sleeps). Measured when the constant was set, before quire#1493 (a 2 s window, Chrome headless shell): a
+// the sleeps of the main thread (quire#1493, keyword: main thread sleeps). Its one use is the spec's bound on a SIGSTOPped renderer's CPU. Measured when the constant was set, before quire#1493 (a 2 s window, Chrome headless shell): a
 // renderer in a synchronous loop used 0.98 s of CPU per second, an idle
 // one and a SIGSTOPped one 0 s, and the frozen renderers of #575 and #591
 // 0 s and 0.02 s. Whether a page that is only slow (heavy layout:
@@ -425,10 +426,19 @@ export const BUSY_SLEEPS_MOST = 500;
  * last read. How much CPU or time it had, or how many reads found it runnable, do not decide. Its limits: a busy page whose main thread blocks
  * BUSY_SLEEPS_MOST times or more in the window (it waits on other threads that often, as a page that collects garbage in parallel while it lays out
  * can) is judged frozen; a frozen thread that the scheduler gives so little CPU that it handles fewer than BUSY_SLEEPS_MOST of the profiler's signals
- * in the window, and that is runnable at the last read, is judged busy
+ * in the window, and that is runnable at the last read, is judged busy; and every renderer is judged, not only the page's own, so an idle neighbour
+ * whose main thread is runnable at the one last read (a timer it runs at that instant) is busy, and the page that does not answer is presumed busy and
+ * not attached to: one read decides, where main's rule (a renderer that used FROZEN_CPU_SECONDS or more) counted an idle one busy only when it used that
+ * much. main-thread-sleeps.js counts how many reads found its idle page runnable (the pull request that set the rule holds its runs). A record whose
+ * main thread could not be read at an end of the window (null sleeps, its renderer exited) is not judged busy
  */
 export function busyRenderers(renderers) {
   return renderers.filter((process) => process.mainThreadSleeps !== null && process.mainThreadSleeps < BUSY_SLEEPS_MOST && process.mainThreadStates.endsWith('R'));
+}
+
+/** The renderers of a reading that `capture` gives `busyRenderers`: those there at the window's start (a renderer that began in it has no earlier CPU, null) */
+export function judgedRenderers(reading) {
+  return reading.filter((process) => process.type === 'renderer' && process.cpuSeconds !== null);
 }
 
 /** Each thread of a process, tid -> { comm, ticks } (user + system), from /proc/<pid>/task (`root` is /proc). A process that is gone throws. */
@@ -458,7 +468,10 @@ export function profilerSeconds(before, after) {
  * `root` is /proc, or a stand-in of it (a test's). `window` is a number of ms, or a promise (quire#1462, keyword: cpu-gate): the second read is then made when it settles, so a test that holds
  * work open reads the CPU of that work, not of a span of the clock the runner may have given the renderer less than a span of (`overSeconds` is null).
  * `window` may also be a function, called with each step's number (0 to MAIN_THREAD_READS - 1) for a promise that ends the step: a test's, which sets what each read finds.
- * Each renderer's record has the state letters of its main thread, one a step (`mainThreadStates`, keyword: main thread sleeps).
+ * Each renderer there at the window's start has the state letters of its main thread, one a step (`mainThreadStates`), and the sleeps it began
+ * from the window's start to its last read (`mainThreadSleeps`, null when either end could not be read: keyword: main thread sleeps); one there
+ * at both reads of the browser also has what the browser counted before the take-off (`processSeconds`), the profiler threads it has
+ * (`profilerThreads`) and, when they ticked, the seconds taken off (`profilerSeconds`, keyword: cpu record).
  */
 export async function rendererCpu(browser, window, root = '/proc') {
   const ms = typeof window === 'number' ? window : null;
@@ -500,8 +513,8 @@ export async function rendererCpu(browser, window, root = '/proc') {
       const profiler = threadsAfter ? profilerSeconds(threadsBefore.get(process.id), threadsAfter) : 0;
       const result = { pid: process.id, type: process.type, cpuSeconds: earlier ? +Math.max(0, process.cpuTime - earlier.cpuTime - profiler).toFixed(3) : null, overSeconds: ms === null ? null : ms / 1000 };
       if (profiler) result.profilerSeconds = profiler;
-      if (states.has(process.id)) result.mainThreadStates = states.get(process.id);
       if (states.has(process.id)) {
+        result.mainThreadStates = states.get(process.id);
         const [from, to] = [sleepsBefore.get(process.id), sleepsAfter.get(process.id)];
         result.mainThreadSleeps = from === null || to === null ? null : to - from;
       }
@@ -1034,7 +1047,7 @@ async function captureArmed(page, armed, reason, browser, save, scope, corePathF
       // renderer is busy is the page presumed frozen, and the renderers
       // attached to are the others (the other pages' too: collateral, next
       // to a page that is frozen, which is a failing test anyway)
-      const renderers = processes.filter((process) => process.type === 'renderer' && process.cpuSeconds !== null);
+      const renderers = judgedRenderers(processes);
       const busy = busyRenderers(renderers);
       result.busyWhen = `the main thread began fewer than ${BUSY_SLEEPS_MOST} sleeps over ${CPU_WINDOW_MS / 1000} s and was runnable at the last read`;
       if (busy.length) {
@@ -1097,7 +1110,7 @@ async function captureArmed(page, armed, reason, browser, save, scope, corePathF
 
 function verdict(result) {
   if (result.evaluate.answered) return 'the main thread is free: it answers an evaluate';
-  return 'the page answers no evaluate: its main thread is busy or blocked, or the renderer is frozen (the renderers\' CPU says which)';
+  return 'the page answers no evaluate: its main thread is busy or blocked, or the renderer is frozen (busyRenderers decides which, by each renderer\'s main thread: its sleeps and its state at each read)';
 }
 
 export function summary(result) {
