@@ -1693,7 +1693,12 @@ console.log('ok');
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_wait_ends_by_the_budget_with_a_test_info_that_has_no_start_time(self):
         root = pathlib.Path(__file__).resolve().parents[2]
-        done = subprocess.run(["node", "--input-type=module", "-e", self.SCRIPT], cwd=root, capture_output=True, text=True, timeout=60)
+        # the static job runs this with no node_modules, so the module runs from a directory that has none above it (quire#1494)
+        with tempfile.TemporaryDirectory() as alone:
+            os.mkdir(os.path.join(alone, 'e2e'))
+            shutil.copy(root / 'e2e' / 'budget-wait.js', os.path.join(alone, 'e2e'))
+            environment = {name: value for name, value in os.environ.items() if name != 'NODE_PATH'}
+            done = subprocess.run(["node", "--input-type=module", "-e", self.SCRIPT], cwd=alone, env=environment, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("ok", done.stdout)
 
