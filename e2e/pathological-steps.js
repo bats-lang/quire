@@ -50,7 +50,8 @@ export async function arrange(page, mode, slow) {
   // dialog gone from the screen waits as long as the layout
   await expect(page.locator('#typography-panel')).toHaveAttribute('data-hide', '1');
   await slow(readingSettings(page)).toBeHidden();
-  await expect.poll(() => indicator(page).textContent()).toMatch(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/);
+  // the count comes with the last slice of the chapter made again (keyword: render-slice), so its wait is the layout's
+  await slow.poll(() => indicator(page).textContent()).toMatch(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/);
   return Date.now() - started;
 }
 

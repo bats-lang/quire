@@ -6475,6 +6475,12 @@ end
    spread's facing page is still to come *)
 fn _held_drop (): void = !_held_shown := false
 
+(* No layout is held: a layout anew (the type, a face or the arrangement changed) is not one of the inputs held before it,
+   so the render that makes it counts 1 (keyword: layout-held, relayout-sliced) *)
+fn _held_forget (): void = let
+  val () = !_held_shown := false
+in !_held_chapter := 0 end
+
 fn _held_layouts_show (): void = let
   val buf = $A.alloc<byte>(16)
   val offset = $S.int_to_str(buf, 0, 16, !_held_layouts)
@@ -7625,9 +7631,9 @@ in
     (* a jump under way lays the chapter out in the faces there are as it lands: a second load would take the slicing it asked for *)
     if !_jump_open then ()
     else let
-      (* what changed is not among the inputs the layout held (anew): the chapter is made again, not shown as held
-         (keyword: layout-held, relayout-sliced) *)
-      val () = _held_drop()
+      (* what changed is not among the inputs the layout held (anew): the chapter is made again, not shown as held,
+         and counted as a layout of new inputs (keyword: layout-held, relayout-sliced) *)
+      val () = _held_forget()
     in case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto_relaid(chapter - 1, page, anchor, true)) end
   end
   else let
