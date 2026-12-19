@@ -5,6 +5,7 @@
 // (quire#1332): tests/groups.json assigns whole specs, and every test of a perf spec runs in its job.
 
 import { expect } from './fixtures.js';
+import { expectNoWork, watchWork, workDone } from './turn-work.js';
 import {
   bareFrameMs, bookPage, cards, card, dialog, epubFile, framesPassed, importFiles, indicator, marks, openReadingSettings,
   pauseClock, place, rawMouse, readingSettings,
@@ -204,31 +205,24 @@ const watchFirstFrame = (page) => page.evaluate(() => {
 });
 
 /** Six turns, on and back, from the key to the first frame, sorted; each
-    carries the time the app's own script took, as `scripts`, sorted */
+    carries the time the app's own script took, as `scripts`, sorted, and the work of each turn in order, as `work` */
 export async function turnTimes(page, held = (press) => press()) {
   const times = [];
   const scripts = [];
+  const work = [];
   for (let i = 0; i < 6; i++) {
     const before = (await where(page)).fraction;
     await watchFirstFrame(page);
+    await watchWork(page, 'keydown');
     await held(() => page.keyboard.press(i % 2 ? 'ArrowLeft' : 'ArrowRight'));
+    work.push(await workDone(page));
     times.push(await page.evaluate(() => window.firstFrame));
     scripts.push(await page.evaluate(() => window.keyScript));
     await expect.poll(async () => (await where(page)).fraction).not.toBe(before);
   }
-  return Object.assign(times.sort((x, y) => x - y), { scripts: scripts.sort((x, y) => x - y) });
+  return Object.assign(times.sort((x, y) => x - y), { scripts: scripts.sort((x, y) => x - y), work });
 }
 export const ms = (times) => times.map(Math.round).join(', ');
-
-/** How much later than an instant turn an animated one may come: 50 ms,
-    or half of it where the browser's own frame is long. A frame spreads
-    within one run (157 to 209 ms for six turns of the same chapter, 213 to
-    289 against 187 to 199 on CI's mobile-portrait), and a turn that costs
-    1.27 times the instant one has been measured there against the earlier
-    quarter, so the budget keeps headroom over what a loaded runner gives:
-    a turn that costs twice as much still fails it (these specs run alone
-    in the `perf` group, one worker, for the same reason) */
-const slack = (instant) => Math.max(50, instant * 0.5);
 
 /** The middle turn of six, instant (less motion) and animated, in this page */
 const motionOf = new WeakMap();
@@ -252,5 +246,6 @@ export async function turnBudget(page, held) {
   return { instant, animated };
 }
 
-// A chapter's turns judged (quire#1509, keyword: turn work)
-export const expectTurns = (turns, log) => expect.soft(turns.animated[2], log).toBeLessThanOrEqual(turns.instant[2] + slack(turns.instant[2]));
+// A chapter's turns judged by their work, their times only printed (quire#1509, keyword: turn work)
+export const turnsWork = (name, times) => times.work.map((work, i) => [`${name} turn ${i + 1}`, work]);
+export const expectTurns = (turns, log) => expectNoWork([...turnsWork('animated', turns.animated), ...turnsWork('instant', turns.instant)], log);

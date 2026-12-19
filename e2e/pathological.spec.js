@@ -7,10 +7,8 @@
 // (e2e/pathological-books.js), read paged, scrolled
 // and in two columns.
 //
-// Budgets are relative, as page-turn.spec.js's are (#307): a turn is
-// measured against an instant turn, and a pathological chapter against a
-// plain chapter of the same length, both in the same page, so a slower
-// machine slows both. Absolute times are only ever printed. The tests
+// A step is judged by its work (e2e/turn-work.js, keyword: turn work), and
+// its time is only printed. The tests
 // that measure are tagged @serial, each test and not its describe, so a test
 // that measures nothing does not inherit the tag (quire#1332): `gen-pwa test`
 // runs them alone on one worker before the rest (#499), so no other test's
@@ -35,8 +33,9 @@ import {
   TAIL_WORD, DEEP_WORD, NEEDLE_WORD, CELL_PARAGRAPHS, SHORT_PARAGRAPHS, NOVEL_BYTES, NOVEL_SMALL_BYTES,
 } from './pathological-books.js';
 import {
-  arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openTimed, screens, searchFor, searchPanel, settled, sizedTo, turnBudget, turnTimes, where,
+  arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openTimed, screens, searchFor, searchPanel, settled, sizedTo, turnBudget, turnTimes, turnsWork, where,
 } from './pathological-steps.js';
+import { expectNoWork, watchWork, workDone } from './turn-work.js';
 
 const MODES = ['pages', 'scrolled', 'columns'];
 
@@ -109,7 +108,7 @@ async function elapsedUntil(page, act, predicate, arg = null, limit = 40000) {
   const started = Date.now();
   await act();
   await page.waitForFunction(predicate, arg, { polling: 10, timeout: limit })
-    .catch(() => { throw new Error(`the page did not get there within ${limit / 1000} s: ${predicate.toString().slice(0, 120)}`); });
+    .catch(() => { throw new Error(`the page did not get there in ${limit / 1000} s: ${predicate.toString().slice(0, 120)}`); });
   return Date.now() - started;
 }
 
@@ -133,7 +132,7 @@ test.describe('a table cell over many pages', () => {
       await readBook(page, tableBook());
       await arrange(page, mode, slow);
       await settled(page);
-      // the plain chapter first (chapter 1): its turns are the yardstick
+      // the plain chapter first (chapter 1)
       const plain = await turnBudget(page);
       await page.keyboard.press('End');
       await expect.poll(async () => (await where(page)).end).toBe(true);
@@ -144,11 +143,7 @@ test.describe('a table cell over many pages', () => {
       const cell = await turnBudget(page);
       const log = `${mode}: plain animated ${ms(plain.animated)} instant ${ms(plain.instant)}; cell animated ${ms(cell.animated)} instant ${ms(cell.instant)}`;
       console.log(log);
-      // the middle of six (one slow frame moves neither): across the cell a
-      // turn costs what a plain chapter's does, and the animated one what
-      // the instant one does, within the margin page-turn.spec.js allows
-      expect.soft(cell.instant[2], log).toBeLessThanOrEqual(plain.instant[2] + 30);
-      expect.soft(cell.animated[2], log).toBeLessThanOrEqual(plain.animated[2] + 30);
+      expectTurns(plain, log);
       expectTurns(cell, log);
 
       // a table is a scroll container no taller than a page (#413), so the
@@ -289,29 +284,36 @@ const opened = (page, title, heading) => elapsedUntil(page,
 /** The operations a long chapter slows, on the book open at its start, in
     ms: a turn (first frame, instant and animated), a jump to the end, a
     search for the word on the last page (found, then gone to) and a
-    highlight near the end */
+    highlight near the end; each one's work, as `work` (keyword: turn work) */
 async function operations(page, slow) {
+  const work = [];
   const phases = {};
   let phaseStart = Date.now();
   const phase = (name) => { phases[name] = Date.now() - phaseStart; phaseStart = Date.now(); };
   const turns = await turnBudget(page);
   phase('turns');
+  await watchWork(page, 'keydown');
   const end = await elapsedUntil(page, () => page.keyboard.press('End'), atEndOfChapter);
   // the closing paragraph is on the page, whatever the arrangement
   await expect.poll(() => bookPage(page).evaluate(doc => doc.textContent.includes('last Zanzibarquartz') && [...doc.querySelectorAll('p')].some(p => p.textContent.includes('last Zanzibarquartz') && [...p.getClientRects()].some(r => { const c = doc.getBoundingClientRect(); return r.right > c.left && r.left < c.right && r.bottom > c.top && r.top < c.bottom; })))).toBe(true);
+  work.push(['the jump to the end', await workDone(page)]);
   phase('end');
   await page.keyboard.press('Home');
   await page.waitForFunction(atStartOfChapter, null, { polling: 10, timeout: 30000 });
   phase('home');
+  await watchWork(page, 'keydown');
   const summary = await (async () => {
     const started = Date.now();
     const status = await searchFor(page, TAIL_WORD);
     await expect(status).toHaveText('1 result');
     return Date.now() - started;
   })();
+  work.push(['the search', await workDone(page)]);
+  await watchWork(page, 'click');
   const found = await elapsedUntil(page, () => goToResult(page, slow).catch(() => {}), oneMark);
   await expect.poll(async () => (await marks(page)).text).toBe(TAIL_WORD);
   await expect.poll(async () => (await where(page)).end).toBe(true);
+  work.push(['going to the result', await workDone(page)]);
   phase('search');
   await closeSearch(page);
   await page.keyboard.press('End');
@@ -320,26 +322,19 @@ async function operations(page, slow) {
   await selectIn(page, 'Novel last', 5);
   await expect(selectionButton(page, 'Highlight')).toBeVisible();
   phase('select');
+  await watchWork(page, 'click');
   const highlight = await elapsedUntil(page, () => selectionButton(page, 'Highlight').click(), oneMark);
+  work.push(['the highlight', await workDone(page)]);
   phase('highlight');
-  return { turns, end, summary, found, highlight, phases };
+  return { turns, end, summary, found, highlight, phases, work };
 }
 
 test.describe('a single-file book of 5 MB', () => {
-  // The yardstick is the same book's shape at 300 KB (page-turn.spec.js's
-  // chapter): the same operations, in the same page, timed the same way. A
-  // 5 MB chapter holds about 17 times the text, so an operation that costs
-  // time in proportion to the text stays within 17 times the small one's;
-  // one that costs more (a walk repeated for each page, say) is what
-  // slows "everything that touches the chapter". Twice that is allowed,
-  // for the costs that do not grow with the text and the machine's noise
-  // (a quadratic cost is 17 times that again), and the small one's time
-  // counts as at least 150 ms, the grain of the steps that wait.
-  const least = 150;
+  // the same book's shape at 300 KB (page-turn.spec.js's chapter) is printed beside it (keyword: turn work)
   const smallBook = () => book('Small Novel', [singleFileChapter(NOVEL_SMALL_BYTES, 'Novel'), plainChapter(3, 'After', false)]);
 
   for (const mode of MODES) {
-    test(`${mode}: opening, the first turn, a jump to the end, a search and a highlight each cost in proportion to the text`, { tag: '@serial' }, async ({ page }) => {
+    test(`${mode}: opening, the first turn, a jump to the end, a search and a highlight each show what the page holds`, { tag: '@serial' }, async ({ page }) => {
       test.fixme(true, '#1117 the close-search press loses its release again after the #1102 fix');
       // Where the time goes (#471, a trace of each step on the desktop,
       // 1024 x 768, the chapter at 5 MB): the app's own script is 20 to
@@ -368,7 +363,6 @@ test.describe('a single-file book of 5 MB', () => {
       await toLibrary(page);
       const importStarted = Date.now();
       const bigBytes = Math.round(NOVEL_BYTES * sizedTo(page));
-      const ratio = 2 * bigBytes / NOVEL_SMALL_BYTES;
       await importFiles(page, [epubFile(novelBook(bigBytes))], 2);
       const importMs = Date.now() - importStarted;
       const bigOpen = await opened(page, 'Single File', 'Novel chapter');
@@ -391,44 +385,12 @@ test.describe('a single-file book of 5 MB', () => {
         `turns animated ${ms(small.turns.animated)} -> ${ms(big.turns.animated)}, instant ${ms(small.turns.instant)} -> ${ms(big.turns.instant)}`;
       console.log(log);
       console.log(`${mode}: wall ${Date.now() - testStarted} ms; small set-up ${smallSetupMs} ms; steps of the small chapter ${JSON.stringify(small.phases)}; steps of the big ${JSON.stringify(big.phases)}`);
-      // Paged, Chrome's own cost of drawing a page of this chapter is not
-      // in proportion to the text either (below: a second a page at 5 MB,
-      // against about 10 ms at 300 KB: its columns times its boxes), and the
-      // operations draw a few pages (a jump, a mark), so each is allowed
-      // two of them, as this run measured one
-      const drawn = (pages) => mode === 'scrolled' ? 0 : pages * big.turns.instant[2];
-      const within = (what, now, before, pages = 2) => expect.soft(now, `${what}: ${log}`).toBeLessThanOrEqual(Math.max(before, least) * ratio + drawn(pages));
-      within('opening', bigOpen, smallOpen);
-      within('the jump to the end', big.end, small.end);
-      within('the search', big.summary, small.summary);
-      within('going to the result', big.found, small.found);
-      // highlight-pages: up to 6.9 pages measured, so eight (quire#1101)
-      within('the highlight', big.highlight, small.highlight, 8);
-      // a turn: as soon as an instant one, as page-turn.spec.js holds it
+      expectNoWork([...small.work, ...big.work], log);
+      expectTurns(small.turns, log);
       expectTurns(big.turns, log);
       await expectOpenBudget(page, [['opening the 5 MB chapter', bigOpen]]);
-      // and as soon as the small chapter's. Scrolled, the first frame is
-      // compared. Paged (a scroll across 1800 columns), Chrome itself takes
-      // about a second to draw the next page of this chapter whatever the
-      // app does: `scrollLeft += width` alone, in a page with no app script
-      // and its pointer events off, took 1.0 to 1.1 s four times in a row
-      // here (measured with DevTools; the same chapter scrolled down takes
-      // 30 ms), and no CSS tried (contain, isolation, will-change,
-      // overflow, max-width, content-visibility) changed it. So what is
-      // held to the small chapter's within 30 ms there is the app's own
-      // script, which was 200 to 280 ms on this chapter before #423 and is
-      // 20 to 30 ms now; the first frame is printed.
-      // (the margin stays at 60 ms: here the first frame is 15 to 18 ms later
-      // than the small chapter's, but CI's PrePaint and paint are not known to
-      // be as fast, and a flake is a bug; a trace of a key on this chapter on the desktop: 19 ms of
-      // the app's script, then 37 ms of Chrome's PrePaint of its 30,000
-      // boxes and 27 ms of paint, which grow with the chapter: the margin is
-      // the 30 ms of the script's and the same again for the browser's)
-      if (mode === 'scrolled') expect.soft(big.turns.instant[2], log).toBeLessThanOrEqual(small.turns.instant[2] + 60);
-      else expect.soft(big.turns.instant.scripts[2], log).toBeLessThanOrEqual(small.turns.instant.scripts[2] + 30);
       console.log(`${mode}: with the banner up, instant turns ${ms(bannered)}, scripts ${ms(bannered.scripts)}`);
-      if (mode === 'scrolled') expect.soft(bannered[2], log).toBeLessThanOrEqual(small.turns.instant[2] + 60);
-      else expect.soft(bannered.scripts[2], log).toBeLessThanOrEqual(small.turns.instant.scripts[2] + 30);
+      expectNoWork(turnsWork('bannered', bannered), log);
       expect(errors).toEqual([]);
     });
   }
@@ -508,7 +470,7 @@ async function screensOf(page) {
 
 test.describe('ten thousand short paragraphs in one chapter', () => {
   for (const mode of MODES) {
-    test(`${mode}: shown, paged, turned within budget and searchable`, { tag: '@serial' }, async ({ page }) => {
+    test(`${mode}: shown, paged, turned with no work and searchable`, { tag: '@serial' }, async ({ page }) => {
       test.setTimeout(85000);
       const slow = expect.configure({ timeout: 80000 });
       const errors = await start(page);
@@ -549,7 +511,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
 
 test.describe('one paragraph of a megabyte without a space', () => {
   for (const mode of MODES) {
-    test(`${mode}: shown, paged, turned within budget and searchable`, { tag: '@serial' }, async ({ page }) => {
+    test(`${mode}: shown, paged, turned with no work and searchable`, { tag: '@serial' }, async ({ page }) => {
       // a phone fits a third of the text a page, so a megabyte is three
       // times the columns and Chrome takes about 2 s to draw each page of it
       // (six turns instant and six animated, then the search): twice the time
