@@ -399,12 +399,12 @@ export function mainThreadState(pid, root = '/proc') {
 
 /**
  * How many times a process's main thread has gone to sleep (voluntary_ctxt_switches of /proc/<pid>/task/<pid>/status: the kernel counts one each time
- * the thread blocks, and none for a run of it that is preempted or waits for a CPU), or null when the process exited or its status has no count. `root` is /proc (keyword: main thread sleeps)
+ * the thread blocks, and none for a run of it that is preempted or waits for a CPU), or null when the process exited (a status with no count throws). `root` is /proc (keyword: main thread sleeps)
  */
 export function mainThreadSleeps(pid, root = '/proc') {
   try {
     const found = /^voluntary_ctxt_switches:\s*(\d+)$/m.exec(readFileSync(`${root}/${pid}/task/${pid}/status`, 'utf8'));
-    return found ? Number(found[1]) : null;
+    return Number(found[1]);
   } catch (error) {
     if (exited(error)) return null;
     throw error;
