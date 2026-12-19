@@ -233,6 +233,8 @@ RULES = [
         '.github/workflows/deploy.yml', '.github/workflows/mutation.yml',
         '.github/workflows/relock.yml', '.github/workflows/sync-identity.yml',
         '.github/workflows/sync-providers.yml', '.github/workflows/supersede.yml',
+        # the nightly mutation job's watch (keyword: job watch, #1361): built there, its tests run by hand
+        'tools/job-watch/**',
     ], NONE, NONE),
     # Tests of the build job (vitest on the wasm, the codec, the CSS reader, the
     # layout cap's node check, the version) and the home page, which the e2e

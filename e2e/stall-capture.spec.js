@@ -26,20 +26,60 @@ import { inputCalls } from './press-record.js';
 import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
+import { BUSY_FOR_12_S, BUSY_PAGE, HUNG_PAGE, hungRequest, IDLE_PAGE, LOOPS, SPIN_FOREVER } from './busy-pages.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
-import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
+import { keepBrowserTrace, keepKernel, ringSeen, scriptOf, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
 import { ended, eventOf, gate, heldClock, held, untilEvent, whenEnded } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
-import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
+import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, busyRenderers, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, MAIN_THREAD_READS, mainThreadSleeps, mainThreadState, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
+
+/**
+ * What a reading of the renderers' CPU (`rendererCpu`) or a kept trace's script reading (`scriptOf`) recorded, judged from the record
+ * (quire#1493, keyword: cpu record): an idle renderer is one whose reading took the profiler thread off, a sampled script is one
+ * whose stack the profile sampled most, and a capture (a record with neither) is of a busy page when the capture chose so.
+ * `sampled` is the script's name and stack, `{ profiled: true }` for a reading that ran under the ring's profiler, or `{ takenOff: true }` for a reading
+ * whose profiler thread ticked in the window, so that it took the profiler's seconds off what the browser counted. A script reading's thread that
+ * sampled the script is returned
+ */
+function expectRecorded(record, sampled) {
+  if (sampled && sampled.takenOff) {
+    // a profiler thread that ticked in the window: the reading took its seconds off what the browser counted (quire#1422's bug is a take-off of 0, which
+    // leaves no profilerSeconds)
+    expect(Math.max(...record.map((process) => process.profilerSeconds || 0)), `the profiler thread's seconds taken off, ${JSON.stringify(record)}`).toBeGreaterThan(0);
+    for (const process of record) expect(process.cpuSeconds, `${process.pid}: less than what the browser counted, ${JSON.stringify(process)}`).toBeLessThan(process.processSeconds);
+    return;
+  }
+  if (sampled && sampled.profiled) {
+    // the reading saw V8's profiler thread in a renderer, so it is what was taken off; how much CPU that thread got is the runner's
+    expect(Math.max(...record.map((process) => process.profilerThreads || 0)), `the profiler thread of an idle renderer, ${JSON.stringify(record)}`).toBeGreaterThan(0);
+    return;
+  }
+  if (!Array.isArray(record) && !record.threads) {
+    // what the capture chose: it presumed the page busy and attached to nothing; the CPU it read is not judged again here
+    expect(record.native, 'a busy renderer is not attached to').toBeUndefined();
+    expect(record.presumedBusy, 'the capture presumed the page busy').toContain('presumed busy');
+    return;
+  }
+  if (Array.isArray(record)) {
+    const renderers = record.filter((process) => process.cpuSeconds !== null);
+    expect(renderers.length, 'a renderer read').toBeGreaterThan(0);
+    // each renderer's CPU is what the browser counted less what the profiler thread used, to the reading's 3 digits; how much that is is the runner's
+    for (const process of renderers) expect(process.cpuSeconds, `${process.pid}: what the browser counted, less the profiler thread's ${JSON.stringify(process)}`).toBeCloseTo(Math.max(0, process.processSeconds - (process.profilerSeconds || 0)), 3);
+    return;
+  }
+  const busy = record.threads.find((thread) => thread.stacks.some((each) => each.stack.includes(sampled.name)));
+  expect(busy, JSON.stringify(record.threads.map((thread) => thread.stacks.slice(0, 2)))).toBeTruthy();
+  expect(busy.stacks[0].stack, 'the stack sampled most is the script\'s').toMatch(sampled.stack);
+  return busy;
+}
+
+/** The script of the ring's sampling test: its call of the wasm is the stack sampled most */
+const BUSY_SCRIPT_SAMPLED = { name: 'quireBusyScript', stack: /quireBusyScript .*> wasm-function\[0\] wasm:\/\// };
 
 /** Resolves when the child has been started (its program is running): a wait of untilEvent, under the test's budget. */
 const started = (testInfo, child) => eventOf(testInfo, child, 'spawn', 'the child did not start');
 
-const LOOPS = `<!doctype html><title>Endless loops</title><script>
-function spinForever() { let turns = 0; for (;;) { turns += 1; } }
-function spinForeverAnnounced() { console.log('spinning'); spinForever(); }
-</script>`;
 
 /**
  * Starts an endless loop on the page, through a session the watch gives the test: a
@@ -144,11 +184,12 @@ async function evidenceWhileLooping(page, stallWatch, log, loop, runner) {
   return whileHeld('the attempt, the harvest and the evidence ended while the page looped', runner.across(step), loop);
 }
 
-/** What a capture of a busy page holds: gdb was never attached to a renderer that used CPU. */
+/**
+ * What a capture of a busy page holds: gdb was never attached to a renderer whose main thread ran script (began fewer than BUSY_SLEEPS_MOST sleeps in the window and was runnable at its end). The capture decides that by
+ * `busyRenderers` (quire#1493, keyword: main thread sleeps), and the spec judges what it chose (keyword: cpu record)
+ */
 function expectBusyNotFrozen(capture) {
-  expect(capture.native, 'a busy renderer is not attached to').toBeUndefined();
-  const busiest = Math.max(...capture.rendererCpu.map((process) => process.cpuSeconds));
-  expect(busiest, 'the renderer used at least the CPU that separates busy from frozen').toBeGreaterThanOrEqual(FROZEN_CPU_SECONDS);
+  expectRecorded(capture);
 }
 
 /**
@@ -222,12 +263,12 @@ function expectLibraryFramesNamed(frames) {
 }
 
 test('a page in an endless script loop is captured, and gdb is not attached to it', { tag: '@serial' }, async ({ page, stallWatch }) => {
-  await startLoop(page, stallWatch, 'setTimeout(spinForever, 0)');
+  await startLoop(page, stallWatch, SPIN_FOREVER);
   const capture = await stallWatch.next(page);
   expect(capture.reason).toContain('did not answer');
   expect(capture.evaluate.answered).toBe(false);
   await endLoop(page, stallWatch);
-  // a loop is busy, not frozen: it spends a second of CPU a second
+  // a loop is busy, not frozen: its main thread begins fewer than BUSY_SLEEPS_MOST sleeps in the window and is runnable at the last read, however much CPU the runner gives it
   expectBusyNotFrozen(capture);
 });
 
@@ -277,7 +318,7 @@ test('a page\'s recent console messages, errors and requests are in its capture,
     fetch('http://history.test/history-never-answered').catch(() => {});
   });
   await heard;
-  await startLoop(page, stallWatch, 'setTimeout(spinForever, 0)');
+  await startLoop(page, stallWatch, SPIN_FOREVER);
   const capture = await stallWatch.next(page);
   await endLoop(page, stallWatch);
   const history = capture.history;
@@ -331,10 +372,10 @@ test('the history takes its listeners off when its page closes (#575)', async ({
 
 test('a page busy for 12 s that then recovers is captured, not attached to, and runs on', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
-  await page.setContent('<!doctype html><title>Busy</title>');
+  await page.setContent(BUSY_PAGE);
   const session = await stallWatch.session(page);
   // heavy layout, a loaded runner: a synchronous task that ends by itself
-  await session.send('Runtime.evaluate', { expression: 'setTimeout(() => { const end = Date.now() + 12000; while (Date.now() < end); }, 0)' });
+  await session.send('Runtime.evaluate', { expression: BUSY_FOR_12_S });
   const capture = await stallWatch.next(page);
   expect(capture.evaluate.answered, 'the evaluate came after the busy time or not at all').toBe(false);
   expectBusyNotFrozen(capture);
@@ -488,10 +529,7 @@ test('Chrome\'s ring holds what V8 ran: the samples of a page\'s script and of i
     // and the reading written beside the trace (the failed test's attachment flight-browser-script): the page's thread, its script's stack the one sampled most
     expect(kept.scriptFile, JSON.stringify(kept)).toBe(`${kept.file}.script.json`);
     const script = JSON.parse(readFileSync(kept.scriptFile, 'utf8'));
-    const busy = script.threads.find((thread) => thread.stacks.some((each) => each.stack.includes('quireBusyScript')));
-    expect(busy, JSON.stringify(script.threads.map((thread) => thread.stacks.slice(0, 2)))).toBeTruthy();
-    expect(busy.stacks[0].stack, 'the stack sampled most is the script\'s call of the wasm').toMatch(/quireBusyScript .*> wasm-function\[0\] wasm:\/\//);
-    expect(busy.stacks[0].samples, `${busy.samples} samples in ${busy.sampledMs} ms`).toBeGreaterThan(10);
+    const busy = expectRecorded(script, BUSY_SCRIPT_SAMPLED);
     expect(script.wasm[busy.pid], 'the wasm events of the page\'s process').toEqual(expect.objectContaining({ 'wasm.AsyncCompile': 1 }));
   } finally {
     await browser.close();
@@ -959,23 +997,23 @@ test('the core of a really hung renderer is bounded, kept compressed and opens i
   await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
 });
 
-/** A second page of the browser in a context of its own, so a renderer of its own: { context, page, pids }. */
-async function otherPage(browser, title) {
+/** A second, idle page of the browser in a context of its own, so a renderer of its own: { context, page, pids }. */
+async function otherPage(browser) {
   const before = await rendererPids(browser);
   const context = await browser.newContext();   // watched at once, like the test's
   const page = await context.newPage();
-  await page.setContent(`<!doctype html><title>${title}</title><p>${title}</p>`);
+  await page.setContent(IDLE_PAGE);
   const pids = (await rendererPids(browser)).filter((pid) => !before.includes(pid));
   expect(pids.length, 'a renderer of its own').toBe(1);
   return { context, page, pids };
 }
 
 // A busy page captured next to another healthy page, which answers throughout and is not attached to: what makes it so is
-// what the capture chose (no renderer attached to, the other one among those it read), never how much CPU the other
-// renderer used over the window (quire#1488, keyword: window). The questions themselves make that renderer run (each
-// evaluate is a task it runs, with its IPC), and its CPU is read in ticks of 10 ms, so an idle page read exactly the 0.1 s
-// of FROZEN_CPU_SECONDS on a loaded runner (run 50292080857). The second page of the two cases works 40 ms of every 50
-// between its answers, so its renderer uses more than that over the window, and it still answers and is not attached to
+// what the capture chose (no renderer attached to, the other one among those it read), never what the other renderer did
+// over the window (quire#1488, keyword: window). The capture attaches to nothing once a renderer is busy (`busyRenderers`: its
+// main thread began fewer than BUSY_SLEEPS_MOST sleeps and was runnable at the last read, keyword: main thread sleeps),
+// and the busy page's is, however the other one's main thread is read: idle and asleep in the first case, and in the
+// second working 40 ms of every 50 between its answers, so runnable at some reads, and it still answers and is not attached to
 const healthyPages = [
   ['a busy page next to an idle healthy one: nothing is attached, the idle page answers throughout', null],
   ['a busy page next to a healthy one that works between its answers: nothing is attached, it answers throughout',
@@ -984,12 +1022,12 @@ const healthyPages = [
 for (const [title, work] of healthyPages) {
   test(title, { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
     desktopOnly(testInfo);
-    await page.setContent('<!doctype html><title>Busy</title>');
-    const other = await otherPage(browser, 'Idle');
+    await page.setContent(BUSY_PAGE);
+    const other = await otherPage(browser);
     try {
       if (work) await other.page.evaluate(work);
       const session = await stallWatch.session(page);
-      await session.send('Runtime.evaluate', { expression: 'setTimeout(() => { const end = Date.now() + 12000; while (Date.now() < end); }, 0)' });
+      await session.send('Runtime.evaluate', { expression: BUSY_FOR_12_S });
       // the other page is asked all the while the busy page is captured, and answers every time
       let answered = 0;
       let capture;
@@ -1017,12 +1055,12 @@ test('a frozen page next to an idle healthy one: every idle renderer is attached
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
   const frozenPids = await rendererPids(browser);
-  const other = await otherPage(browser, 'Idle');
+  const other = await otherPage(browser);
   try {
     const capture = await frozen(frozenPids, () => stallWatch.next(page));
     expect(capture.presumedBusy).toBeUndefined();
     expectNativeStacks(capture, frozenPids);
-    // documented: the idle page's renderer, whose CPU is as low, is attached to as well
+    // documented: the idle page's renderer, which is not busy either (asleep at the last read), is attached to as well
     expect(capture.native.renderers.map((renderer) => renderer.pid)).toContain(other.pids[0]);
   } finally {
     await other.context.close();
@@ -1040,9 +1078,9 @@ async function hangPage(page, stallWatch) {
   server.on('connection', (socket) => held.add(socket));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
-  await page.setContent('<!doctype html><title>Hung</title><p>Hung</p>');
+  await page.setContent(HUNG_PAGE);
   const session = await stallWatch.session(page);
-  await session.send('Runtime.evaluate', { expression: `setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', 'http://127.0.0.1:${port}/never', false); request.send(); }, 0)` });
+  await session.send('Runtime.evaluate', { expression: hungRequest(port) });
   return { release() { for (const socket of held) socket.destroy(); server.close(); } };
 }
 
@@ -1167,7 +1205,7 @@ test('the kernel evidence is saved before the native step, which a teardown can 
 });
 
 test('a page that answers is not captured', { tag: '@serial' }, async ({ page, stallWatch }) => {
-  await page.setContent('<!doctype html><title>Idle</title><p>Idle</p>');
+  await page.setContent(IDLE_PAGE);
   // the watch has probed the page twice and the page answered both: a page that answers is not captured
   await stallWatch.answered(page, 2);
   expect(stallWatch.captures).toEqual([]);
@@ -1183,7 +1221,7 @@ test('the watch makes no DevTools client of its own', { tag: '@serial' }, async 
   context.newCDPSession = function (...target) { made.push(new Error('newCDPSession').stack); return newCDPSession.apply(this, target); };
   try {
     const page = await context.newPage();
-    await page.setContent('<!doctype html><title>Idle</title><p>Idle</p>');
+    await page.setContent(IDLE_PAGE);
     await arm(page);
     await stallWatch.answered(page, 1);
     const watchs = made.filter((stack) => /stall-capture\.js/.test(stack));
@@ -1200,7 +1238,7 @@ const NEAR_TIMEOUT_MS = 30000;
 test('every page of a test about to time out is captured', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   // the answering page's capture begins before the test's timeout, and ends: the test waits for its end
   test.setTimeout(NEAR_TIMEOUT_MS);
-  await page.setContent('<!doctype html><title>Idle</title><p>Idle</p>');
+  await page.setContent(IDLE_PAGE);
   await stallWatch.started(page);
   // the room the capture's end is given in the test's budget (its dmesg has no limit of its own): the wait is for the capture's end and ends there
   test.setTimeout(testInfo.timeout + 2 * CAPTURE_MOST_MS);
@@ -1224,7 +1262,7 @@ test('every page of a test about to time out is captured', { tag: '@serial' }, a
 // taking them never fails or hangs a test.
 
 test('a capture holds the runner\'s load over the last minute and the page\'s attempts', async ({ page, browser, stallWatch }) => {
-  await page.setContent('<!doctype html><title>Idle</title><p>Idle</p>');
+  await page.setContent(IDLE_PAGE);
   const armed = await arm(page);
   // two samples at least, 2 s apart: the sampler has taken them
   await expect.poll(() => runnerLoad(60000).samples.length, { timeout: 0 }).toBeGreaterThanOrEqual(2);
@@ -1378,19 +1416,36 @@ test('each browser process of a sample says its user and system seconds and its 
   }
 });
 
+/**
+ * Writes thread `tid` of process `pid` into a stand-in /proc at `root`: its stat (its state letter and `ticks` of user time: the fields after
+ * "(comm) " are the state, then 11 more before utime, fields[11], and stime, fields[12]) and its comm. The stat is returned.
+ */
+function standInThread(root, pid, tid, comm, state, ticks) {
+  mkdirSync(`${root}/${pid}/task/${tid}`, { recursive: true });
+  const stat = `${tid} (${comm}) ${state} 1 1 1 0 -1 0 0 0 0 0 ${ticks} 0 0 0 20 0 1 0 0 0 0\n`;
+  writeFileSync(`${root}/${pid}/task/${tid}/stat`, stat);
+  writeFileSync(`${root}/${pid}/task/${tid}/comm`, `${comm}\n`);
+  return stat;
+}
+
+/** Writes renderer `pid`'s main thread into a stand-in /proc at `root`: in `state`, having begun `sleeps` sleeps (keyword: main thread sleeps). */
+function standInMainThread(root, pid, state, sleeps) {
+  writeFileSync(`${root}/${pid}/stat`, standInThread(root, pid, pid, 'CrRendererMain', state, 0));
+  writeFileSync(`${root}/${pid}/task/${pid}/status`, `Name:\tCrRendererMain\nState:\t${state}\nvoluntary_ctxt_switches:\t${sleeps}\nnonvoluntary_ctxt_switches:\t3\n`);
+}
+
+/** A stand-in browser whose session answers its `read`-th SystemInfo.getProcessInfo (from 1) with `processesAt(read)`. */
+function standInBrowser(processesAt) {
+  let reads = 0;
+  return { newBrowserCDPSession: async () => ({ send: async () => { reads += 1; return { processInfo: processesAt(reads) }; }, detach: async () => {} }) };
+}
+
 // quire#1422: the profiler's category made V8's profiler thread (v8:ProfEvntProc) sample every renderer, 0.13 to 0.15 s of CPU a second in one that did nothing, over
 // FROZEN_CPU_SECONDS, so a hung or idle renderer was presumed busy (run 48716876378: stall-capture.spec.js:725, :777, :805 and :844). A reading is of /proc's threads
 // here, a tree written for it, so no speed of a runner is in it.
 test('the CPU the profiler thread used is not the renderer\'s: a renderer that only profiled is idle, one that ran script is not (quire#1422)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'proc-'));
-  const write = (pid, threads) => {
-    for (const [tid, comm, ticks] of threads) {
-      mkdirSync(`${root}/${pid}/task/${tid}`, { recursive: true });
-      // the fields after "(comm) ": state, then 11 more before utime (fields[11]) and stime (fields[12])
-      writeFileSync(`${root}/${pid}/task/${tid}/stat`, `${tid} (${comm}) S 1 1 1 0 -1 0 0 0 0 0 ${ticks} 0 0 0 20 0 1 0 0 0 0\n`);
-      writeFileSync(`${root}/${pid}/task/${tid}/comm`, `${comm}\n`);
-    }
-  };
+  const write = (pid, threads) => { for (const [tid, comm, ticks] of threads) standInThread(root, pid, tid, comm, 'S', ticks); };
   try {
     write(10, [[10, 'chrome-headless', 1], [11, 'v8:ProfEvntProc', 100], [12, 'Compositor', 5]]);
     const before = threadTicks(10, root);
@@ -1411,9 +1466,9 @@ test('the CPU the profiler thread used is not the renderer\'s: a renderer that o
 const WORKER_OF_STEPS = `(() => { const worker = new Worker(URL.createObjectURL(new Blob(['let x = 1; for (let i = 0; i < 1e9; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0; postMessage(x);']))); worker.onmessage = () => window.workerFinished(); })()`;
 
 // quire#1422, red first: the ring's profiler category starts V8's profiler thread in every renderer; the CPU of a renderer that does nothing must not hold it.
-// The browser is one of the test's own, with the ring's categories on; `rendererCpu` is what the stall watch reads. A rendererCpu that does not take the
-// profiler thread off reads the 0.1 to 0.15 s a second the profiler used as the page's, and an idle renderer is over FROZEN_CPU_SECONDS.
-test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running, uses less CPU than a renderer that is busy (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
+// The browser is one of the test's own, with the ring's categories on; `rendererCpu` is what the stall watch reads. How much CPU the runner gives the
+// profiler thread is not judged here (quire#1493): that the take-off is made is the stand-in test's below, on ticks it sets.
+test('an idle renderer under Chrome\'s ring has V8\'s profiler thread, its reading is what the browser counted less that thread\'s, and a renderer that runs 1e9 steps is over 0.5 s (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
   desktopOnly(testInfo);
   const browser = await playwright.chromium.launch(launchOptions);
   try {
@@ -1423,8 +1478,8 @@ test('an idle renderer under Chrome\'s ring, with V8\'s profiler thread running,
     await page.setContent('<p>idle</p>');
     const idle = (await rendererCpu(browser, 2000)).filter((process) => process.type === 'renderer');
     expect(idle.length, 'the page\'s renderer').toBeGreaterThan(0);
-    expect(Math.max(...idle.map((process) => process.profilerSeconds || 0)), 'the profiler thread used CPU in an idle renderer, and it was taken off').toBeGreaterThan(0);
-    expect(Math.max(...idle.map((process) => process.cpuSeconds)), `the idle renderer's CPU in 2 s, ${JSON.stringify(idle)}`).toBeLessThan(FROZEN_CPU_SECONDS * 2);
+    expectRecorded(idle, { profiled: true });
+    expectRecorded(idle);
     // the work is a fixed count of dependent multiply-adds (at least 4 cycles each, so at least 0.5 s of CPU on any machine); the window is held open until it is done
     const finished = gate(testInfo, 'the worker finished its 1e9 steps');
     await page.exposeFunction('workerFinished', () => finished.open());
@@ -1442,14 +1497,159 @@ test('rendererCpu given a promise makes its second read when the promise settles
   const reads = [];
   const work = gate(testInfo, 'the stand-in work is released');
   const held = work.wait();
-  const browser = { newBrowserCDPSession: async () => ({ send: async () => { reads.push('read'); return { processInfo: [{ id: process.pid, type: 'renderer', cpuTime: reads.length === 1 ? 10 : 10.99 }] }; }, detach: async () => {} }) };
+  const browser = standInBrowser((read) => { reads.push('read'); return [{ id: process.pid, type: 'renderer', cpuTime: read === 1 ? 10 : 10.99 }]; });
   const measured = rendererCpu(browser, held);
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   expect(reads.length, 'one read, the second waits for the work').toBe(1);
   work.open();
-  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null }]);
+  // the stand-in renderer is this process, whose main thread reads its own state while it runs: one read, at the promise's end (keyword: main thread sleeps)
+  // how many times this process's main thread slept while the test held the window is its event loop's, so the count is any number (keyword: main thread sleeps)
+  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null, processSeconds: 0.99, profilerThreads: 0, mainThreadStates: 'R', mainThreadSleeps: expect.any(Number) }]);
   expect(reads.length).toBe(2);
+});
+
+// quire#1493, red first: an idle renderer's reading is judged by what the reading took off, not by how much CPU the runner gave the renderer
+// (keyword: cpu record). The browser is a stand-in, as in quire#1462's test: its second read is made when the test releases the work it holds
+// open, and answers a quarter of a second more than the first, which a runner under load gives an idle renderer
+test('an idle renderer\'s reading is judged by what it recorded, however much CPU the window gave it (quire#1493)', async ({}, testInfo) => {
+  const work = gate(testInfo, 'the stand-in window is released');
+  const browser = standInBrowser((read) => [{ id: process.pid, type: 'renderer', cpuTime: read === 1 ? 10 : 10.25 }]);
+  const measured = rendererCpu(browser, work.wait());
+  work.open();
+  expectRecorded(await measured);
+});
+
+// quire#1493, red first: the ring's sampling test is judged by the stack the profile sampled most, not by how many samples the runner's CPU
+// gave the script (keyword: cpu record). The trace is a fixed one, the script's call of the wasm sampled three times and nothing else
+test('a script\'s profile is judged by the stack it sampled most, however few samples the runner gave it (quire#1493)', async () => {
+  const nodes = [
+    { id: 1, callFrame: { functionName: '(root)', url: '', lineNumber: -1 } },
+    { id: 2, parent: 1, callFrame: { functionName: 'quireBusyScript', url: '', lineNumber: 0 } },
+    { id: 3, parent: 2, callFrame: { functionName: 'wasm-function[0]', url: 'wasm://wasm/0', lineNumber: 0 } },
+  ];
+  const events = [
+    { name: 'Profile', id: '0x1', pid: 7, tid: 8, args: { data: {} } },
+    { name: 'ProfileChunk', id: '0x1', pid: 7, tid: 9, args: { data: { cpuProfile: { nodes, samples: [3, 3, 3] }, timeDeltas: [1000, 1000, 1000] } } },
+  ];
+  expectRecorded(scriptOf(events), BUSY_SCRIPT_SAMPLED);
+});
+
+// quire#1493, red first: a reading under the ring's profiler is judged by the profiler thread the renderer has, not by how much CPU the runner
+// gave that thread (keyword: cpu record). The browser is a stand-in whose second read is made when the test releases the window it holds open,
+// and /proc is a stand-in too: the renderer has V8's profiler thread, which used no tick in the window, as a starved runner leaves it
+test('a reading under the ring\'s profiler is judged by the profiler thread it has, however little CPU that thread got (quire#1493)', async ({}, testInfo) => {
+  const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
+  try {
+    standInThread(root, 10, 11, 'v8:ProfEvntProc', 'S', 7);
+    const work = gate(testInfo, 'the stand-in window is released');
+    const browser = standInBrowser((read) => [{ id: 10, type: 'renderer', cpuTime: read === 1 ? 10 : 10.01 }]);
+    const measured = rendererCpu(browser, work.wait(), root);
+    work.open();
+    expectRecorded(await measured, { profiled: true });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// quire#1493's review, red first: the take-off of quire#1422 is measured, not restated: on a stand-in /proc whose profiler thread has ticked 30 times when
+// the window the test holds open is read again, the reading takes those 0.3 s off what the stand-in browser counted (keyword: cpu record). A take-off measured as
+// 0 (quire#1422's bug, or the threads read before the window from the wrong place) leaves the renderer's CPU at what the browser counted
+test('a reading takes off the seconds the profiler thread ticked inside the window, so an idle renderer is less than what the browser counted (quire#1493)', async ({}, testInfo) => {
+  const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
+  const profilerAt = (ticks) => standInThread(root, 10, 11, 'v8:ProfEvntProc', 'S', ticks);
+  try {
+    profilerAt(7);
+    const work = gate(testInfo, 'the stand-in window is released');
+    // the threads are read with the first read, at 7 ticks; the second read, made once the test releases the window, finds the profiler thread 30 ticks on
+    const browser = standInBrowser((read) => { if (read === 2) profilerAt(37); return [{ id: 10, type: 'renderer', cpuTime: read === 1 ? 10 : 10.5 }]; });
+    const measured = rendererCpu(browser, work.wait(), root);
+    work.open();
+    expectRecorded(await measured, { takenOff: true });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// quire#1493, red first: whether the renderer of a page that does not answer is busy or frozen is what `capture` decides, by `busyRenderers`, before it
+// attaches gdb. A renderer that runs script is runnable (R) and begins fewer than BUSY_SLEEPS_MOST sleeps whether the runner gives it the CPU or makes it wait
+// for it, and a frozen one sleeps, or waits (S) or is stopped (T) (keyword: main thread sleeps). The stand-in /proc gives each read of the main thread the state and the sleeps the test
+// set for that step, and the stand-in browser counts the CPU each used: little for the starved busy renderer, half a second for the waiting one
+test('a renderer whose main thread stays runnable is busy however little CPU it got, and one that waits is frozen however much it used (quire#1493)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
+  try {
+    // 10 runs script and gets 0.05 s of CPU; 20 waits in a futex, and is runnable at one read, handling a profiler's signal; 30 is stopped
+    const states = { 10: 'RRRRRRRRRR', 20: 'SSSSRSSSSS', 30: 'TTTTTTTTTT' };
+    const cpu = { 10: 0.05, 20: 0.5, 30: 0 };
+    // the sleeps the kernel counted by each step: the one that runs script begins none here, the waiting one sleeps again after each signal it handles
+    const sleeps = { 10: () => 23, 20: (step) => 100 + 10 * (step + 1), 30: () => 5 };
+    const browser = standInBrowser((read) => [10, 20, 30].map((id) => ({ id, type: 'renderer', cpuTime: read === 1 ? 10 : 10 + cpu[id] })));
+    for (const pid of [10, 20, 30]) standInMainThread(root, pid, '?', sleeps[pid](-1));
+    const reading = await rendererCpu(browser, async (step) => { for (const pid of [10, 20, 30]) standInMainThread(root, pid, states[pid][step], sleeps[pid](step)); }, root);
+    expect(reading.map((process) => process.mainThreadStates), 'one read of each main thread a step').toEqual([states[10], states[20], states[30]]);
+    expect(states[10].length).toBe(MAIN_THREAD_READS);
+    expect(busyRenderers(reading).map((process) => process.pid), `the busy renderers of ${JSON.stringify(reading)}`).toEqual([10]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// quire#1493's review, red first: V8's profiler signals a frozen main thread, which then handles the signal and sleeps again: a reading can find it
+// runnable at every read (the handler, or the wait for a CPU to run it on, on a loaded runner), but the kernel counts each sleep. A thread that runs
+// script begins fewer than BUSY_SLEEPS_MOST, however long the runner keeps it from the CPU (keyword: main thread sleeps). The stand-in /proc gives each read the state and
+// the count of sleeps the test set for that step
+test('a frozen main thread that the profiler keeps runnable at every read is frozen, by the sleeps the kernel counts, and a starved busy one, or one that began fewer than BUSY_SLEEPS_MOST sleeps, is busy (quire#1493)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
+  try {
+    // 10 runs script on a loaded runner (runnable, never asleep, 0.05 s of CPU); 20 is frozen under the profiler (runnable at every read, asleep
+    // 500 times between them, 0.02 s of CPU); 30 is frozen with no profiler (asleep, no sleep begun in the window); 40 is stopped; 50 runs script and
+    // began 194 sleeps, and 60 is frozen under the profiler and began 1200: a busy thread and a frozen one well on each side of BUSY_SLEEPS_MOST
+    const states = { 10: 'RRRRRRRRRR', 20: 'RRRRRRRRRR', 30: 'SSSSSSSSSS', 40: 'TTTTTTTTTT', 50: 'RRRRRRRRRR', 60: 'RRRRRRRRRR' };
+    const sleeps = { 10: () => 23, 20: (step) => 8604 + 500 * (step + 1), 30: () => 21, 40: () => 5, 50: (step) => (step < 0 ? 40 : 234), 60: (step) => (step < 0 ? 300 : 1500) };
+    const cpu = { 10: 0.05, 20: 0.02, 30: 0, 40: 0, 50: 0.9, 60: 0.03 };
+    const pids = [10, 20, 30, 40, 50, 60];
+    const browser = standInBrowser((read) => pids.map((id) => ({ id, type: 'renderer', cpuTime: read === 1 ? 10 : 10 + cpu[id] })));
+    for (const pid of pids) standInMainThread(root, pid, '?', sleeps[pid](-1));
+    const reading = await rendererCpu(browser, async (step) => { for (const pid of pids) standInMainThread(root, pid, states[pid][step], sleeps[pid](step)); }, root);
+    expect(reading.map((process) => process.mainThreadSleeps), 'the sleeps each main thread began in the window').toEqual([0, 5000, 0, 0, 194, 1200]);
+    expect(busyRenderers(reading).map((process) => process.pid), `the busy renderers of ${JSON.stringify(reading)}`).toEqual([10, 50]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// quire#1493's review, red first: a capture's summary says what busyRenderers decided by (each renderer's sleeps and states) and what the capture
+// presumed, beside each renderer's CPU (keyword: main thread sleeps)
+test('a capture\'s summary says each renderer\'s sleeps and states and what the capture presumed (quire#1493)', () => {
+  const result = {
+    reason: 'the page did not answer', url: 'about:blank', verdict: 'the page answers no evaluate', evaluate: { answered: false },
+    rendererCpu: [{ pid: 10, type: 'renderer', cpuSeconds: 0.05, mainThreadStates: 'RRRRRRRRRR', mainThreadSleeps: 0 }, { pid: 20, type: 'renderer', cpuSeconds: 0, mainThreadStates: 'SSSSSSSSSS', mainThreadSleeps: 3 }],
+    presumedBusy: 'renderer 10\'s main thread began 0 sleeps, so the page is presumed busy, not frozen, and nothing is attached',
+  };
+  const said = summary(result);
+  expect(said, 'the busy renderer').toContain('10 0.05s 0 sleeps RRRRRRRRRR');
+  expect(said, 'the waiting renderer').toContain('20 0s 3 sleeps SSSSSSSSSS');
+  expect(said, 'what the capture presumed').toContain(result.presumedBusy);
+});
+
+// quire#1493's review, red first: a main thread that cannot be read because its renderer exited reads as '?' and null; any other failure to read it
+// is not a renderer that exited, and is thrown, not taken for one (keyword: main thread sleeps)
+test('a main thread whose renderer exited reads as unknown, and one that cannot be read for another reason throws (quire#1493)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
+  try {
+    // 10 exited (no entry at all); 20's stat and status are directories, which no exited renderer leaves; 30's status has no count of sleeps
+    mkdirSync(`${root}/20/stat`, { recursive: true });
+    mkdirSync(`${root}/20/task/20/status`, { recursive: true });
+    mkdirSync(`${root}/30/task/30`, { recursive: true });
+    writeFileSync(`${root}/30/task/30/status`, 'Name:\tCrRendererMain\nState:\tS\n');
+    expect(mainThreadState(10, root), 'the state of an exited renderer').toBe('?');
+    expect(mainThreadSleeps(10, root), 'the sleeps of an exited renderer').toBe(null);
+    expect(() => mainThreadState(20, root), 'a stat that is a directory').toThrow(/EISDIR/);
+    expect(() => mainThreadSleeps(20, root), 'a status that is a directory').toThrow(/EISDIR/);
+    expect(() => mainThreadSleeps(30, root), 'a status with no count of sleeps').toThrow();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('the calibration times a script loop and a wasm loop in the page and gives the same sum each time (quire#1422)', async ({ page }) => {

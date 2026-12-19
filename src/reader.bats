@@ -1249,6 +1249,10 @@ in case+ answer of $MEDIA.Matches() => true | $MEDIA.NoMatch() => false end
 (* The bytes of the chapter shown (its XHTML), set as it is rendered *)
 val _chapter_bytes = ref<Int>(0)
 
+(* Whether the chapter shown has a text of 64 KiB or more, cut into pieces (_text_spans): Chrome lays a chapter out whole,
+   in one task, each time the page's DOM is made anew (keyword: layout-held, quire#1507) *)
+val _chapter_cut = ref<bool>(false)
+
 (* Whether the chapter is too big to slide a copy of: a turn shows its
    first frame only after the browser has prepainted the copy, which costs
    in proportion to the chapter's boxes (10,000 one-line paragraphs: 170 ms,
@@ -1263,7 +1267,11 @@ val _chapter_bytes = ref<Int>(0)
    between the 300 KB chapter (about 2100 nodes) and the first that is
    late (the 10,000 paragraphs, 20,000 nodes, 140 KB; the megabyte, 5
    nodes) (#423) *)
-fn _chapter_heavy (): bool = !_content_count >= 6000 || !_chapter_bytes >= 614400
+(* A chapter with a text cut into pieces is heavy too: its copy is a second layout of the whole chapter, one task made
+   where no input asks for it, which every action of the reader waits behind. The rule is the cut's own, a text cut at
+   all, whatever its length past 64 KiB, as #423's counts are that rule's own; what the layout takes was seen only on
+   the giant text of e2e/giant-text-highlights.spec.js, about 350 KB (keyword: layout-held, quire#1507) *)
+fn _chapter_heavy (): bool = !_content_count >= 6000 || !_chapter_bytes >= 614400 || !_chapter_cut
 
 (* page-turn's classes: the way its sheet slides (its gap, beneath the
    sheet's edge, before it when it slides right or down), and a blank
@@ -1381,6 +1389,9 @@ in
   $P.finish<Int>($P.vow($TM.timer_set(COPY_SETTLE_MS)), llam(_) =>
     if !_copy_asked <> number then ()
     else if !_sheet_laid then ()
+    (* the chapter's slices are still to come: a copy of it so far is stale at its last slice, which asks again
+       (keyword: render-slice, quire#1503) *)
+    else if !_count_pending then ()
     (* a chapter too big to slide a copy of (_chapter_heavy) is turned
        at once, so a copy made ahead is only a clone of its whole DOM:
        3 s of script for 30,000 nodes, in which the page does not answer.
@@ -2820,6 +2831,7 @@ in
   in (PIECES_last() | 1) end
   else let
     val (cut_proof | cut) = cut_find(bytes, offset, text_len)
+    val () = !_chapter_cut := true
     val () = _node_attr_literal(doc, node, $D.Class, "run")
     val () = _text_into(doc, node, data, offset, cut)
     val (rest | count) = _text_spans(taken | doc, data, bytes, parent, offset + cut, text_len - cut, true)
@@ -6477,7 +6489,8 @@ in _held_layouts_show() end
 (* A relayout just measured the chapter shown (anew: the type or a face changed). The render's inputs stay those the
    render took: the settings may be others now, and a relayout does not render again (the publisher's sizes were given
    by the render; a reload asked after the settings changed makes it again, keyword: layout-held); only the area is
-   the new one *)
+   the new one, and the spreads, which a reflowed chapter takes only from its layout (a fixed page whose spreads changed
+   is shown again before this, so its spreads are the render's; quire#1507) *)
 fn _layout_measured (anew: bool): void = let
   val chapter = (case+ reading_get() of @(_, _, chapter, _) => chapter): int
   val width = !_page_width
@@ -6491,6 +6504,9 @@ in
     val () = !_held_shown := true
     val () = !_held_width := width
     val () = !_held_height := height
+    (* the relayout laid the chapter out in the spreads wanted now, so a jump in it is shown in the layout held, not
+       rendered again (keyword: layout-held, quire#1507) *)
+    val () = !_held_spreads := _spreads_wanted()
   in _held_layouts_show() end
 end
 
@@ -6579,6 +6595,7 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   | WellFormed() => let
                   val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
                   val () = !_chapter_bytes := xhtml_size
+                  val () = !_chapter_cut := false
 
                   (* Clear the content area, then render the XHTML tree
                      into it: one document for the chapter *)
@@ -7095,6 +7112,9 @@ in
         val () = annot_chapter_shown(!_content_count)
         val () = annot_marks()
         val () = _recount_once()
+        (* the chapter is whole: the copy kept for turns is made of it, whether or not the count changed (a turn's copy of
+           the chapter so far is stale; keyword: render-slice, quire#1503) *)
+        val () = _copy_stale()
         (* the count is whole now: the indicator says it, whether or not the count changed *)
         (* scrolled, the node the place is kept by is shown again: the page alone is the screenful's start, and a hand scroll within
            the screenful is where that node is (keyword: render-slice, quire#1443) *)

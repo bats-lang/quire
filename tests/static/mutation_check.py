@@ -62,6 +62,13 @@ usage:
   --known FILE  accepted mutants that are explained (`file | lemma | operator | reason`, operator
                 `*` for all of the lemma's): an equivalent mutant, e.g. a lemma proved from FALSEP(),
                 for which every statement is true. Any other accepted mutant fails the check
+  --check-seconds S  a run of the compiler that takes longer is killed (its process group) and its mutants
+                are TIMEOUT, which fails the check (keyword: mutation check bounds, quire#1361); default
+                CHECK_SECONDS, env QUIRE_MUTATION_CHECK_SECONDS
+  --output-bytes B  a run of the compiler that writes more is killed and its mutants are FLOOD, which fails
+                the check; only the first B bytes are kept; default OUTPUT_BYTES, env QUIRE_MUTATION_OUTPUT_BYTES
+  Each run of the compiler is said on stderr as it ends (`check ...`), so a job that dies keeps them in
+  what it wrote so far.
 env QUIRE_MUTATION_MEMO=DIR  keep the compiler's answer for each check of the work copy in DIR, under the
                 sha256 of the compiler, patsopt, the build's stamp, the lock and every file of src/ (`Memo`)
 """
@@ -71,8 +78,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 
@@ -744,15 +754,83 @@ class Memo:
         os.replace(beside, target)
 
 
+# ---- the bounds of one run of the compiler (keyword: mutation check bounds, quire#1361)
+
+# Three times bats's own cap on one patsopt run (the setup action's patsopt-timeout-s, 600 s): a check of a
+# module and the modules it reaches again runs patsopt more than once, and no check of a run so far took a
+# tenth of it. Two nightly jobs that wrote nothing for an hour (quire#1361) are what it bounds.
+CHECK_SECONDS = 1800
+# What a check says is a few kilobytes, an unsolved constraint at most some hundreds (bats keeps 500000 bytes of
+# a patsopt's stderr): far more is a run gone wrong, and it is kept in a file, not in this process's memory.
+OUTPUT_BYTES = 16 << 20
+
+
+class CheckStopped(Exception):
+    """A run of the compiler that was killed: `kind` TIMEOUT (it ran past `seconds`) or FLOOD (it wrote more
+    than `output_bytes`), with what it had written (its first bytes)."""
+
+    def __init__(self, kind, seconds, written, log):
+        super().__init__(kind)
+        self.kind, self.seconds, self.written, self.log = kind, seconds, written, log
+
+
+def _kill_group(process):
+    # The leader is not reaped until the wait below, so its group exists even when it has already exited.
+    os.killpg(process.pid, signal.SIGKILL)
+    process.wait()
+
+
+def run_bounded(command, cwd, seconds, output_bytes):
+    """Runs command (a shell line) in cwd, its stdout and stderr in one file; the exit status and the log, or
+    CheckStopped when it ran past seconds or wrote more than output_bytes. It runs in a session of its own, so
+    the kill reaches what it started (bats, patsopt)."""
+    started = time.monotonic()
+    with tempfile.TemporaryFile() as out:
+        process = subprocess.Popen(command, cwd=cwd, shell=True, stdin=subprocess.DEVNULL, stdout=out,
+                                   stderr=subprocess.STDOUT, start_new_session=True)
+        kind = None
+        while process.poll() is None:
+            if os.fstat(out.fileno()).st_size > output_bytes:
+                kind = 'FLOOD'
+            elif time.monotonic() - started > seconds:
+                kind = 'TIMEOUT'
+            if kind:
+                _kill_group(process)
+                break
+            time.sleep(0.2)
+        written = os.fstat(out.fileno()).st_size
+        out.seek(0)
+        log = out.read(output_bytes).decode('utf-8', errors='replace')
+        if kind is None and written > output_bytes:
+            kind = 'FLOOD'
+        if kind:
+            raise CheckStopped(kind, time.monotonic() - started, written, log)
+        return process.returncode, log
+
+
+BOUNDS = (CHECK_SECONDS, OUTPUT_BYTES)  # set by main from the options
+
+
+def say(text):
+    print(text, file=sys.stderr, flush=True)
+
+
 def run_check(work, file, lines, check_command):
     key = MEMO.key(work, file, lines) if MEMO else None
     served = MEMO.get(key) if key else None
     if served:
         code, log = served
+        say(f'check {file}: from the memo, exit {code}')
     else:
         (work / file).write_text('\n'.join(lines))
-        done = subprocess.run(check_command, cwd=work, shell=True, capture_output=True, text=True)
-        code, log = done.returncode, done.stdout + done.stderr
+        started = time.monotonic()
+        say(f'check {file}: started')
+        try:
+            code, log = run_bounded(check_command, work, *BOUNDS)
+        except CheckStopped as stopped:
+            say(f'check {file}: {stopped.kind} after {stopped.seconds:.0f} s, {stopped.written} bytes written')
+            raise
+        say(f'check {file}: exit {code} after {time.monotonic() - started:.0f} s, {len(log)} characters')
         if key:
             MEMO.put(key, code, log)
     if os.environ.get('MUTATION_LOGS'):
@@ -774,7 +852,7 @@ def classify(mutants, errs):
 class Report:
     def __init__(self, known):
         self.known, self.lines = known, []
-        self.accepted = self.broken = self.harness = self.rejected = 0
+        self.accepted = self.broken = self.harness = self.rejected = self.stopped = 0
 
     def add(self, line):
         self.lines.append(line)
@@ -794,6 +872,19 @@ class Report:
 
 
 def check_file(file, original_lines, lemmas, mutants, work, check_command, do_inplace, report):
+    try:
+        _check_file(file, original_lines, lemmas, mutants, work, check_command, do_inplace, report)
+    except CheckStopped as stopped:
+        # the module is not checked further: a stopped run says nothing of its mutants (keyword: mutation check bounds)
+        report.stopped += 1
+        what = (f'ran past {BOUNDS[0]} s' if stopped.kind == 'TIMEOUT'
+                else f'wrote {stopped.written} bytes, over {BOUNDS[1]}')
+        last = (stopped.log.strip().splitlines() or ['no output'])[-1][:160]
+        report.add(f'{stopped.kind:9} {file}: a check {what} and was killed after {stopped.seconds:.0f} s; '
+                   f'its last line: {last}')
+
+
+def _check_file(file, original_lines, lemmas, mutants, work, check_command, do_inplace, report):
     for lemma in lemmas:
         if lemma.parts() is None:
             report.add(f'SKIPPED  {file} {lemma.name}: {lemma.skipped}')
@@ -892,6 +983,10 @@ def main(argv):
     parser.add_argument('--report')
     parser.add_argument('--ats-home')
     parser.add_argument('--known')
+    parser.add_argument('--check-seconds', type=int,
+                        default=int(os.environ.get('QUIRE_MUTATION_CHECK_SECONDS', CHECK_SECONDS)))
+    parser.add_argument('--output-bytes', type=int,
+                        default=int(os.environ.get('QUIRE_MUTATION_OUTPUT_BYTES', OUTPUT_BYTES)))
     parser.add_argument('files', nargs='*')
     args = parser.parse_args(argv)
     root, known = Path(args.root).resolve(), read_known(args.known)
@@ -905,7 +1000,8 @@ def main(argv):
     if args.ats_home:
         use_ats_home(args.ats_home)
     check_command = os.environ.get('BATS_CHECK', 'bats check')
-    global MEMO
+    global MEMO, BOUNDS
+    BOUNDS = (args.check_seconds, args.output_bytes)
     MEMO = Memo(os.environ['QUIRE_MUTATION_MEMO'], check_command) if os.environ.get('QUIRE_MUTATION_MEMO') else None
     report = Report(known)
     work = Path(args.run).resolve() if args.run else None
@@ -935,8 +1031,8 @@ def main(argv):
         Path(args.report).write_text('\n'.join(report.lines) + '\n')
     if args.run:
         print(f'{report.rejected} mutant(s) rejected, {report.accepted} accepted, {report.broken} broken, '
-              f'{report.harness} controls failed')
-    return 1 if (report.accepted or report.broken or report.harness) else 0
+              f'{report.harness} controls failed' + (f', {report.stopped} checks stopped' if report.stopped else ''))
+    return 1 if (report.accepted or report.broken or report.harness or report.stopped) else 0
 
 
 if __name__ == '__main__':

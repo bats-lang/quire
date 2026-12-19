@@ -1,0 +1,13 @@
+[package]
+name = "job-watch"
+kind = "bin"
+unsafe = false
+
+[dependencies]
+"array" = ""
+"builder" = ""
+"env" = ""
+"file" = ""
+"list" = ""
+"process" = ""
+"result" = ""
