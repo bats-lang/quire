@@ -1524,7 +1524,14 @@ test('a tick the runner held late is no pause of the ring: each tick before and 
   const ticks = [10.0, 10.1, 10.2, 12.0, 12.1];
   const ring = testInfo.outputPath('held-tick.txt.gz');
   ringOfTimes(ring, 4242, ticks.map((at) => at + 0.001));
-  expect(await ticksOutOfRing(ring, ticks, 4242), 'every pair of ticks has an event of the thread between them').toEqual([]);
+  const counted = {};
+  expect(await ticksOutOfRing(ring, ticks, 4242, [], counted), 'every pair of ticks has an event of the thread between them').toEqual([]);
+  // the held pair is inside the ring's span, so it is judged, not passed over
+  expect(counted.judged, 'the pairs judged: the held one among them').toContainEqual({ from: 10.2, to: 12.0 });
+  // and a pair past the ring's end is not judged, so a check that judged none is told from one that found no pause
+  const past = {};
+  expect(await ticksOutOfRing(ring, [12.1, 14.0], 4242, [], past), 'a pair past the ring\'s end').toEqual([]);
+  expect(past.judged, 'a pair past the ring\'s end is not judged').toEqual([]);
 });
 
 test('a pause of the ring shorter than the old bound is found by the ticks it lost (quire#1494)', async ({}, testInfo) => {
@@ -1576,7 +1583,9 @@ test('a gap where the buffers wrapped is no silence of the ring, and a tick a lo
   desktopOnly(testInfo);
   const wrapped = wrappedRing(testInfo.outputPath('wrapped-held.txt.gz'), [661]);
   const ticks = Array.from({ length: 40 }, (_, index) => 654 + index).filter((at) => at !== 661);
-  expect(await ticksOutOfRing(wrapped, ticks, 4242, wrapStartsOf(WRAPPED_SEGMENTS)), 'with the wrap said and the tick of 661 held to 662').toEqual([]);
+  const counted = {};
+  expect(await ticksOutOfRing(wrapped, ticks, 4242, wrapStartsOf(WRAPPED_SEGMENTS), counted), 'with the wrap said and the tick of 661 held to 662').toEqual([]);
+  expect(counted.judged, 'the held pair is inside the ring and judged').toContainEqual({ from: 660, to: 662 });
 });
 
 test('a renderer that waits untimed for a moment and runs on is not taken for the hang: the wait still held is, and the ring holds it untimed (#1129)', async ({}, testInfo) => {
