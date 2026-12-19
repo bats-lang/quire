@@ -468,7 +468,7 @@ export function profilerSeconds(before, after) {
  * work open reads the CPU of that work, not of a span of the clock the runner may have given the renderer less than a span of (`overSeconds` is null).
  * `window` may also be a function, called with each step's number (0 to MAIN_THREAD_READS - 1) for a promise that ends the step: a test's, which sets what each read finds.
  * Each renderer there at the window's start has the state letters of its main thread, one a step (`mainThreadStates`), and the sleeps it began
- * from the window's start to its last read (`mainThreadSleeps`, a number: keyword: main thread sleeps); one there
+ * from the window's start to its last read (`mainThreadSleeps`, a number: keyword: main thread sleeps; a stand-in tree without the main thread reads as 0 sleeps and state ?, not busy); one there
  * at both reads of the browser also has what the browser counted before the take-off (`processSeconds`), the profiler threads it has
  * (`profilerThreads`) and, when they ticked, the seconds taken off (`profilerSeconds`, keyword: cpu record).
  */
@@ -514,7 +514,8 @@ export async function rendererCpu(browser, window, root = '/proc') {
       if (profiler) result.profilerSeconds = profiler;
       if (states.has(process.id)) {
         result.mainThreadStates = states.get(process.id);
-        // both reads are counts: a renderer whose read found it exited (null) is not in the second read, or its threadTicks above threw
+        // on a real /proc both reads are counts: a renderer whose read found it exited (null) is not in the second read, or its threadTicks above threw;
+        // a stand-in tree with other threads but not the main thread's stat and status reads null twice, so 0 sleeps beside state ?, which is not busy
         result.mainThreadSleeps = sleepsAfter.get(process.id) - sleepsBefore.get(process.id);
       }
       // what the browser counted before the profiler thread was taken off, so the take-off is read from the record (keyword: cpu record)
