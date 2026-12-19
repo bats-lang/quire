@@ -2818,7 +2818,7 @@ fn _text_into {doc_location,l:agz}{n:pos}{node:nat}{offset,text_len:nat | offset
 (* A chapter rendered in slices (keyword: render-slice) shows the first piece of a text cut into pieces and holds the others
    back (class run-later, not laid out): later slices show them, one a slice, from _fill_next to _fill_last (-1: none held),
    so the first page of one long paragraph is shown before the paragraph is laid out whole (keyword: pieces-held, quire#1508).
-   The content nodes a slice makes before it stops (-1: it does not stop) are below, with the other slices' state *)
+   _slice_budget is the content nodes a slice makes before it stops at a body child's end (-1: it does not stop) *)
 val _slice_budget = ref<int>(~1)
 val _fill_next = ref<Int>(~1)
 val _fill_last = ref<Int>(~1)
