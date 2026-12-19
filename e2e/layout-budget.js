@@ -47,6 +47,9 @@ export async function countAtFirstPage(page) {
     const notes = { before: counted(), atFirstPage: null };
     window.quireFirstPageCounts = notes;
     document.addEventListener('click', () => {
+      // the counts before the click are those as it comes: a face that arrived while the step was set up counts the chapter again
+      // (quire#1450), and that count is not the step's (quire#1508)
+      notes.before = counted();
       const frame = () => {
         const doc = document.querySelector('[role=document][aria-label=Page]');
         const place = document.getElementById('indicator-pages');
