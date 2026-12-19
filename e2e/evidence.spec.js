@@ -1285,31 +1285,45 @@ test('a capture whose file cannot be written ends at once, with no reader of the
 });
 
 /**
- * The pauses of the ring over the test's own ticks (CLOCK_MONOTONIC seconds, as it read them; quire#1494, keyword: ring ticks), judged as main
- * judged them: the widest silence of the ring between the first tick and the last, a pause when it is 1.5 s or more. A gap that ends where a
- * segment that overwrote begins is the buffers' wrap, not a pause (#1305). The stamp is the line's own (RING_LINE): CI's run 41611800728 read a
- * silence of 2657 s between two lines "stamped" 898.2 and 3555.7, the lines of a stand-in ring that a traced `cat` wrote into the real ring.
+ * The pairs of the test's own ticks (CLOCK_MONOTONIC seconds, as it read them) between which the ring holds no event of its thread `tid`: a pause of the ring
+ * (quire#1494, keyword: ring ticks). Each tick wakes the thread and it waits again before the next, so the ring holds an event of it between two ticks
+ * (its sched_switch, a wakeup naming it, a call it made) unless the ring was paused; a tick a loaded runner held late only makes the pair wider. A pair is
+ * judged only where the file holds it whole, and a pair that meets the span a wrap of the buffers lost (from the last event before a segment that
+ * overwrote, `wrapStarts`, to that segment's first) is no pause (#1305). The stamp is the line's own (RING_LINE): CI's run 41611800728 read a silence of
+ * 2657 s between two lines "stamped" 898.2 and 3555.7 on a machine up for about 700 s, the lines 898 and 3555 of a stand-in ring that a traced `cat`
+ * wrote into the real ring as the string of a sys_write, and the greedy task of the old reading took the stamp inside the string.
  */
 async function ticksOutOfRing(file, ticks, tid, wrapStarts = []) {
-  void tid;
-  if (ticks.length < 2) return [];
-  const since = ticks[0];
-  const until = ticks[ticks.length - 1];
+  const names = new RegExp(`(?:^|[\\s,(])(?:prev_|next_)?pid=${tid}(?!\\d)`);
+  const own = [];
+  let first = Infinity;
+  let last = -Infinity;
+  const lostFrom = new Map(wrapStarts.map((begins) => [begins, -Infinity]));
   // clock: a ring file read to its end by lines: it ends by itself, and a file that cannot be read is an error of its stream
   const reader = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
-  let previous = null;
-  let widest = { seconds: 0, from: null };
   // clock: the lines of the file above, to its end
   for await (const line of reader) {
     const parts = RING_LINE.exec(line);
     if (!parts) continue;
     const at = Number(parts[4]);
-    if (at < since || at > until) continue;
-    const wrapped = previous !== null && wrapStarts.some((begins) => previous < begins && begins <= at);
-    if (previous !== null && !wrapped && at - previous > widest.seconds) widest = { seconds: at - previous, from: previous };
-    previous = at;
+    first = Math.min(first, at);
+    last = Math.max(last, at);
+    for (const begins of wrapStarts) if (at < begins && at > lostFrom.get(begins)) lostFrom.set(begins, at);
+    if (Number(parts[2]) === tid || names.test(parts[5])) own.push(at);
   }
-  return widest.seconds >= 1.5 ? [{ from: widest.from, to: widest.from + widest.seconds }] : [];
+  own.sort((earlier, later) => earlier - later);
+  const out = [];
+  for (let index = 1; index < ticks.length; index++) {
+    const from = ticks[index - 1];
+    const to = ticks[index];
+    if (from < first || to > last) continue;
+    if (wrapStarts.some((begins) => from < begins && to > lostFrom.get(begins))) continue;
+    let low = 0;
+    let high = own.length;
+    while (low < high) { const middle = (low + high) >> 1; if (own[middle] < from) low = middle + 1; else high = middle; }
+    if (!(low < own.length && own[low] <= to)) out.push({ from, to });
+  }
+  return out;
 }
 
 /**
