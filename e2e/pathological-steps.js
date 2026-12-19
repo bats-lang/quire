@@ -35,13 +35,15 @@ export async function arrange(page, mode, slow) {
   const started = Date.now();
   // one page a screen, whatever the window (a wide one shows a spread at Auto)
   const [group, choice] = mode === 'pages' ? ['Pages on screen', 'One'] : mode === 'scrolled' ? ['Layout', 'Scroll'] : ['Pages on screen', 'Two'];
-  // the choice and the Escape are one script (#809): the choice lays the
-  // chapter out inside its handler (a megabyte of one word on a phone holds
-  // the main thread for 10 s), and the Escape sent by the harness after a
-  // separate click reached the page as a keyup with no keydown after such a
-  // block (run 39725356584: no keydown in the renderer's trace, the
-  // dialog's data-hide stayed 0 for 15 s with the main thread idle), so no
-  // input of the harness lies between them, as in #522's test (pathological-megabyte-held.spec.js)
+  // the choice and the Escape are one script (#809): the Escape sent by the
+  // harness after a separate click reached the page as a keyup with no
+  // keydown after a long task of the choice (run 39725356584: no keydown in
+  // the renderer's trace, the dialog's data-hide stayed 0 for 15 s with the
+  // main thread idle), so no input of the harness lies between them, as in
+  // #522's test (pathological-megabyte-held.spec.js). A choice now makes the
+  // chapter again in slices, a piece of under 64 KiB a slice (keyword:
+  // relayout-sliced, pieces-held, quire#1508), and its tasks still come
+  // between a separate click and its Escape
   // the counts at its first page are noted (layout-budget.js, keyword: open work)
   await countAtFirstPage(page);
   await page.evaluate(([group, choice]) => {
@@ -51,12 +53,12 @@ export async function arrange(page, mode, slow) {
   }, [group, choice]);
   // the dialog is hidden at once (#522: its data-hide flips within a few
   // milliseconds of the key, measured), but whether Playwright finds it
-  // hidden needs the page laid out, and the columns just chosen are laid
-  // out in the next frame: a megabyte of one word on a phone takes Chrome
-  // over 15 s of one task on a loaded runner, with the answer waiting
-  // behind it. So the app's part, the hide, is asserted by its attribute
-  // (no layout needed), and the dialog gone from the screen waits as long
-  // as the layout it follows
+  // hidden needs the page laid out, and the chapter in the arrangement
+  // just chosen is made again a slice at a time (quire#1508), each slice
+  // a task that the answer may wait behind on a loaded runner. So the
+  // app's part, the hide, is asserted by its attribute (no layout
+  // needed), and the dialog gone from the screen waits as long as the
+  // layout it follows
   await expect(page.locator('#typography-panel')).toHaveAttribute('data-hide', '1');
   await slow(readingSettings(page)).toBeHidden();
   await expect.poll(() => indicator(page).textContent()).toMatch(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/);
