@@ -204,13 +204,17 @@ async function failureOf(check) {
 
 /**
  * The check of Contents, with Contents made inaccessible by `injection`, failed while it was (quire#1494, keyword: event-order): the injection is
- * held until the check ended, then undone; what it failed with is answered. `runner` is the runner's clock across the check (heldClock)
+ * held until the check ended, then undone; what it failed with is answered. A check that waited before it failed (a poll or a locator's wait:
+ * Playwright's "Timeout ... exceeded" and its call log) did not fail by name, however soon it ended, so it fails here. `runner` is the runner's
+ * clock across the check (heldClock)
  */
 async function contentsFailedWhileInaccessible(contents, injection, check, runner) {
   const kept = await contents.evaluate(injection.make);
   const hold = held();
   const inaccessible = { promise: hold.promise, release: async () => { await contents.evaluate(injection.undo, kept); hold.release(); } };
-  return whileHeld(`Contents, ${injection.how}: failed while it was inaccessible`, runner.across(() => failureOf(check)), inaccessible);
+  const failure = await whileHeld(`Contents, ${injection.how}: failed while it was inaccessible`, runner.across(() => failureOf(check)), inaccessible);
+  expect(failure ?? '', `Contents, ${injection.how}: failed by name, not by a wait`).not.toMatch(/Timeout \d+ms exceeded|call log/i);
+  return failure;
 }
 
 // how a control is made inaccessible, and how it is put back as it was
