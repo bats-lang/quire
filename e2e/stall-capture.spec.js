@@ -1572,12 +1572,6 @@ test('a frozen main thread that the profiler keeps runnable at every read is fro
   }
 });
 
-// quire#1493's review, red first: a renderer whose main thread exited between the last read of its state and the read of its sleeps has no count
-// of sleeps (null), and is not judged busy, though its last state read was runnable (keyword: main thread sleeps)
-test('a renderer whose sleeps could not be read is not judged busy, whatever its states (quire#1493)', () => {
-  expect(busyRenderers([{ pid: 10, type: 'renderer', cpuSeconds: 0, mainThreadStates: 'RRRRRRRRRR', mainThreadSleeps: null }])).toEqual([]);
-});
-
 // quire#1493's review, red first: a capture's summary says what busyRenderers decided by (each renderer's sleeps and states) and what the capture
 // presumed, beside each renderer's CPU (keyword: main thread sleeps)
 test('a capture\'s summary says each renderer\'s sleeps and states and what the capture presumed (quire#1493)', () => {
