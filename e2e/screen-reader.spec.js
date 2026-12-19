@@ -276,6 +276,17 @@ test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by 
   expect(errors).toEqual([]);
 });
 
+// The red of the judgement below (quire#1494, keyword: event-order): a check of Contents that waits before it fails (a poll, here of
+// 100 ms) ends while Contents is held inaccessible, and well within any bound of time, yet it failed by a wait, not by name
+test('Virtual Screen Reader (simulation): a check of Contents that waits before it fails is no failure by name (quire#1494)', async ({ page }) => {
+  const errors = await start(page);
+  await fourLevels(page);
+  const contents = await bottomBar(page).getByRole('button', { name: 'Contents', exact: true }).elementHandle();
+  const waiting = () => expect.configure({ timeout: 100 }).poll(async () => (await said(bottomBar(page), ['button'])).controls).toContain('button, Contents');
+  await expect(contentsFailedWhileInaccessible(contents, INJECTIONS[0], waiting, heldClock(0))).rejects.toThrow(/failed by name, not by a wait/);
+  expect(errors).toEqual([]);
+});
+
 test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by name, not by a wait', async ({ page }) => {
   const errors = await start(page);
   await fourLevels(page);
