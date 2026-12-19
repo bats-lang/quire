@@ -1109,7 +1109,7 @@ async function captureArmed(page, armed, reason, browser, save, scope, corePathF
 
 function verdict(result) {
   if (result.evaluate.answered) return 'the main thread is free: it answers an evaluate';
-  return 'the page answers no evaluate: its main thread is busy or blocked, or the renderer is frozen (busyRenderers decides which, by each renderer\'s main thread: its sleeps and its state at each read)';
+  return 'the page answers no evaluate: its main thread is busy or blocked, or the renderer is frozen (busyRenderers decides which, by each renderer\'s main thread: the sleeps it began over the window and its state at the last read)';
 }
 
 export function summary(result) {

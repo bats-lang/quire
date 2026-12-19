@@ -239,7 +239,7 @@ test('a page in an endless script loop is captured, and gdb is not attached to i
   expect(capture.reason).toContain('did not answer');
   expect(capture.evaluate.answered).toBe(false);
   await endLoop(page, stallWatch);
-  // a loop is busy, not frozen: its main thread runs, beginning no sleep, however much CPU the runner gives it
+  // a loop is busy, not frozen: its main thread begins fewer than BUSY_SLEEPS_MOST sleeps in the window and is runnable at the last read, however much CPU the runner gives it
   expectBusyNotFrozen(capture);
 });
 

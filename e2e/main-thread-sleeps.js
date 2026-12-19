@@ -1,6 +1,6 @@
 /**
- * What `busyRenderers` judges of real renderers (quire#1493, keyword: main thread sleeps): `node e2e/main-thread-sleeps.js` opens, in Chrome as the
- * tests launch it, the pages the tests keep busy and hang (busy-pages.js: the loops, the empty loop of evidence.spec.js's script spin, the page the
+ * What `busyRenderers` judges of real renderers (quire#1493, keyword: main thread sleeps): `node e2e/main-thread-sleeps.js` opens, in Chrome launched
+ * with the desktop project's launch options of playwright.config.js (as the tests launch it), the pages the tests keep busy and hang (busy-pages.js: the loops, the empty loop of evidence.spec.js's script spin, the page the
  * specs' hangPage hangs in a synchronous request to a server that never answers) and an idle page, and reads them with `rendererCpu` over WINDOWS windows
  * of CPU_WINDOW_MS from the loops' start, the window `capture` reads, and judges the renderers `capture` judges (`judgedRenderers`). It does so with V8's profiler off and on (the ring's categories, TRACE_CATEGORIES), and on with
  * 4 and 8 programs that spin for each CPU of the machine. A measurement, not a test: it loads the machine on purpose, and no test runs it.
@@ -10,10 +10,13 @@ import { chromium } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { availableParallelism } from 'node:os';
+import config from '../playwright.config.js';
 import { BUSY_FOR_12_S, BUSY_PAGE, EMPTY_LOOP, EMPTY_LOOP_PAGE, HUNG_PAGE, hungRequest, IDLE_PAGE, LOOPS, SPIN_FOREVER } from './busy-pages.js';
 import { TRACE_CATEGORIES } from './flight-recorder.js';
 import { busyRenderers, CPU_WINDOW_MS, judgedRenderers, rendererCpu } from './stall-capture.js';
 
+// the tests' launch options: the desktop project's (its arguments, environment and executable)
+const LAUNCH = config.projects.find((project) => project.name === 'desktop').use.launchOptions;
 const WINDOWS = 8; // 8 windows of CPU_WINDOW_MS (1 s) and their reads end before the 12 s page does
 const RUNS = [{ spinners: 0, profiler: false }, { spinners: 0, profiler: true }, { spinners: 4 * availableParallelism(), profiler: true }, { spinners: 8 * availableParallelism(), profiler: true }];
 
@@ -25,7 +28,7 @@ async function measure({ spinners, profiler }) {
   try {
     for (let each = 0; each < spinners; each += 1) spinning.push(spawn(process.execPath, ['-e', 'for (;;) {}'], { stdio: 'ignore' }));
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    browser = await chromium.launch();
+    browser = await chromium.launch(LAUNCH);
     const session = await browser.newBrowserCDPSession();
     const renderers = async () => (await session.send('SystemInfo.getProcessInfo')).processInfo.filter((process) => process.type === 'renderer').map((process) => process.id);
     const pages = [
