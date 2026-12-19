@@ -34,7 +34,9 @@ import {
   tableBook, novelBook, nestedBook, shortParagraphsBook, unbrokenBook, singleFileChapter, plainChapter, book,
   TAIL_WORD, DEEP_WORD, NEEDLE_WORD, CELL_PARAGRAPHS, SHORT_PARAGRAPHS, NOVEL_BYTES, NOVEL_SMALL_BYTES,
 } from './pathological-books.js';
-import { arrange, closeSearch, goToResult, heldTools, openTimed, screens, searchFor, searchPanel, settled, sizedTo, where } from './pathological-steps.js';
+import {
+  arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openTimed, screens, searchFor, searchPanel, settled, sizedTo, turnBudget, turnTimes, where,
+} from './pathological-steps.js';
 
 const MODES = ['pages', 'scrolled', 'columns'];
 
@@ -73,72 +75,6 @@ async function expectOpenBudget(page, notes) {
 
 // Measured before the mode is chosen, since an opening is laid out paged whatever mode follows it (quire#1237)
 const openedBaseMs = page => bareFrameMs(page);
-
-// How long, in ms, from a key's press to the first frame drawn after it
-// (page-turn.spec.js's measure)
-const watchFirstFrame = (page) => page.evaluate(() => {
-  window.firstFrame = new Promise((resolve) => {
-    const onKey = () => {
-      window.removeEventListener('keydown', onKey, true);
-      const pressed = performance.now();
-      requestAnimationFrame(() => resolve(performance.now() - pressed));
-      // the app's own part: what its handlers run before the event reaches
-      // the window again, in the bubble phase (the browser's frame follows)
-      window.addEventListener('keydown', () => { window.keyScript = performance.now() - pressed; }, { once: true });
-    };
-    window.addEventListener('keydown', onKey, true);
-  });
-});
-
-/** Six turns, on and back, from the key to the first frame, sorted; each
-    carries the time the app's own script took, as `scripts`, sorted */
-async function turnTimes(page) {
-  const times = [];
-  const scripts = [];
-  for (let i = 0; i < 6; i++) {
-    const before = (await where(page)).fraction;
-    await watchFirstFrame(page);
-    await page.keyboard.press(i % 2 ? 'ArrowLeft' : 'ArrowRight');
-    times.push(await page.evaluate(() => window.firstFrame));
-    scripts.push(await page.evaluate(() => window.keyScript));
-    await expect.poll(async () => (await where(page)).fraction).not.toBe(before);
-  }
-  return Object.assign(times.sort((x, y) => x - y), { scripts: scripts.sort((x, y) => x - y) });
-}
-const ms = (times) => times.map(Math.round).join(', ');
-
-/** How much later than an instant turn an animated one may come: 50 ms,
-    or half of it where the browser's own frame is long. A frame spreads
-    within one run (157 to 209 ms for six turns of the same chapter, 213 to
-    289 against 187 to 199 on CI's mobile-portrait), and a turn that costs
-    1.27 times the instant one has been measured there against the earlier
-    quarter, so the budget keeps headroom over what a loaded runner gives:
-    a turn that costs twice as much still fails it (these specs run alone
-    in the `perf` group, one worker, for the same reason) */
-const slack = (instant) => Math.max(50, instant * 0.5);
-
-/** The middle turn of six, instant (less motion) and animated, in this page */
-const motionOf = new WeakMap();
-async function motion(page, preference) {
-  if ((motionOf.get(page) || 'no-preference') === preference) return;
-  motionOf.set(page, preference);
-  await page.emulateMedia({ reducedMotion: preference });
-}
-
-async function turnBudget(page) {
-  // a change of the media preference makes Chrome recalculate the style of
-  // every element (2.3 to 2.8 s for the 30,000 of the 5 MB chapter, and the
-  // same again for the inert copy of the page, measured in a trace as
-  // PlatformColorChange with subtree), a cost that is the harness's: no reader
-  // changes it. So it is changed once, from the context's default (motion) to
-  // reduced, and the operations after the turns are measured with it
-  await motion(page, 'no-preference');
-  const animated = await turnTimes(page);
-  await motion(page, 'reduce');
-  const instant = await turnTimes(page);
-  return { instant, animated };
-}
-
 
 /** What the footer's readout says at a place (reader.bats' _put_readout:
     pages left in the chapter by default, in screens, a spread's two pages
@@ -213,7 +149,7 @@ test.describe('a table cell over many pages', () => {
       // the instant one does, within the margin page-turn.spec.js allows
       expect.soft(cell.instant[2], log).toBeLessThanOrEqual(plain.instant[2] + 30);
       expect.soft(cell.animated[2], log).toBeLessThanOrEqual(plain.animated[2] + 30);
-      expect.soft(cell.animated[2], log).toBeLessThanOrEqual(cell.instant[2] + slack(cell.instant[2]));
+      expectTurns(cell, log);
 
       // a table is a scroll container no taller than a page (#413), so the
       // cell does not spread over dozens of pages, each laid out again at
@@ -469,7 +405,7 @@ test.describe('a single-file book of 5 MB', () => {
       // highlight-pages: up to 6.9 pages measured, so eight (quire#1101)
       within('the highlight', big.highlight, small.highlight, 8);
       // a turn: as soon as an instant one, as page-turn.spec.js holds it
-      expect.soft(big.turns.animated[2], log).toBeLessThanOrEqual(big.turns.instant[2] + slack(big.turns.instant[2]));
+      expectTurns(big.turns, log);
       await expectOpenBudget(page, [['opening the 5 MB chapter', bigOpen]]);
       // and as soon as the small chapter's. Scrolled, the first frame is
       // compared. Paged (a scroll across 1800 columns), Chrome itself takes
@@ -590,7 +526,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       const turns = await turnBudget(page);
       const log = `${mode}: turns animated ${ms(turns.animated)} instant ${ms(turns.instant)}`;
       console.log(log);
-      expect.soft(turns.animated[2], log).toBeLessThanOrEqual(turns.instant[2] + slack(turns.instant[2]));
+      expectTurns(turns, log);
       // searched: a paragraph in the middle, and the closing one
       const middle = await searchFor(page, `Short ${SHORT_PARAGRAPHS / 2}`);
       await expect(middle).toHaveText('1 result');
@@ -633,7 +569,7 @@ test.describe('one paragraph of a megabyte without a space', () => {
       const turns = await turnBudget(page);
       const log = `${mode}: turns animated ${ms(turns.animated)} instant ${ms(turns.instant)}`;
       console.log(log);
-      expect.soft(turns.animated[2], log).toBeLessThanOrEqual(turns.instant[2] + slack(turns.instant[2]));
+      expectTurns(turns, log);
       // searched: the word in the middle of the run, which is half way through the chapter
       const found = await searchFor(page, NEEDLE_WORD);
       await slow(found).toHaveText('1 result');

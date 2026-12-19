@@ -186,3 +186,71 @@ export async function heldTools(page) {
   };
   return { moves, hold, release, holdLoad, releaseLoad, expectEnd };
 }
+
+// How long, in ms, from a key's press to the first frame drawn after it
+// (page-turn.spec.js's measure)
+const watchFirstFrame = (page) => page.evaluate(() => {
+  window.firstFrame = new Promise((resolve) => {
+    const onKey = () => {
+      window.removeEventListener('keydown', onKey, true);
+      const pressed = performance.now();
+      requestAnimationFrame(() => resolve(performance.now() - pressed));
+      // the app's own part: what its handlers run before the event reaches
+      // the window again, in the bubble phase (the browser's frame follows)
+      window.addEventListener('keydown', () => { window.keyScript = performance.now() - pressed; }, { once: true });
+    };
+    window.addEventListener('keydown', onKey, true);
+  });
+});
+
+/** Six turns, on and back, from the key to the first frame, sorted; each
+    carries the time the app's own script took, as `scripts`, sorted */
+export async function turnTimes(page, held = (press) => press()) {
+  const times = [];
+  const scripts = [];
+  for (let i = 0; i < 6; i++) {
+    const before = (await where(page)).fraction;
+    await watchFirstFrame(page);
+    await held(() => page.keyboard.press(i % 2 ? 'ArrowLeft' : 'ArrowRight'));
+    times.push(await page.evaluate(() => window.firstFrame));
+    scripts.push(await page.evaluate(() => window.keyScript));
+    await expect.poll(async () => (await where(page)).fraction).not.toBe(before);
+  }
+  return Object.assign(times.sort((x, y) => x - y), { scripts: scripts.sort((x, y) => x - y) });
+}
+export const ms = (times) => times.map(Math.round).join(', ');
+
+/** How much later than an instant turn an animated one may come: 50 ms,
+    or half of it where the browser's own frame is long. A frame spreads
+    within one run (157 to 209 ms for six turns of the same chapter, 213 to
+    289 against 187 to 199 on CI's mobile-portrait), and a turn that costs
+    1.27 times the instant one has been measured there against the earlier
+    quarter, so the budget keeps headroom over what a loaded runner gives:
+    a turn that costs twice as much still fails it (these specs run alone
+    in the `perf` group, one worker, for the same reason) */
+const slack = (instant) => Math.max(50, instant * 0.5);
+
+/** The middle turn of six, instant (less motion) and animated, in this page */
+const motionOf = new WeakMap();
+export async function motion(page, preference) {
+  if ((motionOf.get(page) || 'no-preference') === preference) return;
+  motionOf.set(page, preference);
+  await page.emulateMedia({ reducedMotion: preference });
+}
+
+export async function turnBudget(page, held) {
+  // a change of the media preference makes Chrome recalculate the style of
+  // every element (2.3 to 2.8 s for the 30,000 of the 5 MB chapter, and the
+  // same again for the inert copy of the page, measured in a trace as
+  // PlatformColorChange with subtree), a cost that is the harness's: no reader
+  // changes it. So it is changed once, from the context's default (motion) to
+  // reduced, and the operations after the turns are measured with it
+  await motion(page, 'no-preference');
+  const animated = await turnTimes(page, held);
+  await motion(page, 'reduce');
+  const instant = await turnTimes(page);
+  return { instant, animated };
+}
+
+// A chapter's turns judged (quire#1509, keyword: turn work)
+export const expectTurns = (turns, log) => expect.soft(turns.animated[2], log).toBeLessThanOrEqual(turns.instant[2] + slack(turns.instant[2]));
