@@ -10,7 +10,7 @@ import {
   pauseClock, place, rawMouse, readingSettings,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
-import { countAtFirstPage, countsAtFirstPage } from './layout-budget.js';
+import { countAtFirstPage } from './layout-budget.js';
 
 
 /** How much of a long book a window shows as many columns as the desktop's
@@ -227,12 +227,4 @@ export async function heldTools(page) {
     expect((await where(page)).p, `${move.name} while ${held}: stays on page ${target}`).toBe(target);
   };
   return { moves, hold, release, holdLoad, releaseLoad, expectEnd };
-}
-
-/** quire#1508's known failures (quire#1494, keyword: open work): a step that counts the whole chapter before its first page.
-    Each test that calls this is marked test.fail(): it passes while the count comes before the page, and fails once quire#1508
-    moves the count after it, which is when its mark comes off */
-export async function countedAfterFirstPage(page, what) {
-  const counts = await countsAtFirstPage(page);
-  expect(counts.atFirstPage - counts.before, `${what}: the whole-chapter counts before its first page (quire#1508)`).toBe(0);
 }

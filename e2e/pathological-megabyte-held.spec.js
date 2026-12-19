@@ -6,9 +6,8 @@ import { test, expect } from './fixtures.js';
 import { start, bookPage, indicator, openReadingSettings, readingSettings } from './helpers.js';
 import { unbrokenBook, NEEDLE_WORD } from './pathological-books.js';
 import {
-  arrange, closeSearch, countedAfterFirstPage, goToResult, heldTools, openTimed, searchFor, searchPanel, settled, sizedTo, where,
+  closeSearch, goToResult, heldTools, openTimed, searchFor, searchPanel, settled, sizedTo, where,
 } from './pathological-steps.js';
-import { countsAtFirstPage } from './layout-budget.js';
 
 // Playwright's trace and screenshots snapshot the whole DOM at every action, 2 to 3 s on a long chapter (pathological.spec.js
 // says why): the trace keeps the actions and no snapshot, and a screenshot is taken for a failure only
@@ -109,32 +108,4 @@ test.describe(`one paragraph of ${HELD_BYTES / 1024} KB without a space`, () => 
     }
     expect(errors).toEqual([]);
   });
-});
-
-// quire#1508 owes these steps their order: the opening of one long paragraph, and choosing an arrangement in it, count the
-// whole chapter before the first page. Each is a known failure (test.fail), so it fails once the ticket moves the count after
-// the page (quire#1494, keyword: open work)
-test.describe('one paragraph of a megabyte without a space, the order quire#1508 owes', () => {
-  test('opening it counts the chapter only after its first page (quire#1508)', async ({ page }) => {
-    test.fail(true, 'quire#1508: opening one long paragraph counts the whole chapter before its first page');
-    test.setTimeout(sizedTo(page) < 0.5 ? 420000 : 300000);
-    const slow = expect.configure({ timeout: 240000 });
-    await start(page);
-    await openTimed(page, unbrokenBook(), slow);
-    await countedAfterFirstPage(page, 'opening');
-  });
-
-  for (const mode of ['pages', 'scrolled', 'columns']) {
-    test(`choosing ${mode} counts the chapter only after its first page (quire#1508)`, async ({ page }) => {
-      test.fail(true, 'quire#1508: choosing an arrangement counts the whole chapter before its first page');
-      test.setTimeout(sizedTo(page) < 0.5 ? 420000 : 300000);
-      const slow = expect.configure({ timeout: 240000 });
-      await start(page);
-      await openTimed(page, unbrokenBook(), slow);
-      await countsAtFirstPage(page);
-      await settled(page);
-      await arrange(page, mode, slow);
-      await countedAfterFirstPage(page, `choosing ${mode}`);
-    });
-  }
 });

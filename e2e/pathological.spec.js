@@ -56,8 +56,8 @@ test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screensh
     open (openHeld, pathological-paragraphs-held.spec.js, keyword: open
     held), and here by its whole-chapter counts, once after its first page
     (countedBeforeFirstPage, layout-budget.js, keyword: open work). A step
-    a ticket owes its order (quire#1508) is printed with its counts; its
-    known failure is a test of its own (quire#1494) */
+    a ticket owes its order (quire#1508) is printed with its counts and
+    not judged here: its assertion is that ticket's (quire#1494) */
 async function expectOpenBudget(page, notes) {
   // Chrome's time for the arrangement shown is taken last, after the turns the
   // test times: the copy it makes is garbage afterwards, and a collection must

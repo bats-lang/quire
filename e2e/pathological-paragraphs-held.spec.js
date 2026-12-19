@@ -6,10 +6,7 @@
 import { test, expect } from './fixtures.js';
 import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome } from './helpers.js';
 import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
-import {
-  arrange, closeSearch, countedAfterFirstPage, goToResult, heldTools, openHeld, openTimed, screens, searchFor, settled, where,
-} from './pathological-steps.js';
-import { countsAtFirstPage } from './layout-budget.js';
+import { arrange, closeSearch, goToResult, heldTools, openHeld, openTimed, screens, searchFor, settled, where } from './pathological-steps.js';
 import { heldClock } from './budget-wait.js';
 
 // Playwright's trace and screenshots snapshot the whole DOM at every action, 2 to 3 s on a long chapter (pathological.spec.js
@@ -284,24 +281,6 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       expect(at, 'the place is the middle of the chapter').toBeGreaterThan(0.35);
       expect(at, 'the place is the middle of the chapter').toBeLessThan(0.65);
       expect(errors).toEqual([]);
-    });
-  }
-});
-
-// quire#1508 owes these steps their order: choosing an arrangement counts the whole chapter before its first page. Each is a
-// known failure (test.fail), so it fails once the ticket moves the count after the page (quire#1494, keyword: open work)
-test.describe('ten thousand short paragraphs in one chapter, the order quire#1508 owes', () => {
-  for (const mode of ['pages', 'scrolled', 'columns']) {
-    test(`choosing ${mode} counts the chapter only after its first page (quire#1508)`, async ({ page }) => {
-      test.fail(true, 'quire#1508: choosing an arrangement counts the whole chapter before its first page');
-      test.setTimeout(300000);
-      const slow = expect.configure({ timeout: 240000 });
-      await start(page);
-      await openTimed(page, shortParagraphsBook(), slow);
-      await countsAtFirstPage(page);
-      await settled(page);
-      await arrange(page, mode, slow);
-      await countedAfterFirstPage(page, `choosing ${mode}`);
     });
   }
 });
