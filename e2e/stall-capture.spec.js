@@ -153,7 +153,7 @@ async function frozen(pids, during) {
 }
 
 /**
- * What a capture of a busy page holds: gdb was never attached to a renderer whose main thread ran script (slept none of the window). The capture decides that by
+ * What a capture of a busy page holds: gdb was never attached to a renderer whose main thread ran script (began fewer than BUSY_SLEEPS_MOST (500) sleeps in the window and was runnable at its end). The capture decides that by
  * `busyRenderers` (quire#1493, keyword: main thread sleeps), and the spec judges what it chose (keyword: cpu record)
  */
 function expectBusyNotFrozen(capture) {
@@ -1516,8 +1516,8 @@ test('a reading takes off the seconds the profiler thread ticked inside the wind
 });
 
 // quire#1493, red first: whether the renderer of a page that does not answer is busy or frozen is what `capture` decides, by `busyRenderers`, before it
-// attaches gdb. A renderer that runs script is runnable (R) and never sleeps whether the runner gives it the CPU or makes it wait for it, and a frozen one
-// sleeps, or waits (S) or is stopped (T) (keyword: main thread sleeps). The stand-in /proc gives each read of the main thread the state and the sleeps the test
+// attaches gdb. A renderer that runs script is runnable (R) and begins fewer than BUSY_SLEEPS_MOST sleeps whether the runner gives it the CPU or makes it wait
+// for it, and a frozen one sleeps, or waits (S) or is stopped (T) (keyword: main thread sleeps). The stand-in /proc gives each read of the main thread the state and the sleeps the test
 // set for that step, and the stand-in browser counts the CPU a starved busy renderer and a profiled frozen one were measured at
 test('a renderer whose main thread stays runnable is busy however little CPU it got, and one that waits is frozen however much it used (quire#1493)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
@@ -1533,7 +1533,7 @@ test('a renderer whose main thread stays runnable is busy however little CPU it 
     // 10 runs script and gets 0.05 s of CPU; 20 waits in a futex, and is runnable at one read, handling a profiler's signal; 30 is stopped
     const states = { 10: 'RRRRRRRRRR', 20: 'SSSSRSSSSS', 30: 'TTTTTTTTTT' };
     const cpu = { 10: 0.05, 20: 0.5, 30: 0 };
-    // the sleeps the kernel counted by each step: the one that runs script never sleeps, the waiting one sleeps again after each signal it handles
+    // the sleeps the kernel counted by each step: the one that runs script begins none here, the waiting one sleeps again after each signal it handles
     const sleeps = { 10: () => 23, 20: (step) => 100 + 10 * (step + 1), 30: () => 5 };
     let reads = 0;
     const browser = { newBrowserCDPSession: async () => ({ send: async () => { reads += 1; return { processInfo: [10, 20, 30].map((id) => ({ id, type: 'renderer', cpuTime: reads === 1 ? 10 : 10 + cpu[id] })) }; }, detach: async () => {} }) };
@@ -1549,7 +1549,7 @@ test('a renderer whose main thread stays runnable is busy however little CPU it 
 
 // quire#1493's review, red first: V8's profiler signals a frozen main thread, which then handles the signal and sleeps again: a reading can find it
 // runnable at every read (the handler, or the wait for a CPU to run it on, on a loaded runner), but the kernel counts each sleep. A thread that runs
-// script never sleeps, however long the runner keeps it from the CPU (keyword: main thread sleeps). The stand-in /proc gives each read the state and
+// script begins fewer than BUSY_SLEEPS_MOST, however long the runner keeps it from the CPU (keyword: main thread sleeps). The stand-in /proc gives each read the state and
 // the count of sleeps the test set for that step
 test('a frozen main thread that the profiler keeps runnable at every read is frozen, by the sleeps the kernel counts, and a starved busy one, or one that began twice the sleeps measured of a busy loop, is busy (quire#1493)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
@@ -1564,8 +1564,7 @@ test('a frozen main thread that the profiler keeps runnable at every read is fro
   try {
     // 10 runs script on a loaded runner (runnable, never asleep, 0.05 s of CPU); 20 is frozen under the profiler (runnable at every read, asleep
     // 500 times between them, 0.02 s of CPU); 30 is frozen with no profiler (asleep, no sleep begun in the window); 40 is stopped; 50 runs script and
-    // began 194 sleeps, and 60 is frozen under the profiler and began 1200: twice the most main-thread-sleeps.js measured of a busy loop (97, with 4
-    // spinning programs a CPU) and half the least of a hung page (2401), so the bound keeps a factor of 2 from each
+    // began 194 sleeps, and 60 is frozen under the profiler and began 1200: a busy thread and a frozen one well on each side of BUSY_SLEEPS_MOST
     const states = { 10: 'RRRRRRRRRR', 20: 'RRRRRRRRRR', 30: 'SSSSSSSSSS', 40: 'TTTTTTTTTT', 50: 'RRRRRRRRRR', 60: 'RRRRRRRRRR' };
     const sleeps = { 10: () => 23, 20: (step) => 8604 + 500 * (step + 1), 30: () => 21, 40: () => 5, 50: (step) => (step < 0 ? 40 : 234), 60: (step) => (step < 0 ? 300 : 1500) };
     const cpu = { 10: 0.05, 20: 0.02, 30: 0, 40: 0, 50: 0.9, 60: 0.03 };

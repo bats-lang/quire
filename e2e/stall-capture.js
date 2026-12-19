@@ -12,10 +12,11 @@
  * is about to time out, is captured (`capture`):
  *   - whether the page answers an evaluate (`evaluate`), and what its renderer
  *     answers when it does not;
- *   - each renderer process's CPU time over 1 s, which tells a busy main
- *     thread (a loop: about 1 s) from a blocked one (about 0);
- *   - when the page is frozen (it answers nothing and its renderer used
- *     almost no CPU, #575 and #591; a page that is only busy is left alone,
+ *   - each renderer's main thread over 1 s: the sleeps it began and its state
+ *     at each read, which tell a busy main thread (fewer than BUSY_SLEEPS_MOST
+ *     sleeps, runnable at the end) from a blocked one (`busyRenderers`);
+ *   - when the page is frozen (it answers nothing and no renderer is busy,
+ *     #575 and #591; a page that is only busy is left alone,
  *     since gdb stops the process), the renderer's native stacks: gdb's
  *     backtrace of every thread, the kernel's stack, wait channel and system
  *     call of every thread, and what resolves the raw offsets offline (the
@@ -405,10 +406,9 @@ export function mainThreadSleeps(pid, root = '/proc') {
   }
 }
 
-// A main thread that runs script begins fewer sleeps than this over the window. Measured on real Chrome by main-thread-sleeps.js (keyword: main thread
-// sleeps), over three runs of it: the busy loops of the tests began 0 to 97 in a window (the most with 4 spinning programs a CPU and the profiler
-// on); a hung renderer under the profiler began 2401 to 6178, with the machine idle and with 4 and 8 spinning programs a CPU. About 5 times the first
-// and a fifth of the second
+// A main thread that runs script begins fewer sleeps than this over the window, and a hung one under V8's profiler begins more: main-thread-sleeps.js
+// measures both on real Chrome, with the profiler off and on and with spinning programs (keyword: main thread sleeps); the pull request that set it
+// (quire#1504) holds its runs, and a change of the bound runs it again
 export const BUSY_SLEEPS_MOST = 500;
 
 /**
@@ -1016,18 +1016,18 @@ async function captureArmed(page, armed, reason, browser, save, scope, corePathF
   const before = new Map(); // a frozen renderer's pid -> { kernel, futexMemory }, read before the rings and the native step
   const kernelOf = (list) => kernelEvidence(Array.isArray(list) ? list.filter((process) => process.type === 'renderer').map((process) => process.pid) : [], scope).catch((error) => ({ error: String(error && error.stack || error) }));
   if (!answers) {
-    // No answer, and only then: the renderers that also used (almost) no CPU
-    // are frozen, as #575 and #591 were. One that used a second a second is
-    // busy (a loop, a heavy layout), still running, and is left alone: gdb
-    // stops the process it is attached to
+    // No answer, and only then: a renderer whose main thread began fewer than
+    // BUSY_SLEEPS_MOST sleeps over the window and is runnable at its end is
+    // busy (a loop), still running, and is left alone: gdb stops the process it
+    // is attached to. The others are frozen, as #575 and #591 were
     processes = await cpu;
     if (Array.isArray(processes)) {
       // Which renderer is the page's own is not known (no pid for a target in
       // the DevTools protocol or the process info), so the rule is about all of
-      // them: if any renderer used CPU, the page that answers nothing is
-      // presumed to be that busy one, and nothing is attached; only when every
-      // renderer is idle is the page presumed frozen, and the renderers
-      // attached to are the idle ones (the other pages' too: collateral, next
+      // them: if any renderer is busy, the page that answers nothing is
+      // presumed to be that busy one, and nothing is attached; only when no
+      // renderer is busy is the page presumed frozen, and the renderers
+      // attached to are the others (the other pages' too: collateral, next
       // to a page that is frozen, which is a failing test anyway)
       const renderers = processes.filter((process) => process.type === 'renderer' && process.cpuSeconds !== null);
       const busy = busyRenderers(renderers);
