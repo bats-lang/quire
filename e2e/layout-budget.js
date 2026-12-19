@@ -40,12 +40,6 @@ export function expectConfigBudget(testInfo) {
   expect(testInfo.timeout, 'the test\'s timeout is the config\'s: no budget grows with the work or the runner').toBe(testInfo.project.timeout);
 }
 
-/** Opening steps over their budget, judged as main judged them: notes are [what, the app's ms, Chrome's ms for the same DOM], and a step is
-    over at more than three times Chrome's time and a second */
-export function openWorkOver(notes) {
-  return notes.filter(([, tookMs, baseMs]) => tookMs > 3 * baseMs + 1000).map(([what, tookMs, baseMs]) => `${what}: ${Math.round(tookMs)} ms against Chrome's ${Math.round(baseMs)} ms`);
-}
-
 /** Ends when the page has drawn a frame after the task it is in, an event: a click made then is not behind a layout (quire#1494, keyword:
     layout work) */
 export async function pageAnswered(page) {
@@ -84,20 +78,15 @@ export async function countsAtFirstPage(page) {
   return page.evaluate(() => ({ ...window.quireFirstPageCounts, now: Number(document.getElementById('reader').getAttribute('data-counted')) }));
 }
 
-/** Opening steps over their work (quire#1494, keyword: open work): notes are [what, counts, the ticket that owes the step its order, if one
-    does]. A step counts the chapter once, after its first page; a step a ticket owes (quire#1508: choosing an arrangement, and the opening of
-    one long paragraph, count before it) counts it once, before its first page, until the ticket moves the count after it, when the line
-    that names the ticket says so */
+/** Opening steps over their work (quire#1494, keyword: open work): notes are [what, counts]. A step counts the chapter once, after its first
+    page. The steps that still count it before their first page (quire#1508: choosing an arrangement, and the opening of one long paragraph)
+    are not given here: each has a test of its own marked as a known failure, which fails once that ticket moves the count after the page */
 export function countedBeforeFirstPage(notes) {
   const over = [];
-  for (const [what, counts, owed] of notes) {
+  for (const [what, counts] of notes) {
     const beforeFirstPage = counts.atFirstPage - counts.before;
     const inAll = counts.now - counts.before;
-    if (owed !== undefined) {
-      if (beforeFirstPage !== 1 || inAll !== 1) over.push(`${what}: ${beforeFirstPage} whole-chapter counts before its first page and ${inAll} in all, where ${owed} has one before it`);
-    } else if (beforeFirstPage !== 0 || inAll !== 1) {
-      over.push(`${what}: ${beforeFirstPage} whole-chapter counts before its first page and ${inAll} in all`);
-    }
+    if (beforeFirstPage !== 0 || inAll !== 1) over.push(`${what}: ${beforeFirstPage} whole-chapter counts before its first page and ${inAll} in all`);
   }
   return over;
 }

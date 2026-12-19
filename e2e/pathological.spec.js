@@ -29,7 +29,7 @@ import {
   bareFrameMs, rawMouse,
 } from './helpers.js';
 import { pageMargins } from './page-margins.js';
-import { countAtFirstPage, countsAtFirstPage, openWorkOver } from './layout-budget.js';
+import { countAtFirstPage, countsAtFirstPage, countedBeforeFirstPage } from './layout-budget.js';
 import { calibrate } from './calibration.js';
 import {
   tableBook, novelBook, nestedBook, shortParagraphsBook, unbrokenBook, singleFileChapter, plainChapter, book,
@@ -51,8 +51,13 @@ test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screensh
 /** The open budget: notes are [what, the app's ms, Chrome's ms for the
     arrangement it laid out, or none for the arrangement shown now, the
     whole-chapter counts at its first page, the ticket that owes the step its
-    order, if one does], judged by openWorkOver (layout-budget.js) as main
-    judged them (quire#1494, keyword: open work) */
+    order, if one does]. The times are printed, not judged: an opening is
+    judged by what the reader shows while the rest of its chapter is held
+    open (openHeld, pathological-paragraphs-held.spec.js, keyword: open
+    held), and here by its whole-chapter counts, once after its first page
+    (countedBeforeFirstPage, layout-budget.js, keyword: open work). A step
+    a ticket owes its order (quire#1508) is printed with its counts; its
+    known failure is a test of its own (quire#1494) */
 async function expectOpenBudget(page, notes) {
   // Chrome's time for the arrangement shown is taken last, after the turns the
   // test times: the copy it makes is garbage afterwards, and a collection must
@@ -61,7 +66,7 @@ async function expectOpenBudget(page, notes) {
   for (const [what, tookMs, measured, counts, owed] of notes) {
     console.log(`${what}: ${Math.round(tookMs)} ms against Chrome's ${Math.round(measured === undefined ? now : measured)} ms to lay out and draw the same DOM; whole-chapter counts ${counts.before} before, ${counts.atFirstPage} at its first page, ${counts.now} after it${owed === undefined ? '' : `; its order is owed by ${owed}`}`);
   }
-  expect.soft(openWorkOver(notes.map(([what, tookMs, measured]) => [what, tookMs, measured === undefined ? now : measured])), 'the opening steps over their budget').toEqual([]);
+  expect.soft(countedBeforeFirstPage(notes.filter(([, , , , owed]) => owed === undefined).map(([what, , , counts]) => [what, counts])), 'the opening steps that counted the chapter before their first page, or not once').toEqual([]);
 }
 
 // Measured before the mode is chosen, since an opening is laid out paged whatever mode follows it (quire#1237)

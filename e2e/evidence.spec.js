@@ -488,13 +488,6 @@ test('an opening that counted the chapter before its first page, or twice, is ov
   expect(countedBeforeFirstPage([['opening', { before: 0, atFirstPage: 0, now: 2 }]]).length, 'counted twice').toBe(1);
 });
 
-test('a step a ticket owes is held to one count before its first page, and fails once the ticket moves it (quire#1494, quire#1508)', async ({}, testInfo) => {
-  desktopOnly(testInfo);
-  expect(countedBeforeFirstPage([['choosing pages', { before: 1, atFirstPage: 2, now: 2 }, 'quire#1508']])).toEqual([]);
-  expect(countedBeforeFirstPage([['choosing pages', { before: 1, atFirstPage: 3, now: 3 }, 'quire#1508']]).length, 'counted twice before it').toBe(1);
-  expect(countedBeforeFirstPage([['choosing pages', { before: 1, atFirstPage: 1, now: 2 }, 'quire#1508']])[0], 'the ticket done: the line names it').toContain('quire#1508');
-});
-
 test('a layout budget leaves the test\'s timeout as the config set it: no budget grows with the work (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   // a stand-in of the test's info, at the config's budget

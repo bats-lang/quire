@@ -10,7 +10,7 @@ import {
   pauseClock, place, rawMouse, readingSettings,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
-import { countAtFirstPage, openWorkOver } from './layout-budget.js';
+import { countAtFirstPage, countsAtFirstPage } from './layout-budget.js';
 
 
 /** How much of a long book a window shows as many columns as the desktop's
@@ -81,25 +81,40 @@ export async function openTimed(page, opts, slow) {
 }
 
 /**
- * Opens the book `opts` with the rest of its chapter's build held open by the page's clock (quire#1422, quire#1494, keyword: open held): the clock
- * is paused before the click, so the browser's task between two slices of the build (a timer of the page's) does not come until the test lets it
- * go. While held, the first page shows `firstText` and a key is pressed; then the clock runs and the count is filled in. Judged as main judged an
- * opening: its milliseconds on `runner` (heldClock: a red's reads late across the held opening) at most three times Chrome's time and a second.
+ * Opens the book `opts` with the rest of its chapter's build held open by the page's clock (quire#1422's Done-when 2; quire#1494, keyword: open
+ * held): the clock is paused before the click, so the browser's task between two slices of the build (a timer of the page's) does not come until
+ * the test runs the clock. While it is held the reader shows the first page and its text (`firstText`), answers a key, and states no count of
+ * pages (the place alone, "N in chapter"), with the chapter's `paragraphs` not all in the page; on release the count is filled in and all of them
+ * are. An opening is judged so, by what the reader shows while the rest is held, not by its milliseconds: no time is read, so no machine's
+ * speed is in it. `runner` is the runner's clock across the held opening (heldClock: a red's reads late across it)
  */
-export async function openHeld(page, opts, slow, { firstText }, runner) {
+export async function openHeld(page, opts, slow, { firstText, paragraphs }, runner) {
   await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
   await page.clock.install();
   await pauseClock(page);
-  const started = runner.now();
+  const inPage = () => page.evaluate(() => document.querySelectorAll('[role="document"] p').length);
+  const place = async () => {
+    const text = (await indicator(page).textContent()).trim();
+    expect(text, 'no count of pages is stated while the chapter is held open').not.toMatch(/ of \d+ in chapter|% of chapter/);
+    const found = / (\d+) in chapter$/.exec(text);
+    expect(found, `the indicator says the place alone: "${text}"`).not.toBeNull();
+    return Number(found[1]);
+  };
   await runner.across(async () => {
     await card(page, opts.title).click();
     await slow(bookPage(page)).toContainText(firstText);
+    const held = await inPage();
+    expect(held, 'the first page is shown with some of the chapter in the page').toBeGreaterThan(0);
+    expect(held, 'the chapter is not all in the page while it is held').toBeLessThan(paragraphs);
+    const before = await place();
     await page.keyboard.press('ArrowRight');
+    await expect.poll(place, { message: 'the key is answered while the chapter is held open' }).toBeGreaterThan(before);
+    expect(await inPage(), 'still held after the key').toBeLessThan(paragraphs);
   })();
+  // the release: the clock runs, the slices follow one another, and the count is filled in
   await page.clock.resume();
   await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
-  const tookMs = runner.now() - started;
-  expect.soft(openWorkOver([['opening, held', tookMs, await bareFrameMs(page)]]), 'the opening over its budget').toEqual([]);
+  expect(await inPage(), 'the whole chapter is in the page after the release').toBeGreaterThanOrEqual(paragraphs);
 }
 
 /** Where the reader is, in one shape for every arrangement: the chapter,
@@ -212,4 +227,12 @@ export async function heldTools(page) {
     expect((await where(page)).p, `${move.name} while ${held}: stays on page ${target}`).toBe(target);
   };
   return { moves, hold, release, holdLoad, releaseLoad, expectEnd };
+}
+
+/** quire#1508's known failures (quire#1494, keyword: open work): a step that counts the whole chapter before its first page.
+    Each test that calls this is marked test.fail(): it passes while the count comes before the page, and fails once quire#1508
+    moves the count after it, which is when its mark comes off */
+export async function countedAfterFirstPage(page, what) {
+  const counts = await countsAtFirstPage(page);
+  expect(counts.atFirstPage - counts.before, `${what}: the whole-chapter counts before its first page (quire#1508)`).toBe(0);
 }
