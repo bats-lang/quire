@@ -7199,6 +7199,15 @@ fun _slice_tick {fuel:nat} .<fuel>. (fuel: int fuel): void =
 (* The first slice is in the page and shown: the others follow *)
 fn _slice_kick (): void = if !_count_pending then _slice_tick(100000000) else ()
 
+(* What the reader asked for while a jump's chapter was still loading (keyword: reader-moved, quire#1318): the jump lands
+   on it, in the layout the load made, not on the page it was going to. The page of a Home or an End (_jump_wish, -1
+   when none) and the pages on or back since (_jump_delta), made by _reader_moved, the one place every move of the page
+   goes through *)
+val _jump_open = ref<bool>(false)
+val _jump_token = ref<int>(0)
+val _jump_wish = ref<Int>(~1)
+val _jump_delta = ref<Int>(0)
+
 fun _settle {times:nat} .<times>. (generation: int, times: int times): void =
   if times <= 0 then (if generation <> !_settle_generation then ()
     else let
@@ -7207,7 +7216,9 @@ fun _settle {times:nat} .<times>. (generation: int, times: int times): void =
   else $P.finish<Int>($P.vow($TM.timer_set(250)), llam(_) =>
     if generation <> !_settle_generation then ()
     else let
-      val () = _recount_once()
+      (* a jump under way replaces the chapter in the page, and its landing counts it: no count of what it replaces
+         (keyword: relayout-sliced, quire#1508) *)
+      val () = (if !_jump_open then () else _recount_once())
     in _settle(generation, times - 1) end)
 
 (* Starts settling the page just shown, which anchor (when >= 0) is on *)
@@ -7217,15 +7228,6 @@ fn _settle_start (anchor: Int): void = let
   val () = !_settle_generation := !_settle_generation + 1
   val () = !_settling := true
 in _settle(!_settle_generation, 12) end
-
-(* What the reader asked for while a jump's chapter was still loading (keyword: reader-moved, quire#1318): the jump lands
-   on it, in the layout the load made, not on the page it was going to. The page of a Home or an End (_jump_wish, -1
-   when none) and the pages on or back since (_jump_delta), made by _reader_moved, the one place every move of the page
-   goes through *)
-val _jump_open = ref<bool>(false)
-val _jump_token = ref<int>(0)
-val _jump_wish = ref<Int>(~1)
-val _jump_delta = ref<Int>(0)
 
 (* A jump begins: its token, which only the latest jump's landing holds *)
 fn _jump_begin (): int = let
@@ -7589,9 +7591,9 @@ fn _relayout (anew: bool): void = let
   val () = _turn_settle()
   (* a type, a face or the arrangement changed in a chapter of many nodes, or with a text cut into pieces: it is laid out
      again in slices, not counted whole in this task (keyword: relayout-sliced, quire#1450, quire#1508), so the slices pending
-     are not completed first; a chapter still being opened has no counted place to keep, and a place with no node to land on
-     is not found in the first slice, so those are completed first, as before *)
-  val sliced = (anew && ~_is_fixed() && ~(!_count_pending) && (!_anchor_kept >= 0 || !_anchor_last >= 0) && (!_content_count > SLICE_FIRST_NODES || !_chapter_cut)): bool
+     are not completed first: a chapter still being made in slices is made again from the place kept. A place with no node
+     to land on is not found in the first slice, so it is completed first, as before *)
+  val sliced = (anew && ~_is_fixed() && (!_anchor_kept >= 0 || !_anchor_last >= 0) && (!_content_count > SLICE_FIRST_NODES || !_chapter_cut)): bool
   val () = (if sliced then () else _complete_now())
 in
   (* no chapter shown yet (a reload, a first open): nothing is laid out, and the chapter measures itself as it is shown;
@@ -7609,7 +7611,11 @@ in
        says the place without a total until then *)
     (* a jump under way lays the chapter out in the faces there are as it lands: a second load would take the slicing it asked for *)
     if !_jump_open then ()
-    else case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto_relaid(chapter - 1, page, anchor, true))
+    else let
+      (* what changed is not among the inputs the layout held (anew): the chapter is made again, not shown as held
+         (keyword: layout-held, relayout-sliced) *)
+      val () = _held_drop()
+    in case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto_relaid(chapter - 1, page, anchor, true)) end
   end
   else let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
