@@ -1442,7 +1442,8 @@ test('rendererCpu given a promise makes its second read when the promise settles
   expect(reads.length, 'one read, the second waits for the work').toBe(1);
   work.open();
   // the stand-in renderer is this process, whose main thread reads its own state while it runs: one read, at the promise's end (keyword: runnable reads)
-  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null, processSeconds: 0.99, profilerThreads: 0, mainThreadStates: 'R' }]);
+  // how many times this process's main thread slept while the test held the window is its event loop's, so the count is any number (keyword: main thread sleeps)
+  expect(await measured).toEqual([{ pid: process.pid, type: 'renderer', cpuSeconds: 0.99, overSeconds: null, processSeconds: 0.99, profilerThreads: 0, mainThreadStates: 'R', mainThreadSleeps: expect.any(Number) }]);
   expect(reads.length).toBe(2);
 });
 
@@ -1523,23 +1524,58 @@ test('a reading takes off the seconds the profiler thread ticked inside the wind
 // the test set for that step, and the stand-in browser counts the CPU a starved busy renderer and a profiled frozen one were measured at
 test('a renderer whose main thread stays runnable is busy however little CPU it got, and one that waits is frozen however much it used (quire#1493)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
-  const thread = (pid, state) => {
+  const thread = (pid, state, sleeps) => {
     mkdirSync(`${root}/${pid}/task/${pid}`, { recursive: true });
     const stat = `${pid} (CrRendererMain) ${state} 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0\n`;
     writeFileSync(`${root}/${pid}/stat`, stat);
     writeFileSync(`${root}/${pid}/task/${pid}/stat`, stat);
     writeFileSync(`${root}/${pid}/task/${pid}/comm`, 'CrRendererMain\n');
+    writeFileSync(`${root}/${pid}/task/${pid}/status`, `voluntary_ctxt_switches:\t${sleeps}\n`);
   };
   try {
     // 10 runs script and gets 0.05 s of CPU; 20 waits in a futex, and is runnable at one read, handling a profiler's signal; 30 is stopped
     const states = { 10: 'RRRRRRRRRR', 20: 'SSSSRSSSSS', 30: 'TTTTTTTTTT' };
     const cpu = { 10: 0.05, 20: 0.5, 30: 0 };
+    // the sleeps the kernel counted by each step: the one that runs script never sleeps, the waiting one sleeps again after each signal it handles
+    const sleeps = { 10: () => 23, 20: (step) => 100 + 10 * (step + 1), 30: () => 5 };
     let reads = 0;
     const browser = { newBrowserCDPSession: async () => ({ send: async () => { reads += 1; return { processInfo: [10, 20, 30].map((id) => ({ id, type: 'renderer', cpuTime: reads === 1 ? 10 : 10 + cpu[id] })) }; }, detach: async () => {} }) };
-    for (const pid of [10, 20, 30]) thread(pid, '?');
-    const reading = await rendererCpu(browser, async (step) => { for (const pid of [10, 20, 30]) thread(pid, states[pid][step]); }, root);
+    for (const pid of [10, 20, 30]) thread(pid, '?', sleeps[pid](-1));
+    const reading = await rendererCpu(browser, async (step) => { for (const pid of [10, 20, 30]) thread(pid, states[pid][step], sleeps[pid](step)); }, root);
     expect(reading.map((process) => process.mainThreadStates), 'one read of each main thread a step').toEqual([states[10], states[20], states[30]]);
     expect(states[10].length).toBe(MAIN_THREAD_READS);
+    expect(busyRenderers(reading).map((process) => process.pid), `the busy renderers of ${JSON.stringify(reading)}`).toEqual([10]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// quire#1493's review, red first: V8's profiler signals a frozen main thread, which then handles the signal and sleeps again: a reading can find it
+// runnable at every read (the handler, or the wait for a CPU to run it on, on a loaded runner), but the kernel counts each sleep. A thread that runs
+// script never sleeps, however long the runner keeps it from the CPU (keyword: main thread sleeps). The stand-in /proc gives each read the state and
+// the count of sleeps the test set for that step
+test('a frozen main thread that the profiler keeps runnable at every read is frozen, by the sleeps the kernel counts, and a starved busy one is busy (quire#1493)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
+  const thread = (pid, state, sleeps) => {
+    mkdirSync(`${root}/${pid}/task/${pid}`, { recursive: true });
+    const stat = `${pid} (CrRendererMain) ${state} 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0\n`;
+    writeFileSync(`${root}/${pid}/stat`, stat);
+    writeFileSync(`${root}/${pid}/task/${pid}/stat`, stat);
+    writeFileSync(`${root}/${pid}/task/${pid}/comm`, 'CrRendererMain\n');
+    writeFileSync(`${root}/${pid}/task/${pid}/status`, `Name:\tCrRendererMain\nState:\t${state}\nvoluntary_ctxt_switches:\t${sleeps}\nnonvoluntary_ctxt_switches:\t3\n`);
+  };
+  try {
+    // 10 runs script on a loaded runner (runnable, never asleep, 0.05 s of CPU); 20 is frozen under the profiler (runnable at every read, asleep
+    // 500 times between them, 0.02 s of CPU); 30 is frozen with no profiler (asleep, no sleep begun in the window); 40 is stopped
+    const states = { 10: 'RRRRRRRRRR', 20: 'RRRRRRRRRR', 30: 'SSSSSSSSSS', 40: 'TTTTTTTTTT' };
+    const sleeps = { 10: () => 23, 20: (step) => 8604 + 500 * (step + 1), 30: () => 21, 40: () => 5 };
+    const cpu = { 10: 0.05, 20: 0.02, 30: 0, 40: 0 };
+    const pids = [10, 20, 30, 40];
+    let reads = 0;
+    const browser = { newBrowserCDPSession: async () => ({ send: async () => { reads += 1; return { processInfo: pids.map((id) => ({ id, type: 'renderer', cpuTime: reads === 1 ? 10 : 10 + cpu[id] })) }; }, detach: async () => {} }) };
+    for (const pid of pids) thread(pid, '?', sleeps[pid](-1));
+    const reading = await rendererCpu(browser, async (step) => { for (const pid of pids) thread(pid, states[pid][step], sleeps[pid](step)); }, root);
+    expect(reading.map((process) => process.mainThreadSleeps), 'the sleeps each main thread began in the window').toEqual([0, 5000, 0, 0]);
     expect(busyRenderers(reading).map((process) => process.pid), `the busy renderers of ${JSON.stringify(reading)}`).toEqual([10]);
   } finally {
     rmSync(root, { recursive: true, force: true });

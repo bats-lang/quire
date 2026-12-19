@@ -391,6 +391,19 @@ export function mainThreadState(pid, root = '/proc') {
   }
 }
 
+/**
+ * How many times a process's main thread has gone to sleep (voluntary_ctxt_switches of /proc/<pid>/task/<pid>/status: the kernel counts one each time
+ * the thread blocks, and none for a run of it that is preempted or waits for a CPU), or null when it cannot be read. `root` is /proc (keyword: main thread sleeps)
+ */
+export function mainThreadSleeps(pid, root = '/proc') {
+  try {
+    const found = /^voluntary_ctxt_switches:\s*(\d+)$/m.exec(readFileSync(`${root}/${pid}/task/${pid}/status`, 'utf8'));
+    return found ? Number(found[1]) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
 /** How many reads of a main thread's state found it runnable (R). */
 const runnableReads = (letters) => [...(letters || '')].filter((letter) => letter === 'R').length;
 
@@ -453,12 +466,17 @@ export async function rendererCpu(browser, window, root = '/proc') {
     const threadsBefore = new Map((before || []).filter((process) => process.type === 'renderer').map((process) => [process.id, threadTicks(process.id, root)]));
     const states = new Map([...threadsBefore.keys()].map((pid) => [pid, '']));
     const readStates = () => { for (const [pid, letters] of states) states.set(pid, letters + mainThreadState(pid, root)); };
+    // the sleeps are counted from the window's start to its last read (keyword: main thread sleeps)
+    const sleepsBefore = new Map([...states.keys()].map((pid) => [pid, mainThreadSleeps(pid, root)]));
+    const sleepsAfter = new Map();
+    const readSleeps = () => { for (const pid of states.keys()) sleepsAfter.set(pid, mainThreadSleeps(pid, root)); };
     if (steps) {
       for (let step = 0; step < MAIN_THREAD_READS; step += 1) { await steps(step); readStates(); }
     } else {
       await window;
       readStates();
     }
+    readSleeps();
     const after = await read();
     if (!before || !after) return { error: 'SystemInfo.getProcessInfo did not answer' };
     return after.map((process) => {
@@ -469,6 +487,10 @@ export async function rendererCpu(browser, window, root = '/proc') {
       const result = { pid: process.id, type: process.type, cpuSeconds: earlier ? +Math.max(0, process.cpuTime - earlier.cpuTime - profiler).toFixed(3) : null, overSeconds: ms === null ? null : ms / 1000 };
       if (profiler) result.profilerSeconds = profiler;
       if (states.has(process.id)) result.mainThreadStates = states.get(process.id);
+      if (states.has(process.id)) {
+        const [from, to] = [sleepsBefore.get(process.id), sleepsAfter.get(process.id)];
+        result.mainThreadSleeps = from === null || to === null ? null : to - from;
+      }
       // what the browser counted before the profiler thread was taken off, so the take-off is read from the record (keyword: cpu record)
       if (threadsAfter) {
         result.processSeconds = +(process.cpuTime - earlier.cpuTime).toFixed(3);
