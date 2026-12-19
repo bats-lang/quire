@@ -41,14 +41,14 @@ import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_
  * whose profiler thread ticked in the window, so that it took the profiler's seconds off what the browser counted
  */
 function expectRecorded(record, sampled) {
-  if (Array.isArray(record) && sampled && sampled.takenOff) {
-    // a profiler thread that ticked in the window: the reading took its seconds off what the browser counted (quire#1422's bug is a take-off of 0)
-    const profiled = record.filter((process) => process.type === 'renderer' && process.processSeconds !== undefined);
-    expect(Math.max(0, ...profiled.map((process) => process.profilerSeconds || 0)), `the profiler thread's seconds taken off, ${JSON.stringify(record)}`).toBeGreaterThan(0);
-    for (const process of profiled) expect(process.cpuSeconds, `${process.pid}: less than what the browser counted, ${JSON.stringify(process)}`).toBeLessThan(process.processSeconds);
+  if (sampled && sampled.takenOff) {
+    // a profiler thread that ticked in the window: the reading took its seconds off what the browser counted (quire#1422's bug is a take-off of 0, which
+    // leaves no profilerSeconds)
+    expect(Math.max(...record.map((process) => process.profilerSeconds || 0)), `the profiler thread's seconds taken off, ${JSON.stringify(record)}`).toBeGreaterThan(0);
+    for (const process of record) expect(process.cpuSeconds, `${process.pid}: less than what the browser counted, ${JSON.stringify(process)}`).toBeLessThan(process.processSeconds);
     return;
   }
-  if (Array.isArray(record) && sampled && sampled.profiled) {
+  if (sampled && sampled.profiled) {
     // the reading saw V8's profiler thread in a renderer, so it is what was taken off; how much CPU that thread got is the runner's
     expect(Math.max(...record.map((process) => process.profilerThreads || 0)), `the profiler thread of an idle renderer, ${JSON.stringify(record)}`).toBeGreaterThan(0);
     return;
