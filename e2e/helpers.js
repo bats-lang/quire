@@ -760,7 +760,7 @@ export const STEP_ALLOWANCE_MS = 5000;
 
 /** The longest layout a step waits for (#600). Every timeout that a layout
     sets takes the layout through this bound (stepExpectMs, clickAllowanceMs,
-    triesAllowanceMs, and layoutBudget's test budget), so a layout measured
+    and triesAllowanceMs), so a layout measured
     longer than it is waited for only this long, and a test with a page that
     stalls for a minute fails at this bound, not after twenty minutes.
     Evidence: the largest layout measured for the giant text in columns on the
