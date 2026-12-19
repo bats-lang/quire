@@ -29,7 +29,7 @@ import { keepHistory } from './page-history.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
-import { ended, eventOf, expectInOrder, gate, held, untilEvent, whenEnded } from './budget-wait.js';
+import { ended, eventOf, expectInOrder, gate, untilEvent, whenEnded } from './budget-wait.js';
 import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
 
 /** Resolves when the child has been started (its program is running): a wait of untilEvent, under the test's budget. */
@@ -119,11 +119,14 @@ async function frozen(pids, during) {
  * stop() returned within its bound (quire#1494, keyword: event-order): `stop` is given the event it must end before and answers the step
  * (stallWatch.stop(), or a red's that is held past it)
  */
-function stoppedWithinBound(stop) {
-  // the frozen page stays frozen until the check is made: a stop that waited for its capture would not end while it is
-  const thawing = held();
-  const stopping = stop(thawing.promise);
-  return expectInOrder('stop() returned within its bound', [stopping, thawing.promise]).finally(() => thawing.release());
+function stoppedWithinBound(testInfo, stop) {
+  // the event is the end the bound would make, a test of that limit (budget-wait.js): it comes by itself, TEARDOWN_MOST_MS after stop() was
+  // called, the bound stall-capture.js documents (TEARDOWN_MS for the captures, then their commands ended, then 1.5 s). The native step of a
+  // frozen renderer cannot be the event: gdb attaches to a stopped renderer and ends by itself inside TEARDOWN_MS (a run of this test: gdb ok,
+  // 10 threads, the test 10.7 s), so its end comes before stop() returns, as it should
+  const bound = untilEvent(testInfo, { ready: () => undefined, subscribe: () => () => {}, what: 'the end of stop()\'s bound', ms: TEARDOWN_MOST_MS + 1500 })
+    .catch(() => 'the bound ended');
+  return expectInOrder('stop() returned within its bound', [stop(bound), bound]);
 }
 
 /** The attempt on the looping page and the harvest of its log */
@@ -137,9 +140,10 @@ async function attemptAndHarvest(page, log) {
  * must end before and answers the step (the attempt and the harvest, or a red's that is held until that event)
  */
 function attemptEndedFirst(page, stallWatch, step) {
-  const looping = held();
-  const attempting = step(looping.promise);
-  return expectInOrder('bounded by the metrics\' and the harvest\'s limits', [attempting, looping.promise]).finally(() => looping.release());
+  // the event is the watch's own capture of the page, which begins by itself once the page has not answered for 5 s: an attempt or a harvest
+  // that waited for the loop to end would still be running when it does
+  const capturing = stallWatch.started(page);
+  return expectInOrder('bounded by the metrics\' and the harvest\'s limits', [step(capturing), capturing]);
 }
 
 /** What a capture of a busy page holds: gdb was never attached to a renderer that used CPU. */
@@ -1134,7 +1138,7 @@ test('teardown does not wait for a native capture to end: stop() returns within 
   await frozen(pids, async () => {
     await stallWatch.started(page);
     // the capture of a frozen page takes longer than this: stop gives it TEARDOWN_MS, then ends its commands
-    await stoppedWithinBound(() => stallWatch.stop());
+    await stoppedWithinBound(testInfo, () => stallWatch.stop());
   });
 });
 
@@ -1148,7 +1152,7 @@ test('a stop() held past its bound fails the order of "stop() returns within its
   let stopping;
   const outcome = await frozen(pids, async () => {
     await stallWatch.started(page);
-    return stoppedWithinBound((bound) => { stopping = bound.then(() => stallWatch.stop()); return stopping; }).then(() => 'in order', (error) => error.message);
+    return stoppedWithinBound(testInfo, (bound) => { stopping = bound.then(() => stallWatch.stop()); return stopping; }).then(() => 'in order', (error) => error.message);
   });
   await stopping;
   expect(outcome, 'a stop() past its bound is out of order').toMatch(/stop\(\) returned within its bound: the events it must end before were still pending/);

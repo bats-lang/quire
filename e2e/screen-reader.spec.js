@@ -6,7 +6,7 @@
 // each test carries in its report.
 
 import { test, expect } from './fixtures.js';
-import { expectInOrder, held } from './budget-wait.js';
+import { expectInOrder } from './budget-wait.js';
 import { start, readBook, showChrome, control, dialog, topBar, chapters } from './helpers.js';
 import { tocLevelBooks } from './toc-levels-books.js';
 import { spoken, announced, NOT_SIMULATED } from './screen-reader.js';
@@ -205,11 +205,11 @@ async function failureOf(check) {
 /** The check of Contents, made inaccessible, failed without a wait (quire#1494, keyword: event-order): `check` is the check run, and the
     order is judged; what it failed with is answered */
 async function contentsFailedFirst(page, how, check) {
-  // the injection stays until the check has failed: a check that waited for Contents would not end while it does
-  const injected = held();
-  const failure = await expectInOrder(`Contents, ${how}: failed without a wait`, [failureOf(check), injected.promise]);
-  injected.release();
-  return failure;
+  // the event is a polling check of the same phrase, begun first, which gives up at the expect timeout of the config while the injection
+  // stays: a check that waited for Contents would end with it or after it. It ends by itself (said, once the injection is undone)
+  const polling = expect.poll(async () => (await said(bottomBar(page), ['button'])).controls, { message: `a polling check of Contents, ${how}` })
+    .toContain('button, Contents');
+  return expectInOrder(`Contents, ${how}: failed without a wait`, [failureOf(check), polling]);
 }
 
 // how a control is made inaccessible, and how it is put back as it was
