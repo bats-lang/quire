@@ -31,7 +31,7 @@ import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, scriptOf, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
 import { ended, eventOf, gate, untilEvent, whenEnded } from './budget-wait.js';
-import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, busyRenderers, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, MAIN_THREAD_READS, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
+import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, busyRenderers, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, MAIN_THREAD_READS, mainThreadSleeps, mainThreadState, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
 
 /**
  * What a reading of the renderers' CPU (`rendererCpu`) or a kept trace's script reading (`scriptOf`) recorded, judged from the record
@@ -1576,6 +1576,23 @@ test('a frozen main thread that the profiler keeps runnable at every read is fro
     const reading = await rendererCpu(browser, async (step) => { for (const pid of pids) thread(pid, states[pid][step], sleeps[pid](step)); }, root);
     expect(reading.map((process) => process.mainThreadSleeps), 'the sleeps each main thread began in the window').toEqual([0, 5000, 0, 0, 194, 1200]);
     expect(busyRenderers(reading).map((process) => process.pid), `the busy renderers of ${JSON.stringify(reading)}`).toEqual([10, 50]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// quire#1493's review, red first: a main thread that cannot be read because its renderer exited reads as '?' and null; any other failure to read it
+// is not a renderer that exited, and is thrown, not taken for one (keyword: main thread sleeps)
+test('a main thread whose renderer exited reads as unknown, and one that cannot be read for another reason throws (quire#1493)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
+  try {
+    // 10 exited (no entry at all); 20's stat and status are directories, which no exited renderer leaves
+    mkdirSync(`${root}/20/stat`, { recursive: true });
+    mkdirSync(`${root}/20/task/20/status`, { recursive: true });
+    expect(mainThreadState(10, root), 'the state of an exited renderer').toBe('?');
+    expect(mainThreadSleeps(10, root), 'the sleeps of an exited renderer').toBe(null);
+    expect(() => mainThreadState(20, root), 'a stat that is a directory').toThrow(/EISDIR/);
+    expect(() => mainThreadSleeps(20, root), 'a status that is a directory').toThrow(/EISDIR/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
