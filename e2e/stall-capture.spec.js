@@ -120,7 +120,7 @@ async function frozen(pids, during) {
  * `stop` runs and lets it go after. `runner` is the runner's clock across the step (heldClock: a red's reads late across it)
  */
 function stoppedWhileCaptureHeld(stallWatch, runner) {
-  return whileHeld('stop() returned within its bound', runner.across(() => stallWatch.stop()), stallWatch.holdCapture(), { boundMs: TEARDOWN_MOST_MS + 1500, now: runner.now });
+  return whileHeld('stop() returned with a capture still running', runner.across(() => stallWatch.stop()), stallWatch.holdCapture());
 }
 
 /** The page's endless loop, held (quire#1494, keyword: event-order): `release()` ends it, once however often it is called */
@@ -140,7 +140,7 @@ async function evidenceWhileLooping(page, stallWatch, log, loop, runner) {
     await log.harvest();
     return stallWatch.evidence();
   };
-  return whileHeld('bounded by the metrics\' and the harvest\'s limits', runner.across(step), loop, { boundMs: 6000, now: runner.now });
+  return whileHeld('the attempt, the harvest and the evidence ended while the page looped', runner.across(step), loop);
 }
 
 /** What a capture of a busy page holds: gdb was never attached to a renderer that used CPU. */

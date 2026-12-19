@@ -453,7 +453,7 @@ test('a step that ends while what it must not wait for is held passes, however l
   let letGo = false;
   hold.promise.then(() => { letGo = true; });
   const runner = heldClock(40000);
-  expect(await whileHeld('the step ended while held', runner.across(async () => { await Promise.resolve(); return letGo ? 'after' : 'ended'; }), hold, { boundMs: 30000, now: runner.now })).toBe('ended');
+  expect(await whileHeld('the step ended while held', runner.across(async () => { await Promise.resolve(); return letGo ? 'after' : 'ended'; }), hold)).toBe('ended');
   await hold.promise;
   expect(letGo, 'the hold is let go after the step').toBe(true);
 });
@@ -463,18 +463,18 @@ test('a step that ends only after what it must not wait for was let go fails, ho
   const hold = held();
   hold.release();
   await hold.promise;
-  await expect(whileHeld('the step ended while held', async () => 'ended', hold, { boundMs: 30000 })).rejects.toThrow('the step ended while held');
+  await expect(whileHeld('the step ended while held', async () => 'ended', hold)).rejects.toThrow('the step ended while held: it ended only once what it must not wait for was let go');
 });
 
 test('readings of the one clock that come in order are in order, however far apart a loaded runner reads them (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   // the runner's read, the page's read 12 s later (an evaluate answered late), the runner's read just after
-  readsInOrder('the page read between the runner\'s two reads', [1000, 13000, 13001], { boundMs: 10000 });
+  readsInOrder('the page read between the runner\'s two reads', [1000, 13000, 13001]);
 });
 
 test('readings of the one clock out of order are not, however close (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  expect(() => readsInOrder('the page read between the runner\'s two reads', [1000, 999, 1001], { boundMs: 10000 })).toThrow('the page read between');
+  expect(() => readsInOrder('the page read between the runner\'s two reads', [1000, 999, 1001])).toThrow('the page read between');
 });
 
 test('an opening that counted the chapter once, after its first page, however long a loaded runner held it, is within its work (quire#1494)', async ({}, testInfo) => {

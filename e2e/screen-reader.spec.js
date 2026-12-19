@@ -210,7 +210,7 @@ async function contentsFailedWhileInaccessible(contents, injection, check, runne
   const kept = await contents.evaluate(injection.make);
   const hold = held();
   const inaccessible = { promise: hold.promise, release: async () => { await contents.evaluate(injection.undo, kept); hold.release(); } };
-  return whileHeld(`Contents, ${injection.how}: failed without a wait`, runner.across(() => failureOf(check)), inaccessible, { boundMs: 10000, now: runner.now });
+  return whileHeld(`Contents, ${injection.how}: failed while it was inaccessible`, runner.across(() => failureOf(check)), inaccessible);
 }
 
 // how a control is made inaccessible, and how it is put back as it was

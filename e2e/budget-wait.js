@@ -134,7 +134,8 @@ export function held() {
 /**
  * A stand-in for the runner's clock across a step that a loaded runner held `ms` (quire#1494, keyword: event-order): `now()` reads `ms` behind
  * the real clock until the step given to `across` has ended, and the real clock after it, so on this clock the step took `ms` more. No sleep:
- * a red holds its own step open this long by the clock it gives the judgement.
+ * a red holds its own step open this long on it. A judgement by elapsed time (main's) read it and failed; whileHeld reads no clock, and
+ * readsInOrder only orders the readings it is given.
  */
 export function heldClock(ms) {
   let behind = ms;
@@ -145,21 +146,25 @@ export function heldClock(ms) {
 }
 
 /**
- * A step and the thing the test holds open that it must not wait for (quire#1494, keyword: event-order): `hold` is `{ promise, release }`. Judged
- * as main judged each site: the step's milliseconds on `now` under `boundMs`; then the hold is let go.
+ * A step and the thing the test holds open that it must not wait for (quire#1494, keyword: event-order): `hold` is `{ promise, release }` (a capture
+ * still running, a page in a loop, Contents made inaccessible, a nested case's `go` not made). The step must settle while `hold.promise` is still
+ * pending; then the hold is let go. A step that waited for what is held would never settle, and ends at the test's timeout, the config's: no bound
+ * of the site's own. No clock is read, so a loaded runner, which makes every step later, changes nothing it judges.
  */
-export async function whileHeld(message, step, hold, { boundMs, now = Date.now }) {
-  const began = now();
+export async function whileHeld(message, step, hold) {
+  let letGo = false;
+  Promise.resolve(hold.promise).then(() => { letGo = true; }, () => { letGo = true; });
   try {
     const value = await step();
-    expect(now() - began, message).toBeLessThan(boundMs);
+    expect(letGo, `${message}: it ended only once what it must not wait for was let go`).toBe(false);
     return value;
   } finally {
     await hold.release();
   }
 }
 
-/** Readings of the one clock around a step (quire#1494, keyword: event-order), judged as main judged them: the second within `boundMs` of the first */
-export function readsInOrder(message, readings, { boundMs }) {
-  expect(Math.abs(readings[1] - readings[0]), message).toBeLessThan(boundMs);
+/** Readings of the one clock around a step (quire#1494, keyword: event-order): each not before the one before it, however far apart a loaded runner
+    reads them */
+export function readsInOrder(message, readings) {
+  expect(readings, message).toEqual([...readings].sort((earlier, later) => earlier - later));
 }

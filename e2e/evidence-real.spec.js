@@ -108,7 +108,7 @@ const HELD_QUIET = { QUIRE_NESTED_GO: '1', QUIRE_NESTED_TIMEOUT: '0' };
 /** A job that the monitor ends (quire#1494, keyword: event-order): `step` must end while the quiet case is held; `runner` is the runner's clock
     across it (heldClock: a red's reads late across it) */
 function endedWhileQuietHeld(message, run, step, runner) {
-  return whileHeld(message, runner.across(step), goHeld(run), { boundMs: 30000, now: runner.now });
+  return whileHeld(message, runner.across(step), goHeld(run));
 }
 
 /** The attachments of every result of a report: [{ name, path }]. */

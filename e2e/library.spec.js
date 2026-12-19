@@ -512,7 +512,7 @@ async function pinnedHourTheme(page, hour, theme, runner) {
   const before = runner.now();
   const read = await runner.across(() => page.evaluate(() => Date.now()))();
   const after = runner.now();
-  readsInOrder('the page\'s Date is the real one: read between two reads of the runner\'s', [before, read, after], { boundMs: 10000 });
+  readsInOrder('the page\'s Date is the real one: read between two reads of the runner\'s', [before, read, after]);
 }
 
 for (const [hour, theme] of [[12, 'th-light'], [23, 'th-night']]) {
