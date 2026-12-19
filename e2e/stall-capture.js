@@ -80,10 +80,10 @@ const CPU_WINDOW_MS = 1000;             // the renderers' CPU time is read over 
 // the sleeps of the main thread (quire#1493, keyword: main thread sleeps). Measured when the constant was set, before quire#1493 (a 2 s window, Chrome headless shell): a
 // renderer in a synchronous loop used 0.98 s of CPU per second, an idle
 // one and a SIGSTOPped one 0 s, and the frozen renderers of #575 and #591
-// 0 s and 0.02 s. A page that is only slow (heavy layout: pathological.spec.js,
-// #522's 15 s layout, a loaded runner) spends about a second a second; whether
-// it is attached to is busyRenderers' (a page that sleeps often, collecting
-// garbage while it lays out, can be judged frozen: its limits).
+// 0 s and 0.02 s. Whether a page that is only slow (heavy layout:
+// pathological.spec.js, #522's 15 s layout) is attached to is busyRenderers'
+// (a page that sleeps often, collecting garbage while it lays out, can be
+// judged frozen: its limits).
 export const FROZEN_CPU_SECONDS = 0.1;
 const GDB_SECONDS = 15;                 // the backtraces: `timeout` ends gdb after this plus CORE_SECONDS (and kills it 1 s later)
 // A core file of each frozen renderer is written by the same gdb, after the
