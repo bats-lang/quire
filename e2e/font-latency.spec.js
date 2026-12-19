@@ -79,9 +79,11 @@ for (const [family, reading, counts] of [['Literata', 'Inter', false], ['Atkinso
     await page.evaluate(() => document.fonts.ready);
     const before = await counted(page);
     await page.evaluate(async family => {
-      const face = new FontFace(family, 'url(inter-latin.woff2)', { weight: '123', style: 'oblique 3deg' });
+      // the sheet loads its own faces of the fonts it names, so a face of the page not loaded yet is used where there is one (keyword: late-font)
+      const own = [...document.fonts].find(other => other.family === family && other.status === 'unloaded');
+      const face = own || new FontFace(family, 'url(inter-latin.woff2)', { weight: '123', style: 'oblique 3deg' });
       const done = new Promise(resolve => document.fonts.addEventListener('loadingdone', resolve, { once: true }));
-      document.fonts.add(face);
+      if (!own) document.fonts.add(face);
       await face.load();
       await done;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
