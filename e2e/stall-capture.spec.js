@@ -115,6 +115,33 @@ async function frozen(pids, during) {
   }
 }
 
+/**
+ * stop() returned within its bound (quire#1494, keyword: event-order): `stop` is given the event it must end before and answers the step
+ * (stallWatch.stop(), or a red's that is held past it)
+ */
+function stoppedWithinBound(stop) {
+  // the frozen page stays frozen until the check is made: a stop that waited for its capture would not end while it is
+  const thawing = held();
+  const stopping = stop(thawing.promise);
+  return expectInOrder('stop() returned within its bound', [stopping, thawing.promise]).finally(() => thawing.release());
+}
+
+/** The attempt on the looping page and the harvest of its log */
+async function attemptAndHarvest(page, log) {
+  await attempted(page, 'stuck', 1, async () => 'done');
+  await log.harvest();
+}
+
+/**
+ * The attempt on a looping page and the harvest ended within their limits (quire#1494, keyword: event-order): `step` is given the event it
+ * must end before and answers the step (the attempt and the harvest, or a red's that is held until that event)
+ */
+function attemptEndedFirst(page, stallWatch, step) {
+  const looping = held();
+  const attempting = step(looping.promise);
+  return expectInOrder('bounded by the metrics\' and the harvest\'s limits', [attempting, looping.promise]).finally(() => looping.release());
+}
+
 /** What a capture of a busy page holds: gdb was never attached to a renderer that used CPU. */
 function expectBusyNotFrozen(capture) {
   expect(capture.native, 'a busy renderer is not attached to').toBeUndefined();
@@ -1104,13 +1131,27 @@ test('teardown does not wait for a native capture to end: stop() returns within 
   stallWatch.state.cutOnPurpose = 'whole capture'; // the teardown here ends the whole capture, before it keeps anything: nothing of it is owed
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
   const pids = await rendererPids(browser);
-  const thawing = held();
   await frozen(pids, async () => {
     await stallWatch.started(page);
     // the capture of a frozen page takes longer than this: stop gives it TEARDOWN_MS, then ends its commands
-    await expectInOrder('stop() returned while the page was frozen', [stallWatch.stop(), thawing.promise]);
+    await stoppedWithinBound(() => stallWatch.stop());
   });
-  thawing.release();
+});
+
+// The red of the test above (quire#1494, keyword: event-order): its own step held open, a stop() that returns only after the end its bound
+// would make, is out of order
+test('a stop() held past its bound fails the order of "stop() returns within its bound" (quire#1494)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
+  desktopOnly(testInfo);
+  stallWatch.state.cutOnPurpose = 'whole capture'; // the teardown here ends the whole capture, before it keeps anything: nothing of it is owed
+  await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
+  const pids = await rendererPids(browser);
+  let stopping;
+  const outcome = await frozen(pids, async () => {
+    await stallWatch.started(page);
+    return stoppedWithinBound((bound) => { stopping = bound.then(() => stallWatch.stop()); return stopping; }).then(() => 'in order', (error) => error.message);
+  });
+  await stopping;
+  expect(outcome, 'a stop() past its bound is out of order').toMatch(/stop\(\) returned within its bound: the events it must end before were still pending/);
 });
 
 test('the kernel evidence is saved before the native step, which a teardown can cut off (#575)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
@@ -1279,11 +1320,9 @@ test('taking the evidence never fails or hangs a test, and says why when it cann
   expect(metricsBetween({ unavailable: 'no page' }, {}, 5).unavailable).toBe('not available: no page');
   // a page that is stuck in a loop: the attempt ends, its metrics are given or said to be unavailable, and it all takes seconds
   await startLoopHeard(page, stallWatch, testInfo);   // the loop is running; the watch captures it only at 5 s
-  const looping = held();
   try {
     const log = attemptsOf(page);
-    const attemptAndHarvest = (async () => { await attempted(page, 'stuck', 1, async () => 'done'); await log.harvest(); })();
-    await expectInOrder('bounded by the metrics\' and the harvest\'s limits', [attemptAndHarvest, looping.promise]);
+    await attemptEndedFirst(page, stallWatch, () => attemptAndHarvest(page, log));
     const stuck = log.entries.find((each) => each.step === 'stuck');
     expect(stuck.outcome).toBe('ok');
     expect(stuck.devtools.unavailable).toMatch(/^not available: /);
@@ -1291,7 +1330,22 @@ test('taking the evidence never fails or hangs a test, and says why when it cann
     const kept = await stallWatch.evidence();
     expect(kept.pageTiming[0].attempts.some((each) => each.step === 'stuck')).toBe(true);
   } finally {
-    looping.release();
+    await endLoop(page, stallWatch);
+  }
+});
+
+// The red of the test above (quire#1494, keyword: event-order): its own step held open, the attempt and the harvest made only once the watch's
+// capture of the looping page began, is out of order
+test('an attempt held until the watch captured the looping page fails the order of "bounded by the metrics\' and the harvest\'s limits" (quire#1494)', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
+  await startLoopHeard(page, stallWatch, testInfo);
+  try {
+    const log = attemptsOf(page);
+    let attempting;
+    const outcome = await attemptEndedFirst(page, stallWatch, (capturing) => { attempting = capturing.then(() => attemptAndHarvest(page, log)); return attempting; })
+      .then(() => 'in order', (error) => error.message);
+    await attempting;
+    expect(outcome, 'an attempt after the capture began is out of order').toMatch(/bounded by the metrics' and the harvest's limits: the events it must end before were still pending/);
+  } finally {
     await endLoop(page, stallWatch);
   }
 });

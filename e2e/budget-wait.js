@@ -132,9 +132,11 @@ export function held() {
 
 /**
  * That events came in order, judged by their order and never by the milliseconds between them (quire#1494, keyword: event-order): a loaded runner
- * makes every step later in real time, not out of order. `events` are promises, the first a step and the others what it must end before (an event
- * the test holds open with `held`, or the end a bound would have made, such as a timeout's line): the first must settle while the others are still
- * pending, and what it gives is answered. Or they are readings of the one clock (numbers), each not before the one before it.
+ * makes every step later in real time, not out of order. `events` are promises, the first a step and the others what it must end before: events
+ * that exist and come by themselves (the end a bound would have made, such as a timeout's line, a capture the watch begins, a polling check that
+ * gives up), never one the test lets go after the step, which can never come first. The first must settle while the others are still pending,
+ * and what it gives is answered; one of the others that comes first fails the check at once. Or they are readings of the one clock (numbers),
+ * each not before the one before it.
  */
 export async function expectInOrder(message, events) {
   if (events.every((event) => typeof event === 'number')) {
@@ -142,8 +144,15 @@ export async function expectInOrder(message, events) {
     return undefined;
   }
   const settled = events.map(() => false);
-  for (const [index, event] of events.entries()) Promise.resolve(event).then(() => { settled[index] = true; }, () => { settled[index] = true; });
-  const value = await events[0];
+  // an event the step must end before that comes first fails the check then, without waiting for the step: a step held open by a red is told at once
+  let early = () => {};
+  const cameFirst = new Promise((resolve) => { early = resolve; });
+  for (const [index, event] of events.entries()) {
+    Promise.resolve(event).then(() => { settled[index] = true; if (index > 0) early(); }, () => { settled[index] = true; if (index > 0) early(); });
+  }
+  const step = Promise.resolve(events[0]).then((value) => ({ value }), (error) => ({ error }));
+  const first = await Promise.race([step, cameFirst.then(() => ({ early: true }))]);
   expect(settled.slice(1), `${message}: the events it must end before were still pending`).toEqual(settled.slice(1).map(() => false));
-  return value;
+  if (first.error !== undefined) throw first.error;
+  return first.value;
 }

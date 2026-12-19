@@ -202,6 +202,16 @@ async function failureOf(check) {
   return null;
 }
 
+/** The check of Contents, made inaccessible, failed without a wait (quire#1494, keyword: event-order): `check` is the check run, and the
+    order is judged; what it failed with is answered */
+async function contentsFailedFirst(page, how, check) {
+  // the injection stays until the check has failed: a check that waited for Contents would not end while it does
+  const injected = held();
+  const failure = await expectInOrder(`Contents, ${how}: failed without a wait`, [failureOf(check), injected.promise]);
+  injected.release();
+  return failure;
+}
+
 // how a control is made inaccessible, and how it is put back as it was
 const INJECTIONS = [
   { how: 'its name removed',
@@ -252,6 +262,23 @@ test('Virtual Screen Reader (simulation): a bar control made inaccessible fails 
   expect(errors).toEqual([]);
 });
 
+// The red of the test below (quire#1494, keyword: event-order): its own check held open, a check that waits for Contents to be said until the
+// injection is undone, is out of order, so the order judged there is one that a waiting check fails
+test('Virtual Screen Reader (simulation): a check of Contents that waits for it fails the order of "failed without a wait" (quire#1494)', async ({ page }) => {
+  const errors = await start(page);
+  await fourLevels(page);
+  const contents = await bottomBar(page).getByRole('button', { name: 'Contents', exact: true }).elementHandle();
+  const injection = INJECTIONS[0];
+  const kept = await contents.evaluate(injection.make);
+  // the check held open: it waits until Contents is said, which it is once the injection is undone
+  const waiting = () => expect(() => expectContentsSaid(page)).toPass();
+  const judged = contentsFailedFirst(page, injection.how, waiting);
+  const outcome = await judged.then(() => 'in order', (error) => plain(error.message));
+  await contents.evaluate(injection.undo, kept);
+  expect(outcome, 'a waiting check is out of order').toMatch(/failed without a wait: the events it must end before were still pending/);
+  expect(errors).toEqual([]);
+});
+
 test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by name, not by a wait', async ({ page }) => {
   const errors = await start(page);
   await fourLevels(page);
@@ -259,10 +286,7 @@ test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by 
   const contents = await bottomBar(page).getByRole('button', { name: 'Contents', exact: true }).elementHandle();
   for (const injection of INJECTIONS) {
     const kept = await contents.evaluate(injection.make);
-    // the injection stays until the check has failed: a check that waited for Contents would not end while it does
-    const injected = held();
-    const failure = await expectInOrder(`Contents, ${injection.how}: failed without a wait`, [failureOf(() => expectContentsSaid(page)), injected.promise]);
-    injected.release();
+    const failure = await contentsFailedFirst(page, injection.how, () => expectContentsSaid(page));
     await contents.evaluate(injection.undo, kept);
     expect(failure, `Contents, ${injection.how}`).toMatch(/Expected value: "button, Contents"/);
   }
