@@ -4,7 +4,7 @@
 // of a row whose whole is a way to its place.
 
 import { test, expect } from './fixtures.js';
-import { start, readBook, place, showChrome, chapters, control, dialog, selectText, selectionButton, bookPage } from './helpers.js';
+import { start, readBook, place, indicator, showChrome, chapters, control, dialog, selectText, selectionButton, bookPage } from './helpers.js';
 
 const book = { title: 'Where Things Are', author: 'Places Tests', rawChapters: chapters(3, 30) };
 const contentsRows = page => dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).locator('.tocline');
@@ -94,4 +94,21 @@ test('a highlight says where in the book it is, not only where its chapter start
   expect(within).toBeGreaterThan(heading);
   expect(within).toBeLessThan(34);
   expect(errors).toEqual([]);
+});
+
+test('a place is read from the text it was checked in (quire#1508)', async ({ page }) => {
+  await page.setContent('<p role="status" aria-label="Page">Chapter 1 · page 1 of 1 in chapter</p>');
+  const locator = Object.getPrototypeOf(indicator(page));
+  const read = locator.textContent;
+  // the next chapter's first slice lands between a check and a read, its count after (keyword: render-slice)
+  const shown = ['Chapter 2 · page 1 in chapter', 'Chapter 2 · page 1 of 32 in chapter'];
+  locator.textContent = async function (...args) {
+    if (shown.length) await this.evaluate((element, text) => { element.textContent = text; }, shown.shift());
+    return read.apply(this, args);
+  };
+  try {
+    expect(await place(page)).toEqual({ ch: 2, p: 1, t: 32 });
+  } finally {
+    locator.textContent = read;
+  }
 });
