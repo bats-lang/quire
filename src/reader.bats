@@ -1268,9 +1268,9 @@ val _chapter_cut = ref<bool>(false)
    late (the 10,000 paragraphs, 20,000 nodes, 140 KB; the megabyte, 5
    nodes) (#423) *)
 (* A chapter with a text cut into pieces is heavy too: its copy is a second layout of the whole chapter, one task made
-   where no input asks for it, which every action of the reader waits behind (the giant text of the e2e test, about
-   360 KB: 1.5 s on a quiet machine, 3 to 6.7 s on a loaded runner). The rule is the cut's own: a text cut at all,
-   whatever its length past 64 KiB, as #423's counts are that rule's own (keyword: layout-held, quire#1507) *)
+   where no input asks for it, which every action of the reader waits behind. The rule is the cut's own, a text cut at
+   all, whatever its length past 64 KiB, as #423's counts are that rule's own; what the layout takes was seen only on
+   the giant text of e2e/giant-text-highlights.spec.js, about 350 KB (keyword: layout-held, quire#1507) *)
 fn _chapter_heavy (): bool = !_content_count >= 6000 || !_chapter_bytes >= 614400 || !_chapter_cut
 
 (* page-turn's classes: the way its sheet slides (its gap, beneath the
