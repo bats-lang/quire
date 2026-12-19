@@ -40,7 +40,8 @@ async function measure({ spinners, profiler }) {
       each.windows = [];
     }
     if (profiler) await session.send('Tracing.start', { traceConfig: { recordMode: 'recordContinuously', includedCategories: TRACE_CATEGORIES } });
-    for (const each of pages) if (each.start) each.page.evaluate(each.start).catch(() => { /* a page that never answers */ });
+    // each start is a setTimeout, so the evaluate answers at once and the loop or the hung request runs after it
+    for (const each of pages) if (each.start) await each.page.evaluate(each.start);
     for (let window = 0; window < WINDOWS; window += 1) {
       const reading = await rendererCpu(browser, 1000);
       // the renderers that were there at the window's start, as capture gives busyRenderers (keyword: main thread sleeps)
