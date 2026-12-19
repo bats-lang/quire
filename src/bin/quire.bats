@@ -1220,6 +1220,7 @@ fn _family_other {n:pos}{k:nat | k + 1 <= n; k <= 64} (blob: !$BD.dblob(n), len:
     val font = font_code(set_font_get())
     val other = (if _family_is(bytes, $A.text_lit("Literata"), 8, 0) then font != font_code(Literata())
       else if _family_is(bytes, $A.text_lit("Inter"), 5, 0) then font != font_code(Inter())
+      else if _family_is(bytes, $A.text_lit("Atkinson"), 8, 0) then font != font_code(Atkinson())
       else if _family_is(bytes, $A.text_lit("Material"), 8, 0) then true
       else false): bool
     val () = release_bytes(frozen, bytes)
