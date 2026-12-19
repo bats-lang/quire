@@ -1586,13 +1586,16 @@ test('a frozen main thread that the profiler keeps runnable at every read is fro
 test('a main thread whose renderer exited reads as unknown, and one that cannot be read for another reason throws (quire#1493)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
   try {
-    // 10 exited (no entry at all); 20's stat and status are directories, which no exited renderer leaves
+    // 10 exited (no entry at all); 20's stat and status are directories, which no exited renderer leaves; 30's status has no count of sleeps
     mkdirSync(`${root}/20/stat`, { recursive: true });
     mkdirSync(`${root}/20/task/20/status`, { recursive: true });
+    mkdirSync(`${root}/30/task/30`, { recursive: true });
+    writeFileSync(`${root}/30/task/30/status`, 'Name:\tCrRendererMain\nState:\tS\n');
     expect(mainThreadState(10, root), 'the state of an exited renderer').toBe('?');
     expect(mainThreadSleeps(10, root), 'the sleeps of an exited renderer').toBe(null);
     expect(() => mainThreadState(20, root), 'a stat that is a directory').toThrow(/EISDIR/);
     expect(() => mainThreadSleeps(20, root), 'a status that is a directory').toThrow(/EISDIR/);
+    expect(() => mainThreadSleeps(30, root), 'a status with no count of sleeps').toThrow();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
