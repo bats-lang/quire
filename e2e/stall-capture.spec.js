@@ -26,6 +26,7 @@ import { inputCalls } from './press-record.js';
 import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
+import { BUSY_FOR_12_S, LOOPS, SPIN_FOREVER } from './busy-pages.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, scriptOf, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
@@ -75,10 +76,6 @@ const BUSY_SCRIPT_SAMPLED = { name: 'quireBusyScript', stack: /quireBusyScript .
 /** Resolves when the child has been started (its program is running): a wait of untilEvent, under the test's budget. */
 const started = (testInfo, child) => eventOf(testInfo, child, 'spawn', 'the child did not start');
 
-const LOOPS = `<!doctype html><title>Endless loops</title><script>
-function spinForever() { let turns = 0; for (;;) { turns += 1; } }
-function spinForeverAnnounced() { console.log('spinning'); spinForever(); }
-</script>`;
 
 /**
  * Starts an endless loop on the page, through a session the watch gives the test: a
@@ -234,7 +231,7 @@ function expectLibraryFramesNamed(frames) {
 }
 
 test('a page in an endless script loop is captured, and gdb is not attached to it', { tag: '@serial' }, async ({ page, stallWatch }) => {
-  await startLoop(page, stallWatch, 'setTimeout(spinForever, 0)');
+  await startLoop(page, stallWatch, SPIN_FOREVER);
   const capture = await stallWatch.next(page);
   expect(capture.reason).toContain('did not answer');
   expect(capture.evaluate.answered).toBe(false);
@@ -289,7 +286,7 @@ test('a page\'s recent console messages, errors and requests are in its capture,
     fetch('http://history.test/history-never-answered').catch(() => {});
   });
   await heard;
-  await startLoop(page, stallWatch, 'setTimeout(spinForever, 0)');
+  await startLoop(page, stallWatch, SPIN_FOREVER);
   const capture = await stallWatch.next(page);
   await endLoop(page, stallWatch);
   const history = capture.history;
@@ -346,7 +343,7 @@ test('a page busy for 12 s that then recovers is captured, not attached to, and 
   await page.setContent('<!doctype html><title>Busy</title>');
   const session = await stallWatch.session(page);
   // heavy layout, a loaded runner: a synchronous task that ends by itself
-  await session.send('Runtime.evaluate', { expression: 'setTimeout(() => { const end = Date.now() + 12000; while (Date.now() < end); }, 0)' });
+  await session.send('Runtime.evaluate', { expression: BUSY_FOR_12_S });
   const capture = await stallWatch.next(page);
   expect(capture.evaluate.answered, 'the evaluate came after the busy time or not at all').toBe(false);
   expectBusyNotFrozen(capture);
@@ -999,7 +996,7 @@ for (const [title, work] of healthyPages) {
     try {
       if (work) await other.page.evaluate(work);
       const session = await stallWatch.session(page);
-      await session.send('Runtime.evaluate', { expression: 'setTimeout(() => { const end = Date.now() + 12000; while (Date.now() < end); }, 0)' });
+      await session.send('Runtime.evaluate', { expression: BUSY_FOR_12_S });
       // the other page is asked all the while the busy page is captured, and answers every time
       let answered = 0;
       let capture;

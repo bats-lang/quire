@@ -1,0 +1,16 @@
+/**
+ * The pages the stall watch's tests keep busy, shared with `main-thread-sleeps.js`, which measures what `busyRenderers` judges of them on real Chrome
+ * (quire#1493, keyword: main thread sleeps), so the pages measured are the pages tested.
+ */
+
+/** A page with an endless loop to call: `spinForever` counts its turns, so its count passes 2^31 after about 2 s of CPU. */
+export const LOOPS = `<!doctype html><title>Endless loops</title><script>
+function spinForever() { let turns = 0; for (;;) { turns += 1; } }
+function spinForeverAnnounced() { console.log('spinning'); spinForever(); }
+</script>`;
+
+/** The loop of LOOPS, started where a test starts it. */
+export const SPIN_FOREVER = 'setTimeout(spinForever, 0)';
+
+/** A synchronous task that ends by itself after 12 s (heavy layout, a loaded runner). */
+export const BUSY_FOR_12_S = 'setTimeout(() => { const end = Date.now() + 12000; while (Date.now() < end); }, 0)';
