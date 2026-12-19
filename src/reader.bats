@@ -1249,6 +1249,10 @@ in case+ answer of $MEDIA.Matches() => true | $MEDIA.NoMatch() => false end
 (* The bytes of the chapter shown (its XHTML), set as it is rendered *)
 val _chapter_bytes = ref<Int>(0)
 
+(* Whether the chapter shown has a text of 64 KiB or more, cut into pieces (_text_spans): Chrome lays such a text's columns
+   out as one task of seconds after each change of the page (keyword: layout held, quire#1507) *)
+val _chapter_cut = ref<bool>(false)
+
 (* Whether the chapter is too big to slide a copy of: a turn shows its
    first frame only after the browser has prepainted the copy, which costs
    in proportion to the chapter's boxes (10,000 one-line paragraphs: 170 ms,
@@ -1263,7 +1267,9 @@ val _chapter_bytes = ref<Int>(0)
    between the 300 KB chapter (about 2100 nodes) and the first that is
    late (the 10,000 paragraphs, 20,000 nodes, 140 KB; the megabyte, 5
    nodes) (#423) *)
-fn _chapter_heavy (): bool = !_content_count >= 6000 || !_chapter_bytes >= 614400
+(* A chapter with a text cut into pieces is heavy too: the copy is a second whole-chapter layout, one task of seconds made
+   where no input asks for it, and every action of the reader then waits behind it (keyword: layout held, quire#1507) *)
+fn _chapter_heavy (): bool = !_content_count >= 6000 || !_chapter_bytes >= 614400 || !_chapter_cut
 
 (* page-turn's classes: the way its sheet slides (its gap, beneath the
    sheet's edge, before it when it slides right or down), and a blank
@@ -2823,6 +2829,7 @@ in
   in (PIECES_last() | 1) end
   else let
     val (cut_proof | cut) = cut_find(bytes, offset, text_len)
+    val () = !_chapter_cut := true
     val () = _node_attr_literal(doc, node, $D.Class, "run")
     val () = _text_into(doc, node, data, offset, cut)
     val (rest | count) = _text_spans(taken | doc, data, bytes, parent, offset + cut, text_len - cut, true)
@@ -6582,6 +6589,7 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   | WellFormed() => let
                   val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
                   val () = !_chapter_bytes := xhtml_size
+                  val () = !_chapter_cut := false
 
                   (* Clear the content area, then render the XHTML tree
                      into it: one document for the chapter *)
