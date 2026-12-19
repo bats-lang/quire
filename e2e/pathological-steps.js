@@ -11,6 +11,8 @@ import {
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
 import { countAtFirstPage } from './layout-budget.js';
+import { held } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
 
 
 /** How much of a long book a window shows as many columns as the desktop's
@@ -90,8 +92,10 @@ export async function openTimed(page, opts, slow) {
  */
 export async function openHeld(page, opts, slow, { firstText, paragraphs }, runner) {
   await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
+  const chromeMs = await bareFrameMs(page);
   await page.clock.install();
   await pauseClock(page);
+  const build = held();
   const inPage = () => page.evaluate(() => document.querySelectorAll('[role="document"] p').length);
   const place = async () => {
     const text = (await indicator(page).textContent()).trim();
@@ -100,7 +104,7 @@ export async function openHeld(page, opts, slow, { firstText, paragraphs }, runn
     expect(found, `the indicator says the place alone: "${text}"`).not.toBeNull();
     return Number(found[1]);
   };
-  await runner.across(async () => {
+  await whileHeld('the first page and a key answered while the rest of the chapter was held', runner.across(async () => {
     await card(page, opts.title).click();
     await slow(bookPage(page)).toContainText(firstText);
     const held = await inPage();
@@ -110,9 +114,8 @@ export async function openHeld(page, opts, slow, { firstText, paragraphs }, runn
     await page.keyboard.press('ArrowRight');
     await expect.poll(place, { message: 'the key is answered while the chapter is held open' }).toBeGreaterThan(before);
     expect(await inPage(), 'still held after the key').toBeLessThan(paragraphs);
-  })();
-  // the release: the clock runs, the slices follow one another, and the count is filled in
-  await page.clock.resume();
+  }), { promise: build.promise, release: async () => { await page.clock.resume(); build.release(); } }, { boundMs: 3 * chromeMs + 1000, now: runner.now });
+  // the release ran the clock: the slices follow one another, and the count is filled in
   await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
   expect(await inPage(), 'the whole chapter is in the page after the release').toBeGreaterThanOrEqual(paragraphs);
 }

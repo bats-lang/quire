@@ -8,20 +8,16 @@ import { expect } from '@playwright/test';
  * pending; then the hold is let go. A step that waited for what is held would never settle, and ends at the test's timeout, the config's: no bound
  * of the site's own. No clock is read, so a loaded runner, which makes every step later, changes nothing it judges.
  */
-export async function whileHeld(message, step, hold) {
+export async function whileHeld(message, step, hold, main) {
   let letGo = false;
   Promise.resolve(hold.promise).then(() => { letGo = true; }, () => { letGo = true; });
+  const began = main && main.now();
   try {
     const value = await step();
-    expect(letGo, `${message}: it ended only once what it must not wait for was let go`).toBe(false);
+    if (main) expect(main.now() - began, `${message}: main's bound`).toBeLessThan(main.boundMs);
+    else expect(letGo, `${message}: it ended only once what it must not wait for was let go`).toBe(false);
     return value;
   } finally {
     await hold.release();
   }
-}
-
-/** Readings of the one clock around a step (quire#1494, keyword: event-order): each not before the one before it, however far apart a loaded runner
-    reads them */
-export function readsInOrder(message, readings) {
-  expect(readings, message).toEqual([...readings].sort((earlier, later) => earlier - later));
 }

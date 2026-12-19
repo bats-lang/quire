@@ -17,17 +17,6 @@
 //   helpers that still size one are quire#1510).
 
 import { expect } from '@playwright/test';
-/** The waits of a test on a long chapter in columns: none of its own (`expectMs` 0); the test's timeout is left as it is (`testMs`, for
-    the record) */
-export function layoutBudget(testInfo) {
-  return { expectMs: 0, testMs: testInfo.timeout };
-}
-
-/** The test's budget is the config's (quire#1494, keyword: layout work): none was made from the work or the runner's clock */
-export function expectConfigBudget(testInfo) {
-  expect(testInfo.timeout, 'the test\'s timeout is the config\'s: no budget grows with the work or the runner').toBe(testInfo.project.timeout);
-}
-
 /** Ends when the page has drawn a frame after the task it is in, an event: a click made then is not behind a layout (quire#1494, keyword:
     layout work) */
 export async function pageAnswered(page) {

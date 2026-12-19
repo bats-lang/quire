@@ -12,8 +12,8 @@ import {
   rawMouse, quiet, pinLocalHour,
 } from './helpers.js';
 import { requestsDone } from './quiet.js';
-import { heldClock } from './budget-wait.js';
-import { readsInOrder } from './event-order.js';
+import { held, heldClock } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -504,16 +504,19 @@ test('a factory reset moves the library to the Trash and resets the settings, an
 // a machine whose clock crossed it, saw the night colour where it expected the day one. Every test's page is held at noon when its
 // clock starts (e2e/fixtures.js, keyword: local hour); a test that needs another hour pins it with pinLocalHour (e2e/helpers.js),
 // which keeps the page's Date the real one, so what it writes agrees with the test's own.
-// The page's read is judged between two reads of the runner's (quire#1494, keyword: event-order); `runner` is the runner's clock across the
-// page's read (heldClock): a red's reads late across it, as a loaded runner's does
+// The page's read ends while the runner's second read is held, and its Date lies between the runner's two reads (quire#1494, keyword:
+// event-order); `runner` is the runner's clock across the page's read (heldClock): a red's reads late across it, as a loaded runner's does
 async function pinnedHourTheme(page, hour, theme, runner) {
   await pinLocalHour(page, hour);
   await start(page);
   await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain(theme);
   const before = runner.now();
-  const read = await runner.across(() => page.evaluate(() => Date.now()))();
-  const after = runner.now();
-  readsInOrder('the page\'s Date is the real one: read between two reads of the runner\'s', [before, read, after]);
+  const secondRead = held();
+  let after = null;
+  const read = await whileHeld('the page\'s Date was read before the runner\'s second read', runner.across(() => page.evaluate(() => Date.now())),
+    { promise: secondRead.promise, release: () => { after = runner.now(); secondRead.release(); } }, { boundMs: 10000, now: runner.now });
+  expect(read, 'the page\'s Date is the real one: not before the runner\'s first read').toBeGreaterThanOrEqual(before);
+  expect(read, 'the page\'s Date is the real one: not after the runner\'s second read').toBeLessThanOrEqual(after);
 }
 
 for (const [hour, theme] of [[12, 'th-light'], [23, 'th-night']]) {

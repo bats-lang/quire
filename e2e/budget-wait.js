@@ -133,8 +133,7 @@ export function held() {
 /**
  * A stand-in for the runner's clock across a step that a loaded runner held `ms` (quire#1494, keyword: event-order): `now()` reads `ms` behind
  * the real clock until the step given to `across` has ended, and the real clock after it, so on this clock the step took `ms` more. No sleep:
- * a red holds its own step open this long on it. A judgement by elapsed time (main's) read it and failed; whileHeld reads no clock, and
- * readsInOrder only orders the readings it is given.
+ * a red holds its own step open this long on it. A judgement by elapsed time (main's) read it and failed; whileHeld reads no clock.
  */
 export function heldClock(ms) {
   let behind = ms;

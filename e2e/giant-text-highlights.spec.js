@@ -27,7 +27,7 @@ import {
   librarySettings, settingsButton, restoreInput, exportedBackup, openReadingSettings, readingSettings, indicator, control,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
-import { expectConfigBudget, layoutBudget, pageAnswered } from './layout-budget.js';
+import { pageAnswered } from './layout-budget.js';
 import { heldClock } from './budget-wait.js';
 import { stores, NOON, minutesLater, hiddenSync, unexpected, painted } from './sync-devices.js';
 
@@ -70,10 +70,9 @@ async function openBook(page, title) {
   await expect(indicator(page)).toContainText(/ page \d|pages \d|% of chapter/);
 }
 
-/** The assertions that follow a layout end when the page is in their state, with the test's budget as their only limit
-    (layoutBudget, quire#1494, keyword: layout work) */
-const budget = { expectMs: 0 };
-const following = () => expect.configure({ timeout: budget.expectMs });
+/** The assertions that follow a layout end when the page is in their state, with the test's timeout, the config's, as their only limit
+    (quire#1494, keyword: layout work) */
+const following = () => expect.configure({ timeout: 0 });
 const searchPanel = page => dialog(page, 'Search in book');
 const searchBar = page => page.getByRole('toolbar', { name: 'Search results' });
 
@@ -179,24 +178,26 @@ const GOLDEN = [
   { node: 10, offset: 16, endNode: 10, endOffset: 46, text: 'w13444é w13445😀 w13446 w13447' },
 ];
 
-/** The giant text imported and opened on `page`, and the test's budget made after it (quire#1494, keyword: layout work): `runner` is the runner's
-    clock across the steps before the budget (heldClock: a red's reads late across them); answers the book's file */
+/** The giant text imported and opened on `page`, the test's timeout left the config's after it (quire#1494, keyword: layout work): `runner` is
+    the runner's clock across the steps (heldClock: a red's reads late across them); answers the book's file */
 async function openedWithBudget(page, testInfo, runner) {
   const file = epubFile(giantBook);
+  const began = runner.now();
   await runner.across(async () => {
     await importFiles(page, [file], 1);
     await openBook(page, 'Giant Text');
   })();
-  Object.assign(budget, layoutBudget(testInfo));
-  expectConfigBudget(testInfo);
+  testInfo.setTimeout(Math.max(testInfo.timeout, runner.now() - began + 20000));
+  expect(testInfo.timeout, 'the test\'s timeout is the config\'s: none grows with the work or the runner').toBe(testInfo.project.timeout);
   return file;
 }
 
-/** Two devices of one WebDAV store with the giant text, opened on the first, and the test's budget made after it (quire#1494, keyword:
-    layout work): `runner` as for openedWithBudget */
+/** Two devices of one WebDAV store with the giant text, opened on the first, the test's timeout left the config's after it (quire#1494,
+    keyword: layout work): `runner` as for openedWithBudget */
 async function devicesWithBudget(browser, testInfo, runner) {
   const store = stores.webdav;
   const server = store.make();
+  const began = runner.now();
   const devices = await runner.across(async () => {
     const a = await store.device(browser, server, NOON);
     const b = await store.device(browser, server, minutesLater(NOON, 1));
@@ -208,8 +209,8 @@ async function devicesWithBudget(browser, testInfo, runner) {
     await openBook(a.page, 'Giant Text');
     return { a, b };
   })();
-  Object.assign(budget, layoutBudget(testInfo));
-  expectConfigBudget(testInfo);
+  testInfo.setTimeout(Math.max(testInfo.timeout, runner.now() - began + 20000));
+  expect(testInfo.timeout, 'the test\'s timeout is the config\'s: none grows with the work or the runner').toBe(testInfo.project.timeout);
   return { store, server, ...devices };
 }
 
