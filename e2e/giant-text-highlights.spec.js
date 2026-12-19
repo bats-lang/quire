@@ -182,12 +182,10 @@ const GOLDEN = [
     the runner's clock across the steps (heldClock: a red's reads late across them); answers the book's file */
 async function openedWithBudget(page, testInfo, runner) {
   const file = epubFile(giantBook);
-  const began = runner.now();
   await runner.across(async () => {
     await importFiles(page, [file], 1);
     await openBook(page, 'Giant Text');
   })();
-  testInfo.setTimeout(Math.max(testInfo.timeout, runner.now() - began + 20000));
   expect(testInfo.timeout, 'the test\'s timeout is the config\'s: none grows with the work or the runner').toBe(testInfo.project.timeout);
   return file;
 }
@@ -197,7 +195,6 @@ async function openedWithBudget(page, testInfo, runner) {
 async function devicesWithBudget(browser, testInfo, runner) {
   const store = stores.webdav;
   const server = store.make();
-  const began = runner.now();
   const devices = await runner.across(async () => {
     const a = await store.device(browser, server, NOON);
     const b = await store.device(browser, server, minutesLater(NOON, 1));
@@ -209,7 +206,6 @@ async function devicesWithBudget(browser, testInfo, runner) {
     await openBook(a.page, 'Giant Text');
     return { a, b };
   })();
-  testInfo.setTimeout(Math.max(testInfo.timeout, runner.now() - began + 20000));
   expect(testInfo.timeout, 'the test\'s timeout is the config\'s: none grows with the work or the runner').toBe(testInfo.project.timeout);
   return { store, server, ...devices };
 }

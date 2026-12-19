@@ -86,13 +86,12 @@ export async function openTimed(page, opts, slow) {
  * Opens the book `opts` with the rest of its chapter's build held open by the page's clock (quire#1422's Done-when 2; quire#1494, keyword: open
  * held): the clock is paused before the click, so the browser's task between two slices of the build (a timer of the page's) does not come until
  * the test runs the clock. While it is held the reader shows the first page and its text (`firstText`), answers a key, and states no count of
- * pages (the place alone, "N in chapter"), with the chapter's `paragraphs` not all in the page; on release the count is filled in and all of them
- * are. An opening is judged so, by what the reader shows while the rest is held, not by its milliseconds: no time is read, so no machine's
+ * pages (the place alone, "N in chapter"), with the chapter's `paragraphs` not all in the page, all through whileHeld (event-order.js); on release
+ * the count is filled in and all of them are. An opening is judged so, by what the reader shows while the rest is held, not by its milliseconds: no time is read, so no machine's
  * speed is in it. `runner` is the runner's clock across the held opening (heldClock: a red's reads late across it)
  */
 export async function openHeld(page, opts, slow, { firstText, paragraphs }, runner) {
   await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
-  const chromeMs = await bareFrameMs(page);
   await page.clock.install();
   await pauseClock(page);
   const build = held();
@@ -114,7 +113,7 @@ export async function openHeld(page, opts, slow, { firstText, paragraphs }, runn
     await page.keyboard.press('ArrowRight');
     await expect.poll(place, { message: 'the key is answered while the chapter is held open' }).toBeGreaterThan(before);
     expect(await inPage(), 'still held after the key').toBeLessThan(paragraphs);
-  }), { promise: build.promise, release: async () => { await page.clock.resume(); build.release(); } }, { boundMs: 3 * chromeMs + 1000, now: runner.now });
+  }), { promise: build.promise, release: async () => { await page.clock.resume(); build.release(); } });
   // the release ran the clock: the slices follow one another, and the count is filled in
   await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
   expect(await inPage(), 'the whole chapter is in the page after the release').toBeGreaterThanOrEqual(paragraphs);

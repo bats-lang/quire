@@ -514,7 +514,7 @@ async function pinnedHourTheme(page, hour, theme, runner) {
   const secondRead = held();
   let after = null;
   const read = await whileHeld('the page\'s Date was read before the runner\'s second read', runner.across(() => page.evaluate(() => Date.now())),
-    { promise: secondRead.promise, release: () => { after = runner.now(); secondRead.release(); } }, { boundMs: 10000, now: runner.now });
+    { promise: secondRead.promise, release: () => { after = runner.now(); secondRead.release(); } });
   expect(read, 'the page\'s Date is the real one: not before the runner\'s first read').toBeGreaterThanOrEqual(before);
   expect(read, 'the page\'s Date is the real one: not after the runner\'s second read').toBeLessThanOrEqual(after);
 }

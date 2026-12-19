@@ -8,7 +8,7 @@
 // runner's speed by another name. Now:
 //
 // * a step's wait ends when the page is in the state it waits for (its marks,
-//   its panel hidden, its indicator), with no limit of its own (`expectMs` 0),
+//   its panel hidden, its indicator), with no limit of its own (timeout 0),
 //   so the test's ordinary timeout, the config's, is its only limit, as for
 //   every wait of budget-wait.js (quire#1445);
 // * a click waits for the page to answer first (pageAnswered: its next frame,
