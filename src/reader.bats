@@ -1249,8 +1249,8 @@ in case+ answer of $MEDIA.Matches() => true | $MEDIA.NoMatch() => false end
 (* The bytes of the chapter shown (its XHTML), set as it is rendered *)
 val _chapter_bytes = ref<Int>(0)
 
-(* Whether the chapter shown has a text of 64 KiB or more, cut into pieces (_text_spans): Chrome lays such a chapter out
-   whole, in one task of seconds, each time the page's DOM is made anew (keyword: layout-held, quire#1507) *)
+(* Whether the chapter shown has a text of 64 KiB or more, cut into pieces (_text_spans): Chrome lays a chapter out whole,
+   in one task, each time the page's DOM is made anew (keyword: layout-held, quire#1507) *)
 val _chapter_cut = ref<bool>(false)
 
 (* Whether the chapter is too big to slide a copy of: a turn shows its
@@ -1267,8 +1267,10 @@ val _chapter_cut = ref<bool>(false)
    between the 300 KB chapter (about 2100 nodes) and the first that is
    late (the 10,000 paragraphs, 20,000 nodes, 140 KB; the megabyte, 5
    nodes) (#423) *)
-(* A chapter with a text cut into pieces is heavy too: the copy is a second whole-chapter layout, one task of seconds made
-   where no input asks for it, and every action of the reader then waits behind it (keyword: layout-held, quire#1507) *)
+(* A chapter with a text cut into pieces is heavy too: its copy is a second layout of the whole chapter, one task made
+   where no input asks for it, which every action of the reader waits behind (the giant text of the e2e test, about
+   360 KB: 1.5 s on a quiet machine, 3 to 6.7 s on a loaded runner). The rule is the cut's own: a text cut at all,
+   whatever its length past 64 KiB, as #423's counts are that rule's own (keyword: layout-held, quire#1507) *)
 fn _chapter_heavy (): bool = !_content_count >= 6000 || !_chapter_bytes >= 614400 || !_chapter_cut
 
 (* page-turn's classes: the way its sheet slides (its gap, beneath the
