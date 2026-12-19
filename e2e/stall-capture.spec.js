@@ -26,7 +26,7 @@ import { inputCalls } from './press-record.js';
 import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
-import { BUSY_FOR_12_S, LOOPS, SPIN_FOREVER } from './busy-pages.js';
+import { BUSY_FOR_12_S, HUNG_PAGE, hungRequest, LOOPS, SPIN_FOREVER } from './busy-pages.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, scriptOf, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
@@ -60,10 +60,10 @@ function expectRecorded(record, sampled) {
     return;
   }
   if (Array.isArray(record)) {
-    const renderers = record.filter((process) => process.type === 'renderer' && process.cpuSeconds !== null);
+    const renderers = record.filter((process) => process.cpuSeconds !== null);
     expect(renderers.length, 'a renderer read').toBeGreaterThan(0);
     // each renderer's CPU is what the browser counted less what the profiler thread used, to the reading's 3 digits; how much that is is the runner's
-    for (const process of renderers) expect(process.cpuSeconds, `${process.pid}: what the browser counted, less the profiler thread's ${JSON.stringify(process)}`).toBeCloseTo(Math.max(0, process.processSeconds - (process.profilerSeconds || 0)), 2);
+    for (const process of renderers) expect(process.cpuSeconds, `${process.pid}: what the browser counted, less the profiler thread's ${JSON.stringify(process)}`).toBeCloseTo(Math.max(0, process.processSeconds - (process.profilerSeconds || 0)), 3);
     return;
   }
   const busy = record.threads.find((thread) => thread.stacks.some((each) => each.stack.includes(sampled.name)));
@@ -154,7 +154,7 @@ async function frozen(pids, during) {
 }
 
 /**
- * What a capture of a busy page holds: gdb was never attached to a renderer whose main thread ran script (began fewer than BUSY_SLEEPS_MOST (500) sleeps in the window and was runnable at its end). The capture decides that by
+ * What a capture of a busy page holds: gdb was never attached to a renderer whose main thread ran script (began fewer than BUSY_SLEEPS_MOST sleeps in the window and was runnable at its end). The capture decides that by
  * `busyRenderers` (quire#1493, keyword: main thread sleeps), and the spec judges what it chose (keyword: cpu record)
  */
 function expectBusyNotFrozen(capture) {
@@ -1030,7 +1030,7 @@ test('a frozen page next to an idle healthy one: every idle renderer is attached
     const capture = await frozen(frozenPids, () => stallWatch.next(page));
     expect(capture.presumedBusy).toBeUndefined();
     expectNativeStacks(capture, frozenPids);
-    // documented: the idle page's renderer, whose CPU is as low, is attached to as well
+    // documented: the idle page's renderer, which is not busy either (asleep at the last read), is attached to as well
     expect(capture.native.renderers.map((renderer) => renderer.pid)).toContain(other.pids[0]);
   } finally {
     await other.context.close();
@@ -1048,9 +1048,9 @@ async function hangPage(page, stallWatch) {
   server.on('connection', (socket) => held.add(socket));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
-  await page.setContent('<!doctype html><title>Hung</title><p>Hung</p>');
+  await page.setContent(HUNG_PAGE);
   const session = await stallWatch.session(page);
-  await session.send('Runtime.evaluate', { expression: `setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', 'http://127.0.0.1:${port}/never', false); request.send(); }, 0)` });
+  await session.send('Runtime.evaluate', { expression: hungRequest(port) });
   return { release() { for (const socket of held) socket.destroy(); server.close(); } };
 }
 
@@ -1519,7 +1519,7 @@ test('a reading takes off the seconds the profiler thread ticked inside the wind
 // quire#1493, red first: whether the renderer of a page that does not answer is busy or frozen is what `capture` decides, by `busyRenderers`, before it
 // attaches gdb. A renderer that runs script is runnable (R) and begins fewer than BUSY_SLEEPS_MOST sleeps whether the runner gives it the CPU or makes it wait
 // for it, and a frozen one sleeps, or waits (S) or is stopped (T) (keyword: main thread sleeps). The stand-in /proc gives each read of the main thread the state and the sleeps the test
-// set for that step, and the stand-in browser counts little CPU for each (a starved busy renderer, a profiled frozen one)
+// set for that step, and the stand-in browser counts the CPU each used: little for the starved busy renderer, half a second for the waiting one
 test('a renderer whose main thread stays runnable is busy however little CPU it got, and one that waits is frozen however much it used (quire#1493)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
   const thread = (pid, state, sleeps) => {
