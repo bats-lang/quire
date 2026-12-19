@@ -24,7 +24,7 @@ import { test, expect } from './fixtures.js';
 import { writeFileSync } from 'node:fs';
 import {
   start, epubFile, importFiles, card, toLibrary, reload, bookPage, dialog, marks, selectionButton,
-  librarySettings, settingsButton, restoreInput, exportedBackup, openReadingSettings, readingSettings, indicator, showChrome,
+  librarySettings, settingsButton, restoreInput, exportedBackup, openReadingSettings, readingSettings, indicator, control,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
 import { layoutBudget } from './layout-budget.js';
@@ -306,8 +306,9 @@ test('places stored by the build that made the cuts paint the same words now', a
 // appended into the page, or a clone of the page, asks a URL the test answers only when it lets the hold go (a
 // synchronous request, so the task that builds the chapter, and would lay it out, does not end). An action whose answer
 // waits for such a build is never answered while it is held, however fast the runner; one that does not is answered,
-// however slow. A layout forced in an action's own task (the measure of a choice of columns, quire#1508) is no build and
-// is not held. Then the hold is shown to be live: opening the chapter again builds it, the build is held, and the
+// however slow, since every wait from the arming on has the test's own budget (timeout: 0); only the setup before it (the
+// book opened, the columns chosen) keeps the limits of its helpers. A layout forced in an action's own task (the measure
+// of a choice of columns, quire#1508) is no build and is not held. Then the hold is shown to be live: opening the chapter again builds it, the build is held, and the
 // opening is answered once the test lets it go.
 test('a search, a go to, a close, a selection, a Highlight click and Back to library on the giant text are answered while a build of the chapter is held (quire#1507)', async ({ page }) => {
   let release;
@@ -375,9 +376,9 @@ test('a search, a go to, a close, a selection, a Highlight click and Back to lib
   await expect.poll(async () => (await marks(page)).size, { timeout: 0, message: 'the Highlight click is answered while a build of the chapter is held' }).toBe(1);
   await expect.poll(() => paintedTexts(page), { timeout: 0 }).toEqual([quote]);
   // what the actions began has ended, and none of it built the chapter anew
-  await timersDrained(page);
-  // Back to library
-  await showChrome(page);
+  await timersDrained(page, { timeout: 0 });
+  // Back to library, on the bar the actions above left up
+  await expect(control(page, 'Previous page'), 'the bars are up while a build of the chapter is held').toBeVisible({ timeout: 0 });
   await page.getByRole('button', { name: 'Back to library' }).click();
   await expect(card(page, 'Giant Text'), 'Back to library is answered while a build of the chapter is held').toBeVisible({ timeout: 0 });
   // the hold is live: opening the chapter again builds it, and the build is held until the test lets it go. The click is
