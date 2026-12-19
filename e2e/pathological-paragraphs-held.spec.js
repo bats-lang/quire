@@ -4,7 +4,7 @@
 // the perf group (quire#1332): pathological.spec.js times the same chapter.
 
 import { test, expect } from './fixtures.js';
-import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome } from './helpers.js';
+import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock } from './helpers.js';
 import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
 import { arrange, closeSearch, goToResult, heldTools, openTimed, screens, searchFor, settled, where } from './pathological-steps.js';
 
@@ -187,7 +187,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     const book = shortParagraphsBook();
     await importFiles(page, [epubFile(book)], (await cards(page).count()) + 1);
     await page.clock.install();
-    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+    await pauseClock(page);
     await card(page, book.title).click();
     const paragraphs = () => page.evaluate(() => document.querySelectorAll('[role="document"] p').length);
     await slow(bookPage(page)).toContainText('Short 0');

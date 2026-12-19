@@ -309,7 +309,7 @@ export async function highlight(page, from, to) {
   await selectionButton(page, 'Highlight').click();
 }
 
-const LABELS = new Set(['Annotations', 'Export', 'Share', 'All', 'Yellow', 'Orange', 'Underlined',
+const LABELS = new Set(['Annotations', 'Export', 'Share', 'Import', 'All', 'Yellow', 'Orange', 'Underlined',
   'Add note', 'Edit note', 'Delete', 'No highlights yet']);
 
 /** What the open book shows of its annotations: the quotes the list
