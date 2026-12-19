@@ -12,10 +12,11 @@
  * is about to time out, is captured (`capture`):
  *   - whether the page answers an evaluate (`evaluate`), and what its renderer
  *     answers when it does not;
- *   - each renderer process's CPU time over 1 s, which tells a busy main
- *     thread (a loop: about 1 s) from a blocked one (about 0);
- *   - when the page is frozen (it answers nothing and its renderer used
- *     almost no CPU, #575 and #591; a page that is only busy is left alone,
+ *   - each renderer's main thread over 1 s: the sleeps it began and its state
+ *     at each read, which tell a busy main thread (fewer than BUSY_SLEEPS_MOST
+ *     sleeps, runnable at the end) from a blocked one (`busyRenderers`);
+ *   - when the page is frozen (it answers nothing and no renderer is busy,
+ *     #575 and #591; a page that is only busy is left alone,
  *     since gdb stops the process), the renderer's native stacks: gdb's
  *     backtrace of every thread, the kernel's stack, wait channel and system
  *     call of every thread, and what resolves the raw offsets offline (the
@@ -74,14 +75,16 @@ const TIMEOUT_MARGIN_MS = 15000;
 // The native stacks (#575, #591) of a page judged frozen. Every external
 // command that can never answer (a frozen renderer's gdb, stack tools, /proc reads) has a limit, so a capture never hangs the run; a command that ends by itself (dmesg,
 // readelf, dpkg, the version calls, gzip) has none: its exit is the event (quire#1445)
-const CPU_WINDOW_MS = 1000;             // the renderers' CPU time is read over this long
-// A renderer is frozen, not busy, when it used less CPU than this over
-// CPU_WINDOW_MS. Measured here (a 2 s window, Chrome headless shell): a
+// the renderers' main threads and CPU time are read over this long; main-thread-sleeps.js measures the same window (keyword: main thread sleeps)
+export const CPU_WINDOW_MS = 1000;
+// What a frozen renderer's CPU is under over CPU_WINDOW_MS; the capture does not decide by it (a starved busy renderer is under it too): it decides by
+// the sleeps of the main thread (quire#1493, keyword: main thread sleeps). Its one use is the spec's bound on a SIGSTOPped renderer's CPU. Measured when the constant was set, before quire#1493 (a 2 s window, Chrome headless shell): a
 // renderer in a synchronous loop used 0.98 s of CPU per second, an idle
 // one and a SIGSTOPped one 0 s, and the frozen renderers of #575 and #591
-// 0 s and 0.02 s. A page that is only slow (heavy layout: pathological.spec.js,
-// #522's 15 s layout, a loaded runner) spends about a second a second, so it
-// is far above this and is not attached to.
+// 0 s and 0.02 s. Whether a page that is only slow (heavy layout:
+// pathological.spec.js, #522's 15 s layout) is attached to is busyRenderers'
+// (a page that sleeps often, collecting garbage while it lays out, can be
+// judged frozen: its limits).
 export const FROZEN_CPU_SECONDS = 0.1;
 const GDB_SECONDS = 15;                 // the backtraces: `timeout` ends gdb after this plus CORE_SECONDS (and kills it 1 s later)
 // A core file of each frozen renderer is written by the same gdb, after the
@@ -378,6 +381,64 @@ const TICKS_PER_SECOND = 100; // USER_HZ, 100 on Linux for every architecture th
 // of flight-recorder.js): about 0.1 to 0.15 s of CPU a second in a renderer that does nothing. That is the recorder's own cost, not the page's, so it is not the
 // page's CPU: a renderer that used only that is idle (a frozen page, a page that waits), as it was before the recorder held the category.
 const PROFILER_THREAD = /^v8:Prof/;
+// How many times a reading reads the state of each renderer's main thread over its window (keyword: main thread sleeps)
+export const MAIN_THREAD_READS = 10;
+
+// A read of /proc that failed because the process exited: its directory is gone (ENOENT) or it went while read (ESRCH) (keyword: main thread sleeps)
+const exited = (error) => error.code === 'ENOENT' || error.code === 'ESRCH';
+
+/** The state letter of a process's main thread (the leader, /proc/<pid>/stat: R runnable, S or D waiting, T stopped), or ? when the process exited. `root` is /proc. */
+export function mainThreadState(pid, root = '/proc') {
+  try {
+    const stat = readFileSync(`${root}/${pid}/stat`, 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3);
+  } catch (error) {
+    if (exited(error)) return '?';
+    throw error;
+  }
+}
+
+/**
+ * How many times a process's main thread has gone to sleep (voluntary_ctxt_switches of /proc/<pid>/task/<pid>/status: the kernel counts one each time
+ * the thread blocks, and none for a run of it that is preempted or waits for a CPU), or null when the process exited (a status with no count throws). `root` is /proc (keyword: main thread sleeps)
+ */
+export function mainThreadSleeps(pid, root = '/proc') {
+  try {
+    const found = /^voluntary_ctxt_switches:\s*(\d+)$/m.exec(readFileSync(`${root}/${pid}/task/${pid}/status`, 'utf8'));
+    return Number(found[1]);
+  } catch (error) {
+    if (exited(error)) return null;
+    throw error;
+  }
+}
+
+// A main thread that runs script begins fewer sleeps than this over the window, and a hung one under V8's profiler begins more: main-thread-sleeps.js
+// measures both on real Chrome, with the profiler off and on and with spinning programs (keyword: main thread sleeps); the pull request that set it
+// (quire#1504) holds its runs, and a change of the bound runs it again
+export const BUSY_SLEEPS_MOST = 500;
+
+/**
+ * The renderers of a reading (`rendererCpu`) that are busy, not frozen, when their page does not answer: the one decision `capture` makes of it
+ * (keyword: main thread sleeps). A renderer is busy when its main thread began fewer than BUSY_SLEEPS_MOST sleeps over the window and was runnable (R)
+ * at the last read: a thread that runs script does not block, whether the runner gives it the CPU or keeps it waiting for one. A frozen one sleeps:
+ * under V8's profiler each signal wakes it and it sleeps again (thousands of times a second, and the handler or the wait for a CPU can keep it
+ * runnable at every read, flight-watchdog.js's `waitedCall`), and with no profiler it sleeps through the window, waiting (S, D) or stopped (T) at the
+ * last read. How much CPU or time it had, or how many reads found it runnable, do not decide. Its limits: a busy page whose main thread blocks
+ * BUSY_SLEEPS_MOST times or more in the window (it waits on other threads that often, as a page that collects garbage in parallel while it lays out
+ * can) is judged frozen; a frozen thread that the scheduler gives so little CPU that it handles fewer than BUSY_SLEEPS_MOST of the profiler's signals
+ * in the window, and that is runnable at the last read, is judged busy; and every renderer is judged, not only the page's own, so an idle neighbour
+ * whose main thread is runnable at the one last read (a timer it runs at that instant) is busy, and the page that does not answer is presumed busy and
+ * not attached to: one read decides, where main's rule (a renderer that used FROZEN_CPU_SECONDS or more) counted an idle one busy only when it used that
+ * much. main-thread-sleeps.js counts how many reads found its idle page runnable (the pull request that set the rule holds its runs)
+ */
+export function busyRenderers(renderers) {
+  return renderers.filter((process) => process.mainThreadSleeps < BUSY_SLEEPS_MOST && process.mainThreadStates.endsWith('R'));
+}
+
+/** The renderers of a reading that `capture` gives `busyRenderers`: those there at the window's start (a renderer that began in it has no earlier CPU, null) */
+export function judgedRenderers(reading) {
+  return reading.filter((process) => process.type === 'renderer' && process.cpuSeconds !== null);
+}
 
 /** Each thread of a process, tid -> { comm, ticks } (user + system), from /proc/<pid>/task (`root` is /proc). A process that is gone throws. */
 export function threadTicks(pid, root = '/proc') {
@@ -403,11 +464,19 @@ export function profilerSeconds(before, after) {
 
 /**
  * Each renderer process's CPU time (s) over `window`, from the browser's own session, less what the recorder's profiler thread used (`profilerSeconds`).
- * `window` is a number of ms, or a promise (quire#1462, keyword: cpu-gate): the second read is then made when it settles, so a test that holds
+ * `root` is /proc, or a stand-in of it (a test's). `window` is a number of ms, or a promise (quire#1462, keyword: cpu-gate): the second read is then made when it settles, so a test that holds
  * work open reads the CPU of that work, not of a span of the clock the runner may have given the renderer less than a span of (`overSeconds` is null).
+ * `window` may also be a function, called with each step's number (0 to MAIN_THREAD_READS - 1) for a promise that ends the step: a test's, which sets what each read finds.
+ * Each renderer there at the window's start has the state letters of its main thread, one a step (`mainThreadStates`), and the sleeps it began
+ * from the window's start to its last read (`mainThreadSleeps`, a number: keyword: main thread sleeps; a stand-in tree without the main thread reads as 0 sleeps and state ?, not busy); one there
+ * at both reads of the browser also has what the browser counted before the take-off (`processSeconds`), the profiler threads it has
+ * (`profilerThreads`) and, when they ticked, the seconds taken off (`profilerSeconds`, keyword: cpu record).
  */
-export async function rendererCpu(browser, window) {
+export async function rendererCpu(browser, window, root = '/proc') {
   const ms = typeof window === 'number' ? window : null;
+  // a window of a number of ms is MAIN_THREAD_READS steps of a part of it, a promise one step, and a function a step a call (a test's, which sets each one): after
+  // each step the state of every renderer's main thread is read (keyword: main thread sleeps)
+  const steps = typeof window === 'function' ? window : ms === null ? null : () => lasting(ms / MAIN_THREAD_READS);
   let session;
   try {
     session = (await within(browser.newBrowserCDPSession(), COMMAND_MS)).value;
@@ -420,16 +489,41 @@ export async function rendererCpu(browser, window) {
       return result.value ? result.value.processInfo : null;
     };
     const before = await read();
-    const threadsBefore = new Map((before || []).filter((process) => process.type === 'renderer').map((process) => [process.id, threadTicks(process.id)]));
-    await (ms === null ? window : lasting(ms));
+    const threadsBefore = new Map((before || []).filter((process) => process.type === 'renderer').map((process) => [process.id, threadTicks(process.id, root)]));
+    const states = new Map([...threadsBefore.keys()].map((pid) => [pid, '']));
+    const readStates = () => { for (const [pid, letters] of states) states.set(pid, letters + mainThreadState(pid, root)); };
+    // the sleeps are counted from the window's start to its last read (keyword: main thread sleeps)
+    const sleepsBefore = new Map([...states.keys()].map((pid) => [pid, mainThreadSleeps(pid, root)]));
+    const sleepsAfter = new Map();
+    const readSleeps = () => { for (const pid of states.keys()) sleepsAfter.set(pid, mainThreadSleeps(pid, root)); };
+    if (steps) {
+      for (let step = 0; step < MAIN_THREAD_READS; step += 1) { await steps(step); readStates(); }
+    } else {
+      await window;
+      readStates();
+    }
+    readSleeps();
     const after = await read();
     if (!before || !after) return { error: 'SystemInfo.getProcessInfo did not answer' };
     return after.map((process) => {
       const earlier = before.find((other) => other.id === process.id);
       // a renderer that began after the first read has no earlier CPU (null) and no earlier threads; the clamp is the ticks' 10 ms against cpuTime's exact seconds
-      const profiler = earlier && process.type === 'renderer' ? profilerSeconds(threadsBefore.get(process.id), threadTicks(process.id)) : 0;
+      const threadsAfter = earlier && process.type === 'renderer' ? threadTicks(process.id, root) : null;
+      const profiler = threadsAfter ? profilerSeconds(threadsBefore.get(process.id), threadsAfter) : 0;
       const result = { pid: process.id, type: process.type, cpuSeconds: earlier ? +Math.max(0, process.cpuTime - earlier.cpuTime - profiler).toFixed(3) : null, overSeconds: ms === null ? null : ms / 1000 };
       if (profiler) result.profilerSeconds = profiler;
+      if (states.has(process.id)) {
+        result.mainThreadStates = states.get(process.id);
+        // on a real /proc both reads are counts: a renderer whose read found it exited (null) is not in the second read, or its threadTicks above threw;
+        // a stand-in tree with other threads but not the main thread's stat and status reads null twice, so 0 sleeps beside state ?, which is not busy
+        result.mainThreadSleeps = sleepsAfter.get(process.id) - sleepsBefore.get(process.id);
+      }
+      // what the browser counted before the profiler thread was taken off, so the take-off is read from the record (keyword: cpu record)
+      if (threadsAfter) {
+        result.processSeconds = +(process.cpuTime - earlier.cpuTime).toFixed(3);
+        // the profiler threads the renderer has, whatever CPU the runner gave them (keyword: cpu record)
+        result.profilerThreads = [...threadsAfter.values()].filter((thread) => PROFILER_THREAD.test(thread.comm)).length;
+      }
       return result;
     });
   } catch (error) {
@@ -940,24 +1034,24 @@ async function captureArmed(page, armed, reason, browser, save, scope, corePathF
   const before = new Map(); // a frozen renderer's pid -> { kernel, futexMemory }, read before the rings and the native step
   const kernelOf = (list) => kernelEvidence(Array.isArray(list) ? list.filter((process) => process.type === 'renderer').map((process) => process.pid) : [], scope).catch((error) => ({ error: String(error && error.stack || error) }));
   if (!answers) {
-    // No answer, and only then: the renderers that also used (almost) no CPU
-    // are frozen, as #575 and #591 were. One that used a second a second is
-    // busy (a loop, a heavy layout), still running, and is left alone: gdb
-    // stops the process it is attached to
+    // No answer, and only then: a renderer whose main thread began fewer than
+    // BUSY_SLEEPS_MOST sleeps over the window and is runnable at its end is
+    // busy (a loop), still running, and is left alone: gdb stops the process it
+    // is attached to. The others are frozen, as #575 and #591 were
     processes = await cpu;
     if (Array.isArray(processes)) {
       // Which renderer is the page's own is not known (no pid for a target in
       // the DevTools protocol or the process info), so the rule is about all of
-      // them: if any renderer used CPU, the page that answers nothing is
-      // presumed to be that busy one, and nothing is attached; only when every
-      // renderer is idle is the page presumed frozen, and the renderers
-      // attached to are the idle ones (the other pages' too: collateral, next
+      // them: if any renderer is busy, the page that answers nothing is
+      // presumed to be that busy one, and nothing is attached; only when no
+      // renderer is busy is the page presumed frozen, and the renderers
+      // attached to are the others (the other pages' too: collateral, next
       // to a page that is frozen, which is a failing test anyway)
-      const renderers = processes.filter((process) => process.type === 'renderer' && process.cpuSeconds !== null);
-      const busy = renderers.filter((process) => process.cpuSeconds >= FROZEN_CPU_SECONDS);
-      result.frozenBelowCpuSeconds = FROZEN_CPU_SECONDS;
+      const renderers = judgedRenderers(processes);
+      const busy = busyRenderers(renderers);
+      result.busyWhen = `the main thread began fewer than ${BUSY_SLEEPS_MOST} sleeps over ${CPU_WINDOW_MS / 1000} s and was runnable at the last read`;
       if (busy.length) {
-        result.presumedBusy = `renderer ${busy.map((process) => `${process.pid} used ${process.cpuSeconds} s of CPU`).join(', ')} over ${CPU_WINDOW_MS / 1000} s, so the page is presumed busy, not frozen, and nothing is attached`;
+        result.presumedBusy = `renderer ${busy.map((process) => `${process.pid}'s main thread began ${process.mainThreadSleeps} sleeps and ran or waited to run (${process.mainThreadStates}, ${process.cpuSeconds} s of CPU)`).join(', ')} over ${CPU_WINDOW_MS / 1000} s, so the page is presumed busy, not frozen, and nothing is attached`;
       } else if (renderers.length) {
         // everything /proc holds of the frozen processes is read now, before the rings and the native step, which take tens of seconds
         // and outlast the test: a context that closes under them takes the renderers, and a read made after finds /proc/<pid> gone
@@ -1016,14 +1110,16 @@ async function captureArmed(page, armed, reason, browser, save, scope, corePathF
 
 function verdict(result) {
   if (result.evaluate.answered) return 'the main thread is free: it answers an evaluate';
-  return 'the page answers no evaluate: its main thread is busy or blocked, or the renderer is frozen (the renderers\' CPU says which)';
+  return 'the page answers no evaluate: its main thread is busy or blocked, or the renderer is frozen (busyRenderers decides which, by each renderer\'s main thread: the sleeps it began over the window and its state at the last read)';
 }
 
 export function summary(result) {
   const lines = [`[stall-capture] ${result.reason}: ${result.url}`, `  ${result.verdict}`];
   if (result.test) lines.push(`  test: ${result.test} (${result.project}); the page was ${result.pageAgeMs} ms old at the capture, armed after ${result.armedAfterMs} ms`);
   if (Array.isArray(result.rendererCpu)) {
-    lines.push(`  renderer CPU over 1 s: ${result.rendererCpu.map((process) => `${process.pid} ${process.cpuSeconds}s`).join(', ')}`);
+    // what busyRenderers decided by (the main thread's sleeps and states), and the CPU beside it (keyword: main thread sleeps)
+    lines.push(`  renderers over ${CPU_WINDOW_MS / 1000} s: ${result.rendererCpu.map((process) => `${process.pid} ${process.cpuSeconds}s${process.mainThreadStates === undefined ? '' : ` ${process.mainThreadSleeps} sleeps ${process.mainThreadStates}`}`).join(', ')}`);
+    if (result.presumedBusy) lines.push(`  ${result.presumedBusy}`);
     for (const process of result.rendererCpu) {
       if (process.threads) lines.push(`  renderer ${process.pid} threads: ${process.threads.join('; ')}`);
       if (process.mainThread) lines.push(`  renderer ${process.pid} main thread: syscall ${process.mainThread.syscall}; kernel stack ${process.mainThread.kernelStack.replace(/\s+/g, ' ').slice(0, 300)}`);

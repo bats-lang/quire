@@ -24,10 +24,11 @@ import { memoryReclaim } from './runner-load.js';
 export const SCAN_MS = 1000;
 export const SUSTAIN_MS = 10000;
 const TICKS_PER_SECOND = 100; // USER_HZ, 100 on Linux for every architecture the runners use
-// A main thread is waiting, not running, when it used less CPU than this per second since the wait was entered, as stall-capture.js's FROZEN_CPU_SECONDS says of a
-// renderer. Not none: V8's CPU profiler (quire#1422, the recorder's profiler category) signals the thread it samples, and the handler of each signal is a tick or two
+// A main thread is waiting, not running, when it used less CPU than this per second since it was read in an untimed wait, so a thread that only runs
+// script (in no system call) is never counted, however little CPU it gets (stall-capture.js's capture decides by the main thread's sleeps,
+// quire#1493). Not none: V8's CPU profiler (quire#1422, the recorder's profiler category) signals the thread it samples, and the handler of each signal is a tick or two
 // on a main thread that sits in a futex (measured with Chrome: 8 ticks in 4 s on a renderer hung in a synchronous XHR, none with the profiler off), so a count that
-// restarted at any tick never reported a frozen renderer. A thread that runs script uses about a second a second.
+// restarted at any tick never reported a frozen renderer.
 export const WAIT_CPU_SECONDS = 0.1;
 export const TICK_MS = 100;
 export const GAP_MS = 300;

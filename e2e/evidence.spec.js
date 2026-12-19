@@ -28,6 +28,7 @@ import * as watchdogModule from './flight-watchdog.js';
 import { RING_LINES, Watchdog } from './flight-watchdog.js';
 import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } from './preflight.js';
 import { startBlockedProcess } from './blocked-process.js';
+import { EMPTY_LOOP, EMPTY_LOOP_PAGE, HUNG_PAGE, hungRequest } from './busy-pages.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
@@ -86,9 +87,9 @@ async function hangPage(page, stallWatch, testInfo) {
   server.on('connection', (socket) => { held.add(socket); reached.open(); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
-  await page.setContent('<!doctype html><title>Hung</title><p>Hung</p>');
+  await page.setContent(HUNG_PAGE);
   const session = await stallWatch.session(page);
-  await session.send('Runtime.evaluate', { expression: `setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', 'http://127.0.0.1:${port}/never', false); request.send(); }, 0)` });
+  await session.send('Runtime.evaluate', { expression: hungRequest(port) });
   // `reached` is the page's synchronous request arriving: the renderer is inside the hang from then on
   return { reached: () => reached.wait(), release() { for (const socket of held) socket.destroy(); server.close(); } };
 }
@@ -143,9 +144,9 @@ test('a script spin: the page answers no evaluate, and no native attach is made 
   desktopOnly(testInfo);
   await recorderOn();
   test.setTimeout(testInfo.timeout + CAPTURE_MOST_MS);
-  await page.setContent('<!doctype html><p>spin</p>');
+  await page.setContent(EMPTY_LOOP_PAGE);
   const session = await stallWatch.session(page);
-  await session.send('Runtime.evaluate', { expression: 'setTimeout(function spinForeverForEvidence() { for (;;) {} }, 0)' });
+  await session.send('Runtime.evaluate', { expression: EMPTY_LOOP });
   const found = await stallWatch.next(page);
   expect(found.evaluate.answered).toBe(false);
   expect(found.presumedBusy).toBeTruthy();
