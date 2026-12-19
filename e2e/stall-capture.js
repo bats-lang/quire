@@ -423,7 +423,7 @@ export const BUSY_SLEEPS_MOST = 500;
  * in the window, and that is runnable at the last read, is judged busy
  */
 export function busyRenderers(renderers) {
-  return renderers.filter((process) => process.mainThreadSleeps !== null && process.mainThreadSleeps !== undefined && process.mainThreadSleeps < BUSY_SLEEPS_MOST && (process.mainThreadStates || '').endsWith('R'));
+  return renderers.filter((process) => process.mainThreadSleeps !== null && process.mainThreadSleeps < BUSY_SLEEPS_MOST && process.mainThreadStates.endsWith('R'));
 }
 
 /** Each thread of a process, tid -> { comm, ticks } (user + system), from /proc/<pid>/task (`root` is /proc). A process that is gone throws. */

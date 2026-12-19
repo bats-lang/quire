@@ -43,7 +43,8 @@ async function measure({ spinners, profiler }) {
     for (const each of pages) if (each.start) each.page.evaluate(each.start).catch(() => { /* a page that never answers */ });
     for (let window = 0; window < WINDOWS; window += 1) {
       const reading = await rendererCpu(browser, 1000);
-      const busy = busyRenderers(reading).map((process) => process.pid);
+      // the renderers that were there at the window's start, as capture gives busyRenderers (keyword: main thread sleeps)
+      const busy = busyRenderers(reading.filter((process) => process.type === 'renderer' && process.cpuSeconds !== null)).map((process) => process.pid);
       for (const each of pages) {
         const read = reading.find((process) => process.pid === each.pid);
         each.windows.push({ busy: busy.includes(each.pid), sleeps: read.mainThreadSleeps, runnable: [...read.mainThreadStates].filter((letter) => letter === 'R').length, reads: read.mainThreadStates.length });
