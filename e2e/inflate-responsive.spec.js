@@ -12,7 +12,7 @@
 // after a number of tasks the synchronous inflate (one task for the chapter) does not have.
 
 import { test, expect } from './fixtures.js';
-import { start, readBook, dialog, rawMouse } from './helpers.js';
+import { start, readBook, dialog, rawMouse, pauseClock } from './helpers.js';
 import { book, plainChapter } from './pathological-books.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
@@ -52,7 +52,7 @@ test('a click made between two steps of a large chapter\'s inflate is handled, a
   await expect(box(page)).toBeFocused();
   // from here the page's timers run only when the test runs them (the page's own now: it is ahead of the machine's)
   await page.clock.install();
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   await page.evaluate(() => {
     window.clicks = 0;
     document.addEventListener('click', () => { window.clicks += 1; }, true);

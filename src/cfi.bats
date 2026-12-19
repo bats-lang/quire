@@ -790,6 +790,19 @@ fun _commas {cl:agz}{cn:pos}{start:nat}{stop:nat | stop <= cn}{at:nat | start <=
     else _commas(cfi, start, stop, at + 1)
   end
 
+(* Whether cfi[0, len) (with its "epubcfi(...)" wrapper or without) is a range "P,S,E": an imported one is then a highlight, else a
+   bookmark (quire#904, keyword: cfi-import) *)
+#pub fn cfi_is_range {cl:agz}{cn:pos}{len:nat | len <= cn} (cfi: !$A.borrow(byte, cl, cn), len: int len): bool
+
+implement cfi_is_range (cfi, len) = let
+  val @(start, stop) = cfi_body(cfi, len)
+in
+  case+ _commas(cfi, start, stop, start) of
+  | ~CommasNone() => false
+  | ~CommasOne() => false
+  | ~CommasTwo(_, _) => true
+end
+
 (* cfi[from, until) is copied to joined[at..) *)
 fun _copy_into {jl:agz}{jn:pos}{cl:agz}{cn:pos}{until:nat | until <= cn}{at:nat | at <= jn}{from:nat | from <= until} .<until - from>.
   (joined: !$A.arr(byte, jl, jn), size: int jn, at: int at, cfi: !$A.borrow(byte, cl, cn), until: int until, from: int from): [next:nat | next <= jn] int next =

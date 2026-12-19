@@ -1845,6 +1845,7 @@ fn _text_watch_current (watch: text_watch, generation: int): bool =
 (* The promises of this module that hold a text or an outside text give them back (keyword: outside-chain) *)
 implement $P.dispose<text_either>(text) = text_either_free(text)
 implement $P.dispose<outside_text>(text) = outside_text_free(text)
+implement $P.dispose<hrefs>(found) = hrefs_free(found)
 
 (* How many inflate blocks one step of a chapter's text takes before the load yields to the timer (quire#1080, #1300) *)
 #define TEXT_STEP_BLOCKS 16
@@ -2040,6 +2041,65 @@ implement reader_annot_cfi_missing () = annot_cfi_missing_after(~1) >= 0
 #pub fn reader_annot_cfi_complete (): $P.promise(int, $P.Chained)
 
 implement reader_annot_cfi_complete () = _annot_cfi_from(annot_count(), book_serial(), annot_session(), ~1)
+
+(* The annotations another reading system made, read from a file into pending imports (annot.bats), resolved chapter by chapter
+   (the first after after that holds one), each from its chapter's text taken again: a chapter whose text is not had is passed (its imports are kept as not found when
+   the import ends), and a book closed or another opened meanwhile (the annotations' session) ends it (quire#904, keyword:
+   cfi-import) *)
+fn _annot_import_if {chapter:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
+  (session: int, chapter: int chapter, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n): void =
+  if annot_session_current(session) then annot_import_resolve(chapter, data, bytes, nodes, size) else ()
+
+(* fuel: the chapters that may still be taken. Each step takes a chapter that holds one pending import at least, after the one
+   before, so the count of pending imports (annot_import_count) is enough fuel for every chapter that holds one *)
+fun _annot_import_from {fuel:nat} .<fuel>. (fuel: int fuel, serial: int, session: int, after: Int): $P.promise(int, $P.Chained) =
+  if fuel <= 0 then $P.ret<int>(0)
+  else if ~annot_session_current(session) then $P.ret<int>(0)
+  else let
+    val next = annot_import_chapter_after(after)
+  in
+    if next < 0 then $P.ret<int>(0)
+    else (case+ book_chapter_get(serial, next) of
+      | ~ChaptersUnknown() => $P.ret<int>(0)
+      | ~ChapterNone(_) => _annot_import_from(fuel - 1, serial, session, next)
+      | ~ChapterGot(file_size, chapter_start, compressed_size, method, _, _, _, _, _) =>
+        (case+ piece_new(compressed_size) of
+         | ~NoPiece() => _annot_import_from(fuel - 1, serial, session, next)
+         | ~Piece(compressed_owner, compressed) => let
+             val _ = book_read(serial, file_size, chapter_start, compressed, compressed_size)
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+           in
+             $P.and_then<text_either><int>(_text_stepped(compressed_length, compressed_lent | WatchAnnotCfi(), session, compressed_owner, compressed_barr,
+               compressed_size, method), llam(either) =>
+               case+ either of
+               | ~TextEither(_, _, _ | text_array_owner, xhtml, xhtml_size, _) => let
+                   val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
+                   val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
+                   val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
+                   val () = _annot_import_if(session, next, xhtml_bytes, xhtml_cells, nodes, xhtml_size)
+                   val () = $X.free_nodes(nodes)
+                   val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
+                   val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
+                   val () = text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen))
+                 in _annot_import_from(fuel - 1, serial, session, next) end
+               | ~TextEitherNone() => _annot_import_from(fuel - 1, serial, session, next)
+               | ~TextEitherNoRoom() => _annot_import_from(fuel - 1, serial, session, next))
+           end))
+  end
+
+#pub fn reader_annot_import (): $P.promise(int, $P.Chained)
+
+implement reader_annot_import () = let
+  (* the chapters' hrefs, which the imports' sources name (quire#425's record of the open book) *)
+  val loaded = (case+ lib_nums(lib_index_of_key(open_key_get())) of
+    | ~$R.none() => $P.ret<hrefs>(NoHrefs())
+    | ~$R.some(book_numbers) => hrefs_load(book_numbers.id_high, book_numbers.id_low)): $P.promise(hrefs, $P.Chained)
+in
+  $P.and_then<hrefs><int>(loaded, llam(found) => let
+    val () = annot_import_chapters(found)
+    val () = hrefs_free(found)
+  in _annot_import_from(annot_import_count(), book_serial(), annot_session(), ~1) end)
+end
 
 (* The CFIs of the shown chapter's annotations that have none, made from its text taken again: what a highlight or a bookmark
    just made takes, so that its CFIs are stored as it is made, not when its chapter is next shown (a relaunch, a sync and the

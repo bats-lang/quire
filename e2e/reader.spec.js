@@ -10,7 +10,7 @@ import {
   showChrome, chapters, card, bookPage, chapterTitle, expectChapter, control, jumpBack, librarySearch, openSettings, reload, dialog,
   importFiles, indicator, chapterBody, epubFile, oneColumn, selectText, selectionButton, selectionPick,
   readingSettings, openReadingSettings, expectBarFollows, libraryShown,
-  rawMouse, clockNow, expectMoment, touchPath, straight, scrollRested, quiet,
+  rawMouse, clockNow, pauseClock, expectMoment, touchPath, straight, scrollRested, quiet,
   indicatorTitled,
 } from './helpers.js';
 
@@ -33,7 +33,7 @@ test('a book opens through the helpers while its chapter\'s count is held, and t
   await importFiles(page, [epubFile(book('Count Held', 1, 400))], 1);
   // from here the page's timers run only when the test runs them
   await page.clock.install();
-  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await pauseClock(page);
   await openBook(page, 'Count Held', { asOpened: true });
   await expect(indicator(page), 'the count is held: the place alone, no total').toHaveText(/^Chapter 1\s· pages? 1 in chapter\s*$/);
   await page.clock.resume();
@@ -728,7 +728,8 @@ test('the time the chapter and the book take to finish is learned from the reade
   // clock, a slow run crossed one more minute, and read 13 minutes for
   // 12 pages). The pause is over 3 minutes, so the first turn, which
   // follows it, starts the count rather than counting the pause
-  const now = await page.evaluate(() => Date.now());
+  await pauseClock(page);
+  const now = await clockNow(page);
   await page.clock.pauseAt(Math.ceil(now / 60000) * 60000 + 5000);
   await page.clock.fastForward('04:00');
   for (let k = 0; k < 12; k++) {
