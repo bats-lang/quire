@@ -34,7 +34,7 @@ import { COST_FILE } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
 import { ended, eventOf, expectInOrder, gate, held, untilEvent, whenEnded } from './budget-wait.js';
 import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
-import { layoutBudget, openWorkOver } from './layout-budget.js';
+import { layoutBudget, countedBeforeFirstPage } from './layout-budget.js';
 
 /**
  * The job's last step on `reports` (parsed JSON), run as the bats program `tools/evidence-check` runs it (quire#1193): the reports are
@@ -477,15 +477,22 @@ test('a step that ends after the event it must come before is out of order, howe
   await expect(expectInOrder('the page read between the runner\'s two reads', [1000, 999, 1001])).rejects.toThrow('the page read between');
 });
 
-test('an opening held by a loaded runner that laid the chapter out once is within its budget (quire#1494)', async ({}, testInfo) => {
+test('an opening that counted the chapter once, after its first page, however long a loaded runner held it, is within its work (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  // the runner held the opening 40 s against Chrome's 100 ms for the same DOM; the reader laid the chapter out once
-  expect(openWorkOver([['opening, held 40 s', 40000, 100, 1]])).toEqual([]);
+  expect(countedBeforeFirstPage([['opening', { before: 0, atFirstPage: 0, now: 1 }]])).toEqual([]);
 });
 
-test('an opening that laid the chapter out twice is over its budget, however soon it ended (quire#1494)', async ({}, testInfo) => {
+test('an opening that counted the chapter before its first page, or twice, is over its work (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  expect(openWorkOver([['opening', 50, 100, 2]]).length, 'the second layout of the inputs held').toBe(1);
+  expect(countedBeforeFirstPage([['opening', { before: 0, atFirstPage: 1, now: 1 }]]).length, 'counted before its first page').toBe(1);
+  expect(countedBeforeFirstPage([['opening', { before: 0, atFirstPage: 0, now: 2 }]]).length, 'counted twice').toBe(1);
+});
+
+test('a step a ticket owes is held to one count before its first page, and fails once the ticket moves it (quire#1494, quire#1508)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  expect(countedBeforeFirstPage([['choosing pages', { before: 1, atFirstPage: 2, now: 2 }, 'quire#1508']])).toEqual([]);
+  expect(countedBeforeFirstPage([['choosing pages', { before: 1, atFirstPage: 3, now: 3 }, 'quire#1508']]).length, 'counted twice before it').toBe(1);
+  expect(countedBeforeFirstPage([['choosing pages', { before: 1, atFirstPage: 1, now: 2 }, 'quire#1508']])[0], 'the ticket done: the line names it').toContain('quire#1508');
 });
 
 test('a layout budget leaves the test\'s timeout as the config set it: no budget grows with the work (quire#1494)', async ({}, testInfo) => {
@@ -496,6 +503,7 @@ test('a layout budget leaves the test\'s timeout as the config set it: no budget
   info.setTimeout = (ms) => { info.timeout = ms; };
   // the giant-text tests count 44 layouts: the budget must not grow with them
   const budget = layoutBudget(info);
+  expect(budget, 'no helper is given a layout to size its waits from (quire#1510)').not.toHaveProperty('layoutMs');
   expect(budget.expectMs, 'a step\'s wait ends on the page\'s state, with the test\'s timeout as its only limit').toBe(0);
   expect(info.timeout, 'the test\'s timeout is the config\'s').toBe(90000);
 });

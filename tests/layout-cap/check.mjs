@@ -44,8 +44,9 @@ assert.equal(triesAllowanceMs(0), 20000);
   Date.now = () => { throw new Error('the layout budget read the clock'); };
   try {
     const info = testInfoAt(90000);
-    const { layoutMs, expectMs, testMs } = layoutBudget(info);
-    assert.equal(layoutMs, LAYOUT_CAP_MS, 'the helpers that take a layout are given the cap');
+    const budget = layoutBudget(info);
+    const { expectMs, testMs } = budget;
+    assert.equal('layoutMs' in budget, false, 'no helper is given a layout to size its waits from (quire#1510)');
     assert.equal(expectMs, 0, 'a step waits for its state with the test\'s timeout as its only limit');
     assert.equal(testMs, 90000, 'the test\'s timeout is the config\'s');
     assert.equal(info.timeout, 90000, 'and is not set');

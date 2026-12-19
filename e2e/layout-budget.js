@@ -11,29 +11,70 @@
 //   its panel hidden, its indicator), with no limit of its own (`expectMs` 0),
 //   so the test's ordinary timeout, the config's, is its only limit, as for
 //   every wait of budget-wait.js (quire#1445);
-// * the time is taken at its root: the giant text is three whole pieces and
-//   part of a fourth (giant-text-highlights.spec.js), the most a step reads,
-//   where it was five and a half, so the layouts the steps wait for lay out
-//   no text that no step reads;
-// * a helper that takes a layout's cost for its own tries (helpers.js) is given
-//   the cap, so its waits too end on the page, within the test's timeout.
+// * a click waits for the page to answer first (pageAnswered: its next frame,
+//   which comes when the layout's task has ended), and is then given the
+//   helpers' ordinary allowance: no wait sized from a layout's time (the
+//   helpers that still size one are quire#1510).
 
-import { LAYOUT_CAP_MS } from './helpers.js';
-
-/** The waits of a test on a long chapter in columns: none of its own (`expectMs` 0), the helpers' layout at the cap; the test's timeout is
-    left as it is (`testMs`, for the record) */
+import { expect } from '@playwright/test';
+/** The waits of a test on a long chapter in columns: none of its own (`expectMs` 0); the test's timeout is left as it is (`testMs`, for
+    the record) */
 export function layoutBudget(testInfo) {
-  return { layoutMs: LAYOUT_CAP_MS, expectMs: 0, testMs: testInfo.timeout };
+  return { expectMs: 0, testMs: testInfo.timeout };
 }
 
-/** The layouts the reader made of the inputs it holds (its data-layouts, quire#1326): 1 when the chapter shown was laid out once for them */
-export async function layoutsHeld(page) {
-  return Number(await page.locator('#reader').getAttribute('data-layouts'));
+/** Ends when the page has drawn a frame after the task it is in, an event: a click made then is not behind a layout (quire#1494, keyword:
+    layout work) */
+export async function pageAnswered(page) {
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 }
 
-/** Opening steps over their budget (quire#1494, keyword: open work): notes are [what, the app's ms, Chrome's ms for the same DOM, the layouts the
-    reader made of the inputs it holds]. A step is judged by its work, the layouts, and each lays the chapter out once; the times are only printed
-    (a loaded runner makes both later, and a chapter that opens quickly is one laid out once, not one timed) */
-export function openWorkOver(notes) {
-  return notes.filter(([, , , layouts]) => layouts !== 1).map(([what, , , layouts]) => `${what}: the chapter laid out ${layouts} times for the inputs held`);
+/**
+ * Arms the page for its next click (quire#1494, keyword: open work): at the first frame after it that shows a page of the book (the reader's
+ * document visible and its indicator saying the place in the chapter), the whole-chapter counts the reader had made (its data-counted,
+ * quire#1450) are noted, beside the counts before the click. A chapter opens or is laid out again quickly when its first page needs no count of
+ * the whole chapter (quire#1422, Moshe's rulings of 2026-12-12: "Chapters should open quickly, even if [we] haven't counted the pages", "user
+ * responsiveness"): work counted, not a time, so a loaded runner, which makes every step later, changes nothing it judges.
+ */
+export async function countAtFirstPage(page) {
+  await page.evaluate(() => {
+    const counted = () => Number(document.getElementById('reader').getAttribute('data-counted'));
+    const notes = { before: counted(), atFirstPage: null };
+    window.quireFirstPageCounts = notes;
+    document.addEventListener('click', () => {
+      const frame = () => {
+        const doc = document.querySelector('[role=document][aria-label=Page]');
+        const place = document.getElementById('indicator-pages');
+        if (doc && doc.checkVisibility() && place && /chapter$/.test(place.textContent.trim())) notes.atFirstPage = counted();
+        else requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }, { capture: true, once: true });
+  });
+}
+
+/** The counts countAtFirstPage noted (before the click, at the first page) and the counts now, once the chapter was counted after the click
+    (data-counted past the count before it): it waits for the first page's frame and for the count, both events */
+export async function countsAtFirstPage(page) {
+  await expect.poll(() => page.evaluate(() => window.quireFirstPageCounts.atFirstPage), { timeout: 0 }).not.toBeNull();
+  await expect.poll(() => page.evaluate(() => Number(document.getElementById('reader').getAttribute('data-counted')) > window.quireFirstPageCounts.before), { timeout: 0 }).toBe(true);
+  return page.evaluate(() => ({ ...window.quireFirstPageCounts, now: Number(document.getElementById('reader').getAttribute('data-counted')) }));
+}
+
+/** Opening steps over their work (quire#1494, keyword: open work): notes are [what, counts, the ticket that owes the step its order, if one
+    does]. A step counts the chapter once, after its first page; a step a ticket owes (quire#1508: choosing an arrangement, and the opening of
+    one long paragraph, count before it) counts it once, before its first page, until the ticket moves the count after it, when the line
+    that names the ticket says so */
+export function countedBeforeFirstPage(notes) {
+  const over = [];
+  for (const [what, counts, owed] of notes) {
+    const beforeFirstPage = counts.atFirstPage - counts.before;
+    const inAll = counts.now - counts.before;
+    if (owed !== undefined) {
+      if (beforeFirstPage !== 1 || inAll !== 1) over.push(`${what}: ${beforeFirstPage} whole-chapter counts before its first page and ${inAll} in all, where ${owed} has one before it`);
+    } else if (beforeFirstPage !== 0 || inAll !== 1) {
+      over.push(`${what}: ${beforeFirstPage} whole-chapter counts before its first page and ${inAll} in all`);
+    }
+  }
+  return over;
 }

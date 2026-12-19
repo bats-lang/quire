@@ -26,14 +26,11 @@ import {
   start, epubFile, importFiles, card, toLibrary, reload, bookPage, dialog, marks, selectionButton,
   librarySettings, settingsButton, restoreInput, exportedBackup, openReadingSettings, readingSettings, indicator,
 } from './helpers.js';
-import { layoutBudget } from './layout-budget.js';
+import { layoutBudget, pageAnswered } from './layout-budget.js';
 import { stores, NOON, minutesLater, hiddenSync, unexpected, painted } from './sync-devices.js';
 
 const MODES = ['pages', 'scrolled', 'columns'];
-/** Three whole pieces and part of a fourth (about 6720 words a piece): the steps read the first three, and more text is layout
-    work for nothing (quire#1494, keyword: layout work); the cuts of the first three are those of the longer text, since a cut is
-    a function of the text before it */
-const WORDS = 21000;
+const WORDS = 36000;
 
 /** Word i: w and five digits, with an accent or an emoji after most */
 const word = i => `w${String(i).padStart(5, '0')}${['é', '😀', '', 'ü✓'][i % 4]}`;
@@ -46,9 +43,10 @@ const giantBook = {
 };
 
 /** The reading arrangement: Pages, Scroll, or Two columns. The Reading
-    settings click is given the layout's cap (`budget`, layout-budget.js). */
+    settings click is made once the page answered (pageAnswered, layout-budget.js). */
 async function arrange(page, mode) {
-  await openReadingSettings(page, 'Page', { layoutMs: budget.layoutMs });
+  await pageAnswered(page);
+  await openReadingSettings(page, 'Page');
   if (mode === 'pages') {
     await readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'One', exact: true }).click();
   } else if (mode === 'scrolled') {
@@ -199,13 +197,15 @@ for (const mode of MODES) {
     await expectPainted(page, quotes);
 
     // the chapter shown again
-    await toLibrary(page, { layoutMs: budget.layoutMs });
+    await pageAnswered(page);
+    await toLibrary(page);
     await reload(page);
     await openBook(page, 'Giant Text');
     await expectPainted(page, quotes);
 
     // the backup restored on a device that has the book
-    await toLibrary(page, { layoutMs: budget.layoutMs });
+    await pageAnswered(page);
+    await toLibrary(page);
     await librarySettings(page);
     const backup = await exportedBackup(page);
     await settingsButton(page, 'Back').click();
@@ -249,7 +249,8 @@ for (const mode of MODES) {
     await hiddenSync(store, server, b);
     await expectPainted(b.page, quotes);
     // and opened again from the library
-    await toLibrary(b.page, { layoutMs: budget.layoutMs });
+    await pageAnswered(b.page);
+    await toLibrary(b.page);
     await openBook(b.page, 'Giant Text');
     await expectPainted(b.page, quotes);
     expect(unexpected(a)).toEqual([]);
@@ -258,14 +259,6 @@ for (const mode of MODES) {
     await b.context.close();
   });
 }
-
-test('the giant text is three whole pieces and part of a fourth: no text that no step reads is laid out (quire#1494)', async ({}, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'no page: one project is enough');
-  // the steps read the first three pieces (targets, GOLDEN); every byte past them is layout work the runner does for nothing
-  const bytes = new TextEncoder().encode(giantText()).length;
-  expect(bytes, 'more than three pieces of at most 65536 bytes').toBeGreaterThan(3 * 65536);
-  expect(bytes, 'less than four').toBeLessThan(4 * 65536);
-});
 
 test('places stored by the build that made the cuts paint the same words now', async ({ page }, testInfo) => {
   const errors = await start(page);

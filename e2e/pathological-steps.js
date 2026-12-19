@@ -10,6 +10,7 @@ import {
   pauseClock, place, rawMouse, readingSettings,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
+import { countAtFirstPage } from './layout-budget.js';
 
 
 /** How much of a long book a window shows as many columns as the desktop's
@@ -41,6 +42,8 @@ export async function arrange(page, mode, slow) {
   // block (run 39725356584: no keydown in the renderer's trace, the
   // dialog's data-hide stayed 0 for 15 s with the main thread idle), so no
   // input of the harness lies between them, as in #522's test (pathological-megabyte-held.spec.js)
+  // the counts at its first page are noted (layout-budget.js, keyword: open work)
+  await countAtFirstPage(page);
   await page.evaluate(([group, choice]) => {
     const button = [...document.querySelectorAll(`#typography-panel [aria-label="${group}"] button`)].find(candidate => candidate.textContent === choice);
     button.click();
@@ -64,6 +67,8 @@ export async function arrange(page, mode, slow) {
     the chapter's indicator, in ms */
 export async function openTimed(page, opts, slow) {
   await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
+  // the counts at its first page are noted (layout-budget.js, keyword: open work)
+  await countAtFirstPage(page);
   const started = Date.now();
   await card(page, opts.title).click();
   await slow(bookPage(page)).toBeVisible();
