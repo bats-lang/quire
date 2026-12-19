@@ -1,5 +1,5 @@
 /**
- * The pages the stall watch's tests keep busy, shared with `main-thread-sleeps.js`, which measures what `busyRenderers` judges of them on real Chrome
+ * The pages the stall watch's tests keep busy or hang, shared with `main-thread-sleeps.js`, which measures what `busyRenderers` judges of them on real Chrome
  * (quire#1493, keyword: main thread sleeps), so the pages measured are the pages tested.
  */
 
@@ -14,3 +14,11 @@ export const SPIN_FOREVER = 'setTimeout(spinForever, 0)';
 
 /** A synchronous task that ends by itself after 12 s (heavy layout, a loaded runner). */
 export const BUSY_FOR_12_S = 'setTimeout(() => { const end = Date.now() + 12000; while (Date.now() < end); }, 0)';
+
+/** The page of evidence.spec.js's script spin, and its loop: an empty `for (;;)`, which allocates nothing and counts nothing. */
+export const EMPTY_LOOP_PAGE = '<!doctype html><p>spin</p>';
+export const EMPTY_LOOP = 'setTimeout(function spinForeverForEvidence() { for (;;) {} }, 0)';
+
+/** The page the specs hang (their `hangPage`), and its hang: a synchronous request to the server at `port` on 127.0.0.1, which never answers. */
+export const HUNG_PAGE = '<!doctype html><title>Hung</title><p>Hung</p>';
+export const hungRequest = (port) => `setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', 'http://127.0.0.1:${port}/never', false); request.send(); }, 0)`;

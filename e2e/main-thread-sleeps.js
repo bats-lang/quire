@@ -1,7 +1,7 @@
 /**
  * What `busyRenderers` judges of real renderers (quire#1493, keyword: main thread sleeps): `node e2e/main-thread-sleeps.js` opens, in Chrome as the
- * tests launch it, the pages the tests keep busy (busy-pages.js), the empty loop of evidence.spec.js's script spin, a page hung in a synchronous request
- * to a server that never answers (as stall-capture.spec.js's hangPage) and an idle page, and reads them with `rendererCpu` over WINDOWS windows of 1 s
+ * tests launch it, the pages the tests keep busy and hang (busy-pages.js: the loops, the empty loop of evidence.spec.js's script spin, the page the
+ * specs' hangPage hangs in a synchronous request to a server that never answers) and an idle page, and reads them with `rendererCpu` over WINDOWS windows of 1 s
  * from the loops' start, the window `capture` reads. It does so with V8's profiler off and on (the ring's categories, TRACE_CATEGORIES), and on with
  * 4 and 8 programs that spin for each CPU of the machine. A measurement, not a test: it loads the machine on purpose, and no test runs it.
  * It prints, for each page, how many windows judged it busy, the sleeps its main thread began in a window and how many of the reads found it runnable.
@@ -10,7 +10,7 @@ import { chromium } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { availableParallelism } from 'node:os';
-import { BUSY_FOR_12_S, LOOPS, SPIN_FOREVER } from './busy-pages.js';
+import { BUSY_FOR_12_S, EMPTY_LOOP, EMPTY_LOOP_PAGE, HUNG_PAGE, hungRequest, LOOPS, SPIN_FOREVER } from './busy-pages.js';
 import { TRACE_CATEGORIES } from './flight-recorder.js';
 import { busyRenderers, rendererCpu } from './stall-capture.js';
 
@@ -28,8 +28,8 @@ async function measure({ spinners, profiler }) {
     const pages = [
       { name: 'spinForever', content: LOOPS, start: SPIN_FOREVER },
       { name: 'busy for 12 s', content: '<!doctype html><title>Busy</title>', start: BUSY_FOR_12_S },
-      { name: 'empty loop', content: '<!doctype html><p>spin</p>', start: 'setTimeout(function spinForeverForEvidence() { for (;;) {} }, 0)' },
-      { name: 'hung', content: '<!doctype html><title>Hung</title>', start: `setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', 'http://127.0.0.1:${server.address().port}/never', false); request.send(); }, 0)` },
+      { name: 'empty loop', content: EMPTY_LOOP_PAGE, start: EMPTY_LOOP },
+      { name: 'hung', content: HUNG_PAGE, start: hungRequest(server.address().port) },
       { name: 'idle', content: '<!doctype html><title>Idle</title>', start: null },
     ];
     for (const each of pages) {
