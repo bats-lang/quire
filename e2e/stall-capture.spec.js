@@ -39,6 +39,13 @@ import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_
  * `sampled` is the script's name and stack, or `{ profiled: true }` for a reading that ran under the ring's profiler
  */
 function expectRecorded(record, sampled) {
+  if (Array.isArray(record) && sampled && sampled.takenOff) {
+    // a profiler thread that ticked in the window: the reading took its seconds off what the browser counted (quire#1422's bug is a take-off of 0)
+    const profiled = record.filter((process) => process.type === 'renderer' && process.processSeconds !== undefined);
+    expect(Math.max(0, ...profiled.map((process) => process.profilerSeconds || 0)), `the profiler thread's seconds taken off, ${JSON.stringify(record)}`).toBeGreaterThan(0);
+    for (const process of profiled) expect(process.cpuSeconds, `${process.pid}: less than what the browser counted, ${JSON.stringify(process)}`).toBeLessThan(process.processSeconds);
+    return;
+  }
   if (Array.isArray(record) && sampled && sampled.profiled) {
     // the reading saw V8's profiler thread in a renderer, so it is what was taken off; how much CPU that thread got is the runner's
     expect(Math.max(...record.map((process) => process.profilerThreads || 0)), `the profiler thread of an idle renderer, ${JSON.stringify(record)}`).toBeGreaterThan(0);
@@ -1477,6 +1484,30 @@ test('a reading under the ring\'s profiler is judged by the profiler thread it h
     const measured = rendererCpu(browser, work.wait(), root);
     work.open();
     expectRecorded(await measured, { profiled: true });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// quire#1493's review, red first: the take-off of quire#1422 is measured, not restated: on a stand-in /proc whose profiler thread has ticked 30 times when
+// the window the test holds open is read again, the reading takes those 0.3 s off what the stand-in browser counted (keyword: cpu record). A take-off measured as
+// 0 (quire#1422's bug, or the threads read before the window from the wrong place) leaves the renderer's CPU at what the browser counted
+test('a reading takes off the seconds the profiler thread ticked inside the window, so an idle renderer is less than what the browser counted (quire#1493)', async ({}, testInfo) => {
+  const root = mkdtempSync(join(tmpdir(), 'quire-proc-'));
+  const profilerAt = (ticks) => {
+    mkdirSync(`${root}/10/task/11`, { recursive: true });
+    writeFileSync(`${root}/10/task/11/stat`, `11 (v8:ProfEvntProc) S 1 1 1 0 -1 0 0 0 0 0 ${ticks} 0 0 0 20 0 1 0 0 0 0\n`);
+    writeFileSync(`${root}/10/task/11/comm`, 'v8:ProfEvntProc\n');
+  };
+  try {
+    profilerAt(7);
+    let reads = 0;
+    const work = gate(testInfo, 'the stand-in window is released');
+    // the threads are read with the first read, at 7 ticks; the second read, made once the test releases the window, finds the profiler thread 30 ticks on
+    const browser = { newBrowserCDPSession: async () => ({ send: async () => { reads += 1; if (reads === 2) profilerAt(37); return { processInfo: [{ id: 10, type: 'renderer', cpuTime: reads === 1 ? 10 : 10.5 }] }; }, detach: async () => {} }) };
+    const measured = rendererCpu(browser, work.wait(), root);
+    work.open();
+    expectRecorded(await measured, { takenOff: true });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
