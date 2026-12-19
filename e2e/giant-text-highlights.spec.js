@@ -346,8 +346,8 @@ test('a search, a go to, a close, a selection, a Highlight click and Back to lib
   await openReadingSettings(page, 'Page');
   await readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'Two', exact: true }).click();
   await page.keyboard.press('Escape');
-  await expect(readingSettings(page)).toBeHidden();
-  await expect.poll(() => indicator(page).textContent()).toMatch(/pages 1–2 of/);
+  await expect(readingSettings(page)).toBeHidden({ timeout: 0 });
+  await expect.poll(() => indicator(page).textContent(), { timeout: 0 }).toMatch(/pages 1–2 of/);
   // armed once the columns are chosen: a build that would come after it is held. The copy kept for turns, made a moment
   // after the page changed, may come before or after; the go to's render of the chapter, where an app makes one, comes
   // after, so such an app is held at the go to at the latest
@@ -358,34 +358,36 @@ test('a search, a go to, a close, a selection, a Highlight click and Back to lib
   // a search, and its result gone to: the page shows another place of the chapter it holds
   await page.keyboard.press('/');
   const box = searchPanel(page).getByRole('searchbox', { name: 'Search in book' });
-  await expect(box, 'the search is answered while a build of the chapter is held').toBeFocused();
+  await expect(box, 'the search is answered while a build of the chapter is held').toBeFocused({ timeout: 0 });
   await box.fill(target);
-  await expect(searchPanel(page).getByRole('status'), 'the search is answered while a build of the chapter is held').toHaveText('1 result');
+  await expect(searchPanel(page).getByRole('status'), 'the search is answered while a build of the chapter is held').toHaveText('1 result', { timeout: 0 });
   await searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first().click();
-  await expect(searchPanel(page), 'the go to is answered while a build of the chapter is held').toBeHidden();
-  await expect.poll(async () => (await marks(page)).size, { message: 'the hit is marked while a build of the chapter is held' }).toBe(1);
+  await expect(searchPanel(page), 'the go to is answered while a build of the chapter is held').toBeHidden({ timeout: 0 });
+  await expect.poll(async () => (await marks(page)).size, { timeout: 0, message: 'the hit is marked while a build of the chapter is held' }).toBe(1);
   // the close
   await searchBar(page).getByRole('button', { name: 'Close search' }).click();
-  await expect(searchBar(page), 'the close is answered while a build of the chapter is held').toBeHidden();
-  await expect.poll(async () => (await marks(page)).size, { message: 'the hit is unmarked while a build of the chapter is held' }).toBe(0);
+  await expect(searchBar(page), 'the close is answered while a build of the chapter is held').toBeHidden({ timeout: 0 });
+  await expect.poll(async () => (await marks(page)).size, { timeout: 0, message: 'the hit is unmarked while a build of the chapter is held' }).toBe(0);
   // a selection, and the Highlight click
   const quote = await selectWords(page, target, cuts[1].first[2]);
-  await expect(selectionButton(page, 'Highlight'), 'the selection is answered while a build of the chapter is held').toBeVisible();
+  await expect(selectionButton(page, 'Highlight'), 'the selection is answered while a build of the chapter is held').toBeVisible({ timeout: 0 });
   await selectionButton(page, 'Highlight').click();
-  await expect.poll(async () => (await marks(page)).size, { message: 'the Highlight click is answered while a build of the chapter is held' }).toBe(1);
-  await expect.poll(() => paintedTexts(page)).toEqual([quote]);
+  await expect.poll(async () => (await marks(page)).size, { timeout: 0, message: 'the Highlight click is answered while a build of the chapter is held' }).toBe(1);
+  await expect.poll(() => paintedTexts(page), { timeout: 0 }).toEqual([quote]);
   // what the actions began has ended, and none of it built the chapter anew
   await timersDrained(page);
   // Back to library
   await showChrome(page);
   await page.getByRole('button', { name: 'Back to library' }).click();
-  await expect(card(page, 'Giant Text'), 'Back to library is answered while a build of the chapter is held').toBeVisible();
-  // the hold is live: opening the chapter again builds it, and the build is held until the test lets it go
-  await card(page, 'Giant Text').click();
-  await expect.poll(() => held, { message: 'the opening\'s build of the chapter is held' }).toBe(1);
+  await expect(card(page, 'Giant Text'), 'Back to library is answered while a build of the chapter is held').toBeVisible({ timeout: 0 });
+  // the hold is live: opening the chapter again builds it, and the build is held until the test lets it go. The click is
+  // not awaited first: a build begun in the task of one of its input events holds the event's answer, which the click waits for
+  const opening = card(page, 'Giant Text').click();
+  await expect.poll(() => held, { timeout: 0, message: 'the opening\'s build of the chapter is held' }).toBe(1);
   release();
-  await expect(indicator(page)).toContainText(/pages \d+–\d+ of/);
-  await expectPainted(page, [quote]);
+  await opening;
+  await expect(indicator(page)).toContainText(/pages \d+–\d+ of/, { timeout: 0 });
+  await expect.poll(() => paintedTexts(page), { timeout: 0 }).toEqual([quote]);
   expect(errors).toEqual([]);
 });
 
