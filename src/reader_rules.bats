@@ -286,6 +286,11 @@ fn reader_rules_book_text {left:nat | left >= 1430} (sheet: sheet(left, false, f
   val sheet = content_rule(layer | sheet, ".caf .run")
   val sheet = lay(sheet, Display(), "block")
   val sheet = close(sheet)
+  (* the pieces a chapter rendered in slices holds back are not laid out until a slice shows them (reader.bats' _fill_show,
+     keyword: pieces-held, quire#1508) *)
+  val sheet = content_rule(layer | sheet, ".caf .run-later")
+  val sheet = lay(sheet, Display(), "none")
+  val sheet = close(sheet)
   (* an element the book marks hidden stays hidden (#411) *)
   val sheet = content_rule(layer | sheet, ".caf .hidden-by-book")
   val sheet = lay(sheet, Display(), "none")
