@@ -383,26 +383,31 @@ const PROFILER_THREAD = /^v8:Prof/;
 // How many times a reading reads the state of each renderer's main thread over its window (keyword: main thread sleeps)
 export const MAIN_THREAD_READS = 10;
 
-/** The state letter of a process's main thread (the leader, /proc/<pid>/stat: R runnable, S or D waiting, T stopped), or ? when it cannot be read. `root` is /proc. */
+// A read of /proc that failed because the process exited: its directory is gone (ENOENT) or it went while read (ESRCH) (keyword: main thread sleeps)
+const exited = (error) => error.code === 'ENOENT' || error.code === 'ESRCH';
+
+/** The state letter of a process's main thread (the leader, /proc/<pid>/stat: R runnable, S or D waiting, T stopped), or ? when the process exited. `root` is /proc. */
 export function mainThreadState(pid, root = '/proc') {
   try {
     const stat = readFileSync(`${root}/${pid}/stat`, 'utf8');
     return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3);
   } catch (error) {
-    return '?';
+    if (exited(error)) return '?';
+    throw error;
   }
 }
 
 /**
  * How many times a process's main thread has gone to sleep (voluntary_ctxt_switches of /proc/<pid>/task/<pid>/status: the kernel counts one each time
- * the thread blocks, and none for a run of it that is preempted or waits for a CPU), or null when it cannot be read. `root` is /proc (keyword: main thread sleeps)
+ * the thread blocks, and none for a run of it that is preempted or waits for a CPU), or null when the process exited or its status has no count. `root` is /proc (keyword: main thread sleeps)
  */
 export function mainThreadSleeps(pid, root = '/proc') {
   try {
     const found = /^voluntary_ctxt_switches:\s*(\d+)$/m.exec(readFileSync(`${root}/${pid}/task/${pid}/status`, 'utf8'));
     return found ? Number(found[1]) : null;
   } catch (error) {
-    return null;
+    if (exited(error)) return null;
+    throw error;
   }
 }
 
