@@ -67,8 +67,7 @@ export async function countsAtFirstPage(page) {
 }
 
 /** Opening steps over their work (quire#1494, keyword: open work): notes are [what, counts]. A step counts the chapter once, after its first
-    page. The steps that still count it before their first page (quire#1508: choosing an arrangement, and the opening of one long paragraph)
-    are not given here: their assertions are quire#1508's, in its own change */
+    page */
 export function countedBeforeFirstPage(notes) {
   const over = [];
   for (const [what, counts] of notes) {
