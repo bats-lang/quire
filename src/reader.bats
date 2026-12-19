@@ -7611,7 +7611,7 @@ in
   else if sliced then let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
   in
-    (* the chapter is made again in the new face, its first slice shown at the place kept, the rest a slice at a time
+    (* the chapter is made again in the new type, face or arrangement, its first slice shown at the place kept, the rest a slice at a time
        with the browser's task between them, counted whole when the last is in (keyword: render-slice): the indicator
        says the place without a total until then *)
     (* a jump under way lays the chapter out in the faces there are as it lands: a second load would take the slicing it asked for *)
@@ -7639,7 +7639,6 @@ in
     else _show_kept(page, anchor)
   end
 end
-
 
 (* Laid out anew because the app's bars were shown or hidden (the area's insets changed, quire#356): not a page turned, so
    bars the system brought back are not hidden again by it *)
@@ -9441,8 +9440,6 @@ end
 
 #pub fun reader_relayout (): void
 implement reader_relayout () = _relayout(true)
-
-(* The same for the reading font chosen, or a face that arrived: made again in slices (keyword: relayout-sliced, quire#1450) *)
 
 (* A relayout asked for after the area changed (bars: by the app's bars): its number, which the wait's end gives back
    (reader_relayout_due); a move of the reader's before the end does it at once (keyword: reader-moved) *)
