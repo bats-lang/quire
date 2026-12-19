@@ -406,8 +406,8 @@ export function mainThreadSleeps(pid, root = '/proc') {
 }
 
 // A main thread that runs script begins fewer sleeps than this over the window. Measured on real Chrome by main-thread-sleeps.js (keyword: main thread
-// sleeps): the busy loops of the tests began none, and at most 9 in the window where V8's profiler started; a hung renderer under the profiler began
-// 2401 to 5727, with the machine idle and with 4 and 8 spinning programs a CPU. An order of magnitude over the first and under the second
+// sleeps), over two runs of it: the busy loops of the tests began 0 to 12 in a window; a hung renderer under the profiler began 2401 to 6178, with
+// the machine idle and with 4 and 8 spinning programs a CPU. An order of magnitude over the first and under the second
 export const BUSY_SLEEPS_MOST = 100;
 
 /**
