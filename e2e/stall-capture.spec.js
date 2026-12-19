@@ -1572,6 +1572,26 @@ test('a frozen main thread that the profiler keeps runnable at every read is fro
   }
 });
 
+// quire#1493's review, red first: a renderer whose main thread exited between the last read of its state and the read of its sleeps has no count
+// of sleeps (null), and is not judged busy, though its last state read was runnable (keyword: main thread sleeps)
+test('a renderer whose sleeps could not be read is not judged busy, whatever its states (quire#1493)', () => {
+  expect(busyRenderers([{ pid: 10, type: 'renderer', cpuSeconds: 0, mainThreadStates: 'RRRRRRRRRR', mainThreadSleeps: null }])).toEqual([]);
+});
+
+// quire#1493's review, red first: a capture's summary says what busyRenderers decided by (each renderer's sleeps and states) and what the capture
+// presumed, beside each renderer's CPU (keyword: main thread sleeps)
+test('a capture\'s summary says each renderer\'s sleeps and states and what the capture presumed (quire#1493)', () => {
+  const result = {
+    reason: 'the page did not answer', url: 'about:blank', verdict: 'the page answers no evaluate', evaluate: { answered: false },
+    rendererCpu: [{ pid: 10, type: 'renderer', cpuSeconds: 0.05, mainThreadStates: 'RRRRRRRRRR', mainThreadSleeps: 0 }, { pid: 20, type: 'renderer', cpuSeconds: 0, mainThreadStates: 'SSSSSSSSSS', mainThreadSleeps: 3 }],
+    presumedBusy: 'renderer 10\'s main thread began 0 sleeps, so the page is presumed busy, not frozen, and nothing is attached',
+  };
+  const said = summary(result);
+  expect(said, 'the busy renderer').toContain('10 0.05s 0 sleeps RRRRRRRRRR');
+  expect(said, 'the waiting renderer').toContain('20 0s 3 sleeps SSSSSSSSSS');
+  expect(said, 'what the capture presumed').toContain(result.presumedBusy);
+});
+
 // quire#1493's review, red first: a main thread that cannot be read because its renderer exited reads as '?' and null; any other failure to read it
 // is not a renderer that exited, and is thrown, not taken for one (keyword: main thread sleeps)
 test('a main thread whose renderer exited reads as unknown, and one that cannot be read for another reason throws (quire#1493)', async () => {

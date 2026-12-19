@@ -433,7 +433,7 @@ export const BUSY_SLEEPS_MOST = 500;
  * main thread could not be read at an end of the window (null sleeps, its renderer exited) is not judged busy
  */
 export function busyRenderers(renderers) {
-  return renderers.filter((process) => process.mainThreadSleeps !== null && process.mainThreadSleeps < BUSY_SLEEPS_MOST && process.mainThreadStates.endsWith('R'));
+  return renderers.filter((process) => process.mainThreadSleeps < BUSY_SLEEPS_MOST && process.mainThreadStates.endsWith('R'));
 }
 
 /** The renderers of a reading that `capture` gives `busyRenderers`: those there at the window's start (a renderer that began in it has no earlier CPU, null) */
