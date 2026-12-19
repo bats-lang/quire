@@ -225,11 +225,6 @@ the machine's load and pressure, native stacks and a core, each renderer's cgrou
   renderer the kernel killed) has a spec that makes the class occur and checks the capture
   holds it; a class with no such spec is not named as covered.
 
-* **Native stacks (gdb)** are taken **only when a page answers nothing AND no renderer used
-  `FROZEN_CPU_SECONDS` of CPU over the capture's 1 s window** (a DevTools target has no
-  process id, so any renderer's CPU means the page is presumed busy, `presumedBusy`). Every
-  idle renderer is then attached to (at most 6): gdb's backtrace of every thread, the kernel's
-  stack and wait channel, and what resolves offsets later (binary path, build id, `exeBase`).
 * **gdb is ended with KILL, never TERM or INT** (`stop()` after `TEARDOWN_MS`): a gdb ended by
   TERM or INT stays attached and the renderer stays stopped. Every external command runs in
   its own process group under `timeout -s KILL` inside sudo.

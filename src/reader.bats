@@ -1267,7 +1267,11 @@ val _chapter_cut = ref<bool>(false)
    between the 300 KB chapter (about 2100 nodes) and the first that is
    late (the 10,000 paragraphs, 20,000 nodes, 140 KB; the megabyte, 5
    nodes) (#423) *)
-fn _chapter_heavy (): bool = !_content_count >= 6000 || !_chapter_bytes >= 614400
+(* A chapter with a text cut into pieces is heavy too: its copy is a second layout of the whole chapter, one task made
+   where no input asks for it, which every action of the reader waits behind. The rule is the cut's own, a text cut at
+   all, whatever its length past 64 KiB, as #423's counts are that rule's own; what the layout takes was seen only on
+   the giant text of e2e/giant-text-highlights.spec.js, about 350 KB (keyword: layout-held, quire#1507) *)
+fn _chapter_heavy (): bool = !_content_count >= 6000 || !_chapter_bytes >= 614400 || !_chapter_cut
 
 (* page-turn's classes: the way its sheet slides (its gap, beneath the
    sheet's edge, before it when it slides right or down), and a blank
@@ -6500,7 +6504,8 @@ in _held_layouts_show() end
 (* A relayout just measured the chapter shown (anew: the type or a face changed). The render's inputs stay those the
    render took: the settings may be others now, and a relayout does not render again (the publisher's sizes were given
    by the render; a reload asked after the settings changed makes it again, keyword: layout-held); only the area is
-   the new one *)
+   the new one, and the spreads, which a reflowed chapter takes only from its layout (a fixed page whose spreads changed
+   is shown again before this, so its spreads are the render's; quire#1507) *)
 fn _layout_measured (anew: bool): void = let
   val chapter = (case+ reading_get() of @(_, _, chapter, _) => chapter): int
   val width = !_page_width
@@ -6514,6 +6519,9 @@ in
     val () = !_held_shown := true
     val () = !_held_width := width
     val () = !_held_height := height
+    (* the relayout laid the chapter out in the spreads wanted now, so a jump in it is shown in the layout held, not
+       rendered again (keyword: layout-held, quire#1507) *)
+    val () = !_held_spreads := _spreads_wanted()
   in _held_layouts_show() end
 end
 
