@@ -35,17 +35,9 @@ export async function arrange(page, mode, slow) {
   const started = Date.now();
   // one page a screen, whatever the window (a wide one shows a spread at Auto)
   const [group, choice] = mode === 'pages' ? ['Pages on screen', 'One'] : mode === 'scrolled' ? ['Layout', 'Scroll'] : ['Pages on screen', 'Two'];
-  // the choice and the Escape are one script (#809): the Escape sent by the
-  // harness after a separate click reached the page as a keyup with no
-  // keydown after a long task of the choice (run 39725356584: no keydown in
-  // the renderer's trace, the dialog's data-hide stayed 0 for 15 s with the
-  // main thread idle), so no input of the harness lies between them, as in
-  // #522's test (pathological-megabyte-held.spec.js). A choice on a chapter
-  // of more than SLICE_FIRST_NODES (120) content nodes or with a cut text now
-  // makes it again in slices, a first of up to 120 content nodes, then each
-  // up to SLICE_NEXT_NODES (400) or one held piece (keyword: relayout-sliced,
-  // pieces-held, quire#1508); a shorter chapter is laid out at once. Either
-  // way the choice's tasks can still come between a separate click and its Escape
+  // the choice and the Escape are one script (#809): an Escape the harness
+  // sent after a separate click reached the page as a keyup with no keydown
+  // after the choice's long task (run 39725356584)
   // the counts at its first page are noted (layout-budget.js, keyword: open work)
   await countAtFirstPage(page);
   await page.evaluate(([group, choice]) => {
@@ -53,14 +45,9 @@ export async function arrange(page, mode, slow) {
     button.click();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   }, [group, choice]);
-  // the dialog is hidden at once (#522: its data-hide flips within a few
-  // milliseconds of the key, measured), but whether Playwright finds it
-  // hidden needs the page laid out in the arrangement just chosen: at once
-  // for a short chapter, a slice at a time for a long or cut one (a slice of
-  // nodes or one held piece, quire#1508), and the answer may wait behind
-  // that work on a loaded runner. So the app's part, the hide, is asserted
-  // by its attribute (no layout needed), and the dialog gone from the
-  // screen waits as long as the layout it follows
+  // the dialog is hidden at once (#522), but Playwright finds it hidden only
+  // once the page is laid out: the hide is asserted by its attribute, and the
+  // dialog gone from the screen waits as long as the layout
   await expect(page.locator('#typography-panel')).toHaveAttribute('data-hide', '1');
   await slow(readingSettings(page)).toBeHidden();
   await expect.poll(() => indicator(page).textContent()).toMatch(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/);
