@@ -7,7 +7,7 @@
 // (e2e/pathological-books.js), read paged, scrolled
 // and in two columns.
 //
-// Absolute times are only ever printed (keyword: turn work). The tests
+// Absolute times are only ever printed. The tests
 // that measure are tagged @serial, each test and not its describe, so a test
 // that measures nothing does not inherit the tag (quire#1332): `gen-pwa test`
 // runs them alone on one worker before the rest (#499), so no other test's
