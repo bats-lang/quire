@@ -7,7 +7,11 @@
 // (e2e/pathological-books.js), read paged, scrolled
 // and in two columns.
 //
-// The tests that measure are tagged @serial, each test and not its describe, so a test
+// Budgets are relative, as page-turn.spec.js's are (#307): a turn is
+// measured against an instant turn, and a pathological chapter against a
+// plain chapter of the same length, both in the same page, so a slower
+// machine slows both. Absolute times are only ever printed. The tests
+// that measure are tagged @serial, each test and not its describe, so a test
 // that measures nothing does not inherit the tag (quire#1332): `gen-pwa test`
 // runs them alone on one worker before the rest (#499), so no other test's
 // load is in what they measure. The tests of these books that measure
@@ -270,7 +274,7 @@ const opened = (page, title, heading) => elapsedUntil(page,
 /** The operations a long chapter slows, on the book open at its start, in
     ms: a turn (first frame, instant and animated), a jump to the end, a
     search for the word on the last page (found, then gone to) and a
-    highlight near the end; each one's work, as `work` (keyword: turn work) */
+    highlight near the end */
 async function operations(page, slow) {
   const work = [];
   const phases = {};

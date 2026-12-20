@@ -6,7 +6,7 @@
 import { test, expect } from './fixtures.js';
 import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock } from './helpers.js';
 import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
-import { arrange, closeSearch, expectTurns, goToResult, heldTools, ms, openHeld, openTimed, screens, searchFor, settled, turnBudget, where } from './pathological-steps.js';
+import { arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openHeld, openTimed, screens, searchFor, settled, turnTimes, where } from './pathological-steps.js';
 
 // Playwright's trace and screenshots snapshot the whole DOM at every action, 2 to 3 s on a long chapter (pathological.spec.js
 // says why): the trace keeps the actions and no snapshot, and a screenshot is taken for a failure only
@@ -271,7 +271,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     });
   }
 
-  // quire#1509, keyword: turn work: each animated turn's first frame held open on the page's clock until it reads 400 ms on, a renderer slowed in that phase alone
+  // quire#1509, keyword: turn work: each turn's first frame held on the page's clock, an animated one 400 ms and an instant one 16 ms, a renderer slowed in that phase alone
   test('the turns are judged alike when each animated turn\'s first frame is held open on the page\'s clock (quire#1509)', async ({ page }) => {
     test.setTimeout(300000);
     const slow = expect.configure({ timeout: 240000 });
@@ -280,12 +280,16 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     await arrange(page, 'pages', slow);
     await settled(page);
     await page.clock.install();
-    const turns = await turnBudget(page, async (press) => {
+    const held = (frame) => async (press) => {
       await pauseClock(page);
       await press();
-      await page.clock.fastForward(400);
+      await page.clock.fastForward(frame);
       await page.clock.resume();
-    });
+    };
+    await motion(page, 'no-preference');
+    const animated = await turnTimes(page, held(400));
+    await motion(page, 'reduce');
+    const turns = { animated, instant: await turnTimes(page, held(16)) };
     const log = `held: turns animated ${ms(turns.animated)} instant ${ms(turns.instant)}`;
     console.log(log);
     expectTurns(turns, log);
