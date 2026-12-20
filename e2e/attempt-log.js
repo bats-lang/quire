@@ -13,7 +13,7 @@ const logs = new WeakMap(); // page -> log
 const ENTRIES_MOST = 300;
 const WHY_MOST = 300;
 
-/** Bound by the stall watch: `log.metrics()` and `log.harvest()` never reject. */
+/** Bound by the stall watch: `log.metrics(entry)` (the attempt's entry, read before and after its work) and `log.harvest()` never reject. */
 export function bindAttempts(page, log) {
   logs.set(page, log);
 }
@@ -37,7 +37,7 @@ export async function attempted(page, step, attempt, work, detail = {}) {
   if (!log) return work({ set() {} });
   const entry = { step, attempt, startedAt: new Date().toISOString(), ...detail };
   const began = Date.now();
-  const before = await log.metrics().catch((error) => ({ unavailable: reason(error) }));
+  const before = await log.metrics(entry).catch((error) => ({ unavailable: reason(error) }));
   try {
     const value = await work({ set: (more) => Object.assign(entry, more) });
     entry.outcome = 'ok';
@@ -48,7 +48,7 @@ export async function attempted(page, step, attempt, work, detail = {}) {
     throw failure;
   } finally {
     entry.ms = Date.now() - began;
-    const after = await log.metrics().catch((error) => ({ unavailable: reason(error) }));
+    const after = await log.metrics(entry).catch((error) => ({ unavailable: reason(error) }));
     entry.devtools = metricsBetween(before, after, entry.ms);
     log.push(entry);
     // a failed attempt's long tasks are taken now, while the page is there
