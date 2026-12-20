@@ -485,6 +485,7 @@ TEST_START = re.compile(r'^\s*test\(', re.M)
 RECORDER_SPECS = ('evidence.spec.js', 'stall-capture.spec.js')
 SHARED_RECORDER = re.compile(
     r'\bINSTANCE_VARIABLE\b|\bOUT_VARIABLE\b|\brecorderOn\(|\bstartWatchdog\(|(?<!function )\bhangPage\(|\bstallWatch\.\w|\bmakeWatch\('
+    r'|\([^(){}\n]*\bstallWatch\s*[,)]'  # the stall watch handed to a helper that uses it (quire#1494): an argument, not the fixture's destructuring
     r'|\bkeepBoth\(|\bcrashRecorded\('
     r'|\bkeepKernel\((?:(?:[^,()\n]|\([^()\n]*\))*\)|[^\n]*process\.env)'  # a capture of the shared ring: no env given, or process.env; not a ring the test started
 )
@@ -496,7 +497,7 @@ def lint_stall_serial(root):
     (a snapshot reads the whole ring, a watchdog scans /proc, a capture holds the ring lock): run beside three other workers at load 14 on 4 cores,
     three different evidence tests failed in three runs (49016302957, 49023872945, 49027807997). So in the two specs that test the recorder a test is
     tagged @serial when it names one of them: the ring or its output directory (`INSTANCE_VARIABLE`, `OUT_VARIABLE`, `recorderOn`), the watchdog
-    (`startWatchdog`), the stall watch's captures (`stallWatch.<anything>`, `crashRecorded`), a capture of the ring (`keepKernel`, `keepBoth`) or a hung real
+    (`startWatchdog`), the stall watch's captures (`stallWatch.<anything>`, `crashRecorded`, the watch given to a helper as an argument), a capture of the ring (`keepKernel`, `keepBoth`) or a hung real
     renderer (`hangPage`); a test that names none of them (a page-only test, a unit test of a parser) is not tagged. In every other spec a test that waits on a stall
     capture or takes a snapshot of the shared ring is tagged too. The tag is on the line that opens the test."""
     findings = []

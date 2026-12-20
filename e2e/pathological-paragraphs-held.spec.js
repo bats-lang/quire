@@ -4,9 +4,9 @@
 // the perf group (quire#1332): pathological.spec.js times the same chapter.
 
 import { test, expect } from './fixtures.js';
-import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock } from './helpers.js';
+import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome } from './helpers.js';
 import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
-import { arrange, closeSearch, goToResult, heldTools, openTimed, screens, searchFor, settled, where } from './pathological-steps.js';
+import { arrange, closeSearch, goToResult, heldTools, openHeld, openTimed, screens, searchFor, settled, where } from './pathological-steps.js';
 
 // Playwright's trace and screenshots snapshot the whole DOM at every action, 2 to 3 s on a long chapter (pathological.spec.js
 // says why): the trace keeps the actions and no snapshot, and a screenshot is taken for a failure only
@@ -175,40 +175,12 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     expect(errors).toEqual([]);
   });
 
-  // quire#1422: the rest of the chapter's build is held open by a seam the test releases: the page's clock is paused before the
-  // book is opened, so the browser's task between two slices of the build (a timer of the page's) does not come until the test
-  // runs the clock. While it is held the reader shows the first page and its text, answers a key, and says no count of pages
-  // (the place alone, "N in chapter"), with the chapter's paragraphs not all in the page; on release the count is filled in
-  // and all of them are. No time is read, so no machine's speed is in it
+  // quire#1422: the rest of the chapter's build is held open until the test runs the page's clock (openHeld, keyword: open held)
   test('while the rest of the chapter is held open: the first page and its text are shown, a key is answered, the count is pending', async ({ page }) => {
     test.setTimeout(240000);
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    const book = shortParagraphsBook();
-    await importFiles(page, [epubFile(book)], (await cards(page).count()) + 1);
-    await page.clock.install();
-    await pauseClock(page);
-    await card(page, book.title).click();
-    const paragraphs = () => page.evaluate(() => document.querySelectorAll('[role="document"] p').length);
-    await slow(bookPage(page)).toContainText('Short 0');
-    const held = await paragraphs();
-    expect(held, 'the first page is shown with some of the chapter in the page').toBeGreaterThan(0);
-    expect(held, 'the chapter is not all in the page while it is held').toBeLessThan(SHORT_PARAGRAPHS);
-    const place = async () => {
-      const text = (await indicator(page).textContent()).trim();
-      expect(text, 'no count of pages is stated while the chapter is held open').not.toMatch(/ of \d+ in chapter|% of chapter/);
-      const m = / (\d+) in chapter$/.exec(text);
-      expect(m, `the indicator says the place alone: "${text}"`).not.toBeNull();
-      return +m[1];
-    };
-    const before = await place();
-    await page.keyboard.press('ArrowRight');
-    await expect.poll(place, { message: 'the key is answered while the chapter is held open' }).toBeGreaterThan(before);
-    expect(await paragraphs(), 'still held after the key').toBeLessThan(SHORT_PARAGRAPHS);
-    // the release: the clock runs, the slices follow one another, and the count is filled in
-    await page.clock.resume();
-    await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
-    expect(await paragraphs(), 'the whole chapter is in the page after the release').toBeGreaterThanOrEqual(SHORT_PARAGRAPHS);
+    await openHeld(page, shortParagraphsBook(), slow, { firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS });
     expect(errors).toEqual([]);
   });
 

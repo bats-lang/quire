@@ -377,9 +377,9 @@ export async function readBook(page, opts, { asOpened = false } = {}) {
     when the title ends in one (the made books' chapters are "Chapter N",
     and so is a chapter the contents do not name), else the title */
 export async function place(page) {
-  // the chapter's pages are counted once it is all in the page (quire#1422): the place is read with its total
-  await expect(indicator(page)).toHaveText(/ of \d+ in (chapter|book)\s*$|% of chapter\s*$/);
-  const t = await indicator(page).textContent();
+  // the chapter's pages are counted once it is all in the page (quire#1422): the place is the one read that has its total (keyword: render-slice, quire#1508)
+  let t = '';
+  await expect.poll(async () => (t = await indicator(page).textContent())).toMatch(/ of \d+ in (chapter|book)\s*$|% of chapter\s*$/);
   const n = s => { const d = /(\d+)$/.exec(s); return d ? +d[1] : s; };
   // a spread shows two pages a screen, "pages 3–4 of 40": its place is
   // counted in screens, as a turn is
@@ -730,18 +730,6 @@ export async function showChrome(page, { again = true } = {}) {
     noted(page, 'showChrome', 'hidden', { why: 'the bars were up and hid while this waited: tapped again' });
     await showChrome(page, { again: false });
   }
-}
-
-export const STEP_TIMES = 5;
-export const STEP_ALLOWANCE_MS = 5000;
-
-export const LAYOUT_CAP_MS = 30000;
-export function layoutCapped(layoutMs) {
-  return Math.min(layoutMs, LAYOUT_CAP_MS);
-}
-
-export function stepExpectMs(layoutMs, floorMs = 15000) {
-  return Math.max(floorMs, STEP_TIMES * layoutCapped(layoutMs) + STEP_ALLOWANCE_MS);
 }
 
 // ---- the app's own timers, run on the fake clock (#657) ----

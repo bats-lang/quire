@@ -12,6 +12,8 @@ import {
   rawMouse, quiet, pinLocalHour,
 } from './helpers.js';
 import { requestsDone } from './quiet.js';
+import { held } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -498,17 +500,23 @@ test('a factory reset moves the library to the Trash and resets the settings, an
   await expect(cards(page)).toHaveCount(2);
 });
 
-// quire#1464: the auto theme is Night from 22:00 by the page's local time, so a test that read a colour before 22:00 and after it, on
-// a machine whose clock crossed it, saw the night colour where it expected the day one. Every test's page is held at noon when its
-// clock starts (e2e/fixtures.js, keyword: local hour); a test that needs another hour pins it with pinLocalHour (e2e/helpers.js),
-// which keeps the page's Date the real one, so what it writes agrees with the test's own
+// A test that needs an hour other than the fixtures' noon pins it with pinLocalHour, which keeps the page's Date the real one (quire#1464, keyword: local hour)
+async function pinnedHourTheme(page, hour, theme) {
+  await pinLocalHour(page, hour);
+  await start(page);
+  await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain(theme);
+  const before = Date.now();
+  const secondRead = held();
+  let after = null;
+  const read = await whileHeld('the page\'s Date was read before the runner\'s second read', () => page.evaluate(() => Date.now()),
+    { promise: secondRead.promise, release: () => { after = Date.now(); secondRead.release(); } });
+  expect(read, 'the page\'s Date is the real one: not before the runner\'s first read').toBeGreaterThanOrEqual(before);
+  expect(read, 'the page\'s Date is the real one: not after the runner\'s second read').toBeLessThanOrEqual(after);
+}
+
 for (const [hour, theme] of [[12, 'th-light'], [23, 'th-night']]) {
   test(`with the local hour pinned to ${hour}, auto is the ${theme} theme at any real time, and the page's Date is the real one (quire#1464)`, async ({ page }) => {
-    await pinLocalHour(page, hour);
-    await start(page);
-    await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain(theme);
-    const apart = await page.evaluate(real => Math.abs(Date.now() - real), Date.now());
-    expect(apart).toBeLessThan(10000);
+    await pinnedHourTheme(page, hour, theme);
   });
 }
 

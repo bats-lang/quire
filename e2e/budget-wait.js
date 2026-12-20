@@ -21,7 +21,7 @@ export const testBegan = (testInfo) => {
 };
 
 /** The time (Date.now() scale) at which the test's budget ends, less the margin; it follows `test.setTimeout`, which a test may call after it began. */
-export const budgetEnd = (testInfo) => testBegan(testInfo) + testInfo.timeout - BUDGET_MARGIN_MS;
+export const budgetEnd = (testInfo) => (testInfo.timeout ? testBegan(testInfo) + testInfo.timeout - BUDGET_MARGIN_MS : Infinity);
 
 /**
  * Waits until `ready()` gives a value other than undefined, woken by `subscribe(wake)` (an event: a file written, a capture ended; it returns the function
@@ -120,4 +120,11 @@ export async function eventOf(testInfo, emitter, event, what, failOn, where) {
 /** Calls `done(status, signal)` when the child has closed: the event a caller turns into a wait with `gate` or `untilEvent`. */
 export function whenEnded(child, done) {
   child.on('close', done);
+}
+
+/** An event the test holds open and lets go (quire#1494, keyword: event-order): `promise` settles only on `release()` */
+export function held() {
+  let release = null;
+  const promise = new Promise((resolve) => { release = resolve; });
+  return { promise, release };
 }

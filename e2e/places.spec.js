@@ -4,7 +4,7 @@
 // of a row whose whole is a way to its place.
 
 import { test, expect } from './fixtures.js';
-import { start, readBook, place, showChrome, chapters, control, dialog, selectText, selectionButton, bookPage } from './helpers.js';
+import { start, readBook, place, indicator, showChrome, chapters, chapterBody, control, dialog, selectText, selectionButton, bookPage } from './helpers.js';
 
 const book = { title: 'Where Things Are', author: 'Places Tests', rawChapters: chapters(3, 30) };
 const contentsRows = page => dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).locator('.tocline');
@@ -94,4 +94,48 @@ test('a highlight says where in the book it is, not only where its chapter start
   expect(within).toBeGreaterThan(heading);
   expect(within).toBeLessThan(34);
   expect(errors).toEqual([]);
+});
+
+test('a place is read from the text it was checked in (quire#1508)', async ({ page }) => {
+  await page.setContent('<p role="status" aria-label="Page">Chapter 1 · page 1 of 1 in chapter</p>');
+  const locator = Object.getPrototypeOf(indicator(page));
+  const read = locator.textContent;
+  // the next chapter's first slice lands between a check and a read, its count after (keyword: render-slice)
+  const shown = ['Chapter 2 · page 1 in chapter', 'Chapter 2 · page 1 of 32 in chapter'];
+  locator.textContent = async function (...args) {
+    if (shown.length) await this.evaluate((element, text) => { element.textContent = text; }, shown.shift());
+    return read.apply(this, args);
+  };
+  try {
+    expect(await place(page)).toEqual({ ch: 2, p: 1, t: 32 });
+  } finally {
+    locator.textContent = read;
+  }
+});
+
+test('a turn into a chapter made in slices shows that chapter uncounted, never the chapter before it (quire#1508)', async ({ page }) => {
+  // each text the indicator is given, with the chapter whose paragraphs the page holds at that moment (keyword: render-slice)
+  await page.addInitScript(() => {
+    window.__shown = [];
+    new MutationObserver(() => {
+      const status = [...document.querySelectorAll('[role="status"]')].find(e => e.getAttribute('aria-label') === 'Page');
+      const text = status ? status.textContent.trim() : '';
+      const held = /Para (\d+)\.\d+/.exec(document.body.textContent);
+      const last = window.__shown[window.__shown.length - 1];
+      if (text && (!last || last.text !== text)) window.__shown.push({ text, held: held ? +held[1] : 0 });
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  await start(page);
+  await readBook(page, { title: 'Turned Into Slices', author: 'Places Tests', rawChapters: [{ body: chapterBody(1, 1) }, { body: chapterBody(2, 400) }] });
+  const before = await place(page);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await place(page)).ch).not.toBe(before.ch);
+  const shown = await page.evaluate(() => window.__shown);
+  console.log(`the indicator's texts: ${shown.map(e => `${e.text} [page holds chapter ${e.held}]`).join(' | ')}`);
+  const uncounted = shown.filter(e => !/ of \d+ in chapter$/.test(e.text));
+  expect(uncounted.length).toBeGreaterThan(0);
+  for (const e of uncounted) {
+    expect(shown.slice(0, shown.indexOf(e)).filter(c => c.held === e.held && / of \d+ in chapter$/.test(c.text)), `a count of chapter ${e.held} shown before "${e.text}"`).toEqual([]);
+    expect(e.held, `"${e.text}" shown while the page holds the chapter before the turn`).not.toBe(shown[0].held);
+  }
 });
