@@ -167,7 +167,6 @@ test.describe('a click behind a task of the page', () => {
 
   test('a panel button clicked while the page is in a task opens its panel with no try failed (quire#1510)', async ({ page }) => {
     const errors = await reading(page, 'Modal Behind');
-    await showChrome(page);
     const log = attemptsOf(page);
     expect(log, 'the stall watch keeps the attempts of the page').not.toBeNull();
     let asked = 0;
@@ -190,7 +189,7 @@ test.describe('a click behind a task of the page', () => {
       release();
     };
     log.metrics = async (entry) => {
-      if (asked === 0 && entry.step === 'showChrome' && entry.attempt === 'wait' && entry.outcome) {
+      if (asked === 0 && entry.step === 'showChrome' && entry.attempt === 'wait' && entry.outcome === 'ok') {
         await evaluate(() => { setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', '/held-task', false); request.send(); }, 0); });
         await expect.poll(() => asked, { message: 'the page is in the held task', timeout: 0 }).toBe(1);
         holding = true;
