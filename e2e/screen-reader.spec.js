@@ -203,12 +203,7 @@ async function failureOf(check) {
   return null;
 }
 
-/**
- * The check of Contents, with Contents made inaccessible by `injection`, failed while it was (quire#1494, keyword: event-order): the injection is
- * held until the check ended, then undone; what it failed with is answered. A check that waited before it failed (a poll or a locator's wait:
- * Playwright's "Timeout ... exceeded" and its call log) did not fail by name, however soon it ended, so it fails here. `runner` is the runner's
- * clock across the check (heldClock)
- */
+/** The check of Contents fails by name while Contents is held inaccessible; `runner` is the runner's clock across it (keyword: event-order) */
 async function contentsFailedWhileInaccessible(contents, injection, check, runner) {
   const kept = await contents.evaluate(injection.make);
   const hold = held();
@@ -268,8 +263,7 @@ test('Virtual Screen Reader (simulation): a bar control made inaccessible fails 
   expect(errors).toEqual([]);
 });
 
-// The red of the test below (quire#1494, keyword: event-order): its own check of Contents held past its bound by a loaded runner (the runner's
-// clock reads 10001 ms late across it), with Contents still inaccessible
+// The red of the test below: its check of Contents held past its bound by a loaded runner (keyword: event-order)
 test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by name, on a runner that held the check past its bound (quire#1494)', async ({ page }) => {
   const errors = await start(page);
   await fourLevels(page);
@@ -281,8 +275,7 @@ test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by 
   expect(errors).toEqual([]);
 });
 
-// The red of the judgement below (quire#1494, keyword: event-order): a check of Contents that waits before it fails (a poll, here of
-// 100 ms) ends while Contents is held inaccessible, and well within any bound of time, yet it failed by a wait, not by name
+// The red of the judgement below: a check that waits before it fails, a poll of 100 ms, fails by a wait, not by name (keyword: event-order)
 test('Virtual Screen Reader (simulation): a check of Contents that waits before it fails is no failure by name (quire#1494)', async ({ page }) => {
   const errors = await start(page);
   await fourLevels(page);

@@ -758,19 +758,7 @@ export async function showChrome(page, { layoutMs = 0, again = true } = {}) {
 export const STEP_TIMES = 5;
 export const STEP_ALLOWANCE_MS = 5000;
 
-/** The longest layout a step waits for (#600). Every timeout that a layout
-    sets takes the layout through this bound (stepExpectMs, clickAllowanceMs,
-    and triesAllowanceMs), so a layout measured
-    longer than it is waited for only this long, and a test with a page that
-    stalls for a minute fails at this bound, not after twenty minutes.
-    Evidence: the largest layout measured for the giant text in columns on the
-    phone project is 3.5 s (bareFrameMs's first read, unloaded; 1.75 s warm,
-    layout-budget.js). Under CPU throttling 2.5 the largest layout attached to a
-    failing run is 2.6 s (a task of 2575 ms behind a click, the diagnosis
-    comment on #600). 30 s is 8.6 times the unloaded first read, and about 3.3 times
-    what that read would be at throttling 2.5 (9 s, if the layout scaled with
-    the throttle, as it is taken to here). The test of tests/layout-cap checks
-    the bound. */
+/** The longest layout a step waits for (#600), the bound of stepExpectMs, clickAllowanceMs and triesAllowanceMs; tests/layout-cap checks it (keyword: layout cap) */
 export const LAYOUT_CAP_MS = 30000;
 export function layoutCapped(layoutMs) {
   return Math.min(layoutMs, LAYOUT_CAP_MS);

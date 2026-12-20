@@ -81,14 +81,7 @@ export async function openTimed(page, opts, slow) {
   return elapsed;
 }
 
-/**
- * Opens the book `opts` with the rest of its chapter's build held open by the page's clock (quire#1422's Done-when 2; quire#1494, keyword: open
- * held): the clock is paused before the click, so the browser's task between two slices of the build (a timer of the page's) does not come until
- * the test runs the clock. While it is held the reader shows the first page and its text (`firstText`), answers a key, and states no count of
- * pages (the place alone, "N in chapter"), with the chapter's `paragraphs` not all in the page; on release the count is filled in and all of them
- * are. An opening is judged so, by what the reader shows while the rest is held, not by its milliseconds: no time is read, so no machine's
- * speed is in it. `runner` is the runner's clock across the held opening (heldClock: a red's reads late across it)
- */
+/** Opens `opts` with the rest of its chapter's build held by the paused page clock, judged by what the reader shows meanwhile (keyword: open held) */
 export async function openHeld(page, opts, slow, { firstText, paragraphs }, runner) {
   await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
   await page.clock.install();
@@ -112,7 +105,7 @@ export async function openHeld(page, opts, slow, { firstText, paragraphs }, runn
     await expect.poll(place, { message: 'the key is answered while the chapter is held open' }).toBeGreaterThan(before);
     expect(await inPage(), 'still held after the key').toBeLessThan(paragraphs);
   })();
-  // the release: the clock runs, the slices follow one another, and the count is filled in
+  // the release: the clock runs, the slices follow one another, and the count is filled in (keyword: open held)
   await page.clock.resume();
   await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
   expect(await inPage(), 'the whole chapter is in the page after the release').toBeGreaterThanOrEqual(paragraphs);

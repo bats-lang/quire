@@ -48,15 +48,7 @@ const MODES = ['pages', 'scrolled', 'columns'];
 // job's check named it EVIDENCE MISSING: failure capture.
 test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screenshot: 'only-on-failure' });
 
-/** The open budget: notes are [what, the app's ms, Chrome's ms for the
-    arrangement it laid out, or none for the arrangement shown now, the
-    whole-chapter counts at its first page]. The times are printed, not
-    judged: an opening is judged by what the reader shows while the rest of
-    its chapter is held open (openHeld, pathological-paragraphs-held.spec.js,
-    keyword: open held), and here by its whole-chapter counts, once after its
-    first page (countedBeforeFirstPage, layout-budget.js, keyword: open
-    work), the choice of an arrangement and the opening of one long
-    paragraph among them (quire#1508) */
+/** The open budget: the times are printed, not judged; an opening is judged by its whole-chapter counts (keyword: open work) */
 async function expectOpenBudget(page, notes) {
   // Chrome's time for the arrangement shown is taken last, after the turns the
   // test times: the copy it makes is garbage afterwards, and a collection must

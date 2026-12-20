@@ -94,20 +94,16 @@ function nested(testInfo, name, environment = {}, args = [], prepare = null) {
   return run;
 }
 
-/**
- * The quiet case held (quire#1494, keyword: event-order): run with QUIRE_NESTED_GO and no limit of its own (QUIRE_NESTED_TIMEOUT 0), it runs
- * until the file `go` is made in its directory, which `release()` does; so the job ends while it is held only when the monitor fails it.
- */
+/** The quiet case held until `release()` makes its `go` file (keyword: event-order) */
 function goHeld(run) {
   const hold = held();
   return { promise: hold.promise, release: () => { writeFileSync(join(run.directory, 'go'), ''); hold.release(); } };
 }
 
-/** The environment of a quiet case that is held until its `go` (goHeld) */
+/** The environment of a quiet case held until its `go` (goHeld, keyword: event-order) */
 const HELD_QUIET = { QUIRE_NESTED_GO: '1', QUIRE_NESTED_TIMEOUT: '0' };
 
-/** A job that the monitor ends (quire#1494, keyword: event-order): `step` must end while the quiet case is held; `runner` is the runner's clock
-    across it (heldClock: a red's reads late across it) */
+/** A job the monitor ends while the quiet case is held; `runner` is the runner's clock across it (keyword: event-order) */
 function endedWhileQuietHeld(message, run, step, runner) {
   return whileHeld(message, runner.across(step), goHeld(run));
 }
@@ -313,7 +309,7 @@ test('preflight: a browser whose trace ring cannot start fails the test before i
   expect(check.text).toMatch(/EVIDENCE MISSING: browser trace ring: Tracing.start failed/);
 });
 
-/** A watchdog killed in the middle of the run (quire#1494: `runner` is the runner's clock across the job's end, heldClock) */
+/** A watchdog killed in the middle of the run; `runner` is the runner's clock across the job's end (keyword: event-order) */
 async function watchdogKilled(testInfo, runner) {
   desktopOnly(testInfo);
   needRecorder();
@@ -337,7 +333,7 @@ test('heartbeat: a watchdog killed in the middle of the run fails the job while 
   await watchdogKilled(testInfo, heldClock(30001));
 });
 
-/** A ring stopped in the middle of the run (quire#1494: `runner` is the runner's clock across the job's end, heldClock) */
+/** A ring stopped in the middle of the run; `runner` is the runner's clock across the job's end (keyword: event-order) */
 async function ringStopped(testInfo, runner) {
   desktopOnly(testInfo);
   needRecorder();
@@ -363,7 +359,7 @@ test('heartbeat: a ring that is stopped in the middle of the run fails the job w
 // The monitor's end conditions that the tests above do not reach (Done when 2b): the watchdog goes quiet without dying, and the ring is on
 // and takes no events. The limits are shortened by the run's environment (QUIRE_FLIGHT_BEAT_STALE_MS, _RING_QUIET_MS), not waited for: the
 // condition and the code that ends the run are the real ones.
-/** A watchdog alive and quiet (quire#1494: `runner` is the runner's clock across the job's end, heldClock) */
+/** A watchdog alive and quiet; `runner` is the runner's clock across the job's end (keyword: event-order) */
 async function watchdogQuiet(testInfo, runner) {
   desktopOnly(testInfo);
   needRecorder();
@@ -433,7 +429,7 @@ test('heartbeat: the runner and the watchdog stopped together, for longer than t
   } finally { for (const pid of pids()) { try { kill(pid, 'SIGCONT'); kill(pid, 'SIGKILL'); } catch (gone) { /* it ended with the run */ } } run.child.kill('SIGKILL'); }
 });
 
-/** A ring on that takes no events (quire#1494: `runner` is the runner's clock across the job's end, heldClock) */
+/** A ring on that takes no events; `runner` is the runner's clock across the job's end (keyword: event-order) */
 async function ringSilent(testInfo, runner) {
   desktopOnly(testInfo);
   needRecorder();

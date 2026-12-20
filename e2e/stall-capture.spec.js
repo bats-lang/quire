@@ -156,10 +156,7 @@ async function frozen(pids, during) {
   }
 }
 
-/**
- * stop() returns with a capture of the test's own still running (quire#1494, keyword: event-order): the watch holds it among its captures while
- * `stop` runs and lets it go after. `runner` is the runner's clock across the step (heldClock: a red's reads late across it)
- */
+/** stop() returns with a capture of the test's own held running; `runner` is the runner's clock across it (keyword: event-order) */
 function stoppedWhileCaptureHeld(stallWatch, runner) {
   return whileHeld('stop() returned with a capture still running', runner.across(() => stallWatch.stop()), stallWatch.holdCapture());
 }
@@ -171,10 +168,7 @@ function loopHeld(page, stallWatch) {
   return { promise: hold.promise, release: () => { ending = ending || endLoop(page, stallWatch).then(() => hold.release()); return ending; } };
 }
 
-/**
- * The attempt on a looping page, the harvest of its log and the watch's evidence, taken while the page loops (quire#1494, keyword: event-order):
- * the loop is held until they have ended, then ended. `runner` is the runner's clock across the step (heldClock)
- */
+/** The attempt, the harvest and the evidence on a looping page, taken while the loop is held (keyword: event-order) */
 async function evidenceWhileLooping(page, stallWatch, log, loop, runner) {
   const step = async () => {
     await attempted(page, 'stuck', 1, async () => 'done');
@@ -1166,7 +1160,7 @@ test('teardown ends a gdb attached to a hung renderer: gdb lets go and the rende
   }
 });
 
-/** A frozen page's capture begun, then stop() (quire#1494): `runner` is the runner's clock across stop() (heldClock) */
+/** A frozen page's capture begun, then stop(); `runner` is the runner's clock across stop() (keyword: event-order) */
 async function teardownOfFrozen(page, browser, stallWatch, testInfo, runner) {
   desktopOnly(testInfo);
   stallWatch.state.cutOnPurpose = 'whole capture'; // the teardown here ends the whole capture, before it keeps anything: nothing of it is owed
@@ -1183,8 +1177,7 @@ test('teardown does not wait for a native capture to end: stop() returns within 
   await teardownOfFrozen(page, browser, stallWatch, testInfo, heldClock(0));
 });
 
-// The red of the test above (quire#1494, keyword: event-order): its own step, stop(), held past its bound by a loaded runner (the runner's clock
-// reads TEARDOWN_MOST_MS + 1501 ms late across it), with the test's capture still held
+// The red of the test above: stop() held past its bound by a loaded runner, the capture still held (keyword: event-order)
 test('teardown does not wait for a native capture to end, on a runner that held stop() past its bound (quire#1494)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   await teardownOfFrozen(page, browser, stallWatch, testInfo, heldClock(TEARDOWN_MOST_MS + 1501));
 });
@@ -1356,10 +1349,9 @@ test('taking the evidence never fails or hangs a test, and says why when it cann
   await evidenceOfLoop(page, stallWatch, testInfo, heldClock(0));
 });
 
-/** A page stuck in a loop: the attempt ends, its metrics are given or said to be unavailable, and the evidence is given, while it loops (quire#1494):
-    `runner` is the runner's clock across them (heldClock) */
+/** A page stuck in a loop: the attempt, its metrics and the evidence end while it loops; `runner` is the runner's clock (keyword: event-order) */
 async function evidenceOfLoop(page, stallWatch, testInfo, runner) {
-  await startLoopHeard(page, stallWatch, testInfo);   // the loop is running
+  await startLoopHeard(page, stallWatch, testInfo);
   const loop = loopHeld(page, stallWatch);
   try {
     const log = attemptsOf(page);
@@ -1374,8 +1366,7 @@ async function evidenceOfLoop(page, stallWatch, testInfo, runner) {
   }
 }
 
-// The red of the test above (quire#1494, keyword: event-order): its own step, the attempt, the harvest and the evidence, held past their limits by a
-// loaded runner (the runner's clock reads 6001 ms late across them), with the page still looping
+// The red of the test above: the attempt, the harvest and the evidence held past their limits by a loaded runner (keyword: event-order)
 test('taking the evidence of a looping page, on a runner that held it past its limits, ends while the page loops (quire#1494)', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
   await evidenceOfLoop(page, stallWatch, testInfo, heldClock(6001));
 });

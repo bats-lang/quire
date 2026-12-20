@@ -1459,10 +1459,7 @@ export function stallWatch(browser, testInfo) {
       if (!sessions.has(page)) sessions.set(page, page.context().newCDPSession(page));
       return sessions.get(page);
     },
-    /**
-     * A capture the test holds running (quire#1494, keyword: event-order): `{ promise, release }`, with the promise among the captures stop()
-     * waits for until `release()`, so a stop() that waited for every capture to end would not return while it is held.
-     */
+    /** A capture the test holds running, among those stop() waits for, until `release()` (keyword: event-order) */
     holdCapture() {
       const hold = held();
       running.add(hold.promise);
