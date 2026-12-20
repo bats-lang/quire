@@ -1,41 +1,20 @@
-// The giant-text tests wait on the page, not on a budget (quire#1494, keyword:
-// layout work; #600 and #1389 before it). Chrome lays the columns of a text of
-// 64 KiB or more out as one task after each change of the page (#423, #522),
-// and a step that follows it (a search, a selection, a click) is answered when
-// that task has ended, so on a loaded runner every step is later. The budget
-// was first made from a layout read and the time elapsed (#600, #1389), then
-// from the layouts counted at the cap: each grew with the work, which is a
-// runner's speed by another name. Now:
-//
-// * a step's wait ends when the page is in the state it waits for (its marks,
-//   its panel hidden, its indicator), with no limit of its own (timeout 0),
-//   so the test's ordinary timeout, the config's, is its only limit, as for
-//   every wait of budget-wait.js (quire#1445);
-// * a click waits for the page to answer first (pageAnswered: its next frame,
-//   which comes when the layout's task has ended), and is then given the
-//   helpers' ordinary allowance: no wait sized from a layout's time (the
-//   helpers that still size one are quire#1510).
+// The giant-text tests wait on the page: a step's wait ends when the page is in its state, the test's timeout its only limit (keyword: layout work)
 
 import { expect } from '@playwright/test';
-/** Ends when the page has drawn a frame after the task it is in, an event: a click made then is not behind a layout (quire#1494, keyword:
-    layout work) */
+/** Ends when the page has drawn a frame after the task it is in, so a click is not behind a layout (keyword: layout work) */
 export async function pageAnswered(page) {
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 }
 
-/**
- * Arms the page for its next click (quire#1494, keyword: open work): at the first frame after it that shows a page of the book (the reader's
- * document visible and its indicator saying the place in the chapter), the whole-chapter counts the reader had made (its data-counted,
- * quire#1450) are noted, beside the counts before the click. A chapter opens or is laid out again quickly when its first page needs no count of
- * the whole chapter (quire#1422, Moshe's rulings of 2026-12-12: "Chapters should open quickly, even if [we] haven't counted the pages", "user
- * responsiveness"): work counted, not a time, so a loaded runner, which makes every step later, changes nothing it judges.
- */
+/** Arms the page's next click: the whole-chapter counts are noted before it and at its first page's frame (keyword: open work) */
 export async function countAtFirstPage(page) {
   await page.evaluate(() => {
     const counted = () => Number(document.getElementById('reader').getAttribute('data-counted'));
     const notes = { before: counted(), atFirstPage: null };
     window.quireFirstPageCounts = notes;
     document.addEventListener('click', () => {
+      // the counts as the click comes: a face's count while the step was set up is not the step's (keyword: open work)
+      notes.before = counted();
       const frame = () => {
         const doc = document.querySelector('[role=document][aria-label=Page]');
         const place = document.getElementById('indicator-pages');
@@ -47,17 +26,14 @@ export async function countAtFirstPage(page) {
   });
 }
 
-/** The counts countAtFirstPage noted (before the click, at the first page) and the counts now, once the chapter was counted after the click
-    (data-counted past the count before it): it waits for the first page's frame and for the count, both events */
+/** The counts countAtFirstPage noted and the counts once the chapter was counted after the click (keyword: open work) */
 export async function countsAtFirstPage(page) {
   await expect.poll(() => page.evaluate(() => window.quireFirstPageCounts.atFirstPage), { timeout: 0 }).not.toBeNull();
   await expect.poll(() => page.evaluate(() => Number(document.getElementById('reader').getAttribute('data-counted')) > window.quireFirstPageCounts.before), { timeout: 0 }).toBe(true);
   return page.evaluate(() => ({ ...window.quireFirstPageCounts, now: Number(document.getElementById('reader').getAttribute('data-counted')) }));
 }
 
-/** Opening steps over their work (quire#1494, keyword: open work): notes are [what, counts]. A step counts the chapter once, after its first
-    page. The steps that still count it before their first page (quire#1508: choosing an arrangement, and the opening of one long paragraph)
-    are not given here: their assertions are quire#1508's, in its own change */
+/** Opening steps over their work: each counts the chapter once, after its first page (keyword: open work) */
 export function countedBeforeFirstPage(notes) {
   const over = [];
   for (const [what, counts] of notes) {

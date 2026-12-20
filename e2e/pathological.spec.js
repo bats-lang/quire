@@ -48,25 +48,16 @@ const MODES = ['pages', 'scrolled', 'columns'];
 // job's check named it EVIDENCE MISSING: failure capture.
 test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screenshot: 'only-on-failure' });
 
-/** The open budget: notes are [what, the app's ms, Chrome's ms for the
-    arrangement it laid out, or none for the arrangement shown now, the
-    whole-chapter counts at its first page, the ticket that owes the step its
-    order, if one does]. The times are printed, not judged: an opening is
-    judged by what the reader shows while the rest of its chapter is held
-    open (openHeld, pathological-paragraphs-held.spec.js, keyword: open
-    held), and here by its whole-chapter counts, once after its first page
-    (countedBeforeFirstPage, layout-budget.js, keyword: open work). A step
-    a ticket owes its order (quire#1508) is printed with its counts and
-    not judged here: its assertion is that ticket's (quire#1494) */
+/** The open budget: the times are printed, not judged; an opening is judged by its whole-chapter counts (keyword: open work) */
 async function expectOpenBudget(page, notes) {
   // Chrome's time for the arrangement shown is taken last, after the turns the
   // test times: the copy it makes is garbage afterwards, and a collection must
   // not fall in a turn
   const now = notes.some(([, , base]) => base === undefined) ? await bareFrameMs(page) : 0;
-  for (const [what, tookMs, measured, counts, owed] of notes) {
-    console.log(`${what}: ${Math.round(tookMs)} ms against Chrome's ${Math.round(measured === undefined ? now : measured)} ms to lay out and draw the same DOM; whole-chapter counts ${counts.before} before, ${counts.atFirstPage} at its first page, ${counts.now} after it${owed === undefined ? '' : `; its order is owed by ${owed}`}`);
+  for (const [what, tookMs, measured, counts] of notes) {
+    console.log(`${what}: ${Math.round(tookMs)} ms against Chrome's ${Math.round(measured === undefined ? now : measured)} ms to lay out and draw the same DOM; whole-chapter counts ${counts.before} before, ${counts.atFirstPage} at its first page, ${counts.now} after it`);
   }
-  expect.soft(countedBeforeFirstPage(notes.filter(([, , , , owed]) => owed === undefined).map(([what, , , counts]) => [what, counts])), 'the opening steps that counted the chapter before their first page, or not once').toEqual([]);
+  expect.soft(countedBeforeFirstPage(notes.map(([what, , , counts]) => [what, counts])), 'the opening steps that counted the chapter before their first page, or not once').toEqual([]);
 }
 
 // Measured before the mode is chosen, since an opening is laid out paged whatever mode follows it (quire#1237)
@@ -607,7 +598,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       await goToResult(page, slow);
       expect((await marks(page)).text).toBe(TAIL_WORD);
       await expect.poll(async () => (await where(page)).end).toBe(true);
-      await expectOpenBudget(page, [['opening', openMs, openBase, openCounts], [`choosing ${mode}`, arrangeMs, undefined, arrangeCounts, 'quire#1508']]);
+      await expectOpenBudget(page, [['opening', openMs, openBase, openCounts], [`choosing ${mode}`, arrangeMs, undefined, arrangeCounts]]);
       expect(errors).toEqual([]);
     });
   }
@@ -651,7 +642,7 @@ test.describe('one paragraph of a megabyte without a space', () => {
       await page.keyboard.press('End');
       await slow.poll(async () => (await where(page)).end).toBe(true);
       await slow(bookPage(page)).toContainText(TAIL_WORD);
-      await expectOpenBudget(page, [['opening', openMs, openBase, openCounts, 'quire#1508'], [`choosing ${mode}`, arrangeMs, undefined, arrangeCounts, 'quire#1508']]);
+      await expectOpenBudget(page, [['opening', openMs, openBase, openCounts], [`choosing ${mode}`, arrangeMs, undefined, arrangeCounts]]);
       expect(errors).toEqual([]);
     });
   }

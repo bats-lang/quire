@@ -61,7 +61,8 @@ export async function arrange(page, mode, slow) {
   // as the layout it follows
   await expect(page.locator('#typography-panel')).toHaveAttribute('data-hide', '1');
   await slow(readingSettings(page)).toBeHidden();
-  await expect.poll(() => indicator(page).textContent()).toMatch(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/);
+  // the count comes with the last slice (keyword: render-slice): the wait ends when it is shown, the test's timeout its only bound
+  await expect(indicator(page)).toHaveText(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/, { timeout: 0 });
   return Date.now() - started;
 }
 
@@ -82,15 +83,8 @@ export async function openTimed(page, opts, slow) {
   return elapsed;
 }
 
-/**
- * Opens the book `opts` with the rest of its chapter's build held open by the page's clock (quire#1422's Done-when 2; quire#1494, keyword: open
- * held): the clock is paused before the click, so the browser's task between two slices of the build (a timer of the page's) does not come until
- * the test runs the clock. While it is held the reader shows the first page and its text (`firstText`), answers a key, and states no count of
- * pages (the place alone, "N in chapter"), with the chapter's `paragraphs` not all in the page, all through whileHeld (event-order.js); on release
- * the count is filled in and all of them are. An opening is judged so, by what the reader shows while the rest is held, not by its milliseconds: no time is read, so no machine's
- * speed is in it. `runner` is the runner's clock across the held opening (heldClock: a red's reads late across it)
- */
-export async function openHeld(page, opts, slow, { firstText, paragraphs }, runner) {
+/** Opens `opts` with the rest of its chapter's build held by the paused page clock, judged by what the reader shows meanwhile (keyword: open held) */
+export async function openHeld(page, opts, slow, { firstText, paragraphs }) {
   await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
   await page.clock.install();
   await pauseClock(page);
@@ -103,7 +97,7 @@ export async function openHeld(page, opts, slow, { firstText, paragraphs }, runn
     expect(found, `the indicator says the place alone: "${text}"`).not.toBeNull();
     return Number(found[1]);
   };
-  await whileHeld('the first page and a key answered while the rest of the chapter was held', runner.across(async () => {
+  await whileHeld('the first page and a key answered while the rest of the chapter was held', async () => {
     await card(page, opts.title).click();
     await slow(bookPage(page)).toContainText(firstText);
     const held = await inPage();
@@ -113,8 +107,7 @@ export async function openHeld(page, opts, slow, { firstText, paragraphs }, runn
     await page.keyboard.press('ArrowRight');
     await expect.poll(place, { message: 'the key is answered while the chapter is held open' }).toBeGreaterThan(before);
     expect(await inPage(), 'still held after the key').toBeLessThan(paragraphs);
-  }), { promise: build.promise, release: async () => { await page.clock.resume(); build.release(); } });
-  // the release ran the clock: the slices follow one another, and the count is filled in
+  }, { promise: build.promise, release: async () => { await page.clock.resume(); build.release(); } });
   await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
   expect(await inPage(), 'the whole chapter is in the page after the release').toBeGreaterThanOrEqual(paragraphs);
 }

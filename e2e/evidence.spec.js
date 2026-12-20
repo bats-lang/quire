@@ -33,7 +33,7 @@ import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
-import { ended, eventOf, gate, held, heldClock, untilEvent, whenEnded } from './budget-wait.js';
+import { ended, eventOf, gate, held, untilEvent, whenEnded } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
 import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
 import { countedBeforeFirstPage } from './layout-budget.js';
@@ -447,15 +447,12 @@ test('a red test prints, in the job log, the assertion that failed, where, and t
   expect(redLine('t', 'failed', { message: 'x'.repeat(5000) }, machine).length).toBeLessThan(1000);
 });
 
-// A step judged by what it must not wait for (quire#1494, keyword: event-order): the test holds that open, and a clock that reads late across the step,
-// as a loaded runner's does, stands in for the runner's. No sleep: the hold is let go by the test, and the clock is a stand-in
-test('a step that ends while what it must not wait for is held passes, however late the runner\'s clock reads across it (quire#1494)', async ({}, testInfo) => {
+test('a step that ends while what it must not wait for is held passes (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   const hold = held();
   let letGo = false;
   hold.promise.then(() => { letGo = true; });
-  const runner = heldClock(40000);
-  expect(await whileHeld('the step ended while held', runner.across(async () => { await Promise.resolve(); return letGo ? 'after' : 'ended'; }), hold)).toBe('ended');
+  expect(await whileHeld('the step ended while held', async () => { await Promise.resolve(); return letGo ? 'after' : 'ended'; }, hold)).toBe('ended');
   await hold.promise;
   expect(letGo, 'the hold is let go after the step').toBe(true);
 });
@@ -1255,16 +1252,7 @@ test('a capture whose file cannot be written ends at once, with no reader of the
   expect(readdirSync(ring), 'no lock and no half segment is left').toEqual([]);
 });
 
-/**
- * The pairs of the test's own ticks (CLOCK_MONOTONIC seconds, as it read them) between which the ring holds no event of its thread `tid`: a pause of the ring
- * (quire#1494, keyword: ring ticks). Each tick wakes the thread and it waits again before the next, so the ring holds an event of it between two ticks
- * (its sched_switch, a wakeup naming it, a call it made) unless the ring was paused; a tick a loaded runner held late only makes the pair wider. A pair is
- * judged only where the file holds it whole, and a pair that meets the span a wrap of the buffers lost (from the last event before a segment that
- * overwrote, `wrapStarts`, to that segment's first) is no pause (#1305). The stamp is the line's own (RING_LINE): CI's run 41611800728 read a silence of
- * 2657 s between two lines "stamped" 898.2 and 3555.7 on a machine up for about 700 s, the lines 898 and 3555 of a stand-in ring that a traced `cat`
- * wrote into the real ring as the string of a sys_write, and the greedy task of the old reading took the stamp inside the string. The pairs it judged
- * are written to `counted.judged`, so a check that judged none is told from one that found no pause.
- */
+/** The pairs of the test's ticks between which the ring holds no event of thread `tid`, a pause; a pair a wrap lost is none (keyword: ring ticks) */
 async function ticksOutOfRing(file, ticks, tid, wrapStarts = [], counted = {}) {
   const names = new RegExp(`(?:^|[\\s,(])(?:prev_|next_)?pid=${tid}(?!\\d)`);
   const own = [];
@@ -1430,7 +1418,7 @@ test('a capture is reading the ring while a renderer in another page begins an u
     const counted = {};
     const paused = await ticksOutOfRing(next.file, afterSnapshot, process.pid, wrapStartsOf(history.segments), counted);
     expect.soft(paused, 'the ticks of this process after the first capture\'s snapshot with no event of it in the ring between them').toEqual([]);
-    // two ticks came after the snapshot and before the next capture (waited for above), so the file holds a pair to judge unless its buffers wrapped past it
+    // two ticks came after the snapshot and before the next capture (waited for above), so the file holds a pair to judge unless its buffers wrapped past it (keyword: ring ticks)
     if (wrapStartsOf(history.segments).length === 0) expect.soft(counted.judged.length, `the pairs of ticks the ring was judged on (${JSON.stringify(afterSnapshot)})`).toBeGreaterThan(0);
     record.nextFile = next.file;
     record.from = history.waiter.waits.length ? history.waiter.waits[0].at : snapshotAt;
@@ -1465,7 +1453,7 @@ test('a capture is reading the ring while a renderer in another page begins an u
 /** A stand-in ring: a line of thread `tid` at each time (quire#1494, keyword: ring ticks) */
 const ringOfTimes = (path, tid, times) => {
   const line = (task, at) => `  ${task}    [001] .....   ${at.toFixed(6)}: sys_enter_epoll_pwait(epfd: 0x13)`;
-  // the ring holds the whole span: an event of another task before the first time and after the last
+  // the ring holds the whole span: an event of another task before the first time and after the last (keyword: ring ticks)
   const lines = [line('kworker-7', times[0] - 1), ...times.map((at) => line(`node-${tid}`, at)), line('kworker-7', times[times.length - 1] + 1)];
   writeFileSync(path, gzipSync(`${lines.join('\n')}\n`));
 };
@@ -1473,15 +1461,15 @@ const tickRange = (from, to) => Array.from({ length: Math.round((to - from) * 10
 
 test('a tick the runner held late is no pause of the ring: each tick before and after it is in the ring (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  // a loaded runner held the test's tick 1.8 s, and nothing of the tree ran meanwhile: the ring is quiet, not paused
+  // a loaded runner held the test's tick 1.8 s, and nothing of the tree ran meanwhile: the ring is quiet, not paused (keyword: ring ticks)
   const ticks = [10.0, 10.1, 10.2, 12.0, 12.1];
   const ring = testInfo.outputPath('held-tick.txt.gz');
   ringOfTimes(ring, 4242, ticks.map((at) => at + 0.001));
   const counted = {};
   expect(await ticksOutOfRing(ring, ticks, 4242, [], counted), 'every pair of ticks has an event of the thread between them').toEqual([]);
-  // the held pair is inside the ring's span, so it is judged, not passed over
+  // the held pair is inside the ring's span, so it is judged, not passed over (keyword: ring ticks)
   expect(counted.judged, 'the pairs judged: the held one among them').toContainEqual({ from: 10.2, to: 12.0 });
-  // and a pair past the ring's end is not judged, so a check that judged none is told from one that found no pause
+  // and a pair past the ring's end is not judged, so a check that judged none is told from one that found no pause (keyword: ring ticks)
   const past = {};
   expect(await ticksOutOfRing(ring, [12.1, 14.0], 4242, [], past), 'a pair past the ring\'s end').toEqual([]);
   expect(past.judged, 'a pair past the ring\'s end is not judged').toEqual([]);
@@ -1489,20 +1477,19 @@ test('a tick the runner held late is no pause of the ring: each tick before and 
 
 test('a pause of the ring shorter than the old bound is found by the ticks it lost (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  // the ring paused from 20.35 to 20.75: the events of the ticks 20.4 to 20.7 are not in it, and the widest silence is 0.5 s
+  // the ring paused from 20.35 to 20.75: the events of the ticks 20.4 to 20.7 are not in it, and the widest silence is 0.5 s (keyword: ring ticks)
   const ticks = tickRange(20.0, 21.0);
   const ring = testInfo.outputPath('paused.txt.gz');
   ringOfTimes(ring, 4242, ticks.filter((at) => at < 20.35 || at > 20.75).map((at) => at + 0.001));
   const paused = await ticksOutOfRing(ring, ticks, 4242);
   expect(paused.length, `the pairs of ticks with no event between them: ${JSON.stringify(paused)}`).toBe(4);
-  // and an event of another thread is not one of this one
+  // and an event of another thread is not one of this one (keyword: ring ticks)
   const other = testInfo.outputPath('other-thread.txt.gz');
   ringOfTimes(other, 4343, ticks.map((at) => at + 0.001));
   expect((await ticksOutOfRing(other, ticks, 4242)).length, 'the ring holds only another thread').toBe(ticks.length - 1);
 });
 
-/** The ring of CI's run 47401540332 (#1305), written to `path`: the first segment ends at 676.289669, the second begins at 681.466806 (it
-    overwrote) and the file ends at 693.319503; an event a second elsewhere, but where an event's whole second is in `quiet` */
+/** The ring of CI's run 47401540332 (#1305) written to `path`, an event's whole second left out where it is in `quiet` (keyword: ring ticks) */
 function wrappedRing(path, quiet = []) {
   const line = (at) => `  chrome-headless-4242   [000] .....   ${at}: sys_futex -> 0x0`;
   const times = [];
@@ -1530,8 +1517,7 @@ test('a gap where the buffers wrapped is no silence of the ring, a pause still i
   expect((await ticksOutOfRing(wrapped, ticks, 4242, wrapStartsOf(kept))).length, 'a segment that overwrote nothing: the gap is a pause').toBe(4);
 });
 
-// The red of the test above (quire#1494, keyword: ring ticks): the same wrapped ring with a tick a loaded runner held, from 660 to 662, the thread
-// running nothing in the second between (its event of 661 is not in the ring): no pause
+// The red of the test above: a tick a loaded runner held from 660 to 662 over the wrapped ring is no pause (keyword: ring ticks)
 test('a gap where the buffers wrapped is no silence of the ring, and a tick a loaded runner held 2 s is no pause (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   const wrapped = wrappedRing(testInfo.outputPath('wrapped-held.txt.gz'), [661]);

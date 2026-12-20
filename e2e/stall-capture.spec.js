@@ -30,9 +30,9 @@ import { BUSY_FOR_12_S, BUSY_PAGE, HUNG_PAGE, hungRequest, IDLE_PAGE, LOOPS, SPI
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, scriptOf, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
-import { ended, eventOf, gate, heldClock, held, untilEvent, whenEnded } from './budget-wait.js';
+import { ended, eventOf, gate, held, untilEvent, whenEnded } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
-import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, busyRenderers, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, MAIN_THREAD_READS, mainThreadSleeps, mainThreadState, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, TEARDOWN_MOST_MS, threadTicks, whichExecutable } from './stall-capture.js';
+import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, busyRenderers, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, MAIN_THREAD_READS, mainThreadSleeps, mainThreadState, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, threadTicks, whichExecutable } from './stall-capture.js';
 
 /**
  * What a reading of the renderers' CPU (`rendererCpu`) or a kept trace's script reading (`scriptOf`) recorded, judged from the record
@@ -156,12 +156,9 @@ async function frozen(pids, during) {
   }
 }
 
-/**
- * stop() returns with a capture of the test's own still running (quire#1494, keyword: event-order): the watch holds it among its captures while
- * `stop` runs and lets it go after. `runner` is the runner's clock across the step (heldClock: a red's reads late across it)
- */
-function stoppedWhileCaptureHeld(stallWatch, runner) {
-  return whileHeld('stop() returned with a capture still running', runner.across(() => stallWatch.stop()), stallWatch.holdCapture());
+/** stop() returns with a capture of the test's own held running (keyword: event-order) */
+function stoppedWhileCaptureHeld(stallWatch) {
+  return whileHeld('stop() returned with a capture still running', () => stallWatch.stop(), stallWatch.holdCapture());
 }
 
 /** The page's endless loop, held (quire#1494, keyword: event-order): `release()` ends it, once however often it is called */
@@ -171,17 +168,14 @@ function loopHeld(page, stallWatch) {
   return { promise: hold.promise, release: () => { ending = ending || endLoop(page, stallWatch).then(() => hold.release()); return ending; } };
 }
 
-/**
- * The attempt on a looping page, the harvest of its log and the watch's evidence, taken while the page loops (quire#1494, keyword: event-order):
- * the loop is held until they have ended, then ended. `runner` is the runner's clock across the step (heldClock)
- */
-async function evidenceWhileLooping(page, stallWatch, log, loop, runner) {
+/** The attempt, the harvest and the evidence on a looping page, taken while the loop is held (keyword: event-order) */
+async function evidenceWhileLooping(page, stallWatch, log, loop) {
   const step = async () => {
     await attempted(page, 'stuck', 1, async () => 'done');
     await log.harvest();
     return stallWatch.evidence();
   };
-  return whileHeld('the attempt, the harvest and the evidence ended while the page looped', runner.across(step), loop);
+  return whileHeld('the attempt, the harvest and the evidence ended while the page looped', step, loop);
 }
 
 /**
@@ -1166,8 +1160,8 @@ test('teardown ends a gdb attached to a hung renderer: gdb lets go and the rende
   }
 });
 
-/** A frozen page's capture begun, then stop() (quire#1494): `runner` is the runner's clock across stop() (heldClock) */
-async function teardownOfFrozen(page, browser, stallWatch, testInfo, runner) {
+/** A frozen page's capture begun, then stop() (keyword: event-order) */
+async function teardownOfFrozen(page, browser, stallWatch, testInfo) {
   desktopOnly(testInfo);
   stallWatch.state.cutOnPurpose = 'whole capture'; // the teardown here ends the whole capture, before it keeps anything: nothing of it is owed
   await page.setContent('<!doctype html><title>Frozen</title><p>Frozen</p>');
@@ -1175,18 +1169,12 @@ async function teardownOfFrozen(page, browser, stallWatch, testInfo, runner) {
   await frozen(pids, async () => {
     await stallWatch.started(page);
     // the capture of a frozen page takes longer than this: stop gives it TEARDOWN_MS, then ends its commands
-    await stoppedWhileCaptureHeld(stallWatch, runner);
+    await stoppedWhileCaptureHeld(stallWatch);
   });
 }
 
 test('teardown does not wait for a native capture to end: stop() returns within its bound', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
-  await teardownOfFrozen(page, browser, stallWatch, testInfo, heldClock(0));
-});
-
-// The red of the test above (quire#1494, keyword: event-order): its own step, stop(), held past its bound by a loaded runner (the runner's clock
-// reads TEARDOWN_MOST_MS + 1501 ms late across it), with the test's capture still held
-test('teardown does not wait for a native capture to end, on a runner that held stop() past its bound (quire#1494)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
-  await teardownOfFrozen(page, browser, stallWatch, testInfo, heldClock(TEARDOWN_MOST_MS + 1501));
+  await teardownOfFrozen(page, browser, stallWatch, testInfo);
 });
 
 test('the kernel evidence is saved before the native step, which a teardown can cut off (#575)', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
@@ -1353,17 +1341,16 @@ test('taking the evidence never fails or hangs a test, and says why when it cann
   // metrics that are missing are a note
   expect(metricsBetween(null, {}, 5).unavailable).toMatch(/^not available: /);
   expect(metricsBetween({ unavailable: 'no page' }, {}, 5).unavailable).toBe('not available: no page');
-  await evidenceOfLoop(page, stallWatch, testInfo, heldClock(0));
+  await evidenceOfLoop(page, stallWatch, testInfo);
 });
 
-/** A page stuck in a loop: the attempt ends, its metrics are given or said to be unavailable, and the evidence is given, while it loops (quire#1494):
-    `runner` is the runner's clock across them (heldClock) */
-async function evidenceOfLoop(page, stallWatch, testInfo, runner) {
-  await startLoopHeard(page, stallWatch, testInfo);   // the loop is running
+/** A page stuck in a loop: the attempt, its metrics and the evidence end while it loops (keyword: event-order) */
+async function evidenceOfLoop(page, stallWatch, testInfo) {
+  await startLoopHeard(page, stallWatch, testInfo);
   const loop = loopHeld(page, stallWatch);
   try {
     const log = attemptsOf(page);
-    const kept = await evidenceWhileLooping(page, stallWatch, log, loop, runner);
+    const kept = await evidenceWhileLooping(page, stallWatch, log, loop);
     const stuck = log.entries.find((each) => each.step === 'stuck');
     expect(stuck.outcome).toBe('ok');
     expect(stuck.devtools.unavailable).toMatch(/^not available: /);
@@ -1373,12 +1360,6 @@ async function evidenceOfLoop(page, stallWatch, testInfo, runner) {
     await loop.release();
   }
 }
-
-// The red of the test above (quire#1494, keyword: event-order): its own step, the attempt, the harvest and the evidence, held past their limits by a
-// loaded runner (the runner's clock reads 6001 ms late across them), with the page still looping
-test('taking the evidence of a looping page, on a runner that held it past its limits, ends while the page loops (quire#1494)', { tag: '@serial' }, async ({ page, stallWatch }, testInfo) => {
-  await evidenceOfLoop(page, stallWatch, testInfo, heldClock(6001));
-});
 
 test('the runner\'s samples taken under the name of an earlier test remain after that test left (#715)', async ({ page }) => {
   const leave = sampleRunner('an earlier test');

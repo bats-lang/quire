@@ -106,8 +106,6 @@ const FALLBACK_MS = 10000;              // eu-stack, pstack: each, when gdb gave
 // stop() waits this long for captures still running (the native step can
 // outlast the test); what they found by then is already written (`save`)
 export const TEARDOWN_MS = 10000;
-// and stop() then ends their commands (at most HELPER_MS) and waits 1.5 s more
-export const TEARDOWN_MOST_MS = TEARDOWN_MS + HELPER_MS + 1500;
 
 /**
  * The room a test's budget is given for the kernel ring's snapshot, which has no limit of its own since quire#1445 (it waits for the ring lock and reads the whole
@@ -1459,10 +1457,7 @@ export function stallWatch(browser, testInfo) {
       if (!sessions.has(page)) sessions.set(page, page.context().newCDPSession(page));
       return sessions.get(page);
     },
-    /**
-     * A capture the test holds running (quire#1494, keyword: event-order): `{ promise, release }`, with the promise among the captures stop()
-     * waits for until `release()`, so a stop() that waited for every capture to end would not return while it is held.
-     */
+    /** A capture the test holds running, among those stop() waits for, until `release()` (keyword: event-order) */
     holdCapture() {
       const hold = held();
       running.add(hold.promise);

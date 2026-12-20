@@ -3,8 +3,9 @@
 // small chapter and on a large one alike. No clock: what ran before the first frame is counted.
 
 import { test, expect } from './fixtures.js';
-import { start, readBook, chapters, bookPage, dialog, openSettings } from './helpers.js';
+import { start, readBook, chapters, bookPage, dialog, openSettings, openReadingSettings } from './helpers.js';
 import { timersDrained } from './quiet.js';
+import { countAtFirstPage, countsAtFirstPage, countedBeforeFirstPage } from './layout-budget.js';
 
 const counted = page => page.locator('#reader').getAttribute('data-counted').then(Number);
 
@@ -14,16 +15,28 @@ for (const [name, paragraphs] of [['small', 5], ['large', 4000]]) {
     await start(page);
     await readBook(page, { title: `Faces ${name}`, author: 'Font Tests', rawChapters: chapters(1, paragraphs) });
     await openSettings(page);
-    const before = await counted(page);
-    // the count as of the first frame after the click: a frame callback asked in the click's capture phase
+    // the count as the click comes and as of the first frame after it: a frame callback asked in the click's capture phase (keyword: late-font)
     await page.evaluate(() => {
+      window.countedAtClick = null;
       window.countedAtFrame = null;
       document.addEventListener('click', () => {
+        window.countedAtClick = Number(document.getElementById('reader').getAttribute('data-counted'));
         requestAnimationFrame(() => { window.countedAtFrame = Number(document.getElementById('reader').getAttribute('data-counted')); });
       }, { capture: true, once: true });
     });
+    // a face that arrives counts the chapter again; the test makes it arrive before the tap and waits for it, so it is not the tap's (keyword: late-font)
+    const opened = await counted(page);
+    await page.evaluate(async () => {
+      const face = new FontFace('Literata', 'url(inter-latin.woff2)', { weight: '123', style: 'oblique 3deg' });
+      const done = new Promise(resolve => document.fonts.addEventListener('loadingdone', resolve, { once: true }));
+      document.fonts.add(face);
+      await face.load();
+      await done;
+    });
+    await expect.poll(() => counted(page), { timeout: 0, message: 'the face that arrived counts the chapter again' }).toBeGreaterThan(opened);
     await dialog(page, 'Reading settings').getByRole('button', { name: 'Inter', exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.countedAtFrame), { timeout: 0 }).not.toBeNull();
+    const before = await page.evaluate(() => window.countedAtClick);
     const atFrame = await page.evaluate(() => window.countedAtFrame);
     console.log(`${name}: counted ${before} before the tap, ${atFrame} at the first frame, ${await counted(page)} now`);
     // a chapter of a few nodes is laid out whole at once (it is one slice, and counting it is short); a chapter of many is
@@ -33,27 +46,27 @@ for (const [name, paragraphs] of [['small', 5], ['large', 4000]]) {
   });
 }
 
-// quire#1450 item 3: a face that arrives and is not one the layout holds does not count the chapter again; the reading font's own
-// face does. The page's FontFaceSet is given a face of a family by the test (a data URL of the app's own font), and the test waits for
-// the loadingdone it makes (an event, no clock) and a frame, then reads what was counted.
-for (const [family, reading, counts] of [['Literata', 'Inter', false], ['Inter', 'Inter', true]]) {
+// made: the test makes the face, so a family with a space reaches the app in quotes, as a FontFace gives it (keyword: late-font)
+for (const [family, reading, counts, made] of [['Literata', 'Inter', false, false], ['Atkinson Hyperlegible', 'Inter', false, false], ['Quire Unused Face', 'Inter', false, false], ['QuireUnused', 'Inter', false, false], ['Atkinson Hyperlegible', 'Atkinson', true, true], ['Inter', 'Inter', true, false]]) {
   test(`a ${family} face that arrives while ${reading} is the reading font ${counts ? 'counts' : 'does not count'} the chapter again (quire#1450)`, async ({ page }) => {
     await start(page);
     await readBook(page, { title: 'Late face', author: 'Font Tests', rawChapters: chapters(1, 5) });
     await openSettings(page);
     await dialog(page, 'Reading settings').getByRole('button', { name: reading, exact: true }).click();
     await expect(bookPage(page)).toBeVisible();
-    // every face the settings' tap brought has arrived: the set is idle before the face under test is added
+    // every face the settings' tap brought has arrived before the face under test is added (keyword: late-font)
     await page.evaluate(() => document.fonts.ready);
     const before = await counted(page);
-    await page.evaluate(async family => {
-      const face = new FontFace(family, 'url(inter-latin.woff2)', { weight: '123', style: 'oblique 3deg' });
+    await page.evaluate(async ([family, made]) => {
+      // the sheet loads its own faces of the fonts it names, so a face of the page not loaded yet is used where there is one (keyword: late-font)
+      const own = made ? undefined : [...document.fonts].find(other => other.family === family && other.status === 'unloaded');
+      const face = own || new FontFace(family, 'url(inter-latin.woff2)', { weight: '123', style: 'oblique 3deg' });
       const done = new Promise(resolve => document.fonts.addEventListener('loadingdone', resolve, { once: true }));
-      document.fonts.add(face);
+      if (!own) document.fonts.add(face);
       await face.load();
       await done;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    }, family);
+    }, [family, made]);
     const after = await counted(page);
     console.log(`${family} face: counted ${before} before it arrived, ${after} after`);
     if (counts) expect(after, 'whole-chapter counts after the face arrived').toBeGreaterThan(before);
@@ -95,4 +108,36 @@ test('large chapter: no whole-chapter count runs before the first frame in a fac
   console.log(`arrive: counted ${before} before the tap, ${tapped} after its count, ${arrival} as the face arrived, ${frame} at the first frame after, ${await counted(page)} now`);
   expect(arrival, 'nothing counted between the tap\'s count and the arrival').toBe(tapped);
   expect(frame, 'whole-chapter counts before the first frame in the face that arrived').toBe(arrival);
+});
+
+// A face's count that comes between the arming of countAtFirstPage and a step's click is not the step's (keyword: open work)
+test('a count of a face that arrives before a step is not the step\'s (quire#1508)', async ({ page }) => {
+  test.setTimeout(240000);
+  await start(page);
+  await readBook(page, { title: 'Faces before a step', author: 'Font Tests', rawChapters: chapters(1, 4000) });
+  await openSettings(page);
+  await dialog(page, 'Reading settings').getByRole('button', { name: 'Inter', exact: true }).click();
+  // every face the tap brought has arrived and what it began has ended (keyword: open work)
+  await page.evaluate(() => document.fonts.ready);
+  await timersDrained(page, { timeout: 120000 });
+  await openReadingSettings(page, 'Page');
+  await countAtFirstPage(page);
+  const armed = await counted(page);
+  // a face of the reading font arrives and its count is made, after the arming and before the click (keyword: open work)
+  await page.evaluate(async () => {
+    const face = new FontFace('Inter', 'url(inter-latin.woff2)', { weight: '123', style: 'oblique 3deg' });
+    const done = new Promise(resolve => document.fonts.addEventListener('loadingdone', resolve, { once: true }));
+    document.fonts.add(face);
+    await face.load();
+    await done;
+  });
+  await expect.poll(() => counted(page), { timeout: 0, message: 'the face that arrived counts the chapter again' }).toBeGreaterThan(armed);
+  await page.evaluate(() => {
+    const button = [...document.querySelectorAll('#typography-panel [aria-label="Pages on screen"] button')].find(candidate => candidate.textContent === 'Two');
+    button.click();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  const counts = await countsAtFirstPage(page);
+  console.log(`face before a step: counted ${armed} as armed, ${counts.before} noted before the click, ${counts.atFirstPage} at its first page, ${counts.now} after it`);
+  expect(countedBeforeFirstPage([['choosing columns', counts]]), 'the step counted the chapter before its first page, or not once').toEqual([]);
 });
