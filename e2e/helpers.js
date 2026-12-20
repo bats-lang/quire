@@ -594,17 +594,13 @@ export async function bareFrameMs(page) {
   });
 }
 
-/** Leaves the reader for the library, through its back arrow (in the
-    bars, which a page turn or a jump can take down: bringing them
-    up and clicking are tried again together, as clickControl does).
-    Each click is made once the page has answered (keyword: page answered) */
+/** Leaves the reader for the library through its back arrow, the bars and the click tried again together (keyword: event-wait) */
 const BACK_CLICK_MS = 2000;
 const BACK_TRIES_MS = 20000;
 export async function toLibrary(page) {
   const started = Date.now();
   for (let attempt = 1; ; attempt++) {
     try {
-      // each try is noted (#600): how long the bars took and why it was tried again
       await attempted(page, 'toLibrary', attempt, async (note) => {
         const barsAt = Date.now();
         await showChrome(page);
@@ -630,7 +626,7 @@ export async function toLibrary(page) {
   await expect(libraryShown(page)).toBeVisible();
 }
 
-/** Ends when the page has drawn a frame after the task it is in, an event, noted as a try of its own (keyword: page answered, quire#1510) */
+/** A frame after the task the page is in, noted as a try (keyword: event-wait, quire#1510) */
 export async function answered(page, step, attempt) {
   await attempted(page, step, `${attempt} answered`, () => framesPassed(page));
 }
@@ -721,7 +717,6 @@ export async function showChrome(page, { again = true } = {}) {
       }
     });
   }
-  // the bars come up when the page's task ends (#600): the wait begins once the page has answered (keyword: page answered)
   // Bars that were up when this began hide 5 s after they came up (keyword:
   // chrome timer, `_chrome_set` in quire.bats), and a wait that began just
   // before that never sees them again: it taps once more, as a fresh call (#932)
@@ -735,6 +730,18 @@ export async function showChrome(page, { again = true } = {}) {
     noted(page, 'showChrome', 'hidden', { why: 'the bars were up and hid while this waited: tapped again' });
     await showChrome(page, { again: false });
   }
+}
+
+export const STEP_TIMES = 5;
+export const STEP_ALLOWANCE_MS = 5000;
+
+export const LAYOUT_CAP_MS = 30000;
+export function layoutCapped(layoutMs) {
+  return Math.min(layoutMs, LAYOUT_CAP_MS);
+}
+
+export function stepExpectMs(layoutMs, floorMs = 15000) {
+  return Math.max(floorMs, STEP_TIMES * layoutCapped(layoutMs) + STEP_ALLOWANCE_MS);
 }
 
 // ---- the app's own timers, run on the fake clock (#657) ----
@@ -815,7 +822,6 @@ export async function expectChapter(page, title, { timeout = 10000 } = {}) {
 
 /** Clicks the bottom bar's control name, bringing the bars up first (reader acts, layout: tried again together) */
 export async function clickControl(page, name) {
-  // each read and click is made once the page has answered (keyword: page answered, quire#1510)
   // A click that timed out was made all the same (quire#1380: the button's
   // own handler, 1.5 s on a loaded runner, answered it past its 2 s): when the
   // control took clicks as the try clicked it and is inert now, the panel it

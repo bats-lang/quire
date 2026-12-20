@@ -1,4 +1,4 @@
-// The layout cap of the giant text's budget (#600, LAYOUT_CAP_MS in e2e/layout-budget.js).
+// The layout cap of the e2e helpers (#600, LAYOUT_CAP_MS in e2e/helpers.js).
 // Run with node: no browser, a fake page whose frame reads are given, and a
 // fake test info. Checks that a reading of 3 s gives the uncapped timeouts and
 // a reading of 60 s gives the timeouts of the cap, on every path a layout sets.
@@ -7,8 +7,9 @@
 
 import assert from 'node:assert/strict';
 import {
-  LAYOUT_CAP_MS, layoutCapped, stepExpectMs, layoutBudget, testBudgetMs, MARKED_TIMES, FIXED_MS,
-} from '../../e2e/layout-budget.js';
+  LAYOUT_CAP_MS, layoutCapped, stepExpectMs,
+} from '../../e2e/helpers.js';
+import { layoutBudget, testBudgetMs, MARKED_TIMES, FIXED_MS } from '../../e2e/layout-budget.js';
 
 // bareFrameMs asks the page once per read, and the readings come in order
 const pageReading = (...readings) => ({ evaluate: async () => readings.shift() });
@@ -28,11 +29,10 @@ assert.equal(LAYOUT_CAP_MS, 30000, 'the cap is 30 s (see the comment on it)');
 assert.equal(layoutCapped(3000), 3000, 'a layout under the cap is not changed');
 assert.equal(layoutCapped(60000), LAYOUT_CAP_MS, 'a layout over the cap is taken as the cap');
 
-// the assertion's timeout a layout sets, at 3 s (uncapped) and at 60 s (capped to 30 s)
+// the timeouts a layout sets, at 3 s (uncapped) and at 60 s (capped to 30 s)
 assert.equal(stepExpectMs(3000), 20000, 'an assertion: 5 x 3 s + 5 s');
 assert.equal(stepExpectMs(60000), 155000, 'an assertion at the cap: 5 x 30 s + 5 s');
 assert.equal(stepExpectMs(60000), stepExpectMs(LAYOUT_CAP_MS));
-// no layout: the config's 15 s
 assert.equal(stepExpectMs(0), 15000);
 
 // layoutBudget: a reading of 3 s gives the uncapped test budget

@@ -161,10 +161,7 @@ test.describe('a click answered late', () => {
   });
 });
 
-// quire#1510: a click behind a task of the page waits for the page's answer (keyword: page answered). The page is held in a
-// task (a synchronous request the test answers) from the end of the bars' wait to the helper's next attempt, so whatever the
-// helper does between them is behind that task; no try may fail of it. No time is waited on: the hold ends at an event of
-// the helper's. The held page answers no evaluate for over 5 s, so a passing run can print the stall watch's notice
+// quire#1510: a click behind a task the page is held in fails no try (keyword: event-wait)
 test.describe('a click behind a task of the page', () => {
   test.use({ serviceWorkers: 'block' });
 

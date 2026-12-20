@@ -26,7 +26,6 @@ export const sizedTo = (page) => {
 
 /** The reading arrangement: Pages (the default), Scroll, or Two columns */
 export async function arrange(page, mode, slow) {
-  // the click that opens the sheet is made once the page has answered its layout (keyword: page answered, quire#1510)
   await openReadingSettings(page, 'Page');
   const started = Date.now();
   // one page a screen, whatever the window (a wide one shows a spread at Auto)

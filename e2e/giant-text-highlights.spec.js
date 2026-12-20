@@ -43,9 +43,6 @@ const giantBook = {
   toc: [{ label: 'Chapter 1', href: 'chapter1.xhtml' }],
 };
 
-/** The reading arrangement: Pages, Scroll, or Two columns. The steps follow
-    the layout of the chapter the book was opened at (`budget`, measured
-    before this runs), so the Reading settings click waits as long as it. */
 async function arrange(page, mode) {
   await openReadingSettings(page, 'Page');
   if (mode === 'pages') {
