@@ -27,7 +27,18 @@
 // the stall capture's flight dump and browser trace) is not in the budget:
 // it runs after the test's timeout, and a test that passes writes none.
 
-import { bareFrameMs, layoutCapped, stepExpectMs } from './helpers.js';
+import { bareFrameMs } from './helpers.js';
+
+// the giant text's budget alone takes a layout's time now, the helpers' clicks wait on the page (keyword: page answered, quire#1510)
+export const STEP_TIMES = 5;
+export const STEP_ALLOWANCE_MS = 5000;
+export const LAYOUT_CAP_MS = 30000;
+export function layoutCapped(layoutMs) {
+  return Math.min(layoutMs, LAYOUT_CAP_MS);
+}
+export function stepExpectMs(layoutMs, floorMs = 15000) {
+  return Math.max(floorMs, STEP_TIMES * layoutCapped(layoutMs) + STEP_ALLOWANCE_MS);
+}
 
 /** What a layout costs once marks exist, in times what the reading gives:
     measured 3.2 s against a reading of 1.85 s (1.7), given 2 */
@@ -67,7 +78,7 @@ export async function layoutBudget(page, testInfo, startedAt, { floorExpectMs = 
   async function follow(pageNow, left, reads) {
     for (let read = 0; read < reads; read++) readings.push(await bareFrameMs(pageNow)); // the first read includes warming up: the larger is taken
     const layoutMs = Math.max(budget.layoutMs, ...readings.slice(-reads));
-    // the budgets take the layout as LAYOUT_CAP_MS bounds it (helpers.js), so a
+    // the budgets take the layout as LAYOUT_CAP_MS bounds it (above), so a
     // reading of a minute gives the timeouts of 30 s, not of a minute
     const cappedMs = layoutCapped(layoutMs);
     const elapsedMs = Date.now() - startedAt;

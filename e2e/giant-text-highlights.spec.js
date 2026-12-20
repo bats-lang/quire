@@ -47,7 +47,7 @@ const giantBook = {
     the layout of the chapter the book was opened at (`budget`, measured
     before this runs), so the Reading settings click waits as long as it. */
 async function arrange(page, mode) {
-  await openReadingSettings(page, 'Page', { layoutMs: budget.layoutMs });
+  await openReadingSettings(page, 'Page');
   if (mode === 'pages') {
     await readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'One', exact: true }).click();
   } else if (mode === 'scrolled') {
@@ -216,13 +216,13 @@ for (const mode of MODES) {
 
     // the chapter shown again
     await followLayout(page, { layouts: LAYOUTS.layouts });
-    await toLibrary(page, { layoutMs: budget.layoutMs });
+    await toLibrary(page);
     await reload(page);
     await openBook(page, 'Giant Text');
     await expectPainted(page, quotes);
 
     // the backup restored on a device that has the book
-    await toLibrary(page, { layoutMs: budget.layoutMs });
+    await toLibrary(page);
     await librarySettings(page);
     const backup = await exportedBackup(page);
     await settingsButton(page, 'Back').click();
@@ -268,7 +268,7 @@ for (const mode of MODES) {
     await hiddenSync(store, server, b);
     await expectPainted(b.page, quotes);
     // and opened again from the library
-    await toLibrary(b.page, { layoutMs: budget.layoutMs });
+    await toLibrary(b.page);
     await openBook(b.page, 'Giant Text');
     await expectPainted(b.page, quotes);
     expect(unexpected(a)).toEqual([]);

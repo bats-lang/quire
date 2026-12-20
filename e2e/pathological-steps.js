@@ -6,7 +6,7 @@
 
 import { expect } from './fixtures.js';
 import {
-  bareFrameMs, bookPage, cards, card, dialog, epubFile, framesPassed, importFiles, indicator, marks, openReadingSettings,
+  bookPage, cards, card, dialog, epubFile, framesPassed, importFiles, indicator, marks, openReadingSettings,
   pauseClock, place, rawMouse, readingSettings,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
@@ -26,11 +26,8 @@ export const sizedTo = (page) => {
 
 /** The reading arrangement: Pages (the default), Scroll, or Two columns */
 export async function arrange(page, mode, slow) {
-  // the click that opens the sheet is answered after the chapter's layout, a task of seconds on a loaded runner: a
-  // click given the fixed 2 s is made all the same, opens the sheet, and the tries after it find the bars inert under
-  // it (#863's CI, e2e (reading-tools), run 48336374178). So it waits as long as the layout the page is in (#600)
-  const layoutMs = await bareFrameMs(page);
-  await openReadingSettings(page, 'Page', { layoutMs });
+  // the click that opens the sheet is made once the page has answered its layout (keyword: page answered, quire#1510)
+  await openReadingSettings(page, 'Page');
   const started = Date.now();
   // one page a screen, whatever the window (a wide one shows a spread at Auto)
   const [group, choice] = mode === 'pages' ? ['Pages on screen', 'One'] : mode === 'scrolled' ? ['Layout', 'Scroll'] : ['Pages on screen', 'Two'];
