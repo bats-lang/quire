@@ -179,25 +179,40 @@ test.describe('a click behind a task of the page', () => {
       await route.fulfill({ body: 'answered' });
     });
     const from = log.entries.length;
-    const metrics = log.metrics;
+    const { metrics, push } = log;
+    const evaluate = page.evaluate.bind(page);
     let holding = false;
+    let releasedBy = null;
+    const letGo = (why) => {
+      if (!holding) return;
+      holding = false;
+      releasedBy = why;
+      release();
+    };
     log.metrics = async (entry) => {
-      if (holding) {
-        holding = false;
-        release();
-      } else if (asked === 0 && entry.step === 'showChrome' && entry.attempt === 'wait' && entry.outcome) {
-        await page.evaluate(() => { setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', '/held-task', false); request.send(); }, 0); });
+      if (asked === 0 && entry.step === 'showChrome' && entry.attempt === 'wait' && entry.outcome) {
+        await evaluate(() => { setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', '/held-task', false); request.send(); }, 0); });
         await expect.poll(() => asked, { message: 'the page is in the held task', timeout: 0 }).toBe(1);
         holding = true;
       }
       return metrics(entry);
     };
+    log.push = (entry) => {
+      if (entry.outcome === 'failed') letGo('a try failed');
+      return push(entry);
+    };
+    page.evaluate = (work, ...rest) => {
+      if (typeof work === 'function' && String(work).includes('requestAnimationFrame')) letGo('a frame asked of the page');
+      return evaluate(work, ...rest);
+    };
     try {
       await clickControl(page, panels[0].button);
     } finally {
-      log.metrics = metrics;
+      Object.assign(log, { metrics, push });
+      page.evaluate = evaluate;
       release();
     }
+    expect(releasedBy, 'the hold ended when the helper asked the page for a frame').toBe('a frame asked of the page');
     const sheet = dialog(page, panels[0].name);
     await expect(sheet).toBeVisible();
     expect(asked, 'the page was held once').toBe(1);
