@@ -128,7 +128,6 @@ export async function searchFor(page, word) {
 export async function goToResult(page, slow) {
   await searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first().click();
   await expect(searchPanel(page)).toBeHidden();
-  // the jump shows its chapter again (the megabyte laid out anew: 16 s on a hosted runner, quire#1314), and the mark is made after it
   await slow.poll(async () => (await marks(page)).size).toBe(1);
 }
 
@@ -204,8 +203,7 @@ const watchFirstFrame = (page) => page.evaluate(() => {
   });
 });
 
-/** Six turns, on and back, from the key to the first frame, sorted; each
-    carries the time the app's own script took, as `scripts`, sorted, and the work of each turn in order, as `work` */
+/** Six turns on and back, their times to the first frame and their scripts sorted, their work in order (keyword: turn work) */
 export async function turnTimes(page, held = (press) => press()) {
   const times = [];
   const scripts = [];

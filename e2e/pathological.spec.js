@@ -357,16 +357,20 @@ test.describe('a single-file book of 5 MB', () => {
       await settled(page);
       await toLibrary(page);
       const smallSetupMs = Date.now() - testStarted;
+      await watchWork(page, 'click');
       const smallOpen = await opened(page, 'Small Novel', 'Novel chapter');
       await settled(page);
+      const smallOpening = await workDone(page);
       const small = await operations(page, slow);
       await toLibrary(page);
       const importStarted = Date.now();
       const bigBytes = Math.round(NOVEL_BYTES * sizedTo(page));
       await importFiles(page, [epubFile(novelBook(bigBytes))], 2);
       const importMs = Date.now() - importStarted;
+      await watchWork(page, 'click');
       const bigOpen = await opened(page, 'Single File', 'Novel chapter');
       await settled(page);
+      const bigOpening = await workDone(page);
       const big = await operations(page, slow);
       // the same turns with the error banner up (#538): a selector that asks
       // :has() of the root re-evaluates over the chapter at each change of
@@ -385,6 +389,9 @@ test.describe('a single-file book of 5 MB', () => {
         `turns animated ${ms(small.turns.animated)} -> ${ms(big.turns.animated)}, instant ${ms(small.turns.instant)} -> ${ms(big.turns.instant)}`;
       console.log(log);
       console.log(`${mode}: wall ${Date.now() - testStarted} ms; small set-up ${smallSetupMs} ms; steps of the small chapter ${JSON.stringify(small.phases)}; steps of the big ${JSON.stringify(big.phases)}`);
+      console.log(`${mode}: opening added ${smallOpening.paragraphs} -> ${bigOpening.paragraphs} paragraphs, counted the chapter ${smallOpening.counts} -> ${bigOpening.counts} times`);
+      // each opening counts its chapter once, whole (keyword: turn work)
+      expect.soft({ small: smallOpening.counts, big: bigOpening.counts }, log).toEqual({ small: 1, big: 1 });
       expectNoWork([...small.work, ...big.work], log);
       expectTurns(small.turns, log);
       expectTurns(big.turns, log);
