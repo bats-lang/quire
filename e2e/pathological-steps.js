@@ -11,6 +11,9 @@ import {
   pauseClock, place, rawMouse, readingSettings,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
+import { countAtFirstPage } from './layout-budget.js';
+import { held } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
 
 
 /** How much of a long book a window shows as many columns as the desktop's
@@ -42,6 +45,8 @@ export async function arrange(page, mode, slow) {
   // block (run 39725356584: no keydown in the renderer's trace, the
   // dialog's data-hide stayed 0 for 15 s with the main thread idle), so no
   // input of the harness lies between them, as in #522's test (pathological-megabyte-held.spec.js)
+  // the counts at its first page are noted (layout-budget.js, keyword: open work)
+  await countAtFirstPage(page);
   await page.evaluate(([group, choice]) => {
     const button = [...document.querySelectorAll(`#typography-panel [aria-label="${group}"] button`)].find(candidate => candidate.textContent === choice);
     button.click();
@@ -57,7 +62,8 @@ export async function arrange(page, mode, slow) {
   // as the layout it follows
   await expect(page.locator('#typography-panel')).toHaveAttribute('data-hide', '1');
   await slow(readingSettings(page)).toBeHidden();
-  await expect.poll(() => indicator(page).textContent()).toMatch(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/);
+  // the count comes with the last slice (keyword: render-slice): the wait ends when it is shown, the test's timeout its only bound
+  await expect(indicator(page)).toHaveText(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/, { timeout: 0 });
   return Date.now() - started;
 }
 
@@ -65,6 +71,8 @@ export async function arrange(page, mode, slow) {
     the chapter's indicator, in ms */
 export async function openTimed(page, opts, slow) {
   await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
+  // the counts at its first page are noted (layout-budget.js, keyword: open work)
+  await countAtFirstPage(page);
   const started = Date.now();
   await card(page, opts.title).click();
   await slow(bookPage(page)).toBeVisible();
@@ -74,6 +82,35 @@ export async function openTimed(page, opts, slow) {
   // pages, are there once the count is whole, which is not what the open is measured by
   await slow(indicator(page)).toHaveText(/ of \d+ in chapter|% of chapter/);
   return elapsed;
+}
+
+/** Opens `opts` with the rest of its chapter's build held by the paused page clock, judged by what the reader shows meanwhile (keyword: open held) */
+export async function openHeld(page, opts, slow, { firstText, paragraphs }) {
+  await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
+  await page.clock.install();
+  await pauseClock(page);
+  const build = held();
+  const inPage = () => page.evaluate(() => document.querySelectorAll('[role="document"] p').length);
+  const place = async () => {
+    const text = (await indicator(page).textContent()).trim();
+    expect(text, 'no count of pages is stated while the chapter is held open').not.toMatch(/ of \d+ in chapter|% of chapter/);
+    const found = / (\d+) in chapter$/.exec(text);
+    expect(found, `the indicator says the place alone: "${text}"`).not.toBeNull();
+    return Number(found[1]);
+  };
+  await whileHeld('the first page and a key answered while the rest of the chapter was held', async () => {
+    await card(page, opts.title).click();
+    await slow(bookPage(page)).toContainText(firstText);
+    const shown = await inPage();
+    expect(shown, 'the first page is shown with some of the chapter in the page').toBeGreaterThan(0);
+    expect(shown, 'the chapter is not all in the page while it is held').toBeLessThan(paragraphs);
+    const before = await place();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(place, { message: 'the key is answered while the chapter is held open' }).toBeGreaterThan(before);
+    expect(await inPage(), 'still held after the key').toBeLessThan(paragraphs);
+  }, { promise: build.promise, release: async () => { await page.clock.resume(); build.release(); } });
+  await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+  expect(await inPage(), 'the whole chapter is in the page after the release').toBeGreaterThanOrEqual(paragraphs);
 }
 
 /** Where the reader is, in one shape for every arrangement: the chapter,

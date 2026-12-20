@@ -118,10 +118,6 @@ machine slows both. Standing decisions:
     translate by (`e2e/giant-text-highlights.spec.js` fails a changed cut). Pieces as
     `data-part` parts of one node were weighed and not taken: the reading place would be as
     coarse as the whole text (#470).
-  * **The open budget** (`expectOpenBudget`): the time from the card's tap to the chapter's
-    indicator, and from the choice of Two, Scroll or One to its page indicator, is at most 3
-    times Chrome's own time to lay out and draw a copy of that DOM in that window
-    (`bareFrameMs`) plus 1 s. No timeout is raised to meet it.
 * **The cut is proved a function of the text's cells** (#568). The walks of a chapter's text
   (render's `_text_spans`, search's `_scan_text`, read aloud's `_runs_text`, `_skip_spans` /
   `_text_count`) number a text's pieces by one rule, `src/cut.bats`, stated over the cells of

@@ -33,7 +33,7 @@ export function fileAppears(path, ms) {
       resolve(found);
     };
     try { watcher = watch(dirname(path), () => { if (existsSync(path)) finish(true); }); } catch (failure) { /* a directory that cannot be watched is looked at at the limit */ }
-    limit = setTimeout(() => { finish(existsSync(path)); }, Math.max(ms, 0));
+    if (ms !== undefined) limit = setTimeout(() => { finish(existsSync(path)); }, Math.max(ms, 0));
     if (existsSync(path)) finish(true);
   });
 }

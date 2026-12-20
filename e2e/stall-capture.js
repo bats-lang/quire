@@ -47,7 +47,7 @@ import { callOfThread, diskEvidence, futexEvidence, futexWordMemory, missingEvid
 import { runnerLoad, sampleRunner } from './runner-load.js';
 import { waitedCall } from './flight-watchdog.js';
 import { pressRecord } from './press-record.js';
-import { untilEvent } from './budget-wait.js';
+import { held, untilEvent } from './budget-wait.js';
 
 // the duration of an instrument (the CPU window, the probe's cadence) is `lasting` of preflight.js, the one span helper (quire#976, keyword: window)
 export { lasting };
@@ -103,11 +103,7 @@ const NATIVE_MOST = 6;                  // renderers whose stacks are taken, at 
 const CORE_MOST = 2;                    // and whose core is written too (a core is up to CORE_MAX_BYTES of disk until it is gzipped)
 const STACK_FRAMES = 40;
 const FALLBACK_MS = 10000;              // eu-stack, pstack: each, when gdb gave no stacks
-// stop() waits this long for captures still running (the native step can
-// outlast the test); what they found by then is already written (`save`)
 export const TEARDOWN_MS = 10000;
-// and stop() then ends their commands (at most HELPER_MS) and waits 1.5 s more
-export const TEARDOWN_MOST_MS = TEARDOWN_MS + HELPER_MS + 1500;
 
 /**
  * The room a test's budget is given for the kernel ring's snapshot, which has no limit of its own since quire#1445 (it waits for the ring lock and reads the whole
@@ -1458,6 +1454,13 @@ export function stallWatch(browser, testInfo) {
     async session(page) {
       if (!sessions.has(page)) sessions.set(page, page.context().newCDPSession(page));
       return sessions.get(page);
+    },
+    /** A capture the test holds running, among those stop() waits for, until `release()` (keyword: event-order) */
+    holdCapture() {
+      const hold = held();
+      running.add(hold.promise);
+      hold.promise.finally(() => running.delete(hold.promise));
+      return hold;
     },
     /**
      * The test is over: no capture starts, and the ones running are waited for, but not for ever (a native step started at the margin

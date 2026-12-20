@@ -377,9 +377,9 @@ export async function readBook(page, opts, { asOpened = false } = {}) {
     when the title ends in one (the made books' chapters are "Chapter N",
     and so is a chapter the contents do not name), else the title */
 export async function place(page) {
-  // the chapter's pages are counted once it is all in the page (quire#1422): the place is read with its total
-  await expect(indicator(page)).toHaveText(/ of \d+ in (chapter|book)\s*$|% of chapter\s*$/);
-  const t = await indicator(page).textContent();
+  // the chapter's pages are counted once it is all in the page (quire#1422): the place is the one read that has its total (keyword: render-slice, quire#1508)
+  let t = '';
+  await expect.poll(async () => (t = await indicator(page).textContent())).toMatch(/ of \d+ in (chapter|book)\s*$|% of chapter\s*$/);
   const n = s => { const d = /(\d+)$/.exec(s); return d ? +d[1] : s; };
   // a spread shows two pages a screen, "pages 3–4 of 40": its place is
   // counted in screens, as a turn is
@@ -758,19 +758,7 @@ export async function showChrome(page, { layoutMs = 0, again = true } = {}) {
 export const STEP_TIMES = 5;
 export const STEP_ALLOWANCE_MS = 5000;
 
-/** The longest layout a step waits for (#600). Every timeout that a layout
-    sets takes the layout through this bound (stepExpectMs, clickAllowanceMs,
-    triesAllowanceMs, and layoutBudget's test budget), so a layout measured
-    longer than it is waited for only this long, and a test with a page that
-    stalls for a minute fails at this bound, not after twenty minutes.
-    Evidence: the largest layout measured for the giant text in columns on the
-    phone project is 3.5 s (bareFrameMs's first read, unloaded; 1.75 s warm,
-    layout-budget.js). Under CPU throttling 2.5 the largest layout attached to a
-    failing run is 2.6 s (a task of 2575 ms behind a click, the diagnosis
-    comment on #600). 30 s is 8.6 times the unloaded first read, and about 3.3 times
-    what that read would be at throttling 2.5 (9 s, if the layout scaled with
-    the throttle, as it is taken to here). The test of tests/layout-cap checks
-    the bound. */
+/** The longest layout a step waits for (#600), the bound of stepExpectMs, clickAllowanceMs and triesAllowanceMs; tests/layout-cap checks it (keyword: layout cap) */
 export const LAYOUT_CAP_MS = 30000;
 export function layoutCapped(layoutMs) {
   return Math.min(layoutMs, LAYOUT_CAP_MS);
