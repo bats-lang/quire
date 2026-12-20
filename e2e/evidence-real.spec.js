@@ -328,7 +328,6 @@ test('heartbeat: a watchdog killed in the middle of the run fails the job at tha
   await watchdogKilled(testInfo);
 });
 
-
 /** A ring stopped in the middle of the run (keyword: event-order) */
 async function ringStopped(testInfo) {
   desktopOnly(testInfo);
@@ -346,7 +345,6 @@ async function ringStopped(testInfo) {
 test('heartbeat: a ring that is stopped in the middle of the run fails the job at that moment', async ({}, testInfo) => {
   await ringStopped(testInfo);
 });
-
 
 // The monitor's end conditions that the tests above do not reach (Done when 2b): the watchdog goes quiet without dying, and the ring is on
 // and takes no events. The limits are shortened by the run's environment (QUIRE_FLIGHT_BEAT_STALE_MS, _RING_QUIET_MS), not waited for: the
@@ -382,7 +380,6 @@ async function watchdogQuiet(testInfo) {
 test('heartbeat: a watchdog that is alive and stops beating fails the job at that moment, by name', async ({}, testInfo) => {
   await watchdogQuiet(testInfo);
 });
-
 
 // The machine stopping as a whole (quire#908: a host stall of 7965 ms with no steal, run 40232296271): the runner and the watchdog stop together, and the
 // monitor, on their return, must not read the beat that was written before the stop as a watchdog gone quiet.
@@ -435,7 +432,6 @@ async function ringSilent(testInfo) {
 test('heartbeat: a ring that is on and takes no events fails the job at that moment, by name', async ({}, testInfo) => {
   await ringSilent(testInfo);
 });
-
 
 // The ring lock (flight-tracefs.js; quire#1441): a lock that its holder keeps renewing is waited for, past the stale limit, and the capture is made with the lock
 // once it is given back. The holder gives it back when the capture has been seen trying the lock RING_LOCK_TRIES times: each try is a file of the waiter's own

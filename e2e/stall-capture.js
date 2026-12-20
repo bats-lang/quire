@@ -103,8 +103,6 @@ const NATIVE_MOST = 6;                  // renderers whose stacks are taken, at 
 const CORE_MOST = 2;                    // and whose core is written too (a core is up to CORE_MAX_BYTES of disk until it is gzipped)
 const STACK_FRAMES = 40;
 const FALLBACK_MS = 10000;              // eu-stack, pstack: each, when gdb gave no stacks
-// stop() waits this long for captures still running (the native step can
-// outlast the test); what they found by then is already written (`save`)
 export const TEARDOWN_MS = 10000;
 
 /**

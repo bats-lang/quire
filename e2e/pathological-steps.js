@@ -100,9 +100,9 @@ export async function openHeld(page, opts, slow, { firstText, paragraphs }) {
   await whileHeld('the first page and a key answered while the rest of the chapter was held', async () => {
     await card(page, opts.title).click();
     await slow(bookPage(page)).toContainText(firstText);
-    const held = await inPage();
-    expect(held, 'the first page is shown with some of the chapter in the page').toBeGreaterThan(0);
-    expect(held, 'the chapter is not all in the page while it is held').toBeLessThan(paragraphs);
+    const shown = await inPage();
+    expect(shown, 'the first page is shown with some of the chapter in the page').toBeGreaterThan(0);
+    expect(shown, 'the chapter is not all in the page while it is held').toBeLessThan(paragraphs);
     const before = await place();
     await page.keyboard.press('ArrowRight');
     await expect.poll(place, { message: 'the key is answered while the chapter is held open' }).toBeGreaterThan(before);

@@ -257,7 +257,7 @@ for (const mode of MODES) {
     expect(secondErrors).toEqual([]);
   });
 
-  test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB are painted as made on the other device after a sync`, async ({ browser }, testInfo) => {
+  test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB are painted as made on the other device after a sync`, async ({ browser }) => {
     const { store, server, a, b } = await giantDevices(browser);
     await arrange(a.page, mode);
     const cuts = await pieces(a.page);

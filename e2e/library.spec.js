@@ -500,10 +500,7 @@ test('a factory reset moves the library to the Trash and resets the settings, an
   await expect(cards(page)).toHaveCount(2);
 });
 
-// quire#1464: the auto theme is Night from 22:00 by the page's local time, so a test that read a colour before 22:00 and after it, on
-// a machine whose clock crossed it, saw the night colour where it expected the day one. Every test's page is held at noon when its
-// clock starts (e2e/fixtures.js, keyword: local hour); a test that needs another hour pins it with pinLocalHour (e2e/helpers.js),
-// which keeps the page's Date the real one, so what it writes agrees with the test's own
+// A test that needs an hour other than the fixtures' noon pins it with pinLocalHour, which keeps the page's Date the real one (quire#1464, keyword: local hour)
 async function pinnedHourTheme(page, hour, theme) {
   await pinLocalHour(page, hour);
   await start(page);
