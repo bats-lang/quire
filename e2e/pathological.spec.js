@@ -7,9 +7,7 @@
 // (e2e/pathological-books.js), read paged, scrolled
 // and in two columns.
 //
-// A step is judged by its work (e2e/turn-work.js, keyword: turn work), and
-// its time is only printed. The tests
-// that measure are tagged @serial, each test and not its describe, so a test
+// The tests that measure are tagged @serial, each test and not its describe, so a test
 // that measures nothing does not inherit the tag (quire#1332): `gen-pwa test`
 // runs them alone on one worker before the rest (#499), so no other test's
 // load is in what they measure. The tests of these books that measure
@@ -132,7 +130,6 @@ test.describe('a table cell over many pages', () => {
       await readBook(page, tableBook());
       await arrange(page, mode, slow);
       await settled(page);
-      // the plain chapter first (chapter 1)
       const plain = await turnBudget(page);
       await page.keyboard.press('End');
       await expect.poll(async () => (await where(page)).end).toBe(true);

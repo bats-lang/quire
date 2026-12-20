@@ -187,16 +187,12 @@ export async function heldTools(page) {
   return { moves, hold, release, holdLoad, releaseLoad, expectEnd };
 }
 
-// How long, in ms, from a key's press to the first frame drawn after it
-// (page-turn.spec.js's measure)
 const watchFirstFrame = (page) => page.evaluate(() => {
   window.firstFrame = new Promise((resolve) => {
     const onKey = () => {
       window.removeEventListener('keydown', onKey, true);
       const pressed = performance.now();
       requestAnimationFrame(() => resolve(performance.now() - pressed));
-      // the app's own part: what its handlers run before the event reaches
-      // the window again, in the bubble phase (the browser's frame follows)
       window.addEventListener('keydown', () => { window.keyScript = performance.now() - pressed; }, { once: true });
     };
     window.addEventListener('keydown', onKey, true);
@@ -222,7 +218,6 @@ export async function turnTimes(page, held = (press) => press()) {
 }
 export const ms = (times) => times.map(Math.round).join(', ');
 
-/** The middle turn of six, instant (less motion) and animated, in this page */
 const motionOf = new WeakMap();
 export async function motion(page, preference) {
   if ((motionOf.get(page) || 'no-preference') === preference) return;
@@ -231,12 +226,7 @@ export async function motion(page, preference) {
 }
 
 export async function turnBudget(page, held) {
-  // a change of the media preference makes Chrome recalculate the style of
-  // every element (2.3 to 2.8 s for the 30,000 of the 5 MB chapter, and the
-  // same again for the inert copy of the page, measured in a trace as
-  // PlatformColorChange with subtree), a cost that is the harness's: no reader
-  // changes it. So it is changed once, from the context's default (motion) to
-  // reduced, and the operations after the turns are measured with it
+  // the motion is changed once, since a change restyles every element, a cost of the harness and of no reader (keyword: turn work)
   await motion(page, 'no-preference');
   const animated = await turnTimes(page, held);
   await motion(page, 'reduce');
