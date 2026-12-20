@@ -35,9 +35,13 @@ export async function arrange(page, mode, slow) {
   const started = Date.now();
   // one page a screen, whatever the window (a wide one shows a spread at Auto)
   const [group, choice] = mode === 'pages' ? ['Pages on screen', 'One'] : mode === 'scrolled' ? ['Layout', 'Scroll'] : ['Pages on screen', 'Two'];
-  // the choice and the Escape are one script (#809): an Escape the harness
-  // sent after a separate click reached the page as a keyup with no keydown
-  // after the choice's long task (run 39725356584)
+  // the choice and the Escape are one script (#809): the choice lays the
+  // chapter out inside its handler (a megabyte of one word on a phone holds
+  // the main thread for 10 s), and the Escape sent by the harness after a
+  // separate click reached the page as a keyup with no keydown after such a
+  // block (run 39725356584: no keydown in the renderer's trace, the
+  // dialog's data-hide stayed 0 for 15 s with the main thread idle), so no
+  // input of the harness lies between them, as in #522's test (pathological-megabyte-held.spec.js)
   // the counts at its first page are noted (layout-budget.js, keyword: open work)
   await countAtFirstPage(page);
   await page.evaluate(([group, choice]) => {
@@ -45,13 +49,18 @@ export async function arrange(page, mode, slow) {
     button.click();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   }, [group, choice]);
-  // the dialog is hidden at once (#522), but Playwright finds it hidden only
-  // once the page is laid out: the hide is asserted by its attribute, and the
-  // dialog gone from the screen waits as long as the layout
+  // the dialog is hidden at once (#522: its data-hide flips within a few
+  // milliseconds of the key, measured), but whether Playwright finds it
+  // hidden needs the page laid out, and the columns just chosen are laid
+  // out in the next frame: a megabyte of one word on a phone takes Chrome
+  // over 15 s of one task on a loaded runner, with the answer waiting
+  // behind it. So the app's part, the hide, is asserted by its attribute
+  // (no layout needed), and the dialog gone from the screen waits as long
+  // as the layout it follows
   await expect(page.locator('#typography-panel')).toHaveAttribute('data-hide', '1');
   await slow(readingSettings(page)).toBeHidden();
-  // the count comes with the last slice of the chapter made again (keyword: render-slice), so its wait is the layout's
-  await slow.poll(() => indicator(page).textContent()).toMatch(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/);
+  // the count comes with the last slice (keyword: render-slice): the wait ends when it is shown, the test's timeout its only bound
+  await expect(indicator(page)).toHaveText(mode === 'scrolled' ? /% of chapter/ : mode === 'columns' ? /pages 1–2 of/ : / page 1 of/, { timeout: 0 });
   return Date.now() - started;
 }
 

@@ -1273,8 +1273,7 @@ in
   $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) => reader_relayout_due(generation, _in_reader()))
 end
 
-(* A setting changed, the reading font or the arrangement among them: the chapter is made again in slices, its text shown
-   before its pages are counted (keyword: relayout-sliced, quire#1450, quire#1508) *)
+(* A setting changed: the chapter is made again in slices, shown before it is counted (keyword: relayout-sliced) *)
 fn _settings_changed (): void = let
   val () = set_apply(lib_state_get())
 in if _in_reader() then reader_relayout() else () end

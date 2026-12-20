@@ -2819,10 +2819,7 @@ fn _text_into {doc_location,l:agz}{n:pos}{node:nat}{offset,text_len:nat | offset
    time that grows with the square of the columns (a megabyte of one word
    at 390 px: 17 s a frame; the same text as blocks of 64 KiB: 1 s), so no
    run is longer than one piece (#423) *)
-(* A chapter rendered in slices (keyword: render-slice) shows the first piece of a text cut into pieces and holds the others
-   back (class run-later, not laid out): later slices show them, one a slice, from _fill_next to _fill_last (-1: none held),
-   so the first page of one long paragraph is shown before the paragraph is laid out whole (keyword: pieces-held, quire#1508).
-   _slice_budget is the content nodes a slice makes before it stops at a body child's end (-1: it does not stop) *)
+(* A cut text's later pieces are held back (run-later) and shown one a slice, _fill_next to _fill_last, -1 none; _slice_budget: the nodes a slice makes (keyword: pieces-held) *)
 val _slice_budget = ref<int>(~1)
 val _fill_next = ref<Int>(~1)
 val _fill_last = ref<Int>(~1)
@@ -4243,10 +4240,7 @@ fun _sheets_collect {l:agz}{n:pos}{sz:nat} .<sz>.
    that a long chapter never holds the main thread for its whole build and the page count is not waited for
    ============================================================ *)
 
-(* The content nodes a slice has made (what it makes before it stops at a body child's end, _slice_budget, is above
-   _text_spans), the body children rendered by the slices before it, the index it stopped at (-1: the chapter is all
-   rendered), and whether it is a later slice, which does not make again what the first one made (the head's sheets, the
-   body's own element) *)
+(* What the slices made, where they stopped (-1: all rendered) and whether this is a later one (keyword: render-slice) *)
 val _slice_made = ref<int>(0)
 val _slice_serial = ref<int>(0)
 val _slice_generation = ref<int>(0)
@@ -7041,10 +7035,7 @@ in if page_width > 0 then _count_pages() else ~1 end
 fn _opening_pages (count: Int): bool =
   if !_dating then false else if count <= 0 then false else count = !_dated_pages
 
-(* The chapter's pages are counted again, and the place kept is shown again when the count changed or the node it is kept by is no longer
-   on the page shown (each time the chapter settles, and when the last slice of a chapter made in slices is in the page); whole: the
-   chapter just came whole into the page, so it is counted whole even when a settle's count of it while it was being made gave the
-   same number (keyword: pieces-held, quire#1508) *)
+(* The chapter counted again and its place shown again; whole: it just came whole into the page, so it is counted whole (keyword: pieces-held) *)
 fn _recount_as (whole: bool): void =
   (case+ reading_get() of
         | @(page, page_count, _, _) => let
@@ -7137,7 +7128,7 @@ in
       else let
         val () = publisher_sizes_end()
         val () = !_render_into := IntoPage()
-        (* the container is the sink again only in a slice that walked: after a piece shown, it is held already *)
+        (* the container is the sink again only in a slice that walked: after a piece shown, it is held already (keyword: pieces-held) *)
         val () = (if walked then outside_sink_close() else ())
         val () = $X.free_nodes(nodes)
         val () = _overlay_finish(chapter_index, generation)
@@ -7234,8 +7225,7 @@ fun _settle {times:nat} .<times>. (generation: int, times: int times): void =
   else $P.finish<Int>($P.vow($TM.timer_set(250)), llam(_) =>
     if generation <> !_settle_generation then ()
     else let
-      (* a jump under way replaces the chapter in the page, and its landing counts it: no count of what it replaces
-         (keyword: relayout-sliced, quire#1508) *)
+      (* a jump under way counts the chapter as it lands (keyword: relayout-sliced) *)
       val () = (if !_jump_open then () else _recount_once())
     in _settle(generation, times - 1) end)
 
@@ -7601,16 +7591,11 @@ in
     end
 end
 
-(* Lays the chapter out again (the window or the type changed), keeping
-   the page on which the content at the page's top is; anew: the type, a
-   face or the arrangement changed, which the inputs of the layout held do not name *)
+(* Lays the chapter out again, keeping the page at its top; anew: a change the held layout's inputs do not name (keyword: layout-held) *)
 fn _relayout (anew: bool): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
-  (* a type, a face or the arrangement changed in a chapter of many nodes, or with a text cut into pieces: it is laid out
-     again in slices, not counted whole in this task (keyword: relayout-sliced, quire#1450, quire#1508), so the slices pending
-     are not completed first: a chapter still being made in slices is made again from the place kept. A place with no node
-     to land on is not found in the first slice, so it is completed first, as before *)
+  (* a long or cut chapter is made again in slices from the place kept, not completed or counted in this task (keyword: relayout-sliced) *)
   val sliced = (anew && ~_is_fixed() && (!_anchor_kept >= 0 || !_anchor_last >= 0) && (!_content_count > SLICE_FIRST_NODES || !_chapter_cut)): bool
   val () = (if sliced then () else _complete_now())
 in
@@ -7624,10 +7609,7 @@ in
   else if sliced then let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
   in
-    (* the chapter is made again in the new type, face or arrangement, its first slice shown at the place kept, the rest a slice at a time
-       with the browser's task between them, counted whole when the last is in (keyword: render-slice): the indicator
-       says the place without a total until then *)
-    (* a jump under way lays the chapter out in the faces there are as it lands: a second load would take the slicing it asked for *)
+    (* a jump under way lays the chapter out as it lands; else it is made again, counted when the last slice is in (keyword: render-slice) *)
     if !_jump_open then ()
     else let
       (* what changed is not among the inputs held: made again and counted anew (keyword: layout-held, relayout-sliced) *)

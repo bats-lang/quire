@@ -15,34 +15,16 @@ for (const [name, paragraphs] of [['small', 5], ['large', 4000]]) {
     await start(page);
     await readBook(page, { title: `Faces ${name}`, author: 'Font Tests', rawChapters: chapters(1, paragraphs) });
     await openSettings(page);
-    // the count as the click comes and as of the first frame after it: a frame callback asked in the click's capture phase
+    // the count as the click comes and as of the first frame after it: a frame callback asked in the click's capture phase (keyword: late-font)
     await page.evaluate(() => {
       window.countedAtClick = null;
       window.countedAtFrame = null;
-      // a probe: each new count from here on, with the app's named functions that made it (the wasm frames of the write of
-      // data-counted, under the write itself)
-      window.countMakers = [];
-      const set = Element.prototype.setAttribute;
-      Element.prototype.setAttribute = function (attribute, value) {
-        if (attribute === 'data-counted' && this.getAttribute(attribute) !== String(value)) {
-          const limit = Error.stackTraceLimit;
-          Error.stackTraceLimit = 60;
-          const frames = [...new Error().stack.matchAll(/at quire\.wasm\.(\S+) \(wasm:/g)]
-            .map(frame => frame[1].replace(/^build_\w*_sats__/, '').replace(/_\d+$/, ''))
-            .filter(frame => !frame.startsWith('__patsfun') && !['dom_flush', 'destroy', '_set_attr_buf', 'ui_attr_buf'].includes(frame));
-          Error.stackTraceLimit = limit;
-          window.countMakers.push(`${value} by ${frames.slice(0, 5).join(' < ')}`);
-        }
-        return set.call(this, attribute, value);
-      };
       document.addEventListener('click', () => {
         window.countedAtClick = Number(document.getElementById('reader').getAttribute('data-counted'));
         requestAnimationFrame(() => { window.countedAtFrame = Number(document.getElementById('reader').getAttribute('data-counted')); });
       }, { capture: true, once: true });
     });
-    // a face of the reading font arrives after the page and its settings are open, and counts the chapter again (quire#1450): the
-    // test holds that count between the opening of the settings and the tap and waits for it (an event, no clock); it is not the
-    // tap's (quire#1508)
+    // a face that arrives counts the chapter again; the test makes it arrive before the tap and waits for it, so it is not the tap's (keyword: late-font)
     const opened = await counted(page);
     await page.evaluate(async () => {
       const face = new FontFace('Literata', 'url(inter-latin.woff2)', { weight: '123', style: 'oblique 3deg' });
@@ -57,7 +39,6 @@ for (const [name, paragraphs] of [['small', 5], ['large', 4000]]) {
     const before = await page.evaluate(() => window.countedAtClick);
     const atFrame = await page.evaluate(() => window.countedAtFrame);
     console.log(`${name}: counted ${before} before the tap, ${atFrame} at the first frame, ${await counted(page)} now`);
-    console.log(`${name}: the counts after the settings opened: ${(await page.evaluate(() => window.countMakers)).join('; ')}`);
     // a chapter of a few nodes is laid out whole at once (it is one slice, and counting it is short); a chapter of many is
     // made again in slices, so no whole count runs before the first frame
     if (paragraphs > 100) expect(atFrame, 'whole-chapter counts before the first frame in the new face').toBe(before);
@@ -76,7 +57,7 @@ for (const [family, reading, counts, made] of [['Literata', 'Inter', false, fals
     await openSettings(page);
     await dialog(page, 'Reading settings').getByRole('button', { name: reading, exact: true }).click();
     await expect(bookPage(page)).toBeVisible();
-    // every face the settings' tap brought has arrived: the set is idle before the face under test is added
+    // every face the settings' tap brought has arrived before the face under test is added (keyword: late-font)
     await page.evaluate(() => document.fonts.ready);
     const before = await counted(page);
     await page.evaluate(async ([family, made]) => {
@@ -132,22 +113,20 @@ test('large chapter: no whole-chapter count runs before the first frame in a fac
   expect(frame, 'whole-chapter counts before the first frame in the face that arrived').toBe(arrival);
 });
 
-// quire#1508 (keyword: open work): a face of the reading font that arrives counts the chapter again (quire#1450), and one can arrive
-// while a step is set up. The test makes that count come between the arming of countAtFirstPage and the step's click and waits for it
-// (an event, no clock), so the step, a choice of two columns, is judged on what its own click made, and the face's count is not its.
+// A face's count that comes between the arming of countAtFirstPage and a step's click is not the step's (keyword: open work)
 test('a count of a face that arrives before a step is not the step\'s (quire#1508)', async ({ page }) => {
   test.setTimeout(240000);
   await start(page);
   await readBook(page, { title: 'Faces before a step', author: 'Font Tests', rawChapters: chapters(1, 4000) });
   await openSettings(page);
   await dialog(page, 'Reading settings').getByRole('button', { name: 'Inter', exact: true }).click();
-  // every face the tap brought has arrived and what it began has ended (its slices and recounts, chains of the app's short timers)
+  // every face the tap brought has arrived and what it began has ended (keyword: open work)
   await page.evaluate(() => document.fonts.ready);
   await timersDrained(page, { timeout: 120000 });
   await openReadingSettings(page, 'Page');
   await countAtFirstPage(page);
   const armed = await counted(page);
-  // a face of the reading font arrives and its count is made, after the arming and before the click
+  // a face of the reading font arrives and its count is made, after the arming and before the click (keyword: open work)
   await page.evaluate(async () => {
     const face = new FontFace('Inter', 'url(inter-latin.woff2)', { weight: '123', style: 'oblique 3deg' });
     const done = new Promise(resolve => document.fonts.addEventListener('loadingdone', resolve, { once: true }));
