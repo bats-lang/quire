@@ -68,7 +68,7 @@ for (const [name, paragraphs] of [['small', 5], ['large', 4000]]) {
 // quire#1450 item 3: a face that arrives and is not one the layout holds does not count the chapter again; the reading font's own
 // face does. The page's FontFaceSet is given a face of a family by the test (a data URL of the app's own font), and the test waits for
 // the loadingdone it makes (an event, no clock) and a frame, then reads what was counted.
-for (const [family, reading, counts] of [['Literata', 'Inter', false], ['Atkinson Hyperlegible', 'Inter', false], ['Inter', 'Inter', true]]) {
+for (const [family, reading, counts] of [['Literata', 'Inter', false], ['Atkinson Hyperlegible', 'Inter', false], ['Quire Unused Face', 'Inter', false], ['QuireUnused', 'Inter', false], ['Inter', 'Inter', true]]) {
   test(`a ${family} face that arrives while ${reading} is the reading font ${counts ? 'counts' : 'does not count'} the chapter again (quire#1450)`, async ({ page }) => {
     await start(page);
     await readBook(page, { title: 'Late face', author: 'Font Tests', rawChapters: chapters(1, 5) });
