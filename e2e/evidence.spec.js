@@ -33,10 +33,10 @@ import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
-import { ended, eventOf, gate, held, heldClock, untilEvent, whenEnded } from './budget-wait.js';
-import { readsInOrder, whileHeld } from './event-order.js';
+import { ended, eventOf, gate, held, untilEvent, whenEnded } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
 import EvidenceReporter, { machineNow, redLine } from './evidence-reporter.js';
-import { layoutBudget, countedBeforeFirstPage } from './layout-budget.js';
+import { countedBeforeFirstPage } from './layout-budget.js';
 
 /**
  * The job's last step on `reports` (parsed JSON), run as the bats program `tools/evidence-check` runs it (quire#1193): the reports are
@@ -447,14 +447,12 @@ test('a red test prints, in the job log, the assertion that failed, where, and t
   expect(redLine('t', 'failed', { message: 'x'.repeat(5000) }, machine).length).toBeLessThan(1000);
 });
 
-// A step judged by what it must not wait for, with a stand-in clock that reads late across it (keyword: event-order)
-test('a step that ends while what it must not wait for is held passes, however late the runner\'s clock reads across it (quire#1494)', async ({}, testInfo) => {
+test('a step that ends while what it must not wait for is held passes (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   const hold = held();
   let letGo = false;
   hold.promise.then(() => { letGo = true; });
-  const runner = heldClock(40000);
-  expect(await whileHeld('the step ended while held', runner.across(async () => { await Promise.resolve(); return letGo ? 'after' : 'ended'; }), hold)).toBe('ended');
+  expect(await whileHeld('the step ended while held', async () => { await Promise.resolve(); return letGo ? 'after' : 'ended'; }, hold)).toBe('ended');
   await hold.promise;
   expect(letGo, 'the hold is let go after the step').toBe(true);
 });
@@ -467,17 +465,6 @@ test('a step that ends only after what it must not wait for was let go fails, ho
   await expect(whileHeld('the step ended while held', async () => 'ended', hold)).rejects.toThrow('the step ended while held: it ended only once what it must not wait for was let go');
 });
 
-test('readings of the one clock that come in order are in order, however far apart a loaded runner reads them (quire#1494)', async ({}, testInfo) => {
-  desktopOnly(testInfo);
-  // the runner's read, the page's read 12 s later (an evaluate answered late), the runner's read just after (keyword: event-order)
-  readsInOrder('the page read between the runner\'s two reads', [1000, 13000, 13001]);
-});
-
-test('readings of the one clock out of order are not, however close (quire#1494)', async ({}, testInfo) => {
-  desktopOnly(testInfo);
-  expect(() => readsInOrder('the page read between the runner\'s two reads', [1000, 999, 1001])).toThrow('the page read between');
-});
-
 test('an opening that counted the chapter once, after its first page, however long a loaded runner held it, is within its work (quire#1494)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   expect(countedBeforeFirstPage([['opening', { before: 0, atFirstPage: 0, now: 1 }]])).toEqual([]);
@@ -487,19 +474,6 @@ test('an opening that counted the chapter before its first page, or twice, is ov
   desktopOnly(testInfo);
   expect(countedBeforeFirstPage([['opening', { before: 0, atFirstPage: 1, now: 1 }]]).length, 'counted before its first page').toBe(1);
   expect(countedBeforeFirstPage([['opening', { before: 0, atFirstPage: 0, now: 2 }]]).length, 'counted twice').toBe(1);
-});
-
-test('a layout budget leaves the test\'s timeout as the config set it: no budget grows with the work (quire#1494)', async ({}, testInfo) => {
-  desktopOnly(testInfo);
-  // a stand-in of the test's info, at the config's budget (keyword: event-order)
-  const info = {};
-  info.timeout = 90000;
-  info.setTimeout = (ms) => { info.timeout = ms; };
-  // the giant-text tests count 44 layouts: the budget must not grow with them (keyword: event-order)
-  const budget = layoutBudget(info);
-  expect(budget, 'no helper is given a layout to size its waits from (quire#1510)').not.toHaveProperty('layoutMs');
-  expect(budget.expectMs, 'a step\'s wait ends on the page\'s state, with the test\'s timeout as its only limit').toBe(0);
-  expect(info.timeout, 'the test\'s timeout is the config\'s').toBe(90000);
 });
 
 test('a root step ends with its process, but a read of a frozen renderer keeps its limit (quire#1445)', async ({}, testInfo) => {

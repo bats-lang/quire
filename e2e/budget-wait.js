@@ -128,12 +128,3 @@ export function held() {
   const promise = new Promise((resolve) => { release = resolve; });
   return { promise, release };
 }
-
-/** The runner's clock across a step a loaded runner held `ms`: `now()` reads `ms` late until the step given to `across` ends (keyword: event-order) */
-export function heldClock(ms) {
-  let behind = ms;
-  return {
-    now: () => Date.now() - behind,
-    across: (step) => async (...args) => { try { return await step(...args); } finally { behind = 0; } },
-  };
-}

@@ -24,12 +24,13 @@ import { test, expect } from './fixtures.js';
 import { writeFileSync } from 'node:fs';
 import {
   start, epubFile, importFiles, card, toLibrary, reload, bookPage, dialog, marks, selectionButton,
-  librarySettings, settingsButton, restoreInput, exportedBackup, openReadingSettings, readingSettings, indicator, control,
+  librarySettings, settingsButton, restoreInput, exportedBackup, openReadingSettings, readingSettings, indicator, control, pauseClock,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
-import { expectConfigBudget, layoutBudget, pageAnswered } from './layout-budget.js';
-import { heldClock } from './budget-wait.js';
-import { stores, NOON, minutesLater, hiddenSync, unexpected, painted } from './sync-devices.js';
+import { pageAnswered } from './layout-budget.js';
+import { held } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
+import { stores, NOON, minutesLater, hiddenSync, unexpected, painted, clockFixed } from './sync-devices.js';
 
 const MODES = ['pages', 'scrolled', 'columns'];
 const WORDS = 36000;
@@ -70,8 +71,7 @@ async function openBook(page, title) {
 }
 
 /** The assertions after a layout end when the page is in their state, the test's budget their only limit (keyword: layout work) */
-const budget = { expectMs: 0 };
-const following = () => expect.configure({ timeout: budget.expectMs });
+const following = () => expect.configure({ timeout: 0 });
 const searchPanel = page => dialog(page, 'Search in book');
 const searchBar = page => page.getByRole('toolbar', { name: 'Search results' });
 
@@ -177,36 +177,37 @@ const GOLDEN = [
   { node: 10, offset: 16, endNode: 10, endOffset: 46, text: 'w13444é w13445😀 w13446 w13447' },
 ];
 
-/** The giant text imported and opened, and the test's budget made after it; `runner` is the runner's clock across those steps (keyword: layout work) */
-async function openedWithBudget(page, testInfo, runner) {
+/** The giant text opened with the rest of its chapter's build held by the paused page clock, its first page shown meanwhile (keyword: layout work) */
+async function openedHeld(page) {
+  await pauseClock(page);
+  const build = held();
+  await whileHeld('the giant text\'s first page shown while the rest of its chapter was held', () => openBook(page, 'Giant Text'),
+    { promise: build.promise, release: async () => { await page.clock.resume(); build.release(); } });
+}
+
+/** The giant text imported and opened (keyword: layout work) */
+async function openedGiant(page) {
   const file = epubFile(giantBook);
-  await runner.across(async () => {
-    await importFiles(page, [file], 1);
-    await openBook(page, 'Giant Text');
-  })();
-  Object.assign(budget, layoutBudget(testInfo));
-  expectConfigBudget(testInfo);
+  await importFiles(page, [file], 1);
+  await page.clock.install();
+  await openedHeld(page);
   return file;
 }
 
-/** Two devices of one WebDAV store with the giant text, opened on the first, and the budget made after it (keyword: layout work) */
-async function devicesWithBudget(browser, testInfo, runner) {
+/** Two devices of one WebDAV store with the giant text, opened on the first (keyword: layout work) */
+async function giantDevices(browser) {
   const store = stores.webdav;
   const server = store.make();
-  const devices = await runner.across(async () => {
-    const a = await store.device(browser, server, NOON);
-    const b = await store.device(browser, server, minutesLater(NOON, 1));
-    const file = epubFile(giantBook);
-    for (const d of [a, b]) {
-      await importFiles(d.page, [file], 1);
-      await store.join(d, server);
-    }
-    await openBook(a.page, 'Giant Text');
-    return { a, b };
-  })();
-  Object.assign(budget, layoutBudget(testInfo));
-  expectConfigBudget(testInfo);
-  return { store, server, ...devices };
+  const a = await store.device(browser, server, NOON);
+  const b = await store.device(browser, server, minutesLater(NOON, 1));
+  const file = epubFile(giantBook);
+  for (const d of [a, b]) {
+    await importFiles(d.page, [file], 1);
+    await store.join(d, server);
+  }
+  await openedHeld(a.page);
+  await clockFixed(a.page, a.time);
+  return { store, server, a, b };
 }
 
 for (const mode of MODES) {
@@ -214,7 +215,7 @@ for (const mode of MODES) {
   test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB paint their own text, after a reload and a restored backup`, async ({ browser, page }, testInfo) => {
     // #600: a runner twice as slow took 71 s where the test takes 24 s; its waits end on the page (keyword: layout work)
     const errors = await start(page);
-    const file = await openedWithBudget(page, testInfo, heldClock(0));
+    const file = await openedGiant(page);
     await arrange(page, mode);
     const cuts = await pieces(page);
     // three pieces or more, each under 64 KiB and cut where white space is
@@ -256,8 +257,8 @@ for (const mode of MODES) {
     expect(secondErrors).toEqual([]);
   });
 
-  test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB are painted as made on the other device after a sync`, async ({ browser }, testInfo) => {
-    const { store, server, a, b } = await devicesWithBudget(browser, testInfo, heldClock(0));
+  test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB are painted as made on the other device after a sync`, async ({ browser }) => {
+    const { store, server, a, b } = await giantDevices(browser);
     await arrange(a.page, mode);
     const cuts = await pieces(a.page);
     const quotes = await highlightAll(a.page, cuts);
@@ -439,18 +440,3 @@ for (const spaces of [65536, 131068, 131070, 196600]) {
     expect(errors).toEqual([]);
   });
 }
-
-// The reds of the two tests above: the steps before the budget held 400 s by a loaded runner; the budget stays the config's (keyword: layout work)
-test('the budget of the giant text after a restored backup\'s opening is the config\'s, on a runner that held the steps before it 400 s (quire#1494)', async ({ page }, testInfo) => {
-  const errors = await start(page);
-  await openedWithBudget(page, testInfo, heldClock(400000));
-  expect(errors).toEqual([]);
-});
-
-test('the budget of the giant text after a sync\'s opening is the config\'s, on a runner that held the steps before it 400 s (quire#1494)', async ({ browser }, testInfo) => {
-  const { a, b } = await devicesWithBudget(browser, testInfo, heldClock(400000));
-  expect(unexpected(a)).toEqual([]);
-  expect(unexpected(b)).toEqual([]);
-  await a.context.close();
-  await b.context.close();
-});

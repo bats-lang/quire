@@ -1,16 +1,6 @@
 // The giant-text tests wait on the page: a step's wait ends when the page is in its state, the test's timeout its only limit (keyword: layout work)
 
 import { expect } from '@playwright/test';
-/** The waits of a test on a long chapter in columns: none of its own (keyword: layout work) */
-export function layoutBudget(testInfo) {
-  return { expectMs: 0, testMs: testInfo.timeout };
-}
-
-/** The test's budget is the config's (quire#1494, keyword: layout work): none was made from the work or the runner's clock */
-export function expectConfigBudget(testInfo) {
-  expect(testInfo.timeout, 'the test\'s timeout is the config\'s: no budget grows with the work or the runner').toBe(testInfo.project.timeout);
-}
-
 /** Ends when the page has drawn a frame after the task it is in, so a click is not behind a layout (keyword: layout work) */
 export async function pageAnswered(page) {
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));

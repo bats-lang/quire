@@ -17,7 +17,7 @@ import { OUT_VARIABLE, INSTANCE_VARIABLE, isRoot, pauseInstance, removeInstance,
 import { processTable, tree } from './flight-watchdog.js';
 import { lasting, resumeUntilRunning } from './preflight.js';
 import { evidenceCheckRun } from './evidence.js';
-import { held, heldClock } from './budget-wait.js';
+import { held } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
 
 test.describe.configure({ mode: 'parallel' });
@@ -103,9 +103,9 @@ function goHeld(run) {
 /** The environment of a quiet case held until its `go` (goHeld, keyword: event-order) */
 const HELD_QUIET = { QUIRE_NESTED_GO: '1', QUIRE_NESTED_TIMEOUT: '0' };
 
-/** A job the monitor ends while the quiet case is held; `runner` is the runner's clock across it (keyword: event-order) */
-function endedWhileQuietHeld(message, run, step, runner) {
-  return whileHeld(message, runner.across(step), goHeld(run));
+/** A job the monitor ends while the quiet case is held (keyword: event-order) */
+function endedWhileQuietHeld(message, run, step) {
+  return whileHeld(message, step, goHeld(run));
 }
 
 /** The attachments of every result of a report: [{ name, path }]. */
@@ -309,15 +309,15 @@ test('preflight: a browser whose trace ring cannot start fails the test before i
   expect(check.text).toMatch(/EVIDENCE MISSING: browser trace ring: Tracing.start failed/);
 });
 
-/** A watchdog killed in the middle of the run; `runner` is the runner's clock across the job's end (keyword: event-order) */
-async function watchdogKilled(testInfo, runner) {
+/** A watchdog killed in the middle of the run (keyword: event-order) */
+async function watchdogKilled(testInfo) {
   desktopOnly(testInfo);
   needRecorder();
   const run = nested(testInfo, 'quiet', HELD_QUIET);
   try {
     const ok = await run.until(/watchdog (\d+) beating/);
     kill(Number(ok[1]));
-    const { code } = await endedWhileQuietHeld('the job ended when the watchdog did, not when the test would have', run, () => run.finished, runner);
+    const { code } = await endedWhileQuietHeld('the job ended when the watchdog did, not when the test would have', run, () => run.finished);
     expect(code, run.output()).not.toBe(0);
     expect(run.output()).toMatch(/EVIDENCE MISSING: watchdog: /);
     expect(evidenceCheck(run).text).toMatch(/EVIDENCE MISSING: watchdog/);
@@ -325,42 +325,32 @@ async function watchdogKilled(testInfo, runner) {
 }
 
 test('heartbeat: a watchdog killed in the middle of the run fails the job at that moment, not at the end', async ({}, testInfo) => {
-  await watchdogKilled(testInfo, heldClock(0));
+  await watchdogKilled(testInfo);
 });
 
-// The red of the test above (quire#1494, keyword: event-order): the job's end held 30001 ms by a loaded runner (its clock reads that late across it)
-test('heartbeat: a watchdog killed in the middle of the run fails the job while the case is held, on a runner that held the end past the old bound (quire#1494)', async ({}, testInfo) => {
-  await watchdogKilled(testInfo, heldClock(30001));
-});
-
-/** A ring stopped in the middle of the run; `runner` is the runner's clock across the job's end (keyword: event-order) */
-async function ringStopped(testInfo, runner) {
+/** A ring stopped in the middle of the run (keyword: event-order) */
+async function ringStopped(testInfo) {
   desktopOnly(testInfo);
   needRecorder();
   const run = nested(testInfo, 'quiet', HELD_QUIET);
   try {
     const ok = await run.until(/ring (\/sys\/kernel\/tracing\/instances\/quire-\d+) recording/);
     await pauseInstance(ok[1]);
-    const { code } = await endedWhileQuietHeld('the job ended when the ring stopped, not when the test would have', run, () => run.finished, runner);
+    const { code } = await endedWhileQuietHeld('the job ended when the ring stopped, not when the test would have', run, () => run.finished);
     expect(code, run.output()).not.toBe(0);
     expect(run.output()).toMatch(/EVIDENCE MISSING: kernel ring: stopped/);
   } finally { run.child.kill('SIGKILL'); }
 }
 
 test('heartbeat: a ring that is stopped in the middle of the run fails the job at that moment', async ({}, testInfo) => {
-  await ringStopped(testInfo, heldClock(0));
-});
-
-// The red of the test above (quire#1494, keyword: event-order): the job's end held 30001 ms by a loaded runner
-test('heartbeat: a ring that is stopped in the middle of the run fails the job while the case is held, on a runner that held the end past the old bound (quire#1494)', async ({}, testInfo) => {
-  await ringStopped(testInfo, heldClock(30001));
+  await ringStopped(testInfo);
 });
 
 // The monitor's end conditions that the tests above do not reach (Done when 2b): the watchdog goes quiet without dying, and the ring is on
 // and takes no events. The limits are shortened by the run's environment (QUIRE_FLIGHT_BEAT_STALE_MS, _RING_QUIET_MS), not waited for: the
 // condition and the code that ends the run are the real ones.
-/** A watchdog alive and quiet; `runner` is the runner's clock across the job's end (keyword: event-order) */
-async function watchdogQuiet(testInfo, runner) {
+/** A watchdog alive and quiet (keyword: event-order) */
+async function watchdogQuiet(testInfo) {
   desktopOnly(testInfo);
   needRecorder();
   const run = nested(testInfo, 'quiet', { ...HELD_QUIET, QUIRE_FLIGHT_BEAT_STALE_MS: '3000' });
@@ -379,7 +369,7 @@ async function watchdogQuiet(testInfo, runner) {
       // Both are ended before the run's close is waited for; SIGKILL needs no continue.
       for (const pid of new Set([watchdog, parent])) { try { kill(pid, 'SIGKILL'); } catch (gone) { /* it ended with the run */ } }
       return run.finished;
-    }, runner);
+    });
     expect(code, run.output()).not.toBe(0);
     expect(run.output()).toMatch(/EVIDENCE MISSING: watchdog: no heartbeat for \d+ ms/);
     expect(run.output(), 'it was not the exit that was seen').not.toMatch(/watchdog: exited during the run/);
@@ -388,12 +378,7 @@ async function watchdogQuiet(testInfo, runner) {
 }
 
 test('heartbeat: a watchdog that is alive and stops beating fails the job at that moment, by name', async ({}, testInfo) => {
-  await watchdogQuiet(testInfo, heldClock(0));
-});
-
-// The red of the test above (quire#1494, keyword: event-order): the job's end held 30001 ms by a loaded runner
-test('heartbeat: a watchdog that is alive and stops beating fails the job while the case is held, on a runner that held the end past the old bound (quire#1494)', async ({}, testInfo) => {
-  await watchdogQuiet(testInfo, heldClock(30001));
+  await watchdogQuiet(testInfo);
 });
 
 // The machine stopping as a whole (quire#908: a host stall of 7965 ms with no steal, run 40232296271): the runner and the watchdog stop together, and the
@@ -429,15 +414,15 @@ test('heartbeat: the runner and the watchdog stopped together, for longer than t
   } finally { for (const pid of pids()) { try { kill(pid, 'SIGCONT'); kill(pid, 'SIGKILL'); } catch (gone) { /* it ended with the run */ } } run.child.kill('SIGKILL'); }
 });
 
-/** A ring on that takes no events; `runner` is the runner's clock across the job's end (keyword: event-order) */
-async function ringSilent(testInfo, runner) {
+/** A ring on that takes no events (keyword: event-order) */
+async function ringSilent(testInfo) {
   desktopOnly(testInfo);
   needRecorder();
   const run = nested(testInfo, 'quiet', { ...HELD_QUIET, QUIRE_FLIGHT_RING_QUIET_MS: '4000' });
   try {
     const ok = await run.until(/ring (\/sys\/kernel\/tracing\/instances\/quire-\d+) recording/);
     await silenceInstance(ok[1]); // every event off, tracing_on still 1
-    const { code } = await endedWhileQuietHeld('the job ended when the ring took no events, not when the test would have', run, () => run.finished, runner);
+    const { code } = await endedWhileQuietHeld('the job ended when the ring took no events, not when the test would have', run, () => run.finished);
     expect(code, run.output()).not.toBe(0);
     expect(run.output()).toMatch(/EVIDENCE MISSING: kernel ring: takes no events: \d+ written, unchanged for \d+ s/);
     expect(run.output(), 'the ring was on').not.toMatch(/kernel ring: stopped/);
@@ -445,12 +430,7 @@ async function ringSilent(testInfo, runner) {
 }
 
 test('heartbeat: a ring that is on and takes no events fails the job at that moment, by name', async ({}, testInfo) => {
-  await ringSilent(testInfo, heldClock(0));
-});
-
-// The red of the test above (quire#1494, keyword: event-order): the job's end held 30001 ms by a loaded runner
-test('heartbeat: a ring that is on and takes no events fails the job while the case is held, on a runner that held the end past the old bound (quire#1494)', async ({}, testInfo) => {
-  await ringSilent(testInfo, heldClock(30001));
+  await ringSilent(testInfo);
 });
 
 // The ring lock (flight-tracefs.js; quire#1441): a lock that its holder keeps renewing is waited for, past the stale limit, and the capture is made with the lock

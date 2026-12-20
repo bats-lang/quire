@@ -7,7 +7,6 @@ import { test, expect } from './fixtures.js';
 import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome } from './helpers.js';
 import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
 import { arrange, closeSearch, goToResult, heldTools, openHeld, openTimed, screens, searchFor, settled, where } from './pathological-steps.js';
-import { heldClock } from './budget-wait.js';
 
 // Playwright's trace and screenshots snapshot the whole DOM at every action, 2 to 3 s on a long chapter (pathological.spec.js
 // says why): the trace keeps the actions and no snapshot, and a screenshot is taken for a failure only
@@ -181,16 +180,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     test.setTimeout(240000);
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openHeld(page, shortParagraphsBook(), slow, { firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS }, heldClock(0));
-    expect(errors).toEqual([]);
-  });
-
-  // The red of the test above and of pathological.spec.js's openings: the opening held 40 s by a loaded runner (keyword: open held)
-  test('while the rest of the chapter is held open on a runner that held the opening 40 s: the first page and its text are shown, a key is answered, the count is pending (quire#1494)', async ({ page }) => {
-    test.setTimeout(240000);
-    const slow = expect.configure({ timeout: 240000 });
-    const errors = await start(page);
-    await openHeld(page, shortParagraphsBook(), slow, { firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS }, heldClock(40000));
+    await openHeld(page, shortParagraphsBook(), slow, { firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS });
     expect(errors).toEqual([]);
   });
 

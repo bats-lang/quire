@@ -14,8 +14,3 @@ export async function whileHeld(message, step, hold) {
     await hold.release();
   }
 }
-
-/** Readings of one clock around a step, each not before the one before it (keyword: event-order) */
-export function readsInOrder(message, readings) {
-  expect(readings, message).toEqual([...readings].sort((earlier, later) => earlier - later));
-}

@@ -12,8 +12,8 @@ import {
   rawMouse, quiet, pinLocalHour,
 } from './helpers.js';
 import { requestsDone } from './quiet.js';
-import { heldClock } from './budget-wait.js';
-import { readsInOrder } from './event-order.js';
+import { held } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -500,31 +500,25 @@ test('a factory reset moves the library to the Trash and resets the settings, an
   await expect(cards(page)).toHaveCount(2);
 });
 
-// quire#1464: the auto theme is Night from 22:00 by the page's local time, so a test that read a colour before 22:00 and after it, on
-// a machine whose clock crossed it, saw the night colour where it expected the day one. Every test's page is held at noon when its
-// clock starts (e2e/fixtures.js, keyword: local hour); a test that needs another hour pins it with pinLocalHour (e2e/helpers.js),
-// which keeps the page's Date the real one, so what it writes agrees with the test's own
-// `runner` is the runner's clock across the page's read (keyword: event-order)
-async function pinnedHourTheme(page, hour, theme, runner) {
+// A test that needs an hour other than the fixtures' noon pins it with pinLocalHour, which keeps the page's Date the real one (quire#1464, keyword: local hour)
+async function pinnedHourTheme(page, hour, theme) {
   await pinLocalHour(page, hour);
   await start(page);
   await expect.poll(() => page.locator('#bats-root').getAttribute('class')).toContain(theme);
-  const before = runner.now();
-  const read = await runner.across(() => page.evaluate(() => Date.now()))();
-  const after = runner.now();
-  readsInOrder('the page\'s Date is the real one: read between two reads of the runner\'s', [before, read, after]);
+  const before = Date.now();
+  const secondRead = held();
+  let after = null;
+  const read = await whileHeld('the page\'s Date was read before the runner\'s second read', () => page.evaluate(() => Date.now()),
+    { promise: secondRead.promise, release: () => { after = Date.now(); secondRead.release(); } });
+  expect(read, 'the page\'s Date is the real one: not before the runner\'s first read').toBeGreaterThanOrEqual(before);
+  expect(read, 'the page\'s Date is the real one: not after the runner\'s second read').toBeLessThanOrEqual(after);
 }
 
 for (const [hour, theme] of [[12, 'th-light'], [23, 'th-night']]) {
   test(`with the local hour pinned to ${hour}, auto is the ${theme} theme at any real time, and the page's Date is the real one (quire#1464)`, async ({ page }) => {
-    await pinnedHourTheme(page, hour, theme, heldClock(0));
+    await pinnedHourTheme(page, hour, theme);
   });
 }
-
-// The red of the tests above: the page's read held 10001 ms by a loaded runner (keyword: event-order)
-test('with the local hour pinned, the page\'s Date is the real one on a runner that held the page\'s read past the old bound (quire#1494)', async ({ page }) => {
-  await pinnedHourTheme(page, 23, 'th-night', heldClock(10001));
-});
 
 // the clock the page reads crosses 22:00 by the machine's own zone between the two reads, made by the test (a clock installed at
 // 21:59 local, run for 2 minutes), so it is the same at any real time of day; the test pins no hour: the fixtures' noon is what
