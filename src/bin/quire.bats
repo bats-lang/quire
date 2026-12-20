@@ -1204,33 +1204,44 @@ fn _fonts_arrived (): void =
   end
   else ()
 
-(* Whether the family of a loaded face is the text *)
-fun _family_is {l:agz}{m:pos}{n:pos | n <= m}{i:nat | i <= n} .<n - i>.
-  (family: !$A.borrow(byte, l, m), name: $A.text(n), count: int n, i: int i): bool =
+(* Whether bytes [from, from + count) of a face's family are the name (keyword: late-font) *)
+fun _family_at {l:agz}{n:pos | n <= 64}{from:nat | from + n <= 64}{i:nat | i <= n} .<n - i>.
+  (family: !$A.borrow(byte, l, 64), from: int from, name: $A.text(n), count: int n, i: int i): bool =
   if i >= count then true
-  else if byte2int0($A.read<byte>(family, i)) != byte2int0($A.text_get(name, i)) then false
-  else _family_is(family, name, count, i + 1)
+  else if byte2int0($A.read<byte>(family, from + i)) != byte2int0($A.text_get(name, i)) then false
+  else _family_at(family, from, name, count, i + 1)
 
-(* Whether the face of a family that is not the layout's reading font or the book's: a face of the other reading fonts, or the symbols *)
-fn _family_other {n:pos}{k:nat | k + 1 <= n; k <= 64} (blob: !$BD.dblob(n), len: int k): bool =
-  if len >= 1 then let
-    val family = $A.alloc<byte>(64)
-    val () = $FF.face_family_read(blob, family, len)
-    val @(frozen, bytes) = $A.freeze<byte>(family)
-    val font = font_code(set_font_get())
-    val other = (if _family_is(bytes, $A.text_lit("Literata"), 8, 0) then font != font_code(Literata())
-      else if _family_is(bytes, $A.text_lit("Inter"), 5, 0) then font != font_code(Inter())
-      else if _family_is(bytes, $A.text_lit("Atkinson"), 8, 0) then font != font_code(Atkinson())
-      else if _family_is(bytes, $A.text_lit("Material"), 8, 0) then true
-      else false): bool
-    val () = release_bytes(frozen, bytes)
-  in other end
+(* Whether bytes [from, from + len) of a face's family are the name, whole (keyword: late-font) *)
+fn _family_eq {l:agz}{n:pos | n <= 64}{from,len:nat | from + len <= 64}
+  (family: !$A.borrow(byte, l, 64), from: int from, len: int len, name: $A.text(n), count: int n): bool =
+  if len = count then _family_at(family, from, name, count, 0) else false
+
+(* Whether a family is one the chapter's styles name: the reading font's, the book's own faces (book-, css) or its math (keyword: late-font) *)
+fn _family_named {l:agz}{from,len:nat | from + len <= 64}
+  (family: !$A.borrow(byte, l, 64), from: int from, len: int len, font: set_font): bool =
+  if (case+ font of
+      | Literata() => _family_eq(family, from, len, $A.text_lit("Literata"), 8)
+      | Inter() => _family_eq(family, from, len, $A.text_lit("Inter"), 5)
+      | Atkinson() => _family_eq(family, from, len, $A.text_lit("Atkinson Hyperlegible"), 21)
+      | BookFont() => _family_eq(family, from, len, $A.text_lit("QuireBook"), 9)) then true
+  else if _family_eq(family, from, len, $A.text_lit("Quire Math Default"), 18) then true
+  else if len >= 5 then _family_at(family, from, $A.text_lit("book-"), 5, 0)
   else false
 
-(* Whether a face that ended its load can change the layout (keyword: late-font, quire#1450): the layout holds the reading
-   font and the book's own faces, so a face of another reading font, or of the interface's symbols, changes nothing it
-   holds. What is not a loaded face of a named family (an error, a face still loading, nothing named, a read that threw,
-   a code never given) is taken as a change, as every loadingdone was before. *)
+(* Whether a loaded face's family, its quotes taken off (a FontFace made with a space in its family has them), is one the chapter uses (keyword: late-font) *)
+fn _family_used {n:pos}{k:pos | k + 1 <= n; k <= 64} (blob: !$BD.dblob(n), len: int k): bool = let
+  val family = $A.alloc<byte>(64)
+  val () = $FF.face_family_read(blob, family, len)
+  val @(frozen, bytes) = $A.freeze<byte>(family)
+  val first = byte2int0($A.read<byte>(bytes, 0))
+  val used = (if len >= 2 then
+      (if (first = 34 || first = 39) && first = byte2int0($A.read<byte>(bytes, len - 1)) then _family_named(bytes, 1, len - 2, set_font_get())
+       else _family_named(bytes, 0, len, set_font_get()))
+    else _family_named(bytes, 0, len, set_font_get())): bool
+  val () = release_bytes(frozen, bytes)
+in used end
+
+(* Whether a face that ended its load can change the layout: only a loaded face of a family the chapter uses, or what is not a loaded named face (keyword: late-font, quire#1450, quire#1508) *)
 fn _face_changes_layout (face: $FF.font_face): bool =
   case+ face of
   | ~$FF.FaceLoaded(blob) => let
@@ -1238,9 +1249,9 @@ fn _face_changes_layout (face: $FF.font_face): bool =
     in
       if len >= 1 then
         (if len <= 64 then let
-           val other = _family_other(blob, len)
+           val used = _family_used(blob, len)
            val () = $BD.blob_free(blob)
-         in ~other end
+         in used end
          else let val () = $BD.blob_free(blob) in true end)
       else let val () = $BD.blob_free(blob) in true end
     end
