@@ -10,7 +10,7 @@ staload "sheet.sats"
 staload "declarations.sats"
 staload "page_size.sats"
 
-#pub fn reader_rules {left:nat | left >= 14676} (sheet: sheet(left, false, false)): [after:nat | after >= left - 14676] sheet(after, false, false)
+#pub fn reader_rules {left:nat | left >= 14716} (sheet: sheet(left, false, false)): [after:nat | after >= left - 14716] sheet(after, false, false)
 
 (* The bars and title, from .rv on *)
 fn reader_rules_bars_and_title {left:nat | left >= 1730} (sheet: sheet(left, false, false)): [after:nat | after >= left - 1730] sheet(after, false, false) = let
@@ -248,7 +248,7 @@ fn reader_rules_page_indicator_and_footer {left:nat | left >= 2400} (sheet: shee
 in sheet end
 
 (* The book text, from .sprobe on *)
-fn reader_rules_book_text {left:nat | left >= 1430} (sheet: sheet(left, false, false)): [after:nat | after >= left - 1430] sheet(after, false, false) = let
+fn reader_rules_book_text {left:nat | left >= 1470} (sheet: sheet(left, false, false)): [after:nat | after >= left - 1470] sheet(after, false, false) = let
   (* shown only by the typography's style, for a spread; a point the
      reader measures, never seen *)
   val sheet = rule(sheet, ".sprobe")
@@ -285,6 +285,10 @@ fn reader_rules_book_text {left:nat | left >= 1430} (sheet: sheet(left, false, f
      than a piece (#423) *)
   val sheet = content_rule(layer | sheet, ".caf .run")
   val sheet = lay(sheet, Display(), "block")
+  val sheet = close(sheet)
+  (* the pieces held back are not laid out until a slice shows them (keyword: pieces-held) *)
+  val sheet = content_rule(layer | sheet, ".caf .run-later")
+  val sheet = lay(sheet, Display(), "none")
   val sheet = close(sheet)
   (* an element the book marks hidden stays hidden (#411) *)
   val sheet = content_rule(layer | sheet, ".caf .hidden-by-book")

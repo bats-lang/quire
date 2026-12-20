@@ -27,7 +27,8 @@ import {
   librarySettings, settingsButton, restoreInput, exportedBackup, openReadingSettings, readingSettings, indicator, control,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
-import { layoutBudget } from './layout-budget.js';
+import { expectConfigBudget, layoutBudget, pageAnswered } from './layout-budget.js';
+import { heldClock } from './budget-wait.js';
 import { stores, NOON, minutesLater, hiddenSync, unexpected, painted } from './sync-devices.js';
 
 const MODES = ['pages', 'scrolled', 'columns'];
@@ -43,11 +44,10 @@ const giantBook = {
   toc: [{ label: 'Chapter 1', href: 'chapter1.xhtml' }],
 };
 
-/** The reading arrangement: Pages, Scroll, or Two columns. The steps follow
-    the layout of the chapter the book was opened at (`budget`, measured
-    before this runs), so the Reading settings click waits as long as it. */
+/** The reading arrangement, its Reading settings click made once the page answered (keyword: layout work) */
 async function arrange(page, mode) {
-  await openReadingSettings(page, 'Page', { layoutMs: budget.layoutMs });
+  await pageAnswered(page);
+  await openReadingSettings(page, 'Page');
   if (mode === 'pages') {
     await readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'One', exact: true }).click();
   } else if (mode === 'scrolled') {
@@ -69,15 +69,9 @@ async function openBook(page, title) {
   await expect(indicator(page)).toContainText(/ page \d|pages \d|% of chapter/);
 }
 
-/** The assertions that follow a layout wait as long as the layout does (#600):
-    set by each test from its measure (layoutBudget), 15 s until then */
-const budget = { expectMs: 15000 };
+/** The assertions after a layout end when the page is in their state, the test's budget their only limit (keyword: layout work) */
+const budget = { expectMs: 0 };
 const following = () => expect.configure({ timeout: budget.expectMs });
-/** The layouts the test does, counted from the failing run of 2026-12-08: the
-    four rounds of highlightAll took 24 (6 each: the search, the go to, the
-    selection, the Highlight click, the mark, the close), and the rest of the
-    test, about 20 s unloaded, 20 more before the marks matter */
-const LAYOUTS = { markedLayouts: 24, layouts: 20 };
 const searchPanel = page => dialog(page, 'Search in book');
 const searchBar = page => page.getByRole('toolbar', { name: 'Search results' });
 
@@ -145,19 +139,11 @@ function targets(cuts) {
   ];
 }
 
-/** The budgets again from the layout the page has now, for what is left to do
-    (#1389: one reading at the start does not hold when the runner's load
-    changes while the test runs) */
-async function followLayout(page, left) {
-  Object.assign(budget, await budget.follow(page, left));
-}
-
 async function highlightAll(page, cuts) {
   const quotes = [];
   expectedMarks.count = 0;
   const rounds = targets(cuts);
-  for (const [round, target] of rounds.entries()) {
-    await followLayout(page, { layouts: LAYOUTS.layouts, markedLayouts: LAYOUTS.markedLayouts * (rounds.length - round) / rounds.length });
+  for (const target of rounds) {
     await goTo(page, target.from);
     quotes.push(await selectWords(page, target.from, target.to));
     await following()(selectionButton(page, 'Highlight')).toBeVisible();
@@ -191,20 +177,44 @@ const GOLDEN = [
   { node: 10, offset: 16, endNode: 10, endOffset: 46, text: 'w13444é w13445😀 w13446 w13447' },
 ];
 
+/** The giant text imported and opened, and the test's budget made after it; `runner` is the runner's clock across those steps (keyword: layout work) */
+async function openedWithBudget(page, testInfo, runner) {
+  const file = epubFile(giantBook);
+  await runner.across(async () => {
+    await importFiles(page, [file], 1);
+    await openBook(page, 'Giant Text');
+  })();
+  Object.assign(budget, layoutBudget(testInfo));
+  expectConfigBudget(testInfo);
+  return file;
+}
+
+/** Two devices of one WebDAV store with the giant text, opened on the first, and the budget made after it (keyword: layout work) */
+async function devicesWithBudget(browser, testInfo, runner) {
+  const store = stores.webdav;
+  const server = store.make();
+  const devices = await runner.across(async () => {
+    const a = await store.device(browser, server, NOON);
+    const b = await store.device(browser, server, minutesLater(NOON, 1));
+    const file = epubFile(giantBook);
+    for (const d of [a, b]) {
+      await importFiles(d.page, [file], 1);
+      await store.join(d, server);
+    }
+    await openBook(a.page, 'Giant Text');
+    return { a, b };
+  })();
+  Object.assign(budget, layoutBudget(testInfo));
+  expectConfigBudget(testInfo);
+  return { store, server, ...devices };
+}
+
 for (const mode of MODES) {
   // Area: "a page that was slow, not frozen" (e2e.md). Failures: 2026-10-14 (the runner looked about twice as slow) and 2026-10-15 (a different signature, the bars never came up, "Previous page" not visible in 15 s); a red here is read from runner-load.json and page-timing.json in the e2e-stall-captures artifact (#715, #749). Analysis: quire#600 (follow-up quire#604).
   test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB paint their own text, after a reload and a restored backup`, async ({ browser, page }, testInfo) => {
-    // #600: this test failed on a runner twice as slow as usual, 71 s where it
-    // takes 24 s; what each step may take follows the layout measured below
-    const startedAt = Date.now();
-    Object.assign(budget, { expectMs: 15000 });
+    // #600: a runner twice as slow took 71 s where the test takes 24 s; its waits end on the page (keyword: layout work)
     const errors = await start(page);
-    const file = epubFile(giantBook);
-    await importFiles(page, [file], 1);
-    await openBook(page, 'Giant Text');
-    // measured before the arrangement is set: the Reading settings click
-    // already follows the chapter's layout
-    Object.assign(budget, await layoutBudget(page, testInfo, startedAt, LAYOUTS));
+    const file = await openedWithBudget(page, testInfo, heldClock(0));
     await arrange(page, mode);
     const cuts = await pieces(page);
     // three pieces or more, each under 64 KiB and cut where white space is
@@ -215,14 +225,15 @@ for (const mode of MODES) {
     await expectPainted(page, quotes);
 
     // the chapter shown again
-    await followLayout(page, { layouts: LAYOUTS.layouts });
-    await toLibrary(page, { layoutMs: budget.layoutMs });
+    await pageAnswered(page);
+    await toLibrary(page);
     await reload(page);
     await openBook(page, 'Giant Text');
     await expectPainted(page, quotes);
 
     // the backup restored on a device that has the book
-    await toLibrary(page, { layoutMs: budget.layoutMs });
+    await pageAnswered(page);
+    await toLibrary(page);
     await librarySettings(page);
     const backup = await exportedBackup(page);
     await settingsButton(page, 'Back').click();
@@ -246,19 +257,7 @@ for (const mode of MODES) {
   });
 
   test(`${mode}: highlights at, across and after the cuts of a text over 64 KiB are painted as made on the other device after a sync`, async ({ browser }, testInfo) => {
-    const startedAt = Date.now();
-    Object.assign(budget, { expectMs: 15000 });
-    const store = stores.webdav;
-    const server = store.make();
-    const a = await store.device(browser, server, NOON);
-    const b = await store.device(browser, server, minutesLater(NOON, 1));
-    const file = epubFile(giantBook);
-    for (const d of [a, b]) {
-      await importFiles(d.page, [file], 1);
-      await store.join(d, server);
-    }
-    await openBook(a.page, 'Giant Text');
-    Object.assign(budget, await layoutBudget(a.page, testInfo, startedAt, LAYOUTS));
+    const { store, server, a, b } = await devicesWithBudget(browser, testInfo, heldClock(0));
     await arrange(a.page, mode);
     const cuts = await pieces(a.page);
     const quotes = await highlightAll(a.page, cuts);
@@ -268,7 +267,8 @@ for (const mode of MODES) {
     await hiddenSync(store, server, b);
     await expectPainted(b.page, quotes);
     // and opened again from the library
-    await toLibrary(b.page, { layoutMs: budget.layoutMs });
+    await pageAnswered(b.page);
+    await toLibrary(b.page);
     await openBook(b.page, 'Giant Text');
     await expectPainted(b.page, quotes);
     expect(unexpected(a)).toEqual([]);
@@ -300,16 +300,7 @@ test('places stored by the build that made the cuts paint the same words now', a
 });
 
 
-// A reader's action on the giant text is answered without waiting for a build of the whole chapter (quire#1507, keyword:
-// layout-held). Chrome lays the chapter out whole, in one task, when the app makes its DOM anew: a render of it (the
-// page's own) or a clone of it (the copy kept for turns). The test holds such a build open: once armed, the first node
-// appended into the page, or a clone of the page, asks a URL the test answers only when it lets the hold go (a
-// synchronous request, so the task that builds the chapter, and would lay it out, does not end). An action whose answer
-// waits for such a build is never answered while it is held, however fast the runner; one that does not is answered,
-// however slow, since every wait from the arming on has the test's own budget (timeout: 0); the setup before it keeps the
-// limits of its helpers. A layout forced in an action's own task (the measure of a choice of columns, quire#1508) is no
-// build and is not held. Then the hold is shown to be live: opening the chapter again builds it, the build is held, and
-// the opening is answered once the test lets it go.
+// A reader's action on the giant text is answered while a build of the whole chapter is held open, then the hold is shown live (keyword: layout-held)
 test('a search, a go to, a close, a selection, a Highlight click and Back to library on the giant text are answered while a build of the chapter is held (quire#1507)', async ({ page }) => {
   let release;
   const released = new Promise(resolve => { release = resolve; });
@@ -448,3 +439,18 @@ for (const spaces of [65536, 131068, 131070, 196600]) {
     expect(errors).toEqual([]);
   });
 }
+
+// The reds of the two tests above: the steps before the budget held 400 s by a loaded runner; the budget stays the config's (keyword: layout work)
+test('the budget of the giant text after a restored backup\'s opening is the config\'s, on a runner that held the steps before it 400 s (quire#1494)', async ({ page }, testInfo) => {
+  const errors = await start(page);
+  await openedWithBudget(page, testInfo, heldClock(400000));
+  expect(errors).toEqual([]);
+});
+
+test('the budget of the giant text after a sync\'s opening is the config\'s, on a runner that held the steps before it 400 s (quire#1494)', async ({ browser }, testInfo) => {
+  const { a, b } = await devicesWithBudget(browser, testInfo, heldClock(400000));
+  expect(unexpected(a)).toEqual([]);
+  expect(unexpected(b)).toEqual([]);
+  await a.context.close();
+  await b.context.close();
+});

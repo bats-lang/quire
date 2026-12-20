@@ -6,6 +6,8 @@
 // each test carries in its report.
 
 import { test, expect } from './fixtures.js';
+import { held, heldClock } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
 import { start, readBook, showChrome, control, dialog, topBar, chapters } from './helpers.js';
 import { tocLevelBooks } from './toc-levels-books.js';
 import { spoken, announced, NOT_SIMULATED } from './screen-reader.js';
@@ -201,6 +203,16 @@ async function failureOf(check) {
   return null;
 }
 
+/** The check of Contents fails by name while Contents is held inaccessible; `runner` is the runner's clock across it (keyword: event-order) */
+async function contentsFailedWhileInaccessible(contents, injection, check, runner) {
+  const kept = await contents.evaluate(injection.make);
+  const hold = held();
+  const inaccessible = { promise: hold.promise, release: async () => { await contents.evaluate(injection.undo, kept); hold.release(); } };
+  const failure = await whileHeld(`Contents, ${injection.how}: failed while it was inaccessible`, runner.across(() => failureOf(check)), inaccessible);
+  expect(failure ?? '', `Contents, ${injection.how}: failed by name, not by a wait`).not.toMatch(/Timeout \d+ms exceeded|call log/i);
+  return failure;
+}
+
 // how a control is made inaccessible, and how it is put back as it was
 const INJECTIONS = [
   { how: 'its name removed',
@@ -251,18 +263,36 @@ test('Virtual Screen Reader (simulation): a bar control made inaccessible fails 
   expect(errors).toEqual([]);
 });
 
+// The red of the test below: its check of Contents held past its bound by a loaded runner (keyword: event-order)
+test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by name, on a runner that held the check past its bound (quire#1494)', async ({ page }) => {
+  const errors = await start(page);
+  await fourLevels(page);
+  const contents = await bottomBar(page).getByRole('button', { name: 'Contents', exact: true }).elementHandle();
+  for (const injection of INJECTIONS) {
+    const failure = await contentsFailedWhileInaccessible(contents, injection, () => expectContentsSaid(page), heldClock(10001));
+    expect(failure, `Contents, ${injection.how}`).toMatch(/Expected value: "button, Contents"/);
+  }
+  expect(errors).toEqual([]);
+});
+
+// The red of the judgement below: a check that waits before it fails, a poll of 100 ms, fails by a wait, not by name (keyword: event-order)
+test('Virtual Screen Reader (simulation): a check of Contents that waits before it fails is no failure by name (quire#1494)', async ({ page }) => {
+  const errors = await start(page);
+  await fourLevels(page);
+  const contents = await bottomBar(page).getByRole('button', { name: 'Contents', exact: true }).elementHandle();
+  const waiting = () => expect.configure({ timeout: 100 }).poll(async () => (await said(bottomBar(page), ['button'])).controls).toContain('button, Contents');
+  await expect(contentsFailedWhileInaccessible(contents, INJECTIONS[0], waiting, heldClock(0))).rejects.toThrow(/failed by name, not by a wait/);
+  expect(errors).toEqual([]);
+});
+
 test('Virtual Screen Reader (simulation): a Contents made inaccessible fails by name, not by a wait', async ({ page }) => {
   const errors = await start(page);
   await fourLevels(page);
   // the bottom bar's Contents, each way: the check before the click fails by its phrase
   const contents = await bottomBar(page).getByRole('button', { name: 'Contents', exact: true }).elementHandle();
   for (const injection of INJECTIONS) {
-    const kept = await contents.evaluate(injection.make);
-    const began = Date.now();
-    const failure = await failureOf(() => expectContentsSaid(page));
-    await contents.evaluate(injection.undo, kept);
+    const failure = await contentsFailedWhileInaccessible(contents, injection, () => expectContentsSaid(page), heldClock(0));
     expect(failure, `Contents, ${injection.how}`).toMatch(/Expected value: "button, Contents"/);
-    expect(Date.now() - began, `Contents, ${injection.how}: failed without a wait`).toBeLessThan(10000);
   }
   // each entry of the panel hidden, then the nesting taken away
   const panel = await nestedContents(page);

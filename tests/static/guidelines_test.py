@@ -1604,6 +1604,15 @@ class StallSerial(unittest.TestCase):
             text = "test('x', async ({ page, stallWatch }, testInfo) => {\n  " + body + "\n});\n"
             self.assertEqual(len(self.found_in(text, 'evidence.spec.js')), 1, body)
 
+    def test_in_a_recorder_spec_the_watch_handed_to_a_helper_is_a_use_and_the_fixture_list_is_not(self):
+        # quire#1494: a red that uses the watch only through its site's helpers names it as an argument
+        for body in ("await startLoopHeard(page, stallWatch, testInfo);", "await endLoop(page, stallWatch);", "await use(stallWatch);"):
+            text = "test('x', async ({ page, stallWatch }, testInfo) => {\n  " + body + "\n});\n"
+            self.assertEqual(len(self.found_in(text, 'evidence.spec.js')), 1, body)
+        for fixtures in ("{ page, stallWatch }", "{ stallWatch, page }", "{ stallWatch }"):
+            text = "test('x', async (" + fixtures + ") => {\n  expect(1).toBe(1);\n});\n"
+            self.assertEqual(self.found_in(text, 'evidence.spec.js'), [], fixtures)
+
     def test_in_a_recorder_spec_a_tagged_test_that_names_none_of_them_is_found_and_one_that_names_one_is_not(self):
         found = self.found_in("test('x', { tag: '@serial' }, async () => {\n  expect(1).toBe(1);\n});\n", 'evidence.spec.js')
         self.assertEqual(len(found), 1)
@@ -1684,7 +1693,12 @@ console.log('ok');
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_wait_ends_by_the_budget_with_a_test_info_that_has_no_start_time(self):
         root = pathlib.Path(__file__).resolve().parents[2]
-        done = subprocess.run(["node", "--input-type=module", "-e", self.SCRIPT], cwd=root, capture_output=True, text=True, timeout=60)
+        # the static job runs this with no node_modules, so the module runs from a directory that has none above it (quire#1494)
+        with tempfile.TemporaryDirectory() as alone:
+            os.mkdir(os.path.join(alone, 'e2e'))
+            shutil.copy(root / 'e2e' / 'budget-wait.js', os.path.join(alone, 'e2e'))
+            environment = {name: value for name, value in os.environ.items() if name != 'NODE_PATH'}
+            done = subprocess.run(["node", "--input-type=module", "-e", self.SCRIPT], cwd=alone, env=environment, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("ok", done.stdout)
 
