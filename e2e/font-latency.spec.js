@@ -68,7 +68,8 @@ for (const [name, paragraphs] of [['small', 5], ['large', 4000]]) {
 // quire#1450 item 3: a face that arrives and is not one the layout holds does not count the chapter again; the reading font's own
 // face does. The page's FontFaceSet is given a face of a family by the test (a data URL of the app's own font), and the test waits for
 // the loadingdone it makes (an event, no clock) and a frame, then reads what was counted.
-for (const [family, reading, counts] of [['Literata', 'Inter', false], ['Atkinson Hyperlegible', 'Inter', false], ['Quire Unused Face', 'Inter', false], ['QuireUnused', 'Inter', false], ['Inter', 'Inter', true]]) {
+// made: the test makes the face, so a family with a space reaches the app in quotes, as a FontFace gives it (keyword: late-font)
+for (const [family, reading, counts, made] of [['Literata', 'Inter', false, false], ['Atkinson Hyperlegible', 'Inter', false, false], ['Quire Unused Face', 'Inter', false, false], ['QuireUnused', 'Inter', false, false], ['Atkinson Hyperlegible', 'Atkinson', true, true], ['Inter', 'Inter', true, false]]) {
   test(`a ${family} face that arrives while ${reading} is the reading font ${counts ? 'counts' : 'does not count'} the chapter again (quire#1450)`, async ({ page }) => {
     await start(page);
     await readBook(page, { title: 'Late face', author: 'Font Tests', rawChapters: chapters(1, 5) });
@@ -78,16 +79,16 @@ for (const [family, reading, counts] of [['Literata', 'Inter', false], ['Atkinso
     // every face the settings' tap brought has arrived: the set is idle before the face under test is added
     await page.evaluate(() => document.fonts.ready);
     const before = await counted(page);
-    await page.evaluate(async family => {
+    await page.evaluate(async ([family, made]) => {
       // the sheet loads its own faces of the fonts it names, so a face of the page not loaded yet is used where there is one (keyword: late-font)
-      const own = [...document.fonts].find(other => other.family === family && other.status === 'unloaded');
+      const own = made ? undefined : [...document.fonts].find(other => other.family === family && other.status === 'unloaded');
       const face = own || new FontFace(family, 'url(inter-latin.woff2)', { weight: '123', style: 'oblique 3deg' });
       const done = new Promise(resolve => document.fonts.addEventListener('loadingdone', resolve, { once: true }));
       if (!own) document.fonts.add(face);
       await face.load();
       await done;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    }, family);
+    }, [family, made]);
     const after = await counted(page);
     console.log(`${family} face: counted ${before} before it arrived, ${after} after`);
     if (counts) expect(after, 'whole-chapter counts after the face arrived').toBeGreaterThan(before);
