@@ -1,7 +1,4 @@
-// Ten thousand short paragraphs in one chapter (e2e/pathological-books.js), a move made while the
-// window's relayout is held (quire#1318). These tests measure no time: the page's clock is paused to
-// hold the relayout, so nothing depends on how fast the machine is. They are not @serial and not in
-// the perf group (quire#1332): pathological.spec.js times the same chapter.
+// Ten thousand short paragraphs in one chapter, not @serial and not in the perf group: pathological.spec.js times the same chapter (quire#1332)
 
 import { test, expect } from './fixtures.js';
 import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock } from './helpers.js';
@@ -271,7 +268,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     });
   }
 
-  // quire#1509, keyword: turn work: each turn's first frame held on the page's clock, an animated one 400 ms and an instant one 16 ms, a renderer slowed in that phase alone
+  // quire#1509, keyword: turn work: each turn's first frame held on the page's clock, an animated one 400 ms and an instant one 16 ms
   test('the turns are judged alike when each turn\'s first frame is held open on the page\'s clock (quire#1509)', async ({ page }) => {
     test.setTimeout(300000);
     const slow = expect.configure({ timeout: 240000 });

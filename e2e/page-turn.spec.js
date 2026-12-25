@@ -15,6 +15,7 @@ import { test, expect } from './fixtures.js';
 import { styledLong } from './book-css-books.js';
 import { start, readBook, importFiles, epubFile, openBook, indicator, place, bookPage, chapters, clickControl, rawMouse, clockNow, pauseClock, expectMoment, placeChanged, touchPath, straight } from './helpers.js';
 import { watchWork, workDone } from './turn-work.js';
+import { settled, turnTimes } from './pathological-steps.js';
 
 const book = (title, rtl = false) => ({ title, author: 'Turn Tests', rawChapters: chapters(2, 20), rtl });
 
@@ -226,17 +227,38 @@ test.describe('a page turn on a long chapter, as work', () => {
     expect(await addedParagraphs(page)).toBe(0);
     await expect.poll(async () => (await place(page)).p).toBe(2);
   });
+});
 
-  // quire#1509, keyword: turn work: a watched step whose event never came is said, not read as the work of the step before it
-  test('a step whose event never came is said, not counted as the work of the step before it (quire#1509)', async ({ page }) => {
-    await start(page);
-    await readBook(page, book('A Step Not Taken'));
-    await watchAdded(page);
-    await page.keyboard.press('ArrowRight');
-    await addedParagraphs(page);
-    await watchWork(page, 'click');
-    await expect(workDone(page)).rejects.toThrow(/the step's click never came/);
+// quire#1509, keyword: turn work: a watched step whose event never came is said, not read as the work of the step before it
+test('a step whose event never came is said, not counted as the work of the step before it (quire#1509)', async ({ page }) => {
+  await start(page);
+  await readBook(page, book('A Step Not Taken'));
+  await watchAdded(page);
+  await page.keyboard.press('ArrowRight');
+  await addedParagraphs(page);
+  await watchWork(page, 'click');
+  await expect(workDone(page)).rejects.toThrow(/the step's click never came/);
+});
+
+// quire#1509, keyword: turn work: a turn's first frame, which adds a paragraph here, comes only once it is asked for, so work read before that frame misses it
+test('the work of a turn\'s first frame is counted in the turn (quire#1509)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, book('First Frame'));
+  await settled(page);
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    let waiting = null;
+    let first;
+    window.requestAnimationFrame = (drawn) => waiting ? waiting.push(drawn) : frame(drawn);
+    window.addEventListener('keydown', () => { waiting = [() => document.body.append(document.createElement('p'))]; }, true);
+    Object.defineProperty(window, 'firstFrame', {
+      set: (promise) => { first = promise; },
+      get: () => { const held = waiting; waiting = null; for (const drawn of held) frame(drawn); return first; },
+    });
   });
+  const { work } = await turnTimes(page);
+  expect(work).toEqual(Array.from({ length: 6 }, () => ({ paragraphs: 1, counts: 0 })));
+  expect(errors).toEqual([]);
 });
 
 // The cost the styled first frame guards, as work done and not as time (quire#1455, #1128, #1131; keyword: book css): a rule

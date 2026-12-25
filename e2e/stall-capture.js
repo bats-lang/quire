@@ -1372,8 +1372,7 @@ export function stallWatch(browser, testInfo) {
     return context;
   };
 
-  // every test records, a @serial one too: its budget keeps headroom over a loaded runner and fails a turn that costs twice as much, and the recorder costs
-  // about 7% (a red in the @serial run had no record when it was exempt, quire#575)
+  // every test records, a @serial one too: the recorder costs about 7% (a red in the @serial run had no record when it was exempt, quire#575)
   startBrowserTrace(browser);
   browser.on('disconnected', onDisconnected);
   scan();

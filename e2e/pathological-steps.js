@@ -237,7 +237,7 @@ const watchFirstFrame = (page) => page.evaluate(() => {
 });
 
 /** Six turns on and back, their times to the first frame and their scripts sorted, their work in order (keyword: turn work) */
-export async function turnTimes(page, held = (press) => press()) {
+export async function turnTimes(page, take = (press) => press()) {
   const times = [];
   const scripts = [];
   const work = [];
@@ -245,9 +245,9 @@ export async function turnTimes(page, held = (press) => press()) {
     const before = (await where(page)).fraction;
     await watchFirstFrame(page);
     await watchWork(page, 'keydown');
-    await held(() => page.keyboard.press(i % 2 ? 'ArrowLeft' : 'ArrowRight'));
-    work.push(await workDone(page));
+    await take(() => page.keyboard.press(i % 2 ? 'ArrowLeft' : 'ArrowRight'));
     times.push(await page.evaluate(() => window.firstFrame));
+    work.push(await workDone(page));
     scripts.push(await page.evaluate(() => window.keyScript));
     await expect.poll(async () => (await where(page)).fraction).not.toBe(before);
   }

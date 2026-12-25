@@ -33,7 +33,7 @@ import {
   TAIL_WORD, DEEP_WORD, NEEDLE_WORD, CELL_PARAGRAPHS, SHORT_PARAGRAPHS, NOVEL_BYTES, NOVEL_SMALL_BYTES,
 } from './pathological-books.js';
 import {
-  arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openTimed, screens, searchFor, searchPanel, settled, sizedTo, measureTurns, turnTimes, turnsWork, where,
+  arrange, closeSearch, expectTurns, goToResult, heldTools, measureTurns, motion, ms, openTimed, screens, searchFor, searchPanel, settled, sizedTo, turnTimes, turnsWork, where,
 } from './pathological-steps.js';
 import { expectNoWork, watchWork, workDone } from './turn-work.js';
 
@@ -91,7 +91,7 @@ async function barsDown(page) {
 }
 
 /** Milliseconds from act() to the predicate (source run in the page)
-    holding, polled every few ms; the time is printed, never asserted alone */
+    holding, polled every few ms */
 async function elapsedUntil(page, act, predicate, arg = null, limit = 40000) {
   const started = Date.now();
   await act();
@@ -317,11 +317,10 @@ async function operations(page, slow) {
 }
 
 test.describe('a single-file book of 5 MB', () => {
-  // the same book's shape at 300 KB (page-turn.spec.js's chapter) is printed beside it (keyword: turn work)
   const smallBook = () => book('Small Novel', [singleFileChapter(NOVEL_SMALL_BYTES, 'Novel'), plainChapter(3, 'After', false)]);
 
   for (const mode of MODES) {
-    test(`${mode}: opening, the first turn, a jump to the end, a search and a highlight each show what the page holds`, { tag: '@serial' }, async ({ page }) => {
+    test(`${mode}: opening, turns, a jump to the end, a search and a highlight, each judged by its work`, { tag: '@serial' }, async ({ page }) => {
       test.fixme(true, '#1117 the close-search press loses its release again after the #1102 fix');
       // Where the time goes (#471, a trace of each step on the desktop,
       // 1024 x 768, the chapter at 5 MB): the app's own script is 20 to

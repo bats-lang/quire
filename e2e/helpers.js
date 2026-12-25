@@ -608,8 +608,7 @@ export async function bareFrameMs(page) {
     after a click that was not answered, what `bareFrameMs` took (asked
     behind the task the click waits for, so its time is that task's cost on
     this runner now). The longest of them is the layout's (`layoutMs`); each
-    click waits three times it and a second (the open budget of
-    e2e/pathological.spec.js), and the tries last 20 s and three times it.
+    click waits three times it and a second, and the tries last 20 s and three times it.
     A button that is not there is still given up on after 20 s: the
     layout's time is the page's, not the button's. */
 const BACK_CLICK_MS = 2000;

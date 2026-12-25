@@ -19,12 +19,14 @@ export const watchWork = (page, event) => page.evaluate((event) => {
 export const workDone = (page) => page.evaluate(() => {
   const step = window.stepWork;
   window.stepWork = undefined;
-  window.removeEventListener(step.event, step.onEvent, true);
-  if (!step.started) throw new Error(`the step's ${step.event} never came`);
+  if (!step.started) {
+    window.removeEventListener(step.event, step.onEvent, true);
+    throw new Error(`the step's ${step.event} never came`);
+  }
   step.observer.disconnect();
   return { paragraphs: step.added, counts: Number(document.getElementById('reader').getAttribute('data-counted')) - step.counted };
 });
 // The steps, [what, work], that added a paragraph or counted the chapter, each said (keyword: turn work)
-export const overWork = (steps) => steps.filter(([, work]) => work.paragraphs !== 0 || work.counts !== 0)
+const overWork = (steps) => steps.filter(([, work]) => work.paragraphs !== 0 || work.counts !== 0)
   .map(([what, work]) => `${what}: ${work.paragraphs} paragraphs added, the chapter counted ${work.counts} times`);
 export const expectNoWork = (steps, log) => expect.soft(overWork(steps), log).toEqual([]);

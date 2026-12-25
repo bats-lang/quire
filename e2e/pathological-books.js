@@ -32,8 +32,7 @@ export const book = (title, rawChapters) => ({
   toc: rawChapters.map((_, k) => ({ label: `Chapter ${k + 1}`, href: `chapter${k + 1}.xhtml` })),
 });
 
-/** A chapter of `count` ordinary paragraphs: the plain chapter
-    (same text, same length, no structure) */
+/** A chapter of `count` ordinary paragraphs */
 export const plainChapter = (count, tag = 'Plain', tail = true) => ({
   body: `<h1>${tag} chapter</h1>` + Array.from({ length: count }, (_, k) => paragraph(tag, k)).join('') + (tail ? tailParagraph(tag) : ''),
 });
@@ -74,8 +73,7 @@ export const singleFileChapter = (bytes, tag = 'Novel') => {
   return { body: `<h1>${tag} chapter</h1>` + Array.from({ length: count }, (_, k) => paragraph(tag, k)).join('') + tailParagraph(tag) };
 };
 
-/** Sizes: a table cell of 200 paragraphs is 50 pages or more at the phone
-    size; the others are the issue's */
+/** Sizes: a table cell of 200 paragraphs is 50 pages or more at the phone size */
 export const CELL_PARAGRAPHS = 200;
 export const NOVEL_BYTES = 5 * 1024 * 1024;
 export const NOVEL_SMALL_BYTES = 300 * 1024;
