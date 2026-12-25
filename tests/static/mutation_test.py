@@ -262,7 +262,11 @@ sys.exit(1 if failed else 0)
 
 
 def child_ended(state):
-    return not state.exists() or state.read_text().split(')')[-1].split()[0] == 'Z'
+    try:
+        fields = state.read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return fields.split(')')[-1].split()[0] == 'Z'
 
 
 class Vanished:
