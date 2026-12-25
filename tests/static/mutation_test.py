@@ -261,6 +261,24 @@ sys.exit(1 if failed else 0)
         self.assertNotIn('le_trans', out)
 
 
+def child_ended(state):
+    try:
+        fields = state.read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return fields.split(')')[-1].split()[0] == 'Z'
+
+
+class Vanished:
+    """A /proc/<pid>/stat whose entry vanished between its lookup and its read (keyword: mutation check bounds, quire#1521)."""
+
+    def exists(self):
+        return True
+
+    def read_text(self):
+        raise ProcessLookupError(3, 'No such process')
+
+
 class Bounds(unittest.TestCase):
     """A run of the compiler past its time or its output is killed, and the module is reported with an outcome
     of its own that fails the check (keyword: mutation check bounds, quire#1361)."""
@@ -305,12 +323,14 @@ class Bounds(unittest.TestCase):
             self.assertEqual(stopped.exception.kind, 'TIMEOUT')
             child = int(marker.read_text())
             for _ in range(50):
-                state = Path(f'/proc/{child}/stat')
-                if not state.exists() or state.read_text().split(')')[-1].split()[0] == 'Z':
+                if child_ended(Path(f'/proc/{child}/stat')):
                     break
                 mc.time.sleep(0.1)
             else:
                 self.fail('the check\'s child still runs')
+
+    def test_a_child_whose_entry_vanished_at_its_read_has_ended(self):
+        self.assertTrue(child_ended(Vanished()))
 
     def test_the_kill_of_a_check_that_has_just_ended_is_no_error(self):
         process = subprocess.Popen('exit 0', shell=True, start_new_session=True)
