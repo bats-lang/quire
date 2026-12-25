@@ -262,7 +262,7 @@ export async function motion(page, preference) {
   await page.emulateMedia({ reducedMotion: preference });
 }
 
-export async function turnBudget(page) {
+export async function measureTurns(page) {
   // the motion is changed once, since a change restyles every element, a cost of the harness and of no reader (keyword: turn work)
   await motion(page, 'no-preference');
   const animated = await turnTimes(page);

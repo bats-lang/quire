@@ -33,7 +33,7 @@ import {
   TAIL_WORD, DEEP_WORD, NEEDLE_WORD, CELL_PARAGRAPHS, SHORT_PARAGRAPHS, NOVEL_BYTES, NOVEL_SMALL_BYTES,
 } from './pathological-books.js';
 import {
-  arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openTimed, screens, searchFor, searchPanel, settled, sizedTo, turnBudget, turnTimes, turnsWork, where,
+  arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openTimed, screens, searchFor, searchPanel, settled, sizedTo, measureTurns, turnTimes, turnsWork, where,
 } from './pathological-steps.js';
 import { expectNoWork, watchWork, workDone } from './turn-work.js';
 
@@ -113,21 +113,21 @@ const firstTagged = (page, tag) => bookPage(page).evaluate((doc, tag) => {
 
 test.describe('a table cell over many pages', () => {
   for (const mode of MODES) {
-    test(`${mode}: turns across the cell cost what a plain chapter's do, and every page has its place and footer`, { tag: '@serial' }, async ({ page }) => {
+    test(`${mode}: turns across the cell, and every page has its place and footer`, { tag: '@serial' }, async ({ page }) => {
       test.setTimeout(85000);
       const slow = expect.configure({ timeout: 80000 });
       const errors = await start(page);
       await readBook(page, tableBook());
       await arrange(page, mode, slow);
       await settled(page);
-      const plain = await turnBudget(page);
+      const plain = await measureTurns(page);
       await page.keyboard.press('End');
       await expect.poll(async () => (await where(page)).end).toBe(true);
       const plainPages = await screens(page);
       await page.keyboard.press('ArrowRight');
       await expect.poll(async () => (await indicator(page).textContent())).toContain('Chapter 2');
       await settled(page);
-      const cell = await turnBudget(page);
+      const cell = await measureTurns(page);
       const log = `${mode}: plain animated ${ms(plain.animated)} instant ${ms(plain.instant)}; cell animated ${ms(cell.animated)} instant ${ms(cell.instant)}`;
       console.log(log);
       expectTurns(plain, log);
@@ -277,7 +277,7 @@ async function operations(page, slow) {
   const phases = {};
   let phaseStart = Date.now();
   const phase = (name) => { phases[name] = Date.now() - phaseStart; phaseStart = Date.now(); };
-  const turns = await turnBudget(page);
+  const turns = await measureTurns(page);
   phase('turns');
   await watchWork(page, 'keydown');
   const end = await elapsedUntil(page, () => page.keyboard.press('End'), atEndOfChapter);
@@ -476,7 +476,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       // shown and paged: the first paragraphs are on the page and the chapter fills many screens
       await expect(bookPage(page)).toContainText('Short chapter');
       expect(await screensOf(page), 'screens').toBeGreaterThan(mode === 'scrolled' ? 50 : 100);
-      const turns = await turnBudget(page);
+      const turns = await measureTurns(page);
       const log = `${mode}: turns animated ${ms(turns.animated)} instant ${ms(turns.instant)}`;
       console.log(log);
       expectTurns(turns, log);
@@ -521,7 +521,7 @@ test.describe('one paragraph of a megabyte without a space', () => {
       // the run is broken to the page's width, as a line with no place to
       // break is, so it fills the pages a megabyte of letters should
       expect(await screensOf(page), 'screens').toBeGreaterThan(mode === 'scrolled' ? 100 : 200);
-      const turns = await turnBudget(page);
+      const turns = await measureTurns(page);
       const log = `${mode}: turns animated ${ms(turns.animated)} instant ${ms(turns.instant)}`;
       console.log(log);
       expectTurns(turns, log);

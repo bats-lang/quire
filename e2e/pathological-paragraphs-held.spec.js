@@ -272,7 +272,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
   }
 
   // quire#1509, keyword: turn work: each turn's first frame held on the page's clock, an animated one 400 ms and an instant one 16 ms, a renderer slowed in that phase alone
-  test('the turns are judged alike when each animated turn\'s first frame is held open on the page\'s clock (quire#1509)', async ({ page }) => {
+  test('the turns are judged alike when each turn\'s first frame is held open on the page\'s clock (quire#1509)', async ({ page }) => {
     test.setTimeout(300000);
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
