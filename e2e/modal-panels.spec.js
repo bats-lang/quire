@@ -201,7 +201,7 @@ test.describe('a click behind a task of the page', () => {
       return push(entry);
     };
     page.evaluate = (work, ...rest) => {
-      if (typeof work === 'function' && String(work).includes('requestAnimationFrame')) letGo('a frame asked of the page');
+      if (typeof work === 'function' && work.name === 'taskOver') letGo('the page asked to answer after its task');
       return evaluate(work, ...rest);
     };
     try {
@@ -211,7 +211,7 @@ test.describe('a click behind a task of the page', () => {
       page.evaluate = evaluate;
       release();
     }
-    expect(releasedBy, 'the hold ended when the helper asked the page for a frame').toBe('a frame asked of the page');
+    expect(releasedBy, 'the hold ended when the helper asked the page to answer after its task').toBe('the page asked to answer after its task');
     const sheet = dialog(page, panels[0].name);
     await expect(sheet).toBeVisible();
     expect(asked, 'the page was held once').toBe(1);

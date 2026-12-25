@@ -626,9 +626,12 @@ export async function toLibrary(page) {
   await expect(libraryShown(page)).toBeVisible();
 }
 
-/** A frame after the task the page is in, noted as a try (keyword: event-wait, quire#1510) */
+/** answered's evaluate, named so the held test of quire#1510 knows it (keyword: event-wait) */
+function taskOver() { return true; }
+
+/** Waits until the page takes an evaluate, which it does only after the task it is in, noted as a try; not a frame, which a paused clock never draws (keyword: event-wait, quire#1510) */
 export async function answered(page, step, attempt) {
-  await attempted(page, step, `${attempt} answered`, () => framesPassed(page));
+  await attempted(page, step, `${attempt} answered`, () => page.evaluate(taskOver));
 }
 
 /** Puts away what a click that timed out may have left in the page (#600).
