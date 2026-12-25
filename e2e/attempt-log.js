@@ -13,7 +13,6 @@ const logs = new WeakMap(); // page -> log
 const ENTRIES_MOST = 300;
 const WHY_MOST = 300;
 
-/** Bound by the stall watch: `log.metrics()` and `log.harvest()` never reject. */
 export function bindAttempts(page, log) {
   logs.set(page, log);
 }

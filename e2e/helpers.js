@@ -566,15 +566,10 @@ export async function colours(page) {
   });
 }
 
-/** Chrome's own time, in this window and arrangement, to lay out and draw
-    the page's DOM: a copy of it, with the page's styles (the stylesheet
-    applies to a copy as to the page), put beside the page, laid out, drawn
-    for two frames, and removed. A hosted runner that is slow is slow for
-    the copy too, so what the app takes is held to a multiple of it */
+/** The ms Chrome takes to lay out and draw a copy of the page shown, printed beside the app's own times (keyword: open work) */
 export async function bareFrameMs(page) {
   return page.evaluate(async () => {
     const doc = document.querySelector('[role=document][aria-label=Page]');
-    if (!doc) return 0; // no page shown: no layout to wait for
     const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
     const copy = doc.cloneNode(true);
     for (const attribute of ['id', 'role', 'aria-label', 'tabindex', 'data-gesture-region']) copy.removeAttribute(attribute);
@@ -703,8 +698,6 @@ export async function showChrome(page, { again = true } = {}) {
     if (await prev.isVisible()) break;
     if (tap > 0) noted(page, 'showChrome', tap, { why: 'the bars were not up after the tap' });
     await attempted(page, 'showChrome', tap + 1, async (note) => {
-      // a book page that is not there (a click that timed out was made, and
-      // the library is shown) is no page to tap: the wait is the click's
       await answered(page, 'showChrome', tap + 1);
       const box = await bookPage(page).boundingBox({ timeout: 2000 });
       await rawMouse(page, 'click', box.x + box.width / 2, box.y + box.height / 2);
