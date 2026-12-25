@@ -717,9 +717,6 @@ export async function showChrome(page, { again = true } = {}) {
       }
     });
   }
-  // Bars that were up when this began hide 5 s after they came up (keyword:
-  // chrome timer, `_chrome_set` in quire.bats), and a wait that began just
-  // before that never sees them again: it taps once more, as a fresh call (#932)
   try {
     await attempted(page, 'showChrome', 'wait', async () => {
       await answered(page, 'showChrome', 'wait');
