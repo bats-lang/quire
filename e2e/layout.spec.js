@@ -14,7 +14,7 @@ import {
 import { failLibrary, healReads, stubReads, libraryFailures } from './storage-stub.js';
 import { legacyLibrary, bookKey, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 import { checkPageMargins } from './page-margins.js';
-import { coveredByBanner, textContrastShort, cardMoreBoxes, switchNotesShown, switchNotesMissing } from './controls-shown.js';
+import { coveredByBanner, textContrastShort, cardMoreBoxes, switchNotesShown, switchNotesMissing, toastClear } from './controls-shown.js';
 import { fits } from './fits.js';
 import { timersDrained } from './quiet.js';
 import { solidPng } from './create-epub.js';
@@ -433,31 +433,60 @@ test('the reading settings sheet scrolls within the window, Close always in reac
 // select's too: the brightness's "System" was cut to "Syste…") and no
 // toggle whose state shows only in aria-pressed (quire#300). Then every
 // dialog the app has made must have been one of those checked, so a
-// screen added later is walked here or this fails, naming it
-test('in the app, every screen shows each control\'s whole text and each toggle\'s state, and none is left unwalked', async ({ page }) => {
-  await page.addInitScript(appPlayed);
-  await walkEveryScreen(page, {
-    look: screen => fits(page, screen),
-    back: () => page.keyboard.press('Escape'),
+// screen added later is walked here or this fails, naming it. The clock is
+// held, and each walk made with its two books added in one minute and in two:
+// the library's order, and so what lies under the Undo toast, differs (quire#1528)
+for (const [minute, minuteTurns] of [['the same minute', false], ['the next minute', true]]) {
+  test(`in the app, every screen shows each control's whole text and each toggle's state, and none is left unwalked, the second book added in ${minute}`, async ({ page }) => {
+    await page.addInitScript(appPlayed);
+    await walkEveryScreen(page, {
+      minuteTurns,
+      look: screen => fits(page, screen),
+      back: () => page.keyboard.press('Escape'),
+    });
   });
-});
 
-// quire#1335 (keyword: platform look): the same walk in Apple's look, as the walk above is made, the
-// Android app's own rows shown, and in every project, the android one too: the reader's Design set to
-// Apple (Settings of a book, Look) makes any shell HIG (src/look.bats, LookAlwaysHig). Every screen
-// wears it and keeps every check of fits: no text cut, 48 px targets, the placeholders' contrast, a
-// chosen tab's cue that is not a tint alone
-test("in the app, in Apple's look, every screen shows each control's whole text and each toggle's state, and none is left unwalked", async ({ page }) => {
-  await page.addInitScript(appPlayed);
-  await walkEveryScreen(page, {
-    design: 'Apple',
-    look: async screen => {
-      await expect(page.locator('#bats-root'), `the look on ${screen}`).toHaveAttribute('data-look', 'hig');
-      await fits(page, screen);
-    },
-    back: () => page.keyboard.press('Escape'),
+  // quire#1335 (keyword: platform look): the same walk in Apple's look, as the walk above is made, the
+  // Android app's own rows shown, and in every project, the android one too: the reader's Design set to
+  // Apple (Settings of a book, Look) makes any shell HIG (src/look.bats, LookAlwaysHig). Every screen
+  // wears it and keeps every check of fits: no text cut, 48 px targets, the placeholders' contrast, a
+  // chosen tab's cue that is not a tint alone
+  test(`in the app, in Apple's look, every screen shows each control's whole text and each toggle's state, and none is left unwalked, the second book added in ${minute}`, async ({ page }) => {
+    await page.addInitScript(appPlayed);
+    await walkEveryScreen(page, {
+      design: 'Apple',
+      minuteTurns,
+      look: async screen => {
+        await expect(page.locator('#bats-root'), `the look on ${screen}`).toHaveAttribute('data-look', 'hig');
+        await fits(page, screen);
+      },
+      back: () => page.keyboard.press('Escape'),
+    });
   });
-});
+}
+
+// What toastClear finds (quire#1528): the control Covered lies under a toast 60 px tall, 16 px above the window's foot, with
+// `room` px under it to scroll into, in the page or in a box that scrolls, or fixed, where no scroll moves it
+for (const [held, room, found] of [
+  ['the page, with room to scroll it clear', 176, []],
+  ['the page, with too little room', 20, ['Covered is under the toast']],
+  ['a box that scrolls, with room to scroll it clear', 176, []],
+  ['a box that scrolls, with too little room', 20, ['Covered is under the toast']],
+  ['a fixed bar, over a page with room', 176, ['Covered is under the toast']],
+]) {
+  test(`a control under a toast is found only when it cannot be scrolled clear: ${held}`, async ({ page }) => {
+    const control = 'height: 48px; width: 100%; display: block';
+    const above = `<div style="height: calc(100vh - 80px)"></div>`;
+    const list = `${above}<button style="${control}">Covered</button><div style="height: ${room}px"></div>`;
+    const shown = held.startsWith('the page') ? list
+      : held.startsWith('a box') ? `<div id="box" style="height: 100vh; overflow-y: auto">${list}</div>`
+        : `${above}<div style="height: ${48 + room}px"></div><button style="position: fixed; bottom: 32px; ${control}">Covered</button>`;
+    await page.setContent(`<!DOCTYPE html><body style="margin: 0">${shown}<div class="toast" style="position: fixed; bottom: 16px; left: 0; width: 100%; height: 60px">Said</div>`);
+    expect(await toastClear(page)).toEqual(found);
+    // the check leaves the page where the reader had it
+    expect(await page.evaluate(() => [scrollY, document.getElementById('box')?.scrollTop ?? 0])).toEqual([0, 0]);
+  });
+}
 
 /** The book's text lines as far as they show: each line box of the
     page's paragraphs, cut to the box the page scrolls in (scrolled, a
