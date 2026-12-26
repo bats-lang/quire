@@ -26,7 +26,7 @@ import { inputCalls } from './press-record.js';
 import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
-import { BUSY_FOR_12_S, BUSY_PAGE, HUNG_PAGE, hungRequest, IDLE_PAGE, LOOPS, SPIN_FOREVER } from './busy-pages.js';
+import { BUSY_FOR_12_S, BUSY_PAGE, HUNG_PAGE, heldThenScript, hungRequest, IDLE_PAGE, LOOPS, SPIN_FOREVER } from './busy-pages.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, scriptOf, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
@@ -1217,6 +1217,62 @@ test('the watch makes no DevTools client of its own', { tag: '@serial' }, async 
     expect(watchs).toEqual([]);
   } finally {
     context.newCDPSession = newCDPSession;
+    await context.close();
+  }
+});
+
+// keyword: input apart from the pause (quire#1533). Blink drops every input event that reaches a page paused in the debugger, and answers it as if it was
+// handled, so a key pressed while the page was busy was lost when the page watch of `gen-pwa test` paused that page for its evidence: the call returned and the
+// page never saw the key. The page is held in a synchronous request until the watch has asked for its evidence, and a pause it asked for ends only once the
+// paused page has answered two evaluates, by when a key sent to it was dropped: the losing order, whatever the runner's speed. A key of Playwright's keyboard
+// is sent during the pause (its trace takes the page's snapshot first), a key of the test's own DevTools session is on its way before it.
+const KEYS_SENT = {
+  'pressed on Playwright\'s keyboard': (page) => page.keyboard.press('Escape'),
+  'sent by the test\'s own DevTools session': (page, session) => session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }),
+};
+for (const [how, send] of Object.entries(KEYS_SENT)) test(`a key ${how} reaches a busy page that the page watch takes evidence of`, async ({ browser }, testInfo) => {
+  const requested = gate(testInfo, 'the page did not begin its synchronous request');
+  const evidence = gate(testInfo, 'the page watch (the preload of `gen-pwa test`) did not ask for its evidence');
+  const pause = held();
+  const sockets = [];
+  const server = createServer(() => { /* never answers: the test ends the request */ });
+  server.on('connection', (socket) => { sockets.push(socket); requested.open(); });
+  const listening = eventOf(testInfo, server, 'listening', 'the held server did not listen');
+  server.listen(0, '127.0.0.1');
+  await listening;
+  const context = await browser.newContext();
+  const asked = [];
+  const newCDPSession = context.newCDPSession;
+  context.newCDPSession = async function (...target) {
+    const watchs = /watch\.cjs/.test(new Error('newCDPSession').stack);
+    const session = await newCDPSession.apply(this, target);
+    if (!watchs) return session;
+    const forward = session.send;
+    session.send = async function (method, ...rest) {
+      asked.push(method);
+      if (method === 'Debugger.pause' || method === 'Profiler.enable') evidence.open();
+      if (method === 'Debugger.resume') await pause.promise;
+      return forward.call(this, method, ...rest);
+    };
+    return session;
+  };
+  try {
+    const page = await context.newPage();
+    await page.setContent('<!doctype html><title>Keys:</title><script>addEventListener("keydown", (event) => { document.title += ` ${event.key}`; });</script>');
+    const session = await newCDPSession.call(context, page);
+    await page.evaluate(heldThenScript(server.address().port));
+    await requested.wait();
+    const key = send(page, session);
+    await evidence.wait();
+    for (const socket of sockets) socket.destroy();
+    for (let answers = 0; answers < 2; answers += 1) await session.send('Runtime.evaluate', { expression: '1' });
+    pause.release();
+    await key;
+    expect(await page.title(), `the keys the page got; the watch asked for ${asked.join(', ')}`).toBe('Keys: Escape');
+  } finally {
+    pause.release();
+    for (const socket of sockets) socket.destroy();
+    server.close();
     await context.close();
   }
 });
