@@ -2953,7 +2953,62 @@ fn _load_records (): $P.promise(int, $P.Chained) =
         in $P.ret<int>(count) end
       end)
 
+(* How the library's reading ended: read, so a book added now is added to the books stored, or
+   not readable (its failure is said, and no book is added over what is stored, #174) *)
+#pub datatype library_settled =
+  | SettledRead
+  | SettledUnread
+
+implement $P.dispose<library_settled>(_) = ()
+
+(* Who waits for the library's reading, the last to ask first *)
+datavtype settled_waits(int) =
+  | WaitsNone(0) of ()
+  | {count:nat} WaitsOne(count + 1) of ($P.resolver(library_settled), settled_waits(count))
+
+(* The library's reading, going on or ended. Who waits for it is in _settled_waits *)
+datatype library_settling = StillReading | EndedRead | EndedUnread
+
+val _settling = ref<library_settling>(StillReading())
+val _settled_waits = ref<[count:nat] settled_waits(count)>(WaitsNone())
+
+(* Who waits is told how the reading ended, in the order they asked *)
+fun _settled_tell {count:nat} .<count>. (waits: settled_waits(count), how: library_settled): void =
+  case+ waits of
+  | ~WaitsNone() => ()
+  | ~WaitsOne(resolver, rest) => let
+      val () = _settled_tell(rest, how)
+    in $P.resolve<library_settled>(resolver, how) end
+
+(* The library's reading ended: said before who waits is told, since an import goes on at once *)
+fn _settle (how: library_settled): void = let
+  val () = !_settling := (case+ how of SettledRead() => EndedRead() | SettledUnread() => EndedUnread())
+  var waits: [count:nat] settled_waits(count) = WaitsNone()
+  val () = ref_exch_elt<[count:nat] settled_waits(count)>(_settled_waits, waits)
+in _settled_tell(waits, how) end
+
+(* How the library's reading ended, once it has. Until then lib_load has yet to put the stored books in place of those in
+   memory: a book added before it would be gone from memory with them, and its record deleted by the next lib_save as a
+   book the reader removed (quire#1525) *)
+#pub fn lib_settled (): $P.promise(library_settled, $P.Chained)
+
+implement lib_settled () =
+  case+ !_settling of
+  | EndedRead() => $P.ret<library_settled>(SettledRead())
+  | EndedUnread() => $P.ret<library_settled>(SettledUnread())
+  | StillReading() => let
+      val @(answer, resolver) = $P.create<library_settled>()
+      var waits: [count:nat] settled_waits(count) = WaitsNone()
+      val () = ref_exch_elt<[count:nat] settled_waits(count)>(_settled_waits, waits)
+      var whole: [count:nat] settled_waits(count) = WaitsOne(resolver, waits)
+      val () = ref_exch_elt<[count:nat] settled_waits(count)>(_settled_waits, whole)
+      (* what the cell held between the two exchanges: nobody, since nothing runs between them *)
+      val () = _settled_tell(whole, SettledUnread())
+    in $P.vow(answer) end
+
 implement lib_load () = let
+  (* a read made again (Try again) is waited for as the first is *)
+  val () = !_settling := StillReading()
   (* a read made again starts from nothing failed; only a read that
      works leaves it so *)
   val () = !_read_outcome := AttemptRead()
@@ -2963,8 +3018,8 @@ in
     (* the flag that stops every save is cleared by storage_read_again
        and only when the read worked *)
     val () = (case+ storage_read_again(LibraryRecord(), attempt) of
-      | Readable() => ()
-      | StillUnread() => ())
+      | Readable() => _settle(SettledRead())
+      | StillUnread() => _settle(SettledUnread()))
   in $P.ret<int>(count) end)
 end
 
@@ -3001,7 +3056,8 @@ implement lib_retry_begin () =
 
 implement lib_not_moved (found) = let
   val () = !_retry_spent := true
-in _read_failed(found, "store_move") end
+  val () = _read_failed(found, "store_move")
+in _settle(SettledUnread()) end
 
 (* ============================================================
    Setting unreadable records aside

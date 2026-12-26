@@ -280,6 +280,7 @@
       "reject/crc-step-by-another-entry",
       "reject/cut-claimed-over-other-cells",
       "reject/external-file-dropped",
+      "reject/import-before-library-read",
       "reject/import-unmatched",
       "reject/library-reading-unmatched",
       "reject/page-height-fraction",

@@ -37,7 +37,6 @@ staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload "unreadable.sats"
 staload "stored_file.sats"
-staload "storage.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
@@ -1118,16 +1117,29 @@ fn _import_asking {file_size:pos} (book_file: $BF.infile(file_size), file_size: 
    for the book, not a question (keyword: handed-intent) *)
 datatype held_policy = AskReader | OpenHeld
 
-(* Imports book_file, of file_size bytes, whose name is kept *)
-fn _import_file {file_size:nat} (book_file: $BF.infile(file_size), file_size: int file_size, policy: held_policy): $P.promise(import_outcome, $P.Chained) =
-  (* a book added to a library that could not be read could not be kept
-     without saving that library over the one stored (#174) *)
-  if ~storage_savable(LibraryRecord()) then let
-    val () = $BF.file_close(book_file)
-    val () = _kept_name_put(NoKeptName())
-    val () = notice_say(LibraryNotAdded())
-  in $P.ret<import_outcome>(Failed()) end
-  else let
+(* BOOKS_READ: the stored library's reading has ended and its books are in memory, so a book added now is added to them
+   (quire#1525). Its constructor is local to _books_reading, which waits for that reading *)
+local
+dataprop BOOKS_READ_() = BooksReadProof of ()
+in
+stadef BOOKS_READ = BOOKS_READ_
+
+datavtype books_reading =
+  | BooksRead of (BOOKS_READ() | )
+  | BooksUnread of ()
+
+implement $P.dispose<books_reading>(reading) =
+  case+ reading of ~BooksRead(_ | ) => () | ~BooksUnread() => ()
+
+fn _books_reading (): $P.promise(books_reading, $P.Chained) =
+  $P.and_then<library_settled><books_reading>(lib_settled(), llam(how) =>
+    case+ how of
+    | SettledRead() => $P.ret<books_reading>(BooksRead(BooksReadProof() | ))
+    | SettledUnread() => $P.ret<books_reading>(BooksUnread()))
+end
+
+(* Imports book_file, of file_size bytes, whose name is kept, into the library read (the proof) *)
+fn _import_into {file_size:nat} (pf: BOOKS_READ() | book_file: $BF.infile(file_size), file_size: int file_size, policy: held_policy): $P.promise(import_outcome, $P.Chained) = let
   val () = _stage_name()
   val () = _stage("Reading file", 10)
   val () = notice_dismiss()
@@ -1158,6 +1170,20 @@ in
             in $P.ret<import_outcome>(Held(record.key)) end))
   end
 end
+
+(* Imports book_file, of file_size bytes, whose name is kept, once the library's reading has ended: every import comes
+   here (a file picked, dropped, fetched from a catalogue or handed to the app) *)
+fn _import_file {file_size:nat} (book_file: $BF.infile(file_size), file_size: int file_size, policy: held_policy): $P.promise(import_outcome, $P.Chained) =
+  $P.and_then<books_reading><import_outcome>(_books_reading(), llam(reading) =>
+    case+ reading of
+    | ~BooksRead(pf | ) => _import_into(pf | book_file, file_size, policy)
+    (* a book added to a library that could not be read could not be
+       kept without saving that library over the one stored (#174) *)
+    | ~BooksUnread() => let
+        val () = $BF.file_close(book_file)
+        val () = _kept_name_put(NoKeptName())
+        val () = notice_say(LibraryNotAdded())
+      in $P.ret<import_outcome>(Failed()) end)
 
 (* "<name> could not be read.", for a file that came but could not be
    read (its name is the one kept) *)

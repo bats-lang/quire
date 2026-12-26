@@ -1,7 +1,7 @@
-// Storage that fails to read, as a browser's does: shared by the specs that check
-// what is shown when a record cannot be read (#174, #374).
+// Storage that fails to read, as a browser's does, or whose read is held: shared by the specs that check
+// what is shown when a record cannot be read (#174, #374) and what is done before the library is (#1525).
 
-import { onAndroid } from './fixtures.js';
+import { expect, onAndroid } from './fixtures.js';
 
 const UNEXPECTED = 'An unexpected error stopped Quire from reading your library.';
 
@@ -145,4 +145,62 @@ export async function stubReads(page) {
       return readFile.call(files, options);
     };
   });
+}
+
+/** From the next load on, the start's reading of the stored library does not end until libraryReadLetGo: in the app the
+    device's read of store/rlog-elsewhere, which the library's own read waits behind, is held; in a browser the answer of
+    IndexedDB's read of the library's records is (quire#1525), or, with settings true, that of the settings, which the start
+    reads before the library (for a library's read that then fails, failLibrary). The files the page opens are counted as
+    they are read */
+export async function holdLibraryRead(page, { settings = false } = {}) {
+  await page.addInitScript(settings => {
+    const kept = [];
+    window.__libraryRead = { held: () => kept.length > 0, letGo: () => { for (const go of kept.splice(0)) go(); }, begun: 0, ended: 0 };
+    let done = false;
+    const hold = go => { if (done) go(); else { done = true; kept.push(go); } };
+    window.__deviceFilesHold = (go, options) => { if (options.path === 'store/rlog-elsewhere') hold(go); else go(); };
+    // the answer the bridge sets as target's handler name comes once it is let go
+    const holdAnswer = (target, prototype, name) => {
+      const own = Object.getOwnPropertyDescriptor(prototype, name);
+      Object.defineProperty(target, name, { set(answer) { own.set.call(target, e => hold(() => answer.call(target, e))); } });
+    };
+    const { get, getAll } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key);
+      if (settings && key === 'set') holdAnswer(request, IDBRequest.prototype, 'onsuccess');
+      return request;
+    };
+    IDBObjectStore.prototype.getAll = function (range, ...rest) {
+      if (!settings && range && String(range.lower).startsWith('library/')) holdAnswer(this.transaction, IDBTransaction.prototype, 'oncomplete');
+      return getAll.call(this, range, ...rest);
+    };
+    const readAsArrayBuffer = FileReader.prototype.readAsArrayBuffer;
+    FileReader.prototype.readAsArrayBuffer = function (blob) {
+      window.__libraryRead.begun++;
+      // after the app's own onload, which takes the file's bytes and goes on with the import
+      this.addEventListener('loadend', () => { window.__libraryRead.ended++; });
+      return readAsArrayBuffer.call(this, blob);
+    };
+  }, settings);
+}
+
+/** Waits until the start's reading of the library is held */
+export const libraryReadHeld = page => page.waitForFunction(() => window.__libraryRead.held());
+
+/** Waits until the import begun has gone as far as it goes while the library's reading is held. The file is read: the import
+    waits for the library then, and one that does not wait has asked the store for what a backup kept of the book, which in
+    the app is answered after the held read. In a browser it is answered at once, and no import is in progress when that
+    import has ended */
+export const importGoneAsFar = (page, app) => page.waitForFunction(app => {
+  const { begun, ended } = window.__libraryRead;
+  return begun > 0 && begun === ended && (app || getComputedStyle(document.getElementById('import-progress')).display === 'none');
+}, app);
+
+/** The held reading is let go; it was held until now */
+export async function libraryReadLetGo(page) {
+  expect(await page.evaluate(() => {
+    const held = window.__libraryRead.held();
+    window.__libraryRead.letGo();
+    return held;
+  }), 'the library was still being read').toBe(true);
 }
