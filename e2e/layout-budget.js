@@ -1,11 +1,6 @@
 // The giant-text tests wait on the page: a step's wait ends when the page is in its state, the test's timeout its only limit (keyword: layout work)
 
 import { expect } from '@playwright/test';
-/** Ends when the page has drawn a frame after the task it is in, so a click is not behind a layout (keyword: layout work) */
-export async function pageAnswered(page) {
-  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-}
-
 /** Arms the page's next click: the whole-chapter counts are noted before it and at its first page's frame (keyword: open work) */
 export async function countAtFirstPage(page) {
   await page.evaluate(() => {
