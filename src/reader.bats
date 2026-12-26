@@ -265,7 +265,8 @@ fn _paired (): bool =
 val _book_spread = ref<rendition_spread>(SpreadAuto())
 
 (* Whether spreads were wanted when the page shown was laid out
-   (_spreads_wanted): a layout that wants otherwise shows it again *)
+   (_spreads_wanted): a layout that wants otherwise puts it in its
+   spread or takes it out (_spread_in_place) *)
 val _spreads_shown = ref<bool>(false)
 
 (* How the chapter shown is set: as the book is, unless it is a fixed
@@ -1053,12 +1054,24 @@ fn _count_pages (): [count:int] int count =
   | Across() => _count_across()
   | AcrossBack() => _count_across()
 
-(* A fixed page's box, a child of the page: the page's own
-   (page-box), or the facing page's of a spread (facing-box), its other
-   side, blank when it has no page *)
+(* Whether the page shown, of shape, is on the left of its spread *)
+fn _on_left (shape: spread_shape): bool =
+  case+ shape of
+  | AloneLeft() => true
+  | AloneRight() => false
+  | Single() => true
+  | WithNext() => ~(_is_rtl())
+  | WithPrevious() => _is_rtl()
+
+(* A fixed page's box, a child of the page: the page's own (page-box), or one on either side of it for the facing page of a
+   spread, blank when it has no page and hidden where the shape has no side there: a page is put in a spread and taken out of
+   it with its own box as it was (keyword: spread-in-place) *)
 datatype box =
   | PageBox
-  | FacingBox
+  | FacingBefore
+  | FacingAfter
+
+fn _facing_box (): box = if _on_left(!_shape) then FacingAfter() else FacingBefore()
 
 fn _box_id (which: box): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id_len), int id_len) =
   case+ which of
@@ -1066,10 +1079,14 @@ fn _box_id (which: box): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id
       val box_id = $A.alloc<byte>(8)
       val () = $A.write_text(box_id, 0, $A.text_lit("page-box"), 8)
     in @(box_id, 8) end
-  | FacingBox() => let
-      val box_id = $A.alloc<byte>(10)
-      val () = $A.write_text(box_id, 0, $A.text_lit("facing-box"), 10)
-    in @(box_id, 10) end
+  | FacingBefore() => let
+      val box_id = $A.alloc<byte>(13)
+      val () = $A.write_text(box_id, 0, $A.text_lit("facing-before"), 13)
+    in @(box_id, 13) end
+  | FacingAfter() => let
+      val box_id = $A.alloc<byte>(12)
+      val () = $A.write_text(box_id, 0, $A.text_lit("facing-after"), 12)
+    in @(box_id, 12) end
 
 (* The size of the last fixed page shown that had one (its viewport
    meta): a fixed page without one is given it, as EPUB RS 3.3 §8.1.2
@@ -1149,8 +1166,8 @@ fn _fixed_fit (): void =
     val () = (if spread then let
         val facing = _size_take(_facing_size)
         val () = (case+ facing of
-          | Viewport(_, _) => _fit_box(FacingBox(), facing, slot_width, slot_height)
-          | NoViewport() => _fit_box(FacingBox(), size, slot_width, slot_height))
+          | Viewport(_, _) => _fit_box(_facing_box(), facing, slot_width, slot_height)
+          | NoViewport() => _fit_box(_facing_box(), size, slot_width, slot_height))
       in _size_put(_facing_size, facing) end
       else ())
   in _size_put(_page_size, size) end
@@ -2570,7 +2587,7 @@ fn _show_page {page_count:pos}{page:nat | page < page_count}{chapter,chapter_cou
    fresh array; with its length *)
 (* What a chapter is rendered into: the page, a fixed page's box in it
    (page-box, _boxes_add), or the facing page's box of a spread
-   (facing-box, _facing_open), whose content nodes go on from the
+   (_facing_box, _facing_open), whose content nodes go on from the
    page's *)
 datatype render_into =
   | IntoPage
@@ -2586,7 +2603,7 @@ fn _node_id {node:int | node >= ~1} (node: int node): [l:agz][id_len:pos | id_le
         val () = $A.write_text(page_id, 0, $A.text_lit("page"), 4)
       in @(page_id, 4) end
     | IntoPageBox() => _box_id(PageBox())
-    | IntoFacingBox() => _box_id(FacingBox()))
+    | IntoFacingBox() => _box_id(_facing_box()))
   else _number_id("c", node, 3)
 
 (* A new element <tag> for a content node, the last child of the node parent *)
@@ -2849,6 +2866,51 @@ fn _cut_texts_put (new_cell: cut_texts_cell): void = let
   val+ ~CutTextsCell(old) = cell
 in cut_texts_free(old) end
 
+(* The first slice of a chapter, in content nodes: it fills a screen with room to spare (keyword: render-slice) *)
+#define SLICE_FIRST_NODES 120
+
+(* Places in the chapter's top level, SLICE_FIRST_NODES content nodes or more apart, the last first: a content node and how many elements
+   the top level has before it (keyword: rest-held) *)
+datavtype child_marks(int) =
+  | child_marks_nil(0) of ()
+  | {count:nat} child_marks_cons(count + 1) of (Int, Int, child_marks(count))
+
+fun child_marks_free {count:nat} .<count>. (marks: child_marks(count)): void =
+  case+ marks of
+  | ~child_marks_nil() => ()
+  | ~child_marks_cons(_, _, rest) => child_marks_free(rest)
+
+datavtype child_marks_cell = {count:nat} ChildMarksCell of child_marks(count)
+
+val _child_marks = ref<child_marks_cell>(ChildMarksCell(child_marks_nil()))
+val _child_marked = ref<Int>(0)
+val _child_count = ref<Int>(0)
+
+fn _child_marks_take (): child_marks_cell = let
+  var cell: child_marks_cell = ChildMarksCell(child_marks_nil())
+  val () = ref_exch_elt<child_marks_cell>(_child_marks, cell)
+in cell end
+
+fn _child_marks_put (new_cell: child_marks_cell): void = let
+  var cell: child_marks_cell = new_cell
+  val () = ref_exch_elt<child_marks_cell>(_child_marks, cell)
+  val+ ~ChildMarksCell(old) = cell
+in child_marks_free(old) end
+
+(* A child of the body is to be made from content node node on *)
+fn _child_mark (node: Int): void =
+  if node - !_child_marked < SLICE_FIRST_NODES then ()
+  else let
+    val () = !_child_marked := node
+    val+ ~ChildMarksCell(rest) = _child_marks_take()
+  in _child_marks_put(ChildMarksCell(child_marks_cons(node, !_child_count, rest))) end
+
+(* The first mark at content node wanted or after it, as its node and its count of elements; -1 and 0 when none is *)
+fun _child_mark_at {count:nat} .<count>. (marks: !child_marks(count), wanted: Int, node: Int, children: Int): @(Int, Int) =
+  case+ marks of
+  | child_marks_nil() => @(node, children)
+  | child_marks_cons(marked, before, rest) => if marked < wanted then @(node, children) else _child_mark_at(rest, wanted, marked, before)
+
 (* The pieces of one cut text from content node from on are held back, or shown *)
 fun _pieces_class {doc_location:agz}{node,left:nat} .<left>.
   (doc: !$D.document(doc_location), node: int node, left: int left, from: Int, held: bool): void =
@@ -2890,8 +2952,8 @@ fn _piece_last {count:nat} (texts: !cut_texts(count)): Int =
   | cut_texts_nil() => ~1
   | cut_texts_cons(first, pieces, _) => first + pieces - 1
 
-(* The pieces after the one the place is in (content node anchor) are held back, so a layout anew shows the place first (keyword: pieces-held) *)
-fn _pieces_hold (anchor: Int): void = let
+(* The pieces after the one the place is in (content node anchor) are held back: the first of them, -1 when none is (keyword: pieces-held) *)
+fn _pieces_hold (anchor: Int): Int = let
   val cell = _cut_texts_take()
   val+ @CutTextsCell(texts) = cell
   val shown = _piece_at(texts, anchor, ~1)
@@ -2899,15 +2961,43 @@ fn _pieces_hold (anchor: Int): void = let
   prval () = fold@(cell)
   val () = _cut_texts_put(cell)
 in
-  if anchor < 0 || shown < 0 || shown >= last then ()
+  if shown < 0 || shown >= last then ~1
   else let
     val () = _pieces_from(shown + 1, true)
-  in !_fill_next := shown + 1 end
+  in shown + 1 end
 end
 
-(* The pieces held back are shown, all in one change of style, so the browser lays the text out once for them (keyword: pieces-held) *)
-fn _pieces_show (): void = let
+(* The chapter's children a first slice after the place and further are held back, by one rule of style-held whatever their number: the first
+   content node held, -1 when none is (keyword: rest-held). A rule by position is matched once a child; one by a sibling is not (quire#1534) *)
+fn _children_hold (anchor: Int): Int = let
+  val cell = _child_marks_take()
+  val+ @ChildMarksCell(marks) = cell
+  val @(node, children) = _child_mark_at(marks, anchor + SLICE_FIRST_NODES, ~1, 0)
+  prval () = fold@(cell)
+  val () = _child_marks_put(cell)
+in
+  if node < 0 then ~1
+  else let
+    val buf = $A.alloc<byte>(128)
+    val offset = _put(buf, 0, ":is(.caf,.caf [data-book-element='body'])>:nth-child(n+")
+    val offset = $S.int_to_str(buf, offset, 128, children + 1)
+    val offset = _put(buf, offset, "){display:none!important}")
+    val () = ui_text_buf("style-held", buf, offset)
+  in node end
+end
+
+(* What of the chapter comes after the place (content node anchor) is held back, so a layout anew shows the place first (keyword: rest-held) *)
+fn _rest_hold (anchor: Int): void =
+  if anchor < 0 then ()
+  else let
+    val piece = _pieces_hold(anchor)
+    val child = _children_hold(anchor)
+  in !_fill_next := (if piece < 0 then child else if child < 0 then piece else if piece < child then piece else child) end
+
+(* What is held back is shown, all in one change of style, so the browser lays the chapter out once for it (keyword: rest-held) *)
+fn _held_show (): void = let
   val () = _pieces_from(!_fill_next, false)
+  val () = ui_clear("style-held")
 in !_fill_next := ~1 end
 
 fun _text_spans {doc_location,l:agz}{n:pos}{cs:$A.cells}{parent:int | parent >= ~1}{offset,text_len:nat | offset + text_len <= n} .<text_len>.
@@ -4354,9 +4444,7 @@ val _mark_offset = ref<Int>(0)
 val _mark_end_node = ref<Int>(~1)
 val _mark_end_offset = ref<Int>(0)
 
-(* The first slice and the later ones, in content nodes: the first fills a screen with room to spare, the later ones are
-   as many as a task of a few tens of milliseconds makes *)
-#define SLICE_FIRST_NODES 120
+(* The later slices, in content nodes: as many as a task of a few tens of milliseconds makes *)
 #define SLICE_NEXT_NODES 400
 
 fun _render_nodes
@@ -4559,6 +4647,16 @@ and _render_node
     in found end)
   end
 
+(* How many elements a child of the body is in the page, made of its content nodes: a text its pieces, white space none, an element one
+   (nothing for one that takes no number), a body or an html in it at most its nodes (keyword: rest-held) *)
+and _elements_made {l:agz}{n:pos}{tree_size:pos} .<tree_size, 0>. (data: !$A.borrow(byte, l, n), node: !$X.xml_node(n, tree_size), made: Int): Int =
+  case+ node of
+  | $X.xml_text(offset, text_len) => if _blank(data, offset, text_len, 0) then 0 else made
+  | $X.xml_element(name_offset, name_len, _, _) => (case+ content_element_of(data, name_offset, name_len) of
+    | ContentHtml() => made
+    | ContentBody() => made
+    | _ => if made > 0 then 1 else 0)
+
 (* The body's children, from the one a slice before it stopped at: made while the slice's budget lasts, then the index to go on from is
    left in _slice_next (-1 when the children are all made) *)
 and _render_body_nodes
@@ -4574,8 +4672,11 @@ and _render_body_nodes
     in found end
     else let
       val before = !_content_count
+      val () = _child_mark(before)
       val found = _render_node(taken, own | doc, data, bytes, data_len, as_book, parent, node, found, fragment)
-      val () = !_slice_made := !_slice_made + (!_content_count - before)
+      val made = !_content_count - before
+      val () = !_child_count := !_child_count + _elements_made(data, node, made)
+      val () = !_slice_made := !_slice_made + made
     in _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1) end
   | $X.xml_nodes_nil() => let
       val () = !_slice_next := ~1
@@ -6015,7 +6116,7 @@ fn _box_make {doc_location:agz} (doc: !$D.document(doc_location), which: box): v
   val () = $D.add_element(doc, page_bytes, 4, box_bytes, box_id_len, $D.Div)
   val () = (case+ which of
     | PageBox() => ()
-    | FacingBox() => let
+    | _ => let
         val class_name = $A.alloc<byte>(6)
         val () = $A.write_text(class_name, 0, $A.text_lit("facing"), 6)
         val @(class_frozen, class_bytes) = $A.freeze<byte>(class_name)
@@ -6023,6 +6124,18 @@ fn _box_make {doc_location:agz} (doc: !$D.document(doc_location), which: box): v
       in release_bytes(class_frozen, class_bytes) end)
   val () = release_bytes(box_frozen, box_bytes)
 in release_bytes(page_frozen, page_bytes) end
+
+(* The facing side of the shape the page is shown in is shown, the other hidden, both when it is alone (keyword: spread-in-place) *)
+fn _boxes_show (): void = let
+  val spread = (case+ !_shape of
+    | Single() => false
+    | AloneLeft() => true
+    | AloneRight() => true
+    | WithNext() => true
+    | WithPrevious() => true): bool
+  val left = _on_left(!_shape)
+  val () = ui_show("facing-before", spread && ~left)
+in ui_show("facing-after", spread && left) end
 
 (* Whether a fixed page is shown in a spread: as the Columns setting
    says (Two always, One never), and at Auto as the book's
@@ -6078,31 +6191,14 @@ fn _shape_of (serial: int, chapter_index: int): spread_shape =
       else if _is_left(before) then WithPrevious() else AloneRight()
   end
 
-(* Whether the page shown, of shape, is on the left of its spread *)
-fn _on_left (shape: spread_shape): bool =
-  case+ shape of
-  | AloneLeft() => true
-  | AloneRight() => false
-  | Single() => true
-  | WithNext() => ~(_is_rtl())
-  | WithPrevious() => _is_rtl()
-
-(* The boxes of a page of layout and shape: none reflowed; a fixed
-   page's box, and in a spread the facing box on its other side, left
-   first *)
-fn _boxes_add {doc_location:agz} (doc: !$D.document(doc_location), layout: rendition_layout, shape: spread_shape): void =
+(* The boxes of a page of layout: none reflowed; a fixed page's, and one on each side of it, left first *)
+fn _boxes_add {doc_location:agz} (doc: !$D.document(doc_location), layout: rendition_layout): void =
   case+ layout of
   | Reflowable() => ()
-  | PrePaginated() => (case+ shape of
-    | Single() => _box_make(doc, PageBox())
-    | AloneLeft() => let val () = _box_make(doc, PageBox()) in _box_make(doc, FacingBox()) end
-    | AloneRight() => let val () = _box_make(doc, FacingBox()) in _box_make(doc, PageBox()) end
-    | WithNext() =>
-      if _on_left(shape) then let val () = _box_make(doc, PageBox()) in _box_make(doc, FacingBox()) end
-      else let val () = _box_make(doc, FacingBox()) in _box_make(doc, PageBox()) end
-    | WithPrevious() =>
-      if _on_left(shape) then let val () = _box_make(doc, PageBox()) in _box_make(doc, FacingBox()) end
-      else let val () = _box_make(doc, FacingBox()) in _box_make(doc, PageBox()) end)
+  | PrePaginated() => let
+      val () = _box_make(doc, FacingBefore())
+      val () = _box_make(doc, PageBox())
+    in _box_make(doc, FacingAfter()) end
 
 (* How a chapter's load went: shown; or not, because the book's chapters
    could not be found, it has no such chapter, there is no room to read
@@ -6447,12 +6543,22 @@ in
   else let val () = _sheet_paths_free(paths) in $P.ret<int>(0) end
 end
 
+(* The facing pages asked for: the last alone is shown, none once the page is alone or another's (keyword: spread-in-place) *)
+val _facing_asked = ref<int>(0)
+
+fn _facing_ask (): int = let
+  val () = _size_put(_facing_size, NoViewport())
+  val () = !_facing_asked := !_facing_asked + 1
+in !_facing_asked end
+
 (* Shows chapter facing_index of book serial in the facing box of a
    spread, its content nodes going on from the page's, its size its
    viewport's (else the page's), its links and images its own. Shown
    only while load generation is the last: a later turn has cleared
    it. Its failure leaves the spread's side blank, the page shown *)
-fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index, generation: int): $P.promise(load_outcome, $P.Chained) =
+fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index, generation: int): $P.promise(load_outcome, $P.Chained) = let
+  val asked = _facing_ask()
+in
   case+ book_chapter_get(serial, facing_index) of
   | ~ChaptersUnknown() => $P.ret<load_outcome>(SpineNotRead())
   | ~ChapterNone(_) => $P.ret<load_outcome>(NoSuchChapter())
@@ -6460,7 +6566,7 @@ fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index,
     $P.and_then<text_either><load_outcome>(_chapter_text(serial, generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
       case+ either of
       | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) =>
-             if generation <> !_load_generation then let
+             if generation <> !_load_generation || asked <> !_facing_asked then let
                val () = text_give_back(text_array_owner, xhtml)
              in $P.ret<load_outcome>(ChapterSuperseded()) end
              else let
@@ -6489,6 +6595,21 @@ fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index,
              in $P.ret<load_outcome>(ChapterShown()) end
       | ~TextEitherNoRoom() => $P.ret<load_outcome>(NoRoomForChapter())
       | ~TextEitherNone() => $P.ret<load_outcome>(if generation <> !_load_generation then ChapterSuperseded() else ChapterNotRead()))
+end
+
+(* The facing page of fixed chapter chapter_index, on the other side of a spread of two; the page is shown whatever becomes of it *)
+fn _facing_beside {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
+  case+ !_shape of
+  | WithNext() => $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index + 1, generation), llam(_) => $P.ret<load_outcome>(ChapterShown()))
+  | WithPrevious() =>
+    if chapter_index > 0 then $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index - 1, generation), llam(_) => $P.ret<load_outcome>(ChapterShown()))
+    else $P.ret<load_outcome>(ChapterShown())
+  | Single() => $P.ret<load_outcome>(ChapterShown())
+  | AloneLeft() => $P.ret<load_outcome>(ChapterShown())
+  | AloneRight() => $P.ret<load_outcome>(ChapterShown())
+
+(* The content nodes of the fixed page shown, which its facing page's go on from (keyword: spread-in-place) *)
+val _page_nodes = ref<[count:nat] int count>(0)
 
 (* ============================================================
    The layout held (keyword: layout-held, quire#1326): a layout of a
@@ -6597,8 +6718,8 @@ in _held_layouts_show() end
 (* A relayout just measured the chapter shown (anew: the type or a face changed). The render's inputs stay those the
    render took: the settings may be others now, and a relayout does not render again (the publisher's sizes were given
    by the render; a reload asked after the settings changed makes it again, keyword: layout-held); only the area is
-   the new one, and the spreads, which a reflowed chapter takes only from its layout (a fixed page whose spreads changed
-   is shown again before this, so its spreads are the render's; quire#1507) *)
+   the new one, and the spreads, which a reflowed chapter takes only from its layout and a fixed page from the render or
+   from _spread_in_place, before this (quire#1507) *)
 fn _layout_measured (anew: bool): void = let
   val chapter = (case+ reading_get() of @(_, _, chapter, _) => chapter): int
   val width = !_page_width
@@ -6706,6 +6827,10 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = !_chapter_bytes := xhtml_size
                   val () = !_chapter_cut := false
                   val () = _cut_texts_put(CutTextsCell(cut_texts_nil()))
+                  val () = _child_marks_put(ChildMarksCell(child_marks_nil()))
+                  val () = !_child_marked := 0
+                  val () = !_child_count := 0
+                  val () = ui_clear("style-held")
 
                   (* Clear the content area, then render the XHTML tree
                      into it: one document for the chapter *)
@@ -6739,7 +6864,7 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = !_layout := layout
                   (* shown alone or in a spread; its facing page, if any,
                      after it (_facing_open) *)
-                  val () = _size_put(_facing_size, NoViewport())
+                  val _ = _facing_ask()
                   val () = !_spreads_shown := (case+ layout of PrePaginated() => _spreads_wanted() | Reflowable() => false)
                   val shape = (case+ layout of PrePaginated() => _shape_of(serial, chapter_index) | Reflowable() => Single()): spread_shape
                   val () = !_shape := shape
@@ -6750,11 +6875,14 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                         val () = !_render_into := IntoPageBox()
                       in _page_size_keep(size) end
                     | Reflowable() => viewport_free(size))
-                  val () = _boxes_add(doc, layout, shape)
+                  val () = _boxes_add(doc, layout)
                   (* a fixed page's container is made in its box (keyword: book fixed): the box is flushed first, for the
                      container's parent to be there *)
                   val doc = (case+ layout of
-                    | PrePaginated() => _document_again(doc)
+                    | PrePaginated() => let
+                        val doc = _document_again(doc)
+                        val () = _boxes_show()
+                      in doc end
                     | Reflowable() => doc): [fresh:agz] $D.document(fresh)
                   val _ = (case+ layout of
                     | Reflowable() => false
@@ -6800,6 +6928,7 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = annot_cfi_fill(chapter_index, xhtml_bytes, xhtml_cells, nodes, chapter_index)
                   (* Its images, named relative to the chapter's directory *)
                   val () = _load_images(serial, file_size, chapter_name_offset, dir_len, xhtml_bytes, xhtml_size, found, generation, chapter_index)
+                  val () = !_page_nodes := !_content_count
                   val () = !_count_pending := stopped
                   val () = (if stopped then let
                       val () = !_slice_serial := serial
@@ -6836,18 +6965,9 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = _measure_pagination()
                   val () = _layout_made()
                   (* a spread's facing page is loaded after it: not held (keyword: layout-held) *)
-                  val () = (case+ shape of WithNext() => _held_drop() | WithPrevious() => _held_drop() | Single() => () | AloneLeft() => () | AloneRight() => ())
+                  val () = (if _paired() then _held_drop() else ())
                   in
-                  (* the facing page, on the other side; the page is
-                     shown whatever becomes of it *)
-                  case+ shape of
-                  | WithNext() => $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index + 1, generation), llam(_) => $P.ret<load_outcome>(ChapterShown()))
-                  | WithPrevious() =>
-                    if chapter_index > 0 then $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index - 1, generation), llam(_) => $P.ret<load_outcome>(ChapterShown()))
-                    else $P.ret<load_outcome>(ChapterShown())
-                  | Single() => $P.ret<load_outcome>(ChapterShown())
-                  | AloneLeft() => $P.ret<load_outcome>(ChapterShown())
-                  | AloneRight() => $P.ret<load_outcome>(ChapterShown())
+                  _facing_beside(serial, chapter_index, generation)
                   end)
                 end
                 end
@@ -7211,7 +7331,7 @@ in () end
 fn _rest_show (): void =
   if ~(!_count_pending) then ()
   else let
-    val () = (if !_fill_next < 0 then () else _pieces_show())
+    val () = (if !_fill_next < 0 then () else _held_show())
   in _chapter_whole() end
 
 (* One slice of the chapter rendered in slices: answers 1 when more are to come, 0 when the chapter is all in the page (or there is none, or a
@@ -7241,7 +7361,7 @@ in
           val () = _fragment_put(fragment)
           val () = $D.destroy(doc)
         in _load_images(serial, file_size, name_offset, dir_len, bytes, size, found, generation, chapter_index) end
-        else _pieces_show())
+        else _held_show())
     in
       if (!_slice_next >= 0 || !_fill_next >= 0) then let
         val () = (if walked then outside_sink_close() else ())
@@ -7723,9 +7843,25 @@ fn _relaid_in_place (page: Int, anchor: Int, whole: bool): void = let
   val () = (if opening then _show_kept(!_dated_page, kept) else _show_target(page, anchor))
 in _settle_start(if opening then kept else anchor) end
 
-(* A chapter of this many content nodes and no cut text is made again in slices, its first page sooner than its boxes are all laid out
-   (measured on 10,000 paragraphs: 85 ms and 460 ms, quire#1534); any other is laid out anew as it is (keyword: relayout-sliced) *)
-#define RELAID_NODES 6000
+(* The fixed page shown, put in the spread now wanted or taken out of it: its own box is as it was, and the page beside it, another chapter,
+   is loaded as it comes in (keyword: spread-in-place, quire#1534) *)
+fn _spread_in_place (): void = case+ reading_get() of
+  | @(_, _, chapter, _) =>
+    if chapter <= 0 then ()
+    else let
+      val serial = book_serial()
+      val _ = _facing_ask()
+      val () = ui_clear_media_stopped("facing-before")
+      val () = ui_clear_media_stopped("facing-after")
+      val () = !_content_count := !_page_nodes
+      val () = !_spreads_shown := _spreads_wanted()
+      val () = !_shape := _shape_of(serial, chapter - 1)
+      val () = _boxes_show()
+      val () = _measure_pagination()
+      val () = _layout_measured(true)
+      val () = (if _paired() then _held_drop() else ())
+      val () = _show_target(0, ~1)
+    in _jump_checked(_facing_beside(serial, chapter - 1, !_load_generation)) end
 
 (* Lays the chapter out again, keeping the page at its top; anew: a change the held layout's inputs do not name (keyword: layout-held) *)
 fn _relayout (anew: bool): void = let
@@ -7738,10 +7874,9 @@ in
   (* no chapter shown yet (a reload, a first open): nothing is laid out, and the chapter measures itself as it is shown;
      a layout now painted an empty place in the indicator (keyword: indicator-titled, quire#1227) *)
   if (case+ reading_get() of @(_, _, chapter, _) => chapter = 0) then ()
-  (* a fixed page whose spreads are now wanted, or no longer: shown
-     again, alone or in its spread *)
+  (* a fixed page whose spreads are now wanted, or no longer: the page as it is, in its spread or alone *)
   else if (if _is_fixed() then (if _spreads_wanted() then ~(!_spreads_shown) else !_spreads_shown) else false) then
-    (case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto(chapter - 1, 0, ~1)))
+    _spread_in_place()
   else if sliced then let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
   in
@@ -7749,14 +7884,14 @@ in
     if !_jump_open then ()
     else let
       val made = ~(!_count_pending): bool
-      val () = (if made then _pieces_hold(anchor) else ())
+      val () = (if made then _rest_hold(anchor) else ())
       val () = !_count_pending := true
       val whole = made && !_fill_next < 0
     in
       case+ reading_get() of
       | @(_, _, chapter, _) =>
         (* what changed is only in the page's style: the chapter in the page is laid out anew, not loaded again (keyword: relayout-sliced) *)
-        if _held_render(chapter) && (!_chapter_cut || !_content_count < RELAID_NODES) then _relaid_in_place(page, anchor, whole)
+        if _held_render(chapter) then _relaid_in_place(page, anchor, whole)
         else let
           (* a render's input changed: made again and counted anew (keyword: layout-held, relayout-sliced) *)
           val () = _held_forget()

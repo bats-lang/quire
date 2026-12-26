@@ -290,7 +290,7 @@ text is optional) is in #592.
   the first after a reflowed one) is alone on the right (left, read right to
   left); a centred page is alone. `_shape_of` makes the page shown a
   `spread_shape` (`Single`, `AloneLeft`, `AloneRight`, `WithNext`,
-  `WithPrevious`). The facing page is rendered into `facing-box` (`_facing_open`),
+  `WithPrevious`). The facing page is rendered into `facing-before` or `facing-after` (`_facing_open`),
   its content nodes going on from the page's, and cannot be selected (`.facing`),
   so what is marked or read aloud is the page's. A turn moves a spread at a time.
 
