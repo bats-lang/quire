@@ -169,6 +169,7 @@ for (const [where, opened] of [
     letGo.resolve();
     await done;
     expect(await page.evaluate(async () => (await window.Capacitor.Plugins.Filesystem.readdir({ path: 'chain', directory: 'DATA' })).files.length)).toBe(101);
+    if (page.context() !== context) await page.context().close();
   });
 }
 
