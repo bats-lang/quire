@@ -6759,10 +6759,12 @@ fn _render_pending_take (): render_pending = let
   val () = ref_exch_elt<render_pending>(_render_pending, cell)
 in cell end
 
-(* What the slices hold is given up: a load that superseded them, or a failed finish *)
+(* What the slices hold is given up: a load that superseded them, or a failed finish. The page then has only some of the chapter, so no
+   layout of it is held: a jump back to it, or a relayout, loads it (keyword: layout-held, render-slice, quire#1534) *)
 fn _render_pending_free (pending: render_pending): void =
   case+ pending of
   | ~RenderPending(_, _ | owner, frozen, cells, bytes, _, nodes, _, _, _, _, _) => let
+      val () = _held_forget()
       val () = publisher_sizes_end()
       val () = !_render_into := IntoPage()
       val () = outside_sink_close()
@@ -6782,6 +6784,18 @@ in _render_pending_free(cell) end
 
 (* A load begins: the slices of the one before are given up *)
 fn _render_pending_drop (): void = _render_pending_free(_render_pending_take())
+
+fn _slices_left (pending: !render_pending): bool =
+  case+ pending of
+  | RenderPending(_, _ | _, _, _, _, _, _, _, _, _, _, _) => true
+  | NoRenderPending() => false
+
+(* Whether slices of the chapter in the page are still to come *)
+fn _render_unfinished (): bool = let
+  val pending = _render_pending_take()
+  val left = _slices_left(pending)
+  val () = _render_pending_put(pending)
+in left end
 
 (* Shows chapter chapter_index of book serial, from its chapters, its
    overlay's clips matched to its content nodes as they are made *)
@@ -6963,7 +6977,8 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   $P.and_then<int><load_outcome>(_sheets_load(serial, file_size, chapter_name_offset, dir_len, generation), llam(_) => let
                   val () = _tcy_refit()
                   val () = _measure_pagination()
-                  val () = _layout_made()
+                  (* a load superseded while its sheets were read holds no layout: the newer load replaces the page (keyword: layout-held) *)
+                  val () = (if generation <> !_load_generation then () else _layout_made())
                   (* a spread's facing page is loaded after it: not held (keyword: layout-held) *)
                   val () = (if _paired() then _held_drop() else ())
                   in
@@ -7165,11 +7180,11 @@ end
 
 fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) =
   (* the chapter shown, laid out with the inputs a load would lay it out with: shown as it is, a load under way
-     superseded (keyword: layout-held, quire#1326) *)
+     superseded (keyword: layout-held, quire#1326). Slices of it still to come go on: every load gives them up as it begins, so while there
+     are any no load is under way, and the generation they are made for stays (keyword: render-slice, quire#1534) *)
   if (if _fragment_asked() then false else _held_now(chapter_index + 1)) then let
     val () = !_chapter_asked := chapter_index + 1
-    val () = _render_pending_drop()
-    val () = !_load_generation := !_load_generation + 1
+    val () = (if _render_unfinished() then () else !_load_generation := !_load_generation + 1)
   in $P.ret<load_outcome>(ChapterShown()) end
   else _chapter_load(chapter_index)
 
