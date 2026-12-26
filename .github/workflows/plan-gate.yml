@@ -24,4 +24,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PULL: ${{ github.event.issue.number || github.event.pull_request.number }}
-        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@0d7f0c0546a29ae096879327d814e9faf785886f" pitboss recheck-ready bats-lang/quire "$PULL" --job check-ready
+        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@5a30c4d387f29d3d9be068186ed60dba6a085623" pitboss recheck-ready bats-lang/quire "$PULL" --job check-ready
