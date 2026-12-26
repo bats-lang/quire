@@ -210,14 +210,14 @@ export async function capture(page) {
 }
 
 /** Closes the app and opens it again in the same context, its storage
-    kept: quit (put in the background, then closed, as the system closes
-    an app it no longer shows), or killed (its process ended with no
-    event at all). Returns the new page, once its first view is up */
+    kept (the Android app's files too: fixtures.js's deviceFiles keeps
+    them in the origin's): quit (put in the background, then closed, as
+    the system closes an app it no longer shows), or killed (its process
+    ended with no event at all). Either way every write the app started
+    is kept first (`writesDone`). Returns the new page, once its first
+    view is up */
 export async function relaunch(page, how = 'quit') {
   const context = page.context();
-  // the files the Android app keeps (fixtures.js's androidApp keeps them
-  // in the page) outlast its process, as the app's files do
-  const files = await page.evaluate(() => (window.__android ? [...window.__android.files.entries()] : []));
   if (how === 'quit') {
     await page.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
@@ -233,13 +233,11 @@ export async function relaunch(page, how = 'quit') {
       for (const type of ['pagehide', 'visibilitychange', 'beforeunload', 'unload', 'freeze'])
         window.addEventListener(type, event => event.stopImmediatePropagation(), true);
     });
+    await writesDone(page);
     await page.close();
   }
   const next = await context.newPage();
-  if (onAndroid(test.info())) {
-    await androidInsets(next);
-    await next.addInitScript(kept => { if (window.__android) for (const [path, data] of kept) window.__android.files.set(path, data); }, files);
-  }
+  if (onAndroid(test.info())) await androidInsets(next);
   await next.goto('/');
   await expect(next.locator('#bats-root')).not.toBeEmpty();
   return next;
