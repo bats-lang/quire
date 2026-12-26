@@ -14,6 +14,7 @@ import {
 import { ioDone } from './relaunch.js';
 import { held } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
+import { holdLibraryRead, libraryReadHeld, importGoneAsFar, libraryReadLetGo } from './storage-stub.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -596,14 +597,19 @@ test('the Trash restores every book at once after a factory reset, and that can 
   await expect(restoreAll).toHaveCount(0);
 });
 
-test('dropping a file on the library imports it', async ({ page }) => {
-  await start(page);
-  const data = [...(await import('node:fs')).readFileSync(epubFile({ title: 'Dropped In', author: 'Gravity' }))];
-  const dt = await page.evaluateHandle(bytes => {
+/** What a drop of the file at path gives the page: a DataTransfer that holds it */
+async function dropped(page, path) {
+  const data = [...(await import('node:fs')).readFileSync(path)];
+  return page.evaluateHandle(bytes => {
     const dt = new DataTransfer();
     dt.items.add(new File([new Uint8Array(bytes)], 'dropped.epub', { type: 'application/epub+zip' }));
     return dt;
   }, data);
+}
+
+test('dropping a file on the library imports it', async ({ page }) => {
+  await start(page);
+  const dt = await dropped(page, epubFile({ title: 'Dropped In', author: 'Gravity' }));
   const lib = page.getByRole('main');
   await lib.dispatchEvent('dragover', { dataTransfer: dt });
   await lib.dispatchEvent('drop', { dataTransfer: dt });
@@ -808,24 +814,17 @@ test('a file handed over before the stored library is read is imported once, bes
     fetched++;
     return r.fulfill({ path: shared, contentType: 'application/octet-stream' });
   });
-  // on the next start: the stored library's read answers 1.5 s late, and
-  // the file is handed over before the bridge loads
+  // on the next start the stored library's read is held, and the file is
+  // handed over before the bridge loads
+  await holdLibraryRead(page);
   await page.addInitScript(() => {
     if (sessionStorage.getItem('handed-at-start')) return;
     sessionStorage.setItem('handed-at-start', 'yes');
-    const get = IDBObjectStore.prototype.get;
-    IDBObjectStore.prototype.get = function (...args) {
-      const request = get.apply(this, args);
-      if (args[0] === 'lib') {
-        let answer = null;
-        request.addEventListener('success', e => setTimeout(() => answer && answer.call(request, e), 1500));
-        Object.defineProperty(request, 'onsuccess', { set(f) { answer = f; }, get() { return answer; } });
-      }
-      return request;
-    };
     (globalThis.batsExternalEarly = []).push({ url: '/_capacitor_file_/at-start', name: 'at-start.epub' });
   });
   await reload(page);
+  await libraryReadHeld(page);
+  await libraryReadLetGo(page);
   await handedBookOpened(page);
   await expect(card(page, 'Handed At Start')).toBeVisible({ timeout: 30000 });
   await expect(card(page, 'Already Here')).toBeVisible();
@@ -834,10 +833,44 @@ test('a file handed over before the stored library is read is imported once, bes
   expect(fetched).toBe(1);
   // and it is in the stored library: a reload shows both
   await reload(page);
+  await libraryReadHeld(page);
+  await libraryReadLetGo(page);
   await expect(card(page, 'Handed At Start')).toBeVisible({ timeout: 30000 });
   await expect(cards(page)).toHaveCount(2);
   expect(errors).toEqual([]);
 });
+
+/** The ways the reader brings a file from the page itself */
+const broughtIn = {
+  picked: (page, file) => importInput(page).setInputFiles([file]),
+  dropped: async (page, file) => page.locator('#library').dispatchEvent('drop', { dataTransfer: await dropped(page, file) }),
+};
+
+// A book imported while the stored library is still being read is added to it once it is read. Before, it was added at once
+// to the library in memory, which the read then replaced, and the next save deleted its stored record (quire#1525)
+for (const [way, bring] of Object.entries(broughtIn)) {
+  test(`a file ${way} before the stored library is read is imported beside its books`, async ({ page }, testInfo) => {
+    const errors = await start(page);
+    await importFiles(page, [epubFile({ title: 'Already Here', author: 'Early Test', chapters: 1 })], 1);
+    await holdLibraryRead(page);
+    await reload(page);
+    await libraryReadHeld(page);
+    await bring(page, epubFile({ title: 'Brought Early', author: 'Early Test', chapters: 1 }));
+    await importGoneAsFar(page, onAndroid(testInfo));
+    await libraryReadLetGo(page);
+    await expect(card(page, 'Already Here')).toBeVisible();
+    await expect(card(page, 'Brought Early')).toBeVisible();
+    await expect(cards(page)).toHaveCount(2);
+    // and it is in the stored library: the next start shows both, and it opens
+    await reload(page);
+    await libraryReadHeld(page);
+    await libraryReadLetGo(page);
+    await expect(card(page, 'Brought Early')).toBeVisible();
+    await expect(cards(page)).toHaveCount(2);
+    await openBook(page, 'Brought Early');
+    expect(errors).toEqual([]);
+  });
+}
 
 // EPUB Accessibility 1.1's discovery metadata, shown in the W3C
 // Publishing CG's display guidelines' words
