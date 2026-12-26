@@ -6103,28 +6103,6 @@ fn _spine_build (serial: int): $P.promise(spine_built, $P.Chained) =
            | other => let val () = text_taken_free(other) in $P.ret<spine_built>(SpineNotBuilt()) end
        end)
 
-(* Box which, a child of the page (styled as .caf.fixed>* is): a
-   page's content is rendered into it, and it is sized and scaled by
-   _fixed_fit. The facing box is not selected (.facing): what the reader
-   marks, selects or reads aloud is the page's *)
-fn _box_make {doc_location:agz} (doc: !$D.document(doc_location), which: box): void = let
-  val page_id = $A.alloc<byte>(4)
-  val () = $A.write_text(page_id, 0, $A.text_lit("page"), 4)
-  val @(page_frozen, page_bytes) = $A.freeze<byte>(page_id)
-  val @(box_id, box_id_len) = _box_id(which)
-  val @(box_frozen, box_bytes) = $A.freeze<byte>(box_id)
-  val () = $D.add_element(doc, page_bytes, 4, box_bytes, box_id_len, $D.Div)
-  val () = (case+ which of
-    | PageBox() => ()
-    | _ => let
-        val class_name = $A.alloc<byte>(6)
-        val () = $A.write_text(class_name, 0, $A.text_lit("facing"), 6)
-        val @(class_frozen, class_bytes) = $A.freeze<byte>(class_name)
-        val () = $D.set_attr(doc, box_bytes, box_id_len, $D.Class, class_bytes, 0, 6)
-      in release_bytes(class_frozen, class_bytes) end)
-  val () = release_bytes(box_frozen, box_bytes)
-in release_bytes(page_frozen, page_bytes) end
-
 (* The facing side of the shape the page is shown in is shown, the other hidden, both when it is alone (keyword: spread-in-place) *)
 fn _boxes_show (): void = let
   val spread = (case+ !_shape of
@@ -6191,14 +6169,13 @@ fn _shape_of (serial: int, chapter_index: int): spread_shape =
       else if _is_left(before) then WithPrevious() else AloneRight()
   end
 
-(* The boxes of a page of layout: none reflowed; a fixed page's, and one on each side of it, left first *)
-fn _boxes_add {doc_location:agz} (doc: !$D.document(doc_location), layout: rendition_layout): void =
-  case+ layout of
-  | Reflowable() => ()
-  | PrePaginated() => let
-      val () = _box_make(doc, FacingBefore())
-      val () = _box_make(doc, PageBox())
-    in _box_make(doc, FacingAfter()) end
+(* The boxes of a fixed page, children of the page (styled as .caf.fixed>* is), left first: a page's content is rendered into its box, which
+   _fixed_fit sizes and scales. A facing box is not selected (.facing): what the reader marks, selects or reads aloud is the page's *)
+fn _boxes_add (): void = let
+  val () = ui_el("page", "facing-before", TDiv, "facing")
+  val () = ui_add("page", "page-box", TDiv)
+  val () = ui_el("page", "facing-after", TDiv, "facing")
+in _boxes_show() end
 
 (* How a chapter's load went: shown; or not, because the book's chapters
    could not be found, it has no such chapter, there is no room to read
@@ -6889,13 +6866,12 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                         val () = !_render_into := IntoPageBox()
                       in _page_size_keep(size) end
                     | Reflowable() => viewport_free(size))
-                  val () = _boxes_add(doc, layout)
-                  (* a fixed page's container is made in its box (keyword: book fixed): the box is flushed first, for the
-                     container's parent to be there *)
+                  (* the page is emptied before its boxes are made, and they are there before a fixed page's container is made in
+                     its box (keyword: book fixed) *)
                   val doc = (case+ layout of
                     | PrePaginated() => let
                         val doc = _document_again(doc)
-                        val () = _boxes_show()
+                        val () = _boxes_add()
                       in doc end
                     | Reflowable() => doc): [fresh:agz] $D.document(fresh)
                   val _ = (case+ layout of
