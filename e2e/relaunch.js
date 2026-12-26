@@ -107,9 +107,10 @@ export async function stored(page) {
   });
 }
 
-/** Waits until every write the app has started has reached IndexedDB:
-    a read-write transaction on a store completes only after every one
-    created before it */
+/** Waits until every write the app has started has reached what keeps it:
+    IndexedDB (a read-write transaction on a store completes only after
+    every one created before it), and in the app the device's files (a chain
+    of calls has none open, fixtures.js's deviceFiles, quire#1523) */
 export async function writesDone(page) {
   await page.evaluate(async () => {
     for (const { name } of await indexedDB.databases()) {
@@ -126,10 +127,12 @@ export async function writesDone(page) {
         };
       });
     }
+    // a context a spec makes for a browser has no device
+    if (window.__deviceFilesRested) await window.__deviceFilesRested();
   });
 }
 
-/** Every request the page made has ended, every write the app started has reached IndexedDB and the
+/** Every request the page made has ended, every write the app started is kept (`writesDone`) and the
     frames after are drawn: a sync, a hand-over or an import has done all it does (quire#985) */
 export async function ioDone(page) {
   await requestsDone(page);
@@ -145,7 +148,7 @@ const REST_MS = 1500;
 /** Lets the app rest: the fake clock (installed before the page opened,
     as `fixedClock` and `page.clock.install()` do) runs REST_MS ahead, so
     every debounce and re-count the app has pending fires in order, and
-    then every write they started has reached IndexedDB (#657). It
+    then every write they started is kept (`writesDone`, #657). It
     replaces a real-time wait of the same length, which wrote nothing down */
 export async function rested(page) {
   await page.clock.runFor(REST_MS);
@@ -167,8 +170,8 @@ export async function settled(page) {
     if (Date.now() > deadline) throw new Error('the app did not settle within 30 s');
     // the next step of the app: its timers due in the next 500 ms run on the
     // fake clock (`fixedClock` and `page.clock.install()` both make one), a
-    // frame is drawn after them, and every write they started has reached
-    // IndexedDB (#985: no real time is waited)
+    // frame is drawn after them, and every write they started is kept
+    // (`writesDone`, #985: no real time is waited)
     if (await page.evaluate(() => globalThis.__pwClock !== undefined)) await page.clock.runFor(500);
     await framesPassed(page);
     await writesDone(page);
