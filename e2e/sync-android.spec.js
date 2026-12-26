@@ -130,6 +130,48 @@ async function reopened(page) {
   await expect(libraryShown(page)).toBeVisible();
 }
 
+// held, not timed: a chain's read is held, so what is asked of the page after the reload's wait is answered first only if the reload waits for the chain (quire#1523)
+for (const [where, opened] of [
+  ['a context of its own', async (browser, context, held) => (await device(browser, null, { client: null, held })).page],
+  // the context fixture has a device of its own (fixtures.js's deviceFiles), which the app does not use here
+  ["the test's own context, which has the fixtures' device too", async (browser, context, held) => {
+    await capacitorPlayed(context, { mode: 'cancel', held });
+    const page = await context.newPage();
+    await page.goto('/');
+    await expect(libraryShown(page)).toBeVisible();
+    return page;
+  }],
+]) {
+  test(`a reload waits for the calls of the device's files that are open, and those after them, in ${where}`, async ({ browser, context }) => {
+    const held = readHeld(path => path === 'chain/0');
+    const page = await opened(browser, context, held);
+    held.armed = true;
+    await page.evaluate(() => {
+      const fs = window.Capacitor.Plugins.Filesystem, directory = 'DATA';
+      // no database to wait for: what the reload waits for is the files alone
+      indexedDB.databases = async () => [];
+      const write = path => fs.writeFile({ path, data: 'AAAA', directory, recursive: true });
+      write('chain/0').then(() => fs.readFile({ path: 'chain/0', directory })).then(async () => {
+        for (let link = 1; link <= 100; link++) await write(`chain/${link}`);
+      });
+    });
+    await held.asked;
+    // the page's own reload, once asked, is held until the read is let go, so the page still answers
+    let asked = false;
+    const own = page.reload.bind(page), letGo = Promise.withResolvers();
+    page.reload = async (...options) => { asked = true; await letGo.promise; return own(...options); };
+    const done = reload(page);
+    // the page answers this after a message of its own, as a wait that finds no call open ends
+    await page.evaluate(() => new Promise(resolve => { const { port1, port2 } = new MessageChannel(); port1.onmessage = () => resolve(); port2.postMessage(null); }));
+    await page.evaluate(() => {});
+    expect(asked, 'the page is reloaded with a call of the device open').toBe(false);
+    held.release();
+    letGo.resolve();
+    await done;
+    expect(await page.evaluate(async () => (await window.Capacitor.Plugins.Filesystem.readdir({ path: 'chain', directory: 'DATA' })).files.length)).toBe(101);
+  });
+}
+
 test('opened again, the app syncs with the token it kept, and once its hour is up gets another with nothing shown', async ({ browser }) => {
   const server = drive();
   const a = await device(browser, server);

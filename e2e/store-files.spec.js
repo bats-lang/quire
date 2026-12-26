@@ -8,6 +8,7 @@ import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, s
 import { syncEnded, storeRecords, put, reloadSettled, copiedReport, deviceFacts } from './legacy-library.js';
 import { hide } from './sync-devices.js';
 import { writesDone } from './quiet.js';
+import { relaunch } from './relaunch.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -180,6 +181,32 @@ test('a reload waits for the device calls of a chain, and every file of it is th
   await done;
   expect(await chainFiles(page)).toBe(101);
 });
+
+// the app closed and opened again while a file is written over (a chain of calls): what it wrote last is what the next start finds, not a copy taken before (quire#1523)
+for (const how of ['quit', 'killed']) {
+  test(`the app opened again (${how}) has the file as it was written last, a device call open as it is asked`, async ({ page }, testInfo) => {
+    test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
+    await chainHeld(page);
+    await page.evaluate(() => {
+      const fs = window.Capacitor.Plugins.Filesystem, directory = 'DATA';
+      const own = window.releaseChain;
+      window.releaseChain = () => { fs.writeFile({ path: 'chain/0', data: 'BBBB', directory, recursive: true }); own(); };
+    });
+    // the page's own close, once asked, is held until the read is let go, so the page still answers
+    let asked = false;
+    const own = page.close.bind(page), letGo = Promise.withResolvers();
+    page.close = async (...options) => { asked = true; await letGo.promise; return own(...options); };
+    const opened = relaunch(page, how);
+    await page.evaluate(() => {});
+    await page.evaluate(() => {});
+    expect(asked, 'the page is closed with a device call open').toBe(false);
+    await page.evaluate(() => window.releaseChain());
+    letGo.resolve();
+    const next = await opened;
+    expect(await next.evaluate(() => window.__android.files.get('chain/0'))).toBe('BBBB');
+    expect(await chainFiles(next)).toBe(101);
+  });
+}
 
 /** The files the app has under outside/ (the book's outside copies, its styles, quire#1474), by name, with their data as the
     plugin keeps it (base64): not a temporary file */
