@@ -6,12 +6,13 @@
 
 import { test, expect } from './fixtures.js';
 import {
-  start, epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
+  start, clickControl, dialog, epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
   clockNow, pauseClock,
 } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
+import { timersDrained } from './quiet.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -617,6 +618,58 @@ test('scrolled, a hand scroll within one screenful is the place kept when a face
   await rested(next);
   expect(await topParagraph(next)).toBe(top);
 });
+
+// quire#1538, keyword: load-superseded: a chapter's load that a later jump took the place of is not one that failed: nothing is said, and the
+// later jump ends where it was going. The chapters are deflated, so each load waits for the browser to inflate its text, and both presses
+// are made in one task, so the second is always made while the first's load is under way. Every text of the
+// banner is kept until a last jump's chapter is shown, which is only after both loads ended
+for (const [name, away, back, lands] of [
+  ['by the contents', 'Second', 'First', 'Para 1.0 '],
+  ['to a place deep in it', 'Second part', 'First part', 'Deep in the first'],
+  ['after a page turned into the next', null, 'First', 'Para 1.0 '],
+]) {
+  test(`a jump away and straight back, ${name}, says nothing and shows the chapter`, async ({ page }) => {
+    const errors = await start(page);
+    const [first, second, third] = chapters(3, 40);
+    const part = (id, text) => `<p id="${id}">${text}</p>`;
+    const opts = {
+      title: 'Straight Back', author: 'Stability', storeChapters: false,
+      rawChapters: [{ body: first.body + part('part', 'Deep in the first') + first.body.replaceAll('Para 1.', 'More 1.') }, { body: second.body + part('part', 'Deep in the second') }, third],
+      toc: [['First', 1, ''], ['First part', 1, '#part'], ['Second', 2, ''], ['Second part', 2, '#part'], ['Third', 3, '']].map(([label, k, id]) => ({ label, href: `chapter${k}.xhtml${id}` })),
+    };
+    await importFiles(page, [epubFile(opts)], 1);
+    await openBook(page, opts.title);
+    await timersDrained(page);
+    if (!away) await page.keyboard.press('End');
+    await page.evaluate(() => {
+      window.saidAlerts = [];
+      const look = () => { for (const alert of document.querySelectorAll('[role="alert"]')) if (alert.checkVisibility() && alert.textContent) window.saidAlerts.push(alert.textContent); };
+      new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+    });
+    const entries = dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button');
+    const openContents = async () => {
+      await clickControl(page, 'Contents');
+      await expect(entries.filter({ hasText: 'Third' })).toBeVisible();
+    };
+    await openContents();
+    await entries.evaluateAll((buttons, [away, back]) => {
+      const press = label => buttons.find(button => button.textContent.trim() === label).click();
+      if (away) press(away);
+      else document.getElementById('next-page').click();
+      press(back);
+    }, [away, back]);
+    await timersDrained(page);
+    expect((await place(page)).ch).toBe('First');
+    await expect.soft.poll(() => onScreen(page, lands), { message: 'the later jump ends where it was going' }).toBe(true);
+    const said = () => page.evaluate(() => window.saidAlerts);
+    expect(await said(), 'nothing is said of the load the later jump took the place of').toEqual([]);
+    await openContents();
+    await entries.filter({ hasText: 'Third' }).click();
+    await expect.poll(async () => (await place(page)).ch).toBe('Third');
+    expect(await said(), 'nor once every load has ended').toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
 
 // reader acts, settle: the node the place is kept by outlasts each layout made while the book opens
 test('scrolled, a hand scroll within one screenful is the place each layout made while the app opens keeps', async ({ context, page }) => {
