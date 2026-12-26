@@ -49,9 +49,10 @@
  * - rowIsTarget: a row that opens a screen (its button ends in a
  *   chevron) is one target: its button spans at least 90% of the row's
  *   width, not a small button in a wide card (#380).
- * - toastClear: while a toast is up, no control of the screen under it
- *   is beneath the toast (the Sync-off toast covered the About card,
- *   #380).
+ * - toastClear: while a toast is up, every control beneath it can be
+ *   scrolled clear of it, in the room a screen reserves under its last card
+ *   (RoomToastClear of src/sheet.bats; the Sync-off toast covered the
+ *   About card, #380; quire#1528).
  * - peekAbove: a sheet over the page leaves at least 40% of the window
  *   to the page, so a setting that changes the page can be judged on
  *   it (Material 3's standard sheet; #379).
@@ -661,24 +662,47 @@ export async function looksActionable(page) {
   });
 }
 
-/** Each visible control that a visible toast is drawn over */
+/** Each visible control that a visible toast is drawn over and that the reader cannot scroll clear of it: each box that
+    scrolls it, the page too, is moved by what would bring the control just above the toast, then just below, and put back */
 export async function toastClear(page) {
   return page.evaluate(() => {
     const toasts = [...document.querySelectorAll('.toast')].filter(t => t.checkVisibility({ visibilityProperty: true }) && t.getClientRects().length > 0);
     const bad = [];
     for (const toast of toasts) {
       const t = toast.getBoundingClientRect();
-      for (const control of document.querySelectorAll('button, a[href], select, input:not([type=hidden]), [role=button], [role=menuitem], [role=tab], [role=switch]')) {
-        if (toast.contains(control) || !control.checkVisibility({ visibilityProperty: true })) continue;
+      const under = control => {
         const r = control.getBoundingClientRect();
-        if (r.width === 0 || r.height === 0 || r.bottom < t.top || r.top > t.bottom || r.right < t.left || r.left > t.right) continue;
+        if (r.width === 0 || r.height === 0 || r.bottom < t.top || r.top > t.bottom || r.right < t.left || r.left > t.right) return false;
         const x = Math.min(Math.max(r.left + r.width / 2, t.left + 1), t.right - 1);
         const y = Math.min(Math.max(r.top + r.height / 2, t.top + 1), t.bottom - 1);
-        if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+        if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false;
         const stack = document.elementsFromPoint(x, y);
-        if (stack.length > 0 && toast.contains(stack[0]) && stack.includes(control)) {
-          bad.push(`${(control.getAttribute('aria-label') || control.textContent || control.id).trim().slice(0, 40)} is under the toast`);
+        return stack.length > 0 && toast.contains(stack[0]) && stack.includes(control);
+      };
+      // clear of the toast, and on the screen with nothing else over it
+      const reached = control => {
+        const r = control.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return (r.bottom <= t.top || r.top >= t.bottom) && hit !== null && control.contains(hit);
+      };
+      const scrollsClear = control => {
+        const r = control.getBoundingClientRect();
+        for (let box = control.parentElement; box; box = box.parentElement) {
+          const scrolled = box === document.scrollingElement || /auto|scroll/.test(getComputedStyle(box).overflowY);
+          if (!scrolled || box.scrollHeight <= box.clientHeight) continue;
+          const top = box.scrollTop;
+          const clear = [Math.ceil(r.bottom - t.top), Math.floor(r.top - t.bottom)].some(by => {
+            box.scrollTo({ top: top + by, behavior: 'instant' });
+            return reached(control);
+          });
+          box.scrollTo({ top, behavior: 'instant' });
+          if (clear) return true;
         }
+        return false;
+      };
+      for (const control of document.querySelectorAll('button, a[href], select, input:not([type=hidden]), [role=button], [role=menuitem], [role=tab], [role=switch]')) {
+        if (toast.contains(control) || !control.checkVisibility({ visibilityProperty: true }) || !under(control)) continue;
+        if (!scrollsClear(control)) bad.push(`${(control.getAttribute('aria-label') || control.textContent || control.id).trim().slice(0, 40)} is under the toast`);
       }
     }
     return bad;
