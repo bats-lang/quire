@@ -671,6 +671,59 @@ for (const [name, away, back, lands] of [
   });
 }
 
+// quire#1539, keyword: chapter-taken-over, load-superseded: a jump's chapter is in the page and its sheet still being read when a later jump's chapter
+// takes the page: the earlier jump ends as one superseded, and the page stays where the later one went. The sheet's text is
+// held by a gate on the browser's own decompression, let go once the later jump has landed; every read of it has ended when the page is judged
+test('a jump whose chapter lost the page while its sheet was read does not move the page of the jump that took it', async ({ page }) => {
+  const errors = await start(page);
+  await page.evaluate(() => {
+    const Real = window.DecompressionStream;
+    const reads = { begun: 0, ended: 0, held: false };
+    window.sheetReads = reads;
+    const gate = new Promise(resolve => { window.letSheetGo = resolve; });
+    window.DecompressionStream = function (format) {
+      reads.begun += 1;
+      const real = new Real(format);
+      const pass = new TransformStream({
+        async transform(chunk, controller) {
+          if (new TextDecoder().decode(chunk).includes('held-sheet')) { reads.held = true; await gate; }
+          controller.enqueue(chunk);
+        },
+        flush() { reads.ended += 1; },
+      });
+      return { writable: real.writable, readable: real.readable.pipeThrough(pass) };
+    };
+  });
+  const [first, second, third] = chapters(3, 40);
+  const opts = {
+    title: 'Sheet Overtaken', author: 'Stability', storeChapters: false,
+    rawChapters: [first, { ...second, head: '<link rel="stylesheet" type="text/css" href="held.css"/>' }, { body: third.body + '<p id="part">Deep in the third</p>' + third.body.replaceAll('Para 3.', 'More 3.') }],
+    toc: [['First', 1, ''], ['Second', 2, ''], ['Third part', 3, '#part']].map(([label, k, id]) => ({ label, href: `chapter${k}.xhtml${id}` })),
+    extraFiles: [{ name: 'held.css', mediaType: 'text/css', data: '.held-sheet { color: red; }\n'.repeat(20) }],
+  };
+  await importFiles(page, [epubFile(opts)], 1);
+  await openBook(page, opts.title);
+  await timersDrained(page);
+  const jump = async (label) => {
+    await clickControl(page, 'Contents');
+    await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: label, exact: true }).click();
+  };
+  await jump('Second');
+  await expect.poll(() => page.evaluate(() => window.sheetReads.held), { message: 'the sheet of the second chapter is being read' }).toBe(true);
+  await expect(bookPage(page)).toContainText('Para 2.0 ');
+  await jump('Third part');
+  await expect.poll(() => onScreen(page, 'Deep in the third')).toBe(true);
+  await timersDrained(page);
+  const landed = await place(page);
+  await page.evaluate(() => window.letSheetGo());
+  await expect.poll(() => page.evaluate(() => window.sheetReads.begun - window.sheetReads.ended), { message: 'every read has ended' }).toBe(0);
+  await timersDrained(page);
+  expect(await onScreen(page, 'Deep in the third'), 'the page stays where the later jump went').toBe(true);
+  expect(await place(page)).toEqual(landed);
+  await expect(page.getByRole('alert').filter({ visible: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 // reader acts, settle: the node the place is kept by outlasts each layout made while the book opens
 test('scrolled, a hand scroll within one screenful is the place each layout made while the app opens keeps', async ({ context, page }) => {
   const top = await handScrolledBook(context, page);

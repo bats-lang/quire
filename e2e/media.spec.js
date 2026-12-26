@@ -218,6 +218,25 @@ test('leaving the chapter stops what plays and revokes the URLs, and so does clo
   expect(errors).toEqual(Array(revokedProbes).fill('console: Failed to load resource: net::ERR_FILE_NOT_FOUND'));
 });
 
+// quire#1539, keyword: chapter-taken-over: the chapter's files are its own until another takes its place in the page: one that cannot be read
+// (its XML is not well formed, a paragraph never closed) stops nothing that plays and revokes no URL
+test('a jump to a chapter that fails to load leaves the chapter its audio, playing (quire#1539)', async ({ page }) => {
+  const errors = await start(page);
+  const { opts } = mediaBooks.play;
+  await readBook(page, { ...opts, title: 'Playing on', rawChapters: [opts.rawChapters[0], { ...opts.rawChapters[1], body: '<h1>Second</h1><p>A paragraph never closed.' }] });
+  const audio = bookPage(page).locator('audio').first();
+  await expect(audio).toHaveAttribute('src', /^blob:/);
+  const url = await audio.getAttribute('src');
+  await audio.evaluate(async a => { a.muted = true; a.loop = true; await a.play(); });
+  await barsUp(page);
+  await control(page, 'Next chapter').click();
+  await expect(page.getByRole('alert')).toContainText('Chapter 2 of this book could not be read');
+  expect(await audio.getAttribute('src')).toBe(url);
+  expect(await audio.evaluate(a => a.paused)).toBe(false);
+  expect(await readable(page, url)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 // The turn sheet's copy of the page clones the chapter's audio and video with their URLs, and each clone schedules its
 // resource selection as a task of its own. A book closed in the task that inserts the copy clears the copy and revokes
 // the URLs before those tasks run, so each clone that was not stopped fetches a revoked URL (net::ERR_FILE_NOT_FOUND;

@@ -1,7 +1,7 @@
 // Ten thousand short paragraphs in one chapter, not @serial and not in the perf group: pathological.spec.js times the same chapter (quire#1332)
 
 import { test, expect } from './fixtures.js';
-import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock } from './helpers.js';
+import { start, bookPage, cards, card, control, dialog, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock } from './helpers.js';
 import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
 import { arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openHeld, openTimed, screens, searchFor, settled, turnTimes, where } from './pathological-steps.js';
 
@@ -267,6 +267,30 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       expect(errors).toEqual([]);
     });
   }
+
+  // the bars by their key: a tap in the middle is answered once its wait for a second tap is over, which the held clock does not end
+  const openBar = async (page, name) => {
+    await page.keyboard.press('t');
+    await control(page, name).click();
+    await expect(dialog(page, name)).toBeVisible();
+  };
+
+  // quire#1539, keyword: chapter-taken-over: the chapter in the page is given up when the next one takes its place, so one that cannot be read
+  // takes nothing away; its XML is not well formed (a paragraph never closed), which its load finds with the page's clock held
+  test('a jump to a chapter that fails to load while the rest of the chapter is held open does not cut the chapter short', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, book('Short Unread', [manyParagraphsChapter(SHORT_PARAGRAPHS), { body: '<h1>Second</h1><p>A paragraph never closed.' }]), slow, {
+      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+        await openBar(page, 'Contents');
+        await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Chapter 2', exact: true }).click();
+        await slow(page.getByRole('alert')).toContainText('Chapter 2 of this book could not be read');
+        await expect.soft(indicator(page), 'no count of pages is stated while the chapter is held open').not.toHaveText(/ of \d+ in chapter|% of chapter/);
+      },
+    });
+    expect(errors).toEqual([]);
+  });
 
   // quire#1509, keyword: turn work: each turn's first frame held on the page's clock, an animated one 400 ms and an instant one 16 ms
   test('the turns are judged alike when each turn\'s first frame is held open on the page\'s clock (quire#1509)', async ({ page }) => {
