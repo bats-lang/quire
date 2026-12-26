@@ -167,7 +167,26 @@ export function deviceFiles() {
       if (key.startsWith(FILE)) into.set(key.slice(FILE.length), unpack(localStorage.getItem(key)));
     }
   };
-  const files = asked ? asked.files : new Map();
+  // the files with each folder's entries counted, so a listing (bridge's kv makes two for each key it reads) reads its own folder's names alone (quire#1523)
+  class Files extends Map {
+    #folders = new Map();
+    #count(path, by) {
+      const names = path.split('/');
+      names.forEach((name, depth) => {
+        const folder = names.slice(0, depth).join('/');
+        const entries = this.#folders.get(folder) || new Map();
+        const held = (entries.get(name) || 0) + by;
+        if (held) entries.set(name, held); else entries.delete(name);
+        if (entries.size) this.#folders.set(folder, entries); else this.#folders.delete(folder);
+      });
+    }
+    set(path, data) { if (!this.has(path)) this.#count(path, 1); return super.set(path, data); }
+    delete(path) { if (this.has(path)) this.#count(path, -1); return super.delete(path); }
+    clear() { this.#folders.clear(); super.clear(); }
+    names(folder) { return [...(this.#folders.get(folder) || new Map()).keys()]; }
+  }
+  const files = new Files();
+  if (asked) asked.files = files;
   load(files);
   window.__deviceFiles = files;
   // the files are the device's, which every tab of the app sees: what another tab wrote (the count moved) is read again before each call
@@ -192,12 +211,17 @@ export function deviceFiles() {
     reread();
     try { return Promise.resolve(answer(options)); } catch (e) { return Promise.reject(e); }
   };
+  // each answer reaches the app as a task of the page, as Capacitor's bridge gives it (native-bridge.js, androidBridge.onmessage), so the page answers between two calls (quire#1523)
+  const messages = new MessageChannel(), told = [];
+  messages.port1.onmessage = () => told.shift()();
+  const tell = go => { told.push(go); messages.port2.postMessage(null); };
+  const asMessage = answer => new Promise((resolve, reject) => { answer.then(value => tell(() => resolve(value)), error => tell(() => reject(error))); });
   const call = (method, answer) => (options = {}) => {
     if (stopped) return new Promise(() => {});
     if (asked) asked.calls.push({ plugin: 'Filesystem', method, options });
     // a spec's hold on a read (window.__deviceFilesHold(go, options) calls go() when the read may answer)
-    if (method === 'readFile' && window.__deviceFilesHold) return new Promise((resolve, reject) => window.__deviceFilesHold(() => answered(answer)(options).then(resolve, reject), options));
-    return answered(answer)(options);
+    if (method === 'readFile' && window.__deviceFilesHold) return new Promise((resolve, reject) => window.__deviceFilesHold(() => asMessage(answered(answer)(options)).then(resolve, reject), options));
+    return asMessage(answered(answer)(options));
   };
   const missing = what => { throw new Error(`${what} does not exist`); };
   const operations = {
@@ -210,8 +234,7 @@ export function deviceFiles() {
     },
     deleteFile: o => { if (!files.has(o.path)) missing('File'); files.delete(o.path); forget(o.path); return {}; },
     readdir: o => {
-      const prefix = o.path ? o.path + '/' : '';
-      const names = [...new Set([...files.keys()].filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length).split('/')[0]))];
+      const names = files.names(o.path || '');
       if (o.path && !names.length) missing('Folder');
       return { files: names.map(name => ({ name, type: 'file' })) };
     },
