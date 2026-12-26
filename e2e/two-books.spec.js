@@ -19,7 +19,7 @@
 // Beta offers no narration controls, and the narration's audio plays
 // nothing and has no source.
 
-import { test, expect, onAndroid, androidApp, androidInsets, googleStubbed, deviceFiles } from './fixtures.js';
+import { test, expect, onAndroid, androidApp, androidInsets, googleStubbed, deviceFilesPlayed } from './fixtures.js';
 import {
   start, importFiles, epubFile, openBook, showChrome, control, dialog, toLibrary, place, jumpBack,
   indicator, bookPage, selectText, selectionButton, marks, reload, chapterTitle, openReadingSettings,
@@ -573,7 +573,7 @@ test('B opened after A is the same as B opened first, in everything it keeps', a
   await googleStubbed(fresh);
   if (onAndroid(test.info())) await fresh.addInitScript(androidApp);
   // the device's files, as the fixture's context has them: the app keeps its library there (quire#1458)
-  await fresh.addInitScript(deviceFiles);
+  await deviceFilesPlayed(fresh);
   const lone = await fresh.newPage();
   if (onAndroid(test.info())) await androidInsets(lone);
   await fixedClock(fresh);

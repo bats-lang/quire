@@ -8,7 +8,7 @@
 // page (no CORS), or as the app's native requests meet it (played by a
 // mock that lets the page's origin in).
 
-import { test, expect, onAndroid, deviceFiles } from './fixtures.js';
+import { test, expect, onAndroid, deviceFilesPlayed } from './fixtures.js';
 import { start, dialog, librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, quiet, reload } from './helpers.js';
 import { ioDone } from './relaunch.js';
 import { observe } from './quiet.js';
@@ -76,7 +76,7 @@ async function app(browser, server) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
   await observe(context);
   await context.addInitScript(() => { window.Capacitor = { isNativePlatform: () => true, Plugins: {} }; });
-  await context.addInitScript(deviceFiles);
+  await deviceFilesPlayed(context);
   await context.route(`${SERVER}/**`, server.handle);
   const page = await context.newPage();
   const errors = await start(page);

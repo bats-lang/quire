@@ -12,7 +12,7 @@ import { lastFrame, pageDom, pageState } from './evidence.js';
 import { keepHistory } from './page-history.js';
 import { MARGIN_PROJECTS, checkPageMargins } from './page-margins.js';
 import { keepRealMouse } from './helpers.js';
-import { trackTimers, trackRequests } from './quiet.js';
+import { trackTimers, trackRequests, deviceCalls } from './quiet.js';
 
 /** Google's sign-in script, stubbed with one that defines nothing: the
     build has a Google client (scripts/sync-clients.env), so the Sync
@@ -136,7 +136,7 @@ export function androidApp() {
     never uses (a page killed and started again finds them). A call writes the one file it changes, not every file: in the app
     every key of the store is a file (quire#1474), so a reader's 10000 words are 10000 files, and writing them all at each call
     was quadratic in them */
-export function deviceFiles() {
+function deviceFiles() {
   const asked = window.__android;
   // FILE and a path is a file's key; VERSION counts the writes of every tab of the app
   const FILE = 'android-file:', VERSION = 'android-files-version';
@@ -213,16 +213,8 @@ export function deviceFiles() {
     try { return Promise.resolve(answer(options)); } catch (e) { return Promise.reject(e); }
   };
   // each answer reaches the app as a task of the page, as Capacitor's bridge gives it (native-bridge.js, androidBridge.onmessage), so the page answers between two calls (quire#1523)
-  const messages = new MessageChannel(), told = [];
-  messages.port1.onmessage = () => told.shift()();
-  const tell = go => { told.push(go); messages.port2.postMessage(null); };
+  const tell = go => window.__deviceFilesTell(go), counted = answer => window.__deviceFilesCounted(answer);
   const asMessage = answer => new Promise((resolve, reject) => { answer.then(value => tell(() => resolve(value)), error => tell(() => reject(error))); });
-  // the calls not answered yet, and who waits for none (window.__deviceFilesRested(), for writesDone of quiet.js): looked at a task after an answer, when a chain has made its next call (quire#1523)
-  let open = 0;
-  const resting = [];
-  const look = () => { if (!open) for (const go of resting.splice(0)) go(); };
-  window.__deviceFilesRested = () => new Promise(resolve => { resting.push(resolve); tell(look); });
-  const counted = answer => { open += 1; return answer.finally(() => { open -= 1; if (resting.length) tell(look); }); };
   const call = (method, answer) => (options = {}) => {
     if (stopped) return new Promise(() => {});
     if (asked) asked.calls.push({ plugin: 'Filesystem', method, options });
@@ -259,6 +251,12 @@ export function deviceFiles() {
   };
   let held = give(window.Capacitor);
   Object.defineProperty(window, 'Capacitor', { configurable: true, get: () => held, set: capacitor => { held = give(capacitor); } });
+}
+
+/** The context's pages have the device's files (deviceFiles), their calls counted for `writesDone` (deviceCalls, quiet.js) */
+export async function deviceFilesPlayed(context) {
+  await context.addInitScript(deviceCalls);
+  await context.addInitScript(deviceFiles);
 }
 
 // The local hour (quire#1464, keyword: local hour): the Auto theme is Night from 22:00 to 07:00 by the page's local time, the clock's
@@ -350,7 +348,7 @@ export const test = base.extend({
     await trackTimers(context);
     trackRequests(context);
     if (onAndroid(testInfo)) await context.addInitScript(androidApp);
-    await context.addInitScript(deviceFiles);
+    await deviceFilesPlayed(context);
     // noon when the clock starts, unless the test set its own zone (keyword: local hour)
     await holdLocalNoon(context, timezoneId !== undefined);
     await use(context);

@@ -108,10 +108,27 @@ export async function requestsDone(page, { timeout = 30000 } = {}) {
   }
 }
 
+/** The calls of the device's files not answered yet, whichever stand-in plays them (fixtures.js's deviceFiles, sync-stores.js's
+    capacitorPlayed), an init script each of them installs: a page has one count, the last installed, which the stand-ins look up at
+    each call. window.__deviceFilesCounted(answer) counts a call until its answer settles, window.__deviceFilesRested() resolves
+    when none is open, looked at a task after an answer, when a chain has made its next call, and window.__deviceFilesTell(go)
+    calls go in a task of its own (quire#1523) */
+export function deviceCalls() {
+  const messages = new MessageChannel(), told = [];
+  messages.port1.onmessage = () => told.shift()();
+  const tell = go => { told.push(go); messages.port2.postMessage(null); };
+  let open = 0;
+  const resting = [];
+  const look = () => { if (!open) for (const go of resting.splice(0)) go(); };
+  window.__deviceFilesTell = tell;
+  window.__deviceFilesCounted = answer => { open += 1; return answer.finally(() => { open -= 1; if (resting.length) tell(look); }); };
+  window.__deviceFilesRested = () => new Promise(resolve => { resting.push(resolve); tell(look); });
+}
+
 /** Waits until every write the app has started has reached what keeps it:
     IndexedDB (a read-write transaction on a store completes only after
     every one created before it), and in the app the device's files (a chain
-    of calls has none open, fixtures.js's deviceFiles, quire#1523) */
+    of calls has none open, `deviceCalls`, quire#1523) */
 export async function writesDone(page) {
   await page.evaluate(async () => {
     for (const { name } of await indexedDB.databases()) {
@@ -128,7 +145,7 @@ export async function writesDone(page) {
         };
       });
     }
-    // a context a spec makes for a browser has no device
+    // a context in which no stand-in plays the device's files (a browser's, which a spec makes) has no call to count
     if (window.__deviceFilesRested) await window.__deviceFilesRested();
   });
 }

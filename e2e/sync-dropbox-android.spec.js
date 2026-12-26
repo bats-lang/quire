@@ -8,7 +8,7 @@
 // app until a listener is added, as Capacitor does), and Dropbox is the
 // mock the browser's tests use, routed in each (no real network).
 
-import { test, expect, clientsServed, deviceFiles } from './fixtures.js';
+import { test, expect, clientsServed, deviceFilesPlayed } from './fixtures.js';
 import { KEY, dropbox } from './dropbox-server.js';
 import {
   epubFile, importFiles, openBook, place, toLibrary, chapters, dialog,
@@ -52,7 +52,7 @@ async function device(browser, server, { key = KEY, tab = true, app = true } = {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
   await observe(context);
   await context.addInitScript(capacitor, { browser: tab, app });
-  await context.addInitScript(deviceFiles);
+  await deviceFilesPlayed(context);
   await context.route('https://api.dropboxapi.com/**', server.api);
   await context.route('https://content.dropboxapi.com/**', server.api);
   await clientsServed(context, key ? { dropboxClient: key } : {});
