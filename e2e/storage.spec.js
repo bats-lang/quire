@@ -2,7 +2,7 @@
 // empty one (#174): the banner says so, nothing is saved over it this
 // session, and it is all there again once it can be read.
 
-import { test, expect } from './fixtures.js';
+import { test, expect, onAndroid } from './fixtures.js';
 import {
   expectBannerSaysWhatToDo, chapterTitle, start, readBook, toLibrary, openBook, chapters, reload, importFiles, epubFile, cards, card,
   selectText, selectionButton, marks, dialog, openSettings, bookPage, librarySearch,
@@ -14,6 +14,7 @@ import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
 import { coveredByBanner } from './controls-shown.js';
 import {
   failReads, healReads, failLibrary, stubReads, libraryFailures, lastingFailure, hopefulFailure, unexpectedFailure,
+  holdLibraryRead, libraryReadHeld, importGoneAsFar, libraryReadLetGo,
 } from './storage-stub.js';
 
 const alert = page => page.getByRole('alert');
@@ -70,6 +71,29 @@ test('a library that cannot be read is said, takes no book, and is not saved ove
   await expect(card(page, 'Kept Safe')).toBeVisible();
   await expect(alert(page)).toBeHidden();
   await expect(page.locator('#import-file')).not.toHaveAttribute('inert', '');
+});
+
+// A book brought while the library is being read waits for how that ends (quire#1525): when it fails, the book is not
+// added, as one brought after the failure is not, and nothing of it is stored
+test('a file picked before a library read that fails is not added, and the banner says so', async ({ page }, testInfo) => {
+  await stubReads(page);
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Kept Safe', author: 'Storage Tests', rawChapters: chapters(1) })], 1);
+  await failLibrary(page, lastingFailure(testInfo).fail);
+  await holdLibraryRead(page, { settings: true });
+  await reload(page);
+  await libraryReadHeld(page);
+  await page.locator('#import-file').setInputFiles([epubFile({ title: 'Not Added', author: 'Storage Tests', rawChapters: chapters(1) })]);
+  await importGoneAsFar(page, onAndroid(testInfo));
+  await libraryReadLetGo(page);
+  await expectUnreadable(page, lastingFailure(testInfo).text);
+  await expect(alert(page)).toContainText('Books cannot be added until Quire can read your library.');
+  await healReads(page);
+  await reload(page);
+  await libraryReadHeld(page);
+  await libraryReadLetGo(page);
+  await expect(card(page, 'Kept Safe')).toBeVisible();
+  await expect(cards(page)).toHaveCount(1);
 });
 
 // What the screen says and offers depends on why the read failed (#374), in each way the store the project has fails
