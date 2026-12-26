@@ -161,6 +161,68 @@ test.describe('a click answered late', () => {
   });
 });
 
+// quire#1510: a click behind a task the page is held in fails no try (keyword: event-wait)
+test.describe('a click behind a task of the page', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('a panel button clicked while the page is in a task opens its panel with no try failed (quire#1510)', async ({ page }) => {
+    const errors = await reading(page, 'Modal Behind');
+    const log = attemptsOf(page);
+    expect(log, 'the stall watch keeps the attempts of the page').not.toBeNull();
+    let asked = 0;
+    let release;
+    const released = new Promise(resolve => { release = resolve; });
+    await page.route('**/held-task', async (route) => {
+      asked += 1;
+      await released;
+      await route.fulfill({ body: 'answered' });
+    });
+    const from = log.entries.length;
+    const { metrics, push } = log;
+    const evaluate = page.evaluate.bind(page);
+    let holding = false;
+    let releasedBy = null;
+    const letGo = (why) => {
+      if (!holding) return;
+      holding = false;
+      releasedBy = why;
+      release();
+    };
+    log.metrics = async (entry) => {
+      if (asked === 0 && entry.step === 'showChrome' && entry.attempt === 'wait' && entry.outcome === 'ok') {
+        await evaluate(() => { setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', '/held-task', false); request.send(); }, 0); });
+        await expect.poll(() => asked, { message: 'the page is in the held task', timeout: 0 }).toBe(1);
+        holding = true;
+      }
+      return metrics(entry);
+    };
+    log.push = (entry) => {
+      if (entry.outcome === 'failed') letGo('a try failed');
+      return push(entry);
+    };
+    page.evaluate = (work, ...rest) => {
+      if (typeof work === 'function' && work.name === 'taskOver') letGo('the page asked to answer after its task');
+      return evaluate(work, ...rest);
+    };
+    try {
+      await clickControl(page, panels[0].button);
+    } finally {
+      Object.assign(log, { metrics, push });
+      page.evaluate = evaluate;
+      release();
+    }
+    expect(releasedBy, 'the hold ended when the helper asked the page to answer after its task').toBe('the page asked to answer after its task');
+    const sheet = dialog(page, panels[0].name);
+    await expect(sheet).toBeVisible();
+    expect(asked, 'the page was held once').toBe(1);
+    const failed = log.entries.slice(from).filter(entry => entry.outcome === 'failed').map(entry => `${entry.step} ${entry.attempt}: ${entry.why}`);
+    expect(failed, 'no try failed behind the held task').toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+});
+
 // a control that is not there fails clickControl with the locator's own call log, not a bare timeout of the tries
 test('a click on a control that is not there fails naming the control (quire#1380)', async ({ page }) => {
   const errors = await reading(page, 'Modal Missing');
