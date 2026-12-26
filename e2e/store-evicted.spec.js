@@ -13,6 +13,7 @@ import {
   librarySettings, settingsButton, settingsScreen, rawFile, bookPage,
 } from './helpers.js';
 import { createStardict } from './create-stardict.js';
+import { writesDone } from './quiet.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -48,9 +49,10 @@ const styleSheet = { name: 'evicted.css', mediaType: 'text/css', data: 'p{color:
 const styledChapters = (n, paras) => chapters(n, paras).map(chapter => ({ ...chapter, head: '<link rel="stylesheet" type="text/css" href="evicted.css"/>' }));
 const paragraphColor = page => bookPage(page).locator('p').first().evaluate(paragraph => getComputedStyle(paragraph).color);
 
-/** The page's IndexedDB evicted, as the WebView's quota eviction does, with the app's files kept */
+/** The page's IndexedDB evicted, as the WebView's quota eviction does, with the app's files kept, the writes the app started among them */
 async function evict(page) {
   const origin = new URL(page.url()).origin;
+  await writesDone(page);
   await page.goto('about:blank');
   const devtools = await page.context().newCDPSession(page);
   await devtools.send('Storage.clearDataForOrigin', { origin, storageTypes: 'indexeddb' });
