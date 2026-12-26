@@ -104,6 +104,36 @@ async function restart(page, choose, through) {
   return next;
 }
 
+// a listing that walked every file of the device made a restore of many words quadratic in them (quire#1523)
+test('the stand-in lists a folder from its own names, without reading the other files of the device', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
+  await page.goto('/');
+  await expect.poll(() => storedNames(page)).toContain('migrated');
+  const seen = await page.evaluate(async () => {
+    const files = window.__android.files, fs = window.Capacitor.Plugins.Filesystem;
+    let walks = 0;
+    for (const walk of ['keys', 'values', 'entries', 'forEach', Symbol.iterator]) {
+      const own = files[walk];
+      files[walk] = (...args) => { walks += 1; return own.apply(files, args); };
+    }
+    const names = async path => (await fs.readdir({ path, directory: 'DATA' })).files.map(file => file.name).sort();
+    const write = path => fs.writeFile({ path, data: 'AAAA', directory: 'DATA', recursive: true });
+    await write('listed/one.tmp');
+    await fs.rename({ from: 'listed/one.tmp', to: 'listed/one', directory: 'DATA', toDirectory: 'DATA' });
+    await write('listed/deep/two');
+    await write('listed/deep/three');
+    const made = await names('listed'), top = (await names('')).includes('listed');
+    await fs.deleteFile({ path: 'listed/deep/two', directory: 'DATA' });
+    const less = await names('listed');
+    await fs.deleteFile({ path: 'listed/deep/three', directory: 'DATA' });
+    const last = await names('listed');
+    await fs.deleteFile({ path: 'listed/one', directory: 'DATA' });
+    const gone = await names('listed').then(() => 'listed', error => error.message);
+    return { made, top, less, last, gone, topAfter: (await names('')).includes('listed'), walks };
+  });
+  expect(seen).toEqual({ made: ['deep', 'one'], top: true, less: ['deep', 'one'], last: ['one'], gone: 'Folder does not exist', topAfter: false, walks: 0 });
+});
+
 /** The files the app has under outside/ (the book's outside copies, its styles, quire#1474), by name, with their data as the
     plugin keeps it (base64): not a temporary file */
 const outsideFiles = page => page.evaluate(() => Object.fromEntries([...window.__android.files.entries()]
