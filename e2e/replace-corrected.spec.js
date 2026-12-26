@@ -19,6 +19,7 @@ import {
 import { stored, settled, FIXED_TIME } from './relaunch.js';
 import { statSync } from 'node:fs';
 import { marks } from './helpers.js';
+import { writesDone } from './quiet.js';
 import { replaceBook, correctedBook, correctedCover, restructuredBook } from './replace-books.js';
 import {
   panel, highlightWithNote, highlightLastWithNote, inCollection, fileSizes, replaceWithNewer, addNewerAsNew, coverBytes,
@@ -206,6 +207,7 @@ test('a file replaced in another tab is left by the tab reading it, which says s
   await openBook(page, 'Replace Me');
   await oneColumn(page);
   await highlightWithNote(page, 'Made before');
+  await writesDone(page);
   const other = await context.newPage();
   await other.goto('/');
   await toLibrary(other);

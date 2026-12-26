@@ -61,6 +61,8 @@ const storePath = key => 'store/' + [...new TextEncoder().encode(key)].map(c =>
     sync-stores.js's); in a browser IndexedDB */
 export async function storeRecords(page, { pattern = null, bytes = true } = {}) {
   if (await isApp(page)) return page.evaluate(async ({ pattern, bytes }) => {
+    // after the app's calls that are open, as an IndexedDB read comes after the writes asked before it (deviceCalls of quiet.js, quire#1523)
+    await window.__deviceFilesRested();
     const wanted = pattern === null ? () => true : key => new RegExp(pattern).test(key);
     // the fixture's device is read past the app's calls, which answer nothing once put has stopped it
     const fs = window.Capacitor.Plugins.Filesystem === window.__deviceFilesystem ? window.__deviceFilesDirect : window.Capacitor.Plugins.Filesystem;
@@ -121,6 +123,8 @@ export const storeKeys = async (page, pattern) => Object.keys(await storeRecords
 export async function put(page, key, bytes) {
   if (await isApp(page)) {
     await page.evaluate(async ({ path, bytes, dropSyncCopy }) => {
+      // the writes the app has started are kept before it is stopped (deviceCalls of quiet.js, quire#1523)
+      await window.__deviceFilesRested();
       const device = window.Capacitor.Plugins.Filesystem === window.__deviceFilesystem;
       // the fixture's device: the app is stopped first, as a store is changed behind an app that is not running (its sync as
       // the page hides at the reload that follows would write the library it holds over the change), and the change made

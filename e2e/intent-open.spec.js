@@ -7,7 +7,7 @@
 import { test, expect } from './fixtures.js';
 import {
   start, epubFile, rawFile, importFiles, openBook, pageShown, toLibrary, place, bookPage, chapters, cards,
-  libraryShown, dialog, openSettings, readingSettings, librarySettings, settingsScreen,
+  libraryShown, dialog, openSettings, readingSettings, librarySettings, settingsScreen, reload,
 } from './helpers.js';
 
 const bookOf = (title, tag) => epubFile({ title, author: 'Intent Open', rawChapters: chapters(3, 20, tag) });
@@ -49,7 +49,7 @@ test('a cold start with a file opens its book, not the book that was open', asyn
   await readingTurned(page, 'Alpha Book', 'Alpha');
   await served(page, 'cold', bookOf('Bravo Book', 'Bravo'));
   await handedAtStart(page, 'cold', 'cold.epub');
-  await page.reload();
+  await reload(page);
   await shows(page, 'Bravo');
   expect(await place(page)).toMatchObject({ ch: 1, p: 1 });
   await expect(bookPage(page)).not.toContainText('Alpha 1.');
@@ -127,7 +127,7 @@ test('a cold start with a file that is not a book says so and keeps the book tha
   expect(await place(page)).toEqual(left);
   await served(page, 'junk-start', rawFile('notes.epub', Buffer.from('this is not a zip file at all')));
   await handedAtStart(page, 'junk-start', 'notes.epub');
-  await page.reload();
+  await reload(page);
   await expect(page.getByRole('alert')).toContainText('is not an EPUB');
   await pageShown(page);
   await expect(bookPage(page)).toContainText('Alpha 1.');

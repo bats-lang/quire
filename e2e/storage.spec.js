@@ -9,7 +9,7 @@ import {
   librarySettings, libraryMenu, menuItem, settingsButton,
   readingSettings, openReadingSettings, showChrome, settingsScreen, pageShown, libraryShown, quiet,
 } from './helpers.js';
-import { requestsDone } from './quiet.js';
+import { ioDone } from './relaunch.js';
 import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
 import { coveredByBanner } from './controls-shown.js';
 import {
@@ -384,9 +384,10 @@ test('a sync and the stored view wait for the next read, and happen once the lib
   await reload(page);
   await expectUnreadable(page, failure.text);
   const before = server.gets;
-  // the app has nothing short pending and no request is open: a sync would have been asked for
+  // no request, write or call of the device's files is open (a sync reads its settings first) and the app has nothing
+  // short pending: a sync would have been asked for (quire#1523)
+  await ioDone(page);
   await quiet(page);
-  await requestsDone(page);
   expect(server.gets, 'no sync before the library is read').toBe(before);
   await expect(bookPage(page)).toBeHidden();
   if (failure.tryAgain) {

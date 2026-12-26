@@ -10,7 +10,7 @@
 import { test, expect, onAndroid } from './fixtures.js';
 import { inSafeArea, coveredByBanner } from './controls-shown.js';
 import { failLibrary, healReads, stubReads } from './storage-stub.js';
-import { start, epubFile, importFiles } from './helpers.js';
+import { start, epubFile, importFiles, reload } from './helpers.js';
 import { walkEveryScreen } from './walk.js';
 
 const INSETS = { top: 45, left: 32, right: 40, bottom: 48 };
@@ -38,7 +38,7 @@ test('the error banner keeps clear of the status bar over the library', async ({
   await start(page);
   await importFiles(page, [epubFile({ title: 'Kept Safe', author: 'Safe Area Tests' })], 1);
   await failLibrary(page, 'WeirdBrowserError');
-  await page.reload();
+  await reload(page);
   const banner = page.getByRole('alert');
   await expect(banner).toBeVisible();
   const least = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--space-inset')));

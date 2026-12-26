@@ -4,14 +4,15 @@
  * here (global-setup.js checks it).
  */
 
+import { writeFileSync } from 'node:fs';
 import { testBegan } from './budget-wait.js';
 import { test as base, expect } from '@playwright/test';
 import { stallWatch } from './stall-capture.js';
-import { pageDom, pageState } from './evidence.js';
+import { lastFrame, pageDom, pageState } from './evidence.js';
 import { keepHistory } from './page-history.js';
 import { MARGIN_PROJECTS, checkPageMargins } from './page-margins.js';
 import { keepRealMouse } from './helpers.js';
-import { trackTimers, trackRequests } from './quiet.js';
+import { trackTimers, trackRequests, deviceCalls } from './quiet.js';
 
 /** Google's sign-in script, stubbed with one that defines nothing: the
     build has a Google client (scripts/sync-clients.env), so the Sync
@@ -135,7 +136,7 @@ export function androidApp() {
     never uses (a page killed and started again finds them). A call writes the one file it changes, not every file: in the app
     every key of the store is a file (quire#1474), so a reader's 10000 words are 10000 files, and writing them all at each call
     was quadratic in them */
-export function deviceFiles() {
+function deviceFiles() {
   const asked = window.__android;
   // FILE and a path is a file's key; VERSION counts the writes of every tab of the app
   const FILE = 'android-file:', VERSION = 'android-files-version';
@@ -167,7 +168,26 @@ export function deviceFiles() {
       if (key.startsWith(FILE)) into.set(key.slice(FILE.length), unpack(localStorage.getItem(key)));
     }
   };
-  const files = asked ? asked.files : new Map();
+  // the files with each folder's entries counted, so a listing (bridge's kv makes two for each key it reads) reads its own folder's names alone (quire#1523)
+  class Files extends Map {
+    #folders = new Map();
+    #count(path, by) {
+      const names = path.split('/');
+      names.forEach((name, depth) => {
+        const folder = names.slice(0, depth).join('/');
+        const entries = this.#folders.get(folder) || new Map();
+        const held = (entries.get(name) || 0) + by;
+        if (held) entries.set(name, held); else entries.delete(name);
+        if (entries.size) this.#folders.set(folder, entries); else this.#folders.delete(folder);
+      });
+    }
+    set(path, data) { if (!this.has(path)) this.#count(path, 1); return super.set(path, data); }
+    delete(path) { if (this.has(path)) this.#count(path, -1); return super.delete(path); }
+    clear() { this.#folders.clear(); super.clear(); }
+    names(folder) { return [...(this.#folders.get(folder) || new Map()).keys()]; }
+  }
+  const files = new Files();
+  if (asked) asked.files = files;
   load(files);
   window.__deviceFiles = files;
   // the files are the device's, which every tab of the app sees: what another tab wrote (the count moved) is read again before each call
@@ -192,12 +212,15 @@ export function deviceFiles() {
     reread();
     try { return Promise.resolve(answer(options)); } catch (e) { return Promise.reject(e); }
   };
+  // each answer reaches the app as a task of the page, as Capacitor's bridge gives it (native-bridge.js, androidBridge.onmessage), so the page answers between two calls (quire#1523)
+  const tell = go => window.__deviceFilesTell(go), counted = answer => window.__deviceFilesCounted(answer);
+  const asMessage = answer => new Promise((resolve, reject) => { answer.then(value => tell(() => resolve(value)), error => tell(() => reject(error))); });
   const call = (method, answer) => (options = {}) => {
     if (stopped) return new Promise(() => {});
     if (asked) asked.calls.push({ plugin: 'Filesystem', method, options });
     // a spec's hold on a read (window.__deviceFilesHold(go, options) calls go() when the read may answer)
-    if (method === 'readFile' && window.__deviceFilesHold) return new Promise((resolve, reject) => window.__deviceFilesHold(() => answered(answer)(options).then(resolve, reject), options));
-    return answered(answer)(options);
+    if (method === 'readFile' && window.__deviceFilesHold) return counted(new Promise((resolve, reject) => window.__deviceFilesHold(() => asMessage(answered(answer)(options)).then(resolve, reject), options)));
+    return counted(asMessage(answered(answer)(options)));
   };
   const missing = what => { throw new Error(`${what} does not exist`); };
   const operations = {
@@ -210,8 +233,7 @@ export function deviceFiles() {
     },
     deleteFile: o => { if (!files.has(o.path)) missing('File'); files.delete(o.path); forget(o.path); return {}; },
     readdir: o => {
-      const prefix = o.path ? o.path + '/' : '';
-      const names = [...new Set([...files.keys()].filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length).split('/')[0]))];
+      const names = files.names(o.path || '');
       if (o.path && !names.length) missing('Folder');
       return { files: names.map(name => ({ name, type: 'file' })) };
     },
@@ -229,6 +251,12 @@ export function deviceFiles() {
   };
   let held = give(window.Capacitor);
   Object.defineProperty(window, 'Capacitor', { configurable: true, get: () => held, set: capacitor => { held = give(capacitor); } });
+}
+
+/** The context's pages have the device's files (deviceFiles), their calls counted for `writesDone` (deviceCalls, quiet.js) */
+export async function deviceFilesPlayed(context) {
+  await context.addInitScript(deviceCalls);
+  await context.addInitScript(deviceFiles);
 }
 
 // The local hour (quire#1464, keyword: local hour): the Auto theme is Night from 22:00 to 07:00 by the page's local time, the clock's
@@ -320,7 +348,7 @@ export const test = base.extend({
     await trackTimers(context);
     trackRequests(context);
     if (onAndroid(testInfo)) await context.addInitScript(androidApp);
-    await context.addInitScript(deviceFiles);
+    await deviceFilesPlayed(context);
     // noon when the clock starts, unless the test set its own zone (keyword: local hour)
     await holdLocalNoon(context, timezoneId !== undefined);
     await use(context);
@@ -332,7 +360,7 @@ export const test = base.extend({
   // and leaves the reader showing a reflowed page, paged or scrolled,
   // with the bars down has that page's head and foot measured (#296),
   // in the phone-sized projects: no spec has to remember to
-  page: async ({ page, stallWatch }, use, testInfo) => {
+  page: async ({ page, stallWatch, screenshot }, use, testInfo) => {
     refuseRawMouse(page);
     // the page's console, errors and requests, kept in node for a red's capture (#1008)
     const history = keepHistory(page);
@@ -345,6 +373,15 @@ export const test = base.extend({
     if (testInfo.status && !['passed', 'skipped'].includes(testInfo.status) && testInfo.status !== testInfo.expectedStatus) {
       await testInfo.attach('page-dom', { body: await pageDom(page), contentType: 'text/html' }).catch(() => {});
       await testInfo.attach('page-history', { body: JSON.stringify(history.snapshot(), null, 2), contentType: 'application/json' }).catch(() => {});
+      // Playwright's own screenshot waits for the page's answer: without one, the last frame drawn is the screenshot (quire#1523, keyword: failure capture)
+      if (!['off', undefined].includes(screenshot?.mode ?? screenshot) && !testInfo.attachments.some(({ name }) => name === 'screenshot')) {
+        const frame = await lastFrame(page);
+        if (frame) {
+          const path = testInfo.outputPath('last-frame.png');
+          writeFileSync(path, frame);
+          await testInfo.attach('screenshot', { path, contentType: 'image/png' }).catch(() => {});
+        }
+      }
     }
     // a test that did not end as expected leaves what the page shows (a banner or toast over a control, #556; the focus,
     // the scroll, the dialogs): the fixture's page is closed before the stall watch's teardown, so it is read here

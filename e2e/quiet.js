@@ -2,7 +2,8 @@
  * Waiting for the page to be still without waiting a time (quire#985, keyword:
  * quiet). A step that "lets the app settle" waits for an event: the app's own
  * short timers (a debounce, the recount of a chapter's pages every 250 ms) have
- * all fired and none is set, the requests the page made have ended. Both are
+ * all fired and none is set, the requests the page made have ended, the writes the app
+ * started are kept (`writesDone`). The timers and the requests are
  * kept from the first moment a page of the context exists, so nothing a step
  * began is missed, and what is asked is a state that holds, not a duration.
  *
@@ -105,4 +106,46 @@ export async function requestsDone(page, { timeout = 30000 } = {}) {
     // the events that take a request out of the set are delivered on the event loop's next turns
     await new Promise(next => setImmediate(next));
   }
+}
+
+/** The calls of the device's files not answered yet, whichever stand-in plays them (fixtures.js's deviceFiles, sync-stores.js's
+    capacitorPlayed), an init script each of them installs: a page has one count, the last installed, which the stand-ins look up at
+    each call. window.__deviceFilesCounted(answer) counts a call until its answer settles, window.__deviceFilesRested() resolves
+    when none is open, looked at a task after an answer, when a chain has made its next call, and window.__deviceFilesTell(go)
+    calls go in a task of its own (quire#1523) */
+export function deviceCalls() {
+  const messages = new MessageChannel(), told = [];
+  messages.port1.onmessage = () => told.shift()();
+  const tell = go => { told.push(go); messages.port2.postMessage(null); };
+  let open = 0;
+  const resting = [];
+  const look = () => { if (!open) for (const go of resting.splice(0)) go(); };
+  window.__deviceFilesTell = tell;
+  window.__deviceFilesCounted = answer => { open += 1; return answer.finally(() => { open -= 1; if (resting.length) tell(look); }); };
+  window.__deviceFilesRested = () => new Promise(resolve => { resting.push(resolve); tell(look); });
+}
+
+/** Waits until every write the app has started has reached what keeps it:
+    IndexedDB (a read-write transaction on a store completes only after
+    every one created before it), and in the app the device's files (a chain
+    of calls has none open, `deviceCalls`, quire#1523) */
+export async function writesDone(page) {
+  await page.evaluate(async () => {
+    for (const { name } of await indexedDB.databases()) {
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.open(name);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const stores = [...db.objectStoreNames];
+          if (!stores.length) { db.close(); resolve(); return; }
+          const tx = db.transaction(stores, 'readwrite');
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = () => { db.close(); reject(tx.error); };
+        };
+      });
+    }
+    // a context in which no stand-in plays the device's files (a browser's, which a spec makes) has no call to count
+    if (window.__deviceFilesRested) await window.__deviceFilesRested();
+  });
 }

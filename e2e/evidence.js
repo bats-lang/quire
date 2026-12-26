@@ -322,10 +322,20 @@ export async function pageState(page, ms = 2000) {
  * and a missing one means the capture did not run. Keyword: failure capture.
  */
 export async function pageDom(page, ms = 3000) {
-  if (page.isClosed()) return 'not available: the page was already closed';
   const read = await within(page.content(), ms);
   if (!read.answered) return `not available: no answer within ${ms} ms`;
   return read.error ? `not available: ${read.error}` : read.value;
+}
+
+/** The last frame the page drew, as a PNG, or null: a screencast begins with the frame the browser has, where a screenshot waits for the page to draw one (quire#1523, keyword: failure capture) */
+export async function lastFrame(page, ms = 3000) {
+  const read = await within((async () => {
+    const client = await page.context().newCDPSession(page);
+    const drawn = new Promise((resolve) => { client.once('Page.screencastFrame', resolve); });
+    client.send('Page.startScreencast', { format: 'png' }).catch(() => {});
+    return Buffer.from((await drawn).data, 'base64');
+  })(), ms);
+  return read.value || null;
 }
 
 /**

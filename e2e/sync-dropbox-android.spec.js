@@ -8,11 +8,11 @@
 // app until a listener is added, as Capacitor does), and Dropbox is the
 // mock the browser's tests use, routed in each (no real network).
 
-import { test, expect, clientsServed, deviceFiles } from './fixtures.js';
+import { test, expect, clientsServed, deviceFilesPlayed } from './fixtures.js';
 import { KEY, dropbox } from './dropbox-server.js';
 import {
   epubFile, importFiles, openBook, place, toLibrary, chapters, dialog,
-  librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, quiet,
+  librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, quiet, reload,
 } from './helpers.js';
 import { ioDone } from './relaunch.js';
 import { observe } from './quiet.js';
@@ -52,7 +52,7 @@ async function device(browser, server, { key = KEY, tab = true, app = true } = {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
   await observe(context);
   await context.addInitScript(capacitor, { browser: tab, app });
-  await context.addInitScript(deviceFiles);
+  await deviceFilesPlayed(context);
   await context.route('https://api.dropboxapi.com/**', server.api);
   await context.route('https://content.dropboxapi.com/**', server.api);
   await clientsServed(context, key ? { dropboxClient: key } : {});
@@ -222,7 +222,7 @@ test('in the app, a return from Dropbox that starts the app again is taken once 
   // address it is opened at is what starts it again
   const back = server.back(authorize);
   await a.page.evaluate(url => sessionStorage.setItem('launch-link', url), back);
-  await a.page.reload();
+  await reload(a.page);
   await expect(status(a.page)).toHaveText(/^Last synced on /);
   expect(server.uploads).toEqual(['add']);
   expect(server.exchanged).toHaveLength(1);

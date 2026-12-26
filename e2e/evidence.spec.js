@@ -19,7 +19,7 @@ import { createGunzip, createGzip, gunzipSync, gzipSync } from 'node:zlib';
 import { createInterface } from 'node:readline';
 import { test, expect } from './fixtures.js';
 import { arm, capture, CAPTURE_MOST_MS, CRASH_RECORD_MOST_MS, NATIVE_MOST_MS, stallWatch as makeWatch } from './stall-capture.js';
-import { callOfThread, capabilities, diskEvidence, evidenceCheckBinary, evidenceCheckRun, incompleteCapture, missingEvidence, pageState, parseBlocked, parseFutexSyscall, symbolEvidence } from './evidence.js';
+import { callOfThread, capabilities, diskEvidence, evidenceCheckBinary, evidenceCheckRun, incompleteCapture, lastFrame, missingEvidence, pageDom, pageState, parseBlocked, parseFutexSyscall, symbolEvidence } from './evidence.js';
 import { pixelDiff } from './relaunch.js';
 import { futexAnalysis, inputPathOf, ringContent, ringReach, scriptOf, traceEvents, SCRIPT_STACKS_MOST, SCRIPT_THREADS_MOST } from './flight-recorder.js';
 import { callerOf, pressesOf } from './press-record.js';
@@ -28,7 +28,7 @@ import * as watchdogModule from './flight-watchdog.js';
 import { RING_LINES, Watchdog } from './flight-watchdog.js';
 import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } from './preflight.js';
 import { startBlockedProcess } from './blocked-process.js';
-import { EMPTY_LOOP, EMPTY_LOOP_PAGE, HUNG_PAGE, hungRequest } from './busy-pages.js';
+import { EMPTY_LOOP, EMPTY_LOOP_PAGE, ENDLESS_ANSWERS, GREEN_PAGE, HUNG_PAGE, hungRequest } from './busy-pages.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
 import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
@@ -1876,6 +1876,21 @@ test('a banner or a toast over a control (quire#556): what is on the page, with 
   expect(banner.box).toEqual([0, 0, 300, 60]);
   expect(banner.text).toBe('Could not read the chapter');
   expect(state.alerts[0]).toContain('Could not read the chapter');
+});
+
+test('a page that answers nothing (quire#1523): the last frame it drew, as its screenshot was before', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  // the page that compares the two pictures: the busy one cannot
+  const idle = await context.newPage();
+  await page.setContent(GREEN_PAGE);
+  const before = { screen: await page.screenshot({ animations: 'disabled' }) };
+  await page.evaluate(ENDLESS_ANSWERS);
+  expect(await pageDom(page), 'the page answers nothing').toMatch(/^not available: no answer within/);
+  const frame = await lastFrame(page);
+  expect(frame, 'a frame of a page that answers nothing').not.toBeNull();
+  expect(await pixelDiff(idle, before, { screen: frame })).toMatchObject({ count: 0, list: [] });
+  await page.close();
+  expect(await lastFrame(page), 'a closed page has none').toBeNull();
 });
 
 test('two screens that differ by a pixel (quire#546): where it is, both colours and the elements there', async ({ page }, testInfo) => {

@@ -3,7 +3,7 @@
 // a word is mastered, learned again, deleted with Undo, and reviewed on KOReader's schedule by a fake clock; the backup and
 // sync carry the list, and it is shared as a CSV file.
 
-import { test, expect } from './fixtures.js';
+import { test, expect, onAndroid } from './fixtures.js';
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import {
@@ -605,6 +605,31 @@ test('when 10000 words are kept a new word is not kept, and the reader is told w
   const backup = JSON.parse(await exportedBackup(page));
   expect(backup.words.length).toBe(10000);
   expect(backup.words.some(w => w.word === 'Ephemeral')).toBe(false);
+});
+
+// counted, not timed: a message posted as the dialog is shown is delivered to the page with words left to store (quire#1523)
+test('the page answers while the words of a restored backup are being put into the store', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'the app keeps a word in a file; in a browser IndexedDB answers each request with a task');
+  await start(page);
+  await librarySettings(page);
+  await page.evaluate(() => {
+    const stored = () => [...window.__android.files.keys()].filter(path => /^store\/words%2F[0-9a-f]+$/.test(path)).length;
+    const task = new MessageChannel();
+    task.port1.onmessage = () => { window.__storedAtTask = stored(); };
+    const shown = new MutationObserver(() => {
+      if (![...document.querySelectorAll('[role="dialog"]')].some(each => each.textContent.includes('Backup restored'))) return;
+      shown.disconnect();
+      task.port2.postMessage(null);
+    });
+    shown.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+  });
+  await restoreInput(page).setInputFiles(rawFile('quire-backup.json', wordsBackup(100, 'between')));
+  await expect(dialog(page, 'Backup restored')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__storedAtTask), 'words stored when a task posted with the dialog ran').toBeLessThan(100);
+  await dialog(page, 'Backup restored').getByRole('button', { name: 'Done' }).click();
+  await page.keyboard.press('Escape');
+  await expect(settingsScreen(page)).toBeHidden();
+  await expect(() => wordsHeld(page, 100)).toPass({ timeout: 30000 });
 });
 
 test('a lookup that cannot be written is said, and the word is not listed', async ({ page }) => {
