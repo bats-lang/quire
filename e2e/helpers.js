@@ -8,7 +8,7 @@
 import { expect } from '@playwright/test';
 import { createEpub, solidPng } from './create-epub.js';
 import { attempted, noted } from './attempt-log.js';
-import { timersDrained } from './quiet.js';
+import { timersDrained, writesDone } from './quiet.js';
 import { writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -161,27 +161,11 @@ export async function restoreOfferDeclined(page) {
 /** A menu item by its name */
 export const menuItem = (page, name) => page.getByRole('menuitem', { name, exact: true });
 
-/** Reloads the app once every write it has started has reached
-    IndexedDB. The app saves asynchronously, so a reload straight after a
-    change could come before the write commits. A read-write transaction
-    on the same store completes only after every one created before it,
-    so waiting for one here waits for all of the app's writes so far. */
+/** Reloads the app once every write it has started is kept (`writesDone`).
+    The app saves asynchronously, so a reload straight after a change could
+    come before its writes are done. */
 export async function reload(page) {
-  await page.evaluate(async () => {
-    // opening a database that does not exist would create it empty
-    if (!(await indexedDB.databases()).some(d => d.name === 'bats')) return;
-    await new Promise((resolve, reject) => {
-      const r = indexedDB.open('bats');
-      r.onerror = () => reject(r.error);
-      r.onsuccess = () => {
-        const db = r.result;
-        if (!db.objectStoreNames.contains('kv')) { db.close(); resolve(); return; }
-        const tx = db.transaction('kv', 'readwrite');
-        tx.oncomplete = () => { db.close(); resolve(); };
-        tx.onerror = () => { db.close(); reject(tx.error); };
-      };
-    });
-  });
+  await writesDone(page);
   await page.reload();
 }
 

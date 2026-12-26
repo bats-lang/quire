@@ -5,7 +5,7 @@ import { test, expect, onAndroid } from './fixtures.js';
 import { start, readBook, toLibrary, openBook, chapters, bookPage, dialog, openSettings, colours, reload,
   readingSettings, openReadingSettings, quiet,
 } from './helpers.js';
-import { writesDone } from './relaunch.js';
+import { writesDone } from './quiet.js';
 import { TINY_PNG } from './create-epub.js';
 
 const para = page => bookPage(page).locator('p').first();

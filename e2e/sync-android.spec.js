@@ -11,7 +11,7 @@ import { test, expect, clientsServed } from './fixtures.js';
 import {
   epubFile, importFiles, openBook, place, toLibrary, chapters, dialog,
   librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, restoreOfferDeclined, importInput, cards, card,
-  openShelf, shelfBack, shelfTitle,
+  openShelf, shelfBack, shelfTitle, reload,
 } from './helpers.js';
 import { drive, CLIENT, SCOPE, capacitorPlayed, identityServicesPlayed, readHeld } from './sync-stores.js';
 
@@ -126,7 +126,7 @@ test('Use Android syncs through the app data folder of the device\'s Google acco
 
 /** The app opened again (a relaunch): its page loaded anew */
 async function reopened(page) {
-  await page.reload();
+  await reload(page);
   await expect(libraryShown(page)).toBeVisible();
 }
 

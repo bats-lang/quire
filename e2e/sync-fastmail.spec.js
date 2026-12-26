@@ -9,7 +9,7 @@
 // mock that lets the page's origin in).
 
 import { test, expect, onAndroid, deviceFiles } from './fixtures.js';
-import { start, dialog, librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, quiet } from './helpers.js';
+import { start, dialog, librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, quiet, reload } from './helpers.js';
 import { ioDone } from './relaunch.js';
 import { observe } from './quiet.js';
 
@@ -144,7 +144,7 @@ test("in the app, the first sync makes Fastmail's folder, then syncs there; the 
   await panel(page).getByRole('button', { name: 'Back' }).click();
   await expect(syncRow(page)).toContainText('Fastmail · synced');
   // kept across a reload: the next sync reads the file, and makes no folder
-  await page.reload();
+  await reload(page);
   await expect(libraryShown(page)).toBeVisible();
   // a sync reads the file again as the app opens. A page that is hidden as it unloads also
   // syncs (visibilitychange), and whether that request leaves before the page goes depends on

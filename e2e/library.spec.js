@@ -760,7 +760,7 @@ test('a file the app is started with is imported once, and one handed over while
   await handedOver(page);
   await expect(cards(page)).toHaveCount(1);
   await expect(dialog(page, 'Already in library')).toBeHidden();
-  await page.reload();
+  await reload(page);
   await expect(card(page, 'Started With It')).toBeVisible({ timeout: 30000 });
   await handedOver(page);
   await expect(cards(page)).toHaveCount(1);
@@ -824,7 +824,7 @@ test('a file handed over before the stored library is read is imported once, bes
     };
     (globalThis.batsExternalEarly = []).push({ url: '/_capacitor_file_/at-start', name: 'at-start.epub' });
   });
-  await page.reload();
+  await reload(page);
   await handedBookOpened(page);
   await expect(card(page, 'Handed At Start')).toBeVisible({ timeout: 30000 });
   await expect(card(page, 'Already Here')).toBeVisible();
@@ -832,7 +832,7 @@ test('a file handed over before the stored library is read is imported once, bes
   await expect(cards(page)).toHaveCount(2);
   expect(fetched).toBe(1);
   // and it is in the stored library: a reload shows both
-  await page.reload();
+  await reload(page);
   await expect(card(page, 'Handed At Start')).toBeVisible({ timeout: 30000 });
   await expect(cards(page)).toHaveCount(2);
   expect(errors).toEqual([]);

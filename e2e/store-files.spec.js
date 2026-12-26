@@ -7,7 +7,7 @@ import { test, expect, onAndroid, androidInsets } from './fixtures.js';
 import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks, card, dialog, libraryShown, libraryMenu } from './helpers.js';
 import { syncEnded, storeRecords, put, reloadSettled, copiedReport, deviceFacts } from './legacy-library.js';
 import { hide } from './sync-devices.js';
-import { writesDone } from './relaunch.js';
+import { writesDone } from './quiet.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 

@@ -463,7 +463,7 @@ test('the folder, user name and password are kept on the device, never in a back
   expect(json).not.toContain(PASSWORD);
   expect(json).not.toContain('dav/books');
   // kept across a reload
-  await a.page.reload();
+  await reload(a.page);
   await expect(cards(a.page)).toHaveCount(1);
   await openSync(a.page);
   await expect(panel(a.page).getByLabel('Folder URL')).toHaveValue(folder(a.page));

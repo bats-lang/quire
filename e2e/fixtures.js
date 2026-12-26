@@ -217,7 +217,7 @@ export function deviceFiles() {
   messages.port1.onmessage = () => told.shift()();
   const tell = go => { told.push(go); messages.port2.postMessage(null); };
   const asMessage = answer => new Promise((resolve, reject) => { answer.then(value => tell(() => resolve(value)), error => tell(() => reject(error))); });
-  // the calls not answered yet, and who waits for none (window.__deviceFilesRested(), for writesDone of relaunch.js): looked at a task after an answer, when a chain has made its next call (quire#1523)
+  // the calls not answered yet, and who waits for none (window.__deviceFilesRested(), for writesDone of quiet.js): looked at a task after an answer, when a chain has made its next call (quire#1523)
   let open = 0;
   const resting = [];
   const look = () => { if (!open) for (const go of resting.splice(0)) go(); };

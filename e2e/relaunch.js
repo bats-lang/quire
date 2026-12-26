@@ -24,7 +24,7 @@
 import { writeFileSync } from 'node:fs';
 import { test, expect, onAndroid, androidInsets } from './fixtures.js';
 import { indicator, librarySearch, libraryShown, rawMouse, bareReader, framesPassed } from './helpers.js';
-import { requestsDone } from './quiet.js';
+import { requestsDone, writesDone } from './quiet.js';
 
 /** The time the tests' clock stands at */
 export const FIXED_TIME = new Date('2026-06-01T10:00:00Z');
@@ -104,31 +104,6 @@ export async function stored(page) {
       db.close();
     }
     return records;
-  });
-}
-
-/** Waits until every write the app has started has reached what keeps it:
-    IndexedDB (a read-write transaction on a store completes only after
-    every one created before it), and in the app the device's files (a chain
-    of calls has none open, fixtures.js's deviceFiles, quire#1523) */
-export async function writesDone(page) {
-  await page.evaluate(async () => {
-    for (const { name } of await indexedDB.databases()) {
-      await new Promise((resolve, reject) => {
-        const request = indexedDB.open(name);
-        request.onerror = () => reject(request.error);
-        request.onsuccess = () => {
-          const db = request.result;
-          const stores = [...db.objectStoreNames];
-          if (!stores.length) { db.close(); resolve(); return; }
-          const tx = db.transaction(stores, 'readwrite');
-          tx.oncomplete = () => { db.close(); resolve(); };
-          tx.onerror = () => { db.close(); reject(tx.error); };
-        };
-      });
-    }
-    // a context a spec makes for a browser has no device
-    if (window.__deviceFilesRested) await window.__deviceFilesRested();
   });
 }
 

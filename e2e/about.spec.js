@@ -7,7 +7,7 @@
 // files, directly in its scope).
 
 import { test, expect, onAndroid } from './fixtures.js';
-import { start, dialog, librarySettings, settingsScreen, settingsButton, libraryMenu, menuItem, librarySearch, libraryShown } from './helpers.js';
+import { start, dialog, librarySettings, settingsScreen, settingsButton, libraryMenu, menuItem, librarySearch, libraryShown, reload } from './helpers.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -104,7 +104,7 @@ test('the library menu opens About, after Settings and Sync, and Escape goes bac
 test('the home page goes to the network, not the service worker', async ({ page }) => {
   await start(page);
   await page.evaluate(() => navigator.serviceWorker.ready);
-  await page.reload();
+  await reload(page);
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
   // a request for the home page from the app: the worker does not answer it
   const fetched = [];
