@@ -4,10 +4,11 @@
  * here (global-setup.js checks it).
  */
 
+import { writeFileSync } from 'node:fs';
 import { testBegan } from './budget-wait.js';
 import { test as base, expect } from '@playwright/test';
 import { stallWatch } from './stall-capture.js';
-import { pageDom, pageState } from './evidence.js';
+import { lastFrame, pageDom, pageState } from './evidence.js';
 import { keepHistory } from './page-history.js';
 import { MARGIN_PROJECTS, checkPageMargins } from './page-margins.js';
 import { keepRealMouse } from './helpers.js';
@@ -355,7 +356,7 @@ export const test = base.extend({
   // and leaves the reader showing a reflowed page, paged or scrolled,
   // with the bars down has that page's head and foot measured (#296),
   // in the phone-sized projects: no spec has to remember to
-  page: async ({ page, stallWatch }, use, testInfo) => {
+  page: async ({ page, stallWatch, screenshot }, use, testInfo) => {
     refuseRawMouse(page);
     // the page's console, errors and requests, kept in node for a red's capture (#1008)
     const history = keepHistory(page);
@@ -368,6 +369,15 @@ export const test = base.extend({
     if (testInfo.status && !['passed', 'skipped'].includes(testInfo.status) && testInfo.status !== testInfo.expectedStatus) {
       await testInfo.attach('page-dom', { body: await pageDom(page), contentType: 'text/html' }).catch(() => {});
       await testInfo.attach('page-history', { body: JSON.stringify(history.snapshot(), null, 2), contentType: 'application/json' }).catch(() => {});
+      // Playwright's own screenshot waits for the page's answer: without one, the last frame drawn is the screenshot (quire#1523, keyword: failure capture)
+      if (!['off', undefined].includes(screenshot?.mode ?? screenshot) && !testInfo.attachments.some(({ name }) => name === 'screenshot')) {
+        const frame = await lastFrame(page);
+        if (frame) {
+          const path = testInfo.outputPath('last-frame.png');
+          writeFileSync(path, frame);
+          await testInfo.attach('screenshot', { path, contentType: 'image/png' }).catch(() => {});
+        }
+      }
     }
     // a test that did not end as expected leaves what the page shows (a banner or toast over a control, #556; the focus,
     // the scroll, the dialogs): the fixture's page is closed before the stall watch's teardown, so it is read here

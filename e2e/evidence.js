@@ -328,6 +328,18 @@ export async function pageDom(page, ms = 3000) {
   return read.error ? `not available: ${read.error}` : read.value;
 }
 
+/** The last frame the page drew, as a PNG, or null: a screencast begins with the frame the browser has, where a screenshot waits for the page to draw one (quire#1523, keyword: failure capture) */
+export async function lastFrame(page, ms = 3000) {
+  if (page.isClosed()) return null;
+  const read = await within((async () => {
+    const client = await page.context().newCDPSession(page);
+    const drawn = new Promise((resolve) => { client.once('Page.screencastFrame', resolve); });
+    client.send('Page.startScreencast', { format: 'png' }).catch(() => {});
+    return Buffer.from((await drawn).data, 'base64');
+  })(), ms);
+  return read.value || null;
+}
+
 /**
  * What a run can do that bears on the classes it cannot see, read each run and written to the job's log: the facts the proof that rr
  * cannot be used on a hosted runner stands on (whether the hardware counters it needs are there, `perf stat` on cycles; and whether rr
