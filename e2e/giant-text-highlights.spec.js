@@ -27,7 +27,6 @@ import {
   librarySettings, settingsButton, restoreInput, exportedBackup, openReadingSettings, readingSettings, indicator, control, pauseClock,
 } from './helpers.js';
 import { timersDrained } from './quiet.js';
-import { pageAnswered } from './layout-budget.js';
 import { held } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
 import { stores, NOON, minutesLater, hiddenSync, unexpected, painted, clockFixed } from './sync-devices.js';
@@ -45,9 +44,7 @@ const giantBook = {
   toc: [{ label: 'Chapter 1', href: 'chapter1.xhtml' }],
 };
 
-/** The reading arrangement, its Reading settings click made once the page answered (keyword: layout work) */
 async function arrange(page, mode) {
-  await pageAnswered(page);
   await openReadingSettings(page, 'Page');
   if (mode === 'pages') {
     await readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'One', exact: true }).click();
@@ -226,14 +223,12 @@ for (const mode of MODES) {
     await expectPainted(page, quotes);
 
     // the chapter shown again
-    await pageAnswered(page);
     await toLibrary(page);
     await reload(page);
     await openBook(page, 'Giant Text');
     await expectPainted(page, quotes);
 
     // the backup restored on a device that has the book
-    await pageAnswered(page);
     await toLibrary(page);
     await librarySettings(page);
     const backup = await exportedBackup(page);
@@ -268,7 +263,6 @@ for (const mode of MODES) {
     await hiddenSync(store, server, b);
     await expectPainted(b.page, quotes);
     // and opened again from the library
-    await pageAnswered(b.page);
     await toLibrary(b.page);
     await openBook(b.page, 'Giant Text');
     await expectPainted(b.page, quotes);
