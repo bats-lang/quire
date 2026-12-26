@@ -21,7 +21,7 @@
      --results <dir>    the test results (default test-results), and with them flight-watchdog/ for a FATAL note
      --require-report   no report at all fails (the step was killed, a worker died, the harness never started)
      --sanitizer <dir>  any report a sanitizer wrote there fails, with the report
-     --require-capture  a test that FAILED must have left Playwright's trace and screenshot and the fixture's page-dom and
+     --require-capture  a test that FAILED must have left a trace, a screenshot, the fixture's page-dom and
                         page-history and the stall watch's press-record (quire#1008, quire#1079; keyword: failure capture)
      --summary <artifacts>  write to $GITHUB_STEP_SUMMARY (else standard output) each failed test and the files of its capture,
                         named with the artifacts (comma separated) that hold them; --group <name> titles it
@@ -808,7 +808,7 @@ fun ents_held {sz:nat}{sn:nat} .<sz>. (ents: !$J.json_entries(sz), name: string 
     else ents_held(rest, name)
 
 (* ------------------------------------------------------------------ *)
-(* What a failed test's capture is made of: Playwright's own (trace, screenshot), the page fixture's and the stall watch's *)
+(* What a failed test's capture is made of: Playwright's own (trace, and screenshot, or the page fixture's last frame), the page fixture's and the stall watch's *)
 
 fn part_name (i: int): [sn:nat] string sn =
   if i = 0 then "trace"
