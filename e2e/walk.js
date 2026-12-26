@@ -29,6 +29,23 @@ export function appPlayed() {
   } };
 }
 
+/** The first of the walk's two books, imported together */
+const FIRST_BOOK = 'A Rather Long Title For A Book That Goes On And On';
+
+/** The page's clock held still, for a walk that is the same at any time of day: the walk's two books are added in one minute
+    (minuteTurns false), or the second in the next (true: the clock goes a minute ahead once the first is listed). The library
+    lists books added in one minute by title, and of two minutes the later first (quire#1528) */
+export async function minuteHeld(page, minuteTurns) {
+  await page.addInitScript(([minuteTurns, firstBook]) => {
+    const at = Date.now();
+    let turned = false;
+    Date.now = () => {
+      turned ||= minuteTurns && [...document.querySelectorAll('.bt')].some(title => title.textContent === firstBook);
+      return turned ? at + 60000 : at;
+    };
+  }, [minuteTurns, FIRST_BOOK]);
+}
+
 /** Each service the Sync screen lists, its own sign-in step opened
     (#331) and checked, then left by back (Escape, unless given): one
     step back, within the screen */
@@ -94,7 +111,7 @@ export async function walkEveryScreen(page, { look, back, design }) {
   };
   await check('the empty library');
   await importFiles(page, [
-    epubFile({ title: 'A Rather Long Title For A Book That Goes On And On', author: 'Someone With A Rather Long Name' }),
+    epubFile({ title: FIRST_BOOK, author: 'Someone With A Rather Long Name' }),
     epubFile({ title: 'Short', author: 'S' }),
   ], 2);
   await check('the library');
