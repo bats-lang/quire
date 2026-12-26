@@ -1,7 +1,7 @@
 // Ten thousand short paragraphs in one chapter, not @serial and not in the perf group: pathological.spec.js times the same chapter (quire#1332)
 
 import { test, expect } from './fixtures.js';
-import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock, openReadingSettings, readingSettings } from './helpers.js';
+import { start, bookPage, cards, card, control, dialog, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock, openReadingSettings, readingSettings } from './helpers.js';
 import { held } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
 import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
@@ -306,6 +306,68 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     await slow(indicator(page)).toHaveText(/pages \d+–\d+ of \d+ in chapter$/);
     await settled(page);
     expect(await chapter(), 'the rest is laid out after it, in the chapter the page held').toEqual({ kept: true, place: true, last: true });
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1534, keyword: render-slice, layout-held: what lands in the same chapter while the rest of it is still to be put in the page keeps
+  // that rest: openHeld judges the chapter whole once the page's clock runs on
+  // the bars by their key: a tap in the middle is answered once its wait for a second tap is over, which the held clock does not end
+  const openBar = async (page, name) => {
+    await page.keyboard.press('t');
+    await control(page, name).click();
+    await expect(dialog(page, name)).toBeVisible();
+  };
+
+  test('a jump in the chapter while the rest of it is held open does not cut the chapter short', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, shortParagraphsBook(), slow, {
+      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+        // a bookmark of the page shown, a page back (a page on may be past the pages in the page so far), and the bookmark's own jump
+        await page.keyboard.press('b');
+        await page.keyboard.press('ArrowLeft');
+        await openBar(page, 'Contents');
+        const contents = dialog(page, 'Contents');
+        await contents.getByRole('tab', { name: 'Bookmarks' }).click();
+        await contents.getByRole('tabpanel', { name: 'Bookmarks' }).getByRole('button').first().click();
+        await slow(contents).toBeHidden();
+        await expect.soft(indicator(page), 'no count of pages is stated while the chapter is held open').not.toHaveText(/ of \d+ in chapter|% of chapter/);
+      },
+    });
+    expect(errors).toEqual([]);
+  });
+
+  // both presses are made in one task, so the second is made while the other chapter's load is under way
+  test('a jump to another chapter and back at once while the rest of the chapter is held open does not cut the chapter short', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, book('Short First', [manyParagraphsChapter(SHORT_PARAGRAPHS), { body: '<h1>Second</h1><p>A second chapter.</p>' }]), slow, {
+      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+        await openBar(page, 'Contents');
+        const contents = dialog(page, 'Contents');
+        const entries = contents.getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: /^Chapter \d$/ });
+        await expect(entries).toHaveCount(2);
+        await entries.evaluateAll(([first, second]) => { second.click(); first.click(); });
+        await slow(contents).toBeHidden();
+      },
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test('the reading settings reset, and put back, while the rest of the chapter is held open do not cut the chapter short', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, shortParagraphsBook(), slow, {
+      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+        await openBar(page, 'Reading settings');
+        await readingSettings(page).getByRole('button', { name: 'Reset reading settings', exact: true }).click();
+        await page.getByRole('button', { name: 'Undo' }).click();
+        await expect.soft(indicator(page), 'no count of pages is stated while the chapter is held open').not.toHaveText(/ of \d+ in chapter|% of chapter/);
+      },
+    });
     expect(errors).toEqual([]);
   });
 
