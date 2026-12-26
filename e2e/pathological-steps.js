@@ -5,6 +5,7 @@
 // (quire#1332): tests/groups.json assigns whole specs, and every test of a perf spec runs in its job.
 
 import { expect } from './fixtures.js';
+import { expectNoWork, watchWork, workDone } from './turn-work.js';
 import {
   bookPage, cards, card, dialog, epubFile, framesPassed, importFiles, indicator, marks, openReadingSettings,
   pauseClock, place, rawMouse, readingSettings,
@@ -160,7 +161,6 @@ export async function searchFor(page, word) {
 export async function goToResult(page, slow) {
   await searchPanel(page).getByRole('region', { name: 'Results' }).getByRole('button').first().click();
   await expect(searchPanel(page)).toBeHidden();
-  // the jump shows its chapter again (the megabyte laid out anew: 16 s on a hosted runner, quire#1314), and the mark is made after it
   await slow.poll(async () => (await marks(page)).size).toBe(1);
 }
 
@@ -219,3 +219,54 @@ export async function heldTools(page) {
   };
   return { moves, hold, release, holdLoad, releaseLoad, expectEnd };
 }
+
+const watchFirstFrame = (page) => page.evaluate(() => {
+  window.firstFrame = new Promise((resolve) => {
+    const onKey = () => {
+      window.removeEventListener('keydown', onKey, true);
+      const pressed = performance.now();
+      requestAnimationFrame(() => resolve(performance.now() - pressed));
+      window.addEventListener('keydown', () => { window.keyScript = performance.now() - pressed; }, { once: true });
+    };
+    window.addEventListener('keydown', onKey, true);
+  });
+});
+
+/** Six turns on and back, their times to the first frame and their scripts sorted, their work in order (keyword: turn work) */
+export async function turnTimes(page, take = (press) => press()) {
+  const times = [];
+  const scripts = [];
+  const work = [];
+  for (let i = 0; i < 6; i++) {
+    const before = (await where(page)).fraction;
+    await watchFirstFrame(page);
+    await watchWork(page, 'keydown');
+    await take(() => page.keyboard.press(i % 2 ? 'ArrowLeft' : 'ArrowRight'));
+    times.push(await page.evaluate(() => window.firstFrame));
+    work.push(await workDone(page));
+    scripts.push(await page.evaluate(() => window.keyScript));
+    await expect.poll(async () => (await where(page)).fraction).not.toBe(before);
+  }
+  return Object.assign(times.sort((x, y) => x - y), { scripts: scripts.sort((x, y) => x - y), work });
+}
+export const ms = (times) => times.map(Math.round).join(', ');
+
+const motionOf = new WeakMap();
+export async function motion(page, preference) {
+  if ((motionOf.get(page) || 'no-preference') === preference) return;
+  motionOf.set(page, preference);
+  await page.emulateMedia({ reducedMotion: preference });
+}
+
+export async function measureTurns(page) {
+  // the motion is changed once, since a change restyles every element, a cost of the harness and of no reader (keyword: turn work)
+  await motion(page, 'no-preference');
+  const animated = await turnTimes(page);
+  await motion(page, 'reduce');
+  const instant = await turnTimes(page);
+  return { instant, animated };
+}
+
+// A chapter's turns judged by their work, their times only printed (quire#1509, keyword: turn work)
+export const turnsWork = (name, times) => times.work.map((work, i) => [`${name} turn ${i + 1}`, work]);
+export const expectTurns = (turns, log) => expectNoWork([...turnsWork('animated', turns.animated), ...turnsWork('instant', turns.instant)], log);

@@ -29,6 +29,23 @@ export function appPlayed() {
   } };
 }
 
+/** The first of the walk's two books, imported together */
+const FIRST_BOOK = 'A Rather Long Title For A Book That Goes On And On';
+
+/** The page's clock held still, for a walk that is the same at any time of day: the walk's two books are added in one minute
+    (minuteTurns false), or the second in the next (true: the clock goes a minute ahead once the first is listed). The library
+    lists books added in one minute by title, and of two minutes the later first (quire#1528) */
+async function minuteHeld(page, minuteTurns) {
+  await page.addInitScript(([minuteTurns, firstBook]) => {
+    const at = Date.now();
+    let turned = false;
+    Date.now = () => {
+      turned ||= minuteTurns && [...document.querySelectorAll('.bt')].some(title => title.textContent === firstBook);
+      return turned ? at + 60000 : at;
+    };
+  }, [minuteTurns, FIRST_BOOK]);
+}
+
 /** Each service the Sync screen lists, its own sign-in step opened
     (#331) and checked, then left by back (Escape, unless given): one
     step back, within the screen */
@@ -72,8 +89,10 @@ async function designChosen(page, choice) {
     (named), and back() closes the one on top, one step back (given
     what it is when it is a step within a screen, not a screen). With a
     design (a choice of Settings' Design, 'Apple'), the walk is made in
-    that look, chosen before the first screen */
-export async function walkEveryScreen(page, { look, back, design }) {
+    that look, chosen before the first screen. With minuteTurns, false or
+    true, its clock is held (minuteHeld) */
+export async function walkEveryScreen(page, { look, back, design, minuteTurns }) {
+  if (minuteTurns !== undefined) await minuteHeld(page, minuteTurns);
   // Project Gutenberg's catalogue, played: one page holding one book,
   // with a next page, so its footer shows
   await page.route('https://www.gutenberg.org/**', route => route.fulfill({
@@ -94,9 +113,11 @@ export async function walkEveryScreen(page, { look, back, design }) {
   };
   await check('the empty library');
   await importFiles(page, [
-    epubFile({ title: 'A Rather Long Title For A Book That Goes On And On', author: 'Someone With A Rather Long Name' }),
+    epubFile({ title: FIRST_BOOK, author: 'Someone With A Rather Long Name' }),
     epubFile({ title: 'Short', author: 'S' }),
   ], 2);
+  // the minute turned between the two, or did not, as asked: the later book is first, or the first by title
+  if (minuteTurns !== undefined) await expect(cards(page).first(), 'the first book listed').toContainText(minuteTurns ? 'Short' : FIRST_BOOK);
   await check('the library');
   // the sort and view menu, and the shelves' own screens (quire#404)
   await openSortMenu(page);

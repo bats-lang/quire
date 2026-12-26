@@ -14,6 +14,8 @@
 import { test, expect } from './fixtures.js';
 import { styledLong } from './book-css-books.js';
 import { start, readBook, importFiles, epubFile, openBook, indicator, place, bookPage, chapters, clickControl, rawMouse, clockNow, pauseClock, expectMoment, placeChanged, touchPath, straight } from './helpers.js';
+import { watchWork, workDone } from './turn-work.js';
+import { settled, turnTimes } from './pathological-steps.js';
 
 const book = (title, rtl = false) => ({ title, author: 'Turn Tests', rawChapters: chapters(2, 20), rtl });
 
@@ -168,28 +170,8 @@ test.describe('a page turn', () => {
 // option is the context's; emulated here on the page itself)
 const lessMotion = ({ page }) => page.emulateMedia({ reducedMotion: 'reduce' });
 
-// What a turn does before its first frame, as work and not as time (quire#1456, keyword: turn work): the paragraphs added to
-// the document from the key's press until the press has been handled. The copy of the page is kept between turns, so a turn
-// only scrolls it and shows it and adds none; a copy made at the turn (one that went stale under it) adds the page's whole
-// text, 900 paragraphs here (making it, appending it and laying out its columns is what took 110 to 200 ms). No clock
-const watchAdded = (page) => page.evaluate(() => {
-  const onKey = () => {
-    window.removeEventListener('keydown', onKey, true);
-    window.turnAdded = 0;
-    window.turnObserver = new MutationObserver((records) => {
-      for (const record of records) {
-        for (const node of record.addedNodes) {
-          if (node.nodeType !== 1) continue;
-          window.turnAdded += (node.localName === 'p' ? 1 : 0) + node.querySelectorAll('p').length;
-        }
-      }
-    });
-    window.turnObserver.observe(document, { childList: true, subtree: true });
-  };
-  window.addEventListener('keydown', onKey, true);
-});
-// read after the press has been handled: the observer's callback has run by then (a microtask after the handler)
-const addedParagraphs = (page) => page.evaluate(() => { window.turnObserver.disconnect(); return window.turnAdded; });
+const watchAdded = (page) => watchWork(page, 'keydown');
+const addedParagraphs = async (page) => (await workDone(page)).paragraphs;
 
 test.describe('a page turn on a long chapter, as work', () => {
   test('a turn shows the kept copy and adds no paragraph, and one that makes the copy adds the page\'s text (quire#1456)', async ({ page }) => {
@@ -245,6 +227,38 @@ test.describe('a page turn on a long chapter, as work', () => {
     expect(await addedParagraphs(page)).toBe(0);
     await expect.poll(async () => (await place(page)).p).toBe(2);
   });
+});
+
+// quire#1509, keyword: turn work: a watched step whose event never came is said, not read as the work of the step before it
+test('a step whose event never came is said, not counted as the work of the step before it (quire#1509)', async ({ page }) => {
+  await start(page);
+  await readBook(page, book('A Step Not Taken'));
+  await watchAdded(page);
+  await page.keyboard.press('ArrowRight');
+  await addedParagraphs(page);
+  await watchWork(page, 'click');
+  await expect(workDone(page)).rejects.toThrow(/the step's click never came/);
+});
+
+// quire#1509, keyword: turn work: a turn's first frame, which adds a paragraph here, comes only once it is asked for, so work read before that frame misses it
+test('the work of a turn\'s first frame is counted in the turn (quire#1509)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, book('First Frame'));
+  await settled(page);
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    let waiting = null;
+    let first;
+    window.requestAnimationFrame = (drawn) => waiting ? waiting.push(drawn) : frame(drawn);
+    window.addEventListener('keydown', () => { waiting = [() => document.body.append(document.createElement('p'))]; }, true);
+    Object.defineProperty(window, 'firstFrame', {
+      set: (promise) => { first = promise; },
+      get: () => { const held = waiting; waiting = null; for (const drawn of held) frame(drawn); return first; },
+    });
+  });
+  const { work } = await turnTimes(page);
+  expect(work).toEqual(Array.from({ length: 6 }, () => ({ paragraphs: 1, counts: 0 })));
+  expect(errors).toEqual([]);
 });
 
 // The cost the styled first frame guards, as work done and not as time (quire#1455, #1128, #1131; keyword: book css): a rule
