@@ -1,7 +1,9 @@
 // Ten thousand short paragraphs in one chapter, not @serial and not in the perf group: pathological.spec.js times the same chapter (quire#1332)
 
 import { test, expect } from './fixtures.js';
-import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock } from './helpers.js';
+import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock, openReadingSettings, readingSettings } from './helpers.js';
+import { held } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
 import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
 import { arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openHeld, openTimed, screens, searchFor, settled, turnTimes, where } from './pathological-steps.js';
 
@@ -267,6 +269,45 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       expect(errors).toEqual([]);
     });
   }
+
+  // quire#1534, keyword: pieces-held, relayout-sliced: a choice of columns changes no input of the chapter's render, so the ten thousand
+  // paragraphs are laid out anew as they are, the ones after the place held back until the place has been shown (the page's clock is held)
+  test('choosing two columns shows the place first, then the rest of the chapter, without loading it again', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 240000 });
+    const errors = await start(page);
+    await openTimed(page, shortParagraphsBook(), slow);
+    await page.clock.install();
+    await settled(page);
+    // the place is a page on, not the chapter's start
+    await page.keyboard.press('ArrowRight');
+    await settled(page);
+    await openReadingSettings(page, 'Page');
+    const two = readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'Two', exact: true });
+    await bookPage(page).evaluate(doc => {
+      const paragraphs = [...doc.querySelectorAll('p')];
+      const { left, right } = doc.getBoundingClientRect();
+      const top = paragraphs.find(p => { const [r] = p.getClientRects(); return r && r.left >= left - 2 && r.right <= right + 2; });
+      window.columnsChosen = { paragraphs, top };
+    });
+    const chapter = () => bookPage(page).evaluate(doc => {
+      const { paragraphs, top } = window.columnsChosen;
+      const { left, right } = doc.getBoundingClientRect();
+      const shown = [...top.getClientRects()].some(r => r.right > left && r.left < right);
+      return { kept: paragraphs.every(p => p.isConnected), place: shown, last: paragraphs[paragraphs.length - 1].getClientRects().length > 0 };
+    });
+    await pauseClock(page);
+    const rest = held();
+    await whileHeld('two columns shown while the rest of the chapter was held', async () => {
+      await two.click();
+      await slow(two).toHaveAttribute('aria-pressed', 'true');
+      expect.soft(await chapter(), 'the place is shown before the chapter\'s end is laid out, in the chapter the page holds').toEqual({ kept: true, place: true, last: false });
+    }, { promise: rest.promise, release: async () => { await page.clock.resume(); rest.release(); } });
+    await slow(indicator(page)).toHaveText(/pages \d+–\d+ of \d+ in chapter$/);
+    await settled(page);
+    expect(await chapter(), 'the rest is laid out after it, in the chapter the page held').toEqual({ kept: true, place: true, last: true });
+    expect(errors).toEqual([]);
+  });
 
   // quire#1509, keyword: turn work: each turn's first frame held on the page's clock, an animated one 400 ms and an instant one 16 ms
   test('the turns are judged alike when each turn\'s first frame is held open on the page\'s clock (quire#1509)', async ({ page }) => {

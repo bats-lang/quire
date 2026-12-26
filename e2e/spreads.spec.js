@@ -147,3 +147,37 @@ test('turned from landscape to portrait, a spread becomes its page alone, and ba
   await page.setViewportSize(LANDSCAPE);
   await expectSides(page, ['Page 2', 'Page 3']);
 });
+
+/** Keeps the image shown that is name, to say later whether the page still holds it: a page loaded again is new elements */
+const keepImage = (page, name) => bookPage(page).evaluate((doc, name) => {
+  window.imageKept = [...doc.querySelectorAll('img')].find(image => image.alt === name);
+}, name);
+const imageKept = page => page.evaluate(() => window.imageKept.isConnected);
+
+// quire#1534, keyword: spread-in-place: Pages on screen changes no input of the page's own render, so the page put in a spread, or taken
+// out of one, is the page as it was; the page beside it is another chapter, loaded when it comes in. The page is the spread's left or its right
+for (const [side, name, turns] of [['left', 'Page 2', 1], ['right', 'Page 3', 2]]) {
+  test(`a page put in a spread and taken out of it by the choice of columns is not loaded again (the ${side} page)`, async ({ page }) => {
+    await page.setViewportSize(PORTRAIT);
+    const errors = await start(page);
+    await readFixed(page, fixedLayoutBook('Chosen Columns', 5));
+    for (let turn = 0; turn < turns; turn++) await page.keyboard.press('ArrowRight');
+    await expectSides(page, [name]);
+    await keepImage(page, name);
+    await openReadingSettings(page, 'Page');
+    const choose = button => readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: button, exact: true }).click();
+    // twice, so the page beside it comes in again where it was taken out
+    for (let time = 0; time < 2; time++) {
+      await choose('Two');
+      await expectSides(page, ['Page 2', 'Page 3']);
+      await expectSpread(page);
+      expect(await fixedPlace(page)).toEqual({ p: 2, last: 3, t: 5 });
+      expect.soft(await imageKept(page), 'the page put in a spread is the page that was shown').toBe(true);
+      await choose('One');
+      await expectSides(page, [name]);
+      expect(await fixedPlace(page)).toEqual({ p: +name.slice(5), t: 5 });
+      expect.soft(await imageKept(page), 'the page taken out of the spread is the page that was shown').toBe(true);
+    }
+    expect(errors).toEqual([]);
+  });
+}
