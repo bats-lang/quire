@@ -37,7 +37,7 @@ jobs:
         with:
           fetch-depth: 2
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
+        uses: bats-lang/bats/.github/actions/setup@4d7f71465df2b4e735729b99520905ba8f860156 # bats main 4d7f714
       # The check's record is uploaded every 10 minutes, so a lost runner leaves what its death needs (keyword: job watch, #1361)
       - name: Build the job watch command
         working-directory: tools/job-watch

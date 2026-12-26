@@ -23,7 +23,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@fa2544014b54c4dc0c281418a7a98f4d5027a27e # bats main fa25440
+        uses: bats-lang/bats/.github/actions/setup@4d7f71465df2b4e735729b99520905ba8f860156 # bats main 4d7f714
 
       - name: Build the app and the PWA generator
         run: bats build
@@ -46,7 +46,7 @@ jobs:
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: dist/pwa
 
