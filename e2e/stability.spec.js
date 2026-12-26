@@ -11,6 +11,7 @@ import {
 } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
+import { timersDrained } from './quiet.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
@@ -616,6 +617,27 @@ test('scrolled, a hand scroll within one screenful is the place kept when a face
   await next.evaluate(() => window.fontsLet());
   await rested(next);
   expect(await topParagraph(next)).toBe(top);
+});
+
+// the same in pages, where the place is the page alone, kept by no node: the layout the face brings counts the same pages
+// again, and shows the page it was on, not the chapter's first (keyword: relayout-sliced, quire#1534)
+test('in pages, the page the app opens at again is the place kept when a face arrives after it', async ({ context, page }) => {
+  await launch(context, page);
+  await readFar(page, paged);
+  const top = await middleParagraph(page);
+  expect(top).toBeTruthy();
+  await rested(page);
+  await context.addInitScript(holdFonts);
+  await context.addInitScript(() => { window.fontsHeld = true; });
+  const next = await relaunch(page, 'killed');
+  await expect(bookPage(next)).toBeVisible();
+  await rested(next);
+  const kept = await place(next);
+  expect(await onScreen(next, top)).toBe(true);
+  await next.evaluate(() => window.fontsLet());
+  await timersDrained(next);
+  expect(await place(next)).toEqual(kept);
+  expect(await onScreen(next, top)).toBe(true);
 });
 
 // reader acts, settle: the node the place is kept by outlasts each layout made while the book opens

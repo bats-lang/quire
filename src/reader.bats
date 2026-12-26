@@ -2819,10 +2819,96 @@ fn _text_into {doc_location,l:agz}{n:pos}{node:nat}{offset,text_len:nat | offset
    time that grows with the square of the columns (a megabyte of one word
    at 390 px: 17 s a frame; the same text as blocks of 64 KiB: 1 s), so no
    run is longer than one piece (#423) *)
-(* A cut text's later pieces are held back (run-later) and shown one a slice, _fill_next to _fill_last, -1 none; _slice_budget: the nodes a slice makes (keyword: pieces-held) *)
+(* A cut text's later pieces are held back (run-later) from node _fill_next on (-1 none) and shown together in one slice; _slice_budget: the nodes a
+   slice makes (keyword: pieces-held) *)
 val _slice_budget = ref<int>(~1)
 val _fill_next = ref<Int>(~1)
-val _fill_last = ref<Int>(~1)
+
+(* The cut texts of the chapter shown, the last first: each one's first content node and how many pieces it has (keyword: pieces-held) *)
+datavtype cut_texts(int) =
+  | cut_texts_nil(0) of ()
+  | {count:nat}{first:nat}{pieces:pos} cut_texts_cons(count + 1) of (int first, int pieces, cut_texts(count))
+
+fun cut_texts_free {count:nat} .<count>. (texts: cut_texts(count)): void =
+  case+ texts of
+  | ~cut_texts_nil() => ()
+  | ~cut_texts_cons(_, _, rest) => cut_texts_free(rest)
+
+datavtype cut_texts_cell = {count:nat} CutTextsCell of cut_texts(count)
+
+val _cut_texts = ref<cut_texts_cell>(CutTextsCell(cut_texts_nil()))
+
+fn _cut_texts_take (): cut_texts_cell = let
+  var cell: cut_texts_cell = CutTextsCell(cut_texts_nil())
+  val () = ref_exch_elt<cut_texts_cell>(_cut_texts, cell)
+in cell end
+
+fn _cut_texts_put (new_cell: cut_texts_cell): void = let
+  var cell: cut_texts_cell = new_cell
+  val () = ref_exch_elt<cut_texts_cell>(_cut_texts, cell)
+  val+ ~CutTextsCell(old) = cell
+in cut_texts_free(old) end
+
+(* The pieces of one cut text from content node from on are held back, or shown *)
+fun _pieces_class {doc_location:agz}{node,left:nat} .<left>.
+  (doc: !$D.document(doc_location), node: int node, left: int left, from: Int, held: bool): void =
+  if left <= 0 then ()
+  else let
+    val () = (if node < from then () else if held then _node_attr_literal(doc, node, $D.Class, "run-later") else _node_attr_literal(doc, node, $D.Class, "run"))
+  in _pieces_class(doc, node + 1, left - 1, from, held) end
+
+fun _cut_texts_class {doc_location:agz}{count:nat} .<count>.
+  (doc: !$D.document(doc_location), texts: !cut_texts(count), from: Int, held: bool): void =
+  case+ texts of
+  | cut_texts_nil() => ()
+  | cut_texts_cons(first, pieces, rest) => let
+      val () = _pieces_class(doc, first, pieces, from, held)
+    in _cut_texts_class(doc, rest, from, held) end
+
+(* Every cut text's pieces from content node from on, held back or shown in one flush, so one change of style *)
+fn _pieces_from (from: Int, held: bool): void = let
+  val cell = _cut_texts_take()
+  val+ @CutTextsCell(texts) = cell
+  val doc = $D.open_document($A.text_lit("bats-root"), 9)
+  val () = _cut_texts_class(doc, texts, from, held)
+  val () = $D.destroy(doc)
+  prval () = fold@(cell)
+in _cut_texts_put(cell) end
+
+(* The first piece at content node anchor or after it, -1 when none is *)
+fun _piece_at {count:nat} .<count>. (texts: !cut_texts(count), anchor: Int, found: Int): Int =
+  case+ texts of
+  | cut_texts_nil() => found
+  | cut_texts_cons(first, pieces, rest) =>
+    if anchor <= first then _piece_at(rest, anchor, first)
+    else if anchor < first + pieces then anchor
+    else found
+
+(* The last piece of the chapter, -1 when it has none *)
+fn _piece_last {count:nat} (texts: !cut_texts(count)): Int =
+  case+ texts of
+  | cut_texts_nil() => ~1
+  | cut_texts_cons(first, pieces, _) => first + pieces - 1
+
+(* The pieces after the one the place is in (content node anchor) are held back, so a layout anew shows the place first (keyword: pieces-held) *)
+fn _pieces_hold (anchor: Int): void = let
+  val cell = _cut_texts_take()
+  val+ @CutTextsCell(texts) = cell
+  val shown = _piece_at(texts, anchor, ~1)
+  val last = _piece_last(texts)
+  prval () = fold@(cell)
+  val () = _cut_texts_put(cell)
+in
+  if anchor < 0 || shown < 0 || shown >= last then ()
+  else let
+    val () = _pieces_from(shown + 1, true)
+  in !_fill_next := shown + 1 end
+end
+
+(* The pieces held back are shown, all in one change of style, so the browser lays the text out once for them (keyword: pieces-held) *)
+fn _pieces_show (): void = let
+  val () = _pieces_from(!_fill_next, false)
+in !_fill_next := ~1 end
 
 fun _text_spans {doc_location,l:agz}{n:pos}{cs:$A.cells}{parent:int | parent >= ~1}{offset,text_len:nat | offset + text_len <= n} .<text_len>.
   (taken: TEXT_TAKEN(cs, n) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), parent: int parent, offset: int offset, text_len: int text_len, split: bool, later: bool)
@@ -2842,18 +2928,21 @@ in
     val () = (if later then _node_attr_literal(doc, node, $D.Class, "run-later") else _node_attr_literal(doc, node, $D.Class, "run"))
     val () = _text_into(doc, node, data, offset, cut)
     val (rest | count) = _text_spans(taken | doc, data, bytes, parent, offset + cut, text_len - cut, true, later || held)
-    val () = (if held then let
-        val () = !_fill_next := node + 1
-      in !_fill_last := node + count end
-      else ())
+    val () = (if held then !_fill_next := node + 1 else ())
   in (PIECES_more(cut_proof, rest) | count + 1) end
 end
 
 (* A text shown as its pieces *)
 fn _text_shown {doc_location,l:agz}{n:pos}{cs:$A.cells}{parent:int | parent >= ~1}{offset,text_len:nat | offset + text_len <= n}
   (taken: TEXT_TAKEN(cs, n) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), parent: int parent, offset: int offset, text_len: int text_len): void = let
-  val (_ | _) = _text_spans(taken | doc, data, bytes, parent, offset, text_len, false, false)
-in () end
+  val first = !_content_count
+  val (_ | count) = _text_spans(taken | doc, data, bytes, parent, offset, text_len, false, false)
+in
+  if count <= 1 then ()
+  else let
+    val+ ~CutTextsCell(rest) = _cut_texts_take()
+  in _cut_texts_put(CutTextsCell(cut_texts_cons(first, count, rest))) end
+end
 
 (* Whether data[offset + i, offset + text_len) is all white space *)
 fun _blank {l:agz}{n:pos}{offset,text_len:nat | offset + text_len <= n}{i:nat | i <= text_len} .<text_len - i>.
@@ -6433,10 +6522,9 @@ fn _sizes_code (): int = case+ set_sizes_get() of SizesInProportion() => 1 | Siz
 
 fn _styles_code (): int = case+ set_book_styles_get() of BookStylesOn() => 1 | BookStylesOff() => 2
 
-(* Whether a layout of chapter (from 1) of the open book in an area of
-   width by height, with the settings as they are, has the inputs of the
-   last one made *)
-fn _held_is (chapter: int, width: int, height: int): bool = let
+(* Whether a load of chapter (from 1) of the open book, with the settings as they are, would render what the last layout made was
+   rendered with: the area and what only the page's style names (the columns, the type) are none of a render's inputs *)
+fn _held_render (chapter: int): bool = let
   val size = (set_size_get()): int
 in
   if !_held_chapter <= 0 then false
@@ -6444,12 +6532,18 @@ in
   else if book_serial() <> !_held_serial then false
   else if _sizes_code() <> !_held_sizes then false
   else if size <> !_held_size then false
-  else if _styles_code() <> !_held_styles then false
+  else _styles_code() = !_held_styles
+end
+
+(* Whether a layout of chapter (from 1) of the open book in an area of
+   width by height, with the settings as they are, has the inputs of the
+   last one made *)
+fn _held_is (chapter: int, width: int, height: int): bool =
+  if ~_held_render(chapter) then false
   else if width <> !_held_width then false
   else if height <> !_held_height then false
   else if _spreads_wanted() then !_held_spreads
   else ~(!_held_spreads)
-end
 
 (* Whether chapter (from 1) is the one shown and laid out with the inputs
    it would be laid out with now, in the area as it is now *)
@@ -6611,6 +6705,7 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
                   val () = !_chapter_bytes := xhtml_size
                   val () = !_chapter_cut := false
+                  val () = _cut_texts_put(CutTextsCell(cut_texts_nil()))
 
                   (* Clear the content area, then render the XHTML tree
                      into it: one document for the chapter *)
@@ -7057,9 +7152,12 @@ fn _recount_as (whole: bool): void =
               val @(target_page, target_anchor) = _place_kept(page, page_count)
               val () = _measure_pagination()
             in _show_kept(target_page, target_anchor) end
-            else let
-              val () = (if whole then _measure_pagination() else ())
-            in if moved then _show_kept(page, anchor) else () end
+            (* the measure names the first page, so the page is shown again whether or not it is kept by a node *)
+            else if whole then let
+              val () = _measure_pagination()
+            in _show_kept(page, anchor) end
+            else if moved then _show_kept(page, anchor)
+            else ()
           end)
 
 fn _recount_once (): void = _recount_as(false)
@@ -7082,12 +7180,39 @@ fn _mark_hit (node: Int, offset: Int, end_node: Int, end_offset: Int): void =
   else ())
   else ()
 
-(* The next piece held back, node, is shown (keyword: pieces-held) *)
-fn _fill_show {node:nat} (node: int node): void = let
-  val doc = $D.open_document($A.text_lit("bats-root"), 9)
-  val () = _node_attr_literal(doc, node, $D.Class, "run")
-  val () = $D.destroy(doc)
-in !_fill_next := (if node >= !_fill_last then ~1 else node + 1) end
+(* The chapter is all in the page, none of it held back: its marks, its count and the place are made of all of it (keyword: render-slice) *)
+fn _chapter_whole (): void = let
+  val () = !_count_pending := false
+  val () = annot_chapter_shown(!_content_count)
+  val () = annot_marks()
+  val () = _recount_as(true)
+  (* the chapter is whole: the copy kept for turns is made of it, whether or not the count changed (a turn's copy of
+     the chapter so far is stale; keyword: render-slice, quire#1503) *)
+  val () = _copy_stale()
+  (* the count is whole now: the indicator says it, whether or not the count changed *)
+  (* scrolled, the node the place is kept by is shown again: the page alone is the screenful's start, and a hand scroll within
+     the screenful is where that node is (keyword: render-slice, quire#1443) *)
+  val () = (case+ reading_get() of @(page, _, _, _) =>
+    if !_anchor_kept >= 0 then _show_kept(page, !_anchor_kept) else _show_target(page, ~1))
+  val () = (if !_mark_node >= 0 then let
+      val node = !_mark_node
+      val () = !_mark_node := ~1
+    in _mark_hit(node, !_mark_offset, !_mark_end_node, !_mark_end_offset) end
+    else ())
+  val () = (if !_part_wanted >= 0 then let
+      val thousandth = !_part_wanted
+      val () = !_part_wanted := ~1
+    in (case+ reading_get() of
+      | @(_, page_count, _, _) => _show_target(thousandth * page_count / 1000, ~1)) end
+    else ())
+in () end
+
+(* What a layout anew left to be shown after the place, with no slice of a render to come (keyword: pieces-held) *)
+fn _rest_show (): void =
+  if ~(!_count_pending) then ()
+  else let
+    val () = (if !_fill_next < 0 then () else _pieces_show())
+  in _chapter_whole() end
 
 (* One slice of the chapter rendered in slices: answers 1 when more are to come, 0 when the chapter is all in the page (or there is none, or a
    later load superseded it) *)
@@ -7095,7 +7220,7 @@ fn _slice_run (): int = let
   val pending = _render_pending_take()
 in
   case+ pending of
-  | ~NoRenderPending() => 0
+  | ~NoRenderPending() => let val () = _rest_show() in 0 end
   | ~RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index) => let
     val serial = !_slice_serial
     val generation = !_slice_generation
@@ -7104,7 +7229,7 @@ in
       val () = _render_pending_free(RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index))
     in 0 end
     else let
-      (* a piece held back is shown first, one a slice; the body children follow once none is held (keyword: pieces-held) *)
+      (* the pieces held back are shown first, in a slice of their own; the body children follow (keyword: pieces-held) *)
       val held = !_fill_next
       val walked = (held < 0): bool
       val () = (if held < 0 then let
@@ -7116,7 +7241,7 @@ in
           val () = _fragment_put(fragment)
           val () = $D.destroy(doc)
         in _load_images(serial, file_size, name_offset, dir_len, bytes, size, found, generation, chapter_index) end
-        else _fill_show(held))
+        else _pieces_show())
     in
       if (!_slice_next >= 0 || !_fill_next >= 0) then let
         val () = (if walked then outside_sink_close() else ())
@@ -7139,30 +7264,7 @@ in
         (* a walk of another chapter (a facing box) counts every node: no skip and no budget are left over (keyword: render-slice) *)
         val () = !_slice_skip := 0
         val () = !_slice_budget := ~1
-        val () = !_count_pending := false
-        val () = annot_chapter_shown(!_content_count)
-        val () = annot_marks()
-        val () = _recount_as(true)
-        (* the chapter is whole: the copy kept for turns is made of it, whether or not the count changed (a turn's copy of
-           the chapter so far is stale; keyword: render-slice, quire#1503) *)
-        val () = _copy_stale()
-        (* the count is whole now: the indicator says it, whether or not the count changed *)
-        (* scrolled, the node the place is kept by is shown again: the page alone is the screenful's start, and a hand scroll within
-           the screenful is where that node is (keyword: render-slice, quire#1443) *)
-        val () = (case+ reading_get() of @(page, _, _, _) =>
-          if !_anchor_kept >= 0 then _show_kept(page, !_anchor_kept) else _show_target(page, ~1))
-        val () = (if !_mark_node >= 0 then let
-            val node = !_mark_node
-            val () = !_mark_node := ~1
-          in _mark_hit(node, !_mark_offset, !_mark_end_node, !_mark_end_offset) end
-          else ())
-        val () = (if !_part_wanted >= 0 then let
-            val thousandth = !_part_wanted
-            val () = !_part_wanted := ~1
-          in (case+ reading_get() of
-            | @(_, page_count, _, _) => _show_target(thousandth * page_count / 1000, ~1)) end
-          else ())
-      in 0 end
+      in let val () = _chapter_whole() in 0 end end
     end
   end
 end
@@ -7199,8 +7301,21 @@ fn _slice_to_target (page: Int, anchor: Int): void =
   in _measure_pagination() end
   else ()
 
-(* The slices after the first, each in a task of its own: the browser paints and answers input between them *)
-fun _slice_tick {fuel:nat} .<fuel>. (fuel: int fuel): void =
+(* The wait for a frame before the pieces held back are shown: the last one asked for is the one that goes on *)
+val _frame_asked = ref<int>(0)
+#define FRAME_LATE_MS 250
+
+(* The slices after the first, each in a task of its own: the browser paints and answers input between them. The pieces held back are one
+   long layout, so they wait for the frame that shows the place, or FRAME_LATE_MS where none comes (a hidden page) (keyword: pieces-held) *)
+fun _slice_tick {fuel:nat} .<fuel, 1>. (fuel: int fuel): void =
+  if !_fill_next < 0 then _slice_step(fuel)
+  else let
+    val number = !_frame_asked + 1
+    val () = !_frame_asked := number
+    val () = $P.finish<Int>($TM.animation_frame(), llam(_) => if !_frame_asked = number then let val () = !_frame_asked := number + 1 in _slice_step(fuel) end else ())
+  in $P.finish<Int>($P.vow($TM.timer_set(FRAME_LATE_MS)), llam(_) => if !_frame_asked = number then let val () = !_frame_asked := number + 1 in _slice_step(fuel) end else ()) end
+
+and _slice_step {fuel:nat} .<fuel, 0>. (fuel: int fuel): void =
   if fuel <= 0 then ()
   else $P.finish<Int>($P.and_then<Int><Int>($P.vow($TM.timer_set(0)), llam(_) => $P.ret<Int>(if _slice_run() > 0 then 1 else 0)),
     llam(more) => if more > 0 then _slice_tick(fuel - 1) else ())
@@ -7299,7 +7414,10 @@ in
   $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
     val @(wish, delta) = _jump_land(token)
   in
-    if ~load_shown(result) then $P.ret<load_outcome>(result)
+    if ~load_shown(result) then let
+      (* the chapter stays: what was held back of it for the layout anew is shown (keyword: pieces-held) *)
+      val () = (if relaid then _slice_kick() else ())
+    in $P.ret<load_outcome>(result) end
     else let
       (* the node an opening place is kept by, read before the page is shown: showing it clears that node (keyword: relayout-sliced, quire#1486) *)
       val kept = _opening_anchor()
@@ -7591,11 +7709,29 @@ in
     end
 end
 
+(* The chapter in the page, laid out anew as it is: the place shown, then what is held back of it and the count, as after a render
+   (keyword: relayout-sliced, pieces-held); whole: nothing of it is held back or still to be rendered *)
+fn _relaid_in_place (page: Int, anchor: Int, whole: bool): void = let
+  (* the node an opening place is kept by, read before the page is shown: showing it clears that node *)
+  val kept = _opening_anchor()
+  val () = !_settling := true
+  val () = _tcy_refit()
+  val () = _slice_to_target(page, anchor)
+  val () = _layout_measured(true)
+  val counted = (if whole then true else ~(!_count_pending)): bool
+  val opening = (if counted then (case+ reading_get() of @(_, page_count, _, _) => _opening_pages(page_count)) else false): bool
+  val () = (if opening then _show_kept(!_dated_page, kept) else _show_target(page, anchor))
+in _settle_start(if opening then kept else anchor) end
+
+(* A chapter of this many content nodes and no cut text is made again in slices, its first page sooner than its boxes are all laid out
+   (measured on 10,000 paragraphs: 85 ms and 460 ms, quire#1534); any other is laid out anew as it is (keyword: relayout-sliced) *)
+#define RELAID_NODES 6000
+
 (* Lays the chapter out again, keeping the page at its top; anew: a change the held layout's inputs do not name (keyword: layout-held) *)
 fn _relayout (anew: bool): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
-  (* a long or cut chapter is made again in slices from the place kept, not completed or counted in this task (keyword: relayout-sliced) *)
+  (* a long or cut chapter is shown at the place kept first, not completed or counted in this task (keyword: relayout-sliced) *)
   val sliced = (anew && ~_is_fixed() && (!_anchor_kept >= 0 || !_anchor_last >= 0) && (!_content_count > SLICE_FIRST_NODES || !_chapter_cut)): bool
   val () = (if sliced then () else _complete_now())
 in
@@ -7609,12 +7745,23 @@ in
   else if sliced then let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
   in
-    (* a jump under way lays the chapter out as it lands; else it is made again, counted when the last slice is in (keyword: render-slice) *)
+    (* a jump under way lays the chapter out as it lands; else the place is shown first, and counted when the rest is in (keyword: render-slice) *)
     if !_jump_open then ()
     else let
-      (* what changed is not among the inputs held: made again and counted anew (keyword: layout-held, relayout-sliced) *)
-      val () = _held_forget()
-    in case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto_relaid(chapter - 1, page, anchor, true)) end
+      val made = ~(!_count_pending): bool
+      val () = (if made then _pieces_hold(anchor) else ())
+      val () = !_count_pending := true
+      val whole = made && !_fill_next < 0
+    in
+      case+ reading_get() of
+      | @(_, _, chapter, _) =>
+        (* what changed is only in the page's style: the chapter in the page is laid out anew, not loaded again (keyword: relayout-sliced) *)
+        if _held_render(chapter) && (!_chapter_cut || !_content_count < RELAID_NODES) then _relaid_in_place(page, anchor, whole)
+        else let
+          (* a render's input changed: made again and counted anew (keyword: layout-held, relayout-sliced) *)
+          val () = _held_forget()
+        in _jump_checked(_goto_relaid(chapter - 1, page, anchor, true)) end
+    end
   end
   else let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
