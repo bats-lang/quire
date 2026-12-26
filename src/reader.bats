@@ -6017,8 +6017,8 @@ fn _boxes_add {doc_location:agz} (doc: !$D.document(doc_location), layout: rendi
 
 (* How a chapter's load went: shown; or not, because the book's chapters
    could not be found, it has no such chapter, there is no room to read
-   it, it could not be read, or (a spread's facing page) a later turn
-   took its place *)
+   it, it could not be read, or a later jump took its place (keyword:
+   load-superseded) *)
 #pub datatype load_outcome = ChapterShown | SpineNotRead | NoSuchChapter | NoRoomForChapter | ChapterNotRead | ChapterSuperseded
 
 implement $P.dispose<load_outcome>(_) = ()
@@ -6925,6 +6925,13 @@ val _chapter_asked = ref<int>(0)
 
 implement reader_chapter_asked () = !_chapter_asked
 
+(* How load generation went: one that showed nothing did not fail when a later one was asked for meanwhile, it was superseded
+   (keyword: load-superseded, quire#1538) *)
+fn _load_ended (generation: int, outcome: load_outcome): load_outcome =
+  if load_shown(outcome) then outcome
+  else if generation <> !_load_generation then ChapterSuperseded()
+  else outcome
+
 (* Loads chapter chapter_index and renders it (_load_chapter) *)
 fn _chapter_load {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) = let
   val () = !_chapter_asked := chapter_index + 1
@@ -6936,8 +6943,7 @@ fn _chapter_load {chapter_index:nat} (chapter_index: int chapter_index): $P.prom
   val () = _image_retries_put(ImageRetriesCell(image_retries_nil()))
   (* its audio and video are gone with its elements: their URLs are revoked (quire#450) *)
   val () = _media_forget()
-in
-  case+ book_chapter_get(serial, chapter_index) of
+  val loading = (case+ book_chapter_get(serial, chapter_index) of
   | ~ChaptersUnknown() =>
     $P.and_then<spine_built><load_outcome>(_spine_build(serial), llam(built) =>
       case+ built of
@@ -6945,8 +6951,8 @@ in
       | SpineBuilt() => $P.and_then<int><load_outcome>(toc_build(serial), llam(_) =>
         $P.and_then<int><load_outcome>(_font_load(serial), llam(_) => _chapter_open(serial, chapter_index, generation))))
   | ~ChapterNone(_) => _chapter_open(serial, chapter_index, generation)
-  | ~ChapterGot(_, _, _, _, _, _, _, _, _) => _chapter_open(serial, chapter_index, generation)
-end
+  | ~ChapterGot(_, _, _, _, _, _, _, _, _) => _chapter_open(serial, chapter_index, generation)): $P.promise(load_outcome, $P.Chained)
+in $P.and_then<load_outcome><load_outcome>(loading, llam(outcome) => $P.ret<load_outcome>(_load_ended(generation, outcome))) end
 
 fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) =
   (* the chapter shown, laid out with the inputs a load would lay it out with: shown as it is, a load under way
@@ -7237,8 +7243,9 @@ fn _settle_start (anchor: Int): void = let
   val () = !_settling := true
 in _settle(!_settle_generation, 12) end
 
-(* A jump begins: its token, which only the latest jump's landing holds *)
+(* A jump begins: its token, which only the latest jump's landing holds; the fragment an earlier one was to find is not looked for *)
 fn _jump_begin (): int = let
+  val () = _fragment_put(FragmentNone())
   val () = !_jump_token := !_jump_token + 1
   val () = !_jump_open := true
   val () = !_jump_wish := ~1
@@ -7328,13 +7335,14 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
     val () = $A.free<byte>(fragment)
   in _goto(chapter, 0, ~1) end
   else let
-    val () = _fragment_put(FragmentSome(fragment, fragment_len))
-    val () = !_fragment_node := ~1
     val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
     val token = _jump_begin()
+    val () = _fragment_put(FragmentSome(fragment, fragment_len))
+    val () = !_fragment_node := ~1
   in
     $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
-      val () = _fragment_put(FragmentNone())
+      (* a later jump's fragment is its own *)
+      val () = (if token = !_jump_token then _fragment_put(FragmentNone()) else ())
       val @(wish, delta) = _jump_land(token)
     in
       if ~load_shown(result) then $P.ret<load_outcome>(result)
@@ -7348,35 +7356,44 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
     end)
   end
 
-(* Ends a jump (or a turn into another chapter): when the chapter could
-   not be shown, the reader stays on the page it was on, shown again (a
-   drag may have moved it), never a blank one, and the banner says why *)
+(* The chapter asked for could not be shown: the reader stays on the page
+   it was on, shown again (a drag may have moved it), never a blank one,
+   and the banner says why *)
+fn _jump_failed (): void = let
+  val () = (case+ reading_get() of
+    | @(page, page_count, chapter, chapter_count) =>
+      if chapter > 0 then _show_page(page, page_count, chapter, chapter_count) else ())
+in notice_say_part(!_chapter_asked) end
+
+(* What a jump's outcome says to the reader: nothing of one that a later
+   jump took the place of, which ends as that one does (keyword:
+   load-superseded, quire#1538) *)
+fn _jump_said (outcome: load_outcome): void =
+  case+ outcome of
+  | ChapterShown() => ()
+  | ChapterSuperseded() => ()
+  | SpineNotRead() => _jump_failed()
+  | NoSuchChapter() => _jump_failed()
+  | NoRoomForChapter() => _jump_failed()
+  | ChapterNotRead() => _jump_failed()
+
+(* Ends a jump (or a turn into another chapter) *)
 fn _jump_checked (jumping: $P.promise(load_outcome, $P.Chained)): void = let
   (* a jump is no turn: one under way ends where it was going *)
   val () = _turn_settle()
 in
-  $P.finish<load_outcome>(jumping, llam(result) =>
-    if load_shown(result) then ()
-    else let
-      val () = (case+ reading_get() of
-        | @(page, page_count, chapter, chapter_count) =>
-          if chapter > 0 then _show_page(page, page_count, chapter, chapter_count) else ())
-    in notice_say_part(!_chapter_asked) end)
+  $P.finish<load_outcome>(jumping, llam(result) => _jump_said(result))
 end
 
 (* A turn (number) into another chapter, as _jump_checked ends a jump:
    once the chapter's page is shown, the page being left slides off it;
-   when it cannot be shown, the sheet goes, the reader staying on the
-   page it was on *)
+   when it is not shown, the sheet goes *)
 fn _turn_jump (number: int, jumping: $P.promise(load_outcome, $P.Chained)): void =
   $P.finish<load_outcome>(jumping, llam(result) =>
     if load_shown(result) then _turn_go(number)
     else let
       val () = _turn_lift(number)
-      val () = (case+ reading_get() of
-        | @(page, page_count, chapter, chapter_count) =>
-          if chapter > 0 then _show_page(page, page_count, chapter, chapter_count) else ())
-    in notice_say_part(!_chapter_asked) end)
+    in _jump_said(result) end)
 
 (* The positions jumped away from (a contents entry, a link, a search
    result), the latest first: the back button returns to them *)
@@ -9514,12 +9531,7 @@ in
         if load_shown(result) then let val () = _turn_go(turn) in $P.ret<turned>(TurnedChapter()) end
         else let
           val () = _turn_lift(turn)
-          (* as _jump_checked: the page that was shown, and the banner
-             says why *)
-          val () = (case+ reading_get() of
-            | @(page_now, page_count_now, chapter_now, chapter_count_now) =>
-              if chapter_now > 0 then _show_page(page_now, page_count_now, chapter_now, chapter_count_now) else ())
-          val () = notice_say_part(!_chapter_asked)
+          val () = _jump_said(result)
         in $P.ret<turned>(NotTurned()) end)
     end
     else let val () = _edge_show(TurnOn()) in $P.ret<turned>(NotTurned()) end

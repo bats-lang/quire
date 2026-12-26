@@ -749,15 +749,22 @@ in share_selection(citation, author_len + 2 + title_len) end
    be shown there is no page to stay on, so the reader goes back to the
    library and the banner says why *)
 (* How a book's opening ended: its chapter shown, the library shown
-   instead (it said why), or the chapter not shown *)
-datatype opened = OpenedShown | OpenedInLibrary | OpenedNotShown
+   instead (it said why), the chapter not shown, or a later jump (or
+   opening) in its place, which ends as its own *)
+datatype opened = OpenedShown | OpenedInLibrary | OpenedNotShown | OpenedSuperseded
 
 implement $P.dispose<opened>(_) = ()
 
 implement $P.dispose<import_outcome>(outcome) = import_outcome_free(outcome)
 
 fn _opened_of (outcome: load_outcome): opened =
-  if load_shown(outcome) then OpenedShown() else OpenedNotShown()
+  case+ outcome of
+  | ChapterShown() => OpenedShown()
+  | ChapterSuperseded() => OpenedSuperseded()
+  | SpineNotRead() => OpenedNotShown()
+  | NoSuchChapter() => OpenedNotShown()
+  | NoRoomForChapter() => OpenedNotShown()
+  | ChapterNotRead() => OpenedNotShown()
 
 (* How many books are being opened (their chain not ended): a handed-over
    file's import waits for them, since both use the book cell
@@ -780,6 +787,8 @@ in
   case+ result of
   | OpenedShown() => _pending_jump()
   | OpenedInLibrary() => ()
+  (* the words screen's Go to is not for the jump that took its place *)
+  | OpenedSuperseded() => !_pending_chapter := ~1
   | OpenedNotShown() => let
     val () = !_pending_chapter := ~1
     val () = (if _in_reader() then _show_library() else ())
