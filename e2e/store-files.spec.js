@@ -208,6 +208,25 @@ for (const how of ['quit', 'killed']) {
   });
 }
 
+// a read of IndexedDB comes after the writes asked before it, and a change stops the app: each in the app only when no call of its is open (quire#1523)
+for (const [what, asked] of [
+  ['a read of the store', page => storeRecords(page, { pattern: '^set$', bytes: false })],
+  ['a change of the store behind the app', page => put(page, 'sync-state', null)],
+]) {
+  test(`${what} waits for the device calls of a chain, and every file of it is there after`, async ({ page }, testInfo) => {
+    test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
+    await chainHeld(page);
+    let over = false;
+    const done = asked(page).then(() => { over = true; });
+    // the helper asks the page twice, the second time once the first is answered
+    for (let ask = 0; ask < 3; ask++) await page.evaluate(() => {});
+    expect(over, 'the store is asked with a device call open').toBe(false);
+    await page.evaluate(() => window.releaseChain());
+    await done;
+    expect(await chainFiles(page)).toBe(101);
+  });
+}
+
 /** The files the app has under outside/ (the book's outside copies, its styles, quire#1474), by name, with their data as the
     plugin keeps it (base64): not a temporary file */
 const outsideFiles = page => page.evaluate(() => Object.fromEntries([...window.__android.files.entries()]
