@@ -135,14 +135,13 @@ test('the stand-in lists a folder from its own names, without reading the other 
   expect(seen).toEqual({ made: ['deep', 'one'], top: true, less: ['deep', 'one'], last: ['one'], gone: 'Folder does not exist', topAfter: false, walks: 0 });
 });
 
-// held, not timed: a chain's read is held, so an evaluate asked after the helper's is answered first only if the helper waits for the chain (quire#1523)
-test('the wait for the writes the app started waits for the device calls of a chain, the one open and those after it', async ({ page }, testInfo) => {
-  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
+/** A chain of the device's calls as the app makes one: a file written and read, the read held until window.releaseChain() lets it answer, and 100 files written after it */
+async function chainHeld(page) {
   await page.goto('/');
   await expect.poll(() => storedNames(page)).toContain('migrated');
   await page.evaluate(() => {
     const fs = window.Capacitor.Plugins.Filesystem, directory = 'DATA';
-    // no database to wait for: what the helper waits for is the files alone
+    // no database to wait for: what the helpers wait for is the files alone
     indexedDB.databases = async () => [];
     window.__deviceFilesHold = (go, { path }) => { if (path === 'chain/0') window.releaseChain = go; else go(); };
     const write = path => fs.writeFile({ path, data: 'AAAA', directory, recursive: true });
@@ -151,13 +150,35 @@ test('the wait for the writes the app started waits for the device calls of a ch
     });
   });
   await expect.poll(() => page.evaluate(() => typeof window.releaseChain)).toBe('function');
+}
+
+const chainFiles = page => page.evaluate(() => [...window.__android.files.keys()].filter(path => path.startsWith('chain/')).length);
+
+// held, not timed: a chain's read is held, so an evaluate asked after the helper's is answered first only if the helper waits for the chain (quire#1523)
+test('the wait for the writes the app started waits for the device calls of a chain, the one open and those after it', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
+  await chainHeld(page);
   let over = false;
   const done = writesDone(page).then(() => { over = true; });
   await page.evaluate(() => {});
   expect(over, 'the wait is over with a device call open').toBe(false);
   await page.evaluate(() => window.releaseChain());
   await done;
-  expect(await page.evaluate(() => [...window.__android.files.keys()].filter(path => path.startsWith('chain/')).length)).toBe(101);
+  expect(await chainFiles(page)).toBe(101);
+});
+
+test('a reload waits for the device calls of a chain, and every file of it is there after', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
+  await chainHeld(page);
+  let asked = false;
+  const own = page.reload.bind(page);
+  page.reload = (...options) => { asked = true; return own(...options); };
+  const done = reload(page);
+  await page.evaluate(() => {});
+  expect(asked, 'the page is reloaded with a device call open').toBe(false);
+  await page.evaluate(() => window.releaseChain());
+  await done;
+  expect(await chainFiles(page)).toBe(101);
 });
 
 /** The files the app has under outside/ (the book's outside copies, its styles, quire#1474), by name, with their data as the
