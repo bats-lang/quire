@@ -9,7 +9,7 @@
 // app drops.
 
 import { test, expect, clientsServed } from './fixtures.js';
-import { epubFile, importFiles, chapters, dialog, librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, pauseClock } from './helpers.js';
+import { epubFile, importFiles, chapters, dialog, librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, pauseClock, reload } from './helpers.js';
 import { drive, CLIENT, SCOPE, capacitorPlayed } from './sync-stores.js';
 import { storeKeys } from './legacy-library.js';
 
@@ -156,7 +156,7 @@ test('a call that shows nothing and never answers is ended after 30 s and said',
   // refuses the token, which is cleared, and another is asked for
   server.token = a.google.token = 'token-2';
   a.google.outcomes.authorizationForScopes = [{ hold: true }];
-  await a.page.reload();
+  await reload(a.page);
   await expect(librarySearch(a.page)).toBeVisible();
   await expect.poll(() => a.google.asked('authorizationForScopes')).toHaveLength(1);
   await a.page.clock.fastForward('00:29');
@@ -192,7 +192,7 @@ test('a token clear that never answers is ended after 30 s, and the answer after
 
   server.token = a.google.token = 'token-2';
   a.google.outcomes.clearAuthorizationToken = [{ hold: true }];
-  await a.page.reload();
+  await reload(a.page);
   await expect(librarySearch(a.page)).toBeVisible();
   await expect.poll(() => a.google.asked('clearAuthorizationToken')).toHaveLength(1);
   await a.page.clock.fastForward('00:31');

@@ -550,6 +550,22 @@ test('a failed test keeps its trace, screenshot, DOM and history, and the job-le
   expect(without.code, 'without the flag the check is as it was').toBe(0);
 });
 
+// Playwright's own screenshot waits for the page, so a page that never answers left none (quire#1523)
+test('a failed test whose page answers nothing keeps the last frame drawn as its screenshot, so no part of its capture is missing (quire#1523)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  needRecorder();
+  const run = nested(testInfo, 'busy', { QUIRE_NESTED_CAPTURE: 'on', QUIRE_NESTED_TIMEOUT: '0' });
+  const { code } = await run.finished;
+  expect(code, run.output()).toBe(1);
+  expect(statusesOf(run.report())).toEqual(['failed']);
+  const attachments = attachmentsOf(run.report());
+  const dom = attachments.find((each) => each.name === 'page-dom');
+  expect(Buffer.from(dom.body, 'base64').toString('utf8'), 'the page answers nothing').toMatch(/^not available: no answer within/);
+  expect(attachments.filter((each) => each.name === 'screenshot').map((each) => each.contentType)).toEqual(['image/png']);
+  const check = evidenceCheck(run, ['--require-capture']);
+  expect(check.code, check.text).toBe(0);
+});
+
 test('a press whose release is lost: the failed test keeps the trace and the press record, with the page\'s events, the browser\'s input path and the DevTools clients and their commands (quire#1079)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   needRecorder();

@@ -26,3 +26,7 @@ export const EMPTY_LOOP = 'setTimeout(function spinForeverForEvidence() { for (;
 /** The page the specs hang (their `hangPage`), and its hang: a synchronous request to the server at `port` on 127.0.0.1, which never answers. */
 export const HUNG_PAGE = '<!doctype html><title>Hung</title><p>Hung</p>';
 export const hungRequest = (port) => `setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', 'http://127.0.0.1:${port}/never', false); request.send(); }, 0)`;
+
+/** A page drawn green, and a promise chain that never ends: every answer is a microtask, so the page takes no task and draws no frame (quire#1523). */
+export const GREEN_PAGE = '<!doctype html><title>Green</title><body style="background: green">';
+export const ENDLESS_ANSWERS = 'setTimeout(() => { const next = () => Promise.resolve().then(next); next(); }, 0)';

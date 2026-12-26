@@ -7,6 +7,8 @@ import { test, expect, onAndroid, androidInsets } from './fixtures.js';
 import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks, card, dialog, libraryShown, libraryMenu } from './helpers.js';
 import { syncEnded, storeRecords, put, reloadSettled, copiedReport, deviceFacts } from './legacy-library.js';
 import { hide } from './sync-devices.js';
+import { writesDone } from './quiet.js';
+import { relaunch } from './relaunch.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -102,6 +104,127 @@ async function restart(page, choose, through) {
   }, [files, through]);
   await next.goto('/');
   return next;
+}
+
+// a listing that walked every file of the device made a restore of many words quadratic in them (quire#1523)
+test('the stand-in lists a folder from its own names, without reading the other files of the device', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
+  await page.goto('/');
+  await expect.poll(() => storedNames(page)).toContain('migrated');
+  const seen = await page.evaluate(async () => {
+    const files = window.__android.files, fs = window.Capacitor.Plugins.Filesystem;
+    let walks = 0;
+    for (const walk of ['keys', 'values', 'entries', 'forEach', Symbol.iterator]) {
+      const own = files[walk];
+      files[walk] = (...args) => { walks += 1; return own.apply(files, args); };
+    }
+    const names = async path => (await fs.readdir({ path, directory: 'DATA' })).files.map(file => file.name).sort();
+    const write = path => fs.writeFile({ path, data: 'AAAA', directory: 'DATA', recursive: true });
+    await write('listed/one.tmp');
+    await fs.rename({ from: 'listed/one.tmp', to: 'listed/one', directory: 'DATA', toDirectory: 'DATA' });
+    await write('listed/deep/two');
+    await write('listed/deep/three');
+    const made = await names('listed'), top = (await names('')).includes('listed');
+    await fs.deleteFile({ path: 'listed/deep/two', directory: 'DATA' });
+    const less = await names('listed');
+    await fs.deleteFile({ path: 'listed/deep/three', directory: 'DATA' });
+    const last = await names('listed');
+    await fs.deleteFile({ path: 'listed/one', directory: 'DATA' });
+    const gone = await names('listed').then(() => 'listed', error => error.message);
+    return { made, top, less, last, gone, topAfter: (await names('')).includes('listed'), walks };
+  });
+  expect(seen).toEqual({ made: ['deep', 'one'], top: true, less: ['deep', 'one'], last: ['one'], gone: 'Folder does not exist', topAfter: false, walks: 0 });
+});
+
+/** A chain of the device's calls as the app makes one: a file written and read, the read held until window.releaseChain() lets it answer, and 100 files written after it */
+async function chainHeld(page) {
+  await page.goto('/');
+  await expect.poll(() => storedNames(page)).toContain('migrated');
+  await page.evaluate(() => {
+    const fs = window.Capacitor.Plugins.Filesystem, directory = 'DATA';
+    // no database to wait for: what the helpers wait for is the files alone
+    indexedDB.databases = async () => [];
+    window.__deviceFilesHold = (go, { path }) => { if (path === 'chain/0') window.releaseChain = go; else go(); };
+    const write = path => fs.writeFile({ path, data: 'AAAA', directory, recursive: true });
+    write('chain/0').then(() => fs.readFile({ path: 'chain/0', directory })).then(async () => {
+      for (let link = 1; link <= 100; link++) await write(`chain/${link}`);
+    });
+  });
+  await expect.poll(() => page.evaluate(() => typeof window.releaseChain)).toBe('function');
+}
+
+const chainFiles = page => page.evaluate(() => [...window.__android.files.keys()].filter(path => path.startsWith('chain/')).length);
+
+// held, not timed: a chain's read is held, so an evaluate asked after the helper's is answered first only if the helper waits for the chain (quire#1523)
+test('the wait for the writes the app started waits for the device calls of a chain, the one open and those after it', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
+  await chainHeld(page);
+  let over = false;
+  const done = writesDone(page).then(() => { over = true; });
+  await page.evaluate(() => {});
+  expect(over, 'the wait is over with a device call open').toBe(false);
+  await page.evaluate(() => window.releaseChain());
+  await done;
+  expect(await chainFiles(page)).toBe(101);
+});
+
+test('a reload waits for the device calls of a chain, and every file of it is there after', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
+  await chainHeld(page);
+  let asked = false;
+  const own = page.reload.bind(page);
+  page.reload = (...options) => { asked = true; return own(...options); };
+  const done = reload(page);
+  await page.evaluate(() => {});
+  expect(asked, 'the page is reloaded with a device call open').toBe(false);
+  await page.evaluate(() => window.releaseChain());
+  await done;
+  expect(await chainFiles(page)).toBe(101);
+});
+
+// the app closed and opened again while a file is written over (a chain of calls): what it wrote last is what the next start finds, not a copy taken before (quire#1523)
+for (const how of ['quit', 'killed']) {
+  test(`the app opened again (${how}) has the file as it was written last, a device call open as it is asked`, async ({ page }, testInfo) => {
+    test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
+    await chainHeld(page);
+    await page.evaluate(() => {
+      const fs = window.Capacitor.Plugins.Filesystem, directory = 'DATA';
+      const own = window.releaseChain;
+      window.releaseChain = () => { fs.writeFile({ path: 'chain/0', data: 'BBBB', directory, recursive: true }); own(); };
+    });
+    // the page's own close, once asked, is held until the read is let go, so the page still answers
+    let asked = false;
+    const own = page.close.bind(page), letGo = Promise.withResolvers();
+    page.close = async (...options) => { asked = true; await letGo.promise; return own(...options); };
+    const opened = relaunch(page, how);
+    await page.evaluate(() => {});
+    await page.evaluate(() => {});
+    expect(asked, 'the page is closed with a device call open').toBe(false);
+    await page.evaluate(() => window.releaseChain());
+    letGo.resolve();
+    const next = await opened;
+    expect(await next.evaluate(() => window.__android.files.get('chain/0'))).toBe('BBBB');
+    expect(await chainFiles(next)).toBe(101);
+  });
+}
+
+// a read of IndexedDB comes after the writes asked before it, and a change stops the app: each in the app only when no call of its is open (quire#1523)
+for (const [what, asked] of [
+  ['a read of the store', page => storeRecords(page, { pattern: '^set$', bytes: false })],
+  ['a change of the store behind the app', page => put(page, 'sync-state', null)],
+]) {
+  test(`${what} waits for the device calls of a chain, and every file of it is there after`, async ({ page }, testInfo) => {
+    test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
+    await chainHeld(page);
+    let over = false;
+    const done = asked(page).then(() => { over = true; });
+    // the helper asks the page twice, the second time once the first is answered
+    for (let ask = 0; ask < 3; ask++) await page.evaluate(() => {});
+    expect(over, 'the store is asked with a device call open').toBe(false);
+    await page.evaluate(() => window.releaseChain());
+    await done;
+    expect(await chainFiles(page)).toBe(101);
+  });
 }
 
 /** The files the app has under outside/ (the book's outside copies, its styles, quire#1474), by name, with their data as the

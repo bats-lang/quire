@@ -4,6 +4,8 @@
 // network. Each is shared by the devices (browser contexts) of a test;
 // Dropbox is played by dropbox-server.js.
 
+import { deviceCalls } from './quiet.js';
+
 /** The WebDAV folder's user name and app password */
 export const USER = 'reader';
 export const PASSWORD = 'app-pass-4417';
@@ -208,6 +210,27 @@ function capacitor() {
     clearAuthorizationToken: method('clearAuthorizationToken'),
     revokeAccess: method('revokeAccess'),
   };
+  const files = {
+    // (the page tells when it has the answer, so a test knows the app's code after it has run)
+    writeFile: async o => { await window.__fileWrite(o.path, o.data); window.__fileWriteAnswered(o.path); return { uri: 'file:///' + o.path }; },
+    // the app's store/ writes a file whole under a temporary name and renames it over the old one, and deletes a key
+    rename: async o => { await window.__fileRename(o.from, o.to); return {}; },
+    deleteFile: async o => { await window.__fileDelete(o.path); return {}; },
+    // as Capacitor's: a directory's listing, and a call for a file not
+    // there rejects (the app's console logs it, so the app makes none)
+    readdir: async o => {
+      const prefix = o.path ? o.path + '/' : '';
+      const names = [...new Set((await window.__fileNames()).filter(k => k.startsWith(prefix))
+        .map(k => k.slice(prefix.length).split('/')[0]))];
+      if (o.path && !names.length) throw new Error('Folder does not exist');
+      return { files: names.map(name => ({ name, type: 'file' })) };
+    },
+    stat: async o => {
+      if ((await window.__fileNames()).includes(o.path)) return { type: 'file' };
+      throw new Error('File does not exist');
+    },
+    readFile: async o => ({ data: await window.__fileRead(o.path) }),
+  };
   window.Capacitor = {
     isNativePlatform: () => true,
     Plugins: {
@@ -216,27 +239,8 @@ function capacitor() {
         throwing('presence', 'batsJsGoogleAuthorizeAvailable');
         return googleAuthorize;
       },
-      Filesystem: {
-        // (the page tells when it has the answer, so a test knows the app's code after it has run)
-        writeFile: async o => { await window.__fileWrite(o.path, o.data); window.__fileWriteAnswered(o.path); return { uri: 'file:///' + o.path }; },
-        // the app's store/ writes a file whole under a temporary name and renames it over the old one, and deletes a key
-        rename: async o => { await window.__fileRename(o.from, o.to); return {}; },
-        deleteFile: async o => { await window.__fileDelete(o.path); return {}; },
-        // as Capacitor's: a directory's listing, and a call for a file not
-        // there rejects (the app's console logs it, so the app makes none)
-        readdir: async o => {
-          const prefix = o.path ? o.path + '/' : '';
-          const names = [...new Set((await window.__fileNames()).filter(k => k.startsWith(prefix))
-            .map(k => k.slice(prefix.length).split('/')[0]))];
-          if (o.path && !names.length) throw new Error('Folder does not exist');
-          return { files: names.map(name => ({ name, type: 'file' })) };
-        },
-        stat: async o => {
-          if ((await window.__fileNames()).includes(o.path)) return { type: 'file' };
-          throw new Error('File does not exist');
-        },
-        readFile: async o => ({ data: await window.__fileRead(o.path) }),
-      },
+      // each call counted until it is answered, for the wait for the app's writes (deviceCalls, quire#1523)
+      Filesystem: Object.fromEntries(Object.entries(files).map(([name, answer]) => [name, options => window.__deviceFilesCounted(answer(options))])),
     },
   };
 }
@@ -316,6 +320,7 @@ export async function capacitorPlayed(context, { mode = 'consent', token = 'toke
     if (!kept.has(path)) throw new Error('File does not exist');
     kept.delete(path);
   });
+  await context.addInitScript(deviceCalls);
   await context.addInitScript(capacitor);
   return { files: kept, google };
 }

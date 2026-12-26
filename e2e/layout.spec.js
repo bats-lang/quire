@@ -9,7 +9,7 @@ import {
   chapterTitle, bareReader, indicator, libraryMenu, menuItem, dialog, librarySettings, settingsScreen,
   settingsButton, bookMenu, clickControl, openSettings, toLibrary, topBar,
   readingSettings, openReadingSettings, openShelf, emptyTrashDialog, shelfTitle, place, placeChanged, selectText, rawFile, startsOnPage, onPage, librarySearch, chooseInSortMenu,
-  rawMouse, fontsReady, framesPassed,
+  rawMouse, fontsReady, framesPassed, reload,
 } from './helpers.js';
 import { failLibrary, healReads, stubReads, libraryFailures } from './storage-stub.js';
 import { legacyLibrary, bookKey, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
@@ -924,7 +924,7 @@ test('the library that cannot be read is not under the banner, however its store
   await importFiles(page, [epubFile({ title: 'Kept Safe', author: 'Layout Tests' })], 1);
   for (const failure of libraryFailures(testInfo)) {
     await failLibrary(page, failure.fail);
-    await page.reload();
+    await reload(page);
     await expect(page.locator('#library-empty')).toContainText(failure.text);
     if (failure.tryAgain) await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
     else await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden();
@@ -933,7 +933,7 @@ test('the library that cannot be read is not under the banner, however its store
     await fits(page, `the library that cannot be read (${failure.fail})`);
     if (failure.tryAgain) await page.getByRole('button', { name: 'Try again' }).click({ trial: true });
     await healReads(page);
-    await page.reload();
+    await reload(page);
     await expect(cards(page)).toHaveCount(1);
   }
 });

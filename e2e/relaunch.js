@@ -24,7 +24,7 @@
 import { writeFileSync } from 'node:fs';
 import { test, expect, onAndroid, androidInsets } from './fixtures.js';
 import { indicator, librarySearch, libraryShown, rawMouse, bareReader, framesPassed } from './helpers.js';
-import { requestsDone } from './quiet.js';
+import { requestsDone, writesDone } from './quiet.js';
 
 /** The time the tests' clock stands at */
 export const FIXED_TIME = new Date('2026-06-01T10:00:00Z');
@@ -107,29 +107,7 @@ export async function stored(page) {
   });
 }
 
-/** Waits until every write the app has started has reached IndexedDB:
-    a read-write transaction on a store completes only after every one
-    created before it */
-export async function writesDone(page) {
-  await page.evaluate(async () => {
-    for (const { name } of await indexedDB.databases()) {
-      await new Promise((resolve, reject) => {
-        const request = indexedDB.open(name);
-        request.onerror = () => reject(request.error);
-        request.onsuccess = () => {
-          const db = request.result;
-          const stores = [...db.objectStoreNames];
-          if (!stores.length) { db.close(); resolve(); return; }
-          const tx = db.transaction(stores, 'readwrite');
-          tx.oncomplete = () => { db.close(); resolve(); };
-          tx.onerror = () => { db.close(); reject(tx.error); };
-        };
-      });
-    }
-  });
-}
-
-/** Every request the page made has ended, every write the app started has reached IndexedDB and the
+/** Every request the page made has ended, every write the app started is kept (`writesDone`) and the
     frames after are drawn: a sync, a hand-over or an import has done all it does (quire#985) */
 export async function ioDone(page) {
   await requestsDone(page);
@@ -145,7 +123,7 @@ const REST_MS = 1500;
 /** Lets the app rest: the fake clock (installed before the page opened,
     as `fixedClock` and `page.clock.install()` do) runs REST_MS ahead, so
     every debounce and re-count the app has pending fires in order, and
-    then every write they started has reached IndexedDB (#657). It
+    then every write they started is kept (`writesDone`, #657). It
     replaces a real-time wait of the same length, which wrote nothing down */
 export async function rested(page) {
   await page.clock.runFor(REST_MS);
@@ -167,8 +145,8 @@ export async function settled(page) {
     if (Date.now() > deadline) throw new Error('the app did not settle within 30 s');
     // the next step of the app: its timers due in the next 500 ms run on the
     // fake clock (`fixedClock` and `page.clock.install()` both make one), a
-    // frame is drawn after them, and every write they started has reached
-    // IndexedDB (#985: no real time is waited)
+    // frame is drawn after them, and every write they started is kept
+    // (`writesDone`, #985: no real time is waited)
     if (await page.evaluate(() => globalThis.__pwClock !== undefined)) await page.clock.runFor(500);
     await framesPassed(page);
     await writesDone(page);
@@ -232,14 +210,14 @@ export async function capture(page) {
 }
 
 /** Closes the app and opens it again in the same context, its storage
-    kept: quit (put in the background, then closed, as the system closes
-    an app it no longer shows), or killed (its process ended with no
-    event at all). Returns the new page, once its first view is up */
+    kept (the Android app's files too: fixtures.js's deviceFiles keeps
+    them in the origin's): quit (put in the background, then closed, as
+    the system closes an app it no longer shows), or killed (its process
+    ended with no event at all). Either way every write the app started
+    is kept first (`writesDone`). Returns the new page, once its first
+    view is up */
 export async function relaunch(page, how = 'quit') {
   const context = page.context();
-  // the files the Android app keeps (fixtures.js's androidApp keeps them
-  // in the page) outlast its process, as the app's files do
-  const files = await page.evaluate(() => (window.__android ? [...window.__android.files.entries()] : []));
   if (how === 'quit') {
     await page.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
@@ -255,13 +233,11 @@ export async function relaunch(page, how = 'quit') {
       for (const type of ['pagehide', 'visibilitychange', 'beforeunload', 'unload', 'freeze'])
         window.addEventListener(type, event => event.stopImmediatePropagation(), true);
     });
+    await writesDone(page);
     await page.close();
   }
   const next = await context.newPage();
-  if (onAndroid(test.info())) {
-    await androidInsets(next);
-    await next.addInitScript(kept => { if (window.__android) for (const [path, data] of kept) window.__android.files.set(path, data); }, files);
-  }
+  if (onAndroid(test.info())) await androidInsets(next);
   await next.goto('/');
   await expect(next.locator('#bats-root')).not.toBeEmpty();
   return next;

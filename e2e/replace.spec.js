@@ -17,6 +17,7 @@ import { writeFileSync, statSync } from 'node:fs';
 import { librarySettings, settingsButton, restoreInput, exportedBackup, openShelf, shelfTitle } from './helpers.js';
 import { NOON, minutesLater, stores, sync, highlight, shown } from './sync-devices.js';
 import { replaceBook } from './replace-books.js';
+import { writesDone } from './quiet.js';
 import { panel, note, readMinutes, highlightWithNote, bookmarkPage, inCollection, fileSizes, replaceWith } from './replace-steps.js';
 
 const FIXED = new Date('2026-06-01T10:00:00Z');
@@ -231,6 +232,7 @@ test('replacing a book in another tab leaves the open tab reading, and neither l
   await openBook(page, 'Replace Me');
   await oneColumn(page);
   await highlightWithNote(page, 'Made before');
+  await writesDone(page);
   const other = await context.newPage();
   await other.goto('/');
   // the app opens where it was left: in the book
@@ -238,6 +240,7 @@ test('replacing a book in another tab leaves the open tab reading, and neither l
   await expect(cards(other)).toHaveCount(1);
   await replaceWith(other, file);
   await inCollection(other, 'Replace Me', 'Made elsewhere');
+  await writesDone(other);
   // the first tab reads on and notes the second chapter
   await page.keyboard.press('End');
   await page.keyboard.press('ArrowRight');

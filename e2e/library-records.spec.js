@@ -11,6 +11,7 @@ import {
   librarySettings, settingsButton, settingsScreen, openShelf, emptyTrash, openBook, place, pagedBook, toLibrary,
 } from './helpers.js';
 import { seriesBooks } from './series-books.js';
+import { writesDone } from './quiet.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -157,11 +158,13 @@ test('two tabs changing different parts of a book keep both changes', async ({ p
   const other = await context.newPage();
   await other.goto('/');
   await expect(cards(other)).toHaveCount(2);
+  await writesDone(other);
   // this tab hides the book
   await bookMenu(page, 'Shared Book');
   await menuItem(page, 'Hide').click();
   await expect(cards(page)).toHaveCount(1);
   await reload(page);
+  await writesDone(page);
   // the other tab, which has not seen that, puts the book in a collection
   await bookMenu(other, 'Shared Book');
   await menuItem(other, 'Collections').click();
@@ -172,6 +175,7 @@ test('two tabs changing different parts of a book keep both changes', async ({ p
   await name.press('Enter');
   await panel.getByRole('button', { name: 'Done' }).click();
   await reload(other);
+  await writesDone(other);
   await other.close();
   await reload(page);
   // hidden (this tab's change) and in the collection (the other's)
