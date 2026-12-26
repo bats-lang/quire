@@ -288,11 +288,6 @@ text is optional) is in #592.
   `book_chapter_slots` places the pages as Apple Books does: a page takes the side
   it asks for, else the side after the page before it; the first fixed page (or
   the first after a reflowed one) is alone on the right (left, read right to
-  left); a centred page is alone. `_shape_of` makes the page shown a
-  `spread_shape` (`Single`, `AloneLeft`, `AloneRight`, `WithNext`,
-  `WithPrevious`). The facing page is rendered into `facing-before` or `facing-after` (`_facing_open`),
-  its content nodes going on from the page's, and cannot be selected (`.facing`),
-  so what is marked or read aloud is the page's. A turn moves a spread at a time.
 
 ## The reading ruler (keyword: reading ruler, #566)
 
