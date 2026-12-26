@@ -26,7 +26,7 @@ import { inputCalls } from './press-record.js';
 import { attempted, attemptsOf, metricsBetween, noted } from './attempt-log.js';
 import { SAMPLE_EVERY_MS, runnerLoad, sampleRunner } from './runner-load.js';
 import { keepHistory } from './page-history.js';
-import { BUSY_FOR_12_S, BUSY_PAGE, HUNG_PAGE, heldThenScript, hungRequest, IDLE_PAGE, LOOPS, SPIN_FOREVER } from './busy-pages.js';
+import { BUSY_FOR_12_S, BUSY_PAGE, HUNG_PAGE, heldUntilOver, hungRequest, IDLE_PAGE, LOOPS, SPIN_FOREVER } from './busy-pages.js';
 import { gunzipSync } from 'node:zlib';
 import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, scriptOf, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
@@ -1223,20 +1223,48 @@ test('the watch makes no DevTools client of its own', { tag: '@serial' }, async 
 
 // keyword: input apart from the pause (quire#1533). Blink drops every input event that reaches a page paused in the debugger, and answers it as if it was
 // handled, so a key pressed while the page was busy was lost when the page watch of `gen-pwa test` paused that page for its evidence: the call returned and the
-// page never saw the key. The page is held in a synchronous request until the watch has asked for its evidence, and a pause it asked for ends only once the
-// paused page has answered two evaluates, by when a key sent to it was dropped: the losing order, whatever the runner's speed. A key of Playwright's keyboard
-// is sent during the pause (its trace takes the page's snapshot first), a key of the test's own DevTools session is on its way before it.
+// page never saw the key. Each step waits for the one before it, whatever the runner's speed: the page's script asks the test's server again and again and ends
+// only once the browser has said that it paused (or the watch asked for no pause), and the watch's resume is sent only once the key was answered (a paused
+// page dropped it) or was kept from the browser. A key of Playwright's keyboard is sent during the pause (its trace takes the page's snapshot first), a key of
+// the test's own DevTools session is on its way before it.
 const KEYS_SENT = {
   'pressed on Playwright\'s keyboard': (page) => page.keyboard.press('Escape'),
   'sent by the test\'s own DevTools session': (page, session) => session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }),
 };
+
+/**
+ * Calls `settled` when a key Playwright sends is answered, or is kept from the browser: its connection numbers what it writes, so a call that moved no number
+ * wrote nothing. It wraps the send of Playwright's DevTools sessions outside the page watch's own wrap; it returns the function that puts that one back.
+ */
+function keysFollowed(session, settled) {
+  const sessions = Object.getPrototypeOf(session._connection.toImpl(session)._session);
+  const send = sessions.send;
+  sessions.send = function (method, ...rest) {
+    const written = this._connection._lastId;
+    const answer = send.call(this, method, ...rest);
+    if (method === 'Input.dispatchKeyEvent') {
+      if (this._connection._lastId === written) settled();
+      answer.then(settled, settled);
+    }
+    return answer;
+  };
+  return () => { sessions.send = send; };
+}
+
 for (const [how, send] of Object.entries(KEYS_SENT)) test(`a key ${how} reaches a busy page that the page watch takes evidence of`, async ({ browser }, testInfo) => {
   const requested = gate(testInfo, 'the page did not begin its synchronous request');
-  const evidence = gate(testInfo, 'the page watch (the preload of `gen-pwa test`) did not ask for its evidence');
+  const taken = gate(testInfo, 'the page watch (the preload of `gen-pwa test`) neither paused the page nor took evidence without a pause');
+  const settled = gate(testInfo, 'the key was neither answered nor kept from the browser');
+  const evidence = held();
   const pause = held();
-  const sockets = [];
-  const server = createServer(() => { /* never answers: the test ends the request */ });
-  server.on('connection', (socket) => { sockets.push(socket); requested.open(); });
+  let over = false;
+  const takenNow = () => { over = true; taken.open(); };
+  const server = createServer(async (request, response) => {
+    requested.open();
+    await evidence.promise;
+    response.writeHead(200, { 'access-control-allow-origin': '*' });
+    response.end(over ? 'over' : 'again');
+  });
   const listening = eventOf(testInfo, server, 'listening', 'the held server did not listen');
   server.listen(0, '127.0.0.1');
   await listening;
@@ -1247,33 +1275,42 @@ for (const [how, send] of Object.entries(KEYS_SENT)) test(`a key ${how} reaches 
     const watchs = /watch\.cjs/.test(new Error('newCDPSession').stack);
     const session = await newCDPSession.apply(this, target);
     if (!watchs) return session;
+    session.on('Debugger.paused', takenNow);
     const forward = session.send;
     session.send = async function (method, ...rest) {
+      // evidence with no pause: none was asked for, or the one asked for is withdrawn
+      if (method === 'Debugger.disable' || (method === 'Profiler.enable' && !asked.includes('Debugger.pause'))) takenNow();
       asked.push(method);
-      if (method === 'Debugger.pause' || method === 'Profiler.enable') evidence.open();
+      if (method === 'Debugger.pause' || method === 'Profiler.enable') evidence.release();
       if (method === 'Debugger.resume') await pause.promise;
       return forward.call(this, method, ...rest);
     };
     return session;
   };
+  let unfollow = () => {};
   try {
     const page = await context.newPage();
     await page.setContent('<!doctype html><title>Keys:</title><script>addEventListener("keydown", (event) => { document.title += ` ${event.key}`; });</script>');
     const session = await newCDPSession.call(context, page);
-    await page.evaluate(heldThenScript(server.address().port));
+    // the same key on the idle page: it is seen, and the watch has learned the page its session goes to, so what it does with the next is done in the call
+    await send(page, session);
+    expect(await page.title()).toBe('Keys: Escape');
+    unfollow = keysFollowed(session, settled.open);
+    await page.evaluate(heldUntilOver(server.address().port));
     await requested.wait();
     const key = send(page, session);
-    await evidence.wait();
-    for (const socket of sockets) socket.destroy();
-    for (let answers = 0; answers < 2; answers += 1) await session.send('Runtime.evaluate', { expression: '1' });
+    await taken.wait();
+    await settled.wait();
     pause.release();
     await key;
-    expect(await page.title(), `the keys the page got; the watch asked for ${asked.join(', ')}`).toBe('Keys: Escape');
+    expect(await page.title(), `the keys the page got; the watch asked for ${asked.join(', ')}`).toBe('Keys: Escape Escape');
   } finally {
+    unfollow();
+    over = true;
+    evidence.release();
     pause.release();
-    for (const socket of sockets) socket.destroy();
-    server.close();
     await context.close();
+    server.close();
   }
 });
 

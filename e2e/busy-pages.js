@@ -27,8 +27,8 @@ export const EMPTY_LOOP = 'setTimeout(function spinForeverForEvidence() { for (;
 export const HUNG_PAGE = '<!doctype html><title>Hung</title><p>Hung</p>';
 export const hungRequest = (port) => `setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', 'http://127.0.0.1:${port}/never', false); request.send(); }, 0)`;
 
-/** The same request with script after it: V8 takes a pause that the debugger asked for meanwhile as soon as the request ends (keyword: input apart from the pause). */
-export const heldThenScript = (port) => `setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', 'http://127.0.0.1:${port}/never', false); try { request.send(); } catch (ended) { /* the test ended it */ } for (let turn = 0; turn < 100000; turn += 1) document.title.length; }, 0)`;
+/** The same request asked again for as long as the server at `port` answers `again`: script that ends only when the server says so, so a pause the debugger asked for is taken in it (keyword: input apart from the pause). */
+export const heldUntilOver = (port) => `setTimeout(() => { let answer; do { const request = new XMLHttpRequest(); request.open('GET', 'http://127.0.0.1:${port}/held', false); request.send(); answer = request.responseText; } while (answer === 'again'); }, 0)`;
 
 /** A page drawn green, and a promise chain that never ends: every answer is a microtask, so the page takes no task and draws no frame (quire#1523). */
 export const GREEN_PAGE = '<!doctype html><title>Green</title><body style="background: green">';
