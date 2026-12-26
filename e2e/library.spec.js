@@ -11,7 +11,7 @@ import {
   openShelf, shelfTitle, shelfBack, emptyTrash, emptyTrashDialog,
   rawMouse, quiet, pinLocalHour,
 } from './helpers.js';
-import { requestsDone } from './quiet.js';
+import { ioDone } from './relaunch.js';
 import { held } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
 
@@ -714,11 +714,12 @@ test('a file handed over by the host is imported', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-/** A file the host handed over has been taken in: the import has ended, no request of it is open, the app has nothing
-    short pending and a frame is drawn, so a second import (the thing the callers look for) would have begun (#985) */
+/** A file the host handed over has been taken in: the import has ended, no request, write or call of the device's files is
+    open, the app has nothing short pending and a frame is drawn, so a second import (the thing the callers look for) would
+    have begun (#985, quire#1523) */
 async function handedOver(page) {
   await importEnded(page);
-  await requestsDone(page);
+  await ioDone(page);
   await quiet(page);
 }
 
