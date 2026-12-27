@@ -356,6 +356,50 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     expect(errors).toEqual([]);
   });
 
+  // quire#1539, keyword: render-slice: the chapter in the page is given up when another takes its place, so a chapter that cannot be read (its
+  // XML is not well formed, a paragraph never closed) takes nothing from it: neither its rest nor the place a scrub made in it is for
+  const unreadSecond = title => book(title, [manyParagraphsChapter(SHORT_PARAGRAPHS), { body: '<h1>Second</h1><p>A paragraph never closed.' }]);
+  const jumpToUnread = async (page, slow) => {
+    await control(page, 'Contents').click();
+    const contents = dialog(page, 'Contents');
+    await contents.getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Chapter 2', exact: true }).click();
+    await slow(page.getByRole('alert')).toContainText('Chapter 2 of this book could not be read');
+    await expect.soft(indicator(page), 'no count of pages is stated while the chapter is held open').not.toHaveText(/ of \d+ in chapter|% of chapter/);
+  };
+
+  test('a jump to a chapter that fails to load while the rest of the chapter is held open does not cut the chapter short', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, unreadSecond('Short Unread'), slow, {
+      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+        await page.keyboard.press('t');
+        await jumpToUnread(page, slow);
+      },
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test('a scrub to the middle of the chapter lands there after a jump to a chapter that fails to load, both made while the rest is held open', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, unreadSecond('Short Scrubbed'), slow, {
+      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+        await page.keyboard.press('t');
+        const box = await page.getByRole('slider', { name: 'Place in book' }).boundingBox();
+        await rawMouse(page, 'move', box.x + box.width * 0.5, box.y + box.height / 2);
+        await rawMouse(page, 'down');
+        await rawMouse(page, 'up');
+        await jumpToUnread(page, slow);
+      },
+    });
+    const at = (await where(page)).fraction;
+    expect(at, 'the place is the middle of the chapter').toBeGreaterThan(0.35);
+    expect(at, 'the place is the middle of the chapter').toBeLessThan(0.65);
+    expect(errors).toEqual([]);
+  });
+
   test('the reading settings reset, and put back, while the rest of the chapter is held open do not cut the chapter short', async ({ page }) => {
     test.setTimeout(240000);
     const slow = expect.configure({ timeout: 200000 });
