@@ -6575,7 +6575,12 @@ end
 (* The facing pages asked for: the last alone is shown, none once the page is alone or another's (keyword: spread-in-place) *)
 val _facing_asked = ref<int>(0)
 
+(* The page put in a spread has no page beside it yet: it was not loaded while a jump to another chapter was under way
+   (_facing_owed_load; keyword: spread-in-place, quire#1545) *)
+val _facing_owed = ref<bool>(false)
+
 fn _facing_ask (): int = let
+  val () = !_facing_owed := false
   val () = _size_put(_facing_size, NoViewport())
   val () = !_facing_asked := !_facing_asked + 1
 in !_facing_asked end
@@ -7545,8 +7550,10 @@ fn _settle_start (anchor: Int): void = let
   val () = !_settling := true
 in _settle(!_settle_generation, 12) end
 
-(* A jump begins: its token, which only the latest jump's landing holds *)
-fn _jump_begin (): int = let
+(* A jump begins: its token, which only the latest jump's landing holds. Each says whether a render it makes is in slices, so that
+   what an earlier jump said, whose chapter was held and not rendered, is not this one's (keyword: render-slice) *)
+fn _jump_begin (sliced: bool): int = let
+  val () = !_slice_wanted := sliced
   val () = !_jump_token := !_jump_token + 1
   val () = !_jump_open := true
   val () = !_jump_wish := ~1
@@ -7598,9 +7605,8 @@ fn _land_delta (delta: Int): void =
    the load went *)
 fn _goto_relaid (chapter: Int, page: Int, anchor: Int, relaid: bool): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
-  val token = _jump_begin()
   (* the chapter at its first page is made in slices (keyword: render-slice) *)
-  val () = !_slice_wanted := true
+  val token = _jump_begin(true)
   val () = !_mark_node := ~1
   val () = !_part_wanted := ~1
 in
@@ -7642,7 +7648,7 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
     val () = _fragment_put(FragmentSome(fragment, fragment_len))
     val () = !_fragment_node := ~1
     val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
-    val token = _jump_begin()
+    val token = _jump_begin(false)
   in
     $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
       val () = _fragment_put(FragmentNone())
@@ -7659,20 +7665,35 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
     end)
   end
 
+(* The page beside the one put in a spread, when it is still owed: a load of another chapter under way replaces this page and loads its own
+   page beside; one loaded now would be of that load, and its files put on the new page's elements (keyword: spread-in-place) *)
+fn _facing_owed_load (chapter: Int): void =
+  if ~(!_facing_owed) then ()
+  else if chapter <= 0 then ()
+  else if (if !_jump_open then !_chapter_asked <> chapter else false) then ()
+  else let
+    val () = !_facing_owed := false
+  in $P.finish<load_outcome>(_facing_beside(book_serial(), chapter - 1, !_load_generation), llam(_) => ()) end
+
+(* The chapter of a jump could not be shown: the page the reader was on, shown again (a drag may have moved it) with the page beside
+   it, and the banner says why *)
+fn _jump_failed (): void = let
+  val () = (case+ reading_get() of
+    | @(page, page_count, chapter, chapter_count) =>
+      if chapter > 0 then let
+        val () = _show_page(page, page_count, chapter, chapter_count)
+      in _facing_owed_load(chapter) end else ())
+in notice_say_part(!_chapter_asked) end
+
 (* Ends a jump (or a turn into another chapter): when the chapter could
-   not be shown, the reader stays on the page it was on, shown again (a
-   drag may have moved it), never a blank one, and the banner says why *)
+   not be shown, the reader stays on the page it was on, never a blank
+   one (_jump_failed) *)
 fn _jump_checked (jumping: $P.promise(load_outcome, $P.Chained)): void = let
   (* a jump is no turn: one under way ends where it was going *)
   val () = _turn_settle()
 in
   $P.finish<load_outcome>(jumping, llam(result) =>
-    if load_shown(result) then ()
-    else let
-      val () = (case+ reading_get() of
-        | @(page, page_count, chapter, chapter_count) =>
-          if chapter > 0 then _show_page(page, page_count, chapter, chapter_count) else ())
-    in notice_say_part(!_chapter_asked) end)
+    if load_shown(result) then () else _jump_failed())
 end
 
 (* A turn (number) into another chapter, as _jump_checked ends a jump:
@@ -7684,10 +7705,7 @@ fn _turn_jump (number: int, jumping: $P.promise(load_outcome, $P.Chained)): void
     if load_shown(result) then _turn_go(number)
     else let
       val () = _turn_lift(number)
-      val () = (case+ reading_get() of
-        | @(page, page_count, chapter, chapter_count) =>
-          if chapter > 0 then _show_page(page, page_count, chapter, chapter_count) else ())
-    in notice_say_part(!_chapter_asked) end)
+    in _jump_failed() end)
 
 (* The positions jumped away from (a contents entry, a link, a search
    result), the latest first: the back button returns to them *)
@@ -7824,9 +7842,8 @@ end
 (* Loads a chapter and shows its page at a thousandth of it *)
 fn _goto_part (chapter: Int, thousandth: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
-  val token = _jump_begin()
   val () = !_part_wanted := ~1
-  val () = !_slice_wanted := true
+  val token = _jump_begin(true)
 in
   $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
     val @(wish, delta) = _jump_land(token)
@@ -7931,12 +7948,8 @@ fn _spread_in_place (): void = case+ reading_get() of
       val () = _layout_measured(true)
       val () = (if _paired() then _held_drop() else ())
       val () = _show_target(0, ~1)
-    in
-      (* a load of another chapter under way replaces this page and loads its own page beside: one loaded now would be of that load, and
-         its files put on the new page's elements (keyword: spread-in-place) *)
-      if (if !_jump_open then !_chapter_asked <> chapter else false) then ()
-      else _jump_checked(_facing_beside(serial, chapter - 1, !_load_generation))
-    end
+      val () = !_facing_owed := true
+    in _facing_owed_load(chapter) end
 
 (* Lays the chapter out again, keeping the page at its top; anew: a change the held layout's inputs do not name (keyword: layout-held) *)
 fn _relayout (anew: bool): void = let
@@ -9873,12 +9886,7 @@ in
         if load_shown(result) then let val () = _turn_go(turn) in $P.ret<turned>(TurnedChapter()) end
         else let
           val () = _turn_lift(turn)
-          (* as _jump_checked: the page that was shown, and the banner
-             says why *)
-          val () = (case+ reading_get() of
-            | @(page_now, page_count_now, chapter_now, chapter_count_now) =>
-              if chapter_now > 0 then _show_page(page_now, page_count_now, chapter_now, chapter_count_now) else ())
-          val () = notice_say_part(!_chapter_asked)
+          val () = _jump_failed()
         in $P.ret<turned>(NotTurned()) end)
     end
     else let val () = _edge_show(TurnOn()) in $P.ret<turned>(NotTurned()) end
