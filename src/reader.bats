@@ -2392,16 +2392,6 @@ fn _breaks_put (new_cell: breaks_cell): void = let
   val+ ~BreaksCell(old) = cell
 in breaks_free(old) end
 
-(* The entries of the content nodes before limit; the others are given up (keyword: spread-in-place) *)
-fun _breaks_below {count:nat} .<count>. (entries: breaks(count), limit: int): [rest:nat] breaks(rest) =
-  case+ entries of
-  | ~breaks_nil() => breaks_nil()
-  | ~breaks_cons(node, label, label_len, rest) =>
-    if node < limit then breaks_cons(node, label, label_len, _breaks_below(rest, limit))
-    else let
-      val () = $A.free<byte>(label)
-    in _breaks_below(rest, limit) end
-
 (* label[j, label_len) := data[start + j, start + label_len) *)
 fun _copy_span {data_location,label_location:agz}{data_size,label_size:pos}{start,label_len:nat | start + label_len <= data_size; label_len <= label_size}{j:nat | j <= label_len} .<label_len - j>.
   (data: !$A.borrow(byte, data_location, data_size), start: int start, label: !$A.arr(byte, label_location, label_size), label_len: int label_len, j: int j): void =
@@ -2605,6 +2595,13 @@ datatype render_into =
   | IntoFacingBox
 
 val _render_into = ref<render_into>(IntoPage())
+
+(* Whether the chapter being rendered is the page shown, not the one beside it in a spread: what the reader keeps one of for the page
+   (its language, its breaks) is the page's alone, and is written by its render alone (keyword: spread-in-place) *)
+fn _render_shown (): bool = case+ !_render_into of
+  | IntoPage() => true
+  | IntoPageBox() => true
+  | IntoFacingBox() => false
 
 fn _node_id {node:int | node >= ~1} (node: int node): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id_len), int id_len) =
   if node < 0 then (case+ !_render_into of
@@ -3817,7 +3814,7 @@ fn _block_direction {doc_location:agz}{l:agz}{n:pos}{attr_count:nat}{node:nat}
 
 (* An html or body element's language (xml:lang, else lang), when it has
    one, is the page's: the chapter's content goes into the page with no
-   element of its own *)
+   element of its own. That of the page beside is its box's alone *)
 fn _root_lang {doc_location,l:agz}{n:pos}{attr_count:nat}
   (doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), attrs: !$X.xml_attr_list(n, attr_count)): void = let
   var _attr_xml_lang = @[char][8]('x', 'm', 'l', ':', 'l', 'a', 'n', 'g')
@@ -3836,7 +3833,8 @@ in
           val @(lang_frozen, lang_bytes) = $A.freeze<byte>(lang)
           val () = _page_lang(doc, lang_bytes, 0, written)
           val () = $A.drop<byte>(lang_frozen, lang_bytes)
-        in _chapter_lang_put(BookLang($A.thaw<byte>(lang_frozen), written)) end
+          val lang = $A.thaw<byte>(lang_frozen)
+        in if _render_shown() then _chapter_lang_put(BookLang(lang, written)) else $A.free<byte>(lang) end
       else $A.free<byte>(lang)
     end
 end
@@ -4649,7 +4647,7 @@ and _render_node
       (* a note's class replaces the hidden one: both when the publisher hid the note (keyword: publisher hidden) *)
       val () = (if _note_text(data, attrs) then (if marks.1 then _node_attr_literal(doc, content_node, $D.Class, "note-text hidden-by-book")
         else _node_attr_literal(doc, content_node, $D.Class, "note-text")) else ())
-      val () = _break_check(data, attrs, content_node)
+      val () = (if _render_shown() then _break_check(data, attrs, content_node) else ())
       var _tag_ruby = @[char][4]('r', 'u', 'b', 'y')
       val () = (if xml_name_eq(data, name_offset, name_len, _tag_ruby, 4) then _ruby_mark() else ())
       var _tag_a = @[char][1]('a')
@@ -6654,7 +6652,8 @@ val _page_cut = ref<bool>(false)
 (* The facing page is taken out: its boxes are emptied, and all that is kept by the numbers of its content nodes, the ones from
    _page_nodes on, is given up in the same task, the page's own kept; the next facing page has the same numbers. The copy of the
    page in the turn sheet stops loading first, as its URLs are revoked (keyword: stop-media). A table by content node added to
-   the reader is given up here as well as where a chapter is rendered (keyword: spread-in-place) *)
+   the reader is given up here as well as where a chapter is rendered; what is kept once for the page is not written by the page beside
+   (_render_shown; keyword: spread-in-place) *)
 fn _facing_drop (): void = let
   val _ = _facing_ask()
   val () = ui_stop_media("turn-sheet")
@@ -6669,8 +6668,6 @@ fn _facing_drop (): void = let
   val () = _pictures_put(PicturesCell(_pictures_below(pictures, limit)))
   val+ ~LinksCell(links) = _links_take()
   val () = _links_put(LinksCell(_links_below(links, limit)))
-  val+ ~BreaksCell(breaks) = _breaks_take()
-  val () = _breaks_put(BreaksCell(_breaks_below(breaks, limit)))
   val () = !_content_count := limit
   val () = !_part_count := !_page_parts
 in !_chapter_cut := !_page_cut end
