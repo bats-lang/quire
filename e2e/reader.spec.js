@@ -11,8 +11,9 @@ import {
   importFiles, indicator, chapterBody, epubFile, oneColumn, selectText, selectionButton, selectionPick,
   readingSettings, openReadingSettings, expectBarFollows, libraryShown,
   rawMouse, clockNow, pauseClock, expectMoment, touchPath, straight, scrollRested, quiet,
-  indicatorTitled,
+  indicatorTitled, clickControl,
 } from './helpers.js';
+import { holdTexts } from './quiet.js';
 
 const book = (title, n = 3, paras = 20) => ({ title, author: 'Reader Tests', rawChapters: chapters(n, paras) });
 
@@ -1530,6 +1531,37 @@ test('read aloud goes on into the next chapter, from a selection, at the speed a
   await openReadingSettings(page, 'Read aloud');
   await expect(readingSettings(page).getByRole('combobox', { name: 'Reading speed' })).toHaveValue('1.5');
 });
+
+// quire#1538, keyword: load-superseded: the turn into the next chapter is a load like any other, and a jump of the reader's takes its place: reading
+// goes on from the page the jump shows, whichever of the two loads ends first
+for (const [name, first] of [['before the jump lands', 'Second chapter'], ['after the jump landed', 'Third chapter']]) {
+  test(`a jump made while read aloud turns into the next chapter takes the reading with it, that load ending ${name}`, async ({ page }) => {
+    await fakeSpeech(page);
+    const errors = await start(page);
+    const texts = ['First chapter words.', 'Second chapter words.', 'Third chapter words.'];
+    await readBook(page, {
+      title: 'Overtaken', author: 'Reader Tests', storeChapters: false, rawChapters: texts.map(text => ({ body: `<p>${text}</p>` })),
+      toc: ['First', 'Second', 'Third'].map((label, k) => ({ label, href: `chapter${k + 1}.xhtml` })),
+    });
+    const marks = ['Second chapter', 'Third chapter'];
+    const loads = await holdTexts(page, marks);
+    await showChrome(page);
+    await readAloud(page).click();
+    await expect.poll(async () => (await spoken(page)).map(s => s.text)).toEqual([texts[0]]);
+    await page.evaluate(() => window.sentenceSpoken());
+    await loads.held('Second chapter');
+    await clickControl(page, 'Contents');
+    await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Third', exact: true }).click();
+    await loads.held('Third chapter');
+    await loads.letGo(first);
+    await loads.letGo(marks.find(mark => mark !== first));
+    await expect(bookPage(page)).toContainText(texts[2]);
+    await expect.poll(async () => (await spoken(page)).map(s => s.text)).toEqual([texts[0], texts[2]]);
+    await showChrome(page);
+    await expect(readAloud(page)).toHaveAttribute('aria-pressed', 'true');
+    expect(errors).toEqual([]);
+  });
+}
 
 test('without speech in the browser, read aloud is not offered', async ({ page }) => {
   await page.addInitScript(() => { delete window.speechSynthesis; delete window.SpeechSynthesisUtterance; });
