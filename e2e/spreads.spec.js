@@ -8,7 +8,7 @@
 import { test, expect } from './fixtures.js';
 import {
   start, bookPage, dialog, openSettings, fixedLayoutBook, fixedPlace, readFixed, fixedBoxes,
-  readingSettings, openReadingSettings,
+  readingSettings, openReadingSettings, showChrome, control,
 } from './helpers.js';
 import { mediaBooks } from './media-books.js';
 
@@ -256,6 +256,84 @@ for (const [side, name, beside, turns] of [['left', 'Page 2', 'Page 3', 1], ['ri
     expect(errors).toEqual([]);
   });
 }
+
+// What is one for the page (its language, its print page) is the page's while another is beside it, and after
+// (quire#1534, keyword: spread-in-place)
+
+/** Speech that keeps what it is asked to say, in window.spoken, with an English and a French voice */
+async function fakeSpeech(page) {
+  await page.addInitScript(() => {
+    window.spoken = [];
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    const voices = [
+      { name: 'Reader', lang: 'en-US', voiceURI: 'reader-en', default: false },
+      { name: 'Lecteur', lang: 'fr-FR', voiceURI: 'lecteur-fr', default: false },
+    ];
+    let current = null;
+    Object.defineProperty(window, 'speechSynthesis', { value: {
+      getVoices: () => voices,
+      speak(said) { window.spoken.push({ text: said.text, lang: said.lang }); current = said; },
+      cancel() { const said = current; current = null; if (said && said.onerror) said.onerror({ error: 'interrupted' }); },
+      addEventListener() {},
+    } });
+  });
+}
+
+/** What is said first when the page is read aloud; the reading is stopped again */
+async function firstSaid(page) {
+  await page.evaluate(() => { window.spoken = []; });
+  await showChrome(page);
+  await control(page, 'Read aloud').click();
+  await expect.poll(() => page.evaluate(() => window.spoken.length)).toBeGreaterThan(0);
+  const said = await page.evaluate(() => window.spoken[0]);
+  await control(page, 'Read aloud').click();
+  await expect(control(page, 'Read aloud')).toHaveAttribute('aria-pressed', 'false');
+  return said;
+}
+
+for (const [side, name, turns] of [['left', 'Page 2', 1], ['right', 'Page 3', 2]]) {
+  test(`a page is read aloud in its own language with a page in another beside it, and once that is taken out (the ${side} page)`, async ({ page }) => {
+    await page.setViewportSize(PORTRAIT);
+    await fakeSpeech(page);
+    const errors = await start(page);
+    const own = +name.slice(5);
+    const book = besideBook('Languages Beside', number => number === own ? '<p>Hello there reader.</p>' : '<p>Bonjour le monde.</p>');
+    book.rawChapters[5 - own - 1].lang = 'fr';
+    await readFixed(page, book);
+    for (let turn = 0; turn < turns; turn++) await page.keyboard.press('ArrowRight');
+    await expectSides(page, [name]);
+    const inEnglish = { text: 'Hello there reader.', lang: 'en' };
+    expect(await firstSaid(page)).toEqual(inEnglish);
+    await openReadingSettings(page, 'Page');
+    await chooseColumns(page, 'Two');
+    await expectSides(page, ['Page 2', 'Page 3']);
+    // the page beside is hyphenated in its own language
+    await expect(bookPage(page).locator('[lang="fr"]').getByText('Bonjour le monde.')).toBeVisible();
+    await page.keyboard.press('Escape');
+    expect.soft(await firstSaid(page), 'said with the page beside').toEqual(inEnglish);
+    await openReadingSettings(page, 'Page');
+    await chooseColumns(page, 'One');
+    await expectSides(page, [name]);
+    await page.keyboard.press('Escape');
+    expect.soft(await firstSaid(page), 'said once the page beside is taken out').toEqual(inEnglish);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('the footer names the print page of the page shown in a spread that was turned to, not of the page beside it', async ({ page }) => {
+  await page.setViewportSize(PORTRAIT);
+  const errors = await start(page);
+  await readFixed(page, besideBook('Breaks Turned To', number => `<span epub:type="pagebreak" title="${number + 10}"></span>`));
+  await openReadingSettings(page, 'Page');
+  await chooseColumns(page, 'Two');
+  await expectSides(page, ['', 'Page 1']);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowRight');
+  await expectSides(page, ['Page 2', 'Page 3']);
+  expect(await fixedPlace(page)).toEqual({ p: 2, last: 3, t: 5 });
+  await expect(page.getByText(/^ · page \d+ in print$/)).toHaveText(' · page 12 in print');
+  expect(errors).toEqual([]);
+});
 
 test('turned from landscape to portrait and back, the page beside has its audio and video again', async ({ page }) => {
   await page.setViewportSize(LANDSCAPE);
