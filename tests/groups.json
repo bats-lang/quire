@@ -121,6 +121,7 @@
     ],
     "extras": [
       "stability-ruler.spec.js",
+      "reading-ruler-off.spec.js",
       "evidence.spec.js",
       "sync.spec.js",
       "settings.spec.js",
