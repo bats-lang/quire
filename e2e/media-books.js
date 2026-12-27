@@ -13,6 +13,9 @@ const poster = readFileSync(new URL('./media-poster.png', import.meta.url));
 /** What ends the compressed audio of beforeDamaged, for holdTexts to hold it by */
 export const heldAudio = 'The end of the compressed audio.';
 
+/** What ends the chapter of beforeAudio that has the audio, for holdTexts to hold it by */
+export const heldChapter = 'The end of the chapter with the audio.';
+
 export const mediaBooks = {
   media: { valid: true, opts: {
     title: 'Media', author: 'Media', toc: [{ label: 'Media', href: 'chapter1.xhtml' }],
@@ -97,5 +100,15 @@ export const mediaBooks = {
     rawChapters: [
       { body: '<h1>Playing</h1>\n<audio controls="controls" src="audio/clip.mp3">Stored.</audio>\n<audio controls="controls" src="audio/held.mp3">Compressed.</audio>\n<p><a href="chapter2.xhtml">To the damaged chapter</a></p>' },
       { body: '<p>Damaged.</p>' },
+    ] } },
+  /** A chapter before a compressed one that has a stored audio and ends in the words heldChapter */
+  beforeAudio: { valid: true, opts: {
+    title: 'Media after a page', author: 'Media',
+    toc: [{ label: 'Silent', href: 'chapter1.xhtml' }, { label: 'Playing', href: 'chapter2.xhtml' }],
+    storeChapters: false,
+    extraFiles: [{ name: 'audio/clip.mp3', mediaType: 'audio/mpeg', data: clip, store: true }],
+    rawChapters: [
+      { body: '<h1>Silent</h1>\n<p><a href="chapter2.xhtml">To the audio</a></p>' },
+      { body: `<h1>Playing</h1>\n<audio controls="controls" src="audio/clip.mp3">Stored.</audio>\n<p>${heldChapter}</p>` },
     ] } },
 };

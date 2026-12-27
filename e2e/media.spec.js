@@ -24,7 +24,7 @@
 
 import { test, expect } from './fixtures.js';
 import { start, readBook, bookPage, control, toLibrary, indicator } from './helpers.js';
-import { heldAudio, mediaBooks } from './media-books.js';
+import { heldAudio, heldChapter, mediaBooks } from './media-books.js';
 import { holdTexts } from './quiet.js';
 
 test('pub-cmt-mp3, pub-cmt-mp4, pub-cmt-opus (must): an audio or video element has the browser\'s controls and the book\'s file, and nothing plays by itself', async ({ page }) => {
@@ -274,6 +274,57 @@ test('a jump that fails leaves the page its audio, the one shown and the compres
     await expect(element).toHaveAttribute('src', /^blob:/);
     expect(await readable(page, await element.getAttribute('src'))).toBe(true);
   }
+  expect(errors).toEqual([]);
+});
+
+/** Keeps the URLs of audio the page has made and not revoked; answers how many there are */
+async function audioUrlsKept(page) {
+  await page.evaluate(() => {
+    window.liveAudioUrls = new Set();
+    const create = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    URL.createObjectURL = blob => {
+      const url = create.call(URL, blob);
+      if (blob.type.startsWith('audio/')) window.liveAudioUrls.add(url);
+      return url;
+    };
+    URL.revokeObjectURL = url => { window.liveAudioUrls.delete(url); revoke.call(URL, url); };
+  });
+  return () => page.evaluate(() => window.liveAudioUrls.size);
+}
+
+// quire#1552: closing the book did not end the load whose chapter was in the page, so a file read to its end later was given a URL nothing revoked
+for (const failed of [false, true]) {
+  test(`a compressed audio still being read when the book is closed${failed ? ' after a jump that failed' : ''} leaves no URL (quire#1552)`, async ({ page }) => {
+    const errors = await start(page);
+    const texts = await holdTexts(page, [heldAudio]);
+    const liveUrls = await audioUrlsKept(page);
+    await readBook(page, mediaBooks.beforeDamaged.opts);
+    await texts.held(heldAudio);
+    // the stored audio's, so the count sees the app's
+    expect(await liveUrls()).toBe(1);
+    if (failed) {
+      await bookPage(page).getByText('To the damaged chapter').evaluate(link => link.click());
+      await expect(page.getByRole('alert')).toContainText('Chapter 2 of this book could not be read');
+    }
+    await toLibrary(page);
+    expect(await liveUrls()).toBe(0);
+    await texts.letGo(heldAudio);
+    expect(await liveUrls()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('a chapter with an audio still being read when the book is closed is not shown, and leaves no URL (quire#1552)', async ({ page }) => {
+  const errors = await start(page);
+  const texts = await holdTexts(page, [heldChapter]);
+  const liveUrls = await audioUrlsKept(page);
+  await readBook(page, mediaBooks.beforeAudio.opts);
+  await bookPage(page).getByText('To the audio').evaluate(link => link.click());
+  await texts.held(heldChapter);
+  await toLibrary(page);
+  await texts.letGo(heldChapter);
+  expect(await liveUrls()).toBe(0);
   expect(errors).toEqual([]);
 });
 
