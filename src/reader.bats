@@ -699,22 +699,6 @@ val _page_width = ref<int>(0)
 
 
 
-(* Measures a content node: whether it is in the page. The page answers
-   1 for an element it measured and 0 for an id it has no element for (a
-   text node's number), with every measure slot 0, so only 1 is one: a
-   number with no element would otherwise start at the page's left edge,
-   and a place anchored there would be the chapter's first page *)
-fn _measure_node {node:nat} (node: int node): bool = let
-  val @(node_id, node_id_len) = _number_id("c", node, 3)
-  val @(id_frozen, id_bytes) = $A.freeze<byte>(node_id)
-  val measured = $DR.measure(id_bytes, node_id_len)
-  val () = release_bytes(id_frozen, id_bytes)
-in
-  case+ measured of
-  | $DR.Measured() => true
-  | $DR.NoElement() => false
-end
-
 (* The content node at x, y (its number), or -1 *)
 fn _node_at (x: int, y: int): [node:int | node >= ~1] int node =
   case+ $DR.element_at_point(x, y) of
@@ -742,7 +726,7 @@ in if node >= 0 then node else if tries <= 0 then ~1 else _node_down(x, y + 40, 
 
 (* The first of content nodes node to node + more that has an element *)
 fun _first_element {node:nat}{more:nat} .<more>. (node: int node, more: int more): [node:int | node >= ~1] int node =
-  if _measure_node(node) then node
+  if content_measure(node) then node
   else if more <= 0 then ~1
   else _first_element(node + 1, more - 1)
 
@@ -756,7 +740,7 @@ fn _probe_set (): void = let
   val node = _first_element(0, 60)
 in
   if node < 0 then !_probe := ~1
-  else if ~_measure_node(node) then !_probe := ~1
+  else if ~content_measure(node) then !_probe := ~1
   else let
     val () = !_probe := node
   in !_probe_offset := $DR.get_measure_y() - page_top end
@@ -773,7 +757,7 @@ in
     val page_top = $DR.get_measure_y()
     val node = (if node > 0 then node else 0): [node:nat] int node
   in
-    if ~_measure_node(node) then page * _step()
+    if ~content_measure(node) then page * _step()
     else !_probe_offset - ($DR.get_measure_y() - page_top)
   end
 end
@@ -781,7 +765,7 @@ end
 (* Whether a content node starts in [low, high) across the page (down it,
    scrolled): on the page shown, when that is the page's width *)
 fn _starts_in {node:nat} (node: int node, low: int, high: int): bool =
-  if ~_measure_node(node) then false
+  if ~content_measure(node) then false
   else case+ _page_axis() of
   | Down() => let val y = $DR.get_measure_y() in y >= low && y < high end
   (* right to left, a node starts at its right edge *)
@@ -837,7 +821,7 @@ val _part_count = ref<[count:nat] int count>(0)
 (* Whether a content node has a box: an element, and not one that is not
    drawn (display none, as a ruby's rp is, measures 0 by 0) *)
 fn _drawn {node:nat} (node: int node): bool =
-  if ~_measure_node(node) then false
+  if ~content_measure(node) then false
   else $DR.get_measure_w() > 0 || $DR.get_measure_h() > 0
 
 (* The first of content nodes node to node + more that is drawn; -1 when
@@ -920,7 +904,9 @@ fn _anchor_now (): [node:int | node >= ~1] int node =
     val down = (case+ _page_axis() of Down() => true | Across() => false | AcrossBack() => false): bool
     val low = (if down then page_top - 1 else page_left - 1): int
     val high = (if down then page_top + page_height else page_left + page_width): int
-    val count = !_content_count
+    (* the nodes held back start on no page yet (keyword: rest-held) *)
+    val held = content_held_from()
+    val count = (if held < 0 then !_content_count else if held < !_content_count then held else !_content_count): [count:nat] int count
     val first = _first_on_or_after(0, count, low, high, ~1)
   in
     if first >= 0 then
@@ -964,7 +950,7 @@ in if screen <= 0 then 0 else if screen >= page_count then page_count - 1 else s
    the first when the node is not in the chapter *)
 fn _node_down_by {node:int} (node: int node, current: Int): @(Int, Int) =
   if node < 0 then @(~1, 0)
-  else if ~_measure_node(node) then @(~1, 0)
+  else if ~content_measure(node) then @(~1, 0)
   else let
     val node_top = $DR.get_measure_y()
     val () = _measure_literal("page")
@@ -975,18 +961,27 @@ fn _node_down_by {node:int} (node: int node, current: Int): @(Int, Int) =
     val offset = _scroll_top(current) + (node_top - page_top)
   in @((if offset > 0 then offset else 0), bottom) end
 
+(* The page of the chapter's page_count a content node is on: none when it is not in the chapter, or not yet (keyword: rest-held) *)
+datavtype node_page (page_count:int) =
+  | {page:nat | page < page_count} NodeOnPage(page_count) of int page
+  | NodeOnNone(page_count)
+
 (* The page, of the chapter's page_count, that a content node is on (the page
-   shown now is current); current when it is not in the chapter *)
-fn _page_of_node {page_count:pos}{current:nat | current < page_count}{node:nat} (node: int node, page_count: int page_count, current: int current): [page:nat | page < page_count] int page =
+   shown now is current) *)
+fn _page_of_node {page_count:pos}{current:nat | current < page_count}{node:nat} (node: int node, page_count: int page_count, current: int current): node_page(page_count) =
   if _scrolled() then let
     val @(offset, bottom) = _node_down_by(node, current)
-  in if offset < 0 then current else _screen_at(offset, bottom, page_count) end
+  in if offset < 0 then NodeOnNone() else NodeOnPage(_screen_at(offset, bottom, page_count)) end
   (* set vertically, the page it starts on, whole pages down *)
   else if _is_vertical() then let
     val @(offset, _) = _node_down_by(node, current)
-    val page = (if offset < 0 then current else offset / _step()): Int
-  in if page < 0 then 0 else if page >= page_count then page_count - 1 else page end
-  else if ~_measure_node(node) then current
+  in
+    if offset < 0 then NodeOnNone()
+    else let
+      val page = offset / _step()
+    in if page < 0 then NodeOnPage(0) else if page >= page_count then NodeOnPage(page_count - 1) else NodeOnPage(page) end
+  end
+  else if ~content_measure(node) then NodeOnNone()
   else let
     val node_left = $DR.get_measure_x()
     val node_right = node_left + $DR.get_measure_w()
@@ -994,7 +989,7 @@ fn _page_of_node {page_count:pos}{current:nat | current < page_count}{node:nat} 
     val page_left = $DR.get_measure_x()
     val page_width = $DR.get_measure_w()
   in
-    if page_width <= 0 then current
+    if page_width <= 0 then NodeOnPage(current)
     else let
       (* within a pixel or two of the page's edge is on it, as _anchor_now
          takes a node there (columns can fall between pixels); right to
@@ -1007,7 +1002,7 @@ fn _page_of_node {page_count:pos}{current:nat | current < page_count}{node:nat} 
       (* whole pages from the one shown, rounded down *)
       val pages_away = (if distance >= 0 then distance / page_width else ~((page_width - 1 - distance) / page_width)): Int
       val page = current + pages_away
-    in if page < 0 then 0 else if page >= page_count then page_count - 1 else page end
+    in if page < 0 then NodeOnPage(0) else if page >= page_count then NodeOnPage(page_count - 1) else NodeOnPage(page) end
   end
 
 (* The content node at the top of the page last shown: what a new
@@ -2447,7 +2442,7 @@ fun _break_at {count:nat}{page_count:pos}{current:nat | current < page_count} .<
   case+ break_list of
   | breaks_nil() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
   | @breaks_cons(node, label, label_len, rest) =>
-    if _page_of_node(node, page_count, current) <= current then let
+    if (case+ _page_of_node(node, page_count, current) of ~NodeOnPage(page) => page <= current | ~NodeOnNone() => false) then let
       val copy = $A.alloc<byte>(label_len + 1)
       val () = _label_to(label, copy, 0, label_len, 0)
       val copy_len = label_len
@@ -2843,10 +2838,9 @@ fn _text_into {doc_location,l:agz}{n:pos}{node:nat}{offset,text_len:nat | offset
    time that grows with the square of the columns (a megabyte of one word
    at 390 px: 17 s a frame; the same text as blocks of 64 KiB: 1 s), so no
    run is longer than one piece (#423) *)
-(* A cut text's later pieces are held back (run-later) from node _fill_next on (-1 none) and shown together in one slice; _slice_budget: the nodes a
+(* A cut text's later pieces are held back (run-later) from node content_held_from() on and shown together in one slice; _slice_budget: the nodes a
    slice makes (keyword: pieces-held) *)
 val _slice_budget = ref<int>(~1)
-val _fill_next = ref<Int>(~1)
 
 (* The cut texts of the chapter shown, the last first: each one's first content node and how many pieces it has (keyword: pieces-held) *)
 datavtype cut_texts(int) =
@@ -3001,13 +2995,13 @@ fn _rest_hold (anchor: Int): void =
   else let
     val piece = _pieces_hold(anchor)
     val child = _children_hold(anchor)
-  in !_fill_next := (if piece < 0 then child else if child < 0 then piece else if piece < child then piece else child) end
+  in content_held_set(if piece < 0 then child else if child < 0 then piece else if piece < child then piece else child) end
 
 (* What is held back is shown, all in one change of style, so the browser lays the chapter out once for it (keyword: rest-held) *)
 fn _held_show (): void = let
-  val () = _pieces_from(!_fill_next, false)
+  val () = _pieces_from(content_held_from(), false)
   val () = ui_clear("style-held")
-in !_fill_next := ~1 end
+in content_held_set(~1) end
 
 fun _text_spans {doc_location,l:agz}{n:pos}{cs:$A.cells}{parent:int | parent >= ~1}{offset,text_len:nat | offset + text_len <= n} .<text_len>.
   (taken: TEXT_TAKEN(cs, n) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), parent: int parent, offset: int offset, text_len: int text_len, split: bool, later: bool)
@@ -3023,11 +3017,11 @@ in
     val (cut_proof | cut) = cut_find(bytes, offset, text_len)
     val () = !_chapter_cut := true
     (* the pieces after this one are held back when a slice makes it and none are held yet (keyword: pieces-held) *)
-    val held = (if later then false else if !_slice_budget < 0 then false else !_fill_next < 0): bool
+    val held = (if later then false else if !_slice_budget < 0 then false else content_held_from() < 0): bool
     val () = (if later then _node_attr_literal(doc, node, $D.Class, "run-later") else _node_attr_literal(doc, node, $D.Class, "run"))
     val () = _text_into(doc, node, data, offset, cut)
     val (rest | count) = _text_spans(taken | doc, data, bytes, parent, offset + cut, text_len - cut, true, later || held)
-    val () = (if held then !_fill_next := node + 1 else ())
+    val () = (if held then content_held_set(node + 1) else ())
   in (PIECES_more(cut_proof, rest) | count + 1) end
 end
 
@@ -4689,7 +4683,7 @@ and _render_body_nodes
   | $X.xml_nodes_cons(node, rest) =>
     if index < !_slice_skip then _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1)
     (* a slice stops after the body child whose text held pieces back: those are the next slices' (keyword: pieces-held) *)
-    else if (if !_slice_budget >= 0 then (!_slice_made >= !_slice_budget || !_fill_next >= 0) else false) then let
+    else if (if !_slice_budget >= 0 then (!_slice_made >= !_slice_budget || content_held_from() >= 0) else false) then let
       val () = !_slice_next := index
     in found end
     else let
@@ -6831,7 +6825,7 @@ fn _render_pending_free (pending: render_pending): void =
       val () = outside_sink_close()
       val () = !_count_pending := false
       val () = !_slice_next := ~1
-      val () = !_fill_next := ~1
+      val () = content_held_set(~1)
       val () = $X.free_nodes(nodes)
       val () = $A.cborrow_view_drop(frozen, bytes)
       val () = $A.cborrow_drop(frozen, cells)
@@ -6991,10 +6985,10 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = !_slice_made := 0
                   val () = !_slice_skip := 0
                   val () = !_slice_next := ~1
-                  val () = !_fill_next := ~1
+                  val () = content_held_set(~1)
                   val () = !_slice_resuming := false
                   val found = _render_nodes(taken, outside_own | doc, xhtml_bytes, xhtml_cells, xhtml_size, as_outside, ~1, nodes, images_nil(), fragment)
-                  val stopped = (!_slice_next >= 0 || !_fill_next >= 0): bool
+                  val stopped = (!_slice_next >= 0 || content_held_from() >= 0): bool
                   val () = !_render_into := IntoPage()
                   val () = _fragment_put(fragment)
                   val () = $D.destroy(doc)
@@ -7276,7 +7270,9 @@ fn _show_target (page: Int, anchor: Int): void =
         if offset < 0 then _show_page(current, page_count, chapter, chapter_count)
         else _show_page_down(_screen_at(top, bottom, page_count), page_count, chapter, chapter_count, (if top < bottom then top else bottom))
       end
-      else _show_page(_page_of_node(anchor, page_count, current), page_count, chapter, chapter_count))
+      else (case+ _page_of_node(anchor, page_count, current) of
+        | ~NodeOnPage(anchor_page) => _show_page(anchor_page, page_count, chapter, chapter_count)
+        | ~NodeOnNone() => _show_page(current, page_count, chapter, chapter_count)))
     else if page < 0 then _show_page(page_count - 1, page_count, chapter, chapter_count)
     else if page >= page_count then _show_page(page_count - 1, page_count, chapter, chapter_count)
     else _show_page(page, page_count, chapter, chapter_count)
@@ -7336,7 +7332,7 @@ fn _recount_as (whole: bool): void =
             (* the node the reader was taken to, if it is no longer on
                the page shown *)
             val moved = (if anchor < 0 then false else if page >= page_count then false
-              else _page_of_node(anchor, page_count, page) <> page): bool
+              else (case+ _page_of_node(anchor, page_count, page) of ~NodeOnPage(node_page) => node_page <> page | ~NodeOnNone() => false)): bool
           in
             if count_now <= 0 then ()
             (* opening, laid out as when the place was kept (its face
@@ -7408,7 +7404,7 @@ in () end
 fn _rest_show (): void =
   if ~(!_count_pending) then ()
   else let
-    val () = (if !_fill_next < 0 then () else _held_show())
+    val () = (if content_held_from() < 0 then () else _held_show())
   in _chapter_whole() end
 
 (* One slice of the chapter rendered in slices: answers 1 when more are to come, 0 when the chapter is all in the page (or there is none, or a
@@ -7427,7 +7423,7 @@ in
     in 0 end
     else let
       (* the pieces held back are shown first, in a slice of their own; the body children follow (keyword: pieces-held) *)
-      val held = !_fill_next
+      val held = content_held_from()
       val walked = (held < 0): bool
       val () = (if held < 0 then let
           val _ = outside_sink_reopen()
@@ -7440,7 +7436,7 @@ in
         in _load_images(serial, file_size, name_offset, dir_len, bytes, size, found, generation, chapter_index) end
         else _held_show())
     in
-      if (!_slice_next >= 0 || !_fill_next >= 0) then let
+      if (!_slice_next >= 0 || content_held_from() >= 0) then let
         val () = (if walked then outside_sink_close() else ())
         val () = (if !_slice_next >= 0 then !_slice_skip := !_slice_next else ())
       in
@@ -7479,7 +7475,7 @@ fn _complete_now (): void = if !_count_pending then _slice_all(100000000) else (
 (* Slices, one after another with no task between them, until the chapter in the page holds the node (content node number) *)
 fun _slice_to_node {fuel:nat} .<fuel>. (fuel: int fuel, node: Int): void =
   if fuel <= 0 then ()
-  else if !_count_pending && (!_content_count <= node || (!_fill_next >= 0 && !_fill_next <= node)) then (if _slice_run() > 0 then _slice_to_node(fuel - 1, node) else ())
+  else if !_count_pending && (!_content_count <= node || (content_held_from() >= 0 && content_held_from() <= node)) then (if _slice_run() > 0 then _slice_to_node(fuel - 1, node) else ())
   else ()
 
 (* The same until the page is laid out, from the first slice, to a page (from 0) *)
@@ -7505,7 +7501,7 @@ val _frame_asked = ref<int>(0)
 (* The slices after the first, each in a task of its own: the browser paints and answers input between them. The pieces held back are one
    long layout, so they wait for the frame that shows the place, or FRAME_LATE_MS where none comes (a hidden page) (keyword: pieces-held) *)
 fun _slice_tick {fuel:nat} .<fuel, 1>. (fuel: int fuel): void =
-  if !_fill_next < 0 then _slice_step(fuel)
+  if content_held_from() < 0 then _slice_step(fuel)
   else let
     val number = !_frame_asked + 1
     val () = !_frame_asked := number
@@ -7960,7 +7956,7 @@ in
       val made = ~(!_count_pending): bool
       val () = (if made then _rest_hold(anchor) else ())
       val () = !_count_pending := true
-      val whole = made && !_fill_next < 0
+      val whole = made && content_held_from() < 0
     in
       case+ reading_get() of
       | @(_, _, chapter, _) =>
@@ -10571,11 +10567,10 @@ implement reader_node_place (node) = let
   val node = g1ofg0(node)
 in
   if node < 0 then NotInChapter()
-  else if ~_measure_node(node) then NotInChapter()
   else case+ reading_get() of
-    | @(page, page_count, _, _) => let
-        val node_page = _page_of_node(node, page_count, page)
-      in if node_page < page then BeforePage() else if node_page > page then AfterPage() else OnPage() end
+    | @(page, page_count, _, _) => (case+ _page_of_node(node, page_count, page) of
+      | ~NodeOnNone() => NotInChapter()
+      | ~NodeOnPage(node_page) => if node_page < page then BeforePage() else if node_page > page then AfterPage() else OnPage())
 end
 
 (* Shows the page content node node is on, when it is not the one shown *)
@@ -10584,10 +10579,10 @@ implement reader_show_node (node) = let
   val node = g1ofg0(node)
 in
   if node < 0 then ()
-  else if ~_measure_node(node) then ()
   else case+ reading_get() of
-    | @(page, page_count, _, _) =>
-      if _page_of_node(node, page_count, page) = page then () else _show_target(page, node)
+    | @(page, page_count, _, _) => (case+ _page_of_node(node, page_count, page) of
+      | ~NodeOnNone() => ()
+      | ~NodeOnPage(node_page) => if node_page = page then () else _show_target(page, node))
 end
 
 (* The promise of the next page shown: it resolves once one is. A

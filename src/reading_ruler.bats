@@ -161,16 +161,7 @@ fn _node_at (x: int, y: int): ruler_node =
 (* Reading ruler: where offset of content node node is, in the measure slots *)
 fn _character_place {node:int} (node: int node, offset: int): bool =
   if node < 0 then false
-  else let
-    val @(id, id_len) = nid_pad3("c", node)
-    val @(id_frozen, id_bytes) = $A.freeze<byte>(id)
-    val measured = $DR.measure_text_offset(id_bytes, id_len, offset)
-    val () = release_bytes(id_frozen, id_bytes)
-  in
-    case+ measured of
-    | $DR.Measured() => true
-    | $DR.NoElement() => false
-  end
+  else content_measure_text(node, offset)
 
 (* Reading ruler: the line it is on, kept for the next time *)
 val _placed = ref<bool>(false)
