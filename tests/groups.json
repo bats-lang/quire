@@ -127,6 +127,7 @@
       "raw-mouse.spec.js",
       "evidence.spec.js",
       "stability-ruler.spec.js",
+      "reading-ruler-off.spec.js",
       "book-css-themes.spec.js",
       "book-css-first-letter.spec.js",
       "book-css-settings.spec.js",
