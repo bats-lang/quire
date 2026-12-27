@@ -12,7 +12,7 @@ import {
   readingSettings, openReadingSettings, framesPassed,
   clickControl,
 } from './helpers.js';
-import { holdTexts, timersDrained } from './quiet.js';
+import { holdTexts, markedSheet, timersDrained } from './quiet.js';
 
 const CLIP = 0.6;
 /** A poll every 20 ms: expect.poll's own backs off to a second, longer
@@ -258,6 +258,41 @@ for (const [name, lands, first, says] of [
     if (!(await control(page, 'Previous page').isVisible())) await page.keyboard.press('t');
     await expect(readAloud(page)).toHaveAttribute('aria-pressed', says ? 'true' : 'false');
     expect(await seen(page), 'nothing of the chapter the jump took the place of').toEqual([words[0], ...(says ? [says] : [])]);
+    expect(errors).toEqual([]);
+  });
+}
+
+// the same once the next chapter's text is in the page and its style sheet is read: what is read is the phrase of the page the jump shows, not the first of its chapter
+for (const [name, first] of [['before the jump lands', 'Slow second'], ['after the jump landed', 'Deep narrated words.']]) {
+  test(`a jump made while the style sheet of the narration's next chapter is read takes the narration with it, the sheet ending ${name}`, async ({ page }) => {
+    const errors = await start(page);
+    const long = 60;
+    const deep = 'Deep narrated words.';
+    const lines = tag => Array.from({ length: 60 }, (_, k) => `<p>${tag} line ${k + 1}.</p>`).join('');
+    const sheet = markedSheet('second.css', 'Slow second');
+    await readBook(page, {
+      title: 'Overtaken Sheet', author: 'Narration Tests', storeChapters: false,
+      rawChapters: [
+        { body: '<p id="w1">Chapter one first words.</p>', overlay: smil(1, [{ id: 'w1', seconds: CLIP }], { audio: 'audio/chapter1.wav' }) },
+        { body: '<p id="w2">Chapter two first words.</p>', head: sheet.head, overlay: smil(2, [{ id: 'w2', seconds: long }], { audio: 'audio/chapter2.wav' }) },
+        { body: `<p id="w3">Chapter three first words.</p>${lines('Early')}<p id="w4">${deep}</p>${lines('Late')}`,
+          overlay: smil(3, [{ id: 'w3', seconds: long / 2 }, { id: 'w4', seconds: long / 2 }], { audio: 'audio/chapter3.wav' }) },
+      ],
+      toc: [{ label: 'First', href: 'chapter1.xhtml' }, { label: 'Third part', href: 'chapter3.xhtml#w4' }],
+      extraFiles: [sheet.file, ...[CLIP, long, long].map((seconds, k) => ({ name: `audio/chapter${k + 1}.wav`, data: silentWav(seconds), mediaType: 'audio/wav', store: true }))],
+    });
+    const loads = await holdTexts(page, ['Slow second', deep]);
+    await watchMarks(page);
+    await press(page, 'Read aloud');
+    await loads.held('Slow second');
+    await clickControl(page, 'Contents');
+    await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Third part', exact: true }).click();
+    await loads.held(deep);
+    await loads.letGo(first);
+    await loads.letGo(['Slow second', deep].find(mark => mark !== first));
+    await expect.poll(() => marked(page), FAST).toBe(deep);
+    await expect.poll(async () => (await audio(page)).paused).toBe(false);
+    expect(await seen(page), 'neither the chapter the jump took the place of nor the first page of its own').toEqual(['Chapter one first words.', deep]);
     expect(errors).toEqual([]);
   });
 }

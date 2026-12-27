@@ -8,11 +8,11 @@ import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import {
   importFiles, epubFile, start, readBook, toLibrary, openBook, selectText, dialog, libraryMenu, menuItem, reload, rawFile, bookPage, card,
-  librarySettings, settingsButton, settingsScreen, exportedBackup, restoreInput, place, indicator,
+  librarySettings, settingsButton, settingsScreen, exportedBackup, restoreInput, place, indicator, clickControl,
 } from './helpers.js';
 import { createStardict } from './create-stardict.js';
 import { book as sharedBook, NOON, minutesLater, stores, sync, clockFixed, unexpected, closeSync } from './sync-devices.js';
-import { holdTexts } from './quiet.js';
+import { holdTexts, markedSheet } from './quiet.js';
 import { refuseWrites } from './legacy-library.js';
 
 const english = {
@@ -231,6 +231,44 @@ test('Go to opens the book at the place of the lookup, a book left before it was
   await loads.held(FIRST);
   await loads.letGo('Slowly read');
   await loads.letGo(FIRST);
+  await expect(bookPage(page)).toContainText('Perspicacious readers keep notes.');
+  expect((await place(page)).ch).toBe(2);
+  expect(errors).toEqual([]);
+});
+
+// the same with both books gone to by their words, the first one's text in the page and its style sheet being read
+test('Go to opens the book at the place of the lookup, the style sheet of a book gone to before still being read', async ({ page }) => {
+  const errors = await start(page);
+  await importDictionary(page, english, 'en');
+  const fill = '<p>lorem ipsum dolor sit amet</p>'.repeat(10);
+  const sheet = markedSheet('first.css', 'Slow first');
+  const goToChapter = async (ch, texts) => {
+    await clickControl(page, 'Contents');
+    await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: `Chapter ${ch}`, exact: true }).click();
+    await expect(bookPage(page)).toContainText(texts[ch - 1]);
+    await expect.poll(async () => (await place(page)).ch).toBe(ch);
+  };
+  const lookedUp = async (title, texts, ch, word, more = {}) => {
+    await readBook(page, { title, author: 'V', language: 'en', storeChapters: false, rawChapters: texts.map((words, k) => ({ body: `<p>${words}</p>${fill}`, ...(k ? {} : more.chapter) })), extraFiles: more.files || [] });
+    await goToChapter(ch, texts);
+    await selectText(page, 0, word.length);
+    await lookUpHere(page).click();
+    await expect(entry(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await goToChapter(1, texts);
+    await toLibrary(page);
+  };
+  await lookedUp('Gone First', ['First begins.', 'First goes on.', 'Serendipity found me.'], 3, 'Serendipity', { chapter: { head: sheet.head }, files: [sheet.file] });
+  await lookedUp('Gone Second', ['Second begins.', 'Perspicacious readers keep notes.', 'Second ends.'], 2, 'Perspicacious');
+  const loads = await holdTexts(page, ['Slow first', 'Second begins']);
+  await openWords(page);
+  await row(page, 'Serendipity').getByRole('button', { name: 'Go to' }).click();
+  await loads.held('Slow first');
+  await openWordsFromReader(page);
+  await row(page, 'Perspicacious').getByRole('button', { name: 'Go to' }).click();
+  await loads.held('Second begins');
+  await loads.letGo('Slow first');
+  await loads.letGo('Second begins');
   await expect(bookPage(page)).toContainText('Perspicacious readers keep notes.');
   expect((await place(page)).ch).toBe(2);
   expect(errors).toEqual([]);

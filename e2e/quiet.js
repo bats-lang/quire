@@ -186,3 +186,9 @@ export async function holdTexts(page, marks) {
     },
   };
 }
+
+/** A style sheet holdTexts can hold by its mark: the head of a chapter that links it, and the file for the book's extraFiles (deflated, as a chapter is) */
+export const markedSheet = (name, mark) => ({
+  head: `<link rel="stylesheet" type="text/css" href="${name}"/>`,
+  file: { name, mediaType: 'text/css', data: Buffer.from(`/* ${mark} */ p { color: #123456; }\n`.repeat(5)) },
+});

@@ -11,9 +11,9 @@ import {
   importFiles, indicator, chapterBody, epubFile, oneColumn, selectText, selectionButton, selectionPick,
   readingSettings, openReadingSettings, expectBarFollows, libraryShown,
   rawMouse, clockNow, pauseClock, expectMoment, touchPath, straight, scrollRested, quiet,
-  indicatorTitled, clickControl,
+  indicatorTitled, clickControl, fixedLayoutBook, readFixed,
 } from './helpers.js';
-import { holdTexts } from './quiet.js';
+import { holdTexts, markedSheet, timersDrained } from './quiet.js';
 
 const book = (title, n = 3, paras = 20) => ({ title, author: 'Reader Tests', rawChapters: chapters(n, paras) });
 
@@ -1559,6 +1559,75 @@ for (const [name, first] of [['before the jump lands', 'Second chapter'], ['afte
     await expect.poll(async () => (await spoken(page)).map(s => s.text)).toEqual([texts[0], texts[2]]);
     await showChrome(page);
     await expect(readAloud(page)).toHaveAttribute('aria-pressed', 'true');
+    expect(errors).toEqual([]);
+  });
+}
+
+// the same turn once the next chapter's text is in the page and its style sheet is read: the reading goes on from the page of the jump, not from that chapter
+// nor from the first page of the jump's
+for (const [name, first] of [['before the jump lands', 'Slow second'], ['after the jump landed', 'Deep in the third.']]) {
+  test(`a jump made while the style sheet of read aloud's next chapter is read takes the reading with it, the sheet ending ${name}`, async ({ page }) => {
+    await fakeSpeech(page);
+    const errors = await start(page);
+    const texts = ['First chapter words.', 'Second chapter words.'];
+    const lines = tag => Array.from({ length: 60 }, (_, k) => `<p>${tag} line ${k + 1}.</p>`).join('');
+    const sheet = markedSheet('second.css', 'Slow second');
+    await readBook(page, {
+      title: 'Overtaken Sheet', author: 'Reader Tests', storeChapters: false, extraFiles: [sheet.file],
+      rawChapters: [{ body: `<p>${texts[0]}</p>` }, { body: `<p>${texts[1]}</p>`, head: sheet.head }, { body: `${lines('Early')}<p id="part">Deep in the third.</p>${lines('Late')}` }],
+      toc: [{ label: 'First', href: 'chapter1.xhtml' }, { label: 'Third part', href: 'chapter3.xhtml#part' }],
+    });
+    const marks = ['Slow second', 'Deep in the third.'];
+    const loads = await holdTexts(page, marks);
+    await showChrome(page);
+    await readAloud(page).click();
+    await expect.poll(async () => (await spoken(page)).map(s => s.text)).toEqual([texts[0]]);
+    await page.evaluate(() => window.sentenceSpoken());
+    await loads.held('Slow second');
+    await clickControl(page, 'Contents');
+    await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Third part', exact: true }).click();
+    await loads.held('Deep in the third.');
+    await loads.letGo(first);
+    await loads.letGo(marks.find(mark => mark !== first));
+    await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(1);
+    await timersDrained(page);
+    const said = (await spoken(page)).map(s => s.text);
+    const shown = await visibleText(page);
+    expect(shown, 'the page the jump was going to').toContain('Deep in the third.');
+    expect(said).not.toContain(texts[1]);
+    expect(shown, 'what is said is on the page shown').toContain(said[1]);
+    expect(said).toHaveLength(2);
+    expect(errors).toEqual([]);
+  });
+}
+
+// a spread's facing page is a third wait of its load, after the page is laid out
+for (const [name, first] of [['before the jump lands', 'Page three'], ['after the jump landed', 'Page four']]) {
+  test(`a jump made while the facing page of read aloud's next spread is read takes the reading with it, that page ending ${name}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await fakeSpeech(page);
+    const errors = await start(page);
+    const texts = ['one', 'two', 'three', 'four', 'five'].map(number => `Page ${number} words.`);
+    await readFixed(page, {
+      ...fixedLayoutBook('Overtaken Spread', 5, { spread: 'auto' }), storeChapters: false,
+      rawChapters: texts.map(text => ({ head: '<meta name="viewport" content="width=600, height=800"/>', body: `<p>${text}</p>` })),
+    });
+    const marks = ['Page three', 'Page four'];
+    const loads = await holdTexts(page, marks);
+    await showChrome(page);
+    await readAloud(page).click();
+    await expect.poll(async () => (await spoken(page)).map(s => s.text)).toEqual([texts[0]]);
+    await page.evaluate(() => window.sentenceSpoken());
+    await loads.held('Page three');
+    await clickControl(page, 'Contents');
+    await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Chapter 4', exact: true }).click();
+    await loads.held('Page four');
+    await loads.letGo(first);
+    await loads.letGo(marks.find(mark => mark !== first));
+    await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(1);
+    await timersDrained(page);
+    expect((await spoken(page)).map(s => s.text)).toEqual([texts[0], texts[3]]);
+    await expect(bookPage(page)).toContainText(texts[3]);
     expect(errors).toEqual([]);
   });
 }
