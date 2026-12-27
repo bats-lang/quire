@@ -4451,7 +4451,6 @@ fun _sheets_collect {l:agz}{n:pos}{sz:nat} .<sz>.
 (* What the slices made, where they stopped (-1: all rendered) and whether this is a later one (keyword: render-slice) *)
 val _slice_made = ref<int>(0)
 val _slice_serial = ref<int>(0)
-val _slice_generation = ref<int>(0)
 val _slice_skip = ref<int>(0)
 val _slice_next = ref<int>(~1)
 val _slice_resuming = ref<bool>(false)
@@ -6867,7 +6866,7 @@ fn _render_pending_take (): render_pending = let
   val () = ref_exch_elt<render_pending>(_render_pending, cell)
 in cell end
 
-(* What the slices hold is given up: a load that superseded them, or a failed finish. The page then has only some of the chapter, so no
+(* What the slices hold is given up: another chapter took the page, or another book is opened. The page then has only some of the chapter, so no
    layout of it is held: a jump back to it, or a relayout, loads it (keyword: layout-held, render-slice, quire#1534) *)
 fn _render_pending_free (pending: render_pending): void =
   case+ pending of
@@ -6890,30 +6889,137 @@ fn _render_pending_put (pending: render_pending): void = let
   val () = ref_exch_elt<render_pending>(_render_pending, cell)
 in _render_pending_free(cell) end
 
-(* A load begins: the slices of the one before are given up *)
-fn _render_pending_drop (): void = _render_pending_free(_render_pending_take())
+(* The chapter in the page leaves it: its slices still to come are given up here, never as a load begins, which may show nothing and leave the
+   chapter as it is, and with them the hit to mark and the place to go to once it was whole (keyword: render-slice, quire#1539) *)
+fn _chapter_leave (): void = let
+  val () = _render_pending_free(_render_pending_take())
+  val () = !_mark_node := ~1
+in !_part_wanted := ~1 end
 
-fn _slices_left (pending: !render_pending): bool =
-  case+ pending of
-  | RenderPending(_, _ | _, _, _, _, _, _, _, _, _, _, _) => true
-  | NoRenderPending() => false
+(* The type of the audio entry whose name is [name_offset, name_offset +
+   name_len) in the book's file (audio_type_of) *)
+fn _audio_kind {file_size:pos}{name_offset:nat}{name_len:pos | name_offset + name_len <= file_size; name_len < 65536}
+  (serial: int, file_size: int file_size, name_offset: int name_offset, name_len: int name_len): audio_type = let
+  val name = $A.alloc<byte>(name_len)
+  val _ = book_read(serial, file_size, name_offset, name, name_len)
+  val @(name_frozen, name_bytes) = $A.freeze<byte>(name)
+  val kind = audio_type_of(name_bytes, name_len)
+  val () = release_bytes(name_frozen, name_bytes)
+in kind end
 
-(* Whether slices of the chapter in the page are still to come *)
-fn _render_unfinished (): bool = let
-  val pending = _render_pending_take()
-  val left = _slices_left(pending)
-  val () = _render_pending_put(pending)
-in left end
+(* The clip's audio: the entry at [data_offset, data_offset + data_size),
+   stored as method says, of type kind; none when data_size is 0 *)
+fn _audio_put {count:pos}{clip:nat | clip < count}
+  (table: !clip_table(count), clip: int clip, data_offset: int, data_size: int, method: $Z.compression, kind: audio_type): void =
+  if data_size <= 0 then clip_audio_none(table, clip)
+  else clip_audio_set(table, clip, data_offset, data_size, method, kind)
+
+(* Each clip's audio from clip on, its src's path in the SMIL smil[0,
+   smil_size), found in book serial's index relative to the SMIL's
+   directory (the first dir_len bytes of its name, at name_offset): the
+   entry's data, or none. A src the clip before had too (last_src,
+   last_len) is the entry found for it (last_offset, last_size, 0 for
+   none, last_method, last_kind) *)
+fun _audio_resolve {file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <= file_size; dir_len < 65536}{l:agz}{n:pos}{count:pos}{clip:nat | clip <= count} .<count - clip>.
+  (serial: int, file_size: int file_size, name_offset: int name_offset, dir_len: int dir_len,
+   smil: !$A.borrow(byte, l, n), smil_size: int n, table: !clip_table(count), count: int count, clip: int clip,
+   last_src: Int, last_len: Int, last_offset: int, last_size: int, last_method: $Z.compression, last_kind: audio_type): void =
+  if clip >= count then ()
+  else let
+    val src_offset = clip_src_offset(table, clip)
+    val src_len = clip_src_len(table, clip)
+  in
+    if src_offset < 0 then let
+      val () = clip_audio_none(table, clip)
+    in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, ~1, 0, 0, 0, $Z.Stored(), AudioOther()) end
+    else if src_len <= 0 then let
+      val () = clip_audio_none(table, clip)
+    in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, ~1, 0, 0, 0, $Z.Stored(), AudioOther()) end
+    else if src_offset > smil_size - src_len then let
+      val () = clip_audio_none(table, clip)
+    in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, ~1, 0, 0, 0, $Z.Stored(), AudioOther()) end
+    else let
+      val same = (if last_len <> src_len then false
+        else if last_src < 0 then false
+        else if last_src > smil_size - src_len then false
+        else $S.borrow_region_eq(smil, smil_size, last_src, src_offset, src_len)): bool
+    in
+      if same then let
+        val () = _audio_put(table, clip, last_offset, last_size, last_method, last_kind)
+      in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, src_offset, src_len, last_offset, last_size, last_method, last_kind) end
+      else (case+ book_find_relative(serial, file_size, name_offset, dir_len, smil, smil_size, src_offset, src_len) of
+        | ~EntryHit(data_offset, data_size, method, entry_name_offset, entry_name_len) => let
+            val kind = _audio_kind(serial, file_size, entry_name_offset, entry_name_len)
+            val () = clip_audio_set(table, clip, data_offset, data_size, method, kind)
+          in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, src_offset, src_len, data_offset, data_size, method, kind) end
+        | ~EntryMiss() => let
+            val () = clip_audio_none(table, clip)
+          in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, src_offset, src_len, 0, 0, $Z.Stored(), AudioOther()) end)
+    end
+  end
+
+(* Reads and parses the Media Overlay of chapter chapter_index of book
+   serial, when it has one, for load generation: its clips, each with its
+   audio found in the book, wait in the pending cell for the chapter's
+   render, which has just taken the page from the chapter the clips there were for *)
+fn _overlay_load {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): void = let
+  val () = _overlay_pending_put(NoOverlayPending())
+in
+  case+ book_overlay_get(serial, chapter_index) of
+  | ~OverlayNone() => ()
+  | ~OverlayGot(file_size, data_start, compressed_size, method, name_offset, _, dir_len) =>
+    (case+ piece_new(compressed_size) of
+     | ~NoPiece() => ()
+     | ~Piece(compressed_owner, compressed) => let
+         val _ = book_read(serial, file_size, data_start, compressed, compressed_size)
+         (* the entry's bytes are lent as a barr and taken with its proofs (#1171, a piece of #850); an entry of
+            over 1048576 bytes is taken whole too (arena-text) *)
+         val taken_text = (let
+             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
+             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
+             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
+           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
+       in
+         case+ taken_text of
+         | ~TextTaken(_, _, _, _ | smil_owner, smil, smil_size) => let
+             val @(smil_frozen, smil_cells) = $A.barr_freeze(smil)
+             val smil_bytes = $A.cborrow_view(smil_frozen, smil_cells)
+             val nodes = $X.parse_document(smil_bytes, smil_size)
+             val found = overlay_count(smil_bytes, nodes)
+             val count = (if found > 32768 then 32768 else found): [count:nat | count <= CLIP_MAX] int count
+           in
+             if count <= 0 then let
+               val () = $X.free_nodes(nodes)
+               val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
+               val () = $A.cborrow_drop(smil_frozen, smil_cells)
+               val () = text_give_back(smil_owner, $A.barr_thaw(smil_frozen))
+               (* a SMIL with no audio has nothing to play: the text is read
+                  by speech, where the platform speaks (the suite's mol-tts_single
+                  and mol-tts_multi), as for a book with no narration *)
+             in _narration_offered(false) end
+             else (case+ clip_table_new(count) of
+               | ~ClipTableNone() => let
+                   val () = $X.free_nodes(nodes)
+                   val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
+                   val () = $A.cborrow_drop(smil_frozen, smil_cells)
+                 in text_give_back(smil_owner, $A.barr_thaw(smil_frozen)) end
+               | ~ClipTableMade(table) => let
+                   val () = _narration_offered(true)
+                   val _ = overlay_fill(smil_bytes, nodes, table, count)
+                   val () = $X.free_nodes(nodes)
+                   val () = _audio_resolve(serial, file_size, name_offset, dir_len, smil_bytes, smil_size, table, count, 0, ~1, 0, 0, 0, $Z.Stored(), AudioOther())
+                 in _overlay_pending_put(OverlayPending(smil_owner, smil_frozen, smil_cells, smil_bytes, smil_size, table, count, 0, chapter_index, generation)) end)
+           end
+         | other => text_taken_free(other)
+       end)
+end
 
 (* Shows chapter chapter_index of book serial, from its chapters, its
    overlay's clips matched to its content nodes as they are made *)
 fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
   case+ book_chapter_get(serial, chapter_index) of
-  | ~ChaptersUnknown() => let
-      val () = _overlay_pending_put(NoOverlayPending())
-    in $P.ret<load_outcome>(SpineNotRead()) end
+  | ~ChaptersUnknown() => $P.ret<load_outcome>(SpineNotRead())
   | ~ChapterNone(chapter_count) => let
-      val () = _overlay_pending_put(NoOverlayPending())
       val () = (case+ reading_get() of
         | @(page, page_count, chapter, _) => reading_set(@(page, page_count, chapter, chapter_count)))
     in $P.ret<load_outcome>(NoSuchChapter()) end
@@ -6924,7 +7030,7 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
       $P.and_then<text_either><load_outcome>(_chapter_text(serial, generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
       case+ either of
       | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) =>
-        (* a load superseded while its text was taken in steps shows nothing and leaves the newer load's pending overlay (#1300) *)
+        (* a load superseded while its text was taken in steps shows nothing (#1300) *)
         if generation <> !_load_generation then let
           val () = text_give_back(text_array_owner, xhtml)
         in $P.ret<load_outcome>(ChapterSuperseded()) end
@@ -6942,9 +7048,10 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                       val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
                       val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
                       val () = text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen))
-                      val () = _overlay_pending_put(NoOverlayPending())
                     in $P.ret<load_outcome>(ChapterNotRead()) end
                   | WellFormed() => let
+                  val () = _chapter_leave()
+                  val () = _overlay_load(serial, chapter_index, generation)
                   val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
                   val () = !_chapter_bytes := xhtml_size
                   val () = !_chapter_cut := false
@@ -7057,7 +7164,6 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = !_count_pending := stopped
                   val () = (if stopped then let
                       val () = !_slice_serial := serial
-                      val () = !_slice_generation := generation
                       (* the container is kept for the sheets, and is the sink again in the next slice *)
                       val () = outside_sink_close()
                       val () = !_slice_skip := !_slice_next
@@ -7102,139 +7208,11 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                     in _facing_beside(serial, chapter_index, generation) end)
                 end
                 end
-      | ~TextEitherNoRoom() => let
-          val () = _overlay_pending_put(NoOverlayPending())
-        in $P.ret<load_outcome>(NoRoomForChapter()) end
+      | ~TextEitherNoRoom() => $P.ret<load_outcome>(NoRoomForChapter())
       | ~TextEitherNone() =>
         if generation <> !_load_generation then $P.ret<load_outcome>(ChapterSuperseded())
-        else let
-          val () = _overlay_pending_put(NoOverlayPending())
-        in $P.ret<load_outcome>(ChapterNotRead()) end)
+        else $P.ret<load_outcome>(ChapterNotRead()))
     end
-
-(* The type of the audio entry whose name is [name_offset, name_offset +
-   name_len) in the book's file (audio_type_of) *)
-fn _audio_kind {file_size:pos}{name_offset:nat}{name_len:pos | name_offset + name_len <= file_size; name_len < 65536}
-  (serial: int, file_size: int file_size, name_offset: int name_offset, name_len: int name_len): audio_type = let
-  val name = $A.alloc<byte>(name_len)
-  val _ = book_read(serial, file_size, name_offset, name, name_len)
-  val @(name_frozen, name_bytes) = $A.freeze<byte>(name)
-  val kind = audio_type_of(name_bytes, name_len)
-  val () = release_bytes(name_frozen, name_bytes)
-in kind end
-
-(* The clip's audio: the entry at [data_offset, data_offset + data_size),
-   stored as method says, of type kind; none when data_size is 0 *)
-fn _audio_put {count:pos}{clip:nat | clip < count}
-  (table: !clip_table(count), clip: int clip, data_offset: int, data_size: int, method: $Z.compression, kind: audio_type): void =
-  if data_size <= 0 then clip_audio_none(table, clip)
-  else clip_audio_set(table, clip, data_offset, data_size, method, kind)
-
-(* Each clip's audio from clip on, its src's path in the SMIL smil[0,
-   smil_size), found in book serial's index relative to the SMIL's
-   directory (the first dir_len bytes of its name, at name_offset): the
-   entry's data, or none. A src the clip before had too (last_src,
-   last_len) is the entry found for it (last_offset, last_size, 0 for
-   none, last_method, last_kind) *)
-fun _audio_resolve {file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <= file_size; dir_len < 65536}{l:agz}{n:pos}{count:pos}{clip:nat | clip <= count} .<count - clip>.
-  (serial: int, file_size: int file_size, name_offset: int name_offset, dir_len: int dir_len,
-   smil: !$A.borrow(byte, l, n), smil_size: int n, table: !clip_table(count), count: int count, clip: int clip,
-   last_src: Int, last_len: Int, last_offset: int, last_size: int, last_method: $Z.compression, last_kind: audio_type): void =
-  if clip >= count then ()
-  else let
-    val src_offset = clip_src_offset(table, clip)
-    val src_len = clip_src_len(table, clip)
-  in
-    if src_offset < 0 then let
-      val () = clip_audio_none(table, clip)
-    in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, ~1, 0, 0, 0, $Z.Stored(), AudioOther()) end
-    else if src_len <= 0 then let
-      val () = clip_audio_none(table, clip)
-    in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, ~1, 0, 0, 0, $Z.Stored(), AudioOther()) end
-    else if src_offset > smil_size - src_len then let
-      val () = clip_audio_none(table, clip)
-    in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, ~1, 0, 0, 0, $Z.Stored(), AudioOther()) end
-    else let
-      val same = (if last_len <> src_len then false
-        else if last_src < 0 then false
-        else if last_src > smil_size - src_len then false
-        else $S.borrow_region_eq(smil, smil_size, last_src, src_offset, src_len)): bool
-    in
-      if same then let
-        val () = _audio_put(table, clip, last_offset, last_size, last_method, last_kind)
-      in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, src_offset, src_len, last_offset, last_size, last_method, last_kind) end
-      else (case+ book_find_relative(serial, file_size, name_offset, dir_len, smil, smil_size, src_offset, src_len) of
-        | ~EntryHit(data_offset, data_size, method, entry_name_offset, entry_name_len) => let
-            val kind = _audio_kind(serial, file_size, entry_name_offset, entry_name_len)
-            val () = clip_audio_set(table, clip, data_offset, data_size, method, kind)
-          in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, src_offset, src_len, data_offset, data_size, method, kind) end
-        | ~EntryMiss() => let
-            val () = clip_audio_none(table, clip)
-          in _audio_resolve(serial, file_size, name_offset, dir_len, smil, smil_size, table, count, clip + 1, src_offset, src_len, 0, 0, $Z.Stored(), AudioOther()) end)
-    end
-  end
-
-(* Reads and parses the Media Overlay of chapter chapter_index of book
-   serial, when it has one, for load generation: its clips, each with its
-   audio found in the book, wait in the pending cell for the chapter's
-   render *)
-fn _overlay_load {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(int, $P.Chained) = let
-  val () = _overlay_pending_put(NoOverlayPending())
-in
-  case+ book_overlay_get(serial, chapter_index) of
-  | ~OverlayNone() => $P.ret<int>(0)
-  | ~OverlayGot(file_size, data_start, compressed_size, method, name_offset, _, dir_len) =>
-    (case+ piece_new(compressed_size) of
-     | ~NoPiece() => $P.ret<int>(0)
-     | ~Piece(compressed_owner, compressed) => let
-         val _ = book_read(serial, file_size, data_start, compressed, compressed_size)
-         (* the entry's bytes are lent as a barr and taken with its proofs (#1171, a piece of #850); an entry of
-            over 1048576 bytes is taken whole too (arena-text) *)
-         val taken_text = (let
-             val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
-             val @(compressed_back, text) = take_text_proved(compressed_length | entry_method_of(method), compressed_barr, compressed_size)
-             val () = piece_free(compressed_owner, $A.barr_to_arrx(compressed_lent | compressed_back))
-           in text end): [kind:$Z.inflate_kind][cs:$A.cells] text_taken(kind, cs)
-       in
-         case+ taken_text of
-         | ~TextTaken(_, _, _, _ | smil_owner, smil, smil_size) => let
-             val @(smil_frozen, smil_cells) = $A.barr_freeze(smil)
-             val smil_bytes = $A.cborrow_view(smil_frozen, smil_cells)
-             val nodes = $X.parse_document(smil_bytes, smil_size)
-             val found = overlay_count(smil_bytes, nodes)
-             val count = (if found > 32768 then 32768 else found): [count:nat | count <= CLIP_MAX] int count
-           in
-             if count <= 0 then let
-               val () = $X.free_nodes(nodes)
-               val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
-               val () = $A.cborrow_drop(smil_frozen, smil_cells)
-               val () = text_give_back(smil_owner, $A.barr_thaw(smil_frozen))
-               (* a SMIL with no audio has nothing to play: the text is read
-                  by speech, where the platform speaks (the suite's mol-tts_single
-                  and mol-tts_multi), as for a book with no narration *)
-               val () = _narration_offered(false)
-             in $P.ret<int>(0) end
-             else (case+ clip_table_new(count) of
-               | ~ClipTableNone() => let
-                   val () = $X.free_nodes(nodes)
-                   val () = $A.cborrow_view_drop(smil_frozen, smil_bytes)
-                   val () = $A.cborrow_drop(smil_frozen, smil_cells)
-                   val () = text_give_back(smil_owner, $A.barr_thaw(smil_frozen))
-                 in $P.ret<int>(0) end
-               | ~ClipTableMade(table) => let
-                   val () = _narration_offered(true)
-                   val _ = overlay_fill(smil_bytes, nodes, table, count)
-                   val () = $X.free_nodes(nodes)
-                   val () = _audio_resolve(serial, file_size, name_offset, dir_len, smil_bytes, smil_size, table, count, 0, ~1, 0, 0, 0, $Z.Stored(), AudioOther())
-                 in
-                   let
-                     val () = _overlay_pending_put(OverlayPending(smil_owner, smil_frozen, smil_cells, smil_bytes, smil_size, table, count, 0, chapter_index, generation))
-                   in $P.ret<int>(0) end
-                 end)
-           end
-         | other => let val () = text_taken_free(other) in $P.ret<int>(0) end
-       end)
-end
 
 (* The sizes the publisher gave the elements of chapter chapter_index of
    book serial, made ready for its render (quire#431): a reflowed chapter's
@@ -7252,17 +7230,14 @@ fn _sizes_load {chapter_index:nat} (serial: int, chapter_index: int chapter_inde
   | ~ChapterNone(_) => $P.ret<measured>(Measured())
   | ~ChaptersUnknown() => $P.ret<measured>(Measured())
 
-(* Shows chapter chapter_index of book serial: its overlay first, then
+(* Shows chapter chapter_index of book serial: its publisher's sizes first, then
    the chapter *)
 fn _chapter_open {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
-  (* the overlay's outcome carries nothing: a chapter without one is
-     shown as any is *)
-  $P.and_then<int><load_outcome>(_overlay_load(serial, chapter_index, generation), llam(_) =>
-    $P.and_then<measured><load_outcome>(_sizes_load(serial, chapter_index, generation), llam(_) =>
-      case+ _load_standing(generation) of
-      | LoadLatest() => _chapter_render(serial, chapter_index, generation)
-      | LoadInPage() => $P.ret<load_outcome>(ChapterSuperseded())
-      | LoadOvertaken() => $P.ret<load_outcome>(ChapterSuperseded())))
+  $P.and_then<measured><load_outcome>(_sizes_load(serial, chapter_index, generation), llam(_) =>
+    case+ _load_standing(generation) of
+    | LoadLatest() => _chapter_render(serial, chapter_index, generation)
+    | LoadInPage() => $P.ret<load_outcome>(ChapterSuperseded())
+    | LoadOvertaken() => $P.ret<load_outcome>(ChapterSuperseded()))
 
 (* The parts of book serial its chapters are shown with: its spine, contents and fonts. SpineNotBuilt also when another book was
    opened while the spine was measured: what the contents and the fonts are then found from is that book's *)
@@ -7275,9 +7250,8 @@ fn _book_parts (serial: int): $P.promise(spine_built, $P.Chained) =
       else $P.and_then<int><spine_built>(toc_build(serial), llam(_) =>
         $P.and_then<int><spine_built>(_font_load(serial), llam(_) => $P.ret<spine_built>(SpineBuilt()))))
 
-(* A load begins: those before it are superseded, and what the slices of the last one hold is given up. Its generation *)
+(* A load begins: those before it are superseded. Its generation *)
 fn _load_begin (): int = let
-  val () = _render_pending_drop()
   val () = !_load_generation := !_load_generation + 1
 in !_load_generation end
 
@@ -7316,12 +7290,11 @@ in
 end
 
 fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) = let
-  (* the chapter shown, laid out with the inputs a load would lay it out with: shown as it is, a load under way
-     superseded (keyword: layout-held, quire#1326). Slices of it still to come go on: every load gives them up as it begins, so while there
-     are any no load is under way, and the generation they are made for stays (keyword: render-slice, quire#1534) *)
+  (* the chapter shown, laid out with the inputs a load would lay it out with: shown as it is, a load begun since its own
+     superseded (keyword: layout-held, quire#1326). Slices of it still to come go on (keyword: render-slice, quire#1534) *)
   val loading = (if (if _fragment_asked() then false else _held_now(chapter_index + 1)) then let
       val () = !_chapter_asked := chapter_index + 1
-      val () = (if _render_unfinished() then () else let val _ = _load_begin() in end)
+      val () = (if !_load_generation = !_shown_generation then () else let val _ = _load_begin() in end)
     in $P.ret<load_outcome>(ChapterShown()) end
     else _chapter_load(chapter_index)): $P.promise(load_outcome, $P.Chained)
   val generation = !_load_generation
@@ -7499,8 +7472,8 @@ fn _rest_show (): void =
     val () = (if content_held_from() < 0 then () else _held_show())
   in _chapter_whole() end
 
-(* One slice of the chapter rendered in slices: answers 1 when more are to come, 0 when the chapter is all in the page (or there is none, or a
-   later load superseded it) *)
+(* One slice of the chapter rendered in slices: answers 1 when more are to come, 0 when the chapter is all in the page (or there is none). What is
+   pending is always of the chapter in the page, whatever loads began since (_chapter_leave) *)
 fn _slice_run (): int = let
   val pending = _render_pending_take()
 in
@@ -7508,22 +7481,18 @@ in
   | ~NoRenderPending() => let val () = _rest_show() in 0 end
   | ~RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index) => let
     val serial = !_slice_serial
-    val generation = !_slice_generation
-  in
-    if generation <> !_load_generation then let
-      val () = _render_pending_free(RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index))
-    in 0 end
-    else let
+    val generation = !_shown_generation
       (* the pieces held back are shown first, in a slice of their own; the body children follow (keyword: pieces-held) *)
       val held = content_held_from()
       val walked = (held < 0): bool
       val () = (if held < 0 then let
           val _ = outside_sink_reopen()
           val doc = $D.open_document($A.text_lit("bats-root"), 9)
-          val fragment = _fragment_take()
+          (* the fragment asked for, if any, is a jump's to another chapter: one in this chapter renders it whole (_goto_fragment) *)
+          val no_fragment = FragmentNone()
           val () = !_slice_made := 0
-          val found = _render_nodes(taken, own | doc, bytes, cells, size, as_book, ~1, nodes, images_nil(), fragment)
-          val () = _fragment_put(fragment)
+          val found = _render_nodes(taken, own | doc, bytes, cells, size, as_book, ~1, nodes, images_nil(), no_fragment)
+          val () = _fragment_free(no_fragment)
           val () = $D.destroy(doc)
         in _load_images(serial, file_size, name_offset, dir_len, bytes, size, found, generation, chapter_index) end
         else _held_show())
@@ -7550,7 +7519,6 @@ in
         val () = !_slice_skip := 0
         val () = !_slice_budget := ~1
       in let val () = _chapter_whole() in 0 end end
-    end
   end
 end
 
@@ -7591,22 +7559,23 @@ val _frame_asked = ref<int>(0)
 #define FRAME_LATE_MS 250
 
 (* The slices after the first, each in a task of its own: the browser paints and answers input between them. The pieces held back are one
-   long layout, so they wait for the frame that shows the place, or FRAME_LATE_MS where none comes (a hidden page) (keyword: pieces-held) *)
-fun _slice_tick {fuel:nat} .<fuel, 1>. (fuel: int fuel): void =
-  if content_held_from() < 0 then _slice_step(fuel)
+   long layout, so they wait for the frame that shows the place, or FRAME_LATE_MS where none comes (a hidden page) (keyword: pieces-held). They are the
+   slices of the chapter load generation put in the page: once another takes it, its own follow its own first page *)
+fun _slice_tick {fuel:nat} .<fuel, 1>. (fuel: int fuel, generation: int): void =
+  if content_held_from() < 0 then _slice_step(fuel, generation)
   else let
     val number = !_frame_asked + 1
     val () = !_frame_asked := number
-    val () = $P.finish<Int>($TM.animation_frame(), llam(_) => if !_frame_asked = number then let val () = !_frame_asked := number + 1 in _slice_step(fuel) end else ())
-  in $P.finish<Int>($P.vow($TM.timer_set(FRAME_LATE_MS)), llam(_) => if !_frame_asked = number then let val () = !_frame_asked := number + 1 in _slice_step(fuel) end else ()) end
+    val () = $P.finish<Int>($TM.animation_frame(), llam(_) => if !_frame_asked = number then let val () = !_frame_asked := number + 1 in _slice_step(fuel, generation) end else ())
+  in $P.finish<Int>($P.vow($TM.timer_set(FRAME_LATE_MS)), llam(_) => if !_frame_asked = number then let val () = !_frame_asked := number + 1 in _slice_step(fuel, generation) end else ()) end
 
-and _slice_step {fuel:nat} .<fuel, 0>. (fuel: int fuel): void =
+and _slice_step {fuel:nat} .<fuel, 0>. (fuel: int fuel, generation: int): void =
   if fuel <= 0 then ()
-  else $P.finish<Int>($P.and_then<Int><Int>($P.vow($TM.timer_set(0)), llam(_) => $P.ret<Int>(if _slice_run() > 0 then 1 else 0)),
-    llam(more) => if more > 0 then _slice_tick(fuel - 1) else ())
+  else $P.finish<Int>($P.and_then<Int><Int>($P.vow($TM.timer_set(0)), llam(_) => $P.ret<Int>(if generation <> !_shown_generation then 0 else if _slice_run() > 0 then 1 else 0)),
+    llam(more) => if more > 0 then _slice_tick(fuel - 1, generation) else ())
 
 (* The first slice is in the page and shown: the others follow *)
-fn _slice_kick (): void = if !_count_pending then _slice_tick(100000000) else ()
+fn _slice_kick (): void = if !_count_pending then _slice_tick(100000000, !_shown_generation) else ()
 
 (* What the reader asked for while a jump's chapter was still loading (keyword: reader-moved, quire#1318): the jump lands
    on it, in the layout the load made, not on the page it was going to. The page of a Home or an End (_jump_wish, -1
@@ -7723,8 +7692,6 @@ fn _goto_relaid (chapter: Int, page: Int, anchor: Int, relaid: bool): $P.promise
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
   (* the chapter at its first page is made in slices (keyword: render-slice) *)
   val token = _jump_begin(true)
-  val () = !_mark_node := ~1
-  val () = !_part_wanted := ~1
   val loading = _load_chapter(chapter)
   val generation = !_load_generation
 in
@@ -7736,6 +7703,9 @@ in
       val () = (if relaid then _slice_kick() else ())
     in $P.ret<load_outcome>(result) end
     else let
+      (* the place of this jump is the one gone to, in a chapter an earlier one still had a hit to mark or a place to go to in *)
+      val () = !_mark_node := ~1
+      val () = !_part_wanted := ~1
       (* the node an opening place is kept by, read before the page is shown: showing it clears that node (keyword: relayout-sliced, quire#1486) *)
       val kept = _opening_anchor()
       (* settling from the first page shown, which records its position *)
@@ -7960,7 +7930,6 @@ end
 (* Loads a chapter and shows its page at a thousandth of it *)
 fn _goto_part (chapter: Int, thousandth: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
-  val () = !_part_wanted := ~1
   val token = _jump_begin(true)
   val loading = _load_chapter(chapter)
   val generation = !_load_generation
@@ -7972,7 +7941,7 @@ in
     else let
       (* the chapter's pages are not all known: it is shown at its first page, and the thousandth is landed on when they are
          (unless the reader moved: wish, delta) *)
-      val () = (if !_count_pending then (if wish < 0 && delta = 0 then !_part_wanted := thousandth else ())
+      val () = (if !_count_pending then !_part_wanted := (if wish < 0 && delta = 0 then thousandth else ~1)
         else (case+ reading_get() of
           | @(_, page_count, _, _) => _show_target(_land_page(wish, thousandth * page_count / 1000), ~1)))
       val () = _land_delta(delta)
@@ -9135,6 +9104,7 @@ end
 implement reader_opening () = let
   (* the page left is of the book before: nothing is owed to it (keyword: spread-in-place) *)
   val () = !_facing_owed := false
+  val () = _chapter_leave()
 in !_shown_generation := _load_begin() end
 
 (* A book opened at the place it was left (as reader_goto shows it):
