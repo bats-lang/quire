@@ -1162,21 +1162,18 @@ class SettingsParallel(unittest.TestCase):
 
 class SettingsShard(unittest.TestCase):
     """quire#1454 (keyword: settings shard): the settings group of e2e specs is split so each part's summed per-test time,
-    taken from the slower hosted machine's run (tests/static/settings-timings.json), is within 25% of the others', and
+    as recorded for every e2e spec (tests/static/e2e-timings.json, quire#1555), is within 25% of the others', and
     each part is well under the 26.2 minutes the one group took there (4 workers: the sum divided by 4 is the least wall time)."""
 
     def parts(self):
         return {name: members for name, members in GROUPS['e2e'].items() if name == 'settings' or re.fullmatch(r'settings-\d+', name)}
 
     def timings(self):
-        return json.loads((ROOT / 'tests' / 'static' / 'settings-timings.json').read_text())['seconds']
+        recorded = json.loads((ROOT / 'tests' / 'static' / 'e2e-timings.json').read_text())['specs']
+        return {name: spec['parallel'] + spec['serial'] for name, spec in recorded.items()}
 
     def test_the_settings_specs_are_in_more_than_one_group(self):
         self.assertGreater(len(self.parts()), 1)
-
-    def test_every_spec_of_a_part_has_a_time_and_every_time_a_spec(self):
-        listed = [spec for members in self.parts().values() for spec in members]
-        self.assertEqual(sorted(listed), sorted(self.timings()))
 
     def test_the_parts_are_within_25_percent_of_each_other(self):
         sums = [sum(self.timings()[spec] for spec in members) for members in self.parts().values()]
@@ -1186,6 +1183,63 @@ class SettingsShard(unittest.TestCase):
         old_wall = 26.2 * 60
         for name, members in self.parts().items():
             self.assertLess(sum(self.timings()[spec] for spec in members) / 4, old_wall / 2, name)
+
+
+class E2eBalance(unittest.TestCase):
+    """quire#1555 (keyword: e2e balance): no e2e group has too large a share of the recorded time, and the record names every spec."""
+
+    @staticmethod
+    def module():
+        spec = importlib.util.spec_from_file_location('ci_groups_balance', ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def ten(self, first=100, **changed):
+        """Ten groups of one spec each, the first of `first` seconds and the others of 100."""
+        names = [f's{number}.spec.js' for number in range(10)]
+        specs = {name: {'tests': 10, 'parallel': 100, 'serial': 0} for name in names}
+        specs['s0.spec.js']['parallel'] = first
+        return {'e2e': {f'g{number}': [name] for number, name in enumerate(names)}}, {'steps': {}, 'specs': specs, **changed}
+
+    def test_every_spec_has_a_time_every_time_a_spec_and_no_group_is_too_heavy(self):
+        module = self.module()
+        self.assertEqual(module.balance_problems(GROUPS, module.e2e_timings()), [])
+
+    def test_level_groups_pass_and_one_over_the_limit_is_named(self):
+        module = self.module()
+        self.assertEqual(module.balance_problems(*self.ten()), [])
+        self.assertEqual(module.balance_problems(*self.ten(134)), [])
+        self.assertRegex(' '.join(module.balance_problems(*self.ten(135))), '^e2e group g0 has 13[.]0% .* over the 13[.]0%')
+
+    def test_serial_time_and_a_step_of_the_job_weigh_what_they_take(self):
+        module = self.module()
+        groups, timings = self.ten()
+        timings['specs']['s0.spec.js'].update(parallel=0, serial=25)
+        self.assertEqual(module.e2e_shares(groups, timings)['g0'], 10)
+        groups, timings = self.ten(steps={'g1': 25})
+        self.assertAlmostEqual(module.e2e_shares(groups, timings)['g1'], 100 * 2 / 11)
+
+    def test_a_spec_with_no_time_and_a_time_with_no_spec_are_named(self):
+        module = self.module()
+        groups, timings = self.ten()
+        timings['specs']['gone.spec.js'] = timings['specs'].pop('s3.spec.js')
+        found = module.balance_problems(groups, timings)
+        self.assertEqual(len(found), 2)
+        self.assertIn('s3.spec.js has no time', found[0])
+        self.assertIn('gone.spec.js, which is in no group', found[1])
+
+    def test_a_spec_that_grew_weighs_more_and_one_that_shrank_as_recorded(self):
+        module = self.module()
+        groups, timings = self.ten()
+        self.assertEqual(module.balance_problems(groups, timings, {'s0.spec.js': 13}), [])
+        self.assertEqual(module.balance_problems(groups, timings, {'s0.spec.js': 1}), [])
+        self.assertIn('g0', module.balance_problems(groups, timings, {'s0.spec.js': 14})[0])
+
+    def test_the_tests_are_counted_by_the_file_the_run_was_given(self):
+        report = {'suites': [{'file': 'a.spec.js', 'specs': [{'tests': [1, 2], 'file': 'b.spec.js'}],
+                              'suites': [{'file': 'b.spec.js', 'specs': [{'tests': [1]}]}]}]}
+        self.assertEqual(self.module().listed_tests(report), {'a.spec.js': 3})
 
 
 def strip_hash_comments(text):
