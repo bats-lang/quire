@@ -9817,6 +9817,8 @@ implement reader_page (page) = let
   val () = _reader_moved((if page < 0 then 0 else page), 0)
   (* a jump within the chapter, not a turn: one under way ends *)
   val () = _turn_settle()
+  (* past the last page counted so far, the rest of the chapter is put in the page first (keyword: render-slice) *)
+  val () = (case+ reading_get() of @(_, page_count, _, _) => if page >= page_count then _complete_now() else ())
 in case+ reading_get() of
   | @(_, page_count, chapter, chapter_count) => if page < 0 then _show_page(0, page_count, chapter, chapter_count) else if page >= page_count then _show_page(page_count - 1, page_count, chapter, chapter_count) else _show_page(page, page_count, chapter, chapter_count)
 end
