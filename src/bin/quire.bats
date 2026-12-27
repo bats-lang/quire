@@ -693,6 +693,18 @@ fn _hint_offer (): void =
    move, and a ring around the page would be all it showed (#302) *)
 datatype opening_cause = ReaderChose | LastRunKept
 
+(* Where an opening takes the reader: the place the book was left at, or
+   on from it, once the book is shown, to a place in it, a chapter (from
+   0) and its node (the words screen's Go to, keyword: vocabulary). It is
+   the opening's own, so no other opening's end takes it (keyword:
+   load-superseded) *)
+datavtype opening_place = PlaceLeft of () | PlaceIn of (Int, Int)
+
+fn _opening_place_free (place: opening_place): void =
+  case+ place of
+  | ~PlaceLeft() => ()
+  | ~PlaceIn(_, _) => ()
+
 fn _show_reader (cause: opening_cause): void = let
   val () = !_view := ReaderView()
   val () = _night_watch_start()
@@ -771,26 +783,21 @@ fn _opened_of (outcome: load_outcome): opened =
    (handed-intent) *)
 val _opening_pending = ref<int>(0)
 
-(* Where the words screen's Go to takes the reader once the book it opens is shown (keyword: vocabulary) *)
-val _pending_chapter = ref<Int>(~1)
-val _pending_node = ref<Int>(~1)
+fn _pending_jump (place: opening_place): void =
+  case+ place of
+  | ~PlaceLeft() => ()
+  | ~PlaceIn(chapter, node) => if chapter >= 0 then reader_jump_to(chapter, 0, node) else ()
 
-fn _pending_jump (): void = let
-  val chapter = !_pending_chapter
-  val node = !_pending_node
-  val () = !_pending_chapter := ~1
-in if chapter >= 0 then reader_jump_to(chapter, 0, node) else () end
-
-fn _opened_checked (result: opened): void = let
+fn _opened_checked (place: opening_place, result: opened): void = let
   val () = !_opening_pending := !_opening_pending - 1
 in
   case+ result of
-  | OpenedShown() => _pending_jump()
-  | OpenedInLibrary() => ()
+  | OpenedShown() => _pending_jump(place)
+  | OpenedInLibrary() => _opening_place_free(place)
   (* the words screen's Go to is not for the jump that took its place *)
-  | OpenedSuperseded() => !_pending_chapter := ~1
+  | OpenedSuperseded() => _opening_place_free(place)
   | OpenedNotShown() => let
-    val () = !_pending_chapter := ~1
+    val () = _opening_place_free(place)
     val () = (if _in_reader() then _show_library() else ())
   in notice_say_part(reader_chapter_asked()) end
 end
@@ -824,15 +831,17 @@ fn _reopen_answered {c:int}
   | BookNoPackage() => _reopen_failed_shown(opening)
   | BookPackageNotRead() => _reopen_failed_shown(opening)
 
-fn _open_book {book:int} (book: int book, cause: opening_cause): void =
+fn _open_book {book:int} (book: int book, cause: opening_cause, place: opening_place): void =
   case+ lib_nums(book) of
-  | ~$R.none() => ()
+  | ~$R.none() => _opening_place_free(place)
   | ~$R.some(book_numbers) =>
     case+ book_numbers.shelf of
     | Trash() => let
+      val () = _opening_place_free(place)
       val () = modal_inform("In the Trash")
     in modal_text_lit("Restore this book from the Trash to read it.") end
     | Archived() => let
+      val () = _opening_place_free(place)
       val () = modal_inform("Archived")
     in modal_text_lit("This book is archived. Import its file again to read it.") end
     | _ => let
@@ -870,11 +879,11 @@ fn _open_book {book:int} (book: int book, cause: opening_cause): void =
       if open_key_get() = book_numbers.key then
         $P.finish<opened>($P.and_then<int><opened>(annot_load(id_high, id_low), llam(_) =>
           $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome)))), llam(result) =>
-          _opened_checked(result))
+          _opened_checked(place, result))
       else
         $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(book_numbers.key, id_high, id_low), llam(opening) =>
           _reopen_answered(opening, id_high, id_low, chapter, page, pages, anchor, unread)), llam(result) =>
-          _opened_checked(result))
+          _opened_checked(place, result))
     end
 
 (* Where a file handed to the app from outside it (an intent) is: none
@@ -959,7 +968,7 @@ in
   | IntentOpened() => $P.ret<int>(0)
   | IntentImporting() => let val () = !_view_waits := true in $P.ret<int>(0) end
   | IntentNone() =>
-    if readable then let val () = _open_book(book, LastRunKept()) in $P.ret<int>(0) end
+    if readable then let val () = _open_book(book, LastRunKept(), PlaceLeft()) in $P.ret<int>(0) end
     else let val () = _show_library() in $P.ret<int>(0) end
 end
 
@@ -1804,7 +1813,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
       val menu_book = _row_of(clicked, "book-more")
       val () = _target_free(clicked)
     in
-      if book >= 0 then let val () = _open_book(book, ReaderChose()) in 0 end
+      if book >= 0 then let val () = _open_book(book, ReaderChose(), PlaceLeft()) in 0 end
       else if menu_book >= 0 then let val () = _menu_open(menu_book) in 0 end
       else 0
     end)
@@ -1854,7 +1863,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
       val menu_book = _row_of(clicked, "continue-more")
       val () = _target_free(clicked)
     in
-      if book >= 0 then let val () = _open_book(book, ReaderChose()) in 0 end
+      if book >= 0 then let val () = _open_book(book, ReaderChose(), PlaceLeft()) in 0 end
       else if menu_book >= 0 then let val () = _menu_open(menu_book) in 0 end
       else 0
     end)
@@ -1875,7 +1884,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
       val () = (if book >= 0 then
           (case+ control of
            | ~$R.some(CardMenuRestore()) => _book_action(book, HideOrRestore())
-           | ~$R.some(CardMenuRead()) => _open_book(book, ReaderChose())
+           | ~$R.some(CardMenuRead()) => _open_book(book, ReaderChose(), PlaceLeft())
            | ~$R.some(CardMenuInfo()) => _info_open(book)
            | ~$R.some(CardMenuCollections()) => _collections_open(book)
            | ~$R.some(CardMenuWant()) => lib_want_toggle(book)
@@ -1909,7 +1918,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
       val () = (case+ control of
         | ~$R.none() => ()
         | ~$R.some(BookInfoBack()) => layer_close(LBookInfo())
-        | ~$R.some(BookInfoRead()) => (if book < 0 then () else let val () = layer_close(LBookInfo()) in _open_book(book, ReaderChose()) end)
+        | ~$R.some(BookInfoRead()) => (if book < 0 then () else let val () = layer_close(LBookInfo()) in _open_book(book, ReaderChose(), PlaceLeft()) end)
         | ~$R.some(BookInfoHide()) => (if book < 0 then () else let val () = layer_close(LBookInfo()) in _book_action(book, HideOrRestore()) end)
         | ~$R.some(BookInfoArchive()) => (if book < 0 then () else let val () = layer_close(LBookInfo()) in _book_action(book, Archive()) end)
         | ~$R.some(BookInfoTrash()) => (if book < 0 then () else _book_action(book, MoveToTrash())))
@@ -3545,9 +3554,7 @@ in
   in modal_text_lit("This word was looked up in a book that is no longer in your library.") end
   else let
     val () = layer_close(LWords())
-    val () = !_pending_chapter := chapter
-    val () = !_pending_node := node
-  in _open_book(index, ReaderChose()) end
+  in _open_book(index, ReaderChose(), PlaceIn(chapter, node)) end
 end
 
 (* The words screen, its book choice and the review (keyword: vocabulary) *)
@@ -3691,7 +3698,7 @@ fn _intent_open (key: int): void = let
   val () = (if modal_open_now() then modal_dismiss() else ())
   val () = (if _in_reader() then _show_library() else ())
   val _ = layer_close_all()
-in _open_book(lib_index_of_key(key), ReaderChose()) end
+in _open_book(lib_index_of_key(key), ReaderChose(), PlaceLeft()) end
 
 (* A handed-over file that opened no book (not a book, or declined): what
    was on the screen is back, with the failure said. A book that was
@@ -3701,7 +3708,7 @@ in _open_book(lib_index_of_key(key), ReaderChose()) end
 fn _intent_restore (was_reading: bool, previous: int): void = let
   val () = !_intent_phase := IntentNone()
   val () = open_key_set(0)
-  val () = (if was_reading then _open_book(lib_index_of_key(previous), LastRunKept()) else ())
+  val () = (if was_reading then _open_book(lib_index_of_key(previous), LastRunKept(), PlaceLeft()) else ())
 in
   if !_view_waits then let
     val () = !_view_waits := false

@@ -7252,6 +7252,32 @@ fn _jump_begin (): int = let
   val () = !_jump_delta := 0
 in !_jump_token end
 
+(* Who waits for the jump under way to land (reader_jump_landed) *)
+datavtype landing_waiters(count:int) =
+  | {rest:nat} LandingWaiter(rest + 1) of ($P.resolver(int), landing_waiters(rest))
+  | LandingNoWaiter(0) of ()
+
+vtypedef landing_waiting = [count:nat] landing_waiters(count)
+
+val _landing = ref<landing_waiting>(LandingNoWaiter())
+
+fun _landing_tell {count:nat} .<count>. (waiting: landing_waiters(count)): void =
+  case+ waiting of
+  | ~LandingWaiter(waiter, rest) => let
+      val () = $P.resolve<int>(waiter, 0)
+    in _landing_tell(rest) end
+  | ~LandingNoWaiter() => ()
+
+fn _landing_take (): landing_waiting = let
+  var cell: landing_waiting = LandingNoWaiter()
+  val () = ref_exch_elt<landing_waiting>(_landing, cell)
+in cell end
+
+fn _landing_put (waiting: landing_waiting): void = let
+  var cell: landing_waiting = waiting
+  val () = ref_exch_elt<landing_waiting>(_landing, cell)
+in _landing_tell(cell) end
+
 (* The jump with this token lands, or ends without a page: what the reader asked for (the page, -1 when none; the pages on
    or back); an earlier jump that a later one superseded neither reads nor ends it *)
 fn _jump_land (token: int): @(Int, Int) =
@@ -7261,6 +7287,7 @@ fn _jump_land (token: int): @(Int, Int) =
     val () = !_jump_open := false
     val () = !_jump_wish := ~1
     val () = !_jump_delta := 0
+    val () = _landing_tell(_landing_take())
   in @(wish, delta) end
   else @(~1, 0)
 
@@ -8826,6 +8853,18 @@ end
 #pub fun reader_settling (): bool
 implement reader_settling () = !_settling
 
+(* The promise of the landing of the jump under way (the latest): it resolves once its page is shown, or the jump failed and
+   the page left is shown again; at once when none is under way. What goes on by itself into the next chapter (the narration, read
+   aloud) and is superseded goes on from that page (keyword: load-superseded) *)
+#pub fun reader_jump_landed (): $P.promise(Int, $P.Chained)
+implement reader_jump_landed () = let
+  val @(landed, waiting) = $P.create<int>()
+  val () = (if !_jump_open then _landing_put(LandingWaiter(waiting, _landing_take())) else $P.resolve<int>(waiting, 0))
+in
+  (* the page is shown in the task the jump lands in: a timer's status carries nothing *)
+  $P.and_then<int><Int>($P.vow(landed), llam(_) => $P.vow($TM.timer_set(0)))
+end
+
 #pub fun reader_save (): void
 implement reader_save () = _record_position()
 
@@ -9501,9 +9540,9 @@ implement num_id(id_prefix, number, width) = _number_id(id_prefix, number, width
    ============================================================ *)
 
 (* What a turn on did: the next page of the chapter shown, the next
-   chapter's first page shown, or nothing (the book's last page, or a
-   chapter that could not be shown) *)
-#pub datatype turned = TurnedPage | TurnedChapter | NotTurned
+   chapter's first page shown, nothing (the book's last page, or a
+   chapter that could not be shown), or a later jump took its place *)
+#pub datatype turned = TurnedPage | TurnedChapter | NotTurned | TurnSuperseded
 implement $P.dispose<turned>(_) = ()
 
 (* The page turned on, as the next page button turns it (into the next
@@ -9532,7 +9571,13 @@ in
         else let
           val () = _turn_lift(turn)
           val () = _jump_said(result)
-        in $P.ret<turned>(NotTurned()) end)
+        in $P.ret<turned>(case+ result of
+          | ChapterSuperseded() => TurnSuperseded()
+          | ChapterShown() => TurnedChapter()
+          | SpineNotRead() => NotTurned()
+          | NoSuchChapter() => NotTurned()
+          | NoRoomForChapter() => NotTurned()
+          | ChapterNotRead() => NotTurned()) end)
     end
     else let val () = _edge_show(TurnOn()) in $P.ret<turned>(NotTurned()) end
 end
