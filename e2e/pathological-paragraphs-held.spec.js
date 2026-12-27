@@ -1,6 +1,8 @@
 // Ten thousand short paragraphs in one chapter, not @serial and not in the perf group: pathological.spec.js times the same chapter (quire#1332)
 
 import { test, expect } from './fixtures.js';
+import { solidPng } from './create-epub.js';
+import { mediaBooks } from './media-books.js';
 import { start, bookPage, cards, card, control, dialog, epubFile, importFiles, indicator, rawMouse, readBook, showChrome, pauseClock, openReadingSettings, readingSettings } from './helpers.js';
 import { held } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
@@ -339,22 +341,111 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
   });
 
   // both presses are made in one task, so the second is made while the other chapter's load is under way
+  const awayAndBack = async (page, slow) => {
+    await openBar(page, 'Contents');
+    const contents = dialog(page, 'Contents');
+    const entries = contents.getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: /^Chapter \d$/ });
+    await expect(entries).toHaveCount(2);
+    await entries.evaluateAll(([first, second]) => { second.click(); first.click(); });
+    await slow(contents).toBeHidden();
+  };
+
   test('a jump to another chapter and back at once while the rest of the chapter is held open does not cut the chapter short', async ({ page }) => {
     test.setTimeout(240000);
     const slow = expect.configure({ timeout: 200000 });
     const errors = await start(page);
     await openHeld(page, book('Short First', [manyParagraphsChapter(SHORT_PARAGRAPHS), { body: '<h1>Second</h1><p>A second chapter.</p>' }]), slow, {
       firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
-        await openBar(page, 'Contents');
-        const contents = dialog(page, 'Contents');
-        const entries = contents.getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: /^Chapter \d$/ });
-        await expect(entries).toHaveCount(2);
-        await entries.evaluateAll(([first, second]) => { second.click(); first.click(); });
-        await slow(contents).toBeHidden();
+        await awayAndBack(page, slow);
       },
     });
     expect(errors).toEqual([]);
   });
+
+  // quire#1539, keyword: render-slice: the chapter in the page is given up when another takes its place, so a chapter that cannot be read (its
+  // XML is not well formed, a paragraph never closed) takes nothing from it: neither its rest nor the place a scrub made in it is for
+  const unreadSecond = title => book(title, [manyParagraphsChapter(SHORT_PARAGRAPHS), { body: '<h1>Second</h1><p>A paragraph never closed.' }]);
+  const jumpToUnread = async (page, slow) => {
+    await control(page, 'Contents').click();
+    const contents = dialog(page, 'Contents');
+    await contents.getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Chapter 2', exact: true }).click();
+    await slow(page.getByRole('alert')).toContainText('Chapter 2 of this book could not be read');
+    await expect.soft(indicator(page), 'no count of pages is stated while the chapter is held open').not.toHaveText(/ of \d+ in chapter|% of chapter/);
+  };
+
+  test('a jump to a chapter that fails to load while the rest of the chapter is held open does not cut the chapter short', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, unreadSecond('Short Unread'), slow, {
+      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+        await page.keyboard.press('t');
+        await jumpToUnread(page, slow);
+      },
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test('a scrub to the middle of the chapter lands there after a jump to a chapter that fails to load, both made while the rest is held open', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, unreadSecond('Short Scrubbed'), slow, {
+      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+        await page.keyboard.press('t');
+        const box = await page.getByRole('slider', { name: 'Place in book' }).boundingBox();
+        await rawMouse(page, 'move', box.x + box.width * 0.5, box.y + box.height / 2);
+        await rawMouse(page, 'down');
+        await rawMouse(page, 'up');
+        await jumpToUnread(page, slow);
+      },
+    });
+    const at = (await where(page)).fraction;
+    expect(at, 'the place is the middle of the chapter').toBeGreaterThan(0.35);
+    expect(at, 'the place is the middle of the chapter').toBeLessThan(0.65);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1539, quire#1548, keyword: late-file: the files of the chapter in the page are its own whatever loads began since: a compressed picture in
+  // a slice still to come when the jump is made, and the audio its first page has; the chapter's rest is held by the page's clock
+  const lines = 900;
+  const clip = mediaBooks.media.opts.extraFiles.find(file => file.mediaType === 'audio/mpeg');
+  const filed = (title, second) => ({
+    ...book(title, [{ body: `<h1>First</h1><audio controls="controls" src="${clip.name}">x</audio>${manyParagraphsChapter(lines).body}<p><img src="images/late.png" alt="Late"/></p>` }, second]),
+    extraFiles: [clip, { name: 'images/late.png', mediaType: 'image/png', store: false, data: solidPng(300, 200) }],
+  });
+  for (const [name, second, jump] of [
+    ['a jump to a chapter that fails to load', '<h1>Second</h1><p>A paragraph never closed.', async (page, slow) => { await page.keyboard.press('t'); await jumpToUnread(page, slow); }],
+    ['a jump to another chapter and straight back', '<h1>Second</h1><p>A second chapter.</p>', awayAndBack],
+  ]) {
+    const openFiled = async (page, during = async () => {}) => {
+      const slow = expect.configure({ timeout: 60000 });
+      await openHeld(page, filed('Filed', { body: second }), slow, {
+        firstText: 'Short 0', paragraphs: lines, during: async () => {
+          await expect(bookPage(page).getByAltText('Late'), 'the picture is in a slice still to come').toHaveCount(0);
+          await during();
+          await jump(page, slow);
+        },
+      });
+    };
+
+    test(`${name}, made while the rest of the chapter is held open, leaves the compressed picture of a later slice to be shown`, async ({ page }) => {
+      test.setTimeout(120000);
+      const errors = await start(page);
+      await openFiled(page);
+      await expect.poll(() => bookPage(page).getByAltText('Late').evaluate(image => image.naturalWidth), { message: 'the picture is drawn' }).toBe(300);
+      expect(errors).toEqual([]);
+    });
+
+    test(`${name}, made while the rest of the chapter is held open, leaves the audio of its first page its file`, async ({ page }) => {
+      test.setTimeout(120000);
+      await start(page);
+      const audio = bookPage(page).locator('audio');
+      await openFiled(page, () => expect(audio).toHaveAttribute('src', /^blob:/));
+      await expect(audio).toHaveAttribute('src', /^blob:/);
+      expect(await audio.evaluate(element => fetch(element.src).then(answer => answer.ok, () => false)), 'its file can be read').toBe(true);
+    });
+  }
 
   test('the reading settings reset, and put back, while the rest of the chapter is held open do not cut the chapter short', async ({ page }) => {
     test.setTimeout(240000);
