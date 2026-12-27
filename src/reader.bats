@@ -7931,7 +7931,12 @@ fn _spread_in_place (): void = case+ reading_get() of
       val () = _layout_measured(true)
       val () = (if _paired() then _held_drop() else ())
       val () = _show_target(0, ~1)
-    in _jump_checked(_facing_beside(serial, chapter - 1, !_load_generation)) end
+    in
+      (* a load of another chapter under way replaces this page and loads its own page beside: one loaded now would be of that load, and
+         its files put on the new page's elements (keyword: spread-in-place) *)
+      if (if !_jump_open then !_chapter_asked <> chapter else false) then ()
+      else _jump_checked(_facing_beside(serial, chapter - 1, !_load_generation))
+    end
 
 (* Lays the chapter out again, keeping the page at its top; anew: a change the held layout's inputs do not name (keyword: layout-held) *)
 fn _relayout (anew: bool): void = let
