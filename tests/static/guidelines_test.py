@@ -944,20 +944,22 @@ class GitHub(unittest.TestCase):
         self.assertEqual(blocks['check'].count('github.event.pull_request.draft'), 2)
 
     def test_check_ready_runs_the_plan_gate_on_a_ready_pr_and_the_queue(self):
-        # quire#1232 (keyword: plan gate): a job of its own, `check-ready`, runs pitboss check-ready, pinned by commit,
-        # on a ready pull request and on every merge group but a destroyed one, and the PR number reaches it from
-        # either event; `check` neither runs it nor needs it, so pitboss reads only `check-ready` as the gate
-        text = read_root('.github', 'workflows', 'check.yml')
-        jobs = text.split('\njobs:\n', 1)[1]
-        blocks = {}
-        for block in re.split(r'\n(?=  [a-z0-9-]+:\n)', '\n' + jobs):
-            blocks[block.strip().split(':', 1)[0]] = block
-        job = blocks['check-ready']
-        self.assertIn("    if: (github.event_name == 'merge_group' && github.event.action != 'destroyed') || (github.event_name == 'pull_request' && !github.event.pull_request.draft)\n", job)
-        self.assertNotIn('needs:', job)
-        self.assertIn('PULL: ${{ github.event.pull_request.number || github.event.merge_group.head_ref }}', job)
-        self.assertRegex(job, r'run: pipx run --spec "git\+https://github\.com/dev-skill-up/pitboss@[0-9a-f]{40}" pitboss check-ready bats-lang/quire "\$PULL"\n')
-        self.assertNotIn('check-ready', blocks['check'])
+        # quire#1232 (keyword: plan gate): the job `check-ready` runs pitboss check-ready, pinned by commit, on a ready
+        # pull request and on every merge group, and the PR number reaches it from either event. It is the one job of a
+        # workflow only those two events start (quire#1553), so a draft's run skips a whole suite, which pitboss reads as
+        # not run, and no run of check.yml holds a skipped check-ready beside jobs that ran
+        text = read_root('.github', 'workflows', 'check-ready.yml')
+        head, jobs = text.split('\njobs:\n', 1)
+        events = head.split('\non:\n', 1)[1].split('\n\n', 1)[0]
+        self.assertEqual(re.findall(r'(?m)^  ([a-z_]+):', events), ['pull_request', 'merge_group'])
+        self.assertIn('    types: [opened, synchronize, reopened, ready_for_review]\n', events)
+        self.assertIn('    types: [checks_requested]', events)
+        self.assertEqual(re.findall(r'(?m)^  ([a-z0-9-]+):$', jobs), ['check-ready'])
+        self.assertIn("    if: github.event_name != 'pull_request' || !github.event.pull_request.draft\n", jobs)
+        self.assertNotIn('needs:', jobs)
+        self.assertIn('PULL: ${{ github.event.pull_request.number || github.event.merge_group.head_ref }}', jobs)
+        self.assertRegex(jobs, r'run: pipx run --spec "git\+https://github\.com/dev-skill-up/pitboss@[0-9a-f]{40}" pitboss check-ready bats-lang/quire "\$PULL"\n')
+        self.assertNotIn('check-ready', read_root('.github', 'workflows', 'check.yml'))
         gate = read_root('.github', 'workflows', 'plan-gate.yml')
         self.assertRegex(gate, r'pitboss@[0-9a-f]{40}" pitboss recheck-ready bats-lang/quire "\$PULL" --job check-ready\n')
 
