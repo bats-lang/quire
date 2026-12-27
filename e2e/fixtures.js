@@ -11,7 +11,7 @@ import { stallWatch } from './stall-capture.js';
 import { lastFrame, pageDom, pageState } from './evidence.js';
 import { keepHistory } from './page-history.js';
 import { MARGIN_PROJECTS, checkPageMargins } from './page-margins.js';
-import { keepRealMouse } from './helpers.js';
+import { askReadingRuler, keepRealMouse } from './helpers.js';
 import { trackTimers, trackRequests, deviceCalls } from './quiet.js';
 
 /** Google's sign-in script, stubbed with one that defines nothing: the
@@ -326,6 +326,13 @@ const noStallWatch = () => !['', '0'].includes(process.env.QUIRE_NO_STALL_WATCH 
 const idleWatch = { watchContext() {}, markFailed() {}, async settle() {}, async ready() {}, async stop() {} };
 
 export const test = base.extend({
+  // the reading ruler's style chosen in every book the spec opens (helpers.js, openBook), null for none: a spec asks with
+  // test.use({ readingRuler: 'Lightbox' }), and it holds for that spec's tests alone, whatever runs beside it (quire#1558)
+  readingRuler: [null, { option: true }],
+  readingRulerAsked: [async ({ readingRuler }, use) => {
+    askReadingRuler(readingRuler);
+    await use();
+  }, { auto: true }],
   stallWatch: [async ({ browser }, use, testInfo) => {
     testBegan(testInfo);
     if (noStallWatch()) { await use(idleWatch); return; }
