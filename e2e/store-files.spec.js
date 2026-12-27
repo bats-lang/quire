@@ -466,6 +466,48 @@ test('the library\'s records gone with no backup to restore: the failure says so
   expect(report).toMatch(deviceFacts(onAndroid(testInfo)));
 });
 
+/** How long the reader rests on a place before the app makes its CFI and saves the library (PLACE_CFI_REST_MS of src/reader.bats) */
+const PLACE_REST_MS = 1500;
+
+// the save the reader's rest makes is held until the records are taken away, then let go before the page closes: the order a
+// loaded machine gave (quire#1564)
+test('a save of the library the app comes to after its records are taken away is not kept: the next start finds them gone', async ({ page }, testInfo) => {
+  test.skip(onAndroid(testInfo), "in the app the next start has the files the test chose, whatever the app writes after them");
+  await page.addInitScript(rest => {
+    const set = window.setTimeout;
+    window.heldSaves = [];
+    window.setTimeout = function (callback, delay, ...given) {
+      if (delay === rest) { window.heldSaves.push(callback); return 0; }
+      return set.call(window, callback, delay, ...given);
+    };
+  }, PLACE_REST_MS);
+  await start(page);
+  await readBook(page, { title: 'Gone Late', author: 'Store Tests', rawChapters: chapters(2) });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
+  await expect.poll(() => idbKeys(page)).toContain('set');
+  await expect.poll(() => viewNamesBook(page)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.heldSaves.length), { message: 'a save waits for the reader to rest' }).toBeGreaterThan(0);
+  const close = page.close.bind(page);
+  page.close = async (...options) => {
+    await page.evaluate(() => {
+      const transaction = IDBDatabase.prototype.transaction;
+      window.savesAsked = 0;
+      IDBDatabase.prototype.transaction = function (stores, mode, ...given) {
+        if (mode === 'readwrite') window.savesAsked += 1;
+        return transaction.call(this, stores, mode, ...given);
+      };
+      for (const save of window.heldSaves.splice(0)) save();
+    });
+    await expect.poll(() => page.evaluate(() => window.savesAsked), { message: 'the app saved the library behind the test' }).toBeGreaterThan(0);
+    await writesDone(page);
+    return close(...options);
+  };
+  const next = await restartLost(page, testInfo, { backupKept: false });
+  await expect(next.getByRole('alert')).toContainText('Your library is no longer stored on this device');
+  await expect(card(next, 'Gone Late')).toHaveCount(0);
+});
+
 /** The books of the backup the app keeps for Auto Backup (backup/quire-sync.json), as its JSON has them */
 const backedUpBooks = page => page.evaluate(() => {
   const data = window.__android.files.get('backup/quire-sync.json');
