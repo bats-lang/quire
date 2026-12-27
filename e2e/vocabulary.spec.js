@@ -7,11 +7,12 @@ import { test, expect, onAndroid } from './fixtures.js';
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import {
-  importFiles, epubFile, start, readBook, toLibrary, openBook, selectText, dialog, libraryMenu, menuItem, reload, rawFile, bookPage,
+  importFiles, epubFile, start, readBook, toLibrary, openBook, selectText, dialog, libraryMenu, menuItem, reload, rawFile, bookPage, card,
   librarySettings, settingsButton, settingsScreen, exportedBackup, restoreInput, place, indicator,
 } from './helpers.js';
 import { createStardict } from './create-stardict.js';
 import { book as sharedBook, NOON, minutesLater, stores, sync, clockFixed, unexpected, closeSync } from './sync-devices.js';
+import { holdTexts } from './quiet.js';
 import { refuseWrites } from './legacy-library.js';
 
 const english = {
@@ -204,6 +205,35 @@ test('Go to opens the book at the place of the lookup', async ({ page }) => {
   await expect(bookPage(page)).toBeVisible();
   await expect(bookPage(page)).toContainText('Perspicacious readers keep notes.');
   expect((await place(page)).ch).toBe(2);
+});
+
+// quire#1538, keyword: load-superseded: a book opened and left while its chapter is read ends after Go to was pressed for another: the word's place
+// is the later opening's own, so the earlier one's end does not take it away
+test('Go to opens the book at the place of the lookup, a book left before it was shown still being read', async ({ page }) => {
+  const errors = await start(page);
+  await importDictionary(page, { name: 'Pocket English', entries: [{ word: 'perspicacious', article: 'having keen insight' }] }, 'en');
+  await readBook(page, novel('Vocabulary Goal', { storeChapters: false }));
+  for (let turn = 0; turn < 40 && (await place(page)).ch !== 2; turn++) await page.keyboard.press('ArrowRight');
+  await selectText(page, 0, 'Perspicacious'.length);
+  await lookUpHere(page).click();
+  await expect(entry(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  // left in the first chapter, so the place kept is not the word's
+  for (let turn = 0; turn < 40 && (await place(page)).ch !== 1; turn++) await page.keyboard.press('ArrowLeft');
+  expect((await place(page)).ch).toBe(1);
+  await toLibrary(page);
+  await importFiles(page, [epubFile({ title: 'Left Early', author: 'O', storeChapters: false, rawChapters: [{ body: '<p>Slowly read words.</p>' }] })], 2);
+  const loads = await holdTexts(page, ['Slowly read', FIRST]);
+  await card(page, 'Left Early').click();
+  await loads.held('Slowly read');
+  await openWordsFromReader(page);
+  await row(page, 'Perspicacious').getByRole('button', { name: 'Go to' }).click();
+  await loads.held(FIRST);
+  await loads.letGo('Slowly read');
+  await loads.letGo(FIRST);
+  await expect(bookPage(page)).toContainText('Perspicacious readers keep notes.');
+  expect((await place(page)).ch).toBe(2);
+  expect(errors).toEqual([]);
 });
 
 /** The Words screen from a book: back to the library, then the screen */
