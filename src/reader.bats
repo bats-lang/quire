@@ -2392,6 +2392,16 @@ fn _breaks_put (new_cell: breaks_cell): void = let
   val+ ~BreaksCell(old) = cell
 in breaks_free(old) end
 
+(* The entries of the content nodes before limit; the others are given up (keyword: spread-in-place) *)
+fun _breaks_below {count:nat} .<count>. (entries: breaks(count), limit: int): [rest:nat] breaks(rest) =
+  case+ entries of
+  | ~breaks_nil() => breaks_nil()
+  | ~breaks_cons(node, label, label_len, rest) =>
+    if node < limit then breaks_cons(node, label, label_len, _breaks_below(rest, limit))
+    else let
+      val () = $A.free<byte>(label)
+    in _breaks_below(rest, limit) end
+
 (* label[j, label_len) := data[start + j, start + label_len) *)
 fun _copy_span {data_location,label_location:agz}{data_size,label_size:pos}{start,label_len:nat | start + label_len <= data_size; label_len <= label_size}{j:nat | j <= label_len} .<label_len - j>.
   (data: !$A.borrow(byte, data_location, data_size), start: int start, label: !$A.arr(byte, label_location, label_size), label_len: int label_len, j: int j): void =
@@ -2899,7 +2909,9 @@ in child_marks_free(old) end
 
 (* A child of the body is to be made from content node node on *)
 fn _child_mark (node: Int): void =
-  if node - !_child_marked < SLICE_FIRST_NODES then ()
+  (* a fixed page is never held back: nothing is kept of it, nor of the page beside it (keyword: spread-in-place) *)
+  if _is_fixed() then ()
+  else if node - !_child_marked < SLICE_FIRST_NODES then ()
   else let
     val () = !_child_marked := node
     val+ ~ChildMarksCell(rest) = _child_marks_take()
@@ -3029,6 +3041,8 @@ fn _text_shown {doc_location,l:agz}{n:pos}{cs:$A.cells}{parent:int | parent >= ~
   val (_ | count) = _text_spans(taken | doc, data, bytes, parent, offset, text_len, false, false)
 in
   if count <= 1 then ()
+  (* as _child_mark's (keyword: spread-in-place) *)
+  else if _is_fixed() then ()
   else let
     val+ ~CutTextsCell(rest) = _cut_texts_take()
   in _cut_texts_put(CutTextsCell(cut_texts_cons(first, count, rest))) end
@@ -3409,6 +3423,16 @@ fn _links_put (new_cell: links_cell): void = let
   val () = ref_exch_elt<links_cell>(_links, cell)
   val+ ~LinksCell(old) = cell
 in links_free(old) end
+
+(* The entries of the content nodes before limit; the others are given up (keyword: spread-in-place) *)
+fun _links_below {count:nat} .<count>. (entries: links(count), limit: int): [rest:nat] links(rest) =
+  case+ entries of
+  | ~links_nil() => links_nil()
+  | ~links_cons(first_node, end_node, chapter, fragment, fragment_len, note, rest) =>
+    if first_node < limit then links_cons(first_node, end_node, chapter, fragment, fragment_len, note, _links_below(rest, limit))
+    else let
+      val () = $A.free<byte>(fragment)
+    in _links_below(rest, limit) end
 
 fn _links_push {l:agz}{fragment_len:nat | fragment_len <= 2048} (first_node: Int, end_node: Int, chapter: Int, fragment: $A.arr(byte, l, fragment_len + 1), fragment_len: int fragment_len, note: bool): void = let
   val+ ~LinksCell(rest) = _links_take()
@@ -4733,6 +4757,16 @@ fn _pictures_put (new_cell: pictures_cell): void = let
   val+ ~PicturesCell(old) = cell
 in pictures_free(old) end
 
+(* The entries of the content nodes before limit; the others are given up (keyword: spread-in-place) *)
+fun _pictures_below {count:nat} .<count>. (entries: pictures(count), limit: int): [rest:nat] pictures(rest) =
+  case+ entries of
+  | ~pictures_nil() => pictures_nil()
+  | ~pictures_cons(node, path, path_len, rest) =>
+    if node < limit then pictures_cons(node, path, path_len, _pictures_below(rest, limit))
+    else let
+      val () = $A.free<byte>(path)
+    in _pictures_below(rest, limit) end
+
 fn _pictures_push {l:agz}{path_len:pos | path_len < 65536} (node: int, path: $A.arr(byte, l, path_len), path_len: int path_len): void = let
   val+ ~PicturesCell(rest) = _pictures_take()
 in _pictures_put(PicturesCell(pictures_cons(node, path, path_len, rest))) end
@@ -4829,6 +4863,10 @@ fn _set_src {node:nat}{l:agz}{n:pos}{mime_len:pos | mime_len <= 24}
   val () = release_bytes(id_frozen, id_bytes)
 in release_bytes(mime_frozen, mime_bytes) end
 
+(* Whether what was read for content node node by chapter load generation is still for the page: the load is the latest and the
+   node was not given up with the page beside (_facing_drop; keyword: spread-in-place) *)
+fn _node_awaited (node: int, generation: int): bool = if !_load_generation = generation then node < !_content_count else false
+
 (* A content node's image, the entry named path[0, path_len) of the book's
    file_size-byte file (book serial): shown now when it is stored, once decompressed when it
    is deflated (unless chapter load generation is no longer the latest); not at
@@ -4861,8 +4899,9 @@ in
         | ~NoContentBytes() => ()
         | ~ContentBytes(content_owner, content, content_len) => let
             val @(content_frozen, content_bytes) = $A.freeze<byte>(content)
-            val () = (if !_load_generation = generation then _set_src(node, in_viewer, content_bytes, content_len, mime) else ())
-            val () = (if in_viewer then () else if !_load_generation = generation then _copy_stale() else ())
+            val awaited = (if in_viewer then !_load_generation = generation else _node_awaited(node, generation)): bool
+            val () = (if awaited then _set_src(node, in_viewer, content_bytes, content_len, mime) else ())
+            val () = (if in_viewer then () else if awaited then _copy_stale() else ())
             val () = $A.drop<byte>(content_frozen, content_bytes)
           in piece_free(content_owner, $A.thaw<byte>(content_frozen)) end)
     end
@@ -4903,6 +4942,17 @@ fn _image_retries_put (new_cell: image_retries_cell): void = let
   val () = ref_exch_elt<image_retries_cell>(_image_retries, cell)
   val+ ~ImageRetriesCell(old) = cell
 in image_retries_free(old) end
+
+(* The entries of the content nodes before limit, and the viewer's; the others are given up (keyword: spread-in-place) *)
+fun _image_retries_below {count:nat} .<count>. (entries: image_retries(count), limit: int): [rest:nat] image_retries(rest) =
+  case+ entries of
+  | ~image_retries_nil() => image_retries_nil()
+  | ~image_retries_cons(serial, file_size, node, in_viewer, generation, path, path_len, rest) =>
+    if (if in_viewer then true else node < limit) then
+      image_retries_cons(serial, file_size, node, in_viewer, generation, path, path_len, _image_retries_below(rest, limit))
+    else let
+      val () = $A.free<byte>(path)
+    in _image_retries_below(rest, limit) end
 
 (* Whether the first len bytes of two arrays are the same, from byte i *)
 fun _arrays_same {l1,l2:agz}{n1,n2:pos}{len:nat | len <= n1; len <= n2}{i:nat | i <= len} .<len - i>.
@@ -5066,6 +5116,16 @@ fn _media_put (new_cell: media_cell): void = let
   val () = ref_exch_elt<media_cell>(_media, cell)
   val+ ~MediaCell(old) = cell
 in _media_urls_free(old) end
+
+(* The URLs of the content nodes before limit; the others are revoked (keyword: spread-in-place) *)
+fun _media_below {count:nat} .<count>. (entries: media_urls(count), limit: int): [rest:nat] media_urls(rest) =
+  case+ entries of
+  | ~media_urls_nil() => media_urls_nil()
+  | ~media_urls_cons(node, kind, rank, url, url_len, rest) =>
+    if node < limit then media_urls_cons(node, kind, rank, url, url_len, _media_below(rest, limit))
+    else let
+      val () = _media_revoke(url, url_len)
+    in _media_below(rest, limit) end
 
 (* Every URL of the chapters left is revoked (the elements they were given to
    are gone), after the audio and video of the page and of the turn sheet's
@@ -5303,10 +5363,10 @@ in
     in
       $P.finish<decompressed>(decompressing, llam(inflated) =>
         case+ take_decompressed(inflated) of
-        | ~NoContentBytes() => (if !_load_generation = generation then _media_failed(node, kind, false) else ())
+        | ~NoContentBytes() => (if _node_awaited(node, generation) then _media_failed(node, kind, false) else ())
         | ~ContentBytes(content_owner, content, content_len) => let
             val @(content_frozen, content_bytes) = $A.freeze<byte>(content)
-            val () = (if !_load_generation = generation then _media_blob(node, kind, rank, content_bytes, content_len, mime) else ())
+            val () = (if _node_awaited(node, generation) then _media_blob(node, kind, rank, content_bytes, content_len, mime) else ())
             val () = $A.drop<byte>(content_frozen, content_bytes)
           in piece_free(content_owner, $A.thaw<byte>(content_frozen)) end)
     end
@@ -6585,8 +6645,35 @@ fn _facing_beside {chapter_index:nat} (serial: int, chapter_index: int chapter_i
   | AloneLeft() => $P.ret<load_outcome>(ChapterShown())
   | AloneRight() => $P.ret<load_outcome>(ChapterShown())
 
-(* The content nodes of the fixed page shown, which its facing page's go on from (keyword: spread-in-place) *)
+(* What the render of the page itself counted, which its facing page's goes on from: its content nodes, its text parts and whether
+   one of its texts was cut (keyword: spread-in-place) *)
 val _page_nodes = ref<[count:nat] int count>(0)
+val _page_parts = ref<[count:nat] int count>(0)
+val _page_cut = ref<bool>(false)
+
+(* The facing page is taken out: its boxes are emptied, and all that is kept by the numbers of its content nodes, the ones from
+   _page_nodes on, is given up in the same task, the page's own kept; the next facing page has the same numbers. The copy of the
+   page in the turn sheet stops loading first, as its URLs are revoked (keyword: stop-media). A table by content node added to
+   the reader is given up here as well as where a chapter is rendered (keyword: spread-in-place) *)
+fn _facing_drop (): void = let
+  val _ = _facing_ask()
+  val () = ui_stop_media("turn-sheet")
+  val () = ui_clear_media_stopped("facing-before")
+  val () = ui_clear_media_stopped("facing-after")
+  val limit = !_page_nodes
+  val+ ~MediaCell(media) = _media_take()
+  val () = _media_put(MediaCell(_media_below(media, limit)))
+  val+ ~ImageRetriesCell(retries) = _image_retries_take()
+  val () = _image_retries_put(ImageRetriesCell(_image_retries_below(retries, limit)))
+  val+ ~PicturesCell(pictures) = _pictures_take()
+  val () = _pictures_put(PicturesCell(_pictures_below(pictures, limit)))
+  val+ ~LinksCell(links) = _links_take()
+  val () = _links_put(LinksCell(_links_below(links, limit)))
+  val+ ~BreaksCell(breaks) = _breaks_take()
+  val () = _breaks_put(BreaksCell(_breaks_below(breaks, limit)))
+  val () = !_content_count := limit
+  val () = !_part_count := !_page_parts
+in !_chapter_cut := !_page_cut end
 
 (* ============================================================
    The layout held (keyword: layout-held, quire#1326): a layout of a
@@ -6919,6 +7006,8 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   (* Its images, named relative to the chapter's directory *)
                   val () = _load_images(serial, file_size, chapter_name_offset, dir_len, xhtml_bytes, xhtml_size, found, generation, chapter_index)
                   val () = !_page_nodes := !_content_count
+                  val () = !_page_parts := !_part_count
+                  val () = !_page_cut := !_chapter_cut
                   val () = !_count_pending := stopped
                   val () = (if stopped then let
                       val () = !_slice_serial := serial
@@ -7841,10 +7930,7 @@ fn _spread_in_place (): void = case+ reading_get() of
     if chapter <= 0 then ()
     else let
       val serial = book_serial()
-      val _ = _facing_ask()
-      val () = ui_clear_media_stopped("facing-before")
-      val () = ui_clear_media_stopped("facing-after")
-      val () = !_content_count := !_page_nodes
+      val () = _facing_drop()
       val () = !_spreads_shown := _spreads_wanted()
       val () = !_shape := _shape_of(serial, chapter - 1)
       val () = _boxes_show()
