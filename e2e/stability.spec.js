@@ -12,7 +12,8 @@ import {
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
-import { timersDrained } from './quiet.js';
+import { markerFont } from './font-books.js';
+import { holdTexts, markedSheet, timersDrained } from './quiet.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -619,6 +620,39 @@ test('scrolled, a hand scroll within one screenful is the place kept when a face
   expect(await topParagraph(next)).toBe(top);
 });
 
+// the same in pages, where the place is the page alone, kept by no node: the layout the face brings counts the same pages
+// again, and shows the page it was on, not the chapter's first (keyword: relayout-sliced, quire#1534)
+test('in pages, the page the app opens at again is the place kept when a face arrives after it', async ({ context, page }) => {
+  await launch(context, page);
+  await readFar(page, paged);
+  const top = await middleParagraph(page);
+  expect(top).toBeTruthy();
+  await rested(page);
+  await context.addInitScript(holdFonts);
+  await context.addInitScript(() => { window.fontsHeld = true; });
+  const next = await relaunch(page, 'killed');
+  await expect(bookPage(next)).toBeVisible();
+  await rested(next);
+  const kept = await place(next);
+  expect(await onScreen(next, top)).toBe(true);
+  await next.evaluate(() => window.fontsLet());
+  await timersDrained(next);
+  expect(await place(next)).toEqual(kept);
+  expect(await onScreen(next, top)).toBe(true);
+});
+
+const part = (id, text) => `<p id="${id}">${text}</p>`;
+/** Every text the banner shows from now on, kept in the page */
+const alertsKept = page => page.evaluate(() => {
+  window.saidAlerts = [];
+  const look = () => { for (const alert of document.querySelectorAll('[role="alert"]')) if (alert.checkVisibility() && alert.textContent) window.saidAlerts.push(alert.textContent); };
+  new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+});
+async function jumpTo(page, label) {
+  await clickControl(page, 'Contents');
+  await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: label, exact: true }).click();
+}
+
 // quire#1538, keyword: load-superseded: a chapter's load that a later jump took the place of is not one that failed: nothing is said, and the
 // later jump ends where it was going. The chapters are deflated, so each load waits for the browser to inflate its text, and both presses
 // are made in one task, so the second is always made while the first's load is under way. Every text of the
@@ -631,7 +665,6 @@ for (const [name, away, back, lands] of [
   test(`a jump away and straight back, ${name}, says nothing and shows the chapter`, async ({ page }) => {
     const errors = await start(page);
     const [first, second, third] = chapters(3, 40);
-    const part = (id, text) => `<p id="${id}">${text}</p>`;
     const opts = {
       title: 'Straight Back', author: 'Stability', storeChapters: false,
       rawChapters: [{ body: first.body + part('part', 'Deep in the first') + first.body.replaceAll('Para 1.', 'More 1.') }, { body: second.body + part('part', 'Deep in the second') }, third],
@@ -641,11 +674,7 @@ for (const [name, away, back, lands] of [
     await openBook(page, opts.title);
     await timersDrained(page);
     if (!away) await page.keyboard.press('End');
-    await page.evaluate(() => {
-      window.saidAlerts = [];
-      const look = () => { for (const alert of document.querySelectorAll('[role="alert"]')) if (alert.checkVisibility() && alert.textContent) window.saidAlerts.push(alert.textContent); };
-      new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
-    });
+    await alertsKept(page);
     const entries = dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button');
     const openContents = async () => {
       await clickControl(page, 'Contents');
@@ -671,56 +700,95 @@ for (const [name, away, back, lands] of [
   });
 }
 
-// quire#1539, keyword: chapter-taken-over, load-superseded: a jump's chapter is in the page and its sheet still being read when a later jump's chapter
-// takes the page: the earlier jump ends as one superseded, and the page stays where the later one went. The sheet's text is
-// held by a gate on the browser's own decompression, let go once the later jump has landed; every read of it has ended when the page is judged
-test('a jump whose chapter lost the page while its sheet was read does not move the page of the jump that took it', async ({ page }) => {
-  const errors = await start(page);
-  await page.evaluate(() => {
-    const Real = window.DecompressionStream;
-    const reads = { begun: 0, ended: 0, held: false };
-    window.sheetReads = reads;
-    const gate = new Promise(resolve => { window.letSheetGo = resolve; });
-    window.DecompressionStream = function (format) {
-      reads.begun += 1;
-      const real = new Real(format);
-      const pass = new TransformStream({
-        async transform(chunk, controller) {
-          if (new TextDecoder().decode(chunk).includes('held-sheet')) { reads.held = true; await gate; }
-          controller.enqueue(chunk);
-        },
-        flush() { reads.ended += 1; },
-      });
-      return { writable: real.writable, readable: real.readable.pipeThrough(pass) };
-    };
-  });
-  const [first, second, third] = chapters(3, 40);
-  const opts = {
-    title: 'Sheet Overtaken', author: 'Stability', storeChapters: false,
-    rawChapters: [first, { ...second, head: '<link rel="stylesheet" type="text/css" href="held.css"/>' }, { body: third.body + '<p id="part">Deep in the third</p>' + third.body.replaceAll('Para 3.', 'More 3.') }],
-    toc: [['First', 1, ''], ['Second', 2, ''], ['Third part', 3, '#part']].map(([label, k, id]) => ({ label, href: `chapter${k}.xhtml${id}` })),
-    extraFiles: [{ name: 'held.css', mediaType: 'text/css', data: '.held-sheet { color: red; }\n'.repeat(20) }],
+// quire#1538, keyword: load-superseded: a chapter's text is in the page before its style sheets are read, a second wait of the same load. A jump
+// made in that wait takes its place as one made while the text is read does: the page of the later jump is not laid out or turned
+// by the end of the earlier load, whichever ends first
+/** Three chapters, each with a part deep in it, the second's sheet held by holdTexts (its mark: Slow second) */
+function sheetBook(title, third = {}, files = []) {
+  const [first, second, last] = chapters(3, 40);
+  const sheet = markedSheet('second.css', 'Slow second');
+  const deep = (chapter, words, k) => chapter.body + part('part', words) + chapter.body.replaceAll(`Para ${k}.`, `More ${k}.`);
+  return {
+    title, author: 'Stability', storeChapters: false,
+    rawChapters: [{ body: deep(first, 'Deep in the first', 1) }, { body: deep(second, 'Deep in the second', 2), head: sheet.head }, { body: deep(last, 'Deep in the third', 3), ...third }],
+    toc: ['First', 'Second', 'Third'].flatMap((label, k) => [{ label, href: `chapter${k + 1}.xhtml` }, { label: `${label} part`, href: `chapter${k + 1}.xhtml#part` }]),
+    extraFiles: [sheet.file, ...files],
   };
+}
+for (const [label, lands] of [['First part', 'Deep in the first'], ['Third part', 'Deep in the third']]) {
+  for (const [name, first] of [['before the jump lands', 'Slow second'], ['after the jump landed', lands]]) {
+    test(`a jump to ${label} made while the style sheet of another chapter is read stays where it was going, the sheet ending ${name}`, async ({ page }) => {
+      const errors = await start(page);
+      const opts = sheetBook('Sheet Behind');
+      await importFiles(page, [epubFile(opts)], 1);
+      await openBook(page, opts.title);
+      await timersDrained(page);
+      await alertsKept(page);
+      const loads = await holdTexts(page, ['Slow second', lands]);
+      await jumpTo(page, 'Second');
+      await loads.held('Slow second');
+      await jumpTo(page, label);
+      await loads.held(lands);
+      await loads.letGo(first);
+      await loads.letGo(['Slow second', lands].find(mark => mark !== first));
+      expect(await onScreen(page, lands), 'the place the jump was going to').toBe(true);
+      expect(await page.evaluate(() => window.saidAlerts)).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+// the later jump may fail: the chapter whose sheet was read is still in the page then, so it is laid out, at the place its own jump was going to
+for (const together of [true, false]) {
+  test(`a jump to a chapter that cannot be read, made while the style sheet of another is read, leaves the reader there, the sheet ending ${together ? 'as it is asked for' : 'after it failed'}`, async ({ page }) => {
+    await start(page);
+    const opts = { ...sheetBook('Sheet Before Damage'), damagedChapters: [3] };
+    await importFiles(page, [epubFile(opts)], 1);
+    await openBook(page, opts.title);
+    await timersDrained(page);
+    await alertsKept(page);
+    const loads = await holdTexts(page, ['Slow second']);
+    await jumpTo(page, 'Second part');
+    await loads.held('Slow second');
+    if (together) {
+      await clickControl(page, 'Contents');
+      await page.evaluate(() => {
+        [...document.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === 'Third').click();
+        window.heldTexts['Slow second'].letGo();
+      });
+    } else {
+      await jumpTo(page, 'Third');
+      await expect.poll(() => page.evaluate(() => window.saidAlerts.length)).toBeGreaterThan(0);
+    }
+    await loads.letGo('Slow second');
+    expect((await place(page)).ch).toBe('Second');
+    expect(await onScreen(page, 'Deep in the second'), 'the place the jump shown was going to').toBe(true);
+    expect((await page.evaluate(() => window.saidAlerts)).join(), 'the chapter that could not be read is named').toContain('Chapter 3');
+  });
+}
+
+// the fonts the sheets of the chapter in the page name wait in one list until its last sheet is read: the end of a load
+// it took the place of leaves them there
+test('the fonts of a chapter jumped to are loaded, the style sheet of the chapter left ending between its own two', async ({ page }) => {
+  const errors = await start(page);
+  const own = markedSheet('third.css', 'Slow third');
+  const opts = sheetBook('Sheet Fonts', { head: `<link rel="stylesheet" type="text/css" href="face.css"/>${own.head}` }, [
+    own.file,
+    { name: 'marker.ttf', mediaType: 'font/ttf', data: markerFont, store: true },
+    { name: 'face.css', mediaType: 'text/css', data: Buffer.from('@font-face { font-family: "Marker"; src: url(marker.ttf) }\np { font-family: "Marker", serif }\n') },
+  ]);
   await importFiles(page, [epubFile(opts)], 1);
   await openBook(page, opts.title);
   await timersDrained(page);
-  const jump = async (label) => {
-    await clickControl(page, 'Contents');
-    await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: label, exact: true }).click();
-  };
-  await jump('Second');
-  await expect.poll(() => page.evaluate(() => window.sheetReads.held), { message: 'the sheet of the second chapter is being read' }).toBe(true);
-  await expect(bookPage(page)).toContainText('Para 2.0 ');
-  await jump('Third part');
-  await expect.poll(() => onScreen(page, 'Deep in the third')).toBe(true);
-  await timersDrained(page);
-  const landed = await place(page);
-  await page.evaluate(() => window.letSheetGo());
-  await expect.poll(() => page.evaluate(() => window.sheetReads.begun - window.sheetReads.ended), { message: 'every read has ended' }).toBe(0);
-  await timersDrained(page);
-  expect(await onScreen(page, 'Deep in the third'), 'the page stays where the later jump went').toBe(true);
-  expect(await place(page)).toEqual(landed);
-  await expect(page.getByRole('alert').filter({ visible: true })).toHaveCount(0);
+  const loads = await holdTexts(page, ['Slow second', 'Slow third']);
+  await jumpTo(page, 'Second');
+  await loads.held('Slow second');
+  await jumpTo(page, 'Third');
+  await loads.held('Slow third');
+  await loads.letGo('Slow second');
+  await loads.letGo('Slow third');
+  // a book's face has a family of its container's, which begins with book-
+  expect(await page.evaluate(() => [...document.fonts].map(face => face.family.replace(/["']/g, '')).filter(family => family.startsWith('book-')).length), 'the face of its first sheet').toBe(1);
   expect(errors).toEqual([]);
 });
 

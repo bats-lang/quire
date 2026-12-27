@@ -1119,26 +1119,17 @@ implement annot_marks () = let
   prval () = fold@(cell)
 in _put(cell) end
 
-(* Whether content node node is on the page shown (the page measures 1
-   for an element, and 0 for a number with no element, which is on no
-   page) *)
+(* Whether content node node is on the page shown; one that is not in
+   the page, or is held back, is on none (content_measure) *)
 fn _on_page (node: Int): bool =
   if node < 0 then false
+  else if ~content_measure(node) then false
   else let
-    val @(node_id, node_id_len) = nid_pad3("c", node)
-    val @(node_frozen, node_bytes) = $A.freeze<byte>(node_id)
-    val measured = $DR.measure(node_bytes, node_id_len)
-    val () = release_bytes(node_frozen, node_bytes)
-  in
-    case+ measured of
-    | $DR.NoElement() => false
-    | $DR.Measured() => let
-        val node_x = $DR.get_measure_x()
-        val () = ui_measure("page")
-        val page_x = $DR.get_measure_x()
-        val page_width = $DR.get_measure_w()
-      in if node_x >= page_x then node_x < page_x + page_width else false end
-  end
+    val node_x = $DR.get_measure_x()
+    val () = ui_measure("page")
+    val page_x = $DR.get_measure_x()
+    val page_width = $DR.get_measure_w()
+  in if node_x >= page_x then node_x < page_x + page_width else false end
 
 (* The page shown *)
 fn _page (): int = case+ reading_get() of @(page, _, _, _) => page

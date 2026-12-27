@@ -1354,6 +1354,8 @@ implement app_build () = let
   val () = ui_add("bats-root", "style-fonts", TStyle)
   (* for a moment, as fonts arrive: reader.bats's _tcy_refit *)
   val () = ui_add("bats-root", "style-tcy", TStyle)
+  (* what of a chapter is held back while the place is shown: reader.bats (keyword: rest-held) *)
+  val () = ui_add("bats-root", "style-held", TStyle)
   val () = _notices()
   val () = _library()
   val () = _context_menu()

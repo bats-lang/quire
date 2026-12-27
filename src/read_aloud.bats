@@ -153,17 +153,12 @@ fn _placement (node: Int, offset: Int): placement =
     val page_y = $DR.get_measure_y()
     val page_width = $DR.get_measure_w()
     val page_height = $DR.get_measure_h()
-    val @(id, id_len) = nid_pad3("c", node)
-    val @(id_frozen, id_bytes) = $A.freeze<byte>(id)
-    val measured = $DR.measure_text_offset(id_bytes, id_len, offset + 1)
-    val () = release_bytes(id_frozen, id_bytes)
+    val measured = content_measure_text(node, offset + 1)
     val x = $DR.get_measure_x()
     val y = $DR.get_measure_y()
   in
-    case+ measured of
-    | $DR.NoElement() => OnPage()
-    | $DR.Measured() =>
-    if page_width <= 0 then OnPage()
+    if ~measured then OnPage()
+    else if page_width <= 0 then OnPage()
     else if reader_scrolls() then
       (if y >= page_y + page_height then After() else if y < page_y then Before() else OnPage())
     (* right to left, the pages go on to the left *)
@@ -379,10 +374,18 @@ fun _go {steps:nat} .<steps>. (steps: int steps, run: int, script: script, index
 
 (* The page turned on, then (after TURN_PAUSE): the sentence it was for
    said (or another turn), or, at the chapter's end, the next chapter
-   read from its start. Reading stops where nothing turns *)
+   read from its start, or the page of a jump that took the turn's place.
+   Reading stops where nothing turns *)
 and _turn {steps:nat} .<steps>. (steps: int steps, run: int, script: script, index: Nat, purpose: turn_for): void = let
   val () = _put(Turning(script, index, purpose))
-  val turning = $P.and_then<turned><turned>(reader_turn_on(), llam(result) =>
+  (* a turn that a jump took the place of is over once that jump has landed (keyword: load-superseded) *)
+  val turned_on = $P.and_then<turned><turned>(reader_turn_on(), llam(result) =>
+    case+ result of
+    | TurnSuperseded() => $P.and_then<Int><turned>(reader_jump_landed(), llam(_) => $P.ret<turned>(result))
+    | TurnedPage() => $P.ret<turned>(result)
+    | TurnedChapter() => $P.ret<turned>(result)
+    | NotTurned() => $P.ret<turned>(result))
+  val turning = $P.and_then<turned><turned>(turned_on, llam(result) =>
     $P.and_then<Int><turned>($P.vow($TM.timer_set(TURN_PAUSE)), llam(_) => $P.ret<turned>(result)))
 in
   $P.finish<turned>(turning, llam(result) =>
@@ -402,6 +405,11 @@ in
            val () = _turn_for_free(purpose)
            val () = script_free(script)
          in _from_start(steps - 1, run) end
+       (* the reader jumped meanwhile: read from the page of that jump *)
+       | TurnSuperseded() => let
+           val () = _turn_for_free(purpose)
+           val () = script_free(script)
+         in _from_page(steps - 1, run) end
        | TurnedPage() =>
          (case+ purpose of
           | ~ForSentence(tries) => _go(steps - 1, run, script, index, tries + 1)

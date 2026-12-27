@@ -265,7 +265,8 @@ fn _paired (): bool =
 val _book_spread = ref<rendition_spread>(SpreadAuto())
 
 (* Whether spreads were wanted when the page shown was laid out
-   (_spreads_wanted): a layout that wants otherwise shows it again *)
+   (_spreads_wanted): a layout that wants otherwise puts it in its
+   spread or takes it out (_spread_in_place) *)
 val _spreads_shown = ref<bool>(false)
 
 (* How the chapter shown is set: as the book is, unless it is a fixed
@@ -698,22 +699,6 @@ val _page_width = ref<int>(0)
 
 
 
-(* Measures a content node: whether it is in the page. The page answers
-   1 for an element it measured and 0 for an id it has no element for (a
-   text node's number), with every measure slot 0, so only 1 is one: a
-   number with no element would otherwise start at the page's left edge,
-   and a place anchored there would be the chapter's first page *)
-fn _measure_node {node:nat} (node: int node): bool = let
-  val @(node_id, node_id_len) = _number_id("c", node, 3)
-  val @(id_frozen, id_bytes) = $A.freeze<byte>(node_id)
-  val measured = $DR.measure(id_bytes, node_id_len)
-  val () = release_bytes(id_frozen, id_bytes)
-in
-  case+ measured of
-  | $DR.Measured() => true
-  | $DR.NoElement() => false
-end
-
 (* The content node at x, y (its number), or -1 *)
 fn _node_at (x: int, y: int): [node:int | node >= ~1] int node =
   case+ $DR.element_at_point(x, y) of
@@ -741,7 +726,7 @@ in if node >= 0 then node else if tries <= 0 then ~1 else _node_down(x, y + 40, 
 
 (* The first of content nodes node to node + more that has an element *)
 fun _first_element {node:nat}{more:nat} .<more>. (node: int node, more: int more): [node:int | node >= ~1] int node =
-  if _measure_node(node) then node
+  if content_measure(node) then node
   else if more <= 0 then ~1
   else _first_element(node + 1, more - 1)
 
@@ -755,7 +740,7 @@ fn _probe_set (): void = let
   val node = _first_element(0, 60)
 in
   if node < 0 then !_probe := ~1
-  else if ~_measure_node(node) then !_probe := ~1
+  else if ~content_measure(node) then !_probe := ~1
   else let
     val () = !_probe := node
   in !_probe_offset := $DR.get_measure_y() - page_top end
@@ -772,7 +757,7 @@ in
     val page_top = $DR.get_measure_y()
     val node = (if node > 0 then node else 0): [node:nat] int node
   in
-    if ~_measure_node(node) then page * _step()
+    if ~content_measure(node) then page * _step()
     else !_probe_offset - ($DR.get_measure_y() - page_top)
   end
 end
@@ -780,7 +765,7 @@ end
 (* Whether a content node starts in [low, high) across the page (down it,
    scrolled): on the page shown, when that is the page's width *)
 fn _starts_in {node:nat} (node: int node, low: int, high: int): bool =
-  if ~_measure_node(node) then false
+  if ~content_measure(node) then false
   else case+ _page_axis() of
   | Down() => let val y = $DR.get_measure_y() in y >= low && y < high end
   (* right to left, a node starts at its right edge *)
@@ -836,7 +821,7 @@ val _part_count = ref<[count:nat] int count>(0)
 (* Whether a content node has a box: an element, and not one that is not
    drawn (display none, as a ruby's rp is, measures 0 by 0) *)
 fn _drawn {node:nat} (node: int node): bool =
-  if ~_measure_node(node) then false
+  if ~content_measure(node) then false
   else $DR.get_measure_w() > 0 || $DR.get_measure_h() > 0
 
 (* The first of content nodes node to node + more that is drawn; -1 when
@@ -919,7 +904,9 @@ fn _anchor_now (): [node:int | node >= ~1] int node =
     val down = (case+ _page_axis() of Down() => true | Across() => false | AcrossBack() => false): bool
     val low = (if down then page_top - 1 else page_left - 1): int
     val high = (if down then page_top + page_height else page_left + page_width): int
-    val count = !_content_count
+    (* the nodes held back start on no page yet (keyword: rest-held) *)
+    val held = content_held_from()
+    val count = (if held < 0 then !_content_count else if held < !_content_count then held else !_content_count): [count:nat] int count
     val first = _first_on_or_after(0, count, low, high, ~1)
   in
     if first >= 0 then
@@ -963,7 +950,7 @@ in if screen <= 0 then 0 else if screen >= page_count then page_count - 1 else s
    the first when the node is not in the chapter *)
 fn _node_down_by {node:int} (node: int node, current: Int): @(Int, Int) =
   if node < 0 then @(~1, 0)
-  else if ~_measure_node(node) then @(~1, 0)
+  else if ~content_measure(node) then @(~1, 0)
   else let
     val node_top = $DR.get_measure_y()
     val () = _measure_literal("page")
@@ -974,18 +961,27 @@ fn _node_down_by {node:int} (node: int node, current: Int): @(Int, Int) =
     val offset = _scroll_top(current) + (node_top - page_top)
   in @((if offset > 0 then offset else 0), bottom) end
 
+(* The page of the chapter's page_count a content node is on: none when it is not in the chapter, or not yet (keyword: rest-held) *)
+datavtype node_page (page_count:int) =
+  | {page:nat | page < page_count} NodeOnPage(page_count) of int page
+  | NodeOnNone(page_count)
+
 (* The page, of the chapter's page_count, that a content node is on (the page
-   shown now is current); current when it is not in the chapter *)
-fn _page_of_node {page_count:pos}{current:nat | current < page_count}{node:nat} (node: int node, page_count: int page_count, current: int current): [page:nat | page < page_count] int page =
+   shown now is current) *)
+fn _page_of_node {page_count:pos}{current:nat | current < page_count}{node:nat} (node: int node, page_count: int page_count, current: int current): node_page(page_count) =
   if _scrolled() then let
     val @(offset, bottom) = _node_down_by(node, current)
-  in if offset < 0 then current else _screen_at(offset, bottom, page_count) end
+  in if offset < 0 then NodeOnNone() else NodeOnPage(_screen_at(offset, bottom, page_count)) end
   (* set vertically, the page it starts on, whole pages down *)
   else if _is_vertical() then let
     val @(offset, _) = _node_down_by(node, current)
-    val page = (if offset < 0 then current else offset / _step()): Int
-  in if page < 0 then 0 else if page >= page_count then page_count - 1 else page end
-  else if ~_measure_node(node) then current
+  in
+    if offset < 0 then NodeOnNone()
+    else let
+      val page = offset / _step()
+    in if page < 0 then NodeOnPage(0) else if page >= page_count then NodeOnPage(page_count - 1) else NodeOnPage(page) end
+  end
+  else if ~content_measure(node) then NodeOnNone()
   else let
     val node_left = $DR.get_measure_x()
     val node_right = node_left + $DR.get_measure_w()
@@ -993,7 +989,7 @@ fn _page_of_node {page_count:pos}{current:nat | current < page_count}{node:nat} 
     val page_left = $DR.get_measure_x()
     val page_width = $DR.get_measure_w()
   in
-    if page_width <= 0 then current
+    if page_width <= 0 then NodeOnPage(current)
     else let
       (* within a pixel or two of the page's edge is on it, as _anchor_now
          takes a node there (columns can fall between pixels); right to
@@ -1006,7 +1002,7 @@ fn _page_of_node {page_count:pos}{current:nat | current < page_count}{node:nat} 
       (* whole pages from the one shown, rounded down *)
       val pages_away = (if distance >= 0 then distance / page_width else ~((page_width - 1 - distance) / page_width)): Int
       val page = current + pages_away
-    in if page < 0 then 0 else if page >= page_count then page_count - 1 else page end
+    in if page < 0 then NodeOnPage(0) else if page >= page_count then NodeOnPage(page_count - 1) else NodeOnPage(page) end
   end
 
 (* The content node at the top of the page last shown: what a new
@@ -1053,12 +1049,24 @@ fn _count_pages (): [count:int] int count =
   | Across() => _count_across()
   | AcrossBack() => _count_across()
 
-(* A fixed page's box, a child of the page: the page's own
-   (page-box), or the facing page's of a spread (facing-box), its other
-   side, blank when it has no page *)
+(* Whether the page shown, of shape, is on the left of its spread *)
+fn _on_left (shape: spread_shape): bool =
+  case+ shape of
+  | AloneLeft() => true
+  | AloneRight() => false
+  | Single() => true
+  | WithNext() => ~(_is_rtl())
+  | WithPrevious() => _is_rtl()
+
+(* A fixed page's box, a child of the page: the page's own (page-box), or one on either side of it for the facing page of a
+   spread, blank when it has no page and hidden where the shape has no side there: a page is put in a spread and taken out of
+   it with its own box as it was (keyword: spread-in-place) *)
 datatype box =
   | PageBox
-  | FacingBox
+  | FacingBefore
+  | FacingAfter
+
+fn _facing_box (): box = if _on_left(!_shape) then FacingAfter() else FacingBefore()
 
 fn _box_id (which: box): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id_len), int id_len) =
   case+ which of
@@ -1066,10 +1074,14 @@ fn _box_id (which: box): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id
       val box_id = $A.alloc<byte>(8)
       val () = $A.write_text(box_id, 0, $A.text_lit("page-box"), 8)
     in @(box_id, 8) end
-  | FacingBox() => let
-      val box_id = $A.alloc<byte>(10)
-      val () = $A.write_text(box_id, 0, $A.text_lit("facing-box"), 10)
-    in @(box_id, 10) end
+  | FacingBefore() => let
+      val box_id = $A.alloc<byte>(13)
+      val () = $A.write_text(box_id, 0, $A.text_lit("facing-before"), 13)
+    in @(box_id, 13) end
+  | FacingAfter() => let
+      val box_id = $A.alloc<byte>(12)
+      val () = $A.write_text(box_id, 0, $A.text_lit("facing-after"), 12)
+    in @(box_id, 12) end
 
 (* The size of the last fixed page shown that had one (its viewport
    meta): a fixed page without one is given it, as EPUB RS 3.3 §8.1.2
@@ -1149,8 +1161,8 @@ fn _fixed_fit (): void =
     val () = (if spread then let
         val facing = _size_take(_facing_size)
         val () = (case+ facing of
-          | Viewport(_, _) => _fit_box(FacingBox(), facing, slot_width, slot_height)
-          | NoViewport() => _fit_box(FacingBox(), size, slot_width, slot_height))
+          | Viewport(_, _) => _fit_box(_facing_box(), facing, slot_width, slot_height)
+          | NoViewport() => _fit_box(_facing_box(), size, slot_width, slot_height))
       in _size_put(_facing_size, facing) end
       else ())
   in _size_put(_page_size, size) end
@@ -1823,12 +1835,22 @@ fn _measure_pagination(): void = let
 in _update_page_indicator() end
 
 
-(* Counts chapter loads: the last one asked for is the one that takes the page (keyword: load-superseded) *)
+(* Counts chapter loads: an image whose bytes arrive after another
+   chapter began loading is not shown (its element is gone) *)
 val _load_generation = ref<int>(0)
 
-(* The load whose chapter is in the page: a load asked for since takes the page only once its own text is read, so what the
-   chapter still waits for (its slices, images, media, sheets) goes on until then (keyword: chapter-taken-over) *)
+(* The load whose chapter is in the page: a load asked for since takes the page only once its own text is read *)
 val _shown_generation = ref<int>(0)
+
+(* Where a load stands when one of its waits ends (its book's parts, sizes, text, sheets, facing page): the latest one asked for; overtaken by a
+   later one, its own chapter still in the page; or overtaken with nothing of it in the page. Asked after every wait of a load, before it touches
+   anything (keyword: load-superseded, quire#1538) *)
+datatype load_standing = LoadLatest | LoadInPage | LoadOvertaken
+
+fn _load_standing (generation: int): load_standing =
+  if generation = !_load_generation then LoadLatest()
+  else if generation = !_shown_generation then LoadInPage()
+  else LoadOvertaken()
 
 (* The search's number: a new search makes the one before it stop *)
 val _search_generation = ref<int>(0)
@@ -1843,14 +1865,13 @@ val _script_generation = ref<int>(0)
 (* The number of the latest making of the CFI of the reader's place (quire#903, keyword: place-cfi): a place recorded since makes the one before it stop *)
 val _place_cfi_generation = ref<int>(0)
 
-(* Whose generation a stepped take watches (quire#1301, #1302, #903): the chapter loads', the chapter in the page's, the search's,
-   the places pass's, the script load's or the place CFI's, or the annotations' session for their CFIs before an export *)
-datatype text_watch = WatchLoad | WatchShown | WatchSearch | WatchPlaces | WatchScript | WatchPlaceCfi | WatchAnnotCfi
+(* Whose generation a stepped take watches (quire#1301, #1302, #903): the chapter loads', the search's, the places pass's, the script load's or the
+   place CFI's, or the annotations' session for their CFIs before an export *)
+datatype text_watch = WatchLoad | WatchSearch | WatchPlaces | WatchScript | WatchPlaceCfi | WatchAnnotCfi
 
 fn _text_watch_current (watch: text_watch, generation: int): bool =
   case+ watch of
   | WatchLoad() => generation = !_load_generation
-  | WatchShown() => generation = !_shown_generation
   | WatchSearch() => generation = !_search_generation
   | WatchPlaces() => generation = !_places_generation
   | WatchScript() => generation = !_script_generation
@@ -2434,7 +2455,7 @@ fun _break_at {count:nat}{page_count:pos}{current:nat | current < page_count} .<
   case+ break_list of
   | breaks_nil() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
   | @breaks_cons(node, label, label_len, rest) =>
-    if _page_of_node(node, page_count, current) <= current then let
+    if (case+ _page_of_node(node, page_count, current) of ~NodeOnPage(page) => page <= current | ~NodeOnNone() => false) then let
       val copy = $A.alloc<byte>(label_len + 1)
       val () = _label_to(label, copy, 0, label_len, 0)
       val copy_len = label_len
@@ -2574,7 +2595,7 @@ fn _show_page {page_count:pos}{page:nat | page < page_count}{chapter,chapter_cou
    fresh array; with its length *)
 (* What a chapter is rendered into: the page, a fixed page's box in it
    (page-box, _boxes_add), or the facing page's box of a spread
-   (facing-box, _facing_open), whose content nodes go on from the
+   (_facing_box, _facing_open), whose content nodes go on from the
    page's *)
 datatype render_into =
   | IntoPage
@@ -2583,6 +2604,13 @@ datatype render_into =
 
 val _render_into = ref<render_into>(IntoPage())
 
+(* Whether the chapter being rendered is the page shown, not the one beside it in a spread: what the reader keeps one of for the page
+   (its language, its breaks) is the page's alone, and is written by its render alone (keyword: spread-in-place) *)
+fn _render_shown (): bool = case+ !_render_into of
+  | IntoPage() => true
+  | IntoPageBox() => true
+  | IntoFacingBox() => false
+
 fn _node_id {node:int | node >= ~1} (node: int node): [l:agz][id_len:pos | id_len <= 16] @($A.arr(byte, l, id_len), int id_len) =
   if node < 0 then (case+ !_render_into of
     | IntoPage() => let
@@ -2590,7 +2618,7 @@ fn _node_id {node:int | node >= ~1} (node: int node): [l:agz][id_len:pos | id_le
         val () = $A.write_text(page_id, 0, $A.text_lit("page"), 4)
       in @(page_id, 4) end
     | IntoPageBox() => _box_id(PageBox())
-    | IntoFacingBox() => _box_id(FacingBox()))
+    | IntoFacingBox() => _box_id(_facing_box()))
   else _number_id("c", node, 3)
 
 (* A new element <tag> for a content node, the last child of the node parent *)
@@ -2823,10 +2851,170 @@ fn _text_into {doc_location,l:agz}{n:pos}{node:nat}{offset,text_len:nat | offset
    time that grows with the square of the columns (a megabyte of one word
    at 390 px: 17 s a frame; the same text as blocks of 64 KiB: 1 s), so no
    run is longer than one piece (#423) *)
-(* A cut text's later pieces are held back (run-later) and shown one a slice, _fill_next to _fill_last, -1 none; _slice_budget: the nodes a slice makes (keyword: pieces-held) *)
+(* A cut text's later pieces are held back (run-later) from node content_held_from() on and shown together in one slice; _slice_budget: the nodes a
+   slice makes (keyword: pieces-held) *)
 val _slice_budget = ref<int>(~1)
-val _fill_next = ref<Int>(~1)
-val _fill_last = ref<Int>(~1)
+
+(* The cut texts of the chapter shown, the last first: each one's first content node and how many pieces it has (keyword: pieces-held) *)
+datavtype cut_texts(int) =
+  | cut_texts_nil(0) of ()
+  | {count:nat}{first:nat}{pieces:pos} cut_texts_cons(count + 1) of (int first, int pieces, cut_texts(count))
+
+fun cut_texts_free {count:nat} .<count>. (texts: cut_texts(count)): void =
+  case+ texts of
+  | ~cut_texts_nil() => ()
+  | ~cut_texts_cons(_, _, rest) => cut_texts_free(rest)
+
+datavtype cut_texts_cell = {count:nat} CutTextsCell of cut_texts(count)
+
+val _cut_texts = ref<cut_texts_cell>(CutTextsCell(cut_texts_nil()))
+
+fn _cut_texts_take (): cut_texts_cell = let
+  var cell: cut_texts_cell = CutTextsCell(cut_texts_nil())
+  val () = ref_exch_elt<cut_texts_cell>(_cut_texts, cell)
+in cell end
+
+fn _cut_texts_put (new_cell: cut_texts_cell): void = let
+  var cell: cut_texts_cell = new_cell
+  val () = ref_exch_elt<cut_texts_cell>(_cut_texts, cell)
+  val+ ~CutTextsCell(old) = cell
+in cut_texts_free(old) end
+
+(* The first slice of a chapter, in content nodes: it fills a screen with room to spare (keyword: render-slice) *)
+#define SLICE_FIRST_NODES 120
+
+(* Places in the chapter's top level, SLICE_FIRST_NODES content nodes or more apart, the last first: a content node and how many elements
+   the top level has before it (keyword: rest-held) *)
+datavtype child_marks(int) =
+  | child_marks_nil(0) of ()
+  | {count:nat} child_marks_cons(count + 1) of (Int, Int, child_marks(count))
+
+fun child_marks_free {count:nat} .<count>. (marks: child_marks(count)): void =
+  case+ marks of
+  | ~child_marks_nil() => ()
+  | ~child_marks_cons(_, _, rest) => child_marks_free(rest)
+
+datavtype child_marks_cell = {count:nat} ChildMarksCell of child_marks(count)
+
+val _child_marks = ref<child_marks_cell>(ChildMarksCell(child_marks_nil()))
+val _child_marked = ref<Int>(0)
+val _child_count = ref<Int>(0)
+
+fn _child_marks_take (): child_marks_cell = let
+  var cell: child_marks_cell = ChildMarksCell(child_marks_nil())
+  val () = ref_exch_elt<child_marks_cell>(_child_marks, cell)
+in cell end
+
+fn _child_marks_put (new_cell: child_marks_cell): void = let
+  var cell: child_marks_cell = new_cell
+  val () = ref_exch_elt<child_marks_cell>(_child_marks, cell)
+  val+ ~ChildMarksCell(old) = cell
+in child_marks_free(old) end
+
+(* A child of the body is to be made from content node node on *)
+fn _child_mark (node: Int): void =
+  (* a fixed page is never held back: nothing is kept of it, nor of the page beside it (keyword: spread-in-place) *)
+  if _is_fixed() then ()
+  else if node - !_child_marked < SLICE_FIRST_NODES then ()
+  else let
+    val () = !_child_marked := node
+    val+ ~ChildMarksCell(rest) = _child_marks_take()
+  in _child_marks_put(ChildMarksCell(child_marks_cons(node, !_child_count, rest))) end
+
+(* The first mark at content node wanted or after it, as its node and its count of elements; -1 and 0 when none is *)
+fun _child_mark_at {count:nat} .<count>. (marks: !child_marks(count), wanted: Int, node: Int, children: Int): @(Int, Int) =
+  case+ marks of
+  | child_marks_nil() => @(node, children)
+  | child_marks_cons(marked, before, rest) => if marked < wanted then @(node, children) else _child_mark_at(rest, wanted, marked, before)
+
+(* The pieces of one cut text from content node from on are held back, or shown *)
+fun _pieces_class {doc_location:agz}{node,left:nat} .<left>.
+  (doc: !$D.document(doc_location), node: int node, left: int left, from: Int, held: bool): void =
+  if left <= 0 then ()
+  else let
+    val () = (if node < from then () else if held then _node_attr_literal(doc, node, $D.Class, "run-later") else _node_attr_literal(doc, node, $D.Class, "run"))
+  in _pieces_class(doc, node + 1, left - 1, from, held) end
+
+fun _cut_texts_class {doc_location:agz}{count:nat} .<count>.
+  (doc: !$D.document(doc_location), texts: !cut_texts(count), from: Int, held: bool): void =
+  case+ texts of
+  | cut_texts_nil() => ()
+  | cut_texts_cons(first, pieces, rest) => let
+      val () = _pieces_class(doc, first, pieces, from, held)
+    in _cut_texts_class(doc, rest, from, held) end
+
+(* Every cut text's pieces from content node from on, held back or shown in one flush, so one change of style *)
+fn _pieces_from (from: Int, held: bool): void = let
+  val cell = _cut_texts_take()
+  val+ @CutTextsCell(texts) = cell
+  val doc = $D.open_document($A.text_lit("bats-root"), 9)
+  val () = _cut_texts_class(doc, texts, from, held)
+  val () = $D.destroy(doc)
+  prval () = fold@(cell)
+in _cut_texts_put(cell) end
+
+(* The first piece at content node anchor or after it, -1 when none is *)
+fun _piece_at {count:nat} .<count>. (texts: !cut_texts(count), anchor: Int, found: Int): Int =
+  case+ texts of
+  | cut_texts_nil() => found
+  | cut_texts_cons(first, pieces, rest) =>
+    if anchor <= first then _piece_at(rest, anchor, first)
+    else if anchor < first + pieces then anchor
+    else found
+
+(* The last piece of the chapter, -1 when it has none *)
+fn _piece_last {count:nat} (texts: !cut_texts(count)): Int =
+  case+ texts of
+  | cut_texts_nil() => ~1
+  | cut_texts_cons(first, pieces, _) => first + pieces - 1
+
+(* The pieces after the one the place is in (content node anchor) are held back: the first of them, -1 when none is (keyword: pieces-held) *)
+fn _pieces_hold (anchor: Int): Int = let
+  val cell = _cut_texts_take()
+  val+ @CutTextsCell(texts) = cell
+  val shown = _piece_at(texts, anchor, ~1)
+  val last = _piece_last(texts)
+  prval () = fold@(cell)
+  val () = _cut_texts_put(cell)
+in
+  if shown < 0 || shown >= last then ~1
+  else let
+    val () = _pieces_from(shown + 1, true)
+  in shown + 1 end
+end
+
+(* The chapter's children a first slice after the place and further are held back, by one rule of style-held whatever their number: the first
+   content node held, -1 when none is (keyword: rest-held). A rule by position is matched once a child; one by a sibling is not (quire#1534) *)
+fn _children_hold (anchor: Int): Int = let
+  val cell = _child_marks_take()
+  val+ @ChildMarksCell(marks) = cell
+  val @(node, children) = _child_mark_at(marks, anchor + SLICE_FIRST_NODES, ~1, 0)
+  prval () = fold@(cell)
+  val () = _child_marks_put(cell)
+in
+  if node < 0 then ~1
+  else let
+    val buf = $A.alloc<byte>(128)
+    val offset = _put(buf, 0, ":is(.caf,.caf [data-book-element='body'])>:nth-child(n+")
+    val offset = $S.int_to_str(buf, offset, 128, children + 1)
+    val offset = _put(buf, offset, "){display:none!important}")
+    val () = ui_text_buf("style-held", buf, offset)
+  in node end
+end
+
+(* What of the chapter comes after the place (content node anchor) is held back, so a layout anew shows the place first (keyword: rest-held) *)
+fn _rest_hold (anchor: Int): void =
+  if anchor < 0 then ()
+  else let
+    val piece = _pieces_hold(anchor)
+    val child = _children_hold(anchor)
+  in content_held_set(if piece < 0 then child else if child < 0 then piece else if piece < child then piece else child) end
+
+(* What is held back is shown, all in one change of style, so the browser lays the chapter out once for it (keyword: rest-held) *)
+fn _held_show (): void = let
+  val () = _pieces_from(content_held_from(), false)
+  val () = ui_clear("style-held")
+in content_held_set(~1) end
 
 fun _text_spans {doc_location,l:agz}{n:pos}{cs:$A.cells}{parent:int | parent >= ~1}{offset,text_len:nat | offset + text_len <= n} .<text_len>.
   (taken: TEXT_TAKEN(cs, n) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), parent: int parent, offset: int offset, text_len: int text_len, split: bool, later: bool)
@@ -2842,22 +3030,27 @@ in
     val (cut_proof | cut) = cut_find(bytes, offset, text_len)
     val () = !_chapter_cut := true
     (* the pieces after this one are held back when a slice makes it and none are held yet (keyword: pieces-held) *)
-    val held = (if later then false else if !_slice_budget < 0 then false else !_fill_next < 0): bool
+    val held = (if later then false else if !_slice_budget < 0 then false else content_held_from() < 0): bool
     val () = (if later then _node_attr_literal(doc, node, $D.Class, "run-later") else _node_attr_literal(doc, node, $D.Class, "run"))
     val () = _text_into(doc, node, data, offset, cut)
     val (rest | count) = _text_spans(taken | doc, data, bytes, parent, offset + cut, text_len - cut, true, later || held)
-    val () = (if held then let
-        val () = !_fill_next := node + 1
-      in !_fill_last := node + count end
-      else ())
+    val () = (if held then content_held_set(node + 1) else ())
   in (PIECES_more(cut_proof, rest) | count + 1) end
 end
 
 (* A text shown as its pieces *)
 fn _text_shown {doc_location,l:agz}{n:pos}{cs:$A.cells}{parent:int | parent >= ~1}{offset,text_len:nat | offset + text_len <= n}
   (taken: TEXT_TAKEN(cs, n) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), parent: int parent, offset: int offset, text_len: int text_len): void = let
-  val (_ | _) = _text_spans(taken | doc, data, bytes, parent, offset, text_len, false, false)
-in () end
+  val first = !_content_count
+  val (_ | count) = _text_spans(taken | doc, data, bytes, parent, offset, text_len, false, false)
+in
+  if count <= 1 then ()
+  (* as _child_mark's (keyword: spread-in-place) *)
+  else if _is_fixed() then ()
+  else let
+    val+ ~CutTextsCell(rest) = _cut_texts_take()
+  in _cut_texts_put(CutTextsCell(cut_texts_cons(first, count, rest))) end
+end
 
 (* Whether data[offset + i, offset + text_len) is all white space *)
 fun _blank {l:agz}{n:pos}{offset,text_len:nat | offset + text_len <= n}{i:nat | i <= text_len} .<text_len - i>.
@@ -3234,6 +3427,16 @@ fn _links_put (new_cell: links_cell): void = let
   val () = ref_exch_elt<links_cell>(_links, cell)
   val+ ~LinksCell(old) = cell
 in links_free(old) end
+
+(* The entries of the content nodes before limit; the others are given up (keyword: spread-in-place) *)
+fun _links_below {count:nat} .<count>. (entries: links(count), limit: int): [rest:nat] links(rest) =
+  case+ entries of
+  | ~links_nil() => links_nil()
+  | ~links_cons(first_node, end_node, chapter, fragment, fragment_len, note, rest) =>
+    if first_node < limit then links_cons(first_node, end_node, chapter, fragment, fragment_len, note, _links_below(rest, limit))
+    else let
+      val () = $A.free<byte>(fragment)
+    in _links_below(rest, limit) end
 
 fn _links_push {l:agz}{fragment_len:nat | fragment_len <= 2048} (first_node: Int, end_node: Int, chapter: Int, fragment: $A.arr(byte, l, fragment_len + 1), fragment_len: int fragment_len, note: bool): void = let
   val+ ~LinksCell(rest) = _links_take()
@@ -3618,7 +3821,7 @@ fn _block_direction {doc_location:agz}{l:agz}{n:pos}{attr_count:nat}{node:nat}
 
 (* An html or body element's language (xml:lang, else lang), when it has
    one, is the page's: the chapter's content goes into the page with no
-   element of its own *)
+   element of its own. That of the page beside is its box's alone *)
 fn _root_lang {doc_location,l:agz}{n:pos}{attr_count:nat}
   (doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), attrs: !$X.xml_attr_list(n, attr_count)): void = let
   var _attr_xml_lang = @[char][8]('x', 'm', 'l', ':', 'l', 'a', 'n', 'g')
@@ -3637,7 +3840,8 @@ in
           val @(lang_frozen, lang_bytes) = $A.freeze<byte>(lang)
           val () = _page_lang(doc, lang_bytes, 0, written)
           val () = $A.drop<byte>(lang_frozen, lang_bytes)
-        in _chapter_lang_put(BookLang($A.thaw<byte>(lang_frozen), written)) end
+          val lang = $A.thaw<byte>(lang_frozen)
+        in if _render_shown() then _chapter_lang_put(BookLang(lang, written)) else $A.free<byte>(lang) end
       else $A.free<byte>(lang)
     end
 end
@@ -3647,7 +3851,7 @@ end
    its content nodes as the chapter is rendered
    ============================================================ *)
 
-(* The overlay of a chapter, chapter `chapter` of chapter load
+(* The overlay of the chapter loading, chapter `chapter` of chapter load
    `generation`, parsed: its SMIL (a piece, its bytes lent until the
    chapter is rendered, which finds the elements its clips' fragments
    name) and its clip table, matched up to cursor *)
@@ -3666,21 +3870,7 @@ fn _overlay_pending_free (pending: overlay_pending): void =
     in clip_table_free(table) end
   | ~NoOverlayPending() => ()
 
-(* The one of the chapter in the page, still being rendered *)
 val _overlay_pending = ref<overlay_pending>(NoOverlayPending())
-
-(* The one of the load under way: it is the page's once the load takes the page (keyword: chapter-taken-over) *)
-val _overlay_loading = ref<overlay_pending>(NoOverlayPending())
-
-fn _overlay_loading_take (): overlay_pending = let
-  var cell: overlay_pending = NoOverlayPending()
-  val () = ref_exch_elt<overlay_pending>(_overlay_loading, cell)
-in cell end
-
-fn _overlay_loading_put (pending: overlay_pending): void = let
-  var cell: overlay_pending = pending
-  val () = ref_exch_elt<overlay_pending>(_overlay_loading, cell)
-in _overlay_pending_free(cell) end
 
 fn _overlay_pending_take (): overlay_pending = let
   var cell: overlay_pending = NoOverlayPending()
@@ -4261,6 +4451,7 @@ fun _sheets_collect {l:agz}{n:pos}{sz:nat} .<sz>.
 (* What the slices made, where they stopped (-1: all rendered) and whether this is a later one (keyword: render-slice) *)
 val _slice_made = ref<int>(0)
 val _slice_serial = ref<int>(0)
+val _slice_generation = ref<int>(0)
 val _slice_skip = ref<int>(0)
 val _slice_next = ref<int>(~1)
 val _slice_resuming = ref<bool>(false)
@@ -4282,9 +4473,7 @@ val _mark_offset = ref<Int>(0)
 val _mark_end_node = ref<Int>(~1)
 val _mark_end_offset = ref<Int>(0)
 
-(* The first slice and the later ones, in content nodes: the first fills a screen with room to spare, the later ones are
-   as many as a task of a few tens of milliseconds makes *)
-#define SLICE_FIRST_NODES 120
+(* The later slices, in content nodes: as many as a task of a few tens of milliseconds makes *)
 #define SLICE_NEXT_NODES 400
 
 fun _render_nodes
@@ -4465,7 +4654,7 @@ and _render_node
       (* a note's class replaces the hidden one: both when the publisher hid the note (keyword: publisher hidden) *)
       val () = (if _note_text(data, attrs) then (if marks.1 then _node_attr_literal(doc, content_node, $D.Class, "note-text hidden-by-book")
         else _node_attr_literal(doc, content_node, $D.Class, "note-text")) else ())
-      val () = _break_check(data, attrs, content_node)
+      val () = (if _render_shown() then _break_check(data, attrs, content_node) else ())
       var _tag_ruby = @[char][4]('r', 'u', 'b', 'y')
       val () = (if xml_name_eq(data, name_offset, name_len, _tag_ruby, 4) then _ruby_mark() else ())
       var _tag_a = @[char][1]('a')
@@ -4487,6 +4676,16 @@ and _render_node
     in found end)
   end
 
+(* How many elements a child of the body is in the page, made of its content nodes: a text its pieces, white space none, an element one
+   (nothing for one that takes no number), a body or an html in it at most its nodes (keyword: rest-held) *)
+and _elements_made {l:agz}{n:pos}{tree_size:pos} .<tree_size, 0>. (data: !$A.borrow(byte, l, n), node: !$X.xml_node(n, tree_size), made: Int): Int =
+  case+ node of
+  | $X.xml_text(offset, text_len) => if _blank(data, offset, text_len, 0) then 0 else made
+  | $X.xml_element(name_offset, name_len, _, _) => (case+ content_element_of(data, name_offset, name_len) of
+    | ContentHtml() => made
+    | ContentBody() => made
+    | _ => if made > 0 then 1 else 0)
+
 (* The body's children, from the one a slice before it stopped at: made while the slice's budget lasts, then the index to go on from is
    left in _slice_next (-1 when the children are all made) *)
 and _render_body_nodes
@@ -4497,13 +4696,16 @@ and _render_body_nodes
   | $X.xml_nodes_cons(node, rest) =>
     if index < !_slice_skip then _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1)
     (* a slice stops after the body child whose text held pieces back: those are the next slices' (keyword: pieces-held) *)
-    else if (if !_slice_budget >= 0 then (!_slice_made >= !_slice_budget || !_fill_next >= 0) else false) then let
+    else if (if !_slice_budget >= 0 then (!_slice_made >= !_slice_budget || content_held_from() >= 0) else false) then let
       val () = !_slice_next := index
     in found end
     else let
       val before = !_content_count
+      val () = _child_mark(before)
       val found = _render_node(taken, own | doc, data, bytes, data_len, as_book, parent, node, found, fragment)
-      val () = !_slice_made := !_slice_made + (!_content_count - before)
+      val made = !_content_count - before
+      val () = !_child_count := !_child_count + _elements_made(data, node, made)
+      val () = !_slice_made := !_slice_made + made
     in _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1) end
   | $X.xml_nodes_nil() => let
       val () = !_slice_next := ~1
@@ -4559,6 +4761,16 @@ fn _pictures_put (new_cell: pictures_cell): void = let
   val () = ref_exch_elt<pictures_cell>(_pictures, cell)
   val+ ~PicturesCell(old) = cell
 in pictures_free(old) end
+
+(* The entries of the content nodes before limit; the others are given up (keyword: spread-in-place) *)
+fun _pictures_below {count:nat} .<count>. (entries: pictures(count), limit: int): [rest:nat] pictures(rest) =
+  case+ entries of
+  | ~pictures_nil() => pictures_nil()
+  | ~pictures_cons(node, path, path_len, rest) =>
+    if node < limit then pictures_cons(node, path, path_len, _pictures_below(rest, limit))
+    else let
+      val () = $A.free<byte>(path)
+    in _pictures_below(rest, limit) end
 
 fn _pictures_push {l:agz}{path_len:pos | path_len < 65536} (node: int, path: $A.arr(byte, l, path_len), path_len: int path_len): void = let
   val+ ~PicturesCell(rest) = _pictures_take()
@@ -4656,6 +4868,10 @@ fn _set_src {node:nat}{l:agz}{n:pos}{mime_len:pos | mime_len <= 24}
   val () = release_bytes(id_frozen, id_bytes)
 in release_bytes(mime_frozen, mime_bytes) end
 
+(* Whether what was read for content node node by chapter load generation is still for the page: the load is the latest and the
+   node was not given up with the page beside (_facing_drop; keyword: spread-in-place) *)
+fn _node_awaited (node: int, generation: int): bool = if !_load_generation = generation then node < !_content_count else false
+
 (* A content node's image, the entry named path[0, path_len) of the book's
    file_size-byte file (book serial): shown now when it is stored, once decompressed when it
    is deflated (unless chapter load generation is no longer the latest); not at
@@ -4688,8 +4904,9 @@ in
         | ~NoContentBytes() => ()
         | ~ContentBytes(content_owner, content, content_len) => let
             val @(content_frozen, content_bytes) = $A.freeze<byte>(content)
-            val () = (if !_shown_generation = generation then _set_src(node, in_viewer, content_bytes, content_len, mime) else ())
-            val () = (if in_viewer then () else if !_shown_generation = generation then _copy_stale() else ())
+            val awaited = (if in_viewer then !_load_generation = generation else _node_awaited(node, generation)): bool
+            val () = (if awaited then _set_src(node, in_viewer, content_bytes, content_len, mime) else ())
+            val () = (if in_viewer then () else if awaited then _copy_stale() else ())
             val () = $A.drop<byte>(content_frozen, content_bytes)
           in piece_free(content_owner, $A.thaw<byte>(content_frozen)) end)
     end
@@ -4730,6 +4947,17 @@ fn _image_retries_put (new_cell: image_retries_cell): void = let
   val () = ref_exch_elt<image_retries_cell>(_image_retries, cell)
   val+ ~ImageRetriesCell(old) = cell
 in image_retries_free(old) end
+
+(* The entries of the content nodes before limit, and the viewer's; the others are given up (keyword: spread-in-place) *)
+fun _image_retries_below {count:nat} .<count>. (entries: image_retries(count), limit: int): [rest:nat] image_retries(rest) =
+  case+ entries of
+  | ~image_retries_nil() => image_retries_nil()
+  | ~image_retries_cons(serial, file_size, node, in_viewer, generation, path, path_len, rest) =>
+    if (if in_viewer then true else node < limit) then
+      image_retries_cons(serial, file_size, node, in_viewer, generation, path, path_len, _image_retries_below(rest, limit))
+    else let
+      val () = $A.free<byte>(path)
+    in _image_retries_below(rest, limit) end
 
 (* Whether the first len bytes of two arrays are the same, from byte i *)
 fun _arrays_same {l1,l2:agz}{n1,n2:pos}{len:nat | len <= n1; len <= n2}{i:nat | i <= len} .<len - i>.
@@ -4797,7 +5025,7 @@ in
   | ~NoRetry() => ()
   | ~RetryFound(serial, file_size, node, in_viewer, generation, path, path_len) => let
       val @(path_frozen, path_bytes) = $A.freeze<byte>(path)
-      val () = (if !_shown_generation = generation then
+      val () = (if !_load_generation = generation then
         _show_image_entry(serial, file_size, node, in_viewer, generation, path_bytes, path_len) else ())
     in release_bytes(path_frozen, path_bytes) end
 end
@@ -4893,6 +5121,16 @@ fn _media_put (new_cell: media_cell): void = let
   val () = ref_exch_elt<media_cell>(_media, cell)
   val+ ~MediaCell(old) = cell
 in _media_urls_free(old) end
+
+(* The URLs of the content nodes before limit; the others are revoked (keyword: spread-in-place) *)
+fun _media_below {count:nat} .<count>. (entries: media_urls(count), limit: int): [rest:nat] media_urls(rest) =
+  case+ entries of
+  | ~media_urls_nil() => media_urls_nil()
+  | ~media_urls_cons(node, kind, rank, url, url_len, rest) =>
+    if node < limit then media_urls_cons(node, kind, rank, url, url_len, _media_below(rest, limit))
+    else let
+      val () = _media_revoke(url, url_len)
+    in _media_below(rest, limit) end
 
 (* Every URL of the chapters left is revoked (the elements they were given to
    are gone), after the audio and video of the page and of the turn sheet's
@@ -5130,10 +5368,10 @@ in
     in
       $P.finish<decompressed>(decompressing, llam(inflated) =>
         case+ take_decompressed(inflated) of
-        | ~NoContentBytes() => (if !_shown_generation = generation then _media_failed(node, kind, false) else ())
+        | ~NoContentBytes() => (if _node_awaited(node, generation) then _media_failed(node, kind, false) else ())
         | ~ContentBytes(content_owner, content, content_len) => let
             val @(content_frozen, content_bytes) = $A.freeze<byte>(content)
-            val () = (if !_shown_generation = generation then _media_blob(node, kind, rank, content_bytes, content_len, mime) else ())
+            val () = (if _node_awaited(node, generation) then _media_blob(node, kind, rank, content_bytes, content_len, mime) else ())
             val () = $A.drop<byte>(content_frozen, content_bytes)
           in piece_free(content_owner, $A.thaw<byte>(content_frozen)) end)
     end
@@ -5172,7 +5410,7 @@ fn _load_data_image {l:agz}{n:pos}{src_start,src_len:nat | src_start + src_len <
         val buf = $S.copy_arr_region(buf, 0, count, exact, decoded, decoded)
         val () = $A.free<byte>(buf)
         val @(exact_frozen, exact_bytes) = $A.freeze<byte>(exact)
-        val () = (if !_shown_generation = generation then let
+        val () = (if !_load_generation = generation then let
             val () = _set_src(node, false, exact_bytes, decoded, _data_mime(kind))
           in _copy_stale() end else ())
         val () = $A.drop<byte>(exact_frozen, exact_bytes)
@@ -5760,7 +5998,9 @@ end
    makes it the book font (or none: no font, a font in an algorithm Quire has no client
    for, or one the browser cannot use fall back to the reader's own faces) *)
 fn _font_read (serial: int, cipher: font_cipher): $P.promise(int, $P.Chained) =
-  case+ _font_take() of
+  (* another book was opened meanwhile: the font found is its own *)
+  if serial <> book_serial() then $P.ret<int>(0)
+  else case+ _font_take() of
   | ~FontNone() => $P.ret<int>(0)
   | ~FontSource(file_size, data_start, compressed_size, method, identifier) => let
       val () = _font_mask_put(
@@ -5781,8 +6021,10 @@ fn _font_read (serial: int, cipher: font_cipher): $P.promise(int, $P.Chained) =
         in
           $P.and_then<decompressed><int>(decompressing, llam(inflated) =>
             case+ take_decompressed(inflated) of
-            | ~NoContentBytes() => let val () = _font_mask_put(FontUnmasked()) in $P.ret<int>(0) end
-            | ~ContentBytes(font_owner, font, font_len) => let
+            | ~NoContentBytes() => let val () = (if serial = book_serial() then _font_mask_put(FontUnmasked()) else ()) in $P.ret<int>(0) end
+            | ~ContentBytes(font_owner, font, font_len) =>
+              if serial <> book_serial() then let val () = piece_free(font_owner, font) in $P.ret<int>(0) end
+              else let
                 val () = _font_blob(font_owner, font, font_len)
               in $P.ret<int>(0) end)
         end
@@ -5930,27 +6172,17 @@ fn _spine_build (serial: int): $P.promise(spine_built, $P.Chained) =
            | other => let val () = text_taken_free(other) in $P.ret<spine_built>(SpineNotBuilt()) end
        end)
 
-(* Box which, a child of the page (styled as .caf.fixed>* is): a
-   page's content is rendered into it, and it is sized and scaled by
-   _fixed_fit. The facing box is not selected (.facing): what the reader
-   marks, selects or reads aloud is the page's *)
-fn _box_make {doc_location:agz} (doc: !$D.document(doc_location), which: box): void = let
-  val page_id = $A.alloc<byte>(4)
-  val () = $A.write_text(page_id, 0, $A.text_lit("page"), 4)
-  val @(page_frozen, page_bytes) = $A.freeze<byte>(page_id)
-  val @(box_id, box_id_len) = _box_id(which)
-  val @(box_frozen, box_bytes) = $A.freeze<byte>(box_id)
-  val () = $D.add_element(doc, page_bytes, 4, box_bytes, box_id_len, $D.Div)
-  val () = (case+ which of
-    | PageBox() => ()
-    | FacingBox() => let
-        val class_name = $A.alloc<byte>(6)
-        val () = $A.write_text(class_name, 0, $A.text_lit("facing"), 6)
-        val @(class_frozen, class_bytes) = $A.freeze<byte>(class_name)
-        val () = $D.set_attr(doc, box_bytes, box_id_len, $D.Class, class_bytes, 0, 6)
-      in release_bytes(class_frozen, class_bytes) end)
-  val () = release_bytes(box_frozen, box_bytes)
-in release_bytes(page_frozen, page_bytes) end
+(* The facing side of the shape the page is shown in is shown, the other hidden, both when it is alone (keyword: spread-in-place) *)
+fn _boxes_show (): void = let
+  val spread = (case+ !_shape of
+    | Single() => false
+    | AloneLeft() => true
+    | AloneRight() => true
+    | WithNext() => true
+    | WithPrevious() => true): bool
+  val left = _on_left(!_shape)
+  val () = ui_show("facing-before", spread && ~left)
+in ui_show("facing-after", spread && left) end
 
 (* Whether a fixed page is shown in a spread: as the Columns setting
    says (Two always, One never), and at Auto as the book's
@@ -6006,31 +6238,13 @@ fn _shape_of (serial: int, chapter_index: int): spread_shape =
       else if _is_left(before) then WithPrevious() else AloneRight()
   end
 
-(* Whether the page shown, of shape, is on the left of its spread *)
-fn _on_left (shape: spread_shape): bool =
-  case+ shape of
-  | AloneLeft() => true
-  | AloneRight() => false
-  | Single() => true
-  | WithNext() => ~(_is_rtl())
-  | WithPrevious() => _is_rtl()
-
-(* The boxes of a page of layout and shape: none reflowed; a fixed
-   page's box, and in a spread the facing box on its other side, left
-   first *)
-fn _boxes_add {doc_location:agz} (doc: !$D.document(doc_location), layout: rendition_layout, shape: spread_shape): void =
-  case+ layout of
-  | Reflowable() => ()
-  | PrePaginated() => (case+ shape of
-    | Single() => _box_make(doc, PageBox())
-    | AloneLeft() => let val () = _box_make(doc, PageBox()) in _box_make(doc, FacingBox()) end
-    | AloneRight() => let val () = _box_make(doc, FacingBox()) in _box_make(doc, PageBox()) end
-    | WithNext() =>
-      if _on_left(shape) then let val () = _box_make(doc, PageBox()) in _box_make(doc, FacingBox()) end
-      else let val () = _box_make(doc, FacingBox()) in _box_make(doc, PageBox()) end
-    | WithPrevious() =>
-      if _on_left(shape) then let val () = _box_make(doc, PageBox()) in _box_make(doc, FacingBox()) end
-      else let val () = _box_make(doc, FacingBox()) in _box_make(doc, PageBox()) end)
+(* The boxes of a fixed page, children of the page (styled as .caf.fixed>* is), left first: a page's content is rendered into its box, which
+   _fixed_fit sizes and scales. A facing box is not selected (.facing): what the reader marks, selects or reads aloud is the page's *)
+fn _boxes_add (): void = let
+  val () = ui_el("page", "facing-before", TDiv, "facing")
+  val () = ui_add("page", "page-box", TDiv)
+  val () = ui_el("page", "facing-after", TDiv, "facing")
+in _boxes_show() end
 
 (* How a chapter's load went: shown; or not, because the book's chapters
    could not be found, it has no such chapter, there is no room to read
@@ -6051,11 +6265,27 @@ implement load_shown (outcome) =
   | ChapterNotRead() => false
   | ChapterSuperseded() => false
 
+(* How load generation went: one overtaken by a later load was superseded, whether it had shown its chapter, failed or neither
+   (keyword: load-superseded, quire#1538) *)
+fn _load_ended (generation: int, outcome: load_outcome): load_outcome =
+  case+ _load_standing(generation) of
+  | LoadLatest() => outcome
+  | LoadInPage() => ChapterSuperseded()
+  | LoadOvertaken() => ChapterSuperseded()
+
+(* Whether the page load generation was going to is turned to: its chapter was shown, or is still in the page, a later load under way, which may
+   show nothing (keyword: load-superseded) *)
+fn _load_lands (generation: int, outcome: load_outcome): bool =
+  case+ _load_standing(generation) of
+  | LoadLatest() => load_shown(outcome)
+  | LoadInPage() => true
+  | LoadOvertaken() => false
+
 (* The text of the chapter entry [data_offset, data_offset + data_size): read as outside cells of the book's outside copy when it
    has one (the browser decompresses them), else taken in the app (zip's inflate, in steps) as before; the sum the archive states is
    checked on the inflated cells either way (quire#529, #849; keyword: outside-chain) *)
 fn _chapter_text {file_size:pos}{data_offset:nat}{data_size:pos | data_offset + data_size <= file_size; data_size <= 268435456}{name_offset:nat}
-  (serial: int, watch: text_watch, generation: int, file_size: int file_size, data_offset: int data_offset, data_size: int data_size, method: $Z.compression, name_offset: int name_offset)
+  (serial: int, generation: int, file_size: int file_size, data_offset: int data_offset, data_size: int data_size, method: $Z.compression, name_offset: int name_offset)
   : $P.promise(text_either, $P.Chained) =
   case+ book_entry_sum(serial, name_offset) of
   | ~SumUnknown() => $P.ret<text_either>(TextEitherNone())
@@ -6070,7 +6300,7 @@ fn _chapter_text {file_size:pos}{data_offset:nat}{data_size:pos | data_offset + 
              val _ = book_read(serial, file_size, data_offset, compressed, data_size)
              val (compressed_length, compressed_lent | compressed_barr) = $A.barr_of_arrx(compressed)
              val first = text_step_start(compressed_length | entry_method_of(method), compressed_barr, data_size, true, want_high, want_low)
-           in _chapter_text_steps(compressed_lent | TEXT_STEPS_MOST, watch, generation, compressed_owner, first) end))
+           in _chapter_text_steps(compressed_lent | TEXT_STEPS_MOST, WatchLoad(), generation, compressed_owner, first) end))
 
 
 (* The entries the @import rules of a sheet name, in order: the paths are relative to the sheet's own directory *)
@@ -6214,7 +6444,7 @@ fun _font_jobs_collect {file_size:pos}{name_offset,dir_len:nat | name_offset + d
 fn _font_added {face:nat | face < 32}{weight:int | 1 <= weight; weight <= 1000}{style:int | 0 <= style; style <= 2}
   (generation: int, face: int face, weight: int weight, style: int style, held: bool): int =
   if held then
-    (if generation = !_shown_generation then (if outside_font_added(face, weight, style) then 1 else 0)
+    (if generation = !_load_generation then (if outside_font_added(face, weight, style) then 1 else 0)
      else let val () = outside_font_drop() in 0 end)
   else 0
 
@@ -6231,7 +6461,7 @@ fun _font_jobs_chain {count:nat} .<count>.
   case+ jobs of
   | ~FontJobsNil() => $P.ret<int>(0)
   | ~FontJobsCons(fs, data_offset, data_size, method, name_offset, face, weight, style, rest) =>
-    if generation <> !_shown_generation then let val () = _font_jobs_free(rest) in $P.ret<int>(0) end
+    if generation <> !_load_generation then let val () = _font_jobs_free(rest) in $P.ret<int>(0) end
     else
       $P.and_then<bool><int>(_font_bytes(serial, fs, data_offset, data_size, method, name_offset), llam(held) => let
         val added = _font_added(generation, face, weight, style, held)
@@ -6280,7 +6510,7 @@ fn _sheet_added {g:int | g == 1 || g == 2}{file_size:pos}{name_offset:nat}{name_
   case+ either of
   | ~TextEither(taken, length, own | owner, array, size, as_outside) => let
       val @(frozen, cells) = $A.barr_freeze(array)
-      val added = (if as_outside then (if generation = !_shown_generation then let
+      val added = (if as_outside then (if generation = !_load_generation then let
           prval OUTSIDE_OPT_yes(readable) = own
           val read = $CB.book_sheet_read(cells, size, layout, @(250, 248, 245), @(240, 230, 210))
           val added = outside_sheet_add(readable | layout, cells, read)
@@ -6307,7 +6537,7 @@ fn _sheet_added {g:int | g == 1 || g == 2}{file_size:pos}{name_offset:nat}{name_
 (* The sheet of the book that is the entry name[name_offset, name_offset + name_len): its imports first (four deep at most), then it *)
 fun _sheet_named {g:int | g == 1 || g == 2}{file_size,name_offset,name_len:int}{depth:nat | depth <= 5} .<5-depth, 0>.
   (layout: int g, serial: int, file_size: int file_size, name_offset: int name_offset, name_len: int name_len, depth: int depth, generation: int): $P.promise(int, $P.Chained) =
-  if generation <> !_shown_generation then $P.ret<int>(0)
+  if generation <> !_load_generation then $P.ret<int>(0)
   else if depth >= 5 then $P.ret<int>(0)
   else if !_sheet_total >= 32 then $P.ret<int>(0)
   else if file_size <= 0 then $P.ret<int>(0)
@@ -6326,11 +6556,11 @@ fun _sheet_named {g:int | g == 1 || g == 2}{file_size,name_offset,name_len:int}{
     case+ hit of
     | ~EntryMiss() => $P.ret<int>(0)
     | ~EntryHit(data_offset, data_size, method, found_offset, found_len) =>
-      $P.and_then<text_either><int>(_chapter_text(serial, WatchShown(), generation, file_size, data_offset, data_size, method, found_offset), llam(first) => let
+      $P.and_then<text_either><int>(_chapter_text(serial, generation, file_size, data_offset, data_size, method, found_offset), llam(first) => let
         val ~SheetNamesCell(names) = _sheet_imports_of(serial, file_size, found_offset, found_len, first)
       in
         $P.and_then<int><int>(_sheets_chain(layout, serial, file_size, names, depth + 1, generation), llam(_) =>
-          $P.and_then<text_either><int>(_chapter_text(serial, WatchShown(), generation, file_size, data_offset, data_size, method, found_offset), llam(second) =>
+          $P.and_then<text_either><int>(_chapter_text(serial, generation, file_size, data_offset, data_size, method, found_offset), llam(second) =>
             $P.ret<int>(_sheet_added(layout, serial, file_size, found_offset, found_len, generation, second))))
       end)
   end
@@ -6360,7 +6590,9 @@ fun _sheet_paths_names {file_size:pos}{name_offset,dir_len:nat | name_offset + d
 fn _sheets_run {g:int | g == 1 || g == 2}{file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <= file_size; dir_len < 65536}{count:nat}
   (layout: int g, serial: int, file_size: int file_size, name_offset: int name_offset, dir_len: int dir_len, generation: int, paths: sheet_paths(count)): $P.promise(int, $P.Chained) =
   $P.and_then<int><int>(_sheets_chain(layout, serial, file_size, _sheet_paths_names(serial, file_size, name_offset, dir_len, paths, SheetNamesNil()), 0, generation), llam(sheets) =>
-    (case+ _font_jobs_take() of
+    (* the fonts waiting are a later load's *)
+    if generation <> !_load_generation then $P.ret<int>(sheets)
+    else (case+ _font_jobs_take() of
      | ~FontJobsCell(jobs) =>
        $P.and_then<int><int>(_font_jobs_chain(serial, generation, jobs), llam(fonts) => $P.ret<int>(sheets + fonts))))
 
@@ -6375,20 +6607,40 @@ in
   else let val () = _sheet_paths_free(paths) in $P.ret<int>(0) end
 end
 
+(* The facing pages asked for: the last alone is shown, none once the page is alone or another's (keyword: spread-in-place) *)
+val _facing_asked = ref<int>(0)
+
+(* The page shown is one of a spread and the page beside it has not come into its box: from the shape of the page shown until the load
+   that brings it ends, not until one begins, which a later load may take the place of. Every load that ends as the latest pays what is
+   owed (_load_chapter): one overtaken leaves it to the one that overtook it (keyword: spread-in-place, quire#1545) *)
+val _facing_owed = ref<bool>(false)
+
+fn _facing_ask (): int = let
+  val () = _size_put(_facing_size, NoViewport())
+  val () = !_facing_asked := !_facing_asked + 1
+in !_facing_asked end
+
+(* Whether a facing page's load that ended, of load generation, is still the one asked for: then the page beside is owed no more *)
+fn _facing_ended (generation: int, asked: int): bool =
+  if generation <> !_load_generation || asked <> !_facing_asked then false
+  else let val () = !_facing_owed := false in true end
+
 (* Shows chapter facing_index of book serial in the facing box of a
    spread, its content nodes going on from the page's, its size its
    viewport's (else the page's), its links and images its own. Shown
-   only while the page is load generation's: a chapter that took it has
-   cleared it. Its failure leaves the spread's side blank, the page shown *)
-fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index, generation: int): $P.promise(load_outcome, $P.Chained) =
+   only while load generation is the last: a later turn has cleared
+   it. Its failure leaves the spread's side blank, the page shown *)
+fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index, generation: int): $P.promise(load_outcome, $P.Chained) = let
+  val asked = _facing_ask()
+in
   case+ book_chapter_get(serial, facing_index) of
   | ~ChaptersUnknown() => $P.ret<load_outcome>(SpineNotRead())
   | ~ChapterNone(_) => $P.ret<load_outcome>(NoSuchChapter())
   | ~ChapterGot(file_size, chapter_start, compressed_size, method, chapter_name_offset, _, dir_len, _, _) =>
-    $P.and_then<text_either><load_outcome>(_chapter_text(serial, WatchShown(), generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
+    $P.and_then<text_either><load_outcome>(_chapter_text(serial, generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
       case+ either of
       | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) =>
-             if generation <> !_shown_generation then let
+             if ~_facing_ended(generation, asked) then let
                val () = text_give_back(text_array_owner, xhtml)
              in $P.ret<load_outcome>(ChapterSuperseded()) end
              else let
@@ -6415,8 +6667,57 @@ fn _facing_open {facing_index:nat} (serial: int, facing_index: int facing_index,
                val () = text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen))
                val () = _fixed_fit()
              in $P.ret<load_outcome>(ChapterShown()) end
-      | ~TextEitherNoRoom() => $P.ret<load_outcome>(NoRoomForChapter())
-      | ~TextEitherNone() => $P.ret<load_outcome>(if generation <> !_shown_generation then ChapterSuperseded() else ChapterNotRead()))
+      | ~TextEitherNoRoom() => $P.ret<load_outcome>(if _facing_ended(generation, asked) then NoRoomForChapter() else ChapterSuperseded())
+      | ~TextEitherNone() => $P.ret<load_outcome>(if _facing_ended(generation, asked) then ChapterNotRead() else ChapterSuperseded()))
+end
+
+(* The facing page of fixed chapter chapter_index, on the other side of a spread of two; the page is shown whatever becomes of it,
+   but not to a load that was overtaken (keyword: load-superseded). Nothing is loaded when it is in its box already *)
+fn _facing_beside {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
+  if ~(!_facing_owed) then $P.ret<load_outcome>(ChapterShown())
+  else case+ !_shape of
+  | WithNext() => $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index + 1, generation), llam(_) => $P.ret<load_outcome>(_load_ended(generation, ChapterShown())))
+  | WithPrevious() =>
+    if chapter_index > 0 then $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index - 1, generation), llam(_) => $P.ret<load_outcome>(_load_ended(generation, ChapterShown())))
+    else $P.ret<load_outcome>(ChapterShown())
+  | Single() => $P.ret<load_outcome>(ChapterShown())
+  | AloneLeft() => $P.ret<load_outcome>(ChapterShown())
+  | AloneRight() => $P.ret<load_outcome>(ChapterShown())
+
+(* The page beside the one shown, loaded if it is still owed (keyword: spread-in-place, quire#1545) *)
+fn _facing_owed_load (): void = case+ reading_get() of
+  | @(_, _, chapter, _) =>
+    if chapter <= 0 then ()
+    else $P.finish<load_outcome>(_facing_beside(book_serial(), chapter - 1, !_load_generation), llam(_) => ())
+
+(* What the render of the page itself counted, which its facing page's goes on from: its content nodes, its text parts and whether
+   one of its texts was cut (keyword: spread-in-place) *)
+val _page_nodes = ref<[count:nat] int count>(0)
+val _page_parts = ref<[count:nat] int count>(0)
+val _page_cut = ref<bool>(false)
+
+(* The facing page is taken out: its boxes are emptied, and all that is kept by the numbers of its content nodes, the ones from
+   _page_nodes on, is given up in the same task, the page's own kept; the next facing page has the same numbers. The copy of the
+   page in the turn sheet stops loading first, as its URLs are revoked (keyword: stop-media). A table by content node added to
+   the reader is given up here as well as where a chapter is rendered; what is kept once for the page is not written by the page beside
+   (_render_shown; keyword: spread-in-place) *)
+fn _facing_drop (): void = let
+  val _ = _facing_ask()
+  val () = ui_stop_media("turn-sheet")
+  val () = ui_clear_media_stopped("facing-before")
+  val () = ui_clear_media_stopped("facing-after")
+  val limit = !_page_nodes
+  val+ ~MediaCell(media) = _media_take()
+  val () = _media_put(MediaCell(_media_below(media, limit)))
+  val+ ~ImageRetriesCell(retries) = _image_retries_take()
+  val () = _image_retries_put(ImageRetriesCell(_image_retries_below(retries, limit)))
+  val+ ~PicturesCell(pictures) = _pictures_take()
+  val () = _pictures_put(PicturesCell(_pictures_below(pictures, limit)))
+  val+ ~LinksCell(links) = _links_take()
+  val () = _links_put(LinksCell(_links_below(links, limit)))
+  val () = !_content_count := limit
+  val () = !_part_count := !_page_parts
+in !_chapter_cut := !_page_cut end
 
 (* ============================================================
    The layout held (keyword: layout-held, quire#1326): a layout of a
@@ -6450,10 +6751,9 @@ fn _sizes_code (): int = case+ set_sizes_get() of SizesInProportion() => 1 | Siz
 
 fn _styles_code (): int = case+ set_book_styles_get() of BookStylesOn() => 1 | BookStylesOff() => 2
 
-(* Whether a layout of chapter (from 1) of the open book in an area of
-   width by height, with the settings as they are, has the inputs of the
-   last one made *)
-fn _held_is (chapter: int, width: int, height: int): bool = let
+(* Whether a load of chapter (from 1) of the open book, with the settings as they are, would render what the last layout made was
+   rendered with: the area and what only the page's style names (the columns, the type) are none of a render's inputs *)
+fn _held_render (chapter: int): bool = let
   val size = (set_size_get()): int
 in
   if !_held_chapter <= 0 then false
@@ -6461,12 +6761,18 @@ in
   else if book_serial() <> !_held_serial then false
   else if _sizes_code() <> !_held_sizes then false
   else if size <> !_held_size then false
-  else if _styles_code() <> !_held_styles then false
+  else _styles_code() = !_held_styles
+end
+
+(* Whether a layout of chapter (from 1) of the open book in an area of
+   width by height, with the settings as they are, has the inputs of the
+   last one made *)
+fn _held_is (chapter: int, width: int, height: int): bool =
+  if ~_held_render(chapter) then false
   else if width <> !_held_width then false
   else if height <> !_held_height then false
   else if _spreads_wanted() then !_held_spreads
   else ~(!_held_spreads)
-end
 
 (* Whether chapter (from 1) is the one shown and laid out with the inputs
    it would be laid out with now, in the area as it is now *)
@@ -6520,8 +6826,8 @@ in _held_layouts_show() end
 (* A relayout just measured the chapter shown (anew: the type or a face changed). The render's inputs stay those the
    render took: the settings may be others now, and a relayout does not render again (the publisher's sizes were given
    by the render; a reload asked after the settings changed makes it again, keyword: layout-held); only the area is
-   the new one, and the spreads, which a reflowed chapter takes only from its layout (a fixed page whose spreads changed
-   is shown again before this, so its spreads are the render's; quire#1507) *)
+   the new one, and the spreads, which a reflowed chapter takes only from its layout and a fixed page from the render or
+   from _spread_in_place, before this (quire#1507) *)
 fn _layout_measured (anew: bool): void = let
   val chapter = (case+ reading_get() of @(_, _, chapter, _) => chapter): int
   val width = !_page_width
@@ -6561,16 +6867,18 @@ fn _render_pending_take (): render_pending = let
   val () = ref_exch_elt<render_pending>(_render_pending, cell)
 in cell end
 
-(* What the slices hold is given up, with the chapter in the page *)
+(* What the slices hold is given up: a load that superseded them, or a failed finish. The page then has only some of the chapter, so no
+   layout of it is held: a jump back to it, or a relayout, loads it (keyword: layout-held, render-slice, quire#1534) *)
 fn _render_pending_free (pending: render_pending): void =
   case+ pending of
   | ~RenderPending(_, _ | owner, frozen, cells, bytes, _, nodes, _, _, _, _, _) => let
+      val () = _held_forget()
       val () = publisher_sizes_end()
       val () = !_render_into := IntoPage()
       val () = outside_sink_close()
       val () = !_count_pending := false
       val () = !_slice_next := ~1
-      val () = !_fill_next := ~1
+      val () = content_held_set(~1)
       val () = $X.free_nodes(nodes)
       val () = $A.cborrow_view_drop(frozen, bytes)
       val () = $A.cborrow_drop(frozen, cells)
@@ -6582,27 +6890,30 @@ fn _render_pending_put (pending: render_pending): void = let
   val () = ref_exch_elt<render_pending>(_render_pending, cell)
 in _render_pending_free(cell) end
 
-(* What a jump left to do in the chapter in the page once it is whole: a hit to mark, a place of it to land on *)
-fn _landing_forget (): void = let
-  val () = !_mark_node := ~1
-in !_part_wanted := ~1 end
+(* A load begins: the slices of the one before are given up *)
+fn _render_pending_drop (): void = _render_pending_free(_render_pending_take())
 
-(* The chapter in the page is given up, for load generation to take the page: its slices still to come, what was left to do in it, the
-   fallbacks kept for its images and, revoked, the URLs of its media (quire#450). A load does this once it can show its own chapter, never as
-   it begins: one that fails or is superseded leaves the chapter in the page as it was (keyword: chapter-taken-over, quire#1539) *)
-fn _chapter_leave (generation: int): void = let
-  val () = _render_pending_free(_render_pending_take())
-  val () = _landing_forget()
-  val () = _image_retries_put(ImageRetriesCell(image_retries_nil()))
-  val () = _media_forget()
-in !_shown_generation := generation end
+fn _slices_left (pending: !render_pending): bool =
+  case+ pending of
+  | RenderPending(_, _ | _, _, _, _, _, _, _, _, _, _, _) => true
+  | NoRenderPending() => false
+
+(* Whether slices of the chapter in the page are still to come *)
+fn _render_unfinished (): bool = let
+  val pending = _render_pending_take()
+  val left = _slices_left(pending)
+  val () = _render_pending_put(pending)
+in left end
 
 (* Shows chapter chapter_index of book serial, from its chapters, its
    overlay's clips matched to its content nodes as they are made *)
 fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
   case+ book_chapter_get(serial, chapter_index) of
-  | ~ChaptersUnknown() => $P.ret<load_outcome>(SpineNotRead())
+  | ~ChaptersUnknown() => let
+      val () = _overlay_pending_put(NoOverlayPending())
+    in $P.ret<load_outcome>(SpineNotRead()) end
   | ~ChapterNone(chapter_count) => let
+      val () = _overlay_pending_put(NoOverlayPending())
       val () = (case+ reading_get() of
         | @(page, page_count, chapter, _) => reading_set(@(page, page_count, chapter, chapter_count)))
     in $P.ret<load_outcome>(NoSuchChapter()) end
@@ -6610,10 +6921,10 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
       val () = (case+ reading_get() of
         | @(page, page_count, chapter, _) => reading_set(@(page, page_count, chapter, chapter_count)))
     in
-      $P.and_then<text_either><load_outcome>(_chapter_text(serial, WatchLoad(), generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
+      $P.and_then<text_either><load_outcome>(_chapter_text(serial, generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
       case+ either of
       | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) =>
-        (* a load superseded while its text was taken in steps shows nothing (#1300) *)
+        (* a load superseded while its text was taken in steps shows nothing and leaves the newer load's pending overlay (#1300) *)
         if generation <> !_load_generation then let
           val () = text_give_back(text_array_owner, xhtml)
         in $P.ret<load_outcome>(ChapterSuperseded()) end
@@ -6631,20 +6942,24 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                       val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
                       val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
                       val () = text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen))
+                      val () = _overlay_pending_put(NoOverlayPending())
                     in $P.ret<load_outcome>(ChapterNotRead()) end
                   | WellFormed() => let
                   val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
-                  (* the chapter can be shown: only now does it take the page from the one there (keyword: chapter-taken-over) *)
-                  val () = _chapter_leave(generation)
-                  val () = _overlay_pending_put(_overlay_loading_take())
                   val () = !_chapter_bytes := xhtml_size
                   val () = !_chapter_cut := false
+                  val () = _cut_texts_put(CutTextsCell(cut_texts_nil()))
+                  val () = _child_marks_put(ChildMarksCell(child_marks_nil()))
+                  val () = !_child_marked := 0
+                  val () = !_child_count := 0
+                  val () = ui_clear("style-held")
 
                   (* Clear the content area, then render the XHTML tree
                      into it: one document for the chapter *)
                   val doc = $D.open_document($A.text_lit("bats-root"), 9)
                   val @(page_id, page_id_len) = _node_id(~1)
                   val @(page_id_frozen, page_id_bytes) = $A.freeze<byte>(page_id)
+                  val () = !_shown_generation := generation
                   val () = $D.remove_children(doc, page_id_bytes, page_id_len)
                   val () = _held_drop()
                   val () = release_bytes(page_id_frozen, page_id_bytes)
@@ -6672,10 +6987,11 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = !_layout := layout
                   (* shown alone or in a spread; its facing page, if any,
                      after it (_facing_open) *)
-                  val () = _size_put(_facing_size, NoViewport())
+                  val _ = _facing_ask()
                   val () = !_spreads_shown := (case+ layout of PrePaginated() => _spreads_wanted() | Reflowable() => false)
                   val shape = (case+ layout of PrePaginated() => _shape_of(serial, chapter_index) | Reflowable() => Single()): spread_shape
                   val () = !_shape := shape
+                  val () = !_facing_owed := _paired()
                   val size = xhtml_viewport(xhtml_bytes, nodes)
                   val () = (case+ layout of
                     | PrePaginated() => let
@@ -6683,11 +6999,13 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                         val () = !_render_into := IntoPageBox()
                       in _page_size_keep(size) end
                     | Reflowable() => viewport_free(size))
-                  val () = _boxes_add(doc, layout, shape)
-                  (* a fixed page's container is made in its box (keyword: book fixed): the box is flushed first, for the
-                     container's parent to be there *)
+                  (* the page is emptied before its boxes are made, and they are there before a fixed page's container is made in
+                     its box (keyword: book fixed) *)
                   val doc = (case+ layout of
-                    | PrePaginated() => _document_again(doc)
+                    | PrePaginated() => let
+                        val doc = _document_again(doc)
+                        val () = _boxes_add()
+                      in doc end
                     | Reflowable() => doc): [fresh:agz] $D.document(fresh)
                   val _ = (case+ layout of
                     | Reflowable() => false
@@ -6722,10 +7040,10 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = !_slice_made := 0
                   val () = !_slice_skip := 0
                   val () = !_slice_next := ~1
-                  val () = !_fill_next := ~1
+                  val () = content_held_set(~1)
                   val () = !_slice_resuming := false
                   val found = _render_nodes(taken, outside_own | doc, xhtml_bytes, xhtml_cells, xhtml_size, as_outside, ~1, nodes, images_nil(), fragment)
-                  val stopped = (!_slice_next >= 0 || !_fill_next >= 0): bool
+                  val stopped = (!_slice_next >= 0 || content_held_from() >= 0): bool
                   val () = !_render_into := IntoPage()
                   val () = _fragment_put(fragment)
                   val () = $D.destroy(doc)
@@ -6733,9 +7051,13 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = annot_cfi_fill(chapter_index, xhtml_bytes, xhtml_cells, nodes, chapter_index)
                   (* Its images, named relative to the chapter's directory *)
                   val () = _load_images(serial, file_size, chapter_name_offset, dir_len, xhtml_bytes, xhtml_size, found, generation, chapter_index)
+                  val () = !_page_nodes := !_content_count
+                  val () = !_page_parts := !_part_count
+                  val () = !_page_cut := !_chapter_cut
                   val () = !_count_pending := stopped
                   val () = (if stopped then let
                       val () = !_slice_serial := serial
+                      val () = !_slice_generation := generation
                       (* the container is kept for the sheets, and is the sink again in the next slice *)
                       val () = outside_sink_close()
                       val () = !_slice_skip := !_slice_next
@@ -6764,30 +7086,30 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                 in
                   (* the book's sheets are read before the pages are counted (keyword: book sheets) *)
                   $P.and_then<int><load_outcome>(_sheets_load(serial, file_size, chapter_name_offset, dir_len, generation), llam(_) =>
-                  (* another chapter took the page while the sheets were read: nothing here is this load's to lay out (keyword: load-superseded) *)
-                  if generation <> !_shown_generation then $P.ret<load_outcome>(ChapterSuperseded())
-                  else let
-                  val () = _tcy_refit()
-                  val () = _measure_pagination()
-                  val () = _layout_made()
-                  (* a spread's facing page is loaded after it: not held (keyword: layout-held) *)
-                  val () = (case+ shape of WithNext() => _held_drop() | WithPrevious() => _held_drop() | Single() => () | AloneLeft() => () | AloneRight() => ())
-                  in
-                  (* the facing page, on the other side; the page is
-                     shown whatever becomes of it *)
-                  case+ shape of
-                  | WithNext() => $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index + 1, generation), llam(_) => $P.ret<load_outcome>(ChapterShown()))
-                  | WithPrevious() =>
-                    if chapter_index > 0 then $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index - 1, generation), llam(_) => $P.ret<load_outcome>(ChapterShown()))
-                    else $P.ret<load_outcome>(ChapterShown())
-                  | Single() => $P.ret<load_outcome>(ChapterShown())
-                  | AloneLeft() => $P.ret<load_outcome>(ChapterShown())
-                  | AloneRight() => $P.ret<load_outcome>(ChapterShown())
-                  end)
+                  case+ _load_standing(generation) of
+                  | LoadOvertaken() => $P.ret<load_outcome>(ChapterSuperseded())
+                  (* laid out all the same, not held: the page is left on it if the later load shows nothing *)
+                  | LoadInPage() => let
+                      val () = _tcy_refit()
+                      val () = _measure_pagination()
+                    in $P.ret<load_outcome>(ChapterSuperseded()) end
+                  | LoadLatest() => let
+                      val () = _tcy_refit()
+                      val () = _measure_pagination()
+                      val () = _layout_made()
+                      (* a spread's facing page is loaded after it: not held (keyword: layout-held) *)
+                      val () = (if _paired() then _held_drop() else ())
+                    in _facing_beside(serial, chapter_index, generation) end)
                 end
                 end
-      | ~TextEitherNoRoom() => $P.ret<load_outcome>(NoRoomForChapter())
-      | ~TextEitherNone() => $P.ret<load_outcome>(ChapterNotRead()))
+      | ~TextEitherNoRoom() => let
+          val () = _overlay_pending_put(NoOverlayPending())
+        in $P.ret<load_outcome>(NoRoomForChapter()) end
+      | ~TextEitherNone() =>
+        if generation <> !_load_generation then $P.ret<load_outcome>(ChapterSuperseded())
+        else let
+          val () = _overlay_pending_put(NoOverlayPending())
+        in $P.ret<load_outcome>(ChapterNotRead()) end)
     end
 
 (* The type of the audio entry whose name is [name_offset, name_offset +
@@ -6854,10 +7176,10 @@ fun _audio_resolve {file_size:pos}{name_offset,dir_len:nat | name_offset + dir_l
 
 (* Reads and parses the Media Overlay of chapter chapter_index of book
    serial, when it has one, for load generation: its clips, each with its
-   audio found in the book, wait in the loading cell for the chapter's
+   audio found in the book, wait in the pending cell for the chapter's
    render *)
 fn _overlay_load {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(int, $P.Chained) = let
-  val () = _overlay_loading_put(NoOverlayPending())
+  val () = _overlay_pending_put(NoOverlayPending())
 in
   case+ book_overlay_get(serial, chapter_index) of
   | ~OverlayNone() => $P.ret<int>(0)
@@ -6906,7 +7228,7 @@ in
                    val () = _audio_resolve(serial, file_size, name_offset, dir_len, smil_bytes, smil_size, table, count, 0, ~1, 0, 0, 0, $Z.Stored(), AudioOther())
                  in
                    let
-                     val () = _overlay_loading_put(OverlayPending(smil_owner, smil_frozen, smil_cells, smil_bytes, smil_size, table, count, 0, chapter_index, generation))
+                     val () = _overlay_pending_put(OverlayPending(smil_owner, smil_frozen, smil_cells, smil_bytes, smil_size, table, count, 0, chapter_index, generation))
                    in $P.ret<int>(0) end
                  end)
            end
@@ -6937,7 +7259,27 @@ fn _chapter_open {chapter_index:nat} (serial: int, chapter_index: int chapter_in
      shown as any is *)
   $P.and_then<int><load_outcome>(_overlay_load(serial, chapter_index, generation), llam(_) =>
     $P.and_then<measured><load_outcome>(_sizes_load(serial, chapter_index, generation), llam(_) =>
-      _chapter_render(serial, chapter_index, generation)))
+      case+ _load_standing(generation) of
+      | LoadLatest() => _chapter_render(serial, chapter_index, generation)
+      | LoadInPage() => $P.ret<load_outcome>(ChapterSuperseded())
+      | LoadOvertaken() => $P.ret<load_outcome>(ChapterSuperseded())))
+
+(* The parts of book serial its chapters are shown with: its spine, contents and fonts. SpineNotBuilt also when another book was
+   opened while the spine was measured: what the contents and the fonts are then found from is that book's *)
+fn _book_parts (serial: int): $P.promise(spine_built, $P.Chained) =
+  $P.and_then<spine_built><spine_built>(_spine_build(serial), llam(built) =>
+    case+ built of
+    | SpineNotBuilt() => $P.ret<spine_built>(SpineNotBuilt())
+    | SpineBuilt() =>
+      if serial <> book_serial() then $P.ret<spine_built>(SpineNotBuilt())
+      else $P.and_then<int><spine_built>(toc_build(serial), llam(_) =>
+        $P.and_then<int><spine_built>(_font_load(serial), llam(_) => $P.ret<spine_built>(SpineBuilt()))))
+
+(* A load begins: those before it are superseded, and what the slices of the last one hold is given up. Its generation *)
+fn _load_begin (): int = let
+  val () = _render_pending_drop()
+  val () = !_load_generation := !_load_generation + 1
+in !_load_generation end
 
 (* Loads chapter chapter_index: first the book's chapters, from its OPF,
    when they are not found yet *)
@@ -6949,43 +7291,50 @@ val _chapter_asked = ref<int>(0)
 
 implement reader_chapter_asked () = !_chapter_asked
 
-(* How load generation went: one that showed nothing did not fail when a later one was asked for meanwhile, it was superseded
-   (keyword: load-superseded, quire#1538) *)
-fn _load_ended (generation: int, outcome: load_outcome): load_outcome =
-  if load_shown(outcome) then outcome
-  else if generation <> !_load_generation then ChapterSuperseded()
-  else let
-    val () = _overlay_loading_put(NoOverlayPending())
-  in outcome end
-
 (* Loads chapter chapter_index and renders it (_load_chapter) *)
 fn _chapter_load {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) = let
   val () = !_chapter_asked := chapter_index + 1
   val serial = book_serial()
-  val () = !_load_generation := !_load_generation + 1
-  val generation = !_load_generation
-  val loading = (case+ book_chapter_get(serial, chapter_index) of
+  val generation = _load_begin()
+  (* the images of the chapter left, whose fallbacks were kept for the engine's failure *)
+  val () = _image_retries_put(ImageRetriesCell(image_retries_nil()))
+  (* its audio and video are gone with its elements: their URLs are revoked (quire#450) *)
+  val () = _media_forget()
+in
+  case+ book_chapter_get(serial, chapter_index) of
   | ~ChaptersUnknown() =>
-    $P.and_then<spine_built><load_outcome>(_spine_build(serial), llam(built) =>
+    $P.and_then<spine_built><load_outcome>(_book_parts(serial), llam(built) =>
       case+ built of
       | SpineNotBuilt() => $P.ret<load_outcome>(SpineNotRead())
-      | SpineBuilt() => $P.and_then<int><load_outcome>(toc_build(serial), llam(_) =>
-        $P.and_then<int><load_outcome>(_font_load(serial), llam(_) => _chapter_open(serial, chapter_index, generation))))
+      | SpineBuilt() =>
+        (case+ _load_standing(generation) of
+         | LoadLatest() => _chapter_open(serial, chapter_index, generation)
+         | LoadInPage() => $P.ret<load_outcome>(ChapterSuperseded())
+         | LoadOvertaken() => $P.ret<load_outcome>(ChapterSuperseded())))
   | ~ChapterNone(_) => _chapter_open(serial, chapter_index, generation)
-  | ~ChapterGot(_, _, _, _, _, _, _, _, _) => _chapter_open(serial, chapter_index, generation)): $P.promise(load_outcome, $P.Chained)
-in $P.and_then<load_outcome><load_outcome>(loading, llam(outcome) => $P.ret<load_outcome>(_load_ended(generation, outcome))) end
+  | ~ChapterGot(_, _, _, _, _, _, _, _, _) => _chapter_open(serial, chapter_index, generation)
+end
 
-fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) =
+fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) = let
   (* the chapter shown, laid out with the inputs a load would lay it out with: shown as it is, a load under way
-     superseded (keyword: layout-held, load-superseded, quire#1326), and what it still waits for, its slices too, goes on
-     (keyword: chapter-taken-over) *)
-  if (if _fragment_asked() then false else _held_now(chapter_index + 1)) then let
-    val () = !_chapter_asked := chapter_index + 1
-    val () = !_load_generation := !_load_generation + 1
-    val () = _overlay_loading_put(NoOverlayPending())
-    val () = _landing_forget()
-  in $P.ret<load_outcome>(ChapterShown()) end
-  else _chapter_load(chapter_index)
+     superseded (keyword: layout-held, quire#1326). Slices of it still to come go on: every load gives them up as it begins, so while there
+     are any no load is under way, and the generation they are made for stays (keyword: render-slice, quire#1534) *)
+  val loading = (if (if _fragment_asked() then false else _held_now(chapter_index + 1)) then let
+      val () = !_chapter_asked := chapter_index + 1
+      val () = (if _render_unfinished() then () else let val _ = _load_begin() in end)
+    in $P.ret<load_outcome>(ChapterShown()) end
+    else _chapter_load(chapter_index)): $P.promise(load_outcome, $P.Chained)
+  val generation = !_load_generation
+in
+  (* the one end of every load, whether it rendered, kept the page shown or failed: the page then shown gets the page beside it that the
+     loads it took the place of were to bring (keyword: spread-in-place, quire#1545) *)
+  $P.and_then<load_outcome><load_outcome>(loading, llam(outcome) => let
+    val () = (case+ _load_standing(generation) of
+      | LoadLatest() => _facing_owed_load()
+      | LoadInPage() => ()
+      | LoadOvertaken() => ())
+  in $P.ret<load_outcome>(_load_ended(generation, outcome)) end)
+end
 
 (* Shows the page of the chapter just loaded that target names: the
    page content node anchor is on (anchor >= 0), else page page (the last
@@ -7013,7 +7362,9 @@ fn _show_target (page: Int, anchor: Int): void =
         if offset < 0 then _show_page(current, page_count, chapter, chapter_count)
         else _show_page_down(_screen_at(top, bottom, page_count), page_count, chapter, chapter_count, (if top < bottom then top else bottom))
       end
-      else _show_page(_page_of_node(anchor, page_count, current), page_count, chapter, chapter_count))
+      else (case+ _page_of_node(anchor, page_count, current) of
+        | ~NodeOnPage(anchor_page) => _show_page(anchor_page, page_count, chapter, chapter_count)
+        | ~NodeOnNone() => _show_page(current, page_count, chapter, chapter_count)))
     else if page < 0 then _show_page(page_count - 1, page_count, chapter, chapter_count)
     else if page >= page_count then _show_page(page_count - 1, page_count, chapter, chapter_count)
     else _show_page(page, page_count, chapter, chapter_count)
@@ -7073,7 +7424,7 @@ fn _recount_as (whole: bool): void =
             (* the node the reader was taken to, if it is no longer on
                the page shown *)
             val moved = (if anchor < 0 then false else if page >= page_count then false
-              else _page_of_node(anchor, page_count, page) <> page): bool
+              else (case+ _page_of_node(anchor, page_count, page) of ~NodeOnPage(node_page) => node_page <> page | ~NodeOnNone() => false)): bool
           in
             if count_now <= 0 then ()
             (* opening, laid out as when the place was kept (its face
@@ -7086,9 +7437,12 @@ fn _recount_as (whole: bool): void =
               val @(target_page, target_anchor) = _place_kept(page, page_count)
               val () = _measure_pagination()
             in _show_kept(target_page, target_anchor) end
-            else let
-              val () = (if whole then _measure_pagination() else ())
-            in if moved then _show_kept(page, anchor) else () end
+            (* the measure names the first page, so the page is shown again whether or not it is kept by a node *)
+            else if whole then let
+              val () = _measure_pagination()
+            in _show_kept(page, anchor) end
+            else if moved then _show_kept(page, anchor)
+            else ()
           end)
 
 fn _recount_once (): void = _recount_as(false)
@@ -7111,39 +7465,70 @@ fn _mark_hit (node: Int, offset: Int, end_node: Int, end_offset: Int): void =
   else ())
   else ()
 
-(* The next piece held back, node, is shown (keyword: pieces-held) *)
-fn _fill_show {node:nat} (node: int node): void = let
-  val doc = $D.open_document($A.text_lit("bats-root"), 9)
-  val () = _node_attr_literal(doc, node, $D.Class, "run")
-  val () = $D.destroy(doc)
-in !_fill_next := (if node >= !_fill_last then ~1 else node + 1) end
+(* The chapter is all in the page, none of it held back: its marks, its count and the place are made of all of it (keyword: render-slice) *)
+fn _chapter_whole (): void = let
+  val () = !_count_pending := false
+  val () = annot_chapter_shown(!_content_count)
+  val () = annot_marks()
+  val () = _recount_as(true)
+  (* the chapter is whole: the copy kept for turns is made of it, whether or not the count changed (a turn's copy of
+     the chapter so far is stale; keyword: render-slice, quire#1503) *)
+  val () = _copy_stale()
+  (* the count is whole now: the indicator says it, whether or not the count changed *)
+  (* scrolled, the node the place is kept by is shown again: the page alone is the screenful's start, and a hand scroll within
+     the screenful is where that node is (keyword: render-slice, quire#1443) *)
+  val () = (case+ reading_get() of @(page, _, _, _) =>
+    if !_anchor_kept >= 0 then _show_kept(page, !_anchor_kept) else _show_target(page, ~1))
+  val () = (if !_mark_node >= 0 then let
+      val node = !_mark_node
+      val () = !_mark_node := ~1
+    in _mark_hit(node, !_mark_offset, !_mark_end_node, !_mark_end_offset) end
+    else ())
+  val () = (if !_part_wanted >= 0 then let
+      val thousandth = !_part_wanted
+      val () = !_part_wanted := ~1
+    in (case+ reading_get() of
+      | @(_, page_count, _, _) => _show_target(thousandth * page_count / 1000, ~1)) end
+    else ())
+in () end
 
-(* One slice of the chapter rendered in slices: answers 1 when more are to come, 0 when the chapter is all in the page (or there is none) *)
+(* What a layout anew left to be shown after the place, with no slice of a render to come (keyword: pieces-held) *)
+fn _rest_show (): void =
+  if ~(!_count_pending) then ()
+  else let
+    val () = (if content_held_from() < 0 then () else _held_show())
+  in _chapter_whole() end
+
+(* One slice of the chapter rendered in slices: answers 1 when more are to come, 0 when the chapter is all in the page (or there is none, or a
+   later load superseded it) *)
 fn _slice_run (): int = let
   val pending = _render_pending_take()
 in
   case+ pending of
-  | ~NoRenderPending() => 0
+  | ~NoRenderPending() => let val () = _rest_show() in 0 end
   | ~RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index) => let
-      val serial = !_slice_serial
-      (* the slices are of the chapter in the page: another that takes it gives them up (_chapter_leave) *)
-      val generation = !_shown_generation
-      (* a piece held back is shown first, one a slice; the body children follow once none is held (keyword: pieces-held) *)
-      val held = !_fill_next
+    val serial = !_slice_serial
+    val generation = !_slice_generation
+  in
+    if generation <> !_load_generation then let
+      val () = _render_pending_free(RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index))
+    in 0 end
+    else let
+      (* the pieces held back are shown first, in a slice of their own; the body children follow (keyword: pieces-held) *)
+      val held = content_held_from()
       val walked = (held < 0): bool
       val () = (if held < 0 then let
           val _ = outside_sink_reopen()
           val doc = $D.open_document($A.text_lit("bats-root"), 9)
-          (* a fragment asked for now is a later jump's, to be found in the chapter it loads *)
-          val no_fragment = FragmentNone()
+          val fragment = _fragment_take()
           val () = !_slice_made := 0
-          val found = _render_nodes(taken, own | doc, bytes, cells, size, as_book, ~1, nodes, images_nil(), no_fragment)
-          val () = _fragment_free(no_fragment)
+          val found = _render_nodes(taken, own | doc, bytes, cells, size, as_book, ~1, nodes, images_nil(), fragment)
+          val () = _fragment_put(fragment)
           val () = $D.destroy(doc)
         in _load_images(serial, file_size, name_offset, dir_len, bytes, size, found, generation, chapter_index) end
-        else _fill_show(held))
+        else _held_show())
     in
-      if (!_slice_next >= 0 || !_fill_next >= 0) then let
+      if (!_slice_next >= 0 || content_held_from() >= 0) then let
         val () = (if walked then outside_sink_close() else ())
         val () = (if !_slice_next >= 0 then !_slice_skip := !_slice_next else ())
       in
@@ -7164,31 +7549,9 @@ in
         (* a walk of another chapter (a facing box) counts every node: no skip and no budget are left over (keyword: render-slice) *)
         val () = !_slice_skip := 0
         val () = !_slice_budget := ~1
-        val () = !_count_pending := false
-        val () = annot_chapter_shown(!_content_count)
-        val () = annot_marks()
-        val () = _recount_as(true)
-        (* the chapter is whole: the copy kept for turns is made of it, whether or not the count changed (a turn's copy of
-           the chapter so far is stale; keyword: render-slice, quire#1503) *)
-        val () = _copy_stale()
-        (* the count is whole now: the indicator says it, whether or not the count changed *)
-        (* scrolled, the node the place is kept by is shown again: the page alone is the screenful's start, and a hand scroll within
-           the screenful is where that node is (keyword: render-slice, quire#1443) *)
-        val () = (case+ reading_get() of @(page, _, _, _) =>
-          if !_anchor_kept >= 0 then _show_kept(page, !_anchor_kept) else _show_target(page, ~1))
-        val () = (if !_mark_node >= 0 then let
-            val node = !_mark_node
-            val () = !_mark_node := ~1
-          in _mark_hit(node, !_mark_offset, !_mark_end_node, !_mark_end_offset) end
-          else ())
-        val () = (if !_part_wanted >= 0 then let
-            val thousandth = !_part_wanted
-            val () = !_part_wanted := ~1
-          in (case+ reading_get() of
-            | @(_, page_count, _, _) => _show_target(thousandth * page_count / 1000, ~1)) end
-          else ())
-      in 0 end
+      in let val () = _chapter_whole() in 0 end end
     end
+  end
 end
 
 (* Every slice that is left, without the browser's task between them: what needs the whole chapter first (a move past the pages in the page,
@@ -7204,7 +7567,7 @@ fn _complete_now (): void = if !_count_pending then _slice_all(100000000) else (
 (* Slices, one after another with no task between them, until the chapter in the page holds the node (content node number) *)
 fun _slice_to_node {fuel:nat} .<fuel>. (fuel: int fuel, node: Int): void =
   if fuel <= 0 then ()
-  else if !_count_pending && (!_content_count <= node || (!_fill_next >= 0 && !_fill_next <= node)) then (if _slice_run() > 0 then _slice_to_node(fuel - 1, node) else ())
+  else if !_count_pending && (!_content_count <= node || (content_held_from() >= 0 && content_held_from() <= node)) then (if _slice_run() > 0 then _slice_to_node(fuel - 1, node) else ())
   else ()
 
 (* The same until the page is laid out, from the first slice, to a page (from 0) *)
@@ -7223,15 +7586,27 @@ fn _slice_to_target (page: Int, anchor: Int): void =
   in _measure_pagination() end
   else ()
 
-(* The slices after the first, each in a task of its own: the browser paints and answers input between them. They are load generation's: once
-   another chapter took the page, its own follow its own first page (keyword: chapter-taken-over) *)
-fun _slice_tick {fuel:nat} .<fuel>. (fuel: int fuel, generation: int): void =
+(* The wait for a frame before the pieces held back are shown: the last one asked for is the one that goes on *)
+val _frame_asked = ref<int>(0)
+#define FRAME_LATE_MS 250
+
+(* The slices after the first, each in a task of its own: the browser paints and answers input between them. The pieces held back are one
+   long layout, so they wait for the frame that shows the place, or FRAME_LATE_MS where none comes (a hidden page) (keyword: pieces-held) *)
+fun _slice_tick {fuel:nat} .<fuel, 1>. (fuel: int fuel): void =
+  if content_held_from() < 0 then _slice_step(fuel)
+  else let
+    val number = !_frame_asked + 1
+    val () = !_frame_asked := number
+    val () = $P.finish<Int>($TM.animation_frame(), llam(_) => if !_frame_asked = number then let val () = !_frame_asked := number + 1 in _slice_step(fuel) end else ())
+  in $P.finish<Int>($P.vow($TM.timer_set(FRAME_LATE_MS)), llam(_) => if !_frame_asked = number then let val () = !_frame_asked := number + 1 in _slice_step(fuel) end else ()) end
+
+and _slice_step {fuel:nat} .<fuel, 0>. (fuel: int fuel): void =
   if fuel <= 0 then ()
-  else $P.finish<Int>($P.and_then<Int><Int>($P.vow($TM.timer_set(0)), llam(_) => $P.ret<Int>(if generation <> !_shown_generation then 0 else if _slice_run() > 0 then 1 else 0)),
-    llam(more) => if more > 0 then _slice_tick(fuel - 1, generation) else ())
+  else $P.finish<Int>($P.and_then<Int><Int>($P.vow($TM.timer_set(0)), llam(_) => $P.ret<Int>(if _slice_run() > 0 then 1 else 0)),
+    llam(more) => if more > 0 then _slice_tick(fuel - 1) else ())
 
 (* The first slice is in the page and shown: the others follow *)
-fn _slice_kick (): void = if !_count_pending then _slice_tick(100000000, !_shown_generation) else ()
+fn _slice_kick (): void = if !_count_pending then _slice_tick(100000000) else ()
 
 (* What the reader asked for while a jump's chapter was still loading (keyword: reader-moved, quire#1318): the jump lands
    on it, in the layout the load made, not on the page it was going to. The page of a Home or an End (_jump_wish, -1
@@ -7262,14 +7637,43 @@ fn _settle_start (anchor: Int): void = let
   val () = !_settling := true
 in _settle(!_settle_generation, 12) end
 
-(* A jump begins: its token, which only the latest jump's landing holds; the fragment an earlier one was to find is not looked for *)
-fn _jump_begin (): int = let
+(* A jump begins: its token, which only the latest jump's landing holds; the fragment an earlier one was to find is not looked for. Each
+   says whether a render it makes is in slices, so that what an earlier jump said, whose chapter was held and not rendered, is not this
+   one's (keyword: render-slice) *)
+fn _jump_begin (sliced: bool): int = let
   val () = _fragment_put(FragmentNone())
+  val () = !_slice_wanted := sliced
   val () = !_jump_token := !_jump_token + 1
   val () = !_jump_open := true
   val () = !_jump_wish := ~1
   val () = !_jump_delta := 0
 in !_jump_token end
+
+(* Who waits for the jump under way to land (reader_jump_landed) *)
+datavtype landing_waiters(count:int) =
+  | {rest:nat} LandingWaiter(rest + 1) of ($P.resolver(int), landing_waiters(rest))
+  | LandingNoWaiter(0) of ()
+
+vtypedef landing_waiting = [count:nat] landing_waiters(count)
+
+val _landing = ref<landing_waiting>(LandingNoWaiter())
+
+fun _landing_tell {count:nat} .<count>. (waiting: landing_waiters(count)): void =
+  case+ waiting of
+  | ~LandingWaiter(waiter, rest) => let
+      val () = $P.resolve<int>(waiter, 0)
+    in _landing_tell(rest) end
+  | ~LandingNoWaiter() => ()
+
+fn _landing_take (): landing_waiting = let
+  var cell: landing_waiting = LandingNoWaiter()
+  val () = ref_exch_elt<landing_waiting>(_landing, cell)
+in cell end
+
+fn _landing_put (waiting: landing_waiting): void = let
+  var cell: landing_waiting = waiting
+  val () = ref_exch_elt<landing_waiting>(_landing, cell)
+in _landing_tell(cell) end
 
 (* The jump with this token lands, or ends without a page: what the reader asked for (the page, -1 when none; the pages on
    or back); an earlier jump that a later one superseded neither reads nor ends it *)
@@ -7280,6 +7684,7 @@ fn _jump_land (token: int): @(Int, Int) =
     val () = !_jump_open := false
     val () = !_jump_wish := ~1
     val () = !_jump_delta := 0
+    val () = _landing_tell(_landing_take())
   in @(wish, delta) end
   else @(~1, 0)
 
@@ -7316,14 +7721,20 @@ fn _land_delta (delta: Int): void =
    the load went *)
 fn _goto_relaid (chapter: Int, page: Int, anchor: Int, relaid: bool): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
-  val token = _jump_begin()
   (* the chapter at its first page is made in slices (keyword: render-slice) *)
-  val () = !_slice_wanted := true
+  val token = _jump_begin(true)
+  val () = !_mark_node := ~1
+  val () = !_part_wanted := ~1
+  val loading = _load_chapter(chapter)
+  val generation = !_load_generation
 in
-  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
+  $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
     val @(wish, delta) = _jump_land(token)
   in
-    if ~load_shown(result) then $P.ret<load_outcome>(result)
+    if ~_load_lands(generation, result) then let
+      (* the chapter stays: what was held back of it for the layout anew is shown (keyword: pieces-held) *)
+      val () = (if relaid then _slice_kick() else ())
+    in $P.ret<load_outcome>(result) end
     else let
       (* the node an opening place is kept by, read before the page is shown: showing it clears that node (keyword: relayout-sliced, quire#1486) *)
       val kept = _opening_anchor()
@@ -7353,16 +7764,18 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
   in _goto(chapter, 0, ~1) end
   else let
     val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
-    val token = _jump_begin()
+    val token = _jump_begin(false)
     val () = _fragment_put(FragmentSome(fragment, fragment_len))
     val () = !_fragment_node := ~1
+    val loading = _load_chapter(chapter)
+    val generation = !_load_generation
   in
-    $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
+    $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
       (* a later jump's fragment is its own *)
       val () = (if token = !_jump_token then _fragment_put(FragmentNone()) else ())
       val @(wish, delta) = _jump_land(token)
     in
-      if ~load_shown(result) then $P.ret<load_outcome>(result)
+      if ~_load_lands(generation, result) then $P.ret<load_outcome>(result)
       else let
         val anchor = !_fragment_node
         val () = !_settling := true
@@ -7547,13 +7960,15 @@ end
 (* Loads a chapter and shows its page at a thousandth of it *)
 fn _goto_part (chapter: Int, thousandth: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
-  val token = _jump_begin()
-  val () = !_slice_wanted := true
+  val () = !_part_wanted := ~1
+  val token = _jump_begin(true)
+  val loading = _load_chapter(chapter)
+  val generation = !_load_generation
 in
-  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
+  $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
     val @(wish, delta) = _jump_land(token)
   in
-    if ~load_shown(result) then $P.ret<load_outcome>(result)
+    if ~_load_lands(generation, result) then $P.ret<load_outcome>(result)
     else let
       (* the chapter's pages are not all known: it is shown at its first page, and the thousandth is landed on when they are
          (unless the reader moved: wish, delta) *)
@@ -7624,30 +8039,76 @@ in
     end
 end
 
+(* The chapter in the page, laid out anew as it is: the place shown, then what is held back of it and the count, as after a render
+   (keyword: relayout-sliced, pieces-held); whole: nothing of it is held back or still to be rendered *)
+fn _relaid_in_place (page: Int, anchor: Int, whole: bool): void = let
+  (* the node an opening place is kept by, read before the page is shown: showing it clears that node *)
+  val kept = _opening_anchor()
+  val () = !_settling := true
+  val () = _tcy_refit()
+  val () = _slice_to_target(page, anchor)
+  val () = _layout_measured(true)
+  val counted = (if whole then true else ~(!_count_pending)): bool
+  val opening = (if counted then (case+ reading_get() of @(_, page_count, _, _) => _opening_pages(page_count)) else false): bool
+  val () = (if opening then _show_kept(!_dated_page, kept) else _show_target(page, anchor))
+in _settle_start(if opening then kept else anchor) end
+
+(* The fixed page shown, put in the spread now wanted or taken out of it: its own box is as it was, and the page beside it, another chapter,
+   is loaded as it comes in (keyword: spread-in-place, quire#1534) *)
+fn _spread_in_place (): void = case+ reading_get() of
+  | @(_, _, chapter, _) =>
+    if chapter <= 0 then ()
+    else let
+      val serial = book_serial()
+      val () = _facing_drop()
+      val () = !_spreads_shown := _spreads_wanted()
+      val () = !_shape := _shape_of(serial, chapter - 1)
+      val () = _boxes_show()
+      val () = _measure_pagination()
+      val () = _layout_measured(true)
+      val () = (if _paired() then _held_drop() else ())
+      val () = _show_target(0, ~1)
+      val () = !_facing_owed := _paired()
+    in
+      (* a load of another chapter under way replaces this page and loads its own page beside: one loaded now would be of that load, and
+         its files put on the new page's elements (keyword: spread-in-place) *)
+      if (if !_jump_open then !_chapter_asked <> chapter else false) then () else _facing_owed_load()
+    end
+
 (* Lays the chapter out again, keeping the page at its top; anew: a change the held layout's inputs do not name (keyword: layout-held) *)
 fn _relayout (anew: bool): void = let
   (* a turn under way ends where it was going, the page laid out anew *)
   val () = _turn_settle()
-  (* a long or cut chapter is made again in slices from the place kept, not completed or counted in this task (keyword: relayout-sliced) *)
+  (* a long or cut chapter is shown at the place kept first, not completed or counted in this task (keyword: relayout-sliced) *)
   val sliced = (anew && ~_is_fixed() && (!_anchor_kept >= 0 || !_anchor_last >= 0) && (!_content_count > SLICE_FIRST_NODES || !_chapter_cut)): bool
   val () = (if sliced then () else _complete_now())
 in
   (* no chapter shown yet (a reload, a first open): nothing is laid out, and the chapter measures itself as it is shown;
      a layout now painted an empty place in the indicator (keyword: indicator-titled, quire#1227) *)
   if (case+ reading_get() of @(_, _, chapter, _) => chapter = 0) then ()
-  (* a fixed page whose spreads are now wanted, or no longer: shown
-     again, alone or in its spread *)
+  (* a fixed page whose spreads are now wanted, or no longer: the page as it is, in its spread or alone *)
   else if (if _is_fixed() then (if _spreads_wanted() then ~(!_spreads_shown) else !_spreads_shown) else false) then
-    (case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto(chapter - 1, 0, ~1)))
+    _spread_in_place()
   else if sliced then let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
   in
-    (* a jump under way lays the chapter out as it lands; else it is made again, counted when the last slice is in (keyword: render-slice) *)
+    (* a jump under way lays the chapter out as it lands; else the place is shown first, and counted when the rest is in (keyword: render-slice) *)
     if !_jump_open then ()
     else let
-      (* what changed is not among the inputs held: made again and counted anew (keyword: layout-held, relayout-sliced) *)
-      val () = _held_forget()
-    in case+ reading_get() of @(_, _, chapter, _) => _jump_checked(_goto_relaid(chapter - 1, page, anchor, true)) end
+      val made = ~(!_count_pending): bool
+      val () = (if made then _rest_hold(anchor) else ())
+      val () = !_count_pending := true
+      val whole = made && content_held_from() < 0
+    in
+      case+ reading_get() of
+      | @(_, _, chapter, _) =>
+        (* what changed is only in the page's style: the chapter in the page is laid out anew, not loaded again (keyword: relayout-sliced) *)
+        if _held_render(chapter) then _relaid_in_place(page, anchor, whole)
+        else let
+          (* a render's input changed: made again and counted anew (keyword: layout-held, relayout-sliced) *)
+          val () = _held_forget()
+        in _jump_checked(_goto_relaid(chapter - 1, page, anchor, true)) end
+    end
   end
   else let
     val @(page, anchor) = (case+ reading_get() of @(current, page_count, _, _) => _place_kept(current, page_count)): @(Int, Int)
@@ -8663,14 +9124,18 @@ fn _book_prepare (): $P.promise(int, $P.Chained) = let
 in
   case+ book_chapter_get(serial, 0) of
   | ~ChaptersUnknown() =>
-    $P.and_then<spine_built><int>(_spine_build(serial), llam(built) =>
-      case+ built of
-      | SpineNotBuilt() => $P.ret<int>(0)
-      | SpineBuilt() => $P.and_then<int><int>(toc_build(serial), llam(_) =>
-        $P.and_then<int><int>(_font_load(serial), llam(_) => $P.ret<int>(1))))
+    $P.and_then<spine_built><int>(_book_parts(serial), llam(built) => $P.ret<int>(case+ built of SpineNotBuilt() => 0 | SpineBuilt() => 1))
   | ~ChapterNone(_) => $P.ret<int>(1)
   | ~ChapterGot(_, _, _, _, _, _, _, _, _) => $P.ret<int>(1)
 end
+
+(* A book is being opened: the loads of the one before are superseded from now on, not only once this one's first chapter is asked for, so what
+   they end as is not said, or gone to, in the book opened (keyword: load-superseded, quire#1538) *)
+#pub fn reader_opening (): void
+implement reader_opening () = let
+  (* the page left is of the book before: nothing is owed to it (keyword: spread-in-place) *)
+  val () = !_facing_owed := false
+in !_shown_generation := _load_begin() end
 
 (* A book opened at the place it was left (as reader_goto shows it):
    showing it there is no move of the reader's, so it is not dated. A
@@ -8685,13 +9150,13 @@ implement reader_open_at (chapter, page, pages, anchor, unread) = let
   val () = !_dated_pages := pages
   (* a book opened is laid out anew: its annotations were just loaded, which the inputs held do not name (keyword: layout-held) *)
   val () = _held_drop()
-  (* what is in the page is another book's, or this one's as it was left: it waits for nothing more (keyword: chapter-taken-over) *)
-  val () = !_load_generation := !_load_generation + 1
-  val () = _chapter_leave(!_load_generation)
+  val serial = book_serial()
 in
   if unread then
     $P.and_then<int><load_outcome>(_book_prepare(), llam(_) =>
-      case+ toc_start_dest(book_serial()) of
+      (* another book was opened meanwhile: the place is not one of its (keyword: load-superseded) *)
+      if serial <> book_serial() then $P.ret<load_outcome>(ChapterSuperseded())
+      else case+ toc_start_dest(serial) of
       | ~TocNoDest() => _goto(chapter, page, anchor)
       | ~TocDest(start_chapter, fragment, fragment_len) => _goto_fragment(start_chapter, fragment, fragment_len))
   else _goto(chapter, page, anchor)
@@ -8844,6 +9309,18 @@ end
    is not final: leaving now records the first page, keyword: handed-intent) *)
 #pub fun reader_settling (): bool
 implement reader_settling () = !_settling
+
+(* The promise of the landing of the jump under way (the latest): it resolves once its page is shown, or the jump failed and
+   the page left is shown again; at once when none is under way. What goes on by itself into the next chapter (the narration, read
+   aloud) and is superseded goes on from that page (keyword: load-superseded) *)
+#pub fun reader_jump_landed (): $P.promise(Int, $P.Chained)
+implement reader_jump_landed () = let
+  val @(landed, waiting) = $P.create<int>()
+  val () = (if !_jump_open then _landing_put(LandingWaiter(waiting, _landing_take())) else $P.resolve<int>(waiting, 0))
+in
+  (* the page is shown in the task the jump lands in: a timer's status carries nothing *)
+  $P.and_then<int><Int>($P.vow(landed), llam(_) => $P.vow($TM.timer_set(0)))
+end
 
 #pub fun reader_save (): void
 implement reader_save () = _record_position()
@@ -9235,7 +9712,7 @@ in
      | ~$R.none() => let val () = $A.free<byte>(path) in false end
      | ~$R.some(@(file_size, _, _, _, _, _)) => let
          val @(path_frozen, path_bytes) = $A.freeze<byte>(path)
-         val () = _show_image(book_serial(), file_size, 0, true, !_shown_generation, path_bytes, path_len)
+         val () = _show_image(book_serial(), file_size, 0, true, !_load_generation, path_bytes, path_len)
          val () = release_bytes(path_frozen, path_bytes)
          val () = layer_open(LImage())
          val () = viewer_open()
@@ -9501,6 +9978,8 @@ implement reader_page (page) = let
   val () = _reader_moved((if page < 0 then 0 else page), 0)
   (* a jump within the chapter, not a turn: one under way ends *)
   val () = _turn_settle()
+  (* past the last page counted so far, the rest of the chapter is put in the page first (keyword: render-slice) *)
+  val () = (case+ reading_get() of @(_, page_count, _, _) => if page >= page_count then _complete_now() else ())
 in case+ reading_get() of
   | @(_, page_count, chapter, chapter_count) => if page < 0 then _show_page(0, page_count, chapter, chapter_count) else if page >= page_count then _show_page(page_count - 1, page_count, chapter, chapter_count) else _show_page(page, page_count, chapter, chapter_count)
 end
@@ -9520,9 +9999,9 @@ implement num_id(id_prefix, number, width) = _number_id(id_prefix, number, width
    ============================================================ *)
 
 (* What a turn on did: the next page of the chapter shown, the next
-   chapter's first page shown, or nothing (the book's last page, or a
-   chapter that could not be shown) *)
-#pub datatype turned = TurnedPage | TurnedChapter | NotTurned
+   chapter's first page shown, nothing (the book's last page, or a
+   chapter that could not be shown), or a later jump took its place *)
+#pub datatype turned = TurnedPage | TurnedChapter | NotTurned | TurnSuperseded
 implement $P.dispose<turned>(_) = ()
 
 (* The page turned on, as the next page button turns it (into the next
@@ -9551,7 +10030,13 @@ in
         else let
           val () = _turn_lift(turn)
           val () = _jump_said(result)
-        in $P.ret<turned>(NotTurned()) end)
+        in $P.ret<turned>(case+ result of
+          | ChapterSuperseded() => TurnSuperseded()
+          | ChapterShown() => TurnedChapter()
+          | SpineNotRead() => NotTurned()
+          | NoSuchChapter() => NotTurned()
+          | NoRoomForChapter() => NotTurned()
+          | ChapterNotRead() => NotTurned()) end)
     end
     else let val () = _edge_show(TurnOn()) in $P.ret<turned>(NotTurned()) end
 end
@@ -10231,7 +10716,6 @@ implement reader_clips_take () = _clips_ready_take()
 (* The clips not taken are freed: the book is closed *)
 #pub fun reader_clips_forget (): void
 implement reader_clips_forget () = let
-  val () = _overlay_loading_put(NoOverlayPending())
   val () = _overlay_pending_put(NoOverlayPending())
 in _clips_ready_put(ClipsUnchanged()) end
 
@@ -10247,11 +10731,10 @@ implement reader_node_place (node) = let
   val node = g1ofg0(node)
 in
   if node < 0 then NotInChapter()
-  else if ~_measure_node(node) then NotInChapter()
   else case+ reading_get() of
-    | @(page, page_count, _, _) => let
-        val node_page = _page_of_node(node, page_count, page)
-      in if node_page < page then BeforePage() else if node_page > page then AfterPage() else OnPage() end
+    | @(page, page_count, _, _) => (case+ _page_of_node(node, page_count, page) of
+      | ~NodeOnNone() => NotInChapter()
+      | ~NodeOnPage(node_page) => if node_page < page then BeforePage() else if node_page > page then AfterPage() else OnPage())
 end
 
 (* Shows the page content node node is on, when it is not the one shown *)
@@ -10260,10 +10743,10 @@ implement reader_show_node (node) = let
   val node = g1ofg0(node)
 in
   if node < 0 then ()
-  else if ~_measure_node(node) then ()
   else case+ reading_get() of
-    | @(page, page_count, _, _) =>
-      if _page_of_node(node, page_count, page) = page then () else _show_target(page, node)
+    | @(page, page_count, _, _) => (case+ _page_of_node(node, page_count, page) of
+      | ~NodeOnNone() => ()
+      | ~NodeOnPage(node_page) => if node_page = page then () else _show_target(page, node))
 end
 
 (* The promise of the next page shown: it resolves once one is. A

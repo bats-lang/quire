@@ -919,11 +919,11 @@ export async function readFixed(page, opts) {
 }
 
 /** The fixed pages shown: the page (the whole reader view) and each of
-    its boxes, left to right, with the image in it (its name, and
+    its boxes that is shown, left to right, with the image in it (its name, and
     whether it is loaded) */
 export const fixedBoxes = page => bookPage(page).evaluate(doc => {
   const rect = e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
-  const sides = [...doc.children].map(box => {
+  const sides = [...doc.children].filter(box => box.getClientRects().length > 0).map(box => {
     const image = box.querySelector('img');
     return {
       ...rect(box), laidOut: { w: box.offsetWidth, h: box.offsetHeight },

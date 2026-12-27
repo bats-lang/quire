@@ -280,19 +280,6 @@ text is optional) is in #592.
   page right to left, else none (the container's progression is inherited, `reader.spec.js`
   "a book read right to left"); the container keeps the page progression's `dir`. `e2e/book-css-fixed.spec.js`, `e2e/book-css-body.spec.js`,
   the `lay-pp-xhtml-icb*` rows of `e2e/w3c-epub-tests.spec.js`.
-* **Spreads.** Fixed pages are shown two at a time as the Columns setting says
-  (Two always, One never) and at Auto as `rendition:spread` says
-  (`rendition_spread`; `SpreadLandscape` and `SpreadAuto` when the view is wider
-  than tall, as Apple Books and Thorium do: `_spreads_wanted`). Each itemref's
-  `page-spread-*` is kept with its chapter (`page_spread`) and
-  `book_chapter_slots` places the pages as Apple Books does: a page takes the side
-  it asks for, else the side after the page before it; the first fixed page (or
-  the first after a reflowed one) is alone on the right (left, read right to
-  left); a centred page is alone. `_shape_of` makes the page shown a
-  `spread_shape` (`Single`, `AloneLeft`, `AloneRight`, `WithNext`,
-  `WithPrevious`). The facing page is rendered into `facing-box` (`_facing_open`),
-  its content nodes going on from the page's, and cannot be selected (`.facing`),
-  so what is marked or read aloud is the page's. A turn moves a spread at a time.
 
 ## The reading ruler (keyword: reading ruler, #566)
 
