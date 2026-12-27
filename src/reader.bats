@@ -5089,7 +5089,7 @@ implement reader_image_failed (failed) =
    poster), the rank of the file in its chapter (where its src starts: a
    file earlier in the chapter wins, as a source earlier in the element does)
    and the URL, which is revoked when the chapter is left or the book is
-   closed (reader_media_close) *)
+   closed (reader_closing) *)
 datavtype media_urls(int) =
   | media_urls_nil(0) of ()
   | {count:nat}{node:nat}{l:agz}{url_len:pos | url_len < 2000}
@@ -5282,13 +5282,6 @@ implement reader_media_played (played) =
       val () = $BD.blob_free(blob)
       val () = notice_unexpected("playing audio or video", "listen_media_play", CaseNumbered("MediaPlayUnexpected", code), NoAnswer())
     in false end
-
-(* The book is closed: its media stop and their URLs are revoked *)
-#pub fn reader_media_close (): void
-
-implement reader_media_close () = let
-  val () = reader_media_pause()
-in _media_forget() end
 
 (* A media element's file that the book does not hold (or cannot be read) is said so
    in place: the element's accessible name, for its own file and, on the video, for its
@@ -9131,13 +9124,24 @@ in
   | ~ChapterGot(_, _, _, _, _, _, _, _, _) => $P.ret<int>(1)
 end
 
-(* A book is being opened: the loads of the one before are superseded from now on, not only once this one's first chapter is asked for, so what
-   they end as is not said, or gone to, in the book opened (keyword: load-superseded, quire#1538) *)
-#pub fn reader_opening (): void
-implement reader_opening () = let
-  (* the page left is of the book before: nothing is owed to it (keyword: spread-in-place) *)
+(* The book in the page is left, for another or for the library: its loads are superseded from now on, not only once the next book's first
+   chapter is asked for, so what they end as is not said, or gone to, and what they read is not the page's (keyword: load-superseded, late-file,
+   quire#1538, quire#1552) *)
+fn _book_left (): void = let
+  (* nothing is owed to the page left (keyword: spread-in-place) *)
   val () = !_facing_owed := false
 in !_shown_generation := _load_begin() end
+
+(* A book is being opened *)
+#pub fn reader_opening (): void
+implement reader_opening () = _book_left()
+
+(* The book is closed: its media stop and their URLs are revoked, and nothing still being read makes another *)
+#pub fn reader_closing (): void
+implement reader_closing () = let
+  val () = _book_left()
+  val () = reader_media_pause()
+in _media_forget() end
 
 (* A book opened at the place it was left (as reader_goto shows it):
    showing it there is no move of the reader's, so it is not dated. A
