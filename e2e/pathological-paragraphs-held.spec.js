@@ -1,7 +1,7 @@
 // Ten thousand short paragraphs in one chapter, not @serial and not in the perf group: pathological.spec.js times the same chapter (quire#1332)
 
 import { test, expect } from './fixtures.js';
-import { start, bookPage, cards, card, control, dialog, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock, openReadingSettings, readingSettings } from './helpers.js';
+import { start, bookPage, cards, card, control, dialog, epubFile, importFiles, indicator, rawMouse, readBook, showChrome, pauseClock, openReadingSettings, readingSettings } from './helpers.js';
 import { held } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
 import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
@@ -393,6 +393,110 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     const log = `held: turns animated ${ms(turns.animated)} instant ${ms(turns.instant)}`;
     console.log(log);
     expectTurns(turns, log);
+    expect(errors).toEqual([]);
+  });
+});
+
+// What the reader knows of a place in the chapter (its page in print, its bookmark, the sentence read aloud first) while the rest of the
+// chapter is held back for a layout anew: a held paragraph is not drawn, so it is on no page yet (quire#1534, keyword: rest-held)
+test.describe('nine hundred paragraphs whose layout anew is held open', () => {
+  const paragraphs = 900;
+  /** A break of the print edition each hundred paragraphs: page 100 before the first, page 108 before the last hundred */
+  const marked = { title: 'Held Places', author: 'Held', rawChapters: [{ body: Array.from({ length: paragraphs }, (_, k) =>
+    `${k % 100 === 0 ? `<h2>Part ${k / 100}</h2><span epub:type="pagebreak" title="${100 + k / 100}"></span>` : ''}<p>Paragraph ${k} ${'lorem ipsum dolor sit '.repeat(3 + k % 5)}</p>`).join('') }] };
+  const star = page => page.getByRole('button', { name: 'Bookmark this page', includeHidden: true });
+  const footer = page => page.getByText(/^ \u00b7 page \d+ in print$/);
+  const lastDrawn = page => bookPage(page).evaluate(doc => [...doc.querySelectorAll('p')].at(-1).getClientRects().length > 0);
+
+  /** The book open at its first page, the chapter whole, the settings up, the clock ready to be held */
+  async function openMarked(page, before = async () => {}) {
+    await page.clock.install();
+    await readBook(page, marked);
+    await expect(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+    await settled(page);
+    await before();
+    await openReadingSettings(page, 'Page');
+  }
+
+  /** The choice made with the clock held, so that the rest of the chapter stays held back, during, and the chapter whole again */
+  async function whileChosen(page, group, choice, during) {
+    const button = readingSettings(page).getByRole('group', { name: group }).getByRole('button', { name: choice, exact: true });
+    await pauseClock(page);
+    const rest = held();
+    await whileHeld(`the reader's places while the layout for ${choice} was held`, async () => {
+      await button.click();
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      expect(await lastDrawn(page), 'the rest of the chapter is held back').toBe(false);
+      await during();
+      expect(await lastDrawn(page), 'the rest of the chapter is still held back').toBe(false);
+    }, { promise: rest.promise, release: async () => { await page.clock.resume(); rest.release(); } });
+    await expect.poll(() => lastDrawn(page)).toBe(true);
+    await settled(page);
+  }
+
+  test('the footer names the print page of the page shown, not of a break held back', async ({ page }) => {
+    const errors = await start(page);
+    await openMarked(page);
+    await expect(footer(page)).toHaveText(' \u00b7 page 100 in print');
+    await whileChosen(page, 'Pages on screen', 'Two', async () => {
+      expect.soft(await footer(page).textContent()).toBe(' \u00b7 page 100 in print');
+    });
+    await expect(footer(page)).toHaveText(' \u00b7 page 100 in print');
+    expect(errors).toEqual([]);
+  });
+
+  test('a bookmark far on in the chapter is not the page shown\'s, and the key that makes a bookmark does not delete it', async ({ page }) => {
+    const errors = await start(page);
+    await openMarked(page, async () => {
+      await page.keyboard.press('End');
+      await settled(page);
+      await page.keyboard.press('b');
+      await expect(star(page)).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.press('Home');
+      await settled(page);
+      await expect(star(page)).toHaveAttribute('aria-pressed', 'false');
+    });
+    await whileChosen(page, 'Pages on screen', 'Two', async () => {
+      expect.soft(await star(page).getAttribute('aria-pressed'), 'the page shown has no bookmark').toBe('false');
+      await page.keyboard.press('Escape');
+      await expect(readingSettings(page)).toBeHidden();
+      await page.keyboard.press('b');
+      await expect.soft(star(page), 'the page shown has one now').toHaveAttribute('aria-pressed', 'true');
+    });
+    await showChrome(page);
+    await control(page, 'Contents').click();
+    const contents = dialog(page, 'Contents');
+    await contents.getByRole('tab', { name: 'Bookmarks' }).click();
+    const kept = contents.getByRole('tabpanel', { name: 'Bookmarks' }).getByRole('button');
+    // each is named by the words of the paragraph its page starts with
+    await expect.soft(kept.filter({ hasText: /Part 0/ }), 'the bookmark of the page shown').toHaveCount(1);
+    await expect.soft(kept.filter({ hasText: /Paragraph 8\d\d/ }), 'the bookmark at the end').toHaveCount(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('read aloud starts at the page shown while the layout for Scroll is held', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.spoken = [];
+      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+      Object.defineProperty(window, 'speechSynthesis', { value: {
+        getVoices: () => [{ name: 'Reader', lang: 'en-US', voiceURI: 'reader-en', default: true }],
+        speak(said) { window.spoken.push(said.text); }, cancel() {}, addEventListener() {},
+      } });
+    });
+    const errors = await start(page);
+    await openMarked(page);
+    // no frame comes, as in a hidden page: the paragraphs held back then wait for the 250 ms timer, and the clock goes on 1 ms at a time,
+    // well short of it, for the timers between the steps of reading the chapter's sentences
+    await page.evaluate(() => { window.frameGiven = window.requestAnimationFrame; window.requestAnimationFrame = () => 0; });
+    await whileChosen(page, 'Layout', 'Scroll', async () => {
+      await page.keyboard.press('Escape');
+      await expect(readingSettings(page)).toBeHidden();
+      await control(page, 'Read aloud').click();
+      const spoken = () => page.evaluate(() => window.spoken);
+      for (let task = 0; task < 100 && (await spoken()).length === 0; task++) await page.clock.runFor(1);
+      expect.soft((await spoken())[0]).toMatch(/^Part 0/);
+      await page.evaluate(() => { window.requestAnimationFrame = window.frameGiven; });
+    });
     expect(errors).toEqual([]);
   });
 });
