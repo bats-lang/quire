@@ -10,6 +10,9 @@ const clip = readFileSync(new URL('./media-clip.mp3', import.meta.url));
 const movie = readFileSync(new URL('./media-clip.webm', import.meta.url));
 const poster = readFileSync(new URL('./media-poster.png', import.meta.url));
 
+/** What ends the compressed audio of beforeDamaged, for holdTexts to hold it by */
+export const heldAudio = 'The end of the compressed audio.';
+
 export const mediaBooks = {
   media: { valid: true, opts: {
     title: 'Media', author: 'Media', toc: [{ label: 'Media', href: 'chapter1.xhtml' }],
@@ -82,4 +85,17 @@ export const mediaBooks = {
       '<video controls="controls" width="640" height="360" poster="video/poster-lost.png" src="video/clip.webm">Fallback words for the video with no poster.</video>\n' +
       '<video controls="controls" width="640" height="360" poster="video/poster-broken.png" src="video/clip.webm">Fallback words for the video with a broken poster.</video>\n' +
       '<p>After the media.</p>' }] } },
+  /** An audio stored and one compressed, whose data ends in the words heldAudio, before a chapter that cannot be inflated */
+  beforeDamaged: { valid: false, errors: ['PKG-008'], opts: {
+    title: 'Media before damage', author: 'Media',
+    toc: [{ label: 'Playing', href: 'chapter1.xhtml' }, { label: 'Damaged', href: 'chapter2.xhtml' }],
+    storeChapters: false, damagedChapters: [2],
+    extraFiles: [
+      { name: 'audio/clip.mp3', mediaType: 'audio/mpeg', data: clip, store: true },
+      { name: 'audio/held.mp3', mediaType: 'audio/mpeg', data: Buffer.concat([clip, Buffer.from(heldAudio)]), store: false },
+    ],
+    rawChapters: [
+      { body: '<h1>Playing</h1>\n<audio controls="controls" src="audio/clip.mp3">Stored.</audio>\n<audio controls="controls" src="audio/held.mp3">Compressed.</audio>\n<p><a href="chapter2.xhtml">To the damaged chapter</a></p>' },
+      { body: '<p>Damaged.</p>' },
+    ] } },
 };

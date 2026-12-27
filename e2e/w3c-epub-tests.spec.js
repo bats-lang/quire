@@ -180,6 +180,22 @@ test('pub-cmt-jxl (must): a JPEG XL image the engine fails to draw is replaced b
   expect(crashed.value).toBe(false);
 });
 
+test('pub-cmt-jxl (must): the fallback of a JPEG XL image is drawn when a jump that fails began before the engine failed to draw the image (quire#1548)', async ({ page }) => {
+  await start(page);
+  // the jump is made as the image gets its file, in that task: the engine says that it failed to draw it in a later one
+  await page.evaluate(() => {
+    new MutationObserver((changes, observer) => {
+      if (!changes.some(({ target }) => target.alt === 'Broken with a fallback' && target.src.startsWith('blob:'))) return;
+      observer.disconnect();
+      [...document.querySelectorAll('a')].find(link => link.textContent === 'To the unclosed chapter').click();
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] });
+  });
+  await importFiles(page, [rawFile('jxl-broken-unclosed.epub', w3cBooks['jxl-broken-unclosed'].bytes())], 1);
+  await card(page, 'Broken JPEG XL image, unclosed chapter').click();
+  await expect(page.getByRole('alert')).toContainText('Chapter 2 of this book could not be read');
+  await expect.poll(() => drawnWidths(page)).toEqual({ 'Broken with a fallback': 32 });
+});
+
 test('pub-cmt-jxl (must): a JPEG XL cover is drawn on the book\'s card', async ({ page }) => {
   await start(page);
   await importFiles(page, [rawFile('jxl-cover.epub', w3cBooks['jxl-cover'].bytes())], 1);
