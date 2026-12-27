@@ -130,7 +130,7 @@ import affected as selection  # noqa: E402  (which specs and members a change ca
 
 
 # e2e balance (quire#1555): percent of the recorded time one e2e group may have. Ten equal groups have 10 each; perf and the
-# settings groups are lighter by their own rules, so the levelled groups' heaviest has 11.9. One percent is about 1.7 minutes.
+# settings groups are lighter by their own rules, so the levelled groups' heaviest has 12.3. One percent is about 1.7 minutes.
 E2E_SHARE_LIMIT = 13.0
 E2E_WORKERS = 4  # gen-pwa test's workers on CI's runner: the @serial tests run on one, so they weigh this much more
 
