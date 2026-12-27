@@ -8,10 +8,12 @@
 import { test, expect } from './fixtures.js';
 import {
   start, bookPage, dialog, openSettings, fixedLayoutBook, fixedPlace, readFixed, fixedBoxes,
-  readingSettings, openReadingSettings, showChrome, control,
+  readingSettings, openReadingSettings, showChrome, control, rawMouse, jumpBack,
 } from './helpers.js';
 import { mediaBooks } from './media-books.js';
 import { solidPng } from './create-epub.js';
+import { holdTexts, markedSheet, timersDrained } from './quiet.js';
+import { goToResult, searchFor } from './pathological-steps.js';
 
 const LANDSCAPE = { width: 1024, height: 768 };
 const PORTRAIT = { width: 375, height: 667 };
@@ -483,21 +485,32 @@ async function holdDamaged(page) {
   });
 }
 
-/** A fixed book of 7 pages, each with a link to page 6, whose page damaged cannot be read */
+/** The words a page of damagedBook has for holdTexts to hold it by */
+const wordsOf = number => `Words of page ${number}.`;
+
+/** A fixed book of 7 pages, each with a link to pages 2, 5 and 6, whose page damaged (none for 0) cannot be read */
 function damagedBook(damaged) {
   const opts = fixedLayoutBook('Damaged Page', 7, { spread: 'landscape' });
-  opts.rawChapters.forEach(chapter => { chapter.body += '<p><a href="chapter6.xhtml">To page 6</a></p>'; });
+  opts.rawChapters.forEach((chapter, index) => {
+    chapter.body += `<p id="words">${wordsOf(index + 1)}</p><p><a href="chapter2.xhtml#words">To the words of page 2</a></p>` + [2, 5, 6].map(number => `<p><a href="chapter${number}.xhtml">To page ${number}</a></p>`).join('');
+  });
   opts.storeChapters = false;
-  opts.damagedChapters = [damaged];
+  opts.damagedChapters = damaged ? [damaged] : [];
   return opts;
 }
 
-const linkToSix = page => bookPage(page).getByText('To page 6').first().evaluate(link => link.click());
+/** The links to the pages numbered, clicked one after another in one task */
+const followLinks = (page, ...numbers) => bookPage(page).evaluate((doc, numbers) => {
+  const links = numbers.map(number => [...doc.querySelectorAll('a')].find(link => link.textContent === `To page ${number}`));
+  for (const link of links) link.click();
+}, numbers);
+const linkToSix = page => followLinks(page, 6);
+const turnOn = page => page.keyboard.press('ArrowRight');
 
 // quire#1545: the page put in a spread while the jump was under way had no page loaded beside it, and kept a blank side when the jump failed
 for (const { how, from, failing, jump, sides } of [
   { how: 'a link', from: 2, failing: 6, jump: linkToSix, sides: ['Page 2', 'Page 3'] },
-  { how: 'a turn', from: 3, failing: 4, jump: page => page.keyboard.press('ArrowRight'), sides: ['Page 2', 'Page 3'] },
+  { how: 'a turn', from: 3, failing: 4, jump: turnOn, sides: ['Page 2', 'Page 3'] },
 ]) {
   test(`a jump that fails, by ${how}, leaves the page put in a spread meanwhile with both its sides`, async ({ page }) => {
     await page.setViewportSize(PORTRAIT);
@@ -535,6 +548,225 @@ test('a jump that fails from a spread keeps both its sides as they were', async 
   expect(await page.evaluate(() => window.imagesBefore.every(image => image.isConnected)), 'neither side was loaded again').toBe(true);
   expect(errors).toEqual([]);
 });
+
+// The page beside is owed to the page in a spread until it is in its box, whichever load was to bring it (quire#1534, keyword: spread-in-place)
+/** Page 2 alone, and what is read from now on held by the pages' words */
+async function besideOwed(page, damaged, held) {
+  await page.setViewportSize(PORTRAIT);
+  await holdDamaged(page);
+  const errors = await start(page);
+  await readFixed(page, damagedBook(damaged));
+  await turnOn(page);
+  await expectSides(page, ['Page 2']);
+  await timersDrained(page);
+  return { errors, texts: await holdTexts(page, held.map(wordsOf)) };
+}
+
+/** Landscape, page 2 on its side of the spread and every layout of the new shape made */
+async function rotated(page) {
+  await page.setViewportSize(LANDSCAPE);
+  await expect.poll(async () => (await fixedBoxes(page)).sides.length).toBe(2);
+  await timersDrained(page);
+}
+
+async function expectBothSides(page) {
+  await expectSides(page, ['Page 2', 'Page 3']);
+  expect(await fixedPlace(page)).toEqual({ p: 2, last: 3, t: 7 });
+}
+
+for (const damaged of [0, 6]) {
+  test(`a link to the page shown, followed after the rotation made while a jump to ${damaged ? 'a damaged' : 'another'} page was read, shows both sides`, async ({ page }) => {
+    const { errors, texts } = await besideOwed(page, damaged, [6]);
+    await linkToSix(page);
+    if (damaged) await expect.poll(() => page.evaluate(() => window.damaged.held)).toBe(1);
+    else await texts.held(wordsOf(6));
+    await rotated(page);
+    await followLinks(page, 2);
+    if (damaged) await page.evaluate(() => window.damaged.release());
+    else await texts.letGo(wordsOf(6));
+    await expectBothSides(page);
+    await turnOn(page);
+    await expectSides(page, ['Page 4', 'Page 5']);
+    expect(errors).toEqual([]);
+  });
+}
+
+const contentsTo = async (page, label) => {
+  await showChrome(page);
+  await control(page, 'Contents').click();
+  await dialog(page, 'Contents').getByRole('button', { name: label, exact: true }).click();
+};
+// whatever is done while the page beside is still read, that ends on the page shown
+for (const [name, act] of [
+  ['a link to the page shown', page => followLinks(page, 2)],
+  ['a link away and one straight back', page => followLinks(page, 5, 2)],
+  ['a link to the page beside and one straight back', page => bookPage(page).evaluate(doc => { document.getElementById('next-page').click(); [...doc.querySelectorAll('a')].find(link => link.textContent === 'To page 2').click(); })],
+  ['a link to a place in the page shown', page => bookPage(page).getByText('To the words of page 2').first().evaluate(link => link.click())],
+  ['the scrubber let go at the page shown', async page => {
+    await showChrome(page);
+    const box = await page.getByRole('slider', { name: 'Place in book' }).boundingBox();
+    // the middle of the second of seven pages
+    await rawMouse(page, 'move', box.x + box.width * 1.5 / 7, box.y + box.height / 2);
+    await rawMouse(page, 'down');
+    await rawMouse(page, 'up');
+  }],
+  ['a link to another spread and the way back from it', async page => {
+    await followLinks(page, 5);
+    await expectSides(page, ['Page 4', 'Page 5']);
+    await jumpBack(page).click();
+  }],
+  ['the entry of the page shown in the contents', page => contentsTo(page, 'Chapter 2')],
+  ['a search result on the page shown', async page => { await searchFor(page, wordsOf(2)); await goToResult(page, expect); }],
+  ['Home', page => page.keyboard.press('Home')],
+  ['End', page => page.keyboard.press('End')],
+  ['a wider window', page => page.setViewportSize({ width: 1100, height: 768 })],
+  ['a rotation back and one again', async page => {
+    await page.setViewportSize(PORTRAIT);
+    await expect.poll(async () => (await fixedBoxes(page)).sides.length).toBe(1);
+    await rotated(page);
+  }],
+]) {
+  test(`${name}, while the page beside is still read, shows both sides`, async ({ page }) => {
+    const { errors, texts } = await besideOwed(page, 0, [3]);
+    await rotated(page);
+    await texts.held(wordsOf(3));
+    await act(page);
+    await timersDrained(page);
+    await texts.letGo(wordsOf(3));
+    await expectBothSides(page);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('a jump to another spread, made while the page beside is still read, shows that spread, and the page read late is on no side', async ({ page }) => {
+  const { errors, texts } = await besideOwed(page, 0, [3]);
+  await rotated(page);
+  await texts.held(wordsOf(3));
+  await followLinks(page, 5);
+  await expectSides(page, ['Page 4', 'Page 5']);
+  await texts.letGo(wordsOf(3));
+  await expectSides(page, ['Page 4', 'Page 5']);
+  expect(errors).toEqual([]);
+});
+
+for (const [name, links, sides] of [['a jump', [], ['Page 6', 'Page 7']], ['a jump that another took the place of', [5], ['Page 4', 'Page 5']]]) {
+  test(`${name}, the page put in a spread while it was read, shows the spread jumped to last`, async ({ page }) => {
+    const { errors, texts } = await besideOwed(page, 0, [6]);
+    await linkToSix(page);
+    await texts.held(wordsOf(6));
+    await rotated(page);
+    await followLinks(page, ...links);
+    await texts.letGo(wordsOf(6));
+    await expectSides(page, sides);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('a page put in a spread while its own style sheet is read has the page beside it, once', async ({ page }) => {
+  await page.setViewportSize(PORTRAIT);
+  const errors = await start(page);
+  const sheet = markedSheet('second.css', 'Slow second');
+  const opts = damagedBook(0);
+  opts.rawChapters[1].head = (opts.rawChapters[1].head ?? '') + sheet.head;
+  opts.extraFiles = [sheet.file];
+  await readFixed(page, opts);
+  await timersDrained(page);
+  const texts = await holdTexts(page, ['Slow second']);
+  await turnOn(page);
+  await texts.held('Slow second');
+  await rotated(page);
+  await texts.letGo('Slow second');
+  await expectBothSides(page);
+  await expect(bookPage(page).getByText(wordsOf(3))).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('a rotation back made while a jump that fails is read leaves the page alone', async ({ page }) => {
+  const { errors } = await besideOwed(page, 6, []);
+  await linkToSix(page);
+  await expect.poll(() => page.evaluate(() => window.damaged.held)).toBe(1);
+  await rotated(page);
+  await page.setViewportSize(PORTRAIT);
+  await expect.poll(async () => (await fixedBoxes(page)).sides.length).toBe(1);
+  await page.evaluate(() => window.damaged.release());
+  await expect(page.getByRole('alert')).toContainText('Chapter 6 of this book could not be read');
+  await timersDrained(page);
+  await expectSides(page, ['Page 2']);
+  expect(errors).toEqual([]);
+});
+
+test('a page beside that cannot be read leaves its side blank, read once, whatever is jumped to on the page shown', async ({ page }) => {
+  const { errors } = await besideOwed(page, 3, []);
+  await page.evaluate(() => window.damaged.release());
+  await rotated(page);
+  await expect.poll(() => page.evaluate(() => window.damaged.held)).toBe(1);
+  await expectSides(page, ['Page 2', '']);
+  await followLinks(page, 2);
+  await timersDrained(page);
+  await expectSides(page, ['Page 2', '']);
+  expect(await page.evaluate(() => window.damaged.held)).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+// the page turned to is in the page and its style sheet still read: the page beside it is not asked for yet when the jump takes its place
+for (const failsFirst of [true, false]) {
+  test(`a jump that fails, made while the style sheet of the page turned to is read, leaves both sides, the ${failsFirst ? 'failure' : 'sheet'} first`, async ({ page }) => {
+    await page.setViewportSize(LANDSCAPE);
+    await holdDamaged(page);
+    const errors = await start(page);
+    const sheet = markedSheet('second.css', 'Slow second');
+    const opts = damagedBook(6);
+    opts.rawChapters[1].head = (opts.rawChapters[1].head ?? '') + sheet.head;
+    opts.extraFiles = [sheet.file];
+    await readFixed(page, opts);
+    await expectSides(page, ['', 'Page 1']);
+    await timersDrained(page);
+    const texts = await holdTexts(page, ['Slow second']);
+    await turnOn(page);
+    await texts.held('Slow second');
+    await linkToSix(page);
+    await expect.poll(() => page.evaluate(() => window.damaged.held)).toBe(1);
+    const fail = async () => {
+      await page.evaluate(() => window.damaged.release());
+      await expect(page.getByRole('alert')).toContainText('Chapter 6 of this book could not be read');
+    };
+    if (failsFirst) await fail();
+    await texts.letGo('Slow second');
+    if (!failsFirst) await fail();
+    await expectBothSides(page);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const [name, damaged, jump] of [['a link', 6, linkToSix], ['a turn', 4, turnOn]]) {
+  for (const failsFirst of [true, false]) {
+    for (const turned of [false, true]) {
+      test(`a jump that fails, by ${name}, made while the page beside ${turned ? 'in a spread turned to' : 'in a spread rotated to'} is still read, keeps both sides, the ${failsFirst ? 'failure' : 'page beside'} first`, async ({ page }) => {
+        const { errors, texts } = await besideOwed(page, damaged, [3]);
+        if (turned) {
+          await page.keyboard.press('ArrowLeft');
+          await expectSides(page, ['Page 1']);
+          await page.setViewportSize(LANDSCAPE);
+          await expectSides(page, ['', 'Page 1']);
+          await timersDrained(page);
+          await turnOn(page);
+        } else await rotated(page);
+        await texts.held(wordsOf(3));
+        await jump(page);
+        await expect.poll(() => page.evaluate(() => window.damaged.held)).toBe(1);
+        const fail = async () => {
+          await page.evaluate(() => window.damaged.release());
+          await expect(page.getByRole('alert')).toContainText(`Chapter ${damaged} of this book could not be read`);
+        };
+        if (failsFirst) await fail();
+        await texts.letGo(wordsOf(3));
+        if (!failsFirst) await fail();
+        await expectBothSides(page);
+        expect(errors).toEqual([]);
+      });
+    }
+  }
+}
 
 test('a page whose neighbour has a text cut into pieces turns with a copy again once the neighbour is taken out', async ({ page }) => {
   await page.setViewportSize(PORTRAIT);
