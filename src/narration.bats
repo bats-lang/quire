@@ -761,16 +761,39 @@ and _continue_after {rounds:nat} .<rounds>. (chapter: int, passes: int, rounds: 
           val () = !_continuing := false
         in
           if generation <> !_generation then ()
-          else if ~load_shown(result) then _stop()
-          else let
-            val _ = _sync()
-          in
-            if _play_from(true, rounds - 1) then ()
-            else if passes > 0 then _continue_after(next, passes - 1, rounds - 1)
-            else _stop()
-          end
+          else case+ result of
+          | ChapterShown() => let
+              val _ = _sync()
+            in
+              if _play_from(true, rounds - 1) then ()
+              else if passes > 0 then _continue_after(next, passes - 1, rounds - 1)
+              else _stop()
+            end
+          (* the reader jumped meanwhile: on from the page of that jump, once it lands (keyword: load-superseded) *)
+          | ChapterSuperseded() => $P.finish<Int>(reader_jump_landed(), llam(_) =>
+              if generation <> !_generation then () else _play_after_jump(passes, rounds - 1))
+          | SpineNotRead() => _stop()
+          | NoSuchChapter() => _stop()
+          | NoRoomForChapter() => _stop()
+          | ChapterNotRead() => _stop()
         end)
       end)
+
+(* Plays on from the page of the jump that took the place of the
+   narration's own load, as from a page the reader turned to: a chapter
+   with nothing it plays goes on to the next, one not narrated stops it *)
+and _play_after_jump {rounds:nat} .<rounds>. (passes: int, rounds: int rounds): void =
+  if rounds <= 0 then ()
+  else let
+    val _ = _sync()
+  in
+    case+ _mode() of
+    | ~$R.none() => _stop()
+    | ~$R.some(_) =>
+      if _play_from(false, rounds - 1) then ()
+      else if passes > 0 then _continue_after(_chapter_now(), passes - 1, rounds - 1)
+      else _stop()
+  end
 
 (* A clip has ended: the next that plays, or the next narrated chapter *)
 and _advance {rounds:nat} .<rounds>. (generation: int, rounds: int rounds): void =
