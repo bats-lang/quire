@@ -11,6 +11,7 @@ import {
   readingSettings, openReadingSettings, showChrome, control,
 } from './helpers.js';
 import { mediaBooks } from './media-books.js';
+import { solidPng } from './create-epub.js';
 
 const LANDSCAPE = { width: 1024, height: 768 };
 const PORTRAIT = { width: 375, height: 667 };
@@ -399,6 +400,63 @@ test('a file of the page beside that is read after the page was taken out is not
   await expectSides(page, ['Page 2', 'Page 3']);
   await expect.poll(async () => (await mediaUrls(page, 'Page 3'))[1]).toMatch(/^blob:/);
   expect(await readable(page, [(await mediaUrls(page, 'Page 3'))[1]])).toEqual([true]);
+  expect(errors).toEqual([]);
+});
+
+test('a picture of the page beside that is read after the reader has turned on is not put on the page turned to', async ({ page }) => {
+  await page.setViewportSize(PORTRAIT);
+  // the text of page 4 and the picture of page 2 (a PNG 300 wide) each wait for their release: every other file is given at once
+  await page.addInitScript(() => {
+    const Real = window.DecompressionStream;
+    window.late = { text: { held: 0, read: 0 }, picture: { held: 0, read: 0 } };
+    for (const file of Object.values(window.late)) file.gate = new Promise(resolve => { file.release = resolve; });
+    const lateOf = bytes => {
+      if (new TextDecoder().decode(bytes).includes('Filler 1')) return window.late.text;
+      const picture = bytes[0] === 0x89 && bytes[1] === 0x50 && new DataView(bytes.buffer, bytes.byteOffset).getUint32(16) === 300;
+      return picture ? window.late.picture : null;
+    };
+    window.DecompressionStream = function (format) {
+      const real = new Real(format);
+      const reader = real.readable.getReader();
+      let file = null;
+      const readable = new ReadableStream({ async pull(controller) {
+        const { done, value } = await reader.read();
+        if (value && !file) {
+          file = lateOf(value);
+          if (file) { file.held++; await file.gate; }
+        }
+        if (!done) controller.enqueue(value);
+        else { controller.close(); if (file) file.read++; }
+      } });
+      return { writable: real.writable, readable };
+    };
+  });
+  const errors = await start(page);
+  const opts = fixedLayoutBook('Turned Beside', 5, { spread: 'landscape' });
+  // page 4 has a picture under each number that page 2's has beside page 3
+  opts.rawChapters[3].body += Array.from({ length: 20 }, (_, k) => `<img alt="Filler ${k}" src="images/page4.png"/>`).join('');
+  opts.extraImages = opts.extraImages.filter(image => image.name !== 'images/page2.png');
+  opts.extraFiles = [{ name: 'images/page2.png', type: 'image/png', data: solidPng(300, 400), store: false }];
+  opts.storeChapters = false;
+  await readFixed(page, opts);
+  const late = () => page.evaluate(() => [window.late.text.held, window.late.picture.held]);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(late).toEqual([0, 1]);
+  await page.keyboard.press('ArrowRight');
+  await expectSides(page, ['Page 3']);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await late())[0], 'the turn to page 4 waits for its text').toBe(1);
+  await page.setViewportSize(LANDSCAPE);
+  // the page is laid out for the new shape, still page 3
+  await expect.poll(async () => (await fixedBoxes(page)).sides.length).toBe(2);
+  await page.evaluate(() => window.late.text.release());
+  await expectSides(page, ['Page 4', 'Page 5']);
+  await page.evaluate(() => window.late.picture.release());
+  const asked = (await late())[1];
+  await expect.poll(() => page.evaluate(() => window.late.picture.read)).toBe(asked);
+  const widths = () => bookPage(page).evaluate(doc => [...new Set([...doc.querySelectorAll('img')].map(image => image.naturalWidth))]);
+  await expect.poll(async () => (await widths()).includes(0)).toBe(false);
+  expect(await widths(), 'every picture shown is page 4\'s or page 5\'s, 1200 wide').toEqual([1200]);
   expect(errors).toEqual([]);
 });
 
