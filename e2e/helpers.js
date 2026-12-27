@@ -317,10 +317,15 @@ export async function openBook(page, text, { asOpened = false } = {}) {
   }
 }
 
-/** With QUIRE_READING_RULER set to a style's name (say Lightbox), a book just opened has the reading
-    ruler on in that style, chosen in the Look tab as a reader does (reading-ruler.spec.js, #566) */
+/** The style of the reading ruler the running test asked for (the option readingRuler of fixtures.js), or null: fixtures.js
+    sets it before each test, so no test has another spec's (quire#1558) */
+let rulerStyle = null;
+export const askReadingRuler = style => { rulerStyle = style; };
+
+/** In a spec whose option readingRuler is a style's name (say Lightbox), a book just opened has the reading
+    ruler on in that style, chosen in the Look tab as a reader does (stability-ruler.spec.js, #566) */
 async function rulerOnWhenAsked(page) {
-  const style = process.env.QUIRE_READING_RULER;
+  const style = rulerStyle;
   if (!style) return;
   await openReadingSettings(page, 'Look');
   const sheet = readingSettings(page);
