@@ -10,6 +10,7 @@ import {
   start, bookPage, dialog, openSettings, fixedLayoutBook, fixedPlace, readFixed, fixedBoxes,
   readingSettings, openReadingSettings,
 } from './helpers.js';
+import { mediaBooks } from './media-books.js';
 
 const LANDSCAPE = { width: 1024, height: 768 };
 const PORTRAIT = { width: 375, height: 667 };
@@ -154,6 +155,10 @@ const keepImage = (page, name) => bookPage(page).evaluate((doc, name) => {
 }, name);
 const imageKept = page => page.evaluate(() => window.imageKept.isConnected);
 
+/** The choice of Pages on screen button, in the reading settings already open at Page */
+const chooseColumns = (page, button) =>
+  readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: button, exact: true }).click();
+
 // quire#1534, keyword: spread-in-place: Pages on screen changes no input of the page's own render, so the page put in a spread, or taken
 // out of one, is the page as it was; the page beside it is another chapter, loaded when it comes in. The page is the spread's left or its right
 for (const [side, name, turns] of [['left', 'Page 2', 1], ['right', 'Page 3', 2]]) {
@@ -165,15 +170,14 @@ for (const [side, name, turns] of [['left', 'Page 2', 1], ['right', 'Page 3', 2]
     await expectSides(page, [name]);
     await keepImage(page, name);
     await openReadingSettings(page, 'Page');
-    const choose = button => readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: button, exact: true }).click();
     // twice, so the page beside it comes in again where it was taken out
     for (let time = 0; time < 2; time++) {
-      await choose('Two');
+      await chooseColumns(page, 'Two');
       await expectSides(page, ['Page 2', 'Page 3']);
       await expectSpread(page);
       expect(await fixedPlace(page)).toEqual({ p: 2, last: 3, t: 5 });
       expect.soft(await imageKept(page), 'the page put in a spread is the page that was shown').toBe(true);
-      await choose('One');
+      await chooseColumns(page, 'One');
       await expectSides(page, [name]);
       expect(await fixedPlace(page)).toEqual({ p: +name.slice(5), t: 5 });
       expect.soft(await imageKept(page), 'the page taken out of the spread is the page that was shown').toBe(true);
@@ -181,3 +185,161 @@ for (const [side, name, turns] of [['left', 'Page 2', 1], ['right', 'Page 3', 2]
     expect(errors).toEqual([]);
   });
 }
+
+// What the reader keeps of the page beside is given up with it: its elements come in again under the same numbers
+// (quire#1534, keyword: spread-in-place)
+
+/** A fixed book of five pages whose pages 2 and 3 have extra after their image (a function of the page's number), and files beside them */
+function besideBook(title, extra, files = []) {
+  const opts = fixedLayoutBook(title, 5);
+  for (const number of [2, 3]) opts.rawChapters[number - 1].body += extra(number);
+  return { ...opts, extraFiles: files };
+}
+
+const mediaFiles = mediaBooks.play.opts.extraFiles;
+const playerTags = () => '<audio controls="controls" src="audio/clip.mp3"></audio>' +
+  '<video controls="controls" poster="video/poster.png" src="video/clip.webm"></video>';
+
+/** The URLs of the audio, the video and the video's poster on the page whose image is name ('' for one it has not) */
+const mediaUrls = (page, name) => bookPage(page).evaluate((doc, name) => {
+  const box = [...doc.children].find(side => [...side.querySelectorAll('img')].some(image => image.alt === name));
+  const said = (tag, attribute) => (box && box.querySelector(tag) && box.querySelector(tag).getAttribute(attribute)) || '';
+  return [said('audio', 'src'), said('video', 'src'), said('video', 'poster')];
+}, name);
+
+/** Which of the URLs can still be read (a revoked blob: URL cannot) */
+const readable = (page, urls) => page.evaluate(urls => Promise.all(urls.map(url => fetch(url).then(() => true, () => false))), urls);
+
+const BLOBS = [/^blob:/, /^blob:/, /^blob:/].map(form => expect.stringMatching(form));
+
+for (const [side, name, beside, turns] of [['left', 'Page 2', 'Page 3', 1], ['right', 'Page 3', 'Page 2', 2]]) {
+  test(`the audio and video of the page beside have their files each time it comes in, and the page keeps its own (the ${side} page)`, async ({ page }) => {
+    await page.setViewportSize(PORTRAIT);
+    const errors = await start(page);
+    await readFixed(page, besideBook('Media Beside', playerTags, mediaFiles));
+    for (let turn = 0; turn < turns; turn++) await page.keyboard.press('ArrowRight');
+    await expectSides(page, [name]);
+    await expect.poll(() => mediaUrls(page, name)).toEqual(BLOBS);
+    const own = await mediaUrls(page, name);
+    await openReadingSettings(page, 'Page');
+    for (let time = 0; time < 2; time++) {
+      await chooseColumns(page, 'Two');
+      await expectSides(page, ['Page 2', 'Page 3']);
+      await expect.poll(() => mediaUrls(page, beside), `the files of the page beside, time ${time + 1}`).toEqual(BLOBS);
+      const urls = await mediaUrls(page, beside);
+      expect(await readable(page, urls)).toEqual([true, true, true]);
+      await chooseColumns(page, 'One');
+      await expectSides(page, [name]);
+      expect.soft(await readable(page, urls), 'the files of the page taken out are given up').toEqual([false, false, false]);
+      expect(await mediaUrls(page, name)).toEqual(own);
+      expect(await readable(page, own), 'the files of the page that stays are kept').toEqual([true, true, true]);
+    }
+    // Chromium logs each read of a revoked URL: this test's own six, and nothing else
+    await expect.poll(() => errors).toEqual(Array(6).fill('console: Failed to load resource: net::ERR_FILE_NOT_FOUND'));
+  });
+
+  test(`the footer names the print page of the page shown, not of the one taken out of the spread (the ${side} page)`, async ({ page }) => {
+    await page.setViewportSize(PORTRAIT);
+    const errors = await start(page);
+    await readFixed(page, besideBook('Breaks Beside', number => `<span epub:type="pagebreak" title="${number + 10}"></span>`));
+    for (let turn = 0; turn < turns; turn++) await page.keyboard.press('ArrowRight');
+    await expectSides(page, [name]);
+    const footer = page.getByText(/^ · page \d+ in print$/);
+    const own = ` · page ${+name.slice(5) + 10} in print`;
+    await expect(footer).toHaveText(own);
+    await openReadingSettings(page, 'Page');
+    await chooseColumns(page, 'Two');
+    await expectSides(page, ['Page 2', 'Page 3']);
+    await chooseColumns(page, 'One');
+    await expectSides(page, [name]);
+    await expect(footer).toHaveText(own);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('turned from landscape to portrait and back, the page beside has its audio and video again', async ({ page }) => {
+  await page.setViewportSize(LANDSCAPE);
+  const errors = await start(page);
+  const book = besideBook('Turned Media', playerTags, mediaFiles);
+  await readFixed(page, { ...book, metadata: `${book.metadata}<meta property="rendition:spread">landscape</meta>\n` });
+  await page.keyboard.press('ArrowRight');
+  await expectSides(page, ['Page 2', 'Page 3']);
+  await expect.poll(() => mediaUrls(page, 'Page 3')).toEqual(BLOBS);
+  await page.setViewportSize(PORTRAIT);
+  await expectSides(page, ['Page 2']);
+  await page.setViewportSize(LANDSCAPE);
+  await expectSides(page, ['Page 2', 'Page 3']);
+  await expect.poll(() => mediaUrls(page, 'Page 3')).toEqual(BLOBS);
+  expect(errors).toEqual([]);
+});
+
+test('a file of the page beside that is read after the page was taken out is not given a URL, and is read again when the page comes back', async ({ page }) => {
+  await page.setViewportSize(PORTRAIT);
+  // the video's bytes (a WebM's first four) wait for the release: each decompression ends in its own time, the chapters' at once
+  await page.addInitScript(() => {
+    const Real = window.DecompressionStream;
+    window.videoGate = new Promise(resolve => { window.videoRelease = resolve; });
+    window.videosHeld = 0;
+    window.videosRead = 0;
+    window.videoUrls = 0;
+    const createUrl = URL.createObjectURL;
+    URL.createObjectURL = blob => { if (blob.type === 'video/webm') window.videoUrls++; return createUrl.call(URL, blob); };
+    window.DecompressionStream = function (format) {
+      const real = new Real(format);
+      const reader = real.readable.getReader();
+      let video = false;
+      const readable = new ReadableStream({ async pull(controller) {
+        const { done, value } = await reader.read();
+        if (value && value[0] === 0x1a && value[1] === 0x45 && value[2] === 0xdf && value[3] === 0xa3) {
+          video = true;
+          window.videosHeld++;
+          await window.videoGate;
+        }
+        if (!done) controller.enqueue(value);
+        else { controller.close(); if (video) window.videosRead++; }
+      } });
+      return { writable: real.writable, readable };
+    };
+  });
+  const errors = await start(page);
+  const opts = fixedLayoutBook('Late Beside', 5);
+  opts.rawChapters[2].body += '<video controls="controls" src="video/clip.webm"></video>';
+  opts.extraFiles = mediaFiles.map(file => file.name === 'video/clip.webm' ? { ...file, store: false } : file);
+  await readFixed(page, opts);
+  await page.keyboard.press('ArrowRight');
+  await expectSides(page, ['Page 2']);
+  await openReadingSettings(page, 'Page');
+  await chooseColumns(page, 'Two');
+  await expectSides(page, ['Page 2', 'Page 3']);
+  await expect.poll(() => page.evaluate(() => window.videosHeld)).toBe(1);
+  await chooseColumns(page, 'One');
+  await expectSides(page, ['Page 2']);
+  await page.evaluate(() => window.videoRelease());
+  await expect.poll(() => page.evaluate(() => window.videosRead)).toBe(1);
+  expect.soft(await page.evaluate(() => window.videoUrls), 'the URLs made for the page taken out').toBe(0);
+  await chooseColumns(page, 'Two');
+  await expectSides(page, ['Page 2', 'Page 3']);
+  await expect.poll(async () => (await mediaUrls(page, 'Page 3'))[1]).toMatch(/^blob:/);
+  expect(await readable(page, [(await mediaUrls(page, 'Page 3'))[1]])).toEqual([true]);
+  expect(errors).toEqual([]);
+});
+
+test('a page whose neighbour has a text cut into pieces turns with a copy again once the neighbour is taken out', async ({ page }) => {
+  await page.setViewportSize(PORTRAIT);
+  const errors = await start(page);
+  // over 64 KiB, the size a text is cut at (_text_spans): while it is on screen no copy of the pages is made ahead (_chapter_heavy)
+  await readFixed(page, besideBook('Long Beside', number => number === 3 ? `<p>${'word '.repeat(14000)}</p>` : ''));
+  await page.keyboard.press('ArrowRight');
+  await expectSides(page, ['Page 2']);
+  await openReadingSettings(page, 'Page');
+  await chooseColumns(page, 'Two');
+  await expectSides(page, ['Page 2', 'Page 3']);
+  await page.evaluate(() => { window.copyBefore = document.getElementById('turn-copy'); });
+  await chooseColumns(page, 'One');
+  await expectSides(page, ['Page 2']);
+  await expect.poll(() => page.evaluate(() => {
+    const copy = document.getElementById('turn-copy');
+    return copy !== null && copy !== window.copyBefore;
+  })).toBe(true);
+  expect(errors).toEqual([]);
+});
