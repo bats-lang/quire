@@ -1835,11 +1835,11 @@ fn _measure_pagination(): void = let
 in _update_page_indicator() end
 
 
-(* Counts chapter loads: an image whose bytes arrive after another
-   chapter began loading is not shown (its element is gone) *)
+(* Counts chapter loads: the last one asked for is the one that may take the page *)
 val _load_generation = ref<int>(0)
 
-(* The load whose chapter is in the page: a load asked for since takes the page only once its own text is read *)
+(* The load whose chapter is in the page: a load asked for since takes the page only once its own text is read, and until then the files of the
+   page's elements still being read are awaited (_node_awaited; keyword: late-file, quire#1548) *)
 val _shown_generation = ref<int>(0)
 
 (* Where a load stands when one of its waits ends (its book's parts, sizes, text, sheets, facing page): the latest one asked for; overtaken by a
@@ -4867,14 +4867,15 @@ fn _set_src {node:nat}{l:agz}{n:pos}{mime_len:pos | mime_len <= 24}
   val () = release_bytes(id_frozen, id_bytes)
 in release_bytes(mime_frozen, mime_bytes) end
 
-(* Whether what was read for content node node by chapter load generation is still for the page: the load is the latest and the
-   node was not given up with the page beside (_facing_drop; keyword: spread-in-place) *)
-fn _node_awaited (node: int, generation: int): bool = if !_load_generation = generation then node < !_content_count else false
+(* Whether what was read for content node node of the chapter that load generation put in the page is still for the page: that chapter is
+   still in it, whatever loads began since (one may show nothing, or the page shown), and the node was not given up with the page beside
+   (_facing_drop; keyword: late-file, spread-in-place) *)
+fn _node_awaited (node: int, generation: int): bool = if !_shown_generation = generation then node < !_content_count else false
 
 (* A content node's image, the entry named path[0, path_len) of the book's
    file_size-byte file (book serial): shown now when it is stored, once decompressed when it
-   is deflated (unless chapter load generation is no longer the latest); not at
-   all when it is missing *)
+   is deflated (unless the chapter of load generation is no longer in the page);
+   not at all when it is missing *)
 fn _show_image_entry {file_size:pos}{node:nat}{l:agz}{path_len:pos}
   (serial: int, file_size: int file_size, node: int node, in_viewer: bool, generation: int,
    path: !$A.borrow(byte, l, path_len), path_len: int path_len): void = let
@@ -4903,7 +4904,7 @@ in
         | ~NoContentBytes() => ()
         | ~ContentBytes(content_owner, content, content_len) => let
             val @(content_frozen, content_bytes) = $A.freeze<byte>(content)
-            val awaited = (if in_viewer then !_load_generation = generation else _node_awaited(node, generation)): bool
+            val awaited = (if in_viewer then !_shown_generation = generation else _node_awaited(node, generation)): bool
             val () = (if awaited then _set_src(node, in_viewer, content_bytes, content_len, mime) else ())
             val () = (if in_viewer then () else if awaited then _copy_stale() else ())
             val () = $A.drop<byte>(content_frozen, content_bytes)
@@ -4914,7 +4915,7 @@ end
 (* The images the engine draws whose manifest item has a fallback (JPEG XL,
    quire#1061), while the engine may still fail to draw them:
    each one's book (serial, size), content node (0 for the viewer's) and
-   whether it is the viewer's, the chapter load it belongs to, and the path
+   whether it is the viewer's, the load whose chapter it belongs to, and the path
    of the fallback's entry. Bridge tells the app which image the engine failed
    to draw, by its element's id (image_error); the fallback is then shown
    (_retry_show). An entry is taken out when its image is shown again or
@@ -5014,7 +5015,7 @@ end
 
 (* The engine failed to draw the image whose element's id is id[0, id_len):
    its fallback is shown, when one is kept for it and the chapter it belongs
-   to is still the one shown *)
+   to is still in the page *)
 fn _retry_show {l:agz}{id_len:pos | id_len <= 16} (id: !$A.arr(byte, l, id_len), id_len: int id_len): void = let
   val+ ~ImageRetriesCell(entries) = _image_retries_take()
   val @(found, others) = _retry_pull(entries, id, id_len)
@@ -5024,7 +5025,7 @@ in
   | ~NoRetry() => ()
   | ~RetryFound(serial, file_size, node, in_viewer, generation, path, path_len) => let
       val @(path_frozen, path_bytes) = $A.freeze<byte>(path)
-      val () = (if !_load_generation = generation then
+      val () = (if !_shown_generation = generation then
         _show_image_entry(serial, file_size, node, in_viewer, generation, path_bytes, path_len) else ())
     in release_bytes(path_frozen, path_bytes) end
 end
@@ -5342,8 +5343,8 @@ end
 
 (* The file of a media element, the entry named path[0, path_len) of the book's
    file_size-byte file (book serial), as the URL of its src or poster (kind): at
-   once when it is stored, once decompressed when it is deflated (unless chapter
-   load generation is no longer the latest); a file the book has not is said so
+   once when it is stored, once decompressed when it is deflated (unless the chapter
+   of load generation is no longer in the page); a file the book has not is said so
    in the element (a <source>'s is passed over, another may play) *)
 fn _show_media {file_size:pos}{node:nat}{l:agz}{path_len:pos}
   (serial: int, file_size: int file_size, node: int node, kind: media_file, rank: int, generation: int,
@@ -5409,7 +5410,7 @@ fn _load_data_image {l:agz}{n:pos}{src_start,src_len:nat | src_start + src_len <
         val buf = $S.copy_arr_region(buf, 0, count, exact, decoded, decoded)
         val () = $A.free<byte>(buf)
         val @(exact_frozen, exact_bytes) = $A.freeze<byte>(exact)
-        val () = (if !_load_generation = generation then let
+        val () = (if _node_awaited(node, generation) then let
             val () = _set_src(node, false, exact_bytes, decoded, _data_mime(kind))
           in _copy_stale() end else ())
         val () = $A.drop<byte>(exact_frozen, exact_bytes)
@@ -6660,7 +6661,8 @@ in
                val () = !_render_into := IntoPage()
                val () = $D.destroy(doc)
                val () = $X.free_nodes(nodes)
-               val () = _load_images(serial, file_size, chapter_name_offset, dir_len, xhtml_bytes, xhtml_size, found, generation, facing_index)
+               (* its files are the page's, which it is beside, not this load's: the page may be of a load before (keyword: late-file) *)
+               val () = _load_images(serial, file_size, chapter_name_offset, dir_len, xhtml_bytes, xhtml_size, found, !_shown_generation, facing_index)
                val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
                val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
                val () = text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen))
@@ -7060,6 +7062,10 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = !_child_marked := 0
                   val () = !_child_count := 0
                   val () = ui_clear("style-held")
+                  (* what is kept for the elements of the page goes with them, not as a load begins, which may leave the page as it is: the
+                     fallbacks of its images, and the URLs of its audio and video, revoked (quire#450; keyword: late-file) *)
+                  val () = _image_retries_put(ImageRetriesCell(image_retries_nil()))
+                  val () = _media_forget()
 
                   (* Clear the content area, then render the XHTML tree
                      into it: one document for the chapter *)
@@ -7270,10 +7276,6 @@ fn _chapter_load {chapter_index:nat} (chapter_index: int chapter_index): $P.prom
   val () = !_chapter_asked := chapter_index + 1
   val serial = book_serial()
   val generation = _load_begin()
-  (* the images of the chapter left, whose fallbacks were kept for the engine's failure *)
-  val () = _image_retries_put(ImageRetriesCell(image_retries_nil()))
-  (* its audio and video are gone with its elements: their URLs are revoked (quire#450) *)
-  val () = _media_forget()
 in
   case+ book_chapter_get(serial, chapter_index) of
   | ~ChaptersUnknown() =>
@@ -9682,7 +9684,7 @@ in
      | ~$R.none() => let val () = $A.free<byte>(path) in false end
      | ~$R.some(@(file_size, _, _, _, _, _)) => let
          val @(path_frozen, path_bytes) = $A.freeze<byte>(path)
-         val () = _show_image(book_serial(), file_size, 0, true, !_load_generation, path_bytes, path_len)
+         val () = _show_image(book_serial(), file_size, 0, true, !_shown_generation, path_bytes, path_len)
          val () = release_bytes(path_frozen, path_bytes)
          val () = layer_open(LImage())
          val () = viewer_open()

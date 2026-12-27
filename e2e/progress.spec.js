@@ -11,9 +11,11 @@ import {
   start, readBook, openBook, card, cards, place, toLibrary, bookMenu, menuItem, dialog, showChrome, titles,
   importFiles, epubFile, rawFile, oneColumn, readFixed, fixedPlace, libraryMenu, importInput,
   librarySettings, settingsButton, restoreInput, exportedBackup, importOffered, emptyTrash,
-  rawMouse,
+  rawMouse, bookPage, fixedBoxes, fixedLayoutBook,
 } from './helpers.js';
+import { solidPng } from './create-epub.js';
 import { progressBooks } from './progress-books.js';
+import { holdTexts, timersDrained } from './quiet.js';
 
 const show = page => page.getByRole('group', { name: 'Show' });
 const ofBook = page => page.locator('[aria-hidden="true"]').getByText(/· (<1|\d+)% of book$/);
@@ -252,6 +254,64 @@ test('a fixed-layout book\'s replaced picture is revoked only once no image stil
   expect(await page.evaluate(() => window.revokedWhileLoading)).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+const LANDSCAPE = { width: 1024, height: 768 };
+
+/** What a page's picture has after its PNG's end for holdTexts to hold it by */
+const pictureOf = number => `Picture of page ${number}.`;
+
+/** Seven fixed pages, two by two when wide, each with a link to pages 2 and 6; the pictures of pages 2 and 3 are compressed and
+    page 6 cannot be read */
+function compressedPictures() {
+  const opts = fixedLayoutBook('Compressed Pictures', 7, { spread: 'landscape' });
+  opts.rawChapters.forEach(chapter => { chapter.body += [2, 6].map(number => `<p><a href="chapter${number}.xhtml">To page ${number}</a></p>`).join(''); });
+  opts.storeChapters = false;
+  opts.damagedChapters = [6];
+  opts.extraImages = opts.extraImages.filter(image => !/page[23]\.png$/.test(image.name));
+  opts.extraFiles = [2, 3].map(number => ({
+    name: `images/page${number}.png`, mediaType: 'image/png', store: false, data: Buffer.concat([solidPng(300, 400), Buffer.from(pictureOf(number))]),
+  }));
+  return opts;
+}
+
+const turnOn = page => page.keyboard.press('ArrowRight');
+const linkTo = (page, number) => bookPage(page).getByText(`To page ${number}`).first().evaluate(link => link.click());
+const sideNames = async page => (await fixedBoxes(page)).sides.map(side => side.image && side.image.name);
+const rotated = async page => {
+  await page.setViewportSize(LANDSCAPE);
+  await expect.poll(async () => (await fixedBoxes(page)).sides.length).toBe(2);
+  await timersDrained(page);
+};
+const jumpThatFails = async page => {
+  await linkTo(page, 6);
+  await expect(page.getByRole('alert')).toContainText('Chapter 6 of this book could not be read');
+};
+// each begins while the picture is read, and leaves the page it is on in place
+for (const { name, held, before = [], after, shown } of [
+  { name: 'a rotation and a link to the page shown', held: 3, before: [rotated], after: [page => linkTo(page, 2)], shown: ['Page 2', 'Page 3'] },
+  { name: 'a rotation and a jump that fails', held: 3, before: [rotated], after: [jumpThatFails], shown: ['Page 2', 'Page 3'] },
+  { name: 'a jump that fails, a rotation and a jump that fails', held: 3, before: [jumpThatFails, rotated], after: [jumpThatFails], shown: ['Page 2', 'Page 3'] },
+  { name: 'a jump that fails from a page alone', held: 2, after: [jumpThatFails], shown: ['Page 2'] },
+  { name: 'a jump that fails and a rotation', held: 2, after: [jumpThatFails, rotated], shown: ['Page 2', 'Page 3'] },
+]) {
+  test(`a compressed picture still being read when a later load begins is shown: ${name}`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    const errors = await start(page);
+    await readFixed(page, compressedPictures());
+    await timersDrained(page);
+    const pictures = await holdTexts(page, [pictureOf(held)]);
+    await turnOn(page);
+    await expect.poll(() => sideNames(page)).toEqual(['Page 2']);
+    for (const act of before) await act(page);
+    await pictures.held(pictureOf(held));
+    for (const act of after) await act(page);
+    await timersDrained(page);
+    await expect.poll(() => sideNames(page)).toEqual(shown);
+    await pictures.letGo(pictureOf(held));
+    await expect.poll(async () => (await fixedBoxes(page)).sides.map(side => side.image && side.image.loaded && side.image.name)).toEqual(shown);
+    expect(errors).toEqual([]);
+  });
+}
 
 test('a backup keeps how far into the book the place is, weighted by the chapters, and a restore shows it on the card', async ({ page }) => {
   const errors = await start(page);
