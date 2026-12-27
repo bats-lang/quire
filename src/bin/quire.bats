@@ -693,6 +693,18 @@ fn _hint_offer (): void =
    move, and a ring around the page would be all it showed (#302) *)
 datatype opening_cause = ReaderChose | LastRunKept
 
+(* Where an opening takes the reader: the place the book was left at, or
+   on from it, once the book is shown, to a place in it, a chapter (from
+   0) and its node (the words screen's Go to, keyword: vocabulary). It is
+   the opening's own, so no other opening's end takes it (keyword:
+   load-superseded) *)
+datavtype opening_place = PlaceLeft of () | PlaceIn of (Int, Int)
+
+fn _opening_place_free (place: opening_place): void =
+  case+ place of
+  | ~PlaceLeft() => ()
+  | ~PlaceIn(_, _) => ()
+
 fn _show_reader (cause: opening_cause): void = let
   val () = !_view := ReaderView()
   val () = _night_watch_start()
@@ -749,39 +761,43 @@ in share_selection(citation, author_len + 2 + title_len) end
    be shown there is no page to stay on, so the reader goes back to the
    library and the banner says why *)
 (* How a book's opening ended: its chapter shown, the library shown
-   instead (it said why), or the chapter not shown *)
-datatype opened = OpenedShown | OpenedInLibrary | OpenedNotShown
+   instead (it said why), the chapter not shown, or a later jump (or
+   opening) in its place, which ends as its own *)
+datatype opened = OpenedShown | OpenedInLibrary | OpenedNotShown | OpenedSuperseded
 
 implement $P.dispose<opened>(_) = ()
 
 implement $P.dispose<import_outcome>(outcome) = import_outcome_free(outcome)
 
 fn _opened_of (outcome: load_outcome): opened =
-  if load_shown(outcome) then OpenedShown() else OpenedNotShown()
+  case+ outcome of
+  | ChapterShown() => OpenedShown()
+  | ChapterSuperseded() => OpenedSuperseded()
+  | SpineNotRead() => OpenedNotShown()
+  | NoSuchChapter() => OpenedNotShown()
+  | NoRoomForChapter() => OpenedNotShown()
+  | ChapterNotRead() => OpenedNotShown()
 
 (* How many books are being opened (their chain not ended): a handed-over
    file's import waits for them, since both use the book cell
    (handed-intent) *)
 val _opening_pending = ref<int>(0)
 
-(* Where the words screen's Go to takes the reader once the book it opens is shown (keyword: vocabulary) *)
-val _pending_chapter = ref<Int>(~1)
-val _pending_node = ref<Int>(~1)
+fn _pending_jump (place: opening_place): void =
+  case+ place of
+  | ~PlaceLeft() => ()
+  | ~PlaceIn(chapter, node) => if chapter >= 0 then reader_jump_to(chapter, 0, node) else ()
 
-fn _pending_jump (): void = let
-  val chapter = !_pending_chapter
-  val node = !_pending_node
-  val () = !_pending_chapter := ~1
-in if chapter >= 0 then reader_jump_to(chapter, 0, node) else () end
-
-fn _opened_checked (result: opened): void = let
+fn _opened_checked (place: opening_place, result: opened): void = let
   val () = !_opening_pending := !_opening_pending - 1
 in
   case+ result of
-  | OpenedShown() => _pending_jump()
-  | OpenedInLibrary() => ()
+  | OpenedShown() => _pending_jump(place)
+  | OpenedInLibrary() => _opening_place_free(place)
+  (* the words screen's Go to is not for the jump that took its place *)
+  | OpenedSuperseded() => _opening_place_free(place)
   | OpenedNotShown() => let
-    val () = !_pending_chapter := ~1
+    val () = _opening_place_free(place)
     val () = (if _in_reader() then _show_library() else ())
   in notice_say_part(reader_chapter_asked()) end
 end
@@ -792,14 +808,24 @@ fn _reopen_failed_shown {c:int | 2 <= c; c <= 10} (opening: book_opening(c)): $P
   val () = notice_say_reopen(reopen_failure_of(opening), lib_count())
 in $P.ret<opened>(OpenedInLibrary()) end
 
+(* The number of the latest opening of a book *)
+val _opening_latest = ref<int>(0)
+
+(* The book put in the book cell by opening number opening, whose key is key, shown at its place once its annotations are read; a later opening
+   may have put another book there meanwhile, whose chapters this place is not one of (keyword: load-superseded) *)
+fn _opened_at (opening: int, key: int, id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool): $P.promise(opened, $P.Chained) =
+  (* the annotations' load deals with its own value *)
+  $P.and_then<int><opened>(annot_load(id_high, id_low), llam(_) =>
+    if (if opening <> !_opening_latest then open_key_get() <> key else false) then $P.ret<opened>(OpenedSuperseded())
+    else $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome))))
+
 (* How a stored book's reopen went, each outcome its own (quire#1448): the book read from its place; or the library, with
    the notice of the outcome *)
 fn _reopen_answered {c:int}
-  (opening: book_opening(c), id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool)
+  (opening: book_opening(c), number: int, key: int, id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool)
   : $P.promise(opened, $P.Chained) =
   case+ opening of
-  | BookOpened() => $P.and_then<int><opened>(annot_load(id_high, id_low), llam(_) =>
-    $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome))))
+  | BookOpened() => _opened_at(number, key, id_high, id_low, chapter, page, pages, anchor, unread)
   (* a passing failure of storage: importing again is not the fix *)
   | BookFileUnreadable() => let
       val () = _show_library()
@@ -815,15 +841,17 @@ fn _reopen_answered {c:int}
   | BookNoPackage() => _reopen_failed_shown(opening)
   | BookPackageNotRead() => _reopen_failed_shown(opening)
 
-fn _open_book {book:int} (book: int book, cause: opening_cause): void =
+fn _open_book {book:int} (book: int book, cause: opening_cause, place: opening_place): void =
   case+ lib_nums(book) of
-  | ~$R.none() => ()
+  | ~$R.none() => _opening_place_free(place)
   | ~$R.some(book_numbers) =>
     case+ book_numbers.shelf of
     | Trash() => let
+      val () = _opening_place_free(place)
       val () = modal_inform("In the Trash")
     in modal_text_lit("Restore this book from the Trash to read it.") end
     | Archived() => let
+      val () = _opening_place_free(place)
       val () = modal_inform("Archived")
     in modal_text_lit("This book is archived. Import its file again to read it.") end
     | _ => let
@@ -831,6 +859,7 @@ fn _open_book {book:int} (book: int book, cause: opening_cause): void =
       val () = _hint_offer()
       (* what another book was reading aloud stops *)
       val () = aloud_stop()
+      val () = reader_opening()
       val () = reader_stack_clear()
       (* the Ruby row waits for this book's first ruby *)
       val () = reader_ruby_forget()
@@ -849,23 +878,24 @@ fn _open_book {book:int} (book: int book, cause: opening_cause): void =
       val anchor = book_numbers.anchor
       (* never read: nothing moved, no minute spent *)
       val unread = (if chapter = 0 then (if page = 0 then (if book_numbers.place_modified = 0 then book_numbers.minutes_read = 0 else false) else false) else false): bool
+      val key = book_numbers.key
       val id_high = book_numbers.id_high
       val id_low = book_numbers.id_low
       (* the file this tab reads: another tab may replace it *)
       val () = file_version_remember(id_high, id_low)
       val () = !_opening_pending := !_opening_pending + 1
+      val number = !_opening_latest + 1
+      val () = !_opening_latest := number
       (* the other devices' place and annotations, brought *)
       val () = sync_book_opened(book_numbers.key)
     in
-      (* the annotations' load deals with its own value *)
-      if open_key_get() = book_numbers.key then
-        $P.finish<opened>($P.and_then<int><opened>(annot_load(id_high, id_low), llam(_) =>
-          $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome)))), llam(result) =>
-          _opened_checked(result))
+      if open_key_get() = key then
+        $P.finish<opened>(_opened_at(number, key, id_high, id_low, chapter, page, pages, anchor, unread), llam(result) =>
+          _opened_checked(place, result))
       else
-        $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(book_numbers.key, id_high, id_low), llam(opening) =>
-          _reopen_answered(opening, id_high, id_low, chapter, page, pages, anchor, unread)), llam(result) =>
-          _opened_checked(result))
+        $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(key, id_high, id_low), llam(opening) =>
+          _reopen_answered(opening, number, key, id_high, id_low, chapter, page, pages, anchor, unread)), llam(result) =>
+          _opened_checked(place, result))
     end
 
 (* Where a file handed to the app from outside it (an intent) is: none
@@ -950,7 +980,7 @@ in
   | IntentOpened() => $P.ret<int>(0)
   | IntentImporting() => let val () = !_view_waits := true in $P.ret<int>(0) end
   | IntentNone() =>
-    if readable then let val () = _open_book(book, LastRunKept()) in $P.ret<int>(0) end
+    if readable then let val () = _open_book(book, LastRunKept(), PlaceLeft()) in $P.ret<int>(0) end
     else let val () = _show_library() in $P.ret<int>(0) end
 end
 
@@ -1795,7 +1825,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
       val menu_book = _row_of(clicked, "book-more")
       val () = _target_free(clicked)
     in
-      if book >= 0 then let val () = _open_book(book, ReaderChose()) in 0 end
+      if book >= 0 then let val () = _open_book(book, ReaderChose(), PlaceLeft()) in 0 end
       else if menu_book >= 0 then let val () = _menu_open(menu_book) in 0 end
       else 0
     end)
@@ -1845,7 +1875,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
       val menu_book = _row_of(clicked, "continue-more")
       val () = _target_free(clicked)
     in
-      if book >= 0 then let val () = _open_book(book, ReaderChose()) in 0 end
+      if book >= 0 then let val () = _open_book(book, ReaderChose(), PlaceLeft()) in 0 end
       else if menu_book >= 0 then let val () = _menu_open(menu_book) in 0 end
       else 0
     end)
@@ -1866,7 +1896,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
       val () = (if book >= 0 then
           (case+ control of
            | ~$R.some(CardMenuRestore()) => _book_action(book, HideOrRestore())
-           | ~$R.some(CardMenuRead()) => _open_book(book, ReaderChose())
+           | ~$R.some(CardMenuRead()) => _open_book(book, ReaderChose(), PlaceLeft())
            | ~$R.some(CardMenuInfo()) => _info_open(book)
            | ~$R.some(CardMenuCollections()) => _collections_open(book)
            | ~$R.some(CardMenuWant()) => lib_want_toggle(book)
@@ -1900,7 +1930,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
       val () = (case+ control of
         | ~$R.none() => ()
         | ~$R.some(BookInfoBack()) => layer_close(LBookInfo())
-        | ~$R.some(BookInfoRead()) => (if book < 0 then () else let val () = layer_close(LBookInfo()) in _open_book(book, ReaderChose()) end)
+        | ~$R.some(BookInfoRead()) => (if book < 0 then () else let val () = layer_close(LBookInfo()) in _open_book(book, ReaderChose(), PlaceLeft()) end)
         | ~$R.some(BookInfoHide()) => (if book < 0 then () else let val () = layer_close(LBookInfo()) in _book_action(book, HideOrRestore()) end)
         | ~$R.some(BookInfoArchive()) => (if book < 0 then () else let val () = layer_close(LBookInfo()) in _book_action(book, Archive()) end)
         | ~$R.some(BookInfoTrash()) => (if book < 0 then () else _book_action(book, MoveToTrash())))
@@ -3536,9 +3566,7 @@ in
   in modal_text_lit("This word was looked up in a book that is no longer in your library.") end
   else let
     val () = layer_close(LWords())
-    val () = !_pending_chapter := chapter
-    val () = !_pending_node := node
-  in _open_book(index, ReaderChose()) end
+  in _open_book(index, ReaderChose(), PlaceIn(chapter, node)) end
 end
 
 (* The words screen, its book choice and the review (keyword: vocabulary) *)
@@ -3682,7 +3710,7 @@ fn _intent_open (key: int): void = let
   val () = (if modal_open_now() then modal_dismiss() else ())
   val () = (if _in_reader() then _show_library() else ())
   val _ = layer_close_all()
-in _open_book(lib_index_of_key(key), ReaderChose()) end
+in _open_book(lib_index_of_key(key), ReaderChose(), PlaceLeft()) end
 
 (* A handed-over file that opened no book (not a book, or declined): what
    was on the screen is back, with the failure said. A book that was
@@ -3692,7 +3720,7 @@ in _open_book(lib_index_of_key(key), ReaderChose()) end
 fn _intent_restore (was_reading: bool, previous: int): void = let
   val () = !_intent_phase := IntentNone()
   val () = open_key_set(0)
-  val () = (if was_reading then _open_book(lib_index_of_key(previous), LastRunKept()) else ())
+  val () = (if was_reading then _open_book(lib_index_of_key(previous), LastRunKept(), PlaceLeft()) else ())
 in
   if !_view_waits then let
     val () = !_view_waits := false

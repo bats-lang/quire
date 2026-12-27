@@ -149,3 +149,46 @@ export async function writesDone(page) {
     if (window.__deviceFilesRested) await window.__deviceFilesRested();
   });
 }
+
+/** Holds the browser's decompression of each text that has one of the marks, at the mark, until it is let go: a load is kept under way
+    for as long as a test needs it, whatever the machine's speed (quire#1538, keyword: load-superseded). held waits until the text with
+    the mark is being read, letGo lets it be read to its end and waits for that and for the app's short timers. */
+export async function holdTexts(page, marks) {
+  await page.evaluate(marks => {
+    const Real = window.DecompressionStream;
+    window.heldTexts = Object.fromEntries(marks.map(mark => {
+      const text = { held: false, ended: false };
+      text.gate = new Promise(resolve => { text.letGo = resolve; });
+      return [mark, text];
+    }));
+    window.DecompressionStream = function (format) {
+      const real = new Real(format);
+      let text = null;
+      const pass = new TransformStream({
+        async transform(chunk, controller) {
+          const read = new TextDecoder().decode(chunk);
+          const mark = marks.find(mark => read.includes(mark));
+          if (mark) { text = window.heldTexts[mark]; text.held = true; await text.gate; }
+          controller.enqueue(chunk);
+        },
+        flush() { if (text) text.ended = true; },
+      });
+      return { writable: real.writable, readable: real.readable.pipeThrough(pass) };
+    };
+  }, marks);
+  const reached = (mark, state) => page.waitForFunction(([mark, state]) => window.heldTexts[mark][state], [mark, state], { polling: 'raf' });
+  return {
+    held: mark => reached(mark, 'held'),
+    letGo: async mark => {
+      await page.evaluate(mark => window.heldTexts[mark].letGo(), mark);
+      await reached(mark, 'ended');
+      await timersDrained(page);
+    },
+  };
+}
+
+/** A style sheet holdTexts can hold by its mark: the head of a chapter that links it, and the file for the book's extraFiles (deflated, as a chapter is) */
+export const markedSheet = (name, mark) => ({
+  head: `<link rel="stylesheet" type="text/css" href="${name}"/>`,
+  file: { name, mediaType: 'text/css', data: Buffer.from(`/* ${mark} */ p { color: #123456; }\n`.repeat(5)) },
+});

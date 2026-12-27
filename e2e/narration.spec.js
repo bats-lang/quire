@@ -10,7 +10,9 @@ import { silentWav } from './create-epub.js';
 import {
   start, readBook, place, bookPage, chapterTitle, control, dialog, openSettings, reload, startsOnPage,
   readingSettings, openReadingSettings, framesPassed,
+  clickControl,
 } from './helpers.js';
+import { holdTexts, markedSheet, timersDrained } from './quiet.js';
 
 const CLIP = 0.6;
 /** A poll every 20 ms: expect.poll's own backs off to a second, longer
@@ -216,6 +218,84 @@ test('a page turned by hand while the narration plays moves it to that page', as
   expect(await seen(page)).not.toContain('Line 3 of the many short lines here.');
   expect(errors).toEqual([]);
 });
+
+// quire#1538, keyword: load-superseded: the narration going on into the next chapter is a load like any other, and a jump of the reader's takes
+// its place. It did not fail: the narration goes on from the page the jump shows, as it does from a page turned to while it plays, whichever
+// of the two loads ends first, and stops in a chapter with nothing to read aloud
+for (const [name, lands, first, says] of [
+  ['before the jump lands', 'Third', 'Chapter two', 'Chapter three first words.'],
+  ['after the jump landed', 'Third', 'Chapter three', 'Chapter three first words.'],
+  ['before the jump lands in a chapter not narrated', 'Fourth', 'Chapter two', null],
+]) {
+  test(`a jump made while the narration goes on into the next chapter takes the narration with it, that load ending ${name}`, async ({ page }) => {
+    const errors = await start(page);
+    const words = ['Chapter one first words.', 'Chapter two first words.', 'Chapter three first words.', 'Chapter four first words.'];
+    const long = 60;
+    await readBook(page, {
+      title: 'Overtaken', author: 'Narration Tests', storeChapters: false,
+      rawChapters: words.map((text, k) => ({
+        body: `<h1>Part ${k + 1}</h1><p id="w${k + 1}">${text}</p>`,
+        ...(k < 3 ? { overlay: smil(k + 1, [{ id: `w${k + 1}`, seconds: k ? long : CLIP }], { audio: `audio/chapter${k + 1}.wav` }) } : {}),
+      })),
+      toc: ['First', 'Second', 'Third', 'Fourth'].map((label, k) => ({ label, href: `chapter${k + 1}.xhtml` })),
+      extraFiles: [CLIP, long, long].map((seconds, k) => ({ name: `audio/chapter${k + 1}.wav`, data: silentWav(seconds), mediaType: 'audio/wav', store: true })),
+    });
+    const texts = ['Chapter two', lands === 'Third' ? 'Chapter three' : 'Chapter four'];
+    const loads = await holdTexts(page, texts);
+    await watchMarks(page);
+    await press(page, 'Read aloud');
+    await loads.held(texts[0]);
+    await clickControl(page, 'Contents');
+    await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: lands, exact: true }).click();
+    await loads.held(texts[1]);
+    await loads.letGo(first);
+    await loads.letGo(texts.find(text => text !== first));
+    await expect(bookPage(page)).toContainText(words[lands === 'Third' ? 2 : 3]);
+    if (says) {
+      await expect.poll(() => marked(page), FAST).toBe(says);
+      await expect.poll(async () => (await audio(page)).paused).toBe(false);
+    } else await expect.poll(async () => (await audio(page)).paused).toBe(true);
+    if (!(await control(page, 'Previous page').isVisible())) await page.keyboard.press('t');
+    await expect(readAloud(page)).toHaveAttribute('aria-pressed', says ? 'true' : 'false');
+    expect(await seen(page), 'nothing of the chapter the jump took the place of').toEqual([words[0], ...(says ? [says] : [])]);
+    expect(errors).toEqual([]);
+  });
+}
+
+// the same once the next chapter's text is in the page and its style sheet is read: what is read is the phrase of the page the jump shows, not the first of its chapter
+for (const [name, first] of [['before the jump lands', 'Slow second'], ['after the jump landed', 'Deep narrated words.']]) {
+  test(`a jump made while the style sheet of the narration's next chapter is read takes the narration with it, the sheet ending ${name}`, async ({ page }) => {
+    const errors = await start(page);
+    const long = 60;
+    const deep = 'Deep narrated words.';
+    const lines = tag => Array.from({ length: 60 }, (_, k) => `<p>${tag} line ${k + 1}.</p>`).join('');
+    const sheet = markedSheet('second.css', 'Slow second');
+    await readBook(page, {
+      title: 'Overtaken Sheet', author: 'Narration Tests', storeChapters: false,
+      rawChapters: [
+        { body: '<p id="w1">Chapter one first words.</p>', overlay: smil(1, [{ id: 'w1', seconds: CLIP }], { audio: 'audio/chapter1.wav' }) },
+        { body: '<p id="w2">Chapter two first words.</p>', head: sheet.head, overlay: smil(2, [{ id: 'w2', seconds: long }], { audio: 'audio/chapter2.wav' }) },
+        { body: `<p id="w3">Chapter three first words.</p>${lines('Early')}<p id="w4">${deep}</p>${lines('Late')}`,
+          overlay: smil(3, [{ id: 'w3', seconds: long / 2 }, { id: 'w4', seconds: long / 2 }], { audio: 'audio/chapter3.wav' }) },
+      ],
+      toc: [{ label: 'First', href: 'chapter1.xhtml' }, { label: 'Third part', href: 'chapter3.xhtml#w4' }],
+      extraFiles: [sheet.file, ...[CLIP, long, long].map((seconds, k) => ({ name: `audio/chapter${k + 1}.wav`, data: silentWav(seconds), mediaType: 'audio/wav', store: true }))],
+    });
+    const loads = await holdTexts(page, ['Slow second', deep]);
+    await watchMarks(page);
+    await press(page, 'Read aloud');
+    await loads.held('Slow second');
+    await clickControl(page, 'Contents');
+    await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Third part', exact: true }).click();
+    await loads.held(deep);
+    await loads.letGo(first);
+    await loads.letGo(['Slow second', deep].find(mark => mark !== first));
+    await expect.poll(() => marked(page), FAST).toBe(deep);
+    await expect.poll(async () => (await audio(page)).paused).toBe(false);
+    expect(await seen(page), 'neither the chapter the jump took the place of nor the first page of its own').toEqual(['Chapter one first words.', deep]);
+    expect(errors).toEqual([]);
+  });
+}
 
 test('the narration speed is kept, and plays the audio at it', async ({ page }) => {
   const errors = await start(page);

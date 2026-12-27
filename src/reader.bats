@@ -1827,6 +1827,19 @@ in _update_page_indicator() end
    chapter began loading is not shown (its element is gone) *)
 val _load_generation = ref<int>(0)
 
+(* The load whose chapter is in the page: a load asked for since takes the page only once its own text is read *)
+val _shown_generation = ref<int>(0)
+
+(* Where a load stands when one of its waits ends (its book's parts, sizes, text, sheets, facing page): the latest one asked for; overtaken by a
+   later one, its own chapter still in the page; or overtaken with nothing of it in the page. Asked after every wait of a load, before it touches
+   anything (keyword: load-superseded, quire#1538) *)
+datatype load_standing = LoadLatest | LoadInPage | LoadOvertaken
+
+fn _load_standing (generation: int): load_standing =
+  if generation = !_load_generation then LoadLatest()
+  else if generation = !_shown_generation then LoadInPage()
+  else LoadOvertaken()
+
 (* The search's number: a new search makes the one before it stop *)
 val _search_generation = ref<int>(0)
 
@@ -5743,7 +5756,9 @@ end
    makes it the book font (or none: no font, a font in an algorithm Quire has no client
    for, or one the browser cannot use fall back to the reader's own faces) *)
 fn _font_read (serial: int, cipher: font_cipher): $P.promise(int, $P.Chained) =
-  case+ _font_take() of
+  (* another book was opened meanwhile: the font found is its own *)
+  if serial <> book_serial() then $P.ret<int>(0)
+  else case+ _font_take() of
   | ~FontNone() => $P.ret<int>(0)
   | ~FontSource(file_size, data_start, compressed_size, method, identifier) => let
       val () = _font_mask_put(
@@ -5764,8 +5779,10 @@ fn _font_read (serial: int, cipher: font_cipher): $P.promise(int, $P.Chained) =
         in
           $P.and_then<decompressed><int>(decompressing, llam(inflated) =>
             case+ take_decompressed(inflated) of
-            | ~NoContentBytes() => let val () = _font_mask_put(FontUnmasked()) in $P.ret<int>(0) end
-            | ~ContentBytes(font_owner, font, font_len) => let
+            | ~NoContentBytes() => let val () = (if serial = book_serial() then _font_mask_put(FontUnmasked()) else ()) in $P.ret<int>(0) end
+            | ~ContentBytes(font_owner, font, font_len) =>
+              if serial <> book_serial() then let val () = piece_free(font_owner, font) in $P.ret<int>(0) end
+              else let
                 val () = _font_blob(font_owner, font, font_len)
               in $P.ret<int>(0) end)
         end
@@ -6017,8 +6034,8 @@ fn _boxes_add {doc_location:agz} (doc: !$D.document(doc_location), layout: rendi
 
 (* How a chapter's load went: shown; or not, because the book's chapters
    could not be found, it has no such chapter, there is no room to read
-   it, it could not be read, or (a spread's facing page) a later turn
-   took its place *)
+   it, it could not be read, or a later jump took its place (keyword:
+   load-superseded) *)
 #pub datatype load_outcome = ChapterShown | SpineNotRead | NoSuchChapter | NoRoomForChapter | ChapterNotRead | ChapterSuperseded
 
 implement $P.dispose<load_outcome>(_) = ()
@@ -6033,6 +6050,22 @@ implement load_shown (outcome) =
   | NoRoomForChapter() => false
   | ChapterNotRead() => false
   | ChapterSuperseded() => false
+
+(* How load generation went: one overtaken by a later load was superseded, whether it had shown its chapter, failed or neither
+   (keyword: load-superseded, quire#1538) *)
+fn _load_ended (generation: int, outcome: load_outcome): load_outcome =
+  case+ _load_standing(generation) of
+  | LoadLatest() => outcome
+  | LoadInPage() => ChapterSuperseded()
+  | LoadOvertaken() => ChapterSuperseded()
+
+(* Whether the page load generation was going to is turned to: its chapter was shown, or is still in the page, a later load under way, which may
+   show nothing (keyword: load-superseded) *)
+fn _load_lands (generation: int, outcome: load_outcome): bool =
+  case+ _load_standing(generation) of
+  | LoadLatest() => load_shown(outcome)
+  | LoadInPage() => true
+  | LoadOvertaken() => false
 
 (* The text of the chapter entry [data_offset, data_offset + data_size): read as outside cells of the book's outside copy when it
    has one (the browser decompresses them), else taken in the app (zip's inflate, in steps) as before; the sum the archive states is
@@ -6343,7 +6376,9 @@ fun _sheet_paths_names {file_size:pos}{name_offset,dir_len:nat | name_offset + d
 fn _sheets_run {g:int | g == 1 || g == 2}{file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <= file_size; dir_len < 65536}{count:nat}
   (layout: int g, serial: int, file_size: int file_size, name_offset: int name_offset, dir_len: int dir_len, generation: int, paths: sheet_paths(count)): $P.promise(int, $P.Chained) =
   $P.and_then<int><int>(_sheets_chain(layout, serial, file_size, _sheet_paths_names(serial, file_size, name_offset, dir_len, paths, SheetNamesNil()), 0, generation), llam(sheets) =>
-    (case+ _font_jobs_take() of
+    (* the fonts waiting are a later load's *)
+    if generation <> !_load_generation then $P.ret<int>(sheets)
+    else (case+ _font_jobs_take() of
      | ~FontJobsCell(jobs) =>
        $P.and_then<int><int>(_font_jobs_chain(serial, generation, jobs), llam(fonts) => $P.ret<int>(sheets + fonts))))
 
@@ -6617,6 +6652,7 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val doc = $D.open_document($A.text_lit("bats-root"), 9)
                   val @(page_id, page_id_len) = _node_id(~1)
                   val @(page_id_frozen, page_id_bytes) = $A.freeze<byte>(page_id)
+                  val () = !_shown_generation := generation
                   val () = $D.remove_children(doc, page_id_bytes, page_id_len)
                   val () = _held_drop()
                   val () = release_bytes(page_id_frozen, page_id_bytes)
@@ -6736,24 +6772,31 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = (if stopped then () else annot_marks())
                 in
                   (* the book's sheets are read before the pages are counted (keyword: book sheets) *)
-                  $P.and_then<int><load_outcome>(_sheets_load(serial, file_size, chapter_name_offset, dir_len, generation), llam(_) => let
-                  val () = _tcy_refit()
-                  val () = _measure_pagination()
-                  val () = _layout_made()
-                  (* a spread's facing page is loaded after it: not held (keyword: layout-held) *)
-                  val () = (case+ shape of WithNext() => _held_drop() | WithPrevious() => _held_drop() | Single() => () | AloneLeft() => () | AloneRight() => ())
-                  in
-                  (* the facing page, on the other side; the page is
-                     shown whatever becomes of it *)
-                  case+ shape of
-                  | WithNext() => $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index + 1, generation), llam(_) => $P.ret<load_outcome>(ChapterShown()))
-                  | WithPrevious() =>
-                    if chapter_index > 0 then $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index - 1, generation), llam(_) => $P.ret<load_outcome>(ChapterShown()))
-                    else $P.ret<load_outcome>(ChapterShown())
-                  | Single() => $P.ret<load_outcome>(ChapterShown())
-                  | AloneLeft() => $P.ret<load_outcome>(ChapterShown())
-                  | AloneRight() => $P.ret<load_outcome>(ChapterShown())
-                  end)
+                  $P.and_then<int><load_outcome>(_sheets_load(serial, file_size, chapter_name_offset, dir_len, generation), llam(_) =>
+                  case+ _load_standing(generation) of
+                  | LoadOvertaken() => $P.ret<load_outcome>(ChapterSuperseded())
+                  (* laid out all the same, not held: the page is left on it if the later load shows nothing *)
+                  | LoadInPage() => let
+                      val () = _tcy_refit()
+                      val () = _measure_pagination()
+                    in $P.ret<load_outcome>(ChapterSuperseded()) end
+                  | LoadLatest() => let
+                      val () = _tcy_refit()
+                      val () = _measure_pagination()
+                      val () = _layout_made()
+                      (* a spread's facing page is loaded after it: not held (keyword: layout-held) *)
+                      val () = (case+ shape of WithNext() => _held_drop() | WithPrevious() => _held_drop() | Single() => () | AloneLeft() => () | AloneRight() => ())
+                    in
+                      (* the facing page, on the other side; the page is shown whatever becomes of it, but not to a load that was overtaken *)
+                      case+ shape of
+                      | WithNext() => $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index + 1, generation), llam(_) => $P.ret<load_outcome>(_load_ended(generation, ChapterShown())))
+                      | WithPrevious() =>
+                        if chapter_index > 0 then $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index - 1, generation), llam(_) => $P.ret<load_outcome>(_load_ended(generation, ChapterShown())))
+                        else $P.ret<load_outcome>(ChapterShown())
+                      | Single() => $P.ret<load_outcome>(ChapterShown())
+                      | AloneLeft() => $P.ret<load_outcome>(ChapterShown())
+                      | AloneRight() => $P.ret<load_outcome>(ChapterShown())
+                    end)
                 end
                 end
       | ~TextEitherNoRoom() => let
@@ -6913,7 +6956,27 @@ fn _chapter_open {chapter_index:nat} (serial: int, chapter_index: int chapter_in
      shown as any is *)
   $P.and_then<int><load_outcome>(_overlay_load(serial, chapter_index, generation), llam(_) =>
     $P.and_then<measured><load_outcome>(_sizes_load(serial, chapter_index, generation), llam(_) =>
-      _chapter_render(serial, chapter_index, generation)))
+      case+ _load_standing(generation) of
+      | LoadLatest() => _chapter_render(serial, chapter_index, generation)
+      | LoadInPage() => $P.ret<load_outcome>(ChapterSuperseded())
+      | LoadOvertaken() => $P.ret<load_outcome>(ChapterSuperseded())))
+
+(* The parts of book serial its chapters are shown with: its spine, contents and fonts. SpineNotBuilt also when another book was
+   opened while the spine was measured: what the contents and the fonts are then found from is that book's *)
+fn _book_parts (serial: int): $P.promise(spine_built, $P.Chained) =
+  $P.and_then<spine_built><spine_built>(_spine_build(serial), llam(built) =>
+    case+ built of
+    | SpineNotBuilt() => $P.ret<spine_built>(SpineNotBuilt())
+    | SpineBuilt() =>
+      if serial <> book_serial() then $P.ret<spine_built>(SpineNotBuilt())
+      else $P.and_then<int><spine_built>(toc_build(serial), llam(_) =>
+        $P.and_then<int><spine_built>(_font_load(serial), llam(_) => $P.ret<spine_built>(SpineBuilt()))))
+
+(* A load begins: those before it are superseded, and what the slices of the last one hold is given up. Its generation *)
+fn _load_begin (): int = let
+  val () = _render_pending_drop()
+  val () = !_load_generation := !_load_generation + 1
+in !_load_generation end
 
 (* Loads chapter chapter_index: first the book's chapters, from its OPF,
    when they are not found yet *)
@@ -6929,32 +6992,31 @@ implement reader_chapter_asked () = !_chapter_asked
 fn _chapter_load {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) = let
   val () = !_chapter_asked := chapter_index + 1
   val serial = book_serial()
-  val () = _render_pending_drop()
-  val () = !_load_generation := !_load_generation + 1
-  val generation = !_load_generation
+  val generation = _load_begin()
   (* the images of the chapter left, whose fallbacks were kept for the engine's failure *)
   val () = _image_retries_put(ImageRetriesCell(image_retries_nil()))
   (* its audio and video are gone with its elements: their URLs are revoked (quire#450) *)
   val () = _media_forget()
-in
-  case+ book_chapter_get(serial, chapter_index) of
+  val loading = (case+ book_chapter_get(serial, chapter_index) of
   | ~ChaptersUnknown() =>
-    $P.and_then<spine_built><load_outcome>(_spine_build(serial), llam(built) =>
+    $P.and_then<spine_built><load_outcome>(_book_parts(serial), llam(built) =>
       case+ built of
       | SpineNotBuilt() => $P.ret<load_outcome>(SpineNotRead())
-      | SpineBuilt() => $P.and_then<int><load_outcome>(toc_build(serial), llam(_) =>
-        $P.and_then<int><load_outcome>(_font_load(serial), llam(_) => _chapter_open(serial, chapter_index, generation))))
+      | SpineBuilt() =>
+        (case+ _load_standing(generation) of
+         | LoadLatest() => _chapter_open(serial, chapter_index, generation)
+         | LoadInPage() => $P.ret<load_outcome>(ChapterSuperseded())
+         | LoadOvertaken() => $P.ret<load_outcome>(ChapterSuperseded())))
   | ~ChapterNone(_) => _chapter_open(serial, chapter_index, generation)
-  | ~ChapterGot(_, _, _, _, _, _, _, _, _) => _chapter_open(serial, chapter_index, generation)
-end
+  | ~ChapterGot(_, _, _, _, _, _, _, _, _) => _chapter_open(serial, chapter_index, generation)): $P.promise(load_outcome, $P.Chained)
+in $P.and_then<load_outcome><load_outcome>(loading, llam(outcome) => $P.ret<load_outcome>(_load_ended(generation, outcome))) end
 
 fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) =
   (* the chapter shown, laid out with the inputs a load would lay it out with: shown as it is, a load under way
      superseded (keyword: layout-held, quire#1326) *)
   if (if _fragment_asked() then false else _held_now(chapter_index + 1)) then let
     val () = !_chapter_asked := chapter_index + 1
-    val () = _render_pending_drop()
-    val () = !_load_generation := !_load_generation + 1
+    val _ = _load_begin()
   in $P.ret<load_outcome>(ChapterShown()) end
   else _chapter_load(chapter_index)
 
@@ -7237,13 +7299,40 @@ fn _settle_start (anchor: Int): void = let
   val () = !_settling := true
 in _settle(!_settle_generation, 12) end
 
-(* A jump begins: its token, which only the latest jump's landing holds *)
+(* A jump begins: its token, which only the latest jump's landing holds; the fragment an earlier one was to find is not looked for *)
 fn _jump_begin (): int = let
+  val () = _fragment_put(FragmentNone())
   val () = !_jump_token := !_jump_token + 1
   val () = !_jump_open := true
   val () = !_jump_wish := ~1
   val () = !_jump_delta := 0
 in !_jump_token end
+
+(* Who waits for the jump under way to land (reader_jump_landed) *)
+datavtype landing_waiters(count:int) =
+  | {rest:nat} LandingWaiter(rest + 1) of ($P.resolver(int), landing_waiters(rest))
+  | LandingNoWaiter(0) of ()
+
+vtypedef landing_waiting = [count:nat] landing_waiters(count)
+
+val _landing = ref<landing_waiting>(LandingNoWaiter())
+
+fun _landing_tell {count:nat} .<count>. (waiting: landing_waiters(count)): void =
+  case+ waiting of
+  | ~LandingWaiter(waiter, rest) => let
+      val () = $P.resolve<int>(waiter, 0)
+    in _landing_tell(rest) end
+  | ~LandingNoWaiter() => ()
+
+fn _landing_take (): landing_waiting = let
+  var cell: landing_waiting = LandingNoWaiter()
+  val () = ref_exch_elt<landing_waiting>(_landing, cell)
+in cell end
+
+fn _landing_put (waiting: landing_waiting): void = let
+  var cell: landing_waiting = waiting
+  val () = ref_exch_elt<landing_waiting>(_landing, cell)
+in _landing_tell(cell) end
 
 (* The jump with this token lands, or ends without a page: what the reader asked for (the page, -1 when none; the pages on
    or back); an earlier jump that a later one superseded neither reads nor ends it *)
@@ -7254,6 +7343,7 @@ fn _jump_land (token: int): @(Int, Int) =
     val () = !_jump_open := false
     val () = !_jump_wish := ~1
     val () = !_jump_delta := 0
+    val () = _landing_tell(_landing_take())
   in @(wish, delta) end
   else @(~1, 0)
 
@@ -7295,11 +7385,13 @@ fn _goto_relaid (chapter: Int, page: Int, anchor: Int, relaid: bool): $P.promise
   val () = !_slice_wanted := true
   val () = !_mark_node := ~1
   val () = !_part_wanted := ~1
+  val loading = _load_chapter(chapter)
+  val generation = !_load_generation
 in
-  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
+  $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
     val @(wish, delta) = _jump_land(token)
   in
-    if ~load_shown(result) then $P.ret<load_outcome>(result)
+    if ~_load_lands(generation, result) then $P.ret<load_outcome>(result)
     else let
       (* the node an opening place is kept by, read before the page is shown: showing it clears that node (keyword: relayout-sliced, quire#1486) *)
       val kept = _opening_anchor()
@@ -7328,16 +7420,19 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
     val () = $A.free<byte>(fragment)
   in _goto(chapter, 0, ~1) end
   else let
-    val () = _fragment_put(FragmentSome(fragment, fragment_len))
-    val () = !_fragment_node := ~1
     val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
     val token = _jump_begin()
+    val () = _fragment_put(FragmentSome(fragment, fragment_len))
+    val () = !_fragment_node := ~1
+    val loading = _load_chapter(chapter)
+    val generation = !_load_generation
   in
-    $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
-      val () = _fragment_put(FragmentNone())
+    $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
+      (* a later jump's fragment is its own *)
+      val () = (if token = !_jump_token then _fragment_put(FragmentNone()) else ())
       val @(wish, delta) = _jump_land(token)
     in
-      if ~load_shown(result) then $P.ret<load_outcome>(result)
+      if ~_load_lands(generation, result) then $P.ret<load_outcome>(result)
       else let
         val anchor = !_fragment_node
         val () = !_settling := true
@@ -7348,35 +7443,44 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
     end)
   end
 
-(* Ends a jump (or a turn into another chapter): when the chapter could
-   not be shown, the reader stays on the page it was on, shown again (a
-   drag may have moved it), never a blank one, and the banner says why *)
+(* The chapter asked for could not be shown: the reader stays on the page
+   it was on, shown again (a drag may have moved it), never a blank one,
+   and the banner says why *)
+fn _jump_failed (): void = let
+  val () = (case+ reading_get() of
+    | @(page, page_count, chapter, chapter_count) =>
+      if chapter > 0 then _show_page(page, page_count, chapter, chapter_count) else ())
+in notice_say_part(!_chapter_asked) end
+
+(* What a jump's outcome says to the reader: nothing of one that a later
+   jump took the place of, which ends as that one does (keyword:
+   load-superseded, quire#1538) *)
+fn _jump_said (outcome: load_outcome): void =
+  case+ outcome of
+  | ChapterShown() => ()
+  | ChapterSuperseded() => ()
+  | SpineNotRead() => _jump_failed()
+  | NoSuchChapter() => _jump_failed()
+  | NoRoomForChapter() => _jump_failed()
+  | ChapterNotRead() => _jump_failed()
+
+(* Ends a jump (or a turn into another chapter) *)
 fn _jump_checked (jumping: $P.promise(load_outcome, $P.Chained)): void = let
   (* a jump is no turn: one under way ends where it was going *)
   val () = _turn_settle()
 in
-  $P.finish<load_outcome>(jumping, llam(result) =>
-    if load_shown(result) then ()
-    else let
-      val () = (case+ reading_get() of
-        | @(page, page_count, chapter, chapter_count) =>
-          if chapter > 0 then _show_page(page, page_count, chapter, chapter_count) else ())
-    in notice_say_part(!_chapter_asked) end)
+  $P.finish<load_outcome>(jumping, llam(result) => _jump_said(result))
 end
 
 (* A turn (number) into another chapter, as _jump_checked ends a jump:
    once the chapter's page is shown, the page being left slides off it;
-   when it cannot be shown, the sheet goes, the reader staying on the
-   page it was on *)
+   when it is not shown, the sheet goes *)
 fn _turn_jump (number: int, jumping: $P.promise(load_outcome, $P.Chained)): void =
   $P.finish<load_outcome>(jumping, llam(result) =>
     if load_shown(result) then _turn_go(number)
     else let
       val () = _turn_lift(number)
-      val () = (case+ reading_get() of
-        | @(page, page_count, chapter, chapter_count) =>
-          if chapter > 0 then _show_page(page, page_count, chapter, chapter_count) else ())
-    in notice_say_part(!_chapter_asked) end)
+    in _jump_said(result) end)
 
 (* The positions jumped away from (a contents entry, a link, a search
    result), the latest first: the back button returns to them *)
@@ -7516,11 +7620,13 @@ fn _goto_part (chapter: Int, thousandth: Int): $P.promise(load_outcome, $P.Chain
   val token = _jump_begin()
   val () = !_part_wanted := ~1
   val () = !_slice_wanted := true
+  val loading = _load_chapter(chapter)
+  val generation = !_load_generation
 in
-  $P.and_then<load_outcome><load_outcome>(_load_chapter(chapter), llam(result) => let
+  $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
     val @(wish, delta) = _jump_land(token)
   in
-    if ~load_shown(result) then $P.ret<load_outcome>(result)
+    if ~_load_lands(generation, result) then $P.ret<load_outcome>(result)
     else let
       (* the chapter's pages are not all known: it is shown at its first page, and the thousandth is landed on when they are
          (unless the reader moved: wish, delta) *)
@@ -8630,14 +8736,15 @@ fn _book_prepare (): $P.promise(int, $P.Chained) = let
 in
   case+ book_chapter_get(serial, 0) of
   | ~ChaptersUnknown() =>
-    $P.and_then<spine_built><int>(_spine_build(serial), llam(built) =>
-      case+ built of
-      | SpineNotBuilt() => $P.ret<int>(0)
-      | SpineBuilt() => $P.and_then<int><int>(toc_build(serial), llam(_) =>
-        $P.and_then<int><int>(_font_load(serial), llam(_) => $P.ret<int>(1))))
+    $P.and_then<spine_built><int>(_book_parts(serial), llam(built) => $P.ret<int>(case+ built of SpineNotBuilt() => 0 | SpineBuilt() => 1))
   | ~ChapterNone(_) => $P.ret<int>(1)
   | ~ChapterGot(_, _, _, _, _, _, _, _, _) => $P.ret<int>(1)
 end
+
+(* A book is being opened: the loads of the one before are superseded from now on, not only once this one's first chapter is asked for, so what
+   they end as is not said, or gone to, in the book opened (keyword: load-superseded, quire#1538) *)
+#pub fn reader_opening (): void
+implement reader_opening () = !_shown_generation := _load_begin()
 
 (* A book opened at the place it was left (as reader_goto shows it):
    showing it there is no move of the reader's, so it is not dated. A
@@ -8652,10 +8759,13 @@ implement reader_open_at (chapter, page, pages, anchor, unread) = let
   val () = !_dated_pages := pages
   (* a book opened is laid out anew: its annotations were just loaded, which the inputs held do not name (keyword: layout-held) *)
   val () = _held_drop()
+  val serial = book_serial()
 in
   if unread then
     $P.and_then<int><load_outcome>(_book_prepare(), llam(_) =>
-      case+ toc_start_dest(book_serial()) of
+      (* another book was opened meanwhile: the place is not one of its (keyword: load-superseded) *)
+      if serial <> book_serial() then $P.ret<load_outcome>(ChapterSuperseded())
+      else case+ toc_start_dest(serial) of
       | ~TocNoDest() => _goto(chapter, page, anchor)
       | ~TocDest(start_chapter, fragment, fragment_len) => _goto_fragment(start_chapter, fragment, fragment_len))
   else _goto(chapter, page, anchor)
@@ -8808,6 +8918,18 @@ end
    is not final: leaving now records the first page, keyword: handed-intent) *)
 #pub fun reader_settling (): bool
 implement reader_settling () = !_settling
+
+(* The promise of the landing of the jump under way (the latest): it resolves once its page is shown, or the jump failed and
+   the page left is shown again; at once when none is under way. What goes on by itself into the next chapter (the narration, read
+   aloud) and is superseded goes on from that page (keyword: load-superseded) *)
+#pub fun reader_jump_landed (): $P.promise(Int, $P.Chained)
+implement reader_jump_landed () = let
+  val @(landed, waiting) = $P.create<int>()
+  val () = (if !_jump_open then _landing_put(LandingWaiter(waiting, _landing_take())) else $P.resolve<int>(waiting, 0))
+in
+  (* the page is shown in the task the jump lands in: a timer's status carries nothing *)
+  $P.and_then<int><Int>($P.vow(landed), llam(_) => $P.vow($TM.timer_set(0)))
+end
 
 #pub fun reader_save (): void
 implement reader_save () = _record_position()
@@ -9484,9 +9606,9 @@ implement num_id(id_prefix, number, width) = _number_id(id_prefix, number, width
    ============================================================ *)
 
 (* What a turn on did: the next page of the chapter shown, the next
-   chapter's first page shown, or nothing (the book's last page, or a
-   chapter that could not be shown) *)
-#pub datatype turned = TurnedPage | TurnedChapter | NotTurned
+   chapter's first page shown, nothing (the book's last page, or a
+   chapter that could not be shown), or a later jump took its place *)
+#pub datatype turned = TurnedPage | TurnedChapter | NotTurned | TurnSuperseded
 implement $P.dispose<turned>(_) = ()
 
 (* The page turned on, as the next page button turns it (into the next
@@ -9514,13 +9636,14 @@ in
         if load_shown(result) then let val () = _turn_go(turn) in $P.ret<turned>(TurnedChapter()) end
         else let
           val () = _turn_lift(turn)
-          (* as _jump_checked: the page that was shown, and the banner
-             says why *)
-          val () = (case+ reading_get() of
-            | @(page_now, page_count_now, chapter_now, chapter_count_now) =>
-              if chapter_now > 0 then _show_page(page_now, page_count_now, chapter_now, chapter_count_now) else ())
-          val () = notice_say_part(!_chapter_asked)
-        in $P.ret<turned>(NotTurned()) end)
+          val () = _jump_said(result)
+        in $P.ret<turned>(case+ result of
+          | ChapterSuperseded() => TurnSuperseded()
+          | ChapterShown() => TurnedChapter()
+          | SpineNotRead() => NotTurned()
+          | NoSuchChapter() => NotTurned()
+          | NoRoomForChapter() => NotTurned()
+          | ChapterNotRead() => NotTurned()) end)
     end
     else let val () = _edge_show(TurnOn()) in $P.ret<turned>(NotTurned()) end
 end

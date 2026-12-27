@@ -433,11 +433,13 @@ fn _budget_spend {pass:nat} (purpose: chapter_purpose, links: link_pass(pass), s
      | LinksKnown() => ()
      | LinksUnknown() => !_budget := !_budget - size)
 
-(* Whether a measure has been replaced by another (the sizing of a chapter
-   is dropped by the reader, which checks its own generation) *)
+(* The load whose chapter was last asked to be sized *)
+val _sizing_generation = ref<int>(0)
+
+(* Whether a measure, or the sizing of a chapter, has been replaced by another *)
 fn _stale (purpose: chapter_purpose, generation: int): bool =
   case+ purpose of
-  | Sizing() => false
+  | Sizing() => generation <> !_sizing_generation
   | Measuring() => generation <> !_generation
 
 (* Measures chapter chapter_index of book serial *)
@@ -533,6 +535,7 @@ fun _chapter_measure {chapter_index:nat}{pass:nat | pass <= 1} .<pass>.
 
 implement publisher_sizes_load (serial, chapter_index, generation, mode, reading_size) = let
   val () = _pending_put(NoSizesPending())
+  val () = !_sizing_generation := generation
 in
   _chapter_measure(Sizing(), mode, reading_size, serial, chapter_index, generation, NoSheets(), LinksUnknown())
 end
