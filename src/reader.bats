@@ -6610,15 +6610,20 @@ end
 (* The facing pages asked for: the last alone is shown, none once the page is alone or another's (keyword: spread-in-place) *)
 val _facing_asked = ref<int>(0)
 
-(* The page put in a spread has no page beside it yet: it was not loaded while a jump to another chapter was under way
-   (_facing_owed_load; keyword: spread-in-place, quire#1545) *)
+(* The page shown is one of a spread and the page beside it has not come into its box: from the shape of the page shown until the load
+   that brings it ends, not until one begins, which a later load may take the place of. Every load that ends as the latest pays what is
+   owed (_load_chapter): one overtaken leaves it to the one that overtook it (keyword: spread-in-place, quire#1545) *)
 val _facing_owed = ref<bool>(false)
 
 fn _facing_ask (): int = let
-  val () = !_facing_owed := false
   val () = _size_put(_facing_size, NoViewport())
   val () = !_facing_asked := !_facing_asked + 1
 in !_facing_asked end
+
+(* Whether a facing page's load that ended, of load generation, is still the one asked for: then the page beside is owed no more *)
+fn _facing_ended (generation: int, asked: int): bool =
+  if generation <> !_load_generation || asked <> !_facing_asked then false
+  else let val () = !_facing_owed := false in true end
 
 (* Shows chapter facing_index of book serial in the facing box of a
    spread, its content nodes going on from the page's, its size its
@@ -6635,7 +6640,7 @@ in
     $P.and_then<text_either><load_outcome>(_chapter_text(serial, generation, file_size, chapter_start, compressed_size, method, chapter_name_offset), llam(either) =>
       case+ either of
       | ~TextEither(taken, _, outside_own | text_array_owner, xhtml, xhtml_size, as_outside) =>
-             if generation <> !_load_generation || asked <> !_facing_asked then let
+             if ~_facing_ended(generation, asked) then let
                val () = text_give_back(text_array_owner, xhtml)
              in $P.ret<load_outcome>(ChapterSuperseded()) end
              else let
@@ -6662,14 +6667,15 @@ in
                val () = text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen))
                val () = _fixed_fit()
              in $P.ret<load_outcome>(ChapterShown()) end
-      | ~TextEitherNoRoom() => $P.ret<load_outcome>(NoRoomForChapter())
-      | ~TextEitherNone() => $P.ret<load_outcome>(if generation <> !_load_generation then ChapterSuperseded() else ChapterNotRead()))
+      | ~TextEitherNoRoom() => $P.ret<load_outcome>(if _facing_ended(generation, asked) then NoRoomForChapter() else ChapterSuperseded())
+      | ~TextEitherNone() => $P.ret<load_outcome>(if _facing_ended(generation, asked) then ChapterNotRead() else ChapterSuperseded()))
 end
 
 (* The facing page of fixed chapter chapter_index, on the other side of a spread of two; the page is shown whatever becomes of it,
-   but not to a load that was overtaken (keyword: load-superseded) *)
+   but not to a load that was overtaken (keyword: load-superseded). Nothing is loaded when it is in its box already *)
 fn _facing_beside {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
-  case+ !_shape of
+  if ~(!_facing_owed) then $P.ret<load_outcome>(ChapterShown())
+  else case+ !_shape of
   | WithNext() => $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index + 1, generation), llam(_) => $P.ret<load_outcome>(_load_ended(generation, ChapterShown())))
   | WithPrevious() =>
     if chapter_index > 0 then $P.and_then<load_outcome><load_outcome>(_facing_open(serial, chapter_index - 1, generation), llam(_) => $P.ret<load_outcome>(_load_ended(generation, ChapterShown())))
@@ -6677,6 +6683,12 @@ fn _facing_beside {chapter_index:nat} (serial: int, chapter_index: int chapter_i
   | Single() => $P.ret<load_outcome>(ChapterShown())
   | AloneLeft() => $P.ret<load_outcome>(ChapterShown())
   | AloneRight() => $P.ret<load_outcome>(ChapterShown())
+
+(* The page beside the one shown, loaded if it is still owed (keyword: spread-in-place, quire#1545) *)
+fn _facing_owed_load (): void = case+ reading_get() of
+  | @(_, _, chapter, _) =>
+    if chapter <= 0 then ()
+    else $P.finish<load_outcome>(_facing_beside(book_serial(), chapter - 1, !_load_generation), llam(_) => ())
 
 (* What the render of the page itself counted, which its facing page's goes on from: its content nodes, its text parts and whether
    one of its texts was cut (keyword: spread-in-place) *)
@@ -6979,6 +6991,7 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val () = !_spreads_shown := (case+ layout of PrePaginated() => _spreads_wanted() | Reflowable() => false)
                   val shape = (case+ layout of PrePaginated() => _shape_of(serial, chapter_index) | Reflowable() => Single()): spread_shape
                   val () = !_shape := shape
+                  val () = !_facing_owed := _paired()
                   val size = xhtml_viewport(xhtml_bytes, nodes)
                   val () = (case+ layout of
                     | PrePaginated() => let
@@ -7287,7 +7300,8 @@ fn _chapter_load {chapter_index:nat} (chapter_index: int chapter_index): $P.prom
   val () = _image_retries_put(ImageRetriesCell(image_retries_nil()))
   (* its audio and video are gone with its elements: their URLs are revoked (quire#450) *)
   val () = _media_forget()
-  val loading = (case+ book_chapter_get(serial, chapter_index) of
+in
+  case+ book_chapter_get(serial, chapter_index) of
   | ~ChaptersUnknown() =>
     $P.and_then<spine_built><load_outcome>(_book_parts(serial), llam(built) =>
       case+ built of
@@ -7298,18 +7312,29 @@ fn _chapter_load {chapter_index:nat} (chapter_index: int chapter_index): $P.prom
          | LoadInPage() => $P.ret<load_outcome>(ChapterSuperseded())
          | LoadOvertaken() => $P.ret<load_outcome>(ChapterSuperseded())))
   | ~ChapterNone(_) => _chapter_open(serial, chapter_index, generation)
-  | ~ChapterGot(_, _, _, _, _, _, _, _, _) => _chapter_open(serial, chapter_index, generation)): $P.promise(load_outcome, $P.Chained)
-in $P.and_then<load_outcome><load_outcome>(loading, llam(outcome) => $P.ret<load_outcome>(_load_ended(generation, outcome))) end
+  | ~ChapterGot(_, _, _, _, _, _, _, _, _) => _chapter_open(serial, chapter_index, generation)
+end
 
-fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) =
+fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) = let
   (* the chapter shown, laid out with the inputs a load would lay it out with: shown as it is, a load under way
      superseded (keyword: layout-held, quire#1326). Slices of it still to come go on: every load gives them up as it begins, so while there
      are any no load is under way, and the generation they are made for stays (keyword: render-slice, quire#1534) *)
-  if (if _fragment_asked() then false else _held_now(chapter_index + 1)) then let
-    val () = !_chapter_asked := chapter_index + 1
-    val () = (if _render_unfinished() then () else let val _ = _load_begin() in end)
-  in $P.ret<load_outcome>(ChapterShown()) end
-  else _chapter_load(chapter_index)
+  val loading = (if (if _fragment_asked() then false else _held_now(chapter_index + 1)) then let
+      val () = !_chapter_asked := chapter_index + 1
+      val () = (if _render_unfinished() then () else let val _ = _load_begin() in end)
+    in $P.ret<load_outcome>(ChapterShown()) end
+    else _chapter_load(chapter_index)): $P.promise(load_outcome, $P.Chained)
+  val generation = !_load_generation
+in
+  (* the one end of every load, whether it rendered, kept the page shown or failed: the page then shown gets the page beside it that the
+     loads it took the place of were to bring (keyword: spread-in-place, quire#1545) *)
+  $P.and_then<load_outcome><load_outcome>(loading, llam(outcome) => let
+    val () = (case+ _load_standing(generation) of
+      | LoadLatest() => _facing_owed_load()
+      | LoadInPage() => ()
+      | LoadOvertaken() => ())
+  in $P.ret<load_outcome>(_load_ended(generation, outcome)) end)
+end
 
 (* Shows the page of the chapter just loaded that target names: the
    page content node anchor is on (anchor >= 0), else page page (the last
@@ -7761,24 +7786,13 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: 
     end)
   end
 
-(* The page beside the one put in a spread, when it is still owed: a load of another chapter under way replaces this page and loads its own
-   page beside; one loaded now would be of that load, and its files put on the new page's elements (keyword: spread-in-place) *)
-fn _facing_owed_load (chapter: Int): void =
-  if ~(!_facing_owed) then ()
-  else if chapter <= 0 then ()
-  else if (if !_jump_open then !_chapter_asked <> chapter else false) then ()
-  else let
-    val () = !_facing_owed := false
-  in $P.finish<load_outcome>(_facing_beside(book_serial(), chapter - 1, !_load_generation), llam(_) => ()) end
-
-(* The chapter of a jump could not be shown: the page the reader was on, shown again (a drag may have moved it) with the page beside
-   it, and the banner says why *)
+(* The chapter asked for could not be shown: the reader stays on the page
+   it was on, shown again (a drag may have moved it), never a blank one,
+   and the banner says why *)
 fn _jump_failed (): void = let
   val () = (case+ reading_get() of
     | @(page, page_count, chapter, chapter_count) =>
-      if chapter > 0 then let
-        val () = _show_page(page, page_count, chapter, chapter_count)
-      in _facing_owed_load(chapter) end else ())
+      if chapter > 0 then _show_page(page, page_count, chapter, chapter_count) else ())
 in notice_say_part(!_chapter_asked) end
 
 (* What a jump's outcome says to the reader: nothing of one that a later
@@ -8054,8 +8068,12 @@ fn _spread_in_place (): void = case+ reading_get() of
       val () = _layout_measured(true)
       val () = (if _paired() then _held_drop() else ())
       val () = _show_target(0, ~1)
-      val () = !_facing_owed := true
-    in _facing_owed_load(chapter) end
+      val () = !_facing_owed := _paired()
+    in
+      (* a load of another chapter under way replaces this page and loads its own page beside: one loaded now would be of that load, and
+         its files put on the new page's elements (keyword: spread-in-place) *)
+      if (if !_jump_open then !_chapter_asked <> chapter else false) then () else _facing_owed_load()
+    end
 
 (* Lays the chapter out again, keeping the page at its top; anew: a change the held layout's inputs do not name (keyword: layout-held) *)
 fn _relayout (anew: bool): void = let
@@ -9114,7 +9132,10 @@ end
 (* A book is being opened: the loads of the one before are superseded from now on, not only once this one's first chapter is asked for, so what
    they end as is not said, or gone to, in the book opened (keyword: load-superseded, quire#1538) *)
 #pub fn reader_opening (): void
-implement reader_opening () = !_shown_generation := _load_begin()
+implement reader_opening () = let
+  (* the page left is of the book before: nothing is owed to it (keyword: spread-in-place) *)
+  val () = !_facing_owed := false
+in !_shown_generation := _load_begin() end
 
 (* A book opened at the place it was left (as reader_goto shows it):
    showing it there is no move of the reader's, so it is not dated. A
