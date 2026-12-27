@@ -1669,6 +1669,52 @@ implement ui_measure(id) = let
   val _ = $DR.measure(id_bytes, id_len)
 in release_bytes(id_frozen, id_bytes) end
 
+(* The first content node held back from the layout, -1 none: from it on the chapter's nodes are made and not drawn, or drawn where they do not
+   stay (keyword: rest-held) *)
+val _held_from = ref<Int>(~1)
+
+#pub fn content_held_from (): Int
+implement content_held_from () = !_held_from
+
+#pub fn content_held_set (node: Int): void
+implement content_held_set (node) = !_held_from := node
+
+fn _content_held (node: Int): bool = !_held_from >= 0 && node >= !_held_from
+
+(* Measures content node node: whether it is in the page. The page answers
+   1 for an element it measured and 0 for an id it has no element for (a
+   text node's number), with every measure slot 0, so only 1 is one: a
+   number with no element would otherwise start at the page's left edge.
+   A node held back is not in the page yet: every reader of a node's place measures it here (keyword: rest-held) *)
+#pub fn content_measure {node:nat} (node: int node): bool
+implement content_measure (node) =
+  if _content_held(node) then false
+  else let
+    val @(node_id, node_id_len) = nid_pad3("c", node)
+    val @(id_frozen, id_bytes) = $A.freeze<byte>(node_id)
+    val measured = $DR.measure(id_bytes, node_id_len)
+    val () = release_bytes(id_frozen, id_bytes)
+  in
+    case+ measured of
+    | $DR.Measured() => true
+    | $DR.NoElement() => false
+  end
+
+(* Measures the caret at offset of content node node, as content_measure does the node *)
+#pub fn content_measure_text {node:nat} (node: int node, offset: int): bool
+implement content_measure_text (node, offset) =
+  if _content_held(node) then false
+  else let
+    val @(node_id, node_id_len) = nid_pad3("c", node)
+    val @(id_frozen, id_bytes) = $A.freeze<byte>(node_id)
+    val measured = $DR.measure_text_offset(id_bytes, node_id_len, offset)
+    val () = release_bytes(id_frozen, id_bytes)
+  in
+    case+ measured of
+    | $DR.Measured() => true
+    | $DR.NoElement() => false
+  end
+
 #pub fn ui_focus {id_len:pos | id_len < 256} (id: string id_len): void
 
 implement ui_focus(id) = let

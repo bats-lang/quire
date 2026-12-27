@@ -1303,7 +1303,8 @@ in
   $P.finish<Int>($P.vow($TM.timer_set(200)), llam(_) => reader_relayout_due(generation, _in_reader()))
 end
 
-(* A setting changed: the chapter is made again in slices, shown before it is counted (keyword: relayout-sliced) *)
+(* A setting changed: the chapter is laid out anew, loaded again only when an input of its render changed, and shown before it is counted
+   (keyword: relayout-sliced) *)
 fn _settings_changed (): void = let
   val () = set_apply(lib_state_get())
 in if _in_reader() then reader_relayout() else () end

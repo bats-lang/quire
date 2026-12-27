@@ -1,7 +1,9 @@
 // Ten thousand short paragraphs in one chapter, not @serial and not in the perf group: pathological.spec.js times the same chapter (quire#1332)
 
 import { test, expect } from './fixtures.js';
-import { start, bookPage, cards, card, epubFile, importFiles, indicator, rawMouse, showChrome, pauseClock } from './helpers.js';
+import { start, bookPage, cards, card, control, dialog, epubFile, importFiles, indicator, rawMouse, readBook, showChrome, pauseClock, openReadingSettings, readingSettings } from './helpers.js';
+import { held } from './budget-wait.js';
+import { whileHeld } from './event-order.js';
 import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
 import { arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openHeld, openTimed, screens, searchFor, settled, turnTimes, where } from './pathological-steps.js';
 
@@ -268,6 +270,107 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     });
   }
 
+  // quire#1534, keyword: pieces-held, relayout-sliced: a choice of columns changes no input of the chapter's render, so the ten thousand
+  // paragraphs are laid out anew as they are, the ones after the place held back until the place has been shown (the page's clock is held)
+  test('choosing two columns shows the place first, then the rest of the chapter, without loading it again', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 240000 });
+    const errors = await start(page);
+    await openTimed(page, shortParagraphsBook(), slow);
+    await page.clock.install();
+    await settled(page);
+    // the place is a page on, not the chapter's start
+    await page.keyboard.press('ArrowRight');
+    await settled(page);
+    await openReadingSettings(page, 'Page');
+    const two = readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'Two', exact: true });
+    await bookPage(page).evaluate(doc => {
+      const paragraphs = [...doc.querySelectorAll('p')];
+      const { left, right } = doc.getBoundingClientRect();
+      const top = paragraphs.find(p => { const [r] = p.getClientRects(); return r && r.left >= left - 2 && r.right <= right + 2; });
+      window.columnsChosen = { paragraphs, top };
+    });
+    const chapter = () => bookPage(page).evaluate(doc => {
+      const { paragraphs, top } = window.columnsChosen;
+      const { left, right } = doc.getBoundingClientRect();
+      const shown = [...top.getClientRects()].some(r => r.right > left && r.left < right);
+      return { kept: paragraphs.every(p => p.isConnected), place: shown, last: paragraphs[paragraphs.length - 1].getClientRects().length > 0 };
+    });
+    await pauseClock(page);
+    const rest = held();
+    await whileHeld('two columns shown while the rest of the chapter was held', async () => {
+      await two.click();
+      await slow(two).toHaveAttribute('aria-pressed', 'true');
+      expect.soft(await chapter(), 'the place is shown before the chapter\'s end is laid out, in the chapter the page holds').toEqual({ kept: true, place: true, last: false });
+    }, { promise: rest.promise, release: async () => { await page.clock.resume(); rest.release(); } });
+    await slow(indicator(page)).toHaveText(/pages \d+–\d+ of \d+ in chapter$/);
+    await settled(page);
+    expect(await chapter(), 'the rest is laid out after it, in the chapter the page held').toEqual({ kept: true, place: true, last: true });
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1534, keyword: render-slice, layout-held: what lands in the same chapter while the rest of it is still to be put in the page keeps
+  // that rest: openHeld judges the chapter whole once the page's clock runs on
+  // the bars by their key: a tap in the middle is answered once its wait for a second tap is over, which the held clock does not end
+  const openBar = async (page, name) => {
+    await page.keyboard.press('t');
+    await control(page, name).click();
+    await expect(dialog(page, name)).toBeVisible();
+  };
+
+  test('a jump in the chapter while the rest of it is held open does not cut the chapter short', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, shortParagraphsBook(), slow, {
+      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+        // a bookmark of the page shown, a page back (a page on may be past the pages in the page so far), and the bookmark's own jump
+        await page.keyboard.press('b');
+        await page.keyboard.press('ArrowLeft');
+        await openBar(page, 'Contents');
+        const contents = dialog(page, 'Contents');
+        await contents.getByRole('tab', { name: 'Bookmarks' }).click();
+        await contents.getByRole('tabpanel', { name: 'Bookmarks' }).getByRole('button').first().click();
+        await slow(contents).toBeHidden();
+        await expect.soft(indicator(page), 'no count of pages is stated while the chapter is held open').not.toHaveText(/ of \d+ in chapter|% of chapter/);
+      },
+    });
+    expect(errors).toEqual([]);
+  });
+
+  // both presses are made in one task, so the second is made while the other chapter's load is under way
+  test('a jump to another chapter and back at once while the rest of the chapter is held open does not cut the chapter short', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, book('Short First', [manyParagraphsChapter(SHORT_PARAGRAPHS), { body: '<h1>Second</h1><p>A second chapter.</p>' }]), slow, {
+      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+        await openBar(page, 'Contents');
+        const contents = dialog(page, 'Contents');
+        const entries = contents.getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: /^Chapter \d$/ });
+        await expect(entries).toHaveCount(2);
+        await entries.evaluateAll(([first, second]) => { second.click(); first.click(); });
+        await slow(contents).toBeHidden();
+      },
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test('the reading settings reset, and put back, while the rest of the chapter is held open do not cut the chapter short', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, shortParagraphsBook(), slow, {
+      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+        await openBar(page, 'Reading settings');
+        await readingSettings(page).getByRole('button', { name: 'Reset reading settings', exact: true }).click();
+        await page.getByRole('button', { name: 'Undo' }).click();
+        await expect.soft(indicator(page), 'no count of pages is stated while the chapter is held open').not.toHaveText(/ of \d+ in chapter|% of chapter/);
+      },
+    });
+    expect(errors).toEqual([]);
+  });
+
   // quire#1509, keyword: turn work: each turn's first frame held on the page's clock, an animated one 400 ms and an instant one 16 ms
   test('the turns are judged alike when each turn\'s first frame is held open on the page\'s clock (quire#1509)', async ({ page }) => {
     test.setTimeout(300000);
@@ -292,4 +395,207 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     expectTurns(turns, log);
     expect(errors).toEqual([]);
   });
+});
+
+// What the reader knows of a place in the chapter (its page in print, its bookmark, the sentence read aloud first) while the rest of the
+// chapter is held back for a layout anew: a held paragraph is not drawn, so it is on no page yet (quire#1534, keyword: rest-held)
+test.describe('nine hundred paragraphs whose layout anew is held open', () => {
+  const paragraphs = 900;
+  /** A break of the print edition each hundred paragraphs: page 100 before the first, page 108 before the last hundred */
+  const marked = { title: 'Held Places', author: 'Held', rawChapters: [{ body: Array.from({ length: paragraphs }, (_, k) =>
+    `${k % 100 === 0 ? `<h2>Part ${k / 100}</h2><span epub:type="pagebreak" title="${100 + k / 100}"></span>` : ''}<p>Paragraph ${k} ${'lorem ipsum dolor sit '.repeat(3 + k % 5)}</p>`).join('') }] };
+  const star = page => page.getByRole('button', { name: 'Bookmark this page', includeHidden: true });
+  const footer = page => page.getByText(/^ \u00b7 page \d+ in print$/);
+  const lastDrawn = page => bookPage(page).evaluate(doc => [...doc.querySelectorAll('p')].at(-1).getClientRects().length > 0);
+
+  /** The book open at its first page, the chapter whole, the settings up, the clock ready to be held */
+  async function openMarked(page, before = async () => {}) {
+    await page.clock.install();
+    await readBook(page, marked);
+    await expect(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+    await settled(page);
+    await before();
+    await openReadingSettings(page, 'Page');
+  }
+
+  /** The choice made with the clock held, so that the rest of the chapter stays held back, during, and the chapter whole again */
+  async function whileChosen(page, group, choice, during) {
+    const button = readingSettings(page).getByRole('group', { name: group }).getByRole('button', { name: choice, exact: true });
+    await pauseClock(page);
+    const rest = held();
+    await whileHeld(`the reader's places while the layout for ${choice} was held`, async () => {
+      await button.click();
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      expect(await lastDrawn(page), 'the rest of the chapter is held back').toBe(false);
+      await during();
+      expect(await lastDrawn(page), 'the rest of the chapter is still held back').toBe(false);
+    }, { promise: rest.promise, release: async () => { await page.clock.resume(); rest.release(); } });
+    await expect.poll(() => lastDrawn(page)).toBe(true);
+    await settled(page);
+  }
+
+  test('the footer names the print page of the page shown, not of a break held back', async ({ page }) => {
+    const errors = await start(page);
+    await openMarked(page);
+    await expect(footer(page)).toHaveText(' \u00b7 page 100 in print');
+    await whileChosen(page, 'Pages on screen', 'Two', async () => {
+      expect.soft(await footer(page).textContent()).toBe(' \u00b7 page 100 in print');
+    });
+    await expect(footer(page)).toHaveText(' \u00b7 page 100 in print');
+    expect(errors).toEqual([]);
+  });
+
+  test('a bookmark far on in the chapter is not the page shown\'s, and the key that makes a bookmark does not delete it', async ({ page }) => {
+    const errors = await start(page);
+    await openMarked(page, async () => {
+      await page.keyboard.press('End');
+      await settled(page);
+      await page.keyboard.press('b');
+      await expect(star(page)).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.press('Home');
+      await settled(page);
+      await expect(star(page)).toHaveAttribute('aria-pressed', 'false');
+    });
+    await whileChosen(page, 'Pages on screen', 'Two', async () => {
+      expect.soft(await star(page).getAttribute('aria-pressed'), 'the page shown has no bookmark').toBe('false');
+      await page.keyboard.press('Escape');
+      await expect(readingSettings(page)).toBeHidden();
+      await page.keyboard.press('b');
+      await expect.soft(star(page), 'the page shown has one now').toHaveAttribute('aria-pressed', 'true');
+    });
+    await showChrome(page);
+    await control(page, 'Contents').click();
+    const contents = dialog(page, 'Contents');
+    await contents.getByRole('tab', { name: 'Bookmarks' }).click();
+    const kept = contents.getByRole('tabpanel', { name: 'Bookmarks' }).getByRole('button');
+    // each is named by the words of the paragraph its page starts with
+    await expect.soft(kept.filter({ hasText: /Part 0/ }), 'the bookmark of the page shown').toHaveCount(1);
+    await expect.soft(kept.filter({ hasText: /Paragraph 8\d\d/ }), 'the bookmark at the end').toHaveCount(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('End pressed while the rest of the chapter is held back shows the chapter\'s last page', async ({ page }) => {
+    const errors = await start(page);
+    await openMarked(page);
+    const button = readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'Two', exact: true });
+    await pauseClock(page);
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    expect(await lastDrawn(page), 'the rest of the chapter is held back').toBe(false);
+    await page.keyboard.press('Escape');
+    await expect(readingSettings(page)).toBeHidden();
+    await page.keyboard.press('End');
+    await page.clock.resume();
+    await expect.poll(() => lastDrawn(page)).toBe(true);
+    await settled(page);
+    await expect(indicator(page)).toHaveText(/(\d+) of \1 in chapter$/);
+    expect(errors).toEqual([]);
+  });
+
+  test('End pressed while the chapter is still coming into the page shows its last page', async ({ page }) => {
+    const errors = await start(page);
+    await page.clock.install();
+    await importFiles(page, [epubFile(marked)], 1);
+    await pauseClock(page);
+    await page.getByRole('button', { name: /Held Places/ }).first().click();
+    const made = () => bookPage(page).evaluate(doc => doc.querySelectorAll('p').length);
+    for (let task = 0; task < 400 && (await made()) === 0; task++) await page.clock.runFor(1);
+    expect(await made(), 'part of the chapter is in the page').toBeLessThan(paragraphs);
+    await page.keyboard.press('End');
+    await page.clock.resume();
+    await expect.poll(made).toBe(paragraphs);
+    await settled(page);
+    await expect(indicator(page)).toHaveText(/(\d+) of \1 in chapter$/);
+    expect(errors).toEqual([]);
+  });
+
+  test('read aloud starts at the page shown while the layout for Scroll is held', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.spoken = [];
+      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+      Object.defineProperty(window, 'speechSynthesis', { value: {
+        getVoices: () => [{ name: 'Reader', lang: 'en-US', voiceURI: 'reader-en', default: true }],
+        speak(said) { window.spoken.push(said.text); }, cancel() {}, addEventListener() {},
+      } });
+    });
+    const errors = await start(page);
+    await openMarked(page);
+    // no frame comes, as in a hidden page: the paragraphs held back then wait for the 250 ms timer, and the clock goes on 1 ms at a time,
+    // well short of it, for the timers between the steps of reading the chapter's sentences
+    await page.evaluate(() => { window.frameGiven = window.requestAnimationFrame; window.requestAnimationFrame = () => 0; });
+    await whileChosen(page, 'Layout', 'Scroll', async () => {
+      await page.keyboard.press('Escape');
+      await expect(readingSettings(page)).toBeHidden();
+      await control(page, 'Read aloud').click();
+      const spoken = () => page.evaluate(() => window.spoken);
+      for (let task = 0; task < 100 && (await spoken()).length === 0; task++) await page.clock.runFor(1);
+      expect.soft((await spoken())[0]).toMatch(/^Part 0/);
+      await page.evaluate(() => { window.requestAnimationFrame = window.frameGiven; });
+    });
+    expect(errors).toEqual([]);
+  });
+});
+
+// A link or a Contents entry to a place far on in the chapter shown lands on the place, whatever was done before it: a jump inside the
+// chapter the reader holds once left the next one to put its chapter in the page in slices, its place not in them (quire#1534, keyword: render-slice)
+test.describe('a jump to a place far on in the chapter shown', () => {
+  const far = 'Paragraph 800 ';
+  const link = '<p><a href="#far">To the far place</a></p>';
+  const place = `<p id="far">${far}${'lorem ipsum dolor sit '.repeat(4)}</p>`;
+  const found = '<p>The Zebra crossing.</p>';
+  const toc = [{ label: 'Chapter 1', href: 'chapter1.xhtml' }, { label: 'Far section', href: 'chapter1.xhtml#far' }];
+  const chapterOf = (title, body) => ({ title, author: 'Far', toc, rawChapters: [{ body: `<h1>Start</h1>${link}${body}` }] });
+  const short = chapterOf('Far Paragraphs', Array.from({ length: 900 }, (_, k) =>
+    k === 800 ? place : k === 755 ? found : `<p>Paragraph ${k} ${'lorem ipsum dolor sit '.repeat(3 + k % 5)}</p>`).join(''));
+  const giant = chapterOf('Far Giant', `<p>${'lorem ipsum dolor sit '.repeat(15000)}</p>${found}<p>${'lorem ipsum dolor sit '.repeat(5000)}</p>${place}`);
+
+  const search = async page => { await searchFor(page, 'Zebra'); await goToResult(page, expect); await closeSearch(page); await settled(page); };
+  const home = async page => { await page.keyboard.press('Home'); await settled(page); };
+  const columns = async page => {
+    await openReadingSettings(page, 'Page');
+    const two = readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'Two', exact: true });
+    await two.click();
+    await expect(two).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await expect(readingSettings(page)).toBeHidden();
+  };
+  const two = async page => { await columns(page); await settled(page); };
+  /** Two columns with the clock held, so that the jump after it finds the rest of the chapter held back */
+  const twoHeld = async page => { await pauseClock(page); await columns(page); };
+
+  const byLink = page => bookPage(page).getByText('To the far place').evaluate(element => element.click());
+  const byContents = async page => {
+    await showChrome(page);
+    await control(page, 'Contents').click();
+    await dialog(page, 'Contents').getByRole('button', { name: 'Far section' }).click();
+  };
+  const farShown = page => bookPage(page).evaluate((doc, words) => {
+    const { left, right, top, bottom } = doc.getBoundingClientRect();
+    const paragraph = [...doc.querySelectorAll('p')].find(p => p.textContent.startsWith(words));
+    return paragraph !== undefined && [...paragraph.getClientRects()].some(r => r.left >= left - 2 && r.right <= right + 2 && r.top < bottom && r.bottom > top);
+  }, far);
+
+  for (const { name, book: opened, steps, jump } of [
+    { name: 'a link, after a search result, Home and two columns', book: short, steps: [search, home, two], jump: byLink },
+    { name: 'a link, after a search result, two columns and Home', book: short, steps: [search, two, home], jump: byLink },
+    { name: 'a link, after a search result and Home', book: short, steps: [search, home], jump: byLink },
+    { name: 'a Contents entry, after a search result, Home and two columns', book: short, steps: [search, home, two], jump: byContents },
+    { name: 'a link past a giant paragraph, after a search result, Home and two columns', book: giant, steps: [search, home, two], jump: byLink },
+    { name: 'a link, after a search result and Home, while the layout for two columns is held', book: short, steps: [search, home, twoHeld], jump: byLink },
+  ]) {
+    test(`by ${name}, lands on it`, async ({ page }) => {
+      const errors = await start(page);
+      await page.clock.install();
+      await readBook(page, opened);
+      await expect(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+      await settled(page);
+      for (const step of steps) await step(page);
+      expect(await farShown(page), 'the place is not on the page the jump is made from').toBe(false);
+      await jump(page);
+      await page.clock.resume();
+      await settled(page);
+      await expect.poll(() => farShown(page)).toBe(true);
+      expect(errors).toEqual([]);
+    });
+  }
 });

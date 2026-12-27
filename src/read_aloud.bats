@@ -153,17 +153,12 @@ fn _placement (node: Int, offset: Int): placement =
     val page_y = $DR.get_measure_y()
     val page_width = $DR.get_measure_w()
     val page_height = $DR.get_measure_h()
-    val @(id, id_len) = nid_pad3("c", node)
-    val @(id_frozen, id_bytes) = $A.freeze<byte>(id)
-    val measured = $DR.measure_text_offset(id_bytes, id_len, offset + 1)
-    val () = release_bytes(id_frozen, id_bytes)
+    val measured = content_measure_text(node, offset + 1)
     val x = $DR.get_measure_x()
     val y = $DR.get_measure_y()
   in
-    case+ measured of
-    | $DR.NoElement() => OnPage()
-    | $DR.Measured() =>
-    if page_width <= 0 then OnPage()
+    if ~measured then OnPage()
+    else if page_width <= 0 then OnPage()
     else if reader_scrolls() then
       (if y >= page_y + page_height then After() else if y < page_y then Before() else OnPage())
     (* right to left, the pages go on to the left *)

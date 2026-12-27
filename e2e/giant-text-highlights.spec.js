@@ -378,6 +378,68 @@ test('a search, a go to, a close, a selection, a Highlight click and Back to lib
   expect(errors).toEqual([]);
 });
 
+/** Counts, from now on, the layouts that have all of the giant paragraph's text in them: the text's style or pieces changed and all of it is
+    shown, where a layout follows, at the end of each script and at each measure a script makes (keyword: pieces-held) */
+async function watchWholeLayouts(page) {
+  await page.evaluate(() => {
+    const giant = () => [...document.querySelectorAll('[role=document][aria-label=Page] p')].find(p => p.querySelector('.run'));
+    const first = giant();
+    const length = first.textContent.length;
+    const watch = { whole: 0, first };
+    window.quireWholeLayouts = watch;
+    const type = document.getElementById('style-type');
+    let changed = false;
+    const look = records => {
+      const paragraph = giant();
+      if (records.some(({ target }) => type.contains(target) || (paragraph && (paragraph.contains(target) || target.contains(paragraph))))) changed = true;
+      if (!changed || !paragraph) return;
+      changed = false;
+      if (paragraph.textContent.length === length && !paragraph.querySelector('.run-later')) watch.whole++;
+    };
+    const observer = new MutationObserver(look);
+    observer.observe(type, { childList: true, characterData: true, subtree: true });
+    observer.observe(document.querySelector('[role=document][aria-label=Page]'), { childList: true, attributes: true, attributeFilter: ['class'], subtree: true });
+    const measured = () => { const records = observer.takeRecords(); if (records.length) look(records); };
+    for (const name of ['getBoundingClientRect', 'getClientRects']) {
+      const real = Element.prototype[name];
+      Element.prototype[name] = function () { measured(); return real.call(this); };
+    }
+    for (const name of ['scrollWidth', 'scrollHeight', 'scrollLeft', 'scrollTop', 'clientWidth', 'clientHeight']) {
+      const real = Object.getOwnPropertyDescriptor(Element.prototype, name);
+      const wrapped = { ...real, get() { measured(); return real.get.call(this); } };
+      if (real.set) wrapped.set = function (value) { measured(); real.set.call(this, value); };
+      Object.defineProperty(Element.prototype, name, wrapped);
+    }
+  });
+}
+const wholeLayouts = page => page.evaluate(() => ({ whole: window.quireWholeLayouts.whole, kept: window.quireWholeLayouts.first.isConnected }));
+
+// quire#1534: one choice of columns lays the giant text out whole once, after the place is shown, in the chapter the page holds (keyword: pieces-held)
+test('choosing two columns shows the place first, then lays the giant text out whole once, without loading its chapter again', async ({ page }) => {
+  const errors = await start(page);
+  await openedGiant(page);
+  await following()(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+  await timersDrained(page, { timeout: 0 });
+  await openReadingSettings(page, 'Page');
+  await watchWholeLayouts(page);
+  const two = readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'Two', exact: true });
+  await pauseClock(page);
+  const rest = held();
+  await whileHeld('two columns shown while the rest of the chapter was held', async () => {
+    await two.click();
+    await following()(two).toHaveAttribute('aria-pressed', 'true');
+    // the frames that show the choice are the browser's own: the page's clock is held
+    await page.screenshot();
+    await following()(indicator(page)).toHaveText(/ in chapter$/);
+    await expect(bookPage(page).getByText(word(0)).first()).toBeInViewport();
+    expect.soft(await wholeLayouts(page), 'the place is shown before the whole text is laid out, in the chapter the page holds').toEqual({ whole: 0, kept: true });
+  }, { promise: rest.promise, release: async () => { await page.clock.resume(); rest.release(); } });
+  await following()(indicator(page)).toHaveText(/pages 1–2 of \d+ in chapter$/);
+  await timersDrained(page, { timeout: 0 });
+  expect(await wholeLayouts(page), 'the whole text is laid out once for the choice, in the chapter the page held').toEqual({ whole: 1, kept: true });
+  expect(errors).toEqual([]);
+});
+
 // A blank text of 64 KiB or more between the page's blocks makes no element,
 // but takes the numbers its pieces would (render's _skip_spans), and search and
 // read aloud count them by _skip_count, where a text that is shown is cut by

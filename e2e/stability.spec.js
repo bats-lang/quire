@@ -620,6 +620,27 @@ test('scrolled, a hand scroll within one screenful is the place kept when a face
   expect(await topParagraph(next)).toBe(top);
 });
 
+// the same in pages, where the place is the page alone, kept by no node: the layout the face brings counts the same pages
+// again, and shows the page it was on, not the chapter's first (keyword: relayout-sliced, quire#1534)
+test('in pages, the page the app opens at again is the place kept when a face arrives after it', async ({ context, page }) => {
+  await launch(context, page);
+  await readFar(page, paged);
+  const top = await middleParagraph(page);
+  expect(top).toBeTruthy();
+  await rested(page);
+  await context.addInitScript(holdFonts);
+  await context.addInitScript(() => { window.fontsHeld = true; });
+  const next = await relaunch(page, 'killed');
+  await expect(bookPage(next)).toBeVisible();
+  await rested(next);
+  const kept = await place(next);
+  expect(await onScreen(next, top)).toBe(true);
+  await next.evaluate(() => window.fontsLet());
+  await timersDrained(next);
+  expect(await place(next)).toEqual(kept);
+  expect(await onScreen(next, top)).toBe(true);
+});
+
 const part = (id, text) => `<p id="${id}">${text}</p>`;
 /** Every text the banner shows from now on, kept in the page */
 const alertsKept = page => page.evaluate(() => {

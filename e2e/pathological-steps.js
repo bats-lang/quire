@@ -80,8 +80,9 @@ export async function openTimed(page, opts, slow) {
   return elapsed;
 }
 
-/** Opens `opts` with the rest of its chapter's build held by the paused page clock, judged by what the reader shows meanwhile (keyword: open held) */
-export async function openHeld(page, opts, slow, { firstText, paragraphs }) {
+/** Opens `opts` with the rest of its chapter's build held by the paused page clock, judged by what the reader shows meanwhile, and by
+    what `during` does and expects while it is still held (keyword: open held) */
+export async function openHeld(page, opts, slow, { firstText, paragraphs, during = async () => {} }) {
   await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
   await page.clock.install();
   await pauseClock(page);
@@ -104,6 +105,7 @@ export async function openHeld(page, opts, slow, { firstText, paragraphs }) {
     await page.keyboard.press('ArrowRight');
     await expect.poll(place, { message: 'the key is answered while the chapter is held open' }).toBeGreaterThan(before);
     expect(await inPage(), 'still held after the key').toBeLessThan(paragraphs);
+    await during();
   }, { promise: build.promise, release: async () => { await page.clock.resume(); build.release(); } });
   await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
   expect(await inPage(), 'the whole chapter is in the page after the release').toBeGreaterThanOrEqual(paragraphs);
