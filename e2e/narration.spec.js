@@ -10,7 +10,7 @@ import { silentWav } from './create-epub.js';
 import {
   start, readBook, place, bookPage, chapterTitle, control, dialog, openSettings, reload, startsOnPage,
   readingSettings, openReadingSettings, framesPassed,
-  clickControl,
+  clickControl, card, epubFile, importFiles, pauseClock,
 } from './helpers.js';
 import { holdTexts, markedSheet, timersDrained } from './quiet.js';
 
@@ -177,6 +177,34 @@ test('Read aloud plays the narration, marking each phrase as it is read', async 
   await expect.poll(() => seen(page)).toContain('Chapter two first words.');
   expect(await seen(page)).toEqual(['Paragraph one is read first.', 'Paragraph two is read next.',
     'Paragraph three is on a later page.', 'Chapter two first words.']);
+  expect(errors).toEqual([]);
+});
+
+// quire#1539, keyword: render-slice: the clips of a chapter still being put in the page are its own until another chapter takes its place: one that
+// cannot be read (a paragraph never closed) takes none. The page's clock is held, so the last paragraph is in the page only after the jump failed
+test('a jump to a chapter that fails to load leaves the narration of the chapter whose rest is still to come', async ({ page }) => {
+  const errors = await start(page);
+  const { rawChapters: [first, second], ...rest } = turningBook('Narrated Unread');
+  const lines = Array.from({ length: 900 }, (_, k) => `<p>Unread line ${k}</p>`).join('');
+  const long = `<h1>Part 1</h1><p id="p1">Paragraph one is read first.</p>${lines}<p id="p3">Paragraph three is on a later page.</p>`;
+  const opts = { ...rest, rawChapters: [{ ...first, body: long, overlay: smil(1, [{ id: 'p1' }, { id: 'p3' }], { openEnd: true }) },
+    { ...second, body: `${second.body}<p>A paragraph never closed.` }] };
+  await importFiles(page, [epubFile(opts)], 1);
+  await page.clock.install();
+  await pauseClock(page);
+  await card(page, opts.title).click();
+  await expect(bookPage(page)).toContainText('Paragraph one');
+  await expect(bookPage(page), 'the rest of the chapter is held').not.toContainText('Paragraph three');
+  await page.keyboard.press('t');
+  await control(page, 'Contents').click();
+  await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Chapter 2', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Chapter 2 of this book could not be read');
+  await expect(bookPage(page), 'the rest of the chapter is held').not.toContainText('Paragraph three');
+  await page.clock.resume();
+  await expect(bookPage(page)).toContainText('Paragraph three');
+  await watchMarks(page);
+  await press(page, 'Read aloud');
+  await expect.poll(() => seen(page)).toContain('Paragraph three is on a later page.');
   expect(errors).toEqual([]);
 });
 
