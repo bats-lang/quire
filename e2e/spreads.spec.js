@@ -460,6 +460,82 @@ test('a picture of the page beside that is read after the reader has turned on i
   expect(errors).toEqual([]);
 });
 
+/** Damaged data is held once the browser finds it cannot be read, and the app is told after window.damaged.release(); before start */
+async function holdDamaged(page) {
+  await page.addInitScript(() => {
+    const Real = window.DecompressionStream;
+    window.damaged = { held: 0 };
+    const gate = new Promise(resolve => { window.damaged.release = resolve; });
+    window.DecompressionStream = function (format) {
+      const real = new Real(format);
+      const reader = real.readable.getReader();
+      const readable = new ReadableStream({ async pull(controller) {
+        const { done, value } = await reader.read().catch(async error => {
+          window.damaged.held++;
+          await gate;
+          throw error;
+        });
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } });
+      return { writable: real.writable, readable };
+    };
+  });
+}
+
+/** A fixed book of 7 pages, each with a link to page 6, whose page damaged cannot be read */
+function damagedBook(damaged) {
+  const opts = fixedLayoutBook('Damaged Page', 7, { spread: 'landscape' });
+  opts.rawChapters.forEach(chapter => { chapter.body += '<p><a href="chapter6.xhtml">To page 6</a></p>'; });
+  opts.storeChapters = false;
+  opts.damagedChapters = [damaged];
+  return opts;
+}
+
+const linkToSix = page => bookPage(page).getByText('To page 6').first().evaluate(link => link.click());
+
+// quire#1545: the page put in a spread while the jump was under way had no page loaded beside it, and kept a blank side when the jump failed
+for (const { how, from, failing, jump, sides } of [
+  { how: 'a link', from: 2, failing: 6, jump: linkToSix, sides: ['Page 2', 'Page 3'] },
+  { how: 'a turn', from: 3, failing: 4, jump: page => page.keyboard.press('ArrowRight'), sides: ['Page 2', 'Page 3'] },
+]) {
+  test(`a jump that fails, by ${how}, leaves the page put in a spread meanwhile with both its sides`, async ({ page }) => {
+    await page.setViewportSize(PORTRAIT);
+    await holdDamaged(page);
+    const errors = await start(page);
+    await readFixed(page, damagedBook(failing));
+    for (let number = 2; number <= from; number++) {
+      await page.keyboard.press('ArrowRight');
+      await expectSides(page, [`Page ${number}`]);
+    }
+    await jump(page);
+    await expect.poll(() => page.evaluate(() => window.damaged.held)).toBe(1);
+    await page.setViewportSize(LANDSCAPE);
+    await expect.poll(async () => (await fixedBoxes(page)).sides.length).toBe(2);
+    await page.evaluate(() => window.damaged.release());
+    await expect(page.getByRole('alert')).toContainText(`Chapter ${failing} of this book could not be read`);
+    await expectSides(page, sides);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('a jump that fails from a spread keeps both its sides as they were', async ({ page }) => {
+  await page.setViewportSize(LANDSCAPE);
+  await holdDamaged(page);
+  const errors = await start(page);
+  await readFixed(page, damagedBook(6));
+  await page.keyboard.press('ArrowRight');
+  await expectSides(page, ['Page 2', 'Page 3']);
+  await bookPage(page).evaluate(doc => { window.imagesBefore = [...doc.querySelectorAll('img')]; });
+  await linkToSix(page);
+  await expect.poll(() => page.evaluate(() => window.damaged.held)).toBe(1);
+  await page.evaluate(() => window.damaged.release());
+  await expect(page.getByRole('alert')).toContainText('Chapter 6 of this book could not be read');
+  await expectSides(page, ['Page 2', 'Page 3']);
+  expect(await page.evaluate(() => window.imagesBefore.every(image => image.isConnected)), 'neither side was loaded again').toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test('a page whose neighbour has a text cut into pieces turns with a copy again once the neighbour is taken out', async ({ page }) => {
   await page.setViewportSize(PORTRAIT);
   const errors = await start(page);

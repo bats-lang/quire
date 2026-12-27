@@ -535,3 +535,67 @@ test.describe('nine hundred paragraphs whose layout anew is held open', () => {
     expect(errors).toEqual([]);
   });
 });
+
+// A link or a Contents entry to a place far on in the chapter shown lands on the place, whatever was done before it: a jump inside the
+// chapter the reader holds once left the next one to put its chapter in the page in slices, its place not in them (quire#1534, keyword: render-slice)
+test.describe('a jump to a place far on in the chapter shown', () => {
+  const far = 'Paragraph 800 ';
+  const link = '<p><a href="#far">To the far place</a></p>';
+  const place = `<p id="far">${far}${'lorem ipsum dolor sit '.repeat(4)}</p>`;
+  const found = '<p>The Zebra crossing.</p>';
+  const toc = [{ label: 'Chapter 1', href: 'chapter1.xhtml' }, { label: 'Far section', href: 'chapter1.xhtml#far' }];
+  const chapterOf = (title, body) => ({ title, author: 'Far', toc, rawChapters: [{ body: `<h1>Start</h1>${link}${body}` }] });
+  const short = chapterOf('Far Paragraphs', Array.from({ length: 900 }, (_, k) =>
+    k === 800 ? place : k === 755 ? found : `<p>Paragraph ${k} ${'lorem ipsum dolor sit '.repeat(3 + k % 5)}</p>`).join(''));
+  const giant = chapterOf('Far Giant', `<p>${'lorem ipsum dolor sit '.repeat(15000)}</p>${found}<p>${'lorem ipsum dolor sit '.repeat(5000)}</p>${place}`);
+
+  const search = async page => { await searchFor(page, 'Zebra'); await goToResult(page, expect); await closeSearch(page); await settled(page); };
+  const home = async page => { await page.keyboard.press('Home'); await settled(page); };
+  const columns = async page => {
+    await openReadingSettings(page, 'Page');
+    const two = readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'Two', exact: true });
+    await two.click();
+    await expect(two).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await expect(readingSettings(page)).toBeHidden();
+  };
+  const two = async page => { await columns(page); await settled(page); };
+  /** Two columns with the clock held, so that the jump after it finds the rest of the chapter held back */
+  const twoHeld = async page => { await pauseClock(page); await columns(page); };
+
+  const byLink = page => bookPage(page).getByText('To the far place').evaluate(element => element.click());
+  const byContents = async page => {
+    await showChrome(page);
+    await control(page, 'Contents').click();
+    await dialog(page, 'Contents').getByRole('button', { name: 'Far section' }).click();
+  };
+  const farShown = page => bookPage(page).evaluate((doc, words) => {
+    const { left, right, top, bottom } = doc.getBoundingClientRect();
+    const paragraph = [...doc.querySelectorAll('p')].find(p => p.textContent.startsWith(words));
+    return paragraph !== undefined && [...paragraph.getClientRects()].some(r => r.left >= left - 2 && r.right <= right + 2 && r.top < bottom && r.bottom > top);
+  }, far);
+
+  for (const { name, book: opened, steps, jump } of [
+    { name: 'a link, after a search result, Home and two columns', book: short, steps: [search, home, two], jump: byLink },
+    { name: 'a link, after a search result, two columns and Home', book: short, steps: [search, two, home], jump: byLink },
+    { name: 'a link, after a search result and Home', book: short, steps: [search, home], jump: byLink },
+    { name: 'a Contents entry, after a search result, Home and two columns', book: short, steps: [search, home, two], jump: byContents },
+    { name: 'a link past a giant paragraph, after a search result, Home and two columns', book: giant, steps: [search, home, two], jump: byLink },
+    { name: 'a link, after a search result and Home, while the layout for two columns is held', book: short, steps: [search, home, twoHeld], jump: byLink },
+  ]) {
+    test(`by ${name}, lands on it`, async ({ page }) => {
+      const errors = await start(page);
+      await page.clock.install();
+      await readBook(page, opened);
+      await expect(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+      await settled(page);
+      for (const step of steps) await step(page);
+      expect(await farShown(page), 'the place is not on the page the jump is made from').toBe(false);
+      await jump(page);
+      await page.clock.resume();
+      await settled(page);
+      await expect.poll(() => farShown(page)).toBe(true);
+      expect(errors).toEqual([]);
+    });
+  }
+});
