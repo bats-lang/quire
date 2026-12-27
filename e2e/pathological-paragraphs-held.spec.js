@@ -474,6 +474,41 @@ test.describe('nine hundred paragraphs whose layout anew is held open', () => {
     expect(errors).toEqual([]);
   });
 
+  test('End pressed while the rest of the chapter is held back shows the chapter\'s last page', async ({ page }) => {
+    const errors = await start(page);
+    await openMarked(page);
+    const button = readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'Two', exact: true });
+    await pauseClock(page);
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    expect(await lastDrawn(page), 'the rest of the chapter is held back').toBe(false);
+    await page.keyboard.press('Escape');
+    await expect(readingSettings(page)).toBeHidden();
+    await page.keyboard.press('End');
+    await page.clock.resume();
+    await expect.poll(() => lastDrawn(page)).toBe(true);
+    await settled(page);
+    await expect(indicator(page)).toHaveText(/(\d+) of \1 in chapter$/);
+    expect(errors).toEqual([]);
+  });
+
+  test('End pressed while the chapter is still coming into the page shows its last page', async ({ page }) => {
+    const errors = await start(page);
+    await page.clock.install();
+    await importFiles(page, [epubFile(marked)], 1);
+    await pauseClock(page);
+    await page.getByRole('button', { name: /Held Places/ }).first().click();
+    const made = () => bookPage(page).evaluate(doc => doc.querySelectorAll('p').length);
+    for (let task = 0; task < 400 && (await made()) === 0; task++) await page.clock.runFor(1);
+    expect(await made(), 'part of the chapter is in the page').toBeLessThan(paragraphs);
+    await page.keyboard.press('End');
+    await page.clock.resume();
+    await expect.poll(made).toBe(paragraphs);
+    await settled(page);
+    await expect(indicator(page)).toHaveText(/(\d+) of \1 in chapter$/);
+    expect(errors).toEqual([]);
+  });
+
   test('read aloud starts at the page shown while the layout for Scroll is held', async ({ page }) => {
     await page.addInitScript(() => {
       window.spoken = [];
