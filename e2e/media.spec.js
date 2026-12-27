@@ -24,7 +24,8 @@
 
 import { test, expect } from './fixtures.js';
 import { start, readBook, bookPage, control, toLibrary, indicator } from './helpers.js';
-import { mediaBooks } from './media-books.js';
+import { heldAudio, mediaBooks } from './media-books.js';
+import { holdTexts } from './quiet.js';
 
 test('pub-cmt-mp3, pub-cmt-mp4, pub-cmt-opus (must): an audio or video element has the browser\'s controls and the book\'s file, and nothing plays by itself', async ({ page }) => {
   const errors = await start(page);
@@ -257,6 +258,23 @@ test('a book closed as the turn copy is made fetches no revoked URL (#1398)', as
   }));
   // the control's own fetch is the one failed load
   expect(errors).toEqual(['console: Failed to load resource: net::ERR_FILE_NOT_FOUND']);
+});
+
+test('a jump that fails leaves the page its audio, the one shown and the compressed one still being read when it began (quire#1548)', async ({ page }) => {
+  const errors = await start(page);
+  const texts = await holdTexts(page, [heldAudio]);
+  await readBook(page, mediaBooks.beforeDamaged.opts);
+  await texts.held(heldAudio);
+  const audio = bookPage(page).locator('audio');
+  await expect(audio.first()).toHaveAttribute('src', /^blob:/);
+  await bookPage(page).getByText('To the damaged chapter').evaluate(link => link.click());
+  await expect(page.getByRole('alert')).toContainText('Chapter 2 of this book could not be read');
+  await texts.letGo(heldAudio);
+  for (const element of [audio.first(), audio.last()]) {
+    await expect(element).toHaveAttribute('src', /^blob:/);
+    expect(await readable(page, await element.getAttribute('src'))).toBe(true);
+  }
+  expect(errors).toEqual([]);
 });
 
 test('audio that cannot be read, and a poster the book lacks or cannot read, say so on the element (#450)', async ({ page }) => {

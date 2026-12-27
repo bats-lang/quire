@@ -248,6 +248,17 @@ export const w3cBooks = {
     ],
     spine: [{ idref: 'one' }],
   })),
+  // the broken file before a chapter that cannot be read
+  'jxl-broken-unclosed': book(() => packageEpub({
+    title: 'Broken JPEG XL image, unclosed chapter',
+    items: [
+      page('one', '<p>A broken JPEG XL image.</p><p><img src="broken.jxl" alt="Broken with a fallback"/></p><p><a href="two.xhtml">To the unclosed chapter</a></p>'),
+      page('two', '<p>This paragraph has an unclosed tag.</p><p>Another paragraph'),
+      { id: 'broken', href: 'broken.jxl', type: 'image/jxl', fallback: 'broken-png', data: JXL_BROKEN },
+      { id: 'broken-png', href: 'broken.png', type: 'image/png', data: solidPng(32, 32) },
+    ],
+    spine: [{ idref: 'one' }, { idref: 'two' }],
+  }), { valid: false, errors: ['RSC-016'] }),
   // a JPEG XL cover, shown on the book's card in the library
   'jxl-cover': book(() => packageEpub({
     title: 'JPEG XL cover',
