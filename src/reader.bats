@@ -3248,7 +3248,8 @@ implement reader_ruby_forget () = let
 in ui_show("ruby-row", false) end
 
 (* The fragment a jump leads to: the id of an element of the chapter
-   loading; its content node is found as the chapter is rendered *)
+   loading; its content node is found as the chapter is rendered, and is that of the chapter in the page until another takes it: a jump
+   whose chapter is still in the page reads its own, whatever was asked for since (keyword: load-superseded, quire#1542) *)
 datavtype fragment =
   | {l:agz}{n,id_len:pos | id_len < n} FragmentSome of ($A.arr(byte, l, n), int id_len)
   | FragmentNone of ()
@@ -7150,6 +7151,7 @@ fn _chapter_render {chapter_index:nat} (serial: Int, chapter_index: int chapter_
                   val @(page_id_frozen, page_id_bytes) = $A.freeze<byte>(page_id)
                   val () = !_shown_generation := generation
                   val () = !_page_serial := serial
+                  val () = !_fragment_node := ~1
                   val () = $D.remove_children(doc, page_id_bytes, page_id_len)
                   val () = _held_drop()
                   val () = release_bytes(page_id_frozen, page_id_bytes)
@@ -7816,7 +7818,6 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (own: own_
     val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
     val token = _jump_begin(false)
     val () = _fragment_put(FragmentSome(fragment, fragment_len))
-    val () = !_fragment_node := ~1
     val loading = _load_chapter(own, chapter)
     val generation = !_load_generation
   in

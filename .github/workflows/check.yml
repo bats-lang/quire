@@ -138,7 +138,7 @@ jobs:
       - name: Upload the checked app
         id: upload-checked-app
         if: steps.app.outcome == 'success'
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@677b25b8baa64335f503e84c9bd34a4784de3dfa # repository-prototype main 677b25b
         with:
           name: quire-app-checked
           include-hidden-files: true
@@ -221,7 +221,7 @@ jobs:
 
       - name: Upload Android project
         id: upload-android
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@677b25b8baa64335f503e84c9bd34a4784de3dfa # repository-prototype main 677b25b
         with:
           name: quire-android
           include-hidden-files: true
@@ -233,7 +233,7 @@ jobs:
 
       - name: Upload the PWA generator
         id: upload-gen-pwa
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@677b25b8baa64335f503e84c9bd34a4784de3dfa # repository-prototype main 677b25b
         with:
           name: quire-gen-pwa
           path: dist/debug/gen-pwa
@@ -627,21 +627,21 @@ jobs:
 
       # No shell in this job's summary (quire#1201, we write bats, not shell)
       - name: The app passed its check (the step 'Check the app' of job checked)
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@677b25b8baa64335f503e84c9bd34a4784de3dfa # repository-prototype main 677b25b
         with:
           jobs: app
           results: ${{ toJSON(fromJSON(format('{{"app":{{"result":"{0}"}}}}', needs.checked.outputs.app))) }}
 
       - name: Plan and build passed (a draft; static, e2e and android are not run, marking the pull request ready runs the whole check on this head)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@677b25b8baa64335f503e84c9bd34a4784de3dfa # repository-prototype main 677b25b
         with:
           jobs: plan checked build
           results: ${{ toJSON(needs) }}
 
       - name: Every group passed (queue-passed skip=${{ needs.queue.outputs.skip }}, ${{ needs.queue.outputs.reason }}, ${{ needs.queue.outputs.run_url }})
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@677b25b8baa64335f503e84c9bd34a4784de3dfa # repository-prototype main 677b25b
         with:
           jobs: plan queue checked build static e2e
           results: ${{ toJSON(needs) }}

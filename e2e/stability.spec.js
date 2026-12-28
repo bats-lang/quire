@@ -739,33 +739,39 @@ for (const [label, lands] of [['First part', 'Deep in the first'], ['Third part'
   }
 }
 
-// the later jump may fail: the chapter whose sheet was read is still in the page then, so it is laid out, at the place its own jump was going to
-for (const together of [true, false]) {
-  test(`a jump to a chapter that cannot be read, made while the style sheet of another is read, leaves the reader there, the sheet ending ${together ? 'as it is asked for' : 'after it failed'}`, async ({ page }) => {
-    await start(page);
-    const opts = { ...sheetBook('Sheet Before Damage'), damagedChapters: [3] };
-    await importFiles(page, [epubFile(opts)], 1);
-    await openBook(page, opts.title);
-    await timersDrained(page);
-    await alertsKept(page);
-    const loads = await holdTexts(page, ['Slow second']);
-    await jumpTo(page, 'Second part');
-    await loads.held('Slow second');
-    if (together) {
-      await clickControl(page, 'Contents');
-      await page.evaluate(() => {
-        [...document.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === 'Third').click();
-        window.heldTexts['Slow second'].letGo();
-      });
-    } else {
-      await jumpTo(page, 'Third');
-      await expect.poll(() => page.evaluate(() => window.saidAlerts.length)).toBeGreaterThan(0);
-    }
-    await loads.letGo('Slow second');
-    expect((await place(page)).ch).toBe('Second');
-    expect(await onScreen(page, 'Deep in the second'), 'the place the jump shown was going to').toBe(true);
-    expect((await page.evaluate(() => window.saidAlerts)).join(), 'the chapter that could not be read is named').toContain('Chapter 3');
-  });
+// the later jump may fail: the chapter whose sheet was read is still in the page then, so it is laid out, at the place its own jump was going to,
+// whether or not the later one was going to a part of its own (quire#1542)
+for (const [label, title] of [
+  ['Third', 'a jump to a chapter that cannot be read, made while the style sheet of another is read, leaves the reader there'],
+  ['Third part', 'a jump to a part of a chapter, overtaken by a jump to a part of a damaged chapter while its style sheet is read, ends on the page of the part'],
+]) {
+  for (const together of [true, false]) {
+    test(`${title}, the sheet ending ${together ? 'as it is asked for' : 'after it failed'}`, async ({ page }) => {
+      await start(page);
+      const opts = { ...sheetBook('Sheet Before Damage'), damagedChapters: [3] };
+      await importFiles(page, [epubFile(opts)], 1);
+      await openBook(page, opts.title);
+      await timersDrained(page);
+      await alertsKept(page);
+      const loads = await holdTexts(page, ['Slow second']);
+      await jumpTo(page, 'Second part');
+      await loads.held('Slow second');
+      if (together) {
+        await clickControl(page, 'Contents');
+        await page.evaluate(label => {
+          [...document.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === label).click();
+          window.heldTexts['Slow second'].letGo();
+        }, label);
+      } else {
+        await jumpTo(page, label);
+        await expect.poll(() => page.evaluate(() => window.saidAlerts.length)).toBeGreaterThan(0);
+      }
+      await loads.letGo('Slow second');
+      expect((await place(page)).ch).toBe('Second');
+      expect(await onScreen(page, 'Deep in the second'), 'the place the jump shown was going to').toBe(true);
+      expect((await page.evaluate(() => window.saidAlerts)).join(), 'the chapter that could not be read is named').toContain('Chapter 3');
+    });
+  }
 }
 
 // the fonts the sheets of the chapter in the page name wait in one list until its last sheet is read: the end of a load
