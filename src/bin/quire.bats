@@ -811,7 +811,7 @@ in $P.ret<opened>(OpenedInLibrary()) end
 (* The book just put in the book cell, or there already, shown at its place once its annotations are read, unless another place is asked for
    meanwhile (keyword: load-superseded) *)
 fn _opened_at (id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool): $P.promise(opened, $P.Chained) = let
-  val asked = reader_place_asked()
+  val asked = reader_book_in_hand()
 in
   (* the annotations' load deals with its own value *)
   $P.and_then<int><opened>(annot_load(id_high, id_low), llam(_) =>
@@ -2151,7 +2151,7 @@ fn _wire_sync {count:nat} (listeners: regs(count)): regs(count + 3) = let
       val () = (case+ control of
         | ~$R.none() => ()
         | ~$R.some(SyncGo()) => let
-          val @(chapter, page, anchor) = sync_further_take()
+          val @(chapter, page, anchor) = sync_further_take(open_key_get())
         in if chapter >= 0 then (if _in_reader() then let val () = reader_jump_to(chapter, page, anchor) in _bars_down_for_jump() end else ()) else () end
         | ~$R.some(SyncOfferClose()) => sync_further_dismiss())
     in 0 end)
