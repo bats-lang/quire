@@ -23,7 +23,9 @@
 // "shown as its fallback" case of the ticket does not arise.
 
 import { test, expect } from './fixtures.js';
-import { start, readBook, bookPage, control, toLibrary, indicator } from './helpers.js';
+import {
+  start, readBook, importFiles, epubFile, openBook, bookPage, card, control, toLibrary, indicator,
+} from './helpers.js';
 import { heldAudio, heldChapter, mediaBooks } from './media-books.js';
 import { holdTexts } from './quiet.js';
 
@@ -409,5 +411,85 @@ test('Read aloud as speech and an audio element of the chapter play one at a tim
   await readAloud.click();
   await expect(readAloud).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => audio.evaluate(a => a.paused)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+/** A book of one long chapter, of paragraphs of two nodes: its first slice ends after SLICE_FIRST_NODES (120) nodes of
+    src/reader.bats, the sixtieth paragraph, some screens on every window */
+const PARAGRAPHS = 300;
+const longChapter = title => ({
+  title, author: 'Media', toc: [{ label: 'The only chapter', href: 'chapter1.xhtml' }],
+  rawChapters: [{ body: Array.from({ length: PARAGRAPHS }, (_, k) => `<p>${k + 1} ${'lorem ipsum dolor sit amet '.repeat(8)}</p>`).join('') }],
+});
+
+/** Holds the slices of a chapter that follow the one shown: each waits for a timer of no delay (_slice_step of src/reader.bats) */
+async function holdSlices(page) {
+  await page.evaluate(() => {
+    const set = window.setTimeout;
+    window.heldSlices = [];
+    window.setTimeout = function (callback, delay, ...given) {
+      if (delay === 0) { window.heldSlices.push(() => callback(...given)); return 0; }
+      return set.call(window, callback, delay, ...given);
+    };
+    window.letSlicesGo = () => {
+      window.setTimeout = set;
+      for (const slice of window.heldSlices.splice(0)) slice();
+    };
+  });
+}
+
+/** The chapter is not whole: the rest of it is held, and no count of its pages is stated */
+async function chapterHeld(page) {
+  await expect(indicator(page)).toHaveText(/ pages? [\d–]+ in chapter$/);
+  expect(await bookPage(page).locator('p').count()).toBeLessThan(PARAGRAPHS);
+  expect(await page.evaluate(() => window.heldSlices.length)).toBeGreaterThan(0);
+}
+
+/** Turns the page once: the indicator says another page */
+async function turnPage(page) {
+  const before = await indicator(page).textContent();
+  await page.keyboard.press('ArrowRight');
+  await expect(indicator(page)).not.toHaveText(before);
+}
+
+test('a one-chapter book closed before its chapter is whole is not Finished in the library, nor at its end in the footer (quire#1563)', async ({ page }) => {
+  const errors = await start(page);
+  const opts = longChapter('Hardly begun');
+  await importFiles(page, [epubFile(opts)], 1);
+  await holdSlices(page);
+  await openBook(page, opts.title);
+  await chapterHeld(page);
+  // to the last of the pages there are so far: a turn past it would make the rest
+  const screens = await bookPage(page).evaluate(doc => Math.ceil(doc.scrollWidth / doc.clientWidth - 0.01));
+  expect(screens, 'the book is closed on its second turn or a later one').toBeGreaterThanOrEqual(3);
+  for (let turned = 1; turned < screens; turned++) await turnPage(page);
+  await chapterHeld(page);
+  const footer = await page.locator('[aria-hidden="true"]').getByText(/% of book$/).textContent();
+  await toLibrary(page);
+  await expect(card(page, opts.title)).toContainText('%');
+  await expect(card(page, opts.title)).not.toContainText('Finished');
+  expect(footer).toContain('<1% of book');
+  // the slices held are of a book closed: let go, they change nothing
+  await page.evaluate(() => window.letSlicesGo());
+  await expect(card(page, opts.title)).not.toContainText('Finished');
+  expect(errors).toEqual([]);
+});
+
+test('a one-chapter book opened again and closed before its chapter is whole keeps in the library how far it was read (quire#1563)', async ({ page }) => {
+  const errors = await start(page);
+  const opts = longChapter('Read before');
+  await readBook(page, opts);
+  await expect(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+  await turnPage(page);
+  await turnPage(page);
+  await toLibrary(page);
+  const read = /\d+%/.exec(await card(page, opts.title).innerText());
+  expect(read, 'the card says how far the book was read').not.toBeNull();
+  expect(read[0]).not.toBe('0%');
+  await holdSlices(page);
+  await openBook(page, opts.title);
+  await chapterHeld(page);
+  await toLibrary(page);
+  await expect(card(page, opts.title)).toContainText(new RegExp(`(^|\\D)${read[0]}`));
   expect(errors).toEqual([]);
 });
