@@ -18,6 +18,6 @@ permissions:
 
 jobs:
   recheck:
-    uses: bats-lang/repository-prototype/.github/workflows/canonical-files-recheck.yml@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
+    uses: bats-lang/repository-prototype/.github/workflows/canonical-files-recheck.yml@677b25b8baa64335f503e84c9bd34a4784de3dfa # repository-prototype main 677b25b
     with:
-      tools-ref: 7d40721ee4e94097c83449e4236937f5087e7b98
+      tools-ref: 677b25b8baa64335f503e84c9bd34a4784de3dfa
