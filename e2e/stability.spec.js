@@ -1296,12 +1296,12 @@ for (const [kind, more, entry, lands] of [
   });
 }
 // its annotations are listed as they are read, by the names its contents then give their chapters
-for (const [name, list, row, chapter] of [
+for (const [name, list, row, chapter, lands] of [
   ['bookmarks', async page => {
     await clickControl(page, 'Contents');
     await contentsPanel(page).getByRole('tab', { name: 'Bookmarks' }).click();
-  }, page => contentsPanel(page).locator('[id^=bookmark-go]'), page => contentsPanel(page).locator('[id^=bookmark-title]')],
-  ['annotations', page => clickControl(page, 'Annotations'), page => dialog(page, 'Annotations').locator('[id^=highlight-go]'), page => dialog(page, 'Annotations').locator('[id^=annot-heading]')],
+  }, page => contentsPanel(page).locator('[id^=bookmark-go]'), page => contentsPanel(page).locator('[id^=bookmark-title]'), 'deep in the third'],
+  ['annotations', page => clickControl(page, 'Annotations'), page => dialog(page, 'Annotations').locator('[id^=highlight-go]'), page => dialog(page, 'Annotations').locator('[id^=annot-heading]'), { ch: 'Third', p: 1 }],
 ]) {
   test(`an opening of a book lists its own ${name}, asked for on the page of another while they are read`, async ({ page }) => {
     const errors = await start(page);
@@ -1326,9 +1326,9 @@ for (const [name, list, row, chapter] of [
     await expect(chapter(page)).toHaveText(/^Third/);
     await expect(row(page)).toHaveText(/\d+%/);
     await row(page).click();
-    await goes(page, 'Early Book', 'deep in the third');
+    await goes(page, 'Early Book', lands);
     await loads.letGo();
-    await goes(page, 'Early Book', 'deep in the third');
+    await goes(page, 'Early Book', lands);
     expect(errors).toEqual([]);
   });
 }
