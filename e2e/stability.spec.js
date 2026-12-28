@@ -958,9 +958,13 @@ test('an opening of another book shows it at its place, a page turned before it 
     chapter's part and to a note there; the contents and the print pages list the parts; its font is read as its spine is built */
 function placesBook(title) {
   const opts = sheetBook(title, {}, [{ name: 'marker.ttf', mediaType: 'font/ttf', data: markerFont }]);
-  const links = ' <a href="chapter3.xhtml#part">onward</a> <a epub:type="noteref" href="chapter3.xhtml#note">noted</a></p>';
+  // onward is 9pt: 12px where the publisher's sizes are respected, in proportion to the reader's size else
+  const links = ' <a href="chapter3.xhtml#part" style="font-size: 9pt">onward</a> <a epub:type="noteref" href="chapter3.xhtml#note">noted</a></p>';
+  // and in capitals by the book's style sheet
+  opts.extraFiles.push({ name: 'places.css', mediaType: 'text/css', data: Buffer.from('a { text-transform: uppercase; }') });
   opts.rawChapters = opts.rawChapters.map((chapter, k) => ({
     ...chapter,
+    head: `${chapter.head ?? ''}<link rel="stylesheet" type="text/css" href="places.css"/>`,
     body: chapter.body.replace(/Deep in the (\w+)<\/p>/, `${title}, deep in the $1${links}${k === 2 ? `<aside id="note"><p>${title}, the note</p></aside>` : ''}`),
   }));
   opts.pageList = [1, 2, 3].map(k => ({ label: String(k), href: `chapter${k}.xhtml#part` }));
@@ -1127,6 +1131,68 @@ for (const [name, ask] of [...ways, noteWay, typeWay]) {
     expect(errors).toEqual([]);
   });
 }
+
+// a setting the page is given as its chapter is loaded (the publisher's sizes, the book's styles) loads the chapter again: the page before, another book's, is no
+// chapter of the opened one, which goes to its place and has the setting as it is loaded
+const sizeSwitch = sheet => sheet.getByRole('button', { name: 'Respect the publisher\'s sizes', exact: true }).click();
+const onwardSize = page => linkOf(page, 'onward').evaluate(link => parseFloat(getComputedStyle(link).fontSize));
+const bodySize = page => bookPage(page).locator('p').first().evaluate(text => parseFloat(getComputedStyle(text).fontSize));
+/** Each setting: how it is set, what is set before the opening, and how the page of the opened book shows it */
+const loadedSettings = [
+  ['the publisher\'s sizes respected', sizeSwitch, null, page => expect.poll(() => onwardSize(page)).toBeCloseTo(12, 0)],
+  ['the size changed with the publisher\'s sizes respected', changes.size, sizeSwitch, page => expect.poll(() => bodySize(page)).toBe(26)],
+  ['the settings reset with the publisher\'s sizes respected', sheet => sheet.getByRole('button', { name: 'Reset reading settings', exact: true }).click(), sizeSwitch,
+    page => expect.poll(async () => await onwardSize(page) / await bodySize(page)).toBeCloseTo(0.75, 2)],
+  ['the book\'s styles turned off', sheet => sheet.getByRole('button', { name: 'Book\'s styles', exact: true }).click(), null,
+    page => expect.poll(() => linkOf(page, 'onward').evaluate(link => getComputedStyle(link).textTransform)).toBe('none')],
+];
+for (const [name, set, before, shows] of loadedSettings) {
+  for (const [kind, part, when] of [['another book', 'first', 'its annotations are read'], ['another book', 'first', 'its font is read'], ['a book never read', null, 'its font is read']]) {
+    test(`an opening of ${kind} shows it at its ${part ? 'place' : 'start'} with the settings, ${name} on the page before it while ${when}`, async ({ page }) => {
+      const errors = await start(page);
+      const { tops } = await readTo(page, { 'Early Book': part, 'Later Book': 'second' });
+      if (before) {
+        await openBook(page, 'Later Book');
+        await change(page, 'Look', before);
+        await toLibrary(page);
+        await timersDrained(page);
+      }
+      const read = await waits[when](page);
+      await card(page, 'Early Book').click();
+      await read.held();
+      await change(page, 'Look', set);
+      await timersDrained(page);
+      await read.letGo();
+      await pageShown(page);
+      if (part) await topKept(page, 'Early Book', tops['Early Book']);
+      else await goes(page, 'Early Book', { ch: 'First', p: 1 });
+      await noWayBack(page);
+      await shows(page);
+      await jumpTo(page, 'First part');
+      await goes(page, 'Early Book', 'deep in the first');
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+// a search is of the book in hand, whole: its chapters are counted by its spine, not by the page of the book before
+test('an opening of a book finds a word of its last chapter searched for while its font is read, a book of one chapter opened before it', async ({ page }) => {
+  const errors = await start(page);
+  await importFiles(page, [epubFile(placesBook('Early Book'))], 1);
+  await importFiles(page, [epubFile({ title: 'Short Book', author: 'Stability', rawChapters: chapters(1, 3) })], 2);
+  await openBook(page, 'Short Book');
+  await toLibrary(page);
+  await timersDrained(page);
+  const read = await waits['its font is read'](page);
+  await card(page, 'Early Book').click();
+  await read.held();
+  await searchHit(page);
+  await goes(page, 'Early Book', 'deep in the third');
+  await read.letGo();
+  await goes(page, 'Early Book', 'deep in the third');
+  await noWayBack(page);
+  expect(errors).toEqual([]);
+});
 for (const [name, ask] of [
   ['a contents entry', page => jumpTo(page, 'Third part')],
   ['a print page', printPage],
