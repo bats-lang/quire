@@ -192,3 +192,37 @@ export const markedSheet = (name, mark) => ({
   head: `<link rel="stylesheet" type="text/css" href="${name}"/>`,
   file: { name, mediaType: 'text/css', data: Buffer.from(`/* ${mark} */ p { color: #123456; }\n`.repeat(5)) },
 });
+
+/** Holds the answer of the page's first read, from now on, of a stored book's record, until it is let go (quire#1541, keyword:
+    load-superseded): 'file' its EPUB, 'outside' the copy its styles are read from, 'annotations' its highlights. In the app the read is
+    the device's file, in a browser IndexedDB's. held waits until the read is asked for; letGo answers it, as if no such file were kept
+    with gone, and waits for the app's short timers. Later reads answer at once. */
+export async function holdStored(page, what, { gone = false } = {}) {
+  await page.evaluate(([what, gone]) => {
+    const [folder, store, letter] = { file: ['store', 'kv', 'b'], outside: ['outside', 'files', 'b'], annotations: ['store', 'kv', 'a'] }[what];
+    const isKey = key => new RegExp(`^${letter}[0-9a-f]{14}$`).test(key);
+    const read = (window.heldStored ??= {})[what] = { held: false, letGo: null };
+    const hold = answer => { read.held = true; read.letGo = answer; };
+    window.__deviceFilesHold = (go, { path }) => {
+      const [at, key] = String(path).split('/');
+      if (read.held || at !== folder || !isKey(key)) go();
+      else hold(() => { if (gone) window.__deviceFiles.delete(path); go(); });
+    };
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key);
+      if (read.held || this.name !== store || !isKey(key)) return request;
+      const own = Object.getOwnPropertyDescriptor(IDBRequest.prototype, 'onsuccess');
+      if (gone) Object.defineProperty(request, 'result', { value: undefined });
+      Object.defineProperty(request, 'onsuccess', { set(answer) { own.set.call(request, event => hold(() => answer.call(request, event))); } });
+      return request;
+    };
+  }, [what, gone]);
+  return {
+    held: () => page.waitForFunction(what => window.heldStored[what].held, what, { polling: 'raf' }),
+    letGo: async () => {
+      await page.evaluate(what => window.heldStored[what].letGo(), what);
+      await timersDrained(page);
+    },
+  };
+}

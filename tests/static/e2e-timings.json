@@ -1,5 +1,5 @@
 {
-  "source": "seconds of each e2e spec on a typical runner: the median over the e2e-timings artifacts (parallel.json, serial.json) of 14 successful check.yml runs (52001088891 to 52128968374, 2026-12-26 and 2026-12-27) of each test's time divided by its job's runner speed, summed for the spec; tests is the spec's entries in run 52128968374; narration, pathological-megabyte-held, pathological-paragraphs-held and reading-ruler-off are from the runs 52154009911 to 52179041106 of 2026-12-27, on the code and tests main has since quire#1556 and quire#1559; steps is what a group's job runs beside its specs: reading-tools' AddressSanitizer run, the median of the same runs (quire#1555, keyword: e2e balance)",
+  "source": "seconds of each e2e spec on a typical runner: the median over the e2e-timings artifacts (parallel.json, serial.json) of 14 successful check.yml runs (52001088891 to 52128968374, 2026-12-26 and 2026-12-27) of each test's time divided by its job's runner speed, summed for the spec; tests is the spec's entries in run 52128968374; narration, pathological-megabyte-held, pathological-paragraphs-held and reading-ruler-off are from the runs 52154009911 to 52179041106 of 2026-12-27, on the code and tests main has since quire#1556 and quire#1559; load-superseded.spec.js is from run 52367075004 (quire#1541, the tests it took out of stability.spec.js): its 279 tests took 1899 s there, scaled by 1.23, the recorded seconds of the 177 tests stability.spec.js kept over their 1056 s in that run; steps is what a group's job runs beside its specs: reading-tools' AddressSanitizer run, the median of the same runs (quire#1555, keyword: e2e balance)",
   "steps": {"reading-tools": 290},
   "specs": {
     "a11y.spec.js": {"tests": 15, "parallel": 160, "serial": 0},
@@ -47,6 +47,7 @@
     "library-grouping.spec.js": {"tests": 63, "parallel": 271, "serial": 0},
     "library-records.spec.js": {"tests": 153, "parallel": 1112, "serial": 0},
     "library.spec.js": {"tests": 174, "parallel": 650, "serial": 0},
+    "load-superseded.spec.js": {"tests": 279, "parallel": 2330, "serial": 0},
     "look.spec.js": {"tests": 60, "parallel": 40, "serial": 0},
     "math-fallbacks.spec.js": {"tests": 15, "parallel": 44, "serial": 0},
     "math-font.spec.js": {"tests": 15, "parallel": 49, "serial": 0},
