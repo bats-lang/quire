@@ -152,13 +152,20 @@ def e2e_shares(groups, timings, listed=None):
     return {group: 100 * mine / sum(weights.values()) for group, mine in weights.items()}
 
 
-def balance_problems(groups, timings, listed=None):
-    """What keeps the e2e groups from being level by the recorded times: a spec with none, a time with no spec, a group too heavy."""
+def recorded_problems(groups, timings):
+    """What keeps the record from naming the groups' specs: a spec with no time, a time with no spec."""
     members = {member for group in groups['e2e'].values() for member in group}
     found = [f'e2e: {member} has no time in tests/static/e2e-timings.json (add its tests and seconds from a run of it)'
              for member in sorted(members - set(timings['specs']))]
     found += [f'e2e: tests/static/e2e-timings.json has a time for {member}, which is in no group'
               for member in sorted(set(timings['specs']) - members)]
+    return found
+
+
+def balance_problems(groups, timings, listed):
+    """What keeps the e2e groups from being level by the recorded times and the tests the specs list now (`listed_counts`,
+    one answer for `balance`, `local` and CI's e2e step, quire#1577): a spec with none, a time with no spec, a group too heavy."""
+    found = recorded_problems(groups, timings)
     if found:
         return found
     return [f'e2e group {group} has {share:.1f}% of the recorded time, over the {E2E_SHARE_LIMIT}% one group may have: '
@@ -166,9 +173,28 @@ def balance_problems(groups, timings, listed=None):
             for group, share in sorted(e2e_shares(groups, timings, listed).items()) if share > E2E_SHARE_LIMIT]
 
 
-def balance(groups, timings):
-    """The `balance` command: each group's share, the heaviest one's last; 1 when it is over the limit."""
-    shares = sorted(e2e_shares(groups, timings).items(), key=lambda item: (-item[1], item[0]))
+def list_group(groups, group, run=None):
+    """playwright's `--list` report of one group's specs, run for the group alone (a spec that imports another test file cannot
+    be listed with it, stability-ruler.spec.js and stability.spec.js): (errors, {spec: tests it has now})."""
+    specs_list = ['e2e/' + member for member in groups['e2e'][group]]
+    report = json.loads((run or subprocess.run)(['npx', 'playwright', 'test', '--list', '--reporter=json'] + specs_list, cwd=ROOT,
+                            stdout=subprocess.PIPE, universal_newlines=True).stdout)
+    return report['errors'], listed_tests(report)
+
+
+def listed_counts(groups, run=None):
+    """{group: (errors, {spec: tests it has now})} of every e2e group, each listed on its own as CI's e2e step does (quire#1577)."""
+    return {group: list_group(groups, group, run) for group in sorted(groups['e2e'])}
+
+
+def listed_totals(by_group):
+    """{spec: tests it has now} over every group of `listed_counts`'s answer."""
+    return {spec: count for _, counts in by_group.values() for spec, count in counts.items()}
+
+
+def balance(groups, timings, listed):
+    """The `balance` command: each group's share by the listed test counts, the heaviest one's last; 1 when it is over the limit."""
+    shares = sorted(e2e_shares(groups, timings, listed).items(), key=lambda item: (-item[1], item[0]))
     for group, share in shares:
         print(f'{share:5.1f}% {group}')
     over = shares[0][1] > E2E_SHARE_LIMIT
@@ -524,16 +550,15 @@ def run_e2e(groups, group, timings):
     the group too heavy (e2e balance, quire#1555), then gen-pwa test runs them."""
     members = groups['e2e'][group]
     specs_list = ['e2e/' + member for member in members]
-    report = json.loads(subprocess.run(['npx', 'playwright', 'test', '--list', '--reporter=json'] + specs_list, cwd=ROOT,
-                                       stdout=subprocess.PIPE, universal_newlines=True).stdout)
-    for error in report['errors']:
+    by_group = listed_counts(groups)
+    for error in by_group[group][0]:
         print(error.get('message', error))
-    listed = listed_tests(report)
+    listed = by_group[group][1]
     print(f'Total: {sum(listed.values())} tests in {len(listed)} files')
     if set(listed) != set(members):
         print(f"::error::the group's filters do not name exactly its {len(specs_list)} specs")
         return 1
-    found = balance_problems(groups, e2e_timings(), listed)
+    found = balance_problems(groups, e2e_timings(), listed_totals(by_group))
     if found:
         for problem in found:
             print(f'::error file=tests/static/e2e-timings.json::with the tests its specs have now, {problem}')
@@ -547,8 +572,11 @@ def main(arguments):
     with open(os.path.join(ROOT, 'tests', 'groups.json')) as groups_file:
         groups = json.load(groups_file)
     if arguments == ['balance'] and not problems(groups) and set(e2e_timings()['specs']) == set(specs()):
-        return balance(groups, e2e_timings())
-    found = problems(groups) + android_problems() + balance_problems(groups, e2e_timings())
+        return balance(groups, e2e_timings(), listed_totals(listed_counts(groups)))
+    found = problems(groups) + android_problems() + recorded_problems(groups, e2e_timings())
+    if arguments[:1] == ['local'] and not found:
+        # the listed counts, as CI's e2e step weighs them (quire#1577): a pull request that adds tests to a spec fails here as there
+        found = balance_problems(groups, e2e_timings(), listed_totals(listed_counts(groups)))
     if found:
         for problem in found:
             print(f'::error file=tests/groups.json::{problem}')
