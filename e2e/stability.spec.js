@@ -832,6 +832,7 @@ test('a jump to a chapter that cannot be read, still read when the book\'s openi
   await clickControl(page, 'Contents');
   await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Third', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.damaged.held)).toBe(1);
+  // letGo answers once the opening's read has been delivered and its chain has ended, the jump's damaged data still held: the opening ends first
   await loads.letGo('Slow first');
   await page.evaluate(() => window.damaged.release());
   await expect(cards(page).first()).toBeVisible();
