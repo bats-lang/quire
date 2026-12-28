@@ -308,3 +308,12 @@ status toast (`edge-status`, `role=status`). Every way of turning ends in
   drops a shown edge and must not type-check; `accept/book-edge-ended` is its control.
 * **Tests**: `e2e/page-turn.spec.js` ("The book's edge"), every project, with and
   without less motion: key, tap and button, a swipe, a repeated refusal, right to left.
+
+## A jump that ends without landing hands the jump under way back (quire#1570, keyword: jump-handed-back)
+
+A jump to a part whose chapter waits on its style sheet is overtaken by a later jump that fails: the later one ended the jump under way
+(`_jump_open`), so a page turned, a size changed or a search hit marked afterwards did not reach the earlier jump, whose chapter was still in
+the page. `_jump_land` is the one place a jump ends, and it counts the jumps begun and not ended (`_jump_pending`): a jump that lands ends every
+earlier one with it (`_jump_floor`, the token below which an end is ignored); one that does not (failed, or taken over) leaves the jump open for the
+earlier ones, and the last of them to end takes what the reader asked for meanwhile and ends it. A search hit is marked when its chapter is the
+page's (`_load_lands`), not only when its own load showed it, so the order of the failure and the sheet does not matter. Tests: `e2e/load-superseded.spec.js`.
