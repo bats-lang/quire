@@ -106,6 +106,10 @@ usage:
                                        check, then print that group's
                                        members, one per line (e2e specs
                                        as paths from the checkout's root)
+  scripts/ci-groups.py balance         print each e2e group's share of the recorded time
+                                       (tests/static/e2e-timings.json) and the heaviest one's, and
+                                       fail when that is over E2E_SHARE_LIMIT (quire#1555, keyword:
+                                       e2e balance); no clock is read, so one commit has one answer
   scripts/ci-groups.py e2e <group> <timings-dir>
                                        check that playwright's filters name exactly
                                        the group's specs (#1202), then run them
@@ -123,6 +127,53 @@ import sys
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import affected as selection  # noqa: E402  (which specs and members a change can affect, #619)
+
+
+# e2e balance (quire#1555): percent of the recorded time one e2e group may have. Ten equal groups have 10 each; perf and the
+# settings groups are lighter by their own rules, so the levelled groups' heaviest has 12.3. One percent is about 1.7 minutes.
+E2E_SHARE_LIMIT = 13.0
+E2E_WORKERS = 4  # gen-pwa test's workers on CI's runner: the @serial tests run on one, so they weigh this much more
+
+
+def e2e_timings():
+    """The recorded seconds and test count of each e2e spec (tests/static/e2e-timings.json)."""
+    with open(os.path.join(ROOT, 'tests', 'static', 'e2e-timings.json')) as timings_file:
+        return json.load(timings_file)
+
+
+def e2e_shares(groups, timings, listed=None):
+    """{group: percent of the recorded time}; a spec that lists more tests than were recorded (`listed`, {spec: count})
+    weighs as much more."""
+    def weight(member):
+        spec = timings['specs'][member]
+        return (spec['parallel'] / E2E_WORKERS + spec['serial']) * max(1, (listed or {}).get(member, 0) / spec['tests'])
+    weights = {group: timings['steps'].get(group, 0) + sum(weight(member) for member in members)
+               for group, members in groups['e2e'].items()}
+    return {group: 100 * mine / sum(weights.values()) for group, mine in weights.items()}
+
+
+def balance_problems(groups, timings, listed=None):
+    """What keeps the e2e groups from being level by the recorded times: a spec with none, a time with no spec, a group too heavy."""
+    members = {member for group in groups['e2e'].values() for member in group}
+    found = [f'e2e: {member} has no time in tests/static/e2e-timings.json (add its tests and seconds from a run of it)'
+             for member in sorted(members - set(timings['specs']))]
+    found += [f'e2e: tests/static/e2e-timings.json has a time for {member}, which is in no group'
+              for member in sorted(set(timings['specs']) - members)]
+    if found:
+        return found
+    return [f'e2e group {group} has {share:.1f}% of the recorded time, over the {E2E_SHARE_LIMIT}% one group may have: '
+            'move a spec to a lighter group (`scripts/ci-groups.py balance` prints them)'
+            for group, share in sorted(e2e_shares(groups, timings, listed).items()) if share > E2E_SHARE_LIMIT]
+
+
+def balance(groups, timings):
+    """The `balance` command: each group's share, the heaviest one's last; 1 when it is over the limit."""
+    shares = sorted(e2e_shares(groups, timings).items(), key=lambda item: (-item[1], item[0]))
+    for group, share in shares:
+        print(f'{share:5.1f}% {group}')
+    over = shares[0][1] > E2E_SHARE_LIMIT
+    print(f"{'over' if over else 'ok'}: the heaviest e2e group, {shares[0][0]}, has {shares[0][1]:.1f}% of the recorded time (limit {E2E_SHARE_LIMIT}%)")
+    return 1 if over else 0
 
 
 def specs():
@@ -461,16 +512,31 @@ def write_plan(groups, base, full, event=None, queue_passed=False):
     return 0
 
 
-def run_e2e(members, timings):
-    """The `e2e` command (#1202): the group's filters must name exactly its specs, then gen-pwa test runs them."""
+def listed_tests(report):
+    """{spec: how many tests it has} of playwright's JSON report of `--list`, by the file the run was given."""
+    def count(suite):
+        return sum(len(spec['tests']) for spec in suite.get('specs', [])) + sum(count(inner) for inner in suite.get('suites', []))
+    return {suite['file']: count(suite) for suite in report['suites']}
+
+
+def run_e2e(groups, group, timings):
+    """The `e2e` command (#1202): the group's filters must name exactly its specs, and the tests they have now must not make
+    the group too heavy (e2e balance, quire#1555), then gen-pwa test runs them."""
+    members = groups['e2e'][group]
     specs_list = ['e2e/' + member for member in members]
-    listed = subprocess.run(['npx', 'playwright', 'test', '--list'] + specs_list, cwd=ROOT,
-                            stdout=subprocess.PIPE, universal_newlines=True).stdout.splitlines()
-    last = listed[-1] if listed else ''
-    print(last)
-    # playwright says `in 1 file` for one spec and `in N files` for more (a group of one spec, perf, is the first)
-    if not last.endswith(f' in {len(specs_list)} file' + ('' if len(specs_list) == 1 else 's')):
+    report = json.loads(subprocess.run(['npx', 'playwright', 'test', '--list', '--reporter=json'] + specs_list, cwd=ROOT,
+                                       stdout=subprocess.PIPE, universal_newlines=True).stdout)
+    for error in report['errors']:
+        print(error.get('message', error))
+    listed = listed_tests(report)
+    print(f'Total: {sum(listed.values())} tests in {len(listed)} files')
+    if set(listed) != set(members):
         print(f"::error::the group's filters do not name exactly its {len(specs_list)} specs")
+        return 1
+    found = balance_problems(groups, e2e_timings(), listed)
+    if found:
+        for problem in found:
+            print(f'::error file=tests/static/e2e-timings.json::with the tests its specs have now, {problem}')
         return 1
     os.makedirs(timings, exist_ok=True)
     return subprocess.run([os.path.join(ROOT, 'dist', 'debug', 'gen-pwa'), 'test', '--timings', timings, '--',
@@ -480,7 +546,9 @@ def run_e2e(members, timings):
 def main(arguments):
     with open(os.path.join(ROOT, 'tests', 'groups.json')) as groups_file:
         groups = json.load(groups_file)
-    found = problems(groups) + android_problems()
+    if arguments == ['balance'] and not problems(groups) and set(e2e_timings()['specs']) == set(specs()):
+        return balance(groups, e2e_timings())
+    found = problems(groups) + android_problems() + balance_problems(groups, e2e_timings())
     if found:
         for problem in found:
             print(f'::error file=tests/groups.json::{problem}')
@@ -532,7 +600,7 @@ def main(arguments):
         print('\n'.join(prefix + member for member in groups[kind][group]))
         return 0
     if len(arguments) == 3 and arguments[0] == 'e2e' and arguments[1] in groups['e2e']:
-        return run_e2e(groups['e2e'][arguments[1]], arguments[2])
+        return run_e2e(groups, arguments[1], arguments[2])
     print(__doc__.split('usage:')[1], file=sys.stderr)
     return 2
 
