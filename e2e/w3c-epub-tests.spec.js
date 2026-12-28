@@ -7,7 +7,8 @@
 // which failures are next).
 
 import { test, expect } from './fixtures.js';
-import { w3cBooks, W3C_TEXT } from './w3c-books.js';
+import { w3cBooks, JXL_BROKEN_TEXT, W3C_TEXT } from './w3c-books.js';
+import { holdTexts } from './quiet.js';
 import {
   start, rawFile, importFiles, importInput, openBook, bookPage, cards, visibleText, expectBannerSaysWhatToDo, clickControl, dialog, openReadingSettings, readingSettings, card, quiet, place, indicator, pinLocalHour,
 } from './helpers.js';
@@ -194,6 +195,28 @@ test('pub-cmt-jxl (must): the fallback of a JPEG XL image is drawn when a jump t
   await card(page, 'Broken JPEG XL image, unclosed chapter').click();
   await expect(page.getByRole('alert')).toContainText('Chapter 2 of this book could not be read');
   await expect.poll(() => drawnWidths(page)).toEqual({ 'Broken with a fallback': 32 });
+});
+
+test('pub-cmt-jxl (must): a JPEG XL picture whose file is still being read keeps its fallback for when the engine fails to draw it (quire#1550)', async ({ page }) => {
+  await start(page);
+  const texts = await holdTexts(page, [JXL_BROKEN_TEXT]);
+  // the element fails on its empty source before it has the file: heard here after the app has (its listener is the first)
+  await page.evaluate(() => {
+    window.failedEmpty = new Promise(resolve => {
+      document.addEventListener('error', ({ target }) => { if (target.alt === 'Broken with a fallback') resolve(); }, { capture: true });
+    });
+  });
+  await readW3cBook(page, 'jxl-broken-deflated', 'Broken JPEG XL image, compressed');
+  await texts.held(JXL_BROKEN_TEXT);
+  await page.evaluate(() => window.failedEmpty);
+  await texts.letGo(JXL_BROKEN_TEXT);
+  await expect.poll(() => drawnWidths(page)).toEqual({ 'Broken with a fallback': 32 });
+});
+
+test('pub-cmt-jxl (must): a JPEG XL image the book lacks, or whose file cannot be read, is replaced by its manifest fallback (quire#1550)', async ({ page }) => {
+  await start(page);
+  await readW3cBook(page, 'jxl-unreadable', 'Unreadable JPEG XL images');
+  await expect.poll(() => drawnWidths(page)).toEqual({ 'Missing with a fallback': 32, 'Damaged with a fallback': 32 });
 });
 
 test('pub-cmt-jxl (must): a JPEG XL cover is drawn on the book\'s card', async ({ page }) => {

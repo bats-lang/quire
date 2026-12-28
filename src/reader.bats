@@ -4810,10 +4810,17 @@ fn _image_fallbacks_put (new_cell: image_fallbacks_cell): void = let
   val+ ~ImageFallbacksCell(old) = cell
 in image_fallbacks_free(old) end
 
-(* A path of a book's entry, kept; none when there is none *)
-datavtype kept_path =
-  | {l:agz}{path_len:pos | path_len < 65536} KeptPath of ($A.arr(byte, l, path_len), int path_len)
-  | NoKeptPath of ()
+(* A path of a book's entry, kept; none when there is none. The index is how many are kept *)
+datavtype path_kept(int) =
+  | {l:agz}{path_len:pos | path_len < 65536} KeptPath(1) of ($A.arr(byte, l, path_len), int path_len)
+  | NoKeptPath(0) of ()
+
+vtypedef kept_path = [kept:nat] path_kept(kept)
+
+fn kept_path_free (kept: kept_path): void =
+  case+ kept of
+  | ~KeptPath(path, _) => $A.free<byte>(path)
+  | ~NoKeptPath() => ()
 
 (* Whether the first len bytes of the array and of the borrowed path are
    the same, from byte i *)
@@ -4872,55 +4879,17 @@ in release_bytes(mime_frozen, mime_bytes) end
    (_facing_drop; keyword: late-file, spread-in-place) *)
 fn _node_awaited (node: int, generation: int): bool = if !_shown_generation = generation then node < !_content_count else false
 
-(* A content node's image, the entry named path[0, path_len) of the book's
-   file_size-byte file (book serial): shown now when it is stored, once decompressed when it
-   is deflated (unless the chapter of load generation is no longer in the page);
-   not at all when it is missing *)
-fn _show_image_entry {file_size:pos}{node:nat}{l:agz}{path_len:pos}
-  (serial: int, file_size: int file_size, node: int node, in_viewer: bool, generation: int,
-   path: !$A.borrow(byte, l, path_len), path_len: int path_len): void = let
-  val mime = mime_of(path, path_len)
-in
-  case+ book_zip_read(serial, file_size, path, path_len) of
-  | ~ZipMissing() => ()
-  | ~ZipGot(owner, compressed, compressed_size, method, _, _, _) =>
-    case+ method of
-    | $Z.Stored() => let
-      val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
-      val () = _set_src(node, in_viewer, compressed_bytes, compressed_size, mime)
-      val () = (if in_viewer then () else _copy_stale())
-      val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-    in piece_free(owner, $A.thaw<byte>(compressed_frozen)) end
-    | $Z.Deflated() => let
-      val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
-      val decompressing = decompress(compressed_bytes, compressed_size, zip_compression(method))
-      val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
-      val () = piece_free(owner, $A.thaw<byte>(compressed_frozen))
-    in
-      (* an image that cannot be read stays empty, as a browser leaves an
-         image it cannot load: a book's images are decorative (alt="") *)
-      $P.finish<decompressed>(decompressing, llam(inflated) =>
-        case+ take_decompressed(inflated) of
-        | ~NoContentBytes() => ()
-        | ~ContentBytes(content_owner, content, content_len) => let
-            val @(content_frozen, content_bytes) = $A.freeze<byte>(content)
-            val awaited = (if in_viewer then !_shown_generation = generation else _node_awaited(node, generation)): bool
-            val () = (if awaited then _set_src(node, in_viewer, content_bytes, content_len, mime) else ())
-            val () = (if in_viewer then () else if awaited then _copy_stale() else ())
-            val () = $A.drop<byte>(content_frozen, content_bytes)
-          in piece_free(content_owner, $A.thaw<byte>(content_frozen)) end)
-    end
-end
-
 (* The images the engine draws whose manifest item has a fallback (JPEG XL,
    quire#1061), while the engine may still fail to draw them:
    each one's book (serial, size), content node (0 for the viewer's) and
    whether it is the viewer's, the load whose chapter it belongs to, and the path
    of the fallback's entry. Bridge tells the app which image the engine failed
    to draw, by its element's id (image_error); the fallback is then shown
-   (_retry_show). An entry is taken out when its image is shown again or
-   fails, so a fallback that fails too is not tried again, and all of them are
-   dropped with the chapter *)
+   (_retry_show). An entry is there from the moment its element has the image's
+   file (_file_shown), so the element failing before, on its empty source, is
+   not taken for the file's failure (quire#1550), and is taken out when its
+   image is shown again or fails, so a fallback that fails too is not tried
+   again; all of them are dropped with the chapter *)
 datavtype image_retries(int) =
   | image_retries_nil(0) of ()
   | {count:nat}{file_size:pos}{node:nat}{l:agz}{path_len:pos | path_len < 65536}
@@ -5013,6 +4982,69 @@ in
   _image_retries_put(ImageRetriesCell(image_retries_cons(serial, file_size, node, in_viewer, generation, target, target_len, entries)))
 end
 
+(* A content node's image (or the viewer's) is given its file, the n bytes of data, of type mime: from now on a failure of the
+   element is the file's, so the fallback, when it has one, is kept for it (_retry_show) *)
+fn _file_shown {file_size:pos}{node:nat}{l:agz}{n:pos}{mime_len:pos | mime_len <= 24}
+  (serial: int, file_size: int file_size, node: int node, in_viewer: bool, generation: int,
+   fallback: kept_path, data: !$A.borrow(byte, l, n), n: int n, mime: string mime_len): void = let
+  val () = _set_src(node, in_viewer, data, n, mime)
+  val () = _retry_forget(node, in_viewer)
+  val () = (case+ fallback of
+    | ~NoKeptPath() => ()
+    | ~KeptPath(target, target_len) => _retry_keep(serial, file_size, node, in_viewer, generation, target, target_len))
+in if in_viewer then () else _copy_stale() end
+
+(* A content node's image, the entry named path[0, path_len) of the book's
+   file_size-byte file (book serial): shown now when it is stored, once decompressed when it
+   is deflated (unless the chapter of load generation is no longer in the page);
+   when it is missing or cannot be read, its fallback is shown in its place, or nothing when it has none *)
+fun _show_image_entry {file_size:pos}{node,kept:nat}{l:agz}{path_len:pos} .<kept, 1>.
+  (serial: int, file_size: int file_size, node: int node, in_viewer: bool, generation: int,
+   fallback: path_kept(kept), path: !$A.borrow(byte, l, path_len), path_len: int path_len): void = let
+  val mime = mime_of(path, path_len)
+in
+  case+ book_zip_read(serial, file_size, path, path_len) of
+  | ~ZipMissing() => _show_fallback(serial, file_size, node, in_viewer, generation, fallback)
+  | ~ZipGot(owner, compressed, compressed_size, method, _, _, _) =>
+    case+ method of
+    | $Z.Stored() => let
+      val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
+      val () = _file_shown(serial, file_size, node, in_viewer, generation, fallback, compressed_bytes, compressed_size, mime)
+      val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
+    in piece_free(owner, $A.thaw<byte>(compressed_frozen)) end
+    | $Z.Deflated() => let
+      val @(compressed_frozen, compressed_bytes) = $A.freeze<byte>(compressed)
+      val decompressing = decompress(compressed_bytes, compressed_size, zip_compression(method))
+      val () = $A.drop<byte>(compressed_frozen, compressed_bytes)
+      val () = piece_free(owner, $A.thaw<byte>(compressed_frozen))
+    in
+      $P.finish<decompressed>(decompressing, llam(inflated) => let
+        val awaited = (if in_viewer then !_shown_generation = generation else _node_awaited(node, generation)): bool
+        val fallback = (if awaited then fallback else let val () = kept_path_free(fallback) in NoKeptPath() end): [left:nat | left <= kept] path_kept(left)
+      in
+        case+ take_decompressed(inflated) of
+        | ~NoContentBytes() => _show_fallback(serial, file_size, node, in_viewer, generation, fallback)
+        | ~ContentBytes(content_owner, content, content_len) => let
+            val @(content_frozen, content_bytes) = $A.freeze<byte>(content)
+            val () = (if awaited then _file_shown(serial, file_size, node, in_viewer, generation, fallback, content_bytes, content_len, mime)
+              else kept_path_free(fallback))
+            val () = $A.drop<byte>(content_frozen, content_bytes)
+          in piece_free(content_owner, $A.thaw<byte>(content_frozen)) end
+      end)
+    end
+end
+
+(* The fallback of a content node's image (or the viewer's) whose file cannot be drawn; with none, it stays empty, as a
+   browser leaves an image it cannot load: a book's images are decorative (alt="") *)
+and _show_fallback {file_size:pos}{node,kept:nat} .<kept, 0>.
+  (serial: int, file_size: int file_size, node: int node, in_viewer: bool, generation: int, fallback: path_kept(kept)): void =
+  case+ fallback of
+  | ~NoKeptPath() => ()
+  | ~KeptPath(target, target_len) => let
+      val @(target_frozen, target_bytes) = $A.freeze<byte>(target)
+      val () = _show_image_entry(serial, file_size, node, in_viewer, generation, NoKeptPath(), target_bytes, target_len)
+    in release_bytes(target_frozen, target_bytes) end
+
 (* The engine failed to draw the image whose element's id is id[0, id_len):
    its fallback is shown, when one is kept for it and the chapter it belongs
    to is still in the page *)
@@ -5023,19 +5055,17 @@ fn _retry_show {l:agz}{id_len:pos | id_len <= 16} (id: !$A.arr(byte, l, id_len),
 in
   case+ found of
   | ~NoRetry() => ()
-  | ~RetryFound(serial, file_size, node, in_viewer, generation, path, path_len) => let
-      val @(path_frozen, path_bytes) = $A.freeze<byte>(path)
-      val () = (if !_shown_generation = generation then
-        _show_image_entry(serial, file_size, node, in_viewer, generation, path_bytes, path_len) else ())
-    in release_bytes(path_frozen, path_bytes) end
+  | ~RetryFound(serial, file_size, node, in_viewer, generation, path, path_len) =>
+    if !_shown_generation = generation then _show_fallback(serial, file_size, node, in_viewer, generation, KeptPath(path, path_len))
+    else $A.free<byte>(path)
 end
 
 (* A content node's image, the entry named path[0, path_len): or, when
    the manifest item of that entry is a type the reader does not show
    and its fallbacks lead to one it does, that fallback's entry. When the
    item is a type the engine draws and may fail to (JPEG XL, quire#1061),
-   the entry itself is shown, and the fallback only if the
-   engine fails to draw it (_retry_show) *)
+   the entry itself is shown, and the fallback only if it cannot
+   be read or the engine fails to draw it (_retry_show) *)
 fn _show_image {file_size:pos}{node:nat}{l:agz}{path_len:pos}
   (serial: int, file_size: int file_size, node: int node, in_viewer: bool, generation: int,
    path: !$A.borrow(byte, l, path_len), path_len: int path_len): void = let
@@ -5047,15 +5077,10 @@ fn _show_image {file_size:pos}{node:nat}{l:agz}{path_len:pos}
   val () = _image_fallbacks_put(cell)
 in
   case+ found of
-  | ~NoFallbackFound() => _show_image_entry(serial, file_size, node, in_viewer, generation, path, path_len)
+  | ~NoFallbackFound() => _show_image_entry(serial, file_size, node, in_viewer, generation, NoKeptPath(), path, path_len)
   | ~FallbackFound(target, target_len, drawn) =>
-    if drawn then let
-      val () = _show_image_entry(serial, file_size, node, in_viewer, generation, path, path_len)
-    in _retry_keep(serial, file_size, node, in_viewer, generation, target, target_len) end
-    else let
-      val @(target_frozen, target_bytes) = $A.freeze<byte>(target)
-      val () = _show_image_entry(serial, file_size, node, in_viewer, generation, target_bytes, target_len)
-    in release_bytes(target_frozen, target_bytes) end
+    if drawn then _show_image_entry(serial, file_size, node, in_viewer, generation, KeptPath(target, target_len), path, path_len)
+    else _show_fallback(serial, file_size, node, in_viewer, generation, KeptPath(target, target_len))
 end
 
 (* The engine failed to draw the image whose element's id the failed event
@@ -5088,7 +5113,7 @@ implement reader_image_failed (failed) =
    poster), the rank of the file in its chapter (where its src starts: a
    file earlier in the chapter wins, as a source earlier in the element does)
    and the URL, which is revoked when the chapter is left or the book is
-   closed (reader_media_close) *)
+   closed (reader_closing) *)
 datavtype media_urls(int) =
   | media_urls_nil(0) of ()
   | {count:nat}{node:nat}{l:agz}{url_len:pos | url_len < 2000}
@@ -5281,13 +5306,6 @@ implement reader_media_played (played) =
       val () = $BD.blob_free(blob)
       val () = notice_unexpected("playing audio or video", "listen_media_play", CaseNumbered("MediaPlayUnexpected", code), NoAnswer())
     in false end
-
-(* The book is closed: its media stop and their URLs are revoked *)
-#pub fn reader_media_close (): void
-
-implement reader_media_close () = let
-  val () = reader_media_pause()
-in _media_forget() end
 
 (* A media element's file that the book does not hold (or cannot be read) is said so
    in place: the element's accessible name, for its own file and, on the video, for its
@@ -9100,14 +9118,25 @@ in
   | ~ChapterGot(_, _, _, _, _, _, _, _, _) => $P.ret<int>(1)
 end
 
-(* A book is being opened: the loads of the one before are superseded from now on, not only once this one's first chapter is asked for, so what
-   they end as is not said, or gone to, in the book opened (keyword: load-superseded, quire#1538) *)
-#pub fn reader_opening (): void
-implement reader_opening () = let
-  (* the page left is of the book before: nothing is owed to it (keyword: spread-in-place) *)
+(* The book in the page is left, for another or for the library: its loads are superseded from now on, not only once the next book's first
+   chapter is asked for, so what they end as is not said, or gone to, and what they read is not the page's (keyword: load-superseded, late-file,
+   quire#1538, quire#1552) *)
+fn _book_left (): void = let
+  (* nothing is owed to the page left (keyword: spread-in-place) *)
   val () = !_facing_owed := false
   val () = _chapter_leave()
 in !_shown_generation := _load_begin() end
+
+(* A book is being opened *)
+#pub fn reader_opening (): void
+implement reader_opening () = _book_left()
+
+(* The book is closed: its media stop and their URLs are revoked, and nothing still being read makes another *)
+#pub fn reader_closing (): void
+implement reader_closing () = let
+  val () = _book_left()
+  val () = reader_media_pause()
+in _media_forget() end
 
 (* A book opened at the place it was left (as reader_goto shows it):
    showing it there is no move of the reader's, so it is not dated. A
