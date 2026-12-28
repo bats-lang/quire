@@ -223,6 +223,7 @@
       "reject/aloud-placement-unmatched",
       "reject/look-of-unmatched",
       "reject/back-forged-proof",
+      "reject/place-in-hand-not-asked",
       "reject/bytes-from-other-cells",
       "reject/cfi-written-unmatched",
       "reject/codec-crc-omitted",

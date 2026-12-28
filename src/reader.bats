@@ -1926,6 +1926,16 @@ implement reader_contents_list () = let
   (* the Pages tab only for a book that lists its print pages *)
 in ui_show("pages-tab", toc_pages_count() > 0) end
 
+(* What is listed over the page of the book in hand, listed again: its annotations have been read since, or its contents, which name their chapters
+   (keyword: load-superseded, quire#1541) *)
+fn _lists_again (): void =
+  if layer_is_open(LContents()) then let
+    val () = reader_contents_list()
+    val () = annot_render_bookmarks()
+  in reader_annotation_places() end
+  else if layer_is_open(LAnnotations()) then let val () = annot_render() in reader_annotation_places() end
+  else ()
+
 (* The search's number: a new search makes the one before it stop *)
 val _search_generation = ref<int>(0)
 
@@ -7352,7 +7362,7 @@ fn _book_parts (serial: int): $P.promise(spine_built, $P.Chained) =
     | SpineBuilt() =>
       if serial <> book_serial() then $P.ret<spine_built>(SpineNotBuilt())
       else $P.and_then<int><spine_built>(toc_build(serial), llam(_) => let
-        val () = (if layer_is_open(LContents()) then reader_contents_list() else ())
+        val () = _lists_again()
       in $P.and_then<int><spine_built>(_font_load(serial), llam(_) => $P.ret<spine_built>(SpineBuilt())) end))
 
 (* A load begins: those before it are superseded. Its generation *)
@@ -9284,7 +9294,9 @@ fn _annotations_late (): void =
    at its first chapter. asked is reader_book_in_hand's count as the book came into the book cell: a place asked for since is the one gone to
    (keyword: load-superseded, quire#1541) *)
 #pub fun reader_open_at (asked: int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool): $P.promise(load_outcome, $P.Chained)
-implement reader_open_at (asked, chapter, page, pages, anchor, unread) =
+implement reader_open_at (asked, chapter, page, pages, anchor, unread) = let
+  val () = _lists_again()
+in
   if asked <> !_place_asked then let val () = _annotations_late() in $P.ret<load_outcome>(ChapterSuperseded()) end
   else let
   val () = !_dating := false
@@ -9306,6 +9318,7 @@ in
   else case+ _place_of_kept() of
     | ~OtherBook() => $P.ret<load_outcome>(ChapterSuperseded())
     | ~OwnPlace(own) => _goto(own, chapter, page, anchor)
+end
 end
 
 (* Jumps to a row of the contents list, remembering where the reader
