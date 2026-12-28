@@ -533,21 +533,26 @@ fn _first_chapter {count:nat} (entries: !toc(count)): int =
       prval () = fold@(entries)
     in chapter end
 
-(* The book whose entries are kept (book_serial); 0 before any *)
-val _toc_serial = ref<Int>(0)
+(* The book whose entries, print pages and start are kept (book_serial); 0 before any *)
+val _toc_serial = ref<int>(0)
 
-#pub fn toc_serial (): Int
-implement toc_serial () = !_toc_serial
+(* Book serial is in hand: those kept of another go, so what is listed is its own, or nothing until its contents are read (keyword:
+   load-superseded, quire#1541) *)
+#pub fn toc_of_book (serial: int): void
+implement toc_of_book (serial) =
+  if serial = !_toc_serial then ()
+  else let
+    val () = !_toc_serial := serial
+    val () = _contents_put(TocCell(toc_nil(), 0))
+    val () = _pages_put(TocCell(toc_nil(), 0))
+  in _start_put(TocCell(toc_nil(), 0)) end
 
 (* Reads the entries of book serial from the document toc_locate found;
    the promise resolves with their count (0 when there is none) *)
-#pub fn toc_build (serial: Int): $P.promise(int, $P.Chained)
+#pub fn toc_build (serial: int): $P.promise(int, $P.Chained)
 
 implement toc_build (serial) = let
-  val () = !_toc_serial := serial
-  val () = _contents_put(TocCell(toc_nil(), 0))
-  val () = _pages_put(TocCell(toc_nil(), 0))
-  val () = _start_put(TocCell(toc_nil(), 0))
+  val () = toc_of_book(serial)
 in
   case+ _source_take() of
   | ~TocNone() => $P.ret<int>(0)
@@ -751,7 +756,7 @@ fun _chapter_rows {i,chapter_count:nat} .<max(chapter_count - i, 0)>. (i: int i,
   in _chapter_rows(i + 1, chapter_count, current) end
 
 (* Fills the contents list: the book's entries, the reader being in
-   chapter chapter (from 0) of its chapter_count; one row per chapter
+   chapter chapter (from 0; -1 for none) of its chapter_count; one row per chapter
    when the book has no entries *)
 #pub fn toc_render {chapter_count:nat} (chapter: int, chapter_count: int chapter_count): void
 
@@ -760,7 +765,7 @@ implement toc_render (chapter, chapter_count) = let
   val () = ui_list("contents-list", "contents-items", "toclist")
   val cell = _contents_take()
   val+ @TocCell(entries, count) = cell
-  val current = _current(entries, chapter, 0, ~1)
+  val current = (if chapter < 0 then ~1 else _current(entries, chapter, 0, ~1)): int
   val () = (if count > 0 then _rows(entries, 0, current, 0, 0, 0, 0) else _chapter_rows(0, chapter_count, chapter))
   prval () = fold@(cell)
 in _contents_put(cell) end

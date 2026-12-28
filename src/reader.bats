@@ -1858,42 +1858,51 @@ fn _load_standing (generation: int): load_standing =
 val _place_asked = ref<int>(0)
 
 (* The book whose chapter was last put in the page (book_serial); 0 before any *)
-val _page_serial = ref<Int>(0)
+val _page_serial = ref<int>(0)
 
-(* A place of the book in hand: the book the place is of and the book in hand, one number by the type, so it is made only where the two are
-   compared (_place_if_of), or of the book in hand alone. A chapter is loaded, and the page moved, only with one, so a way to move the page that does not
-   ask whose page it is does not compile (keyword: load-superseded, quire#1541) *)
-typedef own_place = [serial:int] @(int serial, int serial)
+(* The book whose contents, annotations, search's hits and places jumped from are kept (book_serial): reader_book_in_hand lets go of those of the
+   one before; 0 before any *)
+val _kept_serial = ref<int>(0)
+
+(* own_place says that a place asked for is one of the book in hand. Its constructor is seen only here, so _place_if_of, which compares the two
+   books, is all that makes one: elsewhere it does not compile. A chapter is loaded only with one, so neither does a way to load one that does not
+   ask. The page turned within the chapter in it (_show_page, _show_target, _show_kept) takes none: a move of the reader's asked first
+   (_reader_moved), and a layout, the end of a load and the sentence read aloud ask for no place (keyword: load-superseded, quire#1541) *)
+local
+datatype place_in_hand = PlaceInHand of ()
+in
+
+typedef own_place = place_in_hand
 
 datavtype place_answer =
   | OwnPlace of own_place
   | OtherBook of ()
 
 (* Whether what is of book serial is of the book in hand *)
-fn _place_if_of (serial: Int): place_answer = let
-  val in_hand = book_serial()
-in if serial = in_hand then OwnPlace(@(serial, in_hand)) else OtherBook() end
+fn _place_if_of (serial: int): place_answer =
+  if serial = book_serial() then OwnPlace(PlaceInHand()) else OtherBook()
 
-(* A place that is only ever of the book in hand *)
-fn _place_in_hand (): own_place = let val in_hand = book_serial() in @(in_hand, in_hand) end
+end
 
 (* The page is of the book in hand: until an opened book's first chapter is put in it, it is the book's before it *)
 fn _place_of_page (): place_answer = _place_if_of(!_page_serial)
 
 fn _page_of_book (): bool = case+ _place_of_page() of ~OwnPlace(_) => true | ~OtherBook() => false
 
-(* What a place asked for is taken from: the page shown (its links, notes, pages, and the scrubber, which counts from it), the contents and print
-   pages listed, or what is only ever of the book in hand (its annotations, its search's hits, the places jumped from, another device's place) *)
-datatype place_from = FromPage | FromContents | FromBook
+(* What is kept is of the book in hand, once that is said to be (reader_book_in_hand) *)
+fn _place_of_kept (): place_answer = _place_if_of(!_kept_serial)
 
-(* A place is asked for: whether it is one of the book in hand, and then counted. Until an opened book's own page and contents are there, those
-   shown are the book's before it: what is asked for from them is no place of the opened book, which goes to its own. Every move and
+(* What a place asked for is taken from: the page shown (its links, notes, pages, and the scrubber, which counts from it), or what is kept of the
+   book in hand (its contents and print pages, its annotations, its search's hits, the places jumped from, another device's place) *)
+datatype place_from = FromPage | FromBook
+
+(* A place is asked for: whether it is one of the book in hand, and then counted. Until an opened book's own page is there, the one shown is the
+   book's before it: what is asked for from it is no place of the opened book, which goes to its own. Every move and
    jump of the reader's asks here first, and goes only when it is (keyword: load-superseded, quire#1541) *)
 fn _place_ask (from: place_from): place_answer = let
   val answer = (case+ from of
     | FromPage() => _place_of_page()
-    | FromContents() => _place_if_of(toc_serial())
-    | FromBook() => OwnPlace(_place_in_hand())): place_answer
+    | FromBook() => _place_of_kept()): place_answer
   val () = (case+ answer of
     | OwnPlace(_) => !_place_asked := !_place_asked + 1
     | OtherBook() => ())
@@ -1906,6 +1915,16 @@ fn _chapters_in_hand (): Nat =
   | ~ChaptersUnknown() => 0
   | ~ChapterNone(chapter_count) => chapter_count
   | ~ChapterGot(_, _, _, _, _, _, _, _, chapter_count) => chapter_count
+
+(* The contents of the book in hand, listed: its entries, or a row for each of its chapters; none until they are read. The one the reader is in is
+   marked once the page is the book's (keyword: load-superseded, quire#1541) *)
+#pub fn reader_contents_list (): void
+implement reader_contents_list () = let
+  val chapter = (if ~_page_of_book() then ~1
+    else case+ reading_get() of @(_, _, chapter, _) => (if chapter > 0 then chapter - 1 else 0)): Int
+  val () = toc_render(chapter, _chapters_in_hand())
+  (* the Pages tab only for a book that lists its print pages *)
+in ui_show("pages-tab", toc_pages_count() > 0) end
 
 (* The search's number: a new search makes the one before it stop *)
 val _search_generation = ref<int>(0)
@@ -7095,7 +7114,7 @@ end
 
 (* Shows chapter chapter_index of book serial, from its chapters, its
    overlay's clips matched to its content nodes as they are made *)
-fn _chapter_render {chapter_index:nat} (serial: Int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
+fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
   case+ book_chapter_get(serial, chapter_index) of
   | ~ChaptersUnknown() => $P.ret<load_outcome>(SpineNotRead())
   | ~ChapterNone(chapter_count) => let
@@ -7317,7 +7336,7 @@ fn _sizes_load {chapter_index:nat} (serial: int, chapter_index: int chapter_inde
 
 (* Shows chapter chapter_index of book serial: its publisher's sizes first, then
    the chapter *)
-fn _chapter_open {chapter_index:nat} (serial: Int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
+fn _chapter_open {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
   $P.and_then<measured><load_outcome>(_sizes_load(serial, chapter_index, generation), llam(_) =>
     case+ _load_standing(generation) of
     | LoadLatest() => _chapter_render(serial, chapter_index, generation)
@@ -7326,14 +7345,15 @@ fn _chapter_open {chapter_index:nat} (serial: Int, chapter_index: int chapter_in
 
 (* The parts of book serial its chapters are shown with: its spine, contents and fonts. SpineNotBuilt also when another book was
    opened while the spine was measured: what the contents and the fonts are then found from is that book's *)
-fn _book_parts (serial: Int): $P.promise(spine_built, $P.Chained) =
+fn _book_parts (serial: int): $P.promise(spine_built, $P.Chained) =
   $P.and_then<spine_built><spine_built>(_spine_build(serial), llam(built) =>
     case+ built of
     | SpineNotBuilt() => $P.ret<spine_built>(SpineNotBuilt())
     | SpineBuilt() =>
       if serial <> book_serial() then $P.ret<spine_built>(SpineNotBuilt())
-      else $P.and_then<int><spine_built>(toc_build(serial), llam(_) =>
-        $P.and_then<int><spine_built>(_font_load(serial), llam(_) => $P.ret<spine_built>(SpineBuilt()))))
+      else $P.and_then<int><spine_built>(toc_build(serial), llam(_) => let
+        val () = (if layer_is_open(LContents()) then reader_contents_list() else ())
+      in $P.and_then<int><spine_built>(_font_load(serial), llam(_) => $P.ret<spine_built>(SpineBuilt())) end))
 
 (* A load begins: those before it are superseded. Its generation *)
 fn _load_begin (): int = let
@@ -8229,15 +8249,16 @@ in if kind = 1 then _relayout(false) else if kind = 2 then _relayout_for_bars() 
    (a relayout may begin a jump of its own, whose landing the move is for, so the move is told last). page >= 0 is the page
    of a Home or an End, -1 a move on or back by delta pages. Answers the place it moves from: the page of the book before the one in
    hand does not move (_place_ask), and is put back where a drag held it *)
-fn _reader_moved (page: Int, delta: Int): place_answer =
-  case+ _place_ask(FromPage()) of
-  | ~OtherBook() => let val () = _turn_return() in OtherBook() end
-  | ~OwnPlace(own) => let
-      val () = !_part_wanted := ~1
-      val () = _relayout_now()
-      val () = !_anchor_kept := ~1
-      val () = _jump_note(page, delta)
-    in OwnPlace(own) end
+fn _reader_moved (page: Int, delta: Int): place_answer = let
+  val answer = _place_ask(FromPage())
+  val () = (case+ answer of
+    | OtherBook() => _turn_return()
+    | OwnPlace(_) => let
+        val () = !_part_wanted := ~1
+        val () = _relayout_now()
+        val () = !_anchor_kept := ~1
+      in _jump_note(page, delta) end)
+in answer end
 
 (* ============================================================
    Search: every chapter's text, for the query
@@ -9277,10 +9298,14 @@ in
   if unread then
     $P.and_then<int><load_outcome>(_book_prepare(), llam(_) =>
       if asked <> !_place_asked then $P.ret<load_outcome>(ChapterSuperseded())
-      else case+ toc_start_dest(serial) of
-      | ~TocNoDest() => _goto(_place_in_hand(), chapter, page, anchor)
-      | ~TocDest(start_chapter, fragment, fragment_len) => _goto_fragment(_place_in_hand(), start_chapter, fragment, fragment_len))
-  else _goto(_place_in_hand(), chapter, page, anchor)
+      else case+ _place_of_kept() of
+      | ~OtherBook() => $P.ret<load_outcome>(ChapterSuperseded())
+      | ~OwnPlace(own) => (case+ toc_start_dest(serial) of
+        | ~TocNoDest() => _goto(own, chapter, page, anchor)
+        | ~TocDest(start_chapter, fragment, fragment_len) => _goto_fragment(own, start_chapter, fragment, fragment_len)))
+  else case+ _place_of_kept() of
+    | ~OtherBook() => $P.ret<load_outcome>(ChapterSuperseded())
+    | ~OwnPlace(own) => _goto(own, chapter, page, anchor)
 end
 
 (* Jumps to a row of the contents list, remembering where the reader
@@ -9291,7 +9316,7 @@ implement reader_goto_entry (row) =
   case+ toc_dest_of(row) of
   | ~TocNoDest() => false
   | ~TocDest(chapter, fragment, fragment_len) => let
-      val () = _jump_to_fragment(FromContents(), chapter, fragment, fragment_len)
+      val () = _jump_to_fragment(FromBook(), chapter, fragment, fragment_len)
     in true end
 
 (* Goes to a print page, remembering where the reader was; whether it
@@ -9301,7 +9326,7 @@ implement reader_goto_page (print_page) =
   case+ toc_page_dest_of(print_page) of
   | ~TocNoDest() => false
   | ~TocDest(chapter, fragment, fragment_len) => let
-      val () = _jump_to_fragment(FromContents(), chapter, fragment, fragment_len)
+      val () = _jump_to_fragment(FromBook(), chapter, fragment, fragment_len)
     in true end
 
 (* Jumps to a page of a chapter (the page of content node anchor, when
@@ -10021,16 +10046,22 @@ implement reader_search_stop () = let
   val () = !_hit_current := ~1
 in !_hit_jumped := false end
 
+fn _let_go (overlay: layer): void = if layer_is_open(overlay) then layer_close(overlay) else ()
+
 (* The book opened is in hand, its file read: what was asked of the book before it while the file was is over, its jumps under way, the
-   places jumped from, the search's hits and the note over the page. The count of the places asked for, for reader_open_at (keyword:
-   load-superseded, quire#1541) *)
+   places jumped from, the search's hits, its contents, and what is open over the page that leads into it: a note, the lists of the
+   contents and the annotations. The count of the places asked for, for reader_open_at (keyword: load-superseded, quire#1541) *)
 #pub fn reader_book_in_hand (): int
 implement reader_book_in_hand () = let
   val () = _page_left()
   val () = reader_stack_clear()
   val () = reader_search_stop()
   val () = _note_target_put(NoNoteTarget())
-  val () = (if layer_is_open(LNote()) then layer_close(LNote()) else ())
+  val () = !_kept_serial := book_serial()
+  val () = toc_of_book(!_kept_serial)
+  val () = _let_go(LNote())
+  val () = _let_go(LContents())
+  val () = _let_go(LAnnotations())
 in !_place_asked end
 
 (* Closes the search: its marks go, and the reader returns to where it

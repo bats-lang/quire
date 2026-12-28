@@ -2684,8 +2684,7 @@ fn _search_key (pressed: key, held: modifiers): void =
 
 (* The contents panel, open on its contents tab *)
 fn _toc_open (): void = let
-  val () = (case+ reading_get() of
-    | @(_, _, chapter, chapter_count) => toc_render((if chapter > 0 then chapter - 1 else 0), chapter_count))
+  val () = reader_contents_list()
   val () = reader_back_row()
   val () = ui_attr("contents-tab", ASelected, "true")
   val () = ui_attr("bookmarks-tab", ASelected, "false")
@@ -2693,8 +2692,6 @@ fn _toc_open (): void = let
   val () = ui_show("contents-list", true)
   val () = ui_show("bookmarks-list", false)
   val () = ui_show("pages-list", false)
-  (* the Pages tab only for a book that lists its print pages *)
-  val () = ui_show("pages-tab", toc_pages_count() > 0)
   val () = layer_open(LContents())
 in ui_focus("contents-close") end
 

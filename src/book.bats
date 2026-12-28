@@ -228,7 +228,7 @@ staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 
 (* The serial of the open book: a stage of a load started on one book
    reads only while the same book is open *)
-#pub fn book_serial(): Int
+#pub fn book_serial(): int
 
 (* An opening's number, the next: a book is asked for, or the reader left for the library, and the openings before it stand no more *)
 #pub fn opening_next (): int
@@ -429,7 +429,7 @@ implement stored_refused () = _stored_answer(STORED_CODE_REFUSED)
 
 val _book = ref<open_book>(NoBook())
 
-val _book_serial = ref<Int>(0)
+val _book_serial = ref<int>(0)
 
 (* The first chapter of the open book's back matter, -1 when none is named *)
 val _text_end = ref<int>(~1)
