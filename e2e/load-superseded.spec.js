@@ -3,12 +3,12 @@
 // reading ruler on (#566); here they run once, in a group of their own (tests/groups.json).
 
 import { test, expect, onAndroid } from './fixtures.js';
-import { start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, toLibrary, bookPage, place, chapters, selectText, selectionButton, showChrome, rawMouse, jumpBack } from './helpers.js';
+import { start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, toLibrary, bookPage, place, chapters, selectText, selectionButton, showChrome, rawMouse, jumpBack, alertsKept } from './helpers.js';
 import { store, put } from './legacy-library.js';
 import { markerFont } from './font-books.js';
 import { bookmarkPage } from './replace-steps.js';
 import { holdStored, holdTexts, timersDrained } from './quiet.js';
-import { onScreen, change, group, row, slider, changes, scrollListening, part, alertsKept, jumpTo, sheetBook } from './stability-steps.js';
+import { onScreen, change, group, row, slider, changes, scrollListening, part, jumpTo, sheetBook } from './stability-steps.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 

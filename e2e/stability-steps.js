@@ -42,13 +42,6 @@ export async function scrollListening(page) {
 
 export const part = (id, text) => `<p id="${id}">${text}</p>`;
 
-/** Every text the banner shows from now on, kept in the page */
-export const alertsKept = page => page.evaluate(() => {
-  window.saidAlerts = [];
-  const look = () => { for (const alert of document.querySelectorAll('[role="alert"]')) if (alert.checkVisibility() && alert.textContent) window.saidAlerts.push(alert.textContent); };
-  new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
-});
-
 export async function jumpTo(page, label) {
   await clickControl(page, 'Contents');
   await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: label, exact: true }).click();

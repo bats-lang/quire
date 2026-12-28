@@ -5,14 +5,14 @@
 // the same paragraph, and an app killed after each opens at it.
 
 import { test, expect, onAndroid } from './fixtures.js';
-import { start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters, clockNow, pauseClock, selectText, selectionButton, showChrome, rawMouse, jumpBack } from './helpers.js';
+import { start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters, clockNow, pauseClock, selectText, selectionButton, showChrome, rawMouse, jumpBack, alertsKept } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 import { markerFont } from './font-books.js';
 import { bookmarkPage } from './replace-steps.js';
 import { holdStored, holdTexts, markedSheet, timersDrained } from './quiet.js';
-import { onScreen, change, group, row, slider, changes, scrollListening, part, alertsKept, jumpTo, sheetBook } from './stability-steps.js';
+import { onScreen, change, group, row, slider, changes, scrollListening, part, jumpTo, sheetBook } from './stability-steps.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
