@@ -8,7 +8,7 @@
 import { test, expect } from './fixtures.js';
 import {
   start, bookPage, dialog, openSettings, fixedLayoutBook, fixedPlace, readFixed, fixedBoxes,
-  readingSettings, openReadingSettings, showChrome, control, rawMouse, jumpBack,
+  readingSettings, openReadingSettings, showChrome, control, rawMouse, jumpBack, alertsKept,
 } from './helpers.js';
 import { mediaBooks } from './media-books.js';
 import { solidPng } from './create-epub.js';
@@ -661,6 +661,23 @@ for (const [name, links, sides] of [['a jump', [], ['Page 6', 'Page 7']], ['a ju
     expect(errors).toEqual([]);
   });
 }
+
+// quire#1547, keyword: load-superseded: the page turned on is read after the replaced jump's, so the banner's texts are looked at once that jump ended
+test('a jump replaced by a later one that succeeds says nothing when its page is read', async ({ page }) => {
+  const { errors, texts } = await besideOwed(page, 0, [6]);
+  await alertsKept(page);
+  await linkToSix(page);
+  await texts.held(wordsOf(6));
+  await followLinks(page, 5);
+  await expectSides(page, ['Page 5']);
+  await texts.letGo(wordsOf(6));
+  await expectSides(page, ['Page 5']);
+  await page.keyboard.press('ArrowLeft');
+  await expectSides(page, ['Page 4']);
+  await timersDrained(page);
+  expect(await page.evaluate(() => window.saidAlerts)).toEqual([]);
+  expect(errors).toEqual([]);
+});
 
 test('a page put in a spread while its own style sheet is read has the page beside it, once', async ({ page }) => {
   await page.setViewportSize(PORTRAIT);

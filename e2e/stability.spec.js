@@ -7,7 +7,7 @@
 import { test, expect } from './fixtures.js';
 import {
   start, clickControl, dialog, epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
-  clockNow, pauseClock,
+  clockNow, pauseClock, alertsKept,
 } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
@@ -642,12 +642,6 @@ test('in pages, the page the app opens at again is the place kept when a face ar
 });
 
 const part = (id, text) => `<p id="${id}">${text}</p>`;
-/** Every text the banner shows from now on, kept in the page */
-const alertsKept = page => page.evaluate(() => {
-  window.saidAlerts = [];
-  const look = () => { for (const alert of document.querySelectorAll('[role="alert"]')) if (alert.checkVisibility() && alert.textContent) window.saidAlerts.push(alert.textContent); };
-  new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
-});
 async function jumpTo(page, label) {
   await clickControl(page, 'Contents');
   await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: label, exact: true }).click();
