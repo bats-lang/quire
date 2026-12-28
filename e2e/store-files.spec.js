@@ -5,7 +5,7 @@
 
 import { test, expect, onAndroid, androidInsets } from './fixtures.js';
 import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks, card, dialog, libraryShown, libraryMenu } from './helpers.js';
-import { syncEnded, storeRecords, put, reloadSettled, copiedReport, deviceFacts } from './legacy-library.js';
+import { syncEnded, storeRecords, storeKeys, stopStore, put, reloadSettled, copiedReport, deviceFacts } from './legacy-library.js';
 import { hide } from './sync-devices.js';
 import { writesDone } from './quiet.js';
 import { relaunch } from './relaunch.js';
@@ -416,25 +416,12 @@ async function restartLost(page, testInfo, { backupKept }) {
     for (const type of ['pagehide', 'visibilitychange', 'beforeunload', 'unload', 'freeze'])
       window.addEventListener(type, event => event.stopImmediatePropagation(), true);
   });
-  const deleted = await page.evaluate(() => new Promise((resolve, reject) => {
-    const opened = indexedDB.open('bats');
-    opened.onerror = () => reject(opened.error);
-    opened.onsuccess = () => {
-      const db = opened.result;
-      const tx = db.transaction('kv', 'readwrite');
-      let count = 0;
-      tx.objectStore('kv').openCursor().onsuccess = event => {
-        const cursor = event.target.result;
-        if (!cursor) return;
-        const key = String(cursor.key);
-        if (key.startsWith('library/') || key === 'set' || /^a[0-9a-f]{14}$/.test(key)) { cursor.delete(); count++; }
-        cursor.continue();
-      };
-      tx.oncomplete = () => { db.close(); resolve(count); };
-      tx.onerror = () => { db.close(); reject(tx.error); };
-    };
-  }));
-  expect(deleted, 'the library\'s records and the settings were in IndexedDB').toBeGreaterThan(1);
+  // no save the app comes to after this is kept, so the records named here are all there are
+  await stopStore(page);
+  const deleted = await storeKeys(page, /^(library\/|set$|a[0-9a-f]{14}$)/);
+  for (const key of deleted) await put(page, key, null);
+  expect(deleted, 'the library\'s records and the settings were in IndexedDB').toContain('library/index');
+  expect(deleted).toContain('set');
   await page.close();
   const next = await context.newPage();
   await next.goto('/');
