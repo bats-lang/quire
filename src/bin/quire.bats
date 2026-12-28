@@ -788,9 +788,6 @@ fn _pending_jump (place: opening_place): void =
   | ~PlaceLeft() => ()
   | ~PlaceIn(chapter, node) => if chapter >= 0 then reader_jump_to(chapter, 0, node) else ()
 
-(* The number of the latest opening of a book *)
-val _opening_latest = ref<int>(0)
-
 (* A book's opening that ended with no chapter of the book in the page: the library, and the notice of the chapter asked for *)
 fn _opening_failed (): void = let
   val () = (if _in_reader() then _show_library() else ())
@@ -809,7 +806,7 @@ in
     (* a jump that took the opening's place and failed, nothing of the book in the page then, ends the opening as its own failure does
        (keyword: load-superseded, quire#1573); a later opening, or the library gone back to, has its own end *)
     $P.finish<Int>(reader_jump_landed(), llam(_) =>
-      if (if number = !_opening_latest then (if _in_reader() then ~reader_book_shown() else false) else false) then _opening_failed() else ())
+      if (if opening_stands(number) then (if _in_reader() then ~reader_book_shown() else false) else false) then _opening_failed() else ())
   end
   | OpenedNotShown() => let
     val () = _opening_place_free(place)
@@ -822,21 +819,24 @@ fn _reopen_failed_shown {c:int | 2 <= c; c <= 10} (opening: book_opening(c)): $P
   val () = notice_say_reopen(reopen_failure_of(opening), lib_count())
 in $P.ret<opened>(OpenedInLibrary()) end
 
-(* The book put in the book cell by opening number opening, whose key is key, shown at its place once its annotations are read; a later opening
-   may have put another book there meanwhile, whose chapters this place is not one of (keyword: load-superseded) *)
-fn _opened_at (opening: int, key: int, id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool): $P.promise(opened, $P.Chained) =
+(* The book just put in the book cell, or there already, shown at its place once its annotations are read, unless another place is asked for
+   meanwhile (keyword: load-superseded) *)
+fn _opened_at (id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool): $P.promise(opened, $P.Chained) = let
+  val asked = reader_book_in_hand()
+in
   (* the annotations' load deals with its own value *)
   $P.and_then<int><opened>(annot_load(id_high, id_low), llam(_) =>
-    if (if opening <> !_opening_latest then open_key_get() <> key else false) then $P.ret<opened>(OpenedSuperseded())
-    else $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome))))
+    $P.and_then<load_outcome><opened>(reader_open_at(asked, chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome))))
+end
 
 (* How a stored book's reopen went, each outcome its own (quire#1448): the book read from its place; or the library, with
    the notice of the outcome *)
 fn _reopen_answered {c:int}
-  (opening: book_opening(c), number: int, key: int, id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool)
+  (opening: book_opening(c), id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool)
   : $P.promise(opened, $P.Chained) =
   case+ opening of
-  | BookOpened() => _opened_at(number, key, id_high, id_low, chapter, page, pages, anchor, unread)
+  | BookOpened() => _opened_at(id_high, id_low, chapter, page, pages, anchor, unread)
+  | BookSuperseded() => $P.ret<opened>(OpenedSuperseded())
   (* a passing failure of storage: importing again is not the fix *)
   | BookFileUnreadable() => let
       val () = _show_library()
@@ -870,7 +870,7 @@ fn _open_book {book:int} (book: int book, cause: opening_cause, place: opening_p
       val () = _hint_offer()
       (* what another book was reading aloud stops *)
       val () = aloud_stop()
-      val () = reader_opening()
+      val number = reader_opening()
       val () = reader_stack_clear()
       (* the Ruby row waits for this book's first ruby *)
       val () = reader_ruby_forget()
@@ -895,17 +895,15 @@ fn _open_book {book:int} (book: int book, cause: opening_cause, place: opening_p
       (* the file this tab reads: another tab may replace it *)
       val () = file_version_remember(id_high, id_low)
       val () = !_opening_pending := !_opening_pending + 1
-      val number = !_opening_latest + 1
-      val () = !_opening_latest := number
       (* the other devices' place and annotations, brought *)
       val () = sync_book_opened(book_numbers.key)
     in
       if open_key_get() = key then
-        $P.finish<opened>(_opened_at(number, key, id_high, id_low, chapter, page, pages, anchor, unread), llam(result) =>
+        $P.finish<opened>(_opened_at(id_high, id_low, chapter, page, pages, anchor, unread), llam(result) =>
           _opened_checked(number, place, result))
       else
-        $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(key, id_high, id_low), llam(opening) =>
-          _reopen_answered(opening, number, key, id_high, id_low, chapter, page, pages, anchor, unread)), llam(result) =>
+        $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(number, key, id_high, id_low), llam(opening) =>
+          _reopen_answered(opening, id_high, id_low, chapter, page, pages, anchor, unread)), llam(result) =>
           _opened_checked(number, place, result))
     end
 
@@ -2164,7 +2162,7 @@ fn _wire_sync {count:nat} (listeners: regs(count)): regs(count + 3) = let
       val () = (case+ control of
         | ~$R.none() => ()
         | ~$R.some(SyncGo()) => let
-          val @(chapter, page, anchor) = sync_further_take()
+          val @(chapter, page, anchor) = sync_further_take(open_key_get())
         in if chapter >= 0 then (if _in_reader() then let val () = reader_jump_to(chapter, page, anchor) in _bars_down_for_jump() end else ()) else () end
         | ~$R.some(SyncOfferClose()) => sync_further_dismiss())
     in 0 end)
@@ -2697,8 +2695,7 @@ fn _search_key (pressed: key, held: modifiers): void =
 
 (* The contents panel, open on its contents tab *)
 fn _toc_open (): void = let
-  val () = (case+ reading_get() of
-    | @(_, _, chapter, chapter_count) => toc_render((if chapter > 0 then chapter - 1 else 0), chapter_count))
+  val () = reader_contents_list()
   val () = reader_back_row()
   val () = ui_attr("contents-tab", ASelected, "true")
   val () = ui_attr("bookmarks-tab", ASelected, "false")
@@ -2706,8 +2703,6 @@ fn _toc_open (): void = let
   val () = ui_show("contents-list", true)
   val () = ui_show("bookmarks-list", false)
   val () = ui_show("pages-list", false)
-  (* the Pages tab only for a book that lists its print pages *)
-  val () = ui_show("pages-tab", toc_pages_count() > 0)
   val () = layer_open(LContents())
 in ui_focus("contents-close") end
 

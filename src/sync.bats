@@ -3752,9 +3752,11 @@ in ui_show("sync-offer", false) end
 
 (* The place offered, taken (the offer's button): its chapter (-1 when
    none is offered), page and anchor. Going there is a move of the
-   reader's, the latest *)
-#pub fn sync_further_take (): @(Int, Int, Int)
-implement sync_further_take () = let
+   reader's, the latest. in_hand is the key of the book in hand: the offer
+   made for a book opened stays until its file is read, and that is it
+   (keyword: load-superseded, quire#1541) *)
+#pub fn sync_further_take (in_hand: int): @(Int, Int, Int)
+implement sync_further_take (in_hand) = if in_hand <> !_open_key then @(~1, 0, ~1) else let
   val chapter = !_further_chapter
   val () = !_further_chapter := ~1
   val () = ui_show("sync-offer", false)

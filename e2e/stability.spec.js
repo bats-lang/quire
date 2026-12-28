@@ -4,16 +4,15 @@
 // the page shown, in every reading mode, several changes in a row end on
 // the same paragraph, and an app killed after each opens at it.
 
-import { test, expect } from './fixtures.js';
-import {
-  start, clickControl, control, cards, dialog, epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
-  clockNow, pauseClock, alertsKept,
-} from './helpers.js';
+import { test, expect, onAndroid } from './fixtures.js';
+import { start, clickControl, control, cards, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters, clockNow, pauseClock, selectText, selectionButton, showChrome, rawMouse, jumpBack, alertsKept } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 import { markerFont } from './font-books.js';
-import { holdTexts, markedSheet, timersDrained } from './quiet.js';
+import { bookmarkPage } from './replace-steps.js';
+import { holdStored, holdTexts, markedSheet, timersDrained } from './quiet.js';
+import { onScreen, change, group, row, slider, changes, scrollListening, part, jumpTo, sheetBook } from './stability-steps.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -34,35 +33,9 @@ async function middleParagraph(page) {
   });
 }
 
-/** Whether a paragraph beginning with text has a line on the page shown */
-function onScreen(page, text) {
-  return bookPage(page).evaluate((doc, text) => {
-    const c = doc.getBoundingClientRect();
-    return [...doc.querySelectorAll('p')].some(e => e.textContent.startsWith(text) &&
-      [...e.getClientRects()].some(r => r.right > c.left && r.left < c.right && r.bottom > c.top && r.top < c.bottom));
-  }, text);
-}
 
-/** Opens the reading settings on a tab, runs change, closes the sheet */
-async function change(page, tab, how) {
-  await openReadingSettings(page, tab);
-  await how(readingSettings(page));
-  await page.keyboard.press('Escape');
-}
 
-const group = (sheet, name, button) => sheet.getByRole('group', { name }).getByRole('button', { name: button, exact: true }).click();
-const row = (sheet, label, button) => sheet.locator('.srow', { hasText: label }).getByRole('button', { name: button, exact: true }).click();
-const slider = (sheet, name, value) => sheet.getByRole('slider', { name }).fill(String(value));
 
-const changes = {
-  theme: sheet => group(sheet, 'Theme', 'Dark theme'),
-  font: sheet => row(sheet, 'Font', 'Inter'),
-  size: sheet => slider(sheet, 'Size', 26),
-  lines: sheet => slider(sheet, 'Line spacing', 22),
-  paragraphs: sheet => slider(sheet, 'Paragraph spacing', 20),
-  margins: sheet => slider(sheet, 'Margins', 4),
-  columns: sheet => group(sheet, 'Pages on screen', 'Two'),
-};
 const tabOf = { theme: 'Look', font: 'Look', size: 'Look', lines: 'Look', paragraphs: 'Look', margins: 'Page', columns: 'Page' };
 
 async function readFar(page, opts) {
@@ -126,10 +99,6 @@ async function resizeWindow(page, size) {
   });
 }
 
-/** Listens for the page's next scroll event, before the scroll is made */
-async function scrollListening(page) {
-  await bookPage(page).evaluate(doc => { window.scrolled = new Promise(done => doc.addEventListener('scroll', () => done(), { once: true })); });
-}
 
 /** Waits for the scroll made since `scrollListening` to reach the page's
     listener (the browser sends the event with the next frame, not with the
@@ -641,11 +610,6 @@ test('in pages, the page the app opens at again is the place kept when a face ar
   expect(await onScreen(next, top)).toBe(true);
 });
 
-const part = (id, text) => `<p id="${id}">${text}</p>`;
-async function jumpTo(page, label) {
-  await clickControl(page, 'Contents');
-  await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: label, exact: true }).click();
-}
 
 // quire#1538, keyword: load-superseded: a chapter's load that a later jump took the place of is not one that failed: nothing is said, and the
 // later jump ends where it was going. The chapters are deflated, so each load waits for the browser to inflate its text, and both presses
@@ -697,18 +661,6 @@ for (const [name, away, back, lands] of [
 // quire#1538, keyword: load-superseded: a chapter's text is in the page before its style sheets are read, a second wait of the same load. A jump
 // made in that wait takes its place as one made while the text is read does: the page of the later jump is not laid out or turned
 // by the end of the earlier load, whichever ends first
-/** Three chapters, each with a part deep in it, the second's sheet held by holdTexts (its mark: Slow second) */
-function sheetBook(title, third = {}, files = []) {
-  const [first, second, last] = chapters(3, 40);
-  const sheet = markedSheet('second.css', 'Slow second');
-  const deep = (chapter, words, k) => chapter.body + part('part', words) + chapter.body.replaceAll(`Para ${k}.`, `More ${k}.`);
-  return {
-    title, author: 'Stability', storeChapters: false,
-    rawChapters: [{ body: deep(first, 'Deep in the first', 1) }, { body: deep(second, 'Deep in the second', 2), head: sheet.head }, { body: deep(last, 'Deep in the third', 3), ...third }],
-    toc: ['First', 'Second', 'Third'].flatMap((label, k) => [{ label, href: `chapter${k + 1}.xhtml` }, { label: `${label} part`, href: `chapter${k + 1}.xhtml#part` }]),
-    extraFiles: [sheet.file, ...files],
-  };
-}
 for (const [label, lands] of [['First part', 'Deep in the first'], ['Third part', 'Deep in the third']]) {
   for (const [name, first] of [['before the jump lands', 'Slow second'], ['after the jump landed', lands]]) {
     test(`a jump to ${label} made while the style sheet of another chapter is read stays where it was going, the sheet ending ${name}`, async ({ page }) => {

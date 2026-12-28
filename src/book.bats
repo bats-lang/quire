@@ -230,6 +230,13 @@ staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
    reads only while the same book is open *)
 #pub fn book_serial(): int
 
+(* An opening's number, the next: a book is asked for, or the reader left for the library, and the openings before it stand no more *)
+#pub fn opening_next (): int
+
+(* Whether opening number opening still stands: no book asked for since, nor the library. Asked after every wait of an opening whose book is not
+   in the book cell yet, before it touches anything (keyword: load-superseded, quire#1541) *)
+#pub fn opening_stands (opening: int): bool
+
 (* The open book's size and the OPF's regions in it *)
 #pub typedef book_meta =
   [file_size:pos][data_offset:nat][data_size:pos | data_offset + data_size <= file_size; data_size <= 268435456][name_offset:nat][name_len:pos | name_offset + name_len <= file_size; name_len < 65536]
@@ -694,6 +701,14 @@ in
 end
 
 implement book_serial() = !_book_serial
+
+val _opening_latest = ref<int>(0)
+
+implement opening_next () = let
+  val () = !_opening_latest := !_opening_latest + 1
+in !_opening_latest end
+
+implement opening_stands (opening) = opening = !_opening_latest
 
 implement book_meta_get() = let
   val book = book_take()

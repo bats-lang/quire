@@ -1316,7 +1316,8 @@ implement import_external (handed) =
    ============================================================ *)
 
 (* How a stored book's opening went, each outcome its own (quire#1448): opened; its file could not be read from storage,
-   which another try may mend (#174); its file not stored (an archived book), stored empty, or stored and failing as an
+   which another try may mend (#174); a later book, or the library, asked for before its file was read, so the book in hand is left as it is
+   (keyword: load-superseded); its file not stored (an archived book), stored empty, or stored and failing as an
    archive for one of the seven causes a reopen can answer. A reopen can answer nothing else (archive_failure's index:
    no protection, NotFinished or NotInLibrary, and no book added, replaced or alike), so none has a constructor. The
    index is the outcome's number, which archive_failure shares from 4 to 10 and notice.bats's reopen_failure from 2 to
@@ -1333,6 +1334,7 @@ implement import_external (handed) =
   | BookNoPackagePath(8) of ()
   | BookNoPackage(9) of ()
   | BookPackageNotRead(10) of ()
+  | BookSuperseded(11) of ()
 
 #pub typedef book_opened = [c:int] book_opening(c)
 
@@ -1367,38 +1369,45 @@ fn _reopen_failed {c:int} (cause: archive_failure(true, c)): book_opening(c) =
 
 (* fixture: the-archive-answer-of-a-reopen *)
 (* Puts library book (id_high, id_low), whose key is key, in the book cell from
-   its stored file *)
-fn _open_stored_once (key: int, id_high: Int, id_low: Int): $P.promise(book_opened, $P.Chained) = let
+   its stored file, for opening number opening *)
+fn _open_stored_once (opening: int, key: int, id_high: Int, id_low: Int): $P.promise(book_opened, $P.Chained) = let
   val file_key = lib_key(98, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(file_key)
   val stored = stored_file_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
 in
   $P.and_then<stored_lookup><book_opened>(stored, llam(found) =>
-    case+ found of
+    if ~opening_stands(opening) then let val () = stored_lookup_free(found) in $P.ret<book_opened>(BookSuperseded()) end
+    else case+ found of
     | ~StoredFileAbsent() => $P.ret<book_opened>(BookNotStored())
     (* the app's file holds no bytes: stored empty, as a browser's found file of none (below) *)
     | ~StoredFileEmpty() => $P.ret<book_opened>(BookFileEmpty())
     | ~StoredFileUnreadable() => $P.ret<book_opened>(BookFileUnreadable())
     | ~StoredFileFound(book_file) => let
-        (* its outside copy into the slot first (keyword: outside-chain) *)
+        (* its outside copy first, for the slot (keyword: outside-chain) *)
         val outside_key = lib_key(98, id_high, id_low)
         val @(outside_frozen, outside_bytes) = $A.freeze<byte>(outside_key)
         val outside_getting = outside_book_get(outside_bytes, 15)
         val () = release_bytes(outside_frozen, outside_bytes)
       in
-        $P.and_then<bool><book_opened>(outside_getting, llam(_) => let
-          val file_size = $BF.file_size(book_file)
-        in
-          if file_size <= 0 then let val () = $BF.file_close(book_file) in $P.ret<book_opened>(BookFileEmpty()) end
-          else (case+ book_hold(book_file, file_size) of
-            (* held, not put in the cell, so it is always finished (keyword: reopen-held) *)
-            | ~HoldMade(held) =>
-              (case+ _open_archive_read(SourceHeld(held), file_size, Reopen(), ~1, id_high, id_low) of
-               | ~BookReopened() => let val () = open_key_set(key) in $P.ret<book_opened>(BookOpened()) end
-               | ~ArchiveFailed(cause) => $P.ret<book_opened>(_reopen_failed(cause)))
-            | ~HoldNotArchive() => $P.ret<book_opened>(_reopen_failed(_container_missing{true}())))
-        end)
+        $P.and_then<outside_file><book_opened>(outside_getting, llam(outside) =>
+          if ~opening_stands(opening) then let
+            val () = outside_file_free(outside)
+            val () = $BF.file_close(book_file)
+          in $P.ret<book_opened>(BookSuperseded()) end
+          else let
+            val () = outside_slot_put(outside)
+            val file_size = $BF.file_size(book_file)
+          in
+            if file_size <= 0 then let val () = $BF.file_close(book_file) in $P.ret<book_opened>(BookFileEmpty()) end
+            else (case+ book_hold(book_file, file_size) of
+              (* held, not put in the cell, so it is always finished (keyword: reopen-held) *)
+              | ~HoldMade(held) =>
+                (case+ _open_archive_read(SourceHeld(held), file_size, Reopen(), ~1, id_high, id_low) of
+                 | ~BookReopened() => let val () = open_key_set(key) in $P.ret<book_opened>(BookOpened()) end
+                 | ~ArchiveFailed(cause) => $P.ret<book_opened>(_reopen_failed(cause)))
+              | ~HoldNotArchive() => $P.ret<book_opened>(_reopen_failed(_container_missing{true}())))
+          end)
       end)
 end
 
@@ -1413,8 +1422,8 @@ end
 #define STORAGE_FIRST_WAIT_MS 250
 
 fun _open_stored_try {tries:nat} .<tries>.
-  (key: int, id_high: Int, id_low: Int, tries: int tries, wait_ms: int): $P.promise(book_opened, $P.Chained) =
-  $P.and_then<book_opened><book_opened>(_open_stored_once(key, id_high, id_low), llam(opening) =>
+  (number: int, key: int, id_high: Int, id_low: Int, tries: int tries, wait_ms: int): $P.promise(book_opened, $P.Chained) =
+  $P.and_then<book_opened><book_opened>(_open_stored_once(number, key, id_high, id_low), llam(opening) =>
     case+ opening of
     | BookFileUnreadable() =>
       if tries <= 0 then $P.ret<book_opened>(opening)
@@ -1422,9 +1431,10 @@ fun _open_stored_try {tries:nat} .<tries>.
         val () = ui_text("chapter-title", "Loading... (storage was slow, trying again)")
       in
         $P.and_then<Int><book_opened>($P.vow($TM.timer_set(wait_ms)), llam(_) =>
-          _open_stored_try(key, id_high, id_low, tries - 1, wait_ms * 2))
+          _open_stored_try(number, key, id_high, id_low, tries - 1, wait_ms * 2))
       end
     | BookOpened() => $P.ret<book_opened>(opening)
+    | BookSuperseded() => $P.ret<book_opened>(opening)
     | BookNotStored() => $P.ret<book_opened>(opening)
     | BookFileEmpty() => $P.ret<book_opened>(opening)
     | BookNoContainer() => $P.ret<book_opened>(opening)
@@ -1435,9 +1445,10 @@ fun _open_stored_try {tries:nat} .<tries>.
     | BookNoPackage() => $P.ret<book_opened>(opening)
     | BookPackageNotRead() => $P.ret<book_opened>(opening))
 
-#pub fn open_stored (key: int, id_high: Int, id_low: Int): $P.promise(book_opened, $P.Chained)
+(* Library book (id_high, id_low), whose key is key, opened from its stored file, for opening number number (opening_next) *)
+#pub fn open_stored (number: int, key: int, id_high: Int, id_low: Int): $P.promise(book_opened, $P.Chained)
 
-implement open_stored (key, id_high, id_low) =
-  _open_stored_try(key, id_high, id_low, STORAGE_RETRIES, STORAGE_FIRST_WAIT_MS)
+implement open_stored (number, key, id_high, id_low) =
+  _open_stored_try(number, key, id_high, id_low, STORAGE_RETRIES, STORAGE_FIRST_WAIT_MS)
 
 end (* #target wasm *)
