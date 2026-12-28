@@ -1267,7 +1267,7 @@ for (const [name, list, row] of [
 // its contents are read with its spine, after its annotations: none is listed until then, and its own as they are
 for (const [kind, more, entry, lands] of [
   ['a book', {}, 'Third part', 'deep in the third'],
-  ['a book that lists no contents', { toc: [] }, 'Chapter 3', { ch: 'Chapter 3', p: 1 }],
+  ['a book that lists no contents', { toc: [] }, 'Chapter 3', { ch: 3, p: 1 }],
 ]) {
   test(`an opening of ${kind} lists its own contents, asked for on the page of another while its annotations are read`, async ({ page }) => {
     const errors = await start(page);
@@ -1284,12 +1284,51 @@ for (const [kind, more, entry, lands] of [
     await expect(contentsPanel(page).getByRole('button', { name: 'Close' })).toBeVisible();
     const rows = contentsPanel(page).getByRole('tabpanel', { name: 'Contents' }).locator('[id^=toc-row]');
     await expect(rows).toHaveCount(0);
+    await expect(contentsPanel(page).getByRole('tab', { name: 'Pages' })).toBeHidden();
     await read.letGo();
     await loads.held();
+    await expect(contentsPanel(page).getByRole('tab', { name: 'Pages' })).toBeVisible();
     await rows.filter({ hasText: entry }).last().click();
     await goes(page, 'Early Book', lands);
     await loads.letGo();
     await goes(page, 'Early Book', lands);
+    expect(errors).toEqual([]);
+  });
+}
+// its annotations are listed as they are read, by the names its contents then give their chapters
+for (const [name, list, row, chapter] of [
+  ['bookmarks', async page => {
+    await clickControl(page, 'Contents');
+    await contentsPanel(page).getByRole('tab', { name: 'Bookmarks' }).click();
+  }, page => contentsPanel(page).locator('[id^=bookmark-go]'), page => contentsPanel(page).locator('[id^=bookmark-title]')],
+  ['annotations', page => clickControl(page, 'Annotations'), page => dialog(page, 'Annotations').locator('[id^=highlight-go]'), page => dialog(page, 'Annotations').locator('[id^=annot-heading]')],
+]) {
+  test(`an opening of a book lists its own ${name}, asked for on the page of another while they are read`, async ({ page }) => {
+    const errors = await start(page);
+    await readTo(page, { 'Early Book': 'third', 'Later Book': 'second' });
+    await openBook(page, 'Early Book');
+    await bookmarkPage(page);
+    await selectText(page, 0, 8);
+    await selectionButton(page, 'Highlight').click();
+    await toLibrary(page);
+    await openBook(page, 'Later Book');
+    await toLibrary(page);
+    await timersDrained(page);
+    const read = await holdStored(page, 'annotations');
+    const loads = await waits['its font is read'](page);
+    await card(page, 'Early Book').click();
+    await read.held();
+    await list(page);
+    await expect(row(page)).toHaveCount(0);
+    await read.letGo();
+    await loads.held();
+    await expect(row(page)).toHaveCount(1);
+    await expect(chapter(page)).toHaveText(/^Third/);
+    await expect(row(page)).toHaveText(/\d+%/);
+    await row(page).click();
+    await goes(page, 'Early Book', 'deep in the third');
+    await loads.letGo();
+    await goes(page, 'Early Book', 'deep in the third');
     expect(errors).toEqual([]);
   });
 }
