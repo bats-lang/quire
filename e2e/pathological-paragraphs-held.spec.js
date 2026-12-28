@@ -1,4 +1,4 @@
-// Ten thousand short paragraphs in one chapter, not @serial and not in the perf group: pathological.spec.js times the same chapter (quire#1332)
+// Short paragraphs in one chapter, more than its first slice (heldParagraphsBook, keyword: held size), not @serial and not in the perf group: pathological.spec.js times the same chapter (quire#1332)
 
 import { test, expect } from './fixtures.js';
 import { solidPng } from './create-epub.js';
@@ -6,17 +6,17 @@ import { mediaBooks } from './media-books.js';
 import { start, bookPage, cards, card, control, dialog, epubFile, importFiles, indicator, rawMouse, readBook, showChrome, pauseClock, openReadingSettings, readingSettings } from './helpers.js';
 import { held } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
-import { book, manyParagraphsChapter, shortParagraphsBook, SHORT_PARAGRAPHS } from './pathological-books.js';
+import { book, manyParagraphsChapter, heldParagraphsBook, heldParagraphsChapter, HELD_PARAGRAPHS, HELD_PLACE } from './pathological-books.js';
 import { arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openHeld, openTimed, screens, searchFor, settled, turnTimes, where } from './pathological-steps.js';
 
 // Playwright's trace and screenshots snapshot the whole DOM at every action, 2 to 3 s on a long chapter (pathological.spec.js
 // says why): the trace keeps the actions and no snapshot, and a screenshot is taken for a failure only
 test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screenshot: 'only-on-failure' });
 
-// a short first chapter and then the chapter of ten thousand paragraphs: a jump from the first to a place in the second loads it
-const secondChapterBook = () => book('Short Second', [{ body: '<h1>First</h1><p>A first chapter.</p>' }, manyParagraphsChapter(SHORT_PARAGRAPHS)]);
+// a short first chapter and then the chapter of the held tests' size: a jump from the first to a place in the second loads it
+const secondChapterBook = () => book('Short Second', [{ body: '<h1>First</h1><p>A first chapter.</p>' }, heldParagraphsChapter()]);
 
-test.describe('ten thousand short paragraphs in one chapter', () => {
+test.describe('short paragraphs in one chapter, more than its first slice', () => {
   // quire#1318: the window narrowed, its relayout not yet made (the page's clock is paused to hold it), and a move made: the
   // reader ends on the move's page of the layout the area has now. The page counts differ between the two layouts, so the
   // moves on and back are by the new layout's own page of the reader's place (read from a relayout made with no move), and
@@ -25,7 +25,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     test.setTimeout(300000);
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, shortParagraphsBook(), slow);
+    await openTimed(page, heldParagraphsBook(), slow);
     await settled(page);
     await expect(bookPage(page)).toContainText('Short chapter');
     const { moves, hold, release, expectEnd } = await heldTools(page);
@@ -65,7 +65,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     test.setTimeout(300000);
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, shortParagraphsBook(), slow);
+    await openTimed(page, heldParagraphsBook(), slow);
     await arrange(page, 'scrolled', slow);
     await settled(page);
     await expect(bookPage(page)).toContainText('Short chapter');
@@ -127,7 +127,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     test.setTimeout(240000);
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    const book = shortParagraphsBook();
+    const book = heldParagraphsBook();
     await importFiles(page, [epubFile(book)], (await cards(page).count()) + 1);
     await page.evaluate(() => {
       const seen = { atFirst: -1, atLast: -1 };
@@ -144,8 +144,8 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     const first = await page.evaluate(() => window.openedParagraphs.atFirst);
     await expect(indicator(page)).toHaveText(/ of \d+ in chapter/, { timeout: 200000 });
     const last = await page.evaluate(() => window.openedParagraphs.atLast);
-    expect(last, 'the whole chapter is in the page in the end').toBeGreaterThanOrEqual(SHORT_PARAGRAPHS);
-    expect(first, `the page showed ${first} paragraphs when the first ones were put in it, of ${last}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
+    expect(last, 'the whole chapter is in the page in the end').toBeGreaterThanOrEqual(HELD_PARAGRAPHS);
+    expect(first, `the page showed ${first} paragraphs when the first ones were put in it, of ${last}`).toBeLessThan(HELD_PARAGRAPHS / 2);
     expect(errors).toEqual([]);
   });
 
@@ -156,7 +156,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     test.setTimeout(240000);
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    const book = shortParagraphsBook();
+    const book = heldParagraphsBook();
     await importFiles(page, [epubFile(book)], (await cards(page).count()) + 1);
     await page.evaluate((all) => {
       const seen = { early: [], keyAt: -1 };
@@ -167,7 +167,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
         const text = pages() ? pages().textContent : '';
         if (/ of \d+ in chapter/.test(text) && count() < all) seen.early.push(`${text} with ${count()} paragraphs`);
       }).observe(document.body, { childList: true, subtree: true, characterData: true });
-    }, SHORT_PARAGRAPHS);
+    }, HELD_PARAGRAPHS);
     await card(page, book.title).click();
     await expect.poll(() => page.evaluate(() => document.querySelectorAll('[role="document"] p').length), { message: 'the first paragraphs are in the page' }).toBeGreaterThan(0);
     await page.keyboard.press('ArrowRight');
@@ -181,7 +181,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     test.setTimeout(240000);
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openHeld(page, shortParagraphsBook(), slow, { firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS });
+    await openHeld(page, heldParagraphsBook(), slow, { firstText: 'Short 0', paragraphs: HELD_PARAGRAPHS });
     expect(errors).toEqual([]);
   });
 
@@ -194,22 +194,22 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     const errors = await start(page);
     await openTimed(page, secondChapterBook(), slow);
     await settled(page);
-    await page.evaluate(() => {
+    await page.evaluate((place) => {
       const seen = { atPlace: -1, high: -1 };
       window.jumpedParagraphs = seen;
       const count = () => document.querySelectorAll('[role="document"] p').length;
       new MutationObserver(() => {
         const now = count();
-        if (seen.atPlace < 0 && [...document.querySelectorAll('[role="document"] p')].some(p => p.textContent === 'Short 2500')) seen.atPlace = now;
+        if (seen.atPlace < 0 && [...document.querySelectorAll('[role="document"] p')].some(p => p.textContent === `Short ${place}`)) seen.atPlace = now;
         if (now > seen.high) seen.high = now;
       }).observe(document.body, { childList: true, subtree: true });
-    });
-    await searchFor(page, 'Short 2500');
+    }, HELD_PLACE);
+    await searchFor(page, `Short ${HELD_PLACE}`);
     await goToResult(page, slow);
     await closeSearch(page);
     const { atPlace, high } = await page.evaluate(() => window.jumpedParagraphs);
-    expect(atPlace, `the place's paragraph was first seen with ${atPlace} paragraphs in the page`).toBeGreaterThan(2500);
-    expect(atPlace, `the place's paragraph was first seen with ${atPlace} paragraphs of ${high}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
+    expect(atPlace, `the place's paragraph was first seen with ${atPlace} paragraphs in the page`).toBeGreaterThan(HELD_PLACE);
+    expect(atPlace, `the place's paragraph was first seen with ${atPlace} paragraphs of ${high}`).toBeLessThan(HELD_PARAGRAPHS / 2);
     await settled(page);
     expect(errors).toEqual([]);
   });
@@ -242,7 +242,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
           const text = pages() ? pages().textContent : '';
           if (/ of \d+ in chapter|% of chapter/.test(text) && now > 1 && now < all) seen.early.push(`${text} with ${now} paragraphs`);
         }).observe(document.body, { childList: true, subtree: true, characterData: true });
-      }, SHORT_PARAGRAPHS);
+      }, HELD_PARAGRAPHS);
       const scrubber = page.getByRole('slider', { name: 'Place in book' });
       const box = await scrubber.boundingBox();
       await rawMouse(page, 'move', box.x + box.width * 0.5, box.y + box.height / 2);
@@ -263,7 +263,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
       await expect.poll(fractionNow, { timeout: 200000 }).toBeGreaterThan(0.35);
       await settled(page);
       const { low, early } = await page.evaluate(() => window.scrubbedParagraphs);
-      expect(low, `the jump's first sight held ${low} paragraphs of ${SHORT_PARAGRAPHS}`).toBeLessThan(SHORT_PARAGRAPHS / 2);
+      expect(low, `the jump's first sight held ${low} paragraphs of ${HELD_PARAGRAPHS}`).toBeLessThan(HELD_PARAGRAPHS / 2);
       expect(early, 'a count was stated before the chapter was all in the page').toEqual([]);
       const at = (await where(page)).fraction;
       expect(at, 'the place is the middle of the chapter').toBeGreaterThan(0.35);
@@ -272,13 +272,13 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     });
   }
 
-  // quire#1534, keyword: pieces-held, relayout-sliced: a choice of columns changes no input of the chapter's render, so the ten thousand
+  // quire#1534, keyword: pieces-held, relayout-sliced: a choice of columns changes no input of the chapter's render, so the chapter's
   // paragraphs are laid out anew as they are, the ones after the place held back until the place has been shown (the page's clock is held)
   test('choosing two columns shows the place first, then the rest of the chapter, without loading it again', async ({ page }) => {
     test.setTimeout(300000);
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, shortParagraphsBook(), slow);
+    await openTimed(page, heldParagraphsBook(), slow);
     await page.clock.install();
     await settled(page);
     // the place is a page on, not the chapter's start
@@ -324,8 +324,8 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     test.setTimeout(240000);
     const slow = expect.configure({ timeout: 200000 });
     const errors = await start(page);
-    await openHeld(page, shortParagraphsBook(), slow, {
-      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+    await openHeld(page, heldParagraphsBook(), slow, {
+      firstText: 'Short 0', paragraphs: HELD_PARAGRAPHS, during: async () => {
         // a bookmark of the page shown, a page back (a page on may be past the pages in the page so far), and the bookmark's own jump
         await page.keyboard.press('b');
         await page.keyboard.press('ArrowLeft');
@@ -354,8 +354,8 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     test.setTimeout(240000);
     const slow = expect.configure({ timeout: 200000 });
     const errors = await start(page);
-    await openHeld(page, book('Short First', [manyParagraphsChapter(SHORT_PARAGRAPHS), { body: '<h1>Second</h1><p>A second chapter.</p>' }]), slow, {
-      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+    await openHeld(page, book('Short First', [heldParagraphsChapter(), { body: '<h1>Second</h1><p>A second chapter.</p>' }]), slow, {
+      firstText: 'Short 0', paragraphs: HELD_PARAGRAPHS, during: async () => {
         await awayAndBack(page, slow);
       },
     });
@@ -364,7 +364,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
 
   // quire#1539, keyword: render-slice: the chapter in the page is given up when another takes its place, so a chapter that cannot be read (its
   // XML is not well formed, a paragraph never closed) takes nothing from it: neither its rest nor the place a scrub made in it is for
-  const unreadSecond = title => book(title, [manyParagraphsChapter(SHORT_PARAGRAPHS), { body: '<h1>Second</h1><p>A paragraph never closed.' }]);
+  const unreadSecond = title => book(title, [heldParagraphsChapter(), { body: '<h1>Second</h1><p>A paragraph never closed.' }]);
   const jumpToUnread = async (page, slow) => {
     await control(page, 'Contents').click();
     const contents = dialog(page, 'Contents');
@@ -378,7 +378,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     const slow = expect.configure({ timeout: 200000 });
     const errors = await start(page);
     await openHeld(page, unreadSecond('Short Unread'), slow, {
-      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+      firstText: 'Short 0', paragraphs: HELD_PARAGRAPHS, during: async () => {
         await page.keyboard.press('t');
         await jumpToUnread(page, slow);
       },
@@ -391,7 +391,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     const slow = expect.configure({ timeout: 200000 });
     const errors = await start(page);
     await openHeld(page, unreadSecond('Short Scrubbed'), slow, {
-      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+      firstText: 'Short 0', paragraphs: HELD_PARAGRAPHS, during: async () => {
         await page.keyboard.press('t');
         const box = await page.getByRole('slider', { name: 'Place in book' }).boundingBox();
         await rawMouse(page, 'move', box.x + box.width * 0.5, box.y + box.height / 2);
@@ -451,8 +451,8 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     test.setTimeout(240000);
     const slow = expect.configure({ timeout: 200000 });
     const errors = await start(page);
-    await openHeld(page, shortParagraphsBook(), slow, {
-      firstText: 'Short 0', paragraphs: SHORT_PARAGRAPHS, during: async () => {
+    await openHeld(page, heldParagraphsBook(), slow, {
+      firstText: 'Short 0', paragraphs: HELD_PARAGRAPHS, during: async () => {
         await openBar(page, 'Reading settings');
         await readingSettings(page).getByRole('button', { name: 'Reset reading settings', exact: true }).click();
         await page.getByRole('button', { name: 'Undo' }).click();
@@ -467,7 +467,7 @@ test.describe('ten thousand short paragraphs in one chapter', () => {
     test.setTimeout(300000);
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
-    await openTimed(page, shortParagraphsBook(), slow);
+    await openTimed(page, heldParagraphsBook(), slow);
     await arrange(page, 'pages', slow);
     await settled(page);
     await page.clock.install();
