@@ -774,7 +774,6 @@ fn _opened_of (outcome: load_outcome): opened =
   | ChapterShown() => OpenedShown()
   | ChapterSuperseded() => OpenedSuperseded()
   | SpineNotRead() => OpenedNotShown()
-  | ChapterSupersededByFailure() => OpenedNotShown()
   | NoSuchChapter() => OpenedNotShown()
   | NoRoomForChapter() => OpenedNotShown()
   | ChapterNotRead() => OpenedNotShown()

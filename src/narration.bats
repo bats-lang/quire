@@ -772,8 +772,6 @@ and _continue_after {rounds:nat} .<rounds>. (chapter: int, passes: int, rounds: 
           (* the reader jumped meanwhile: on from the page of that jump, once it lands (keyword: load-superseded) *)
           | ChapterSuperseded() => $P.finish<Int>(reader_jump_landed(), llam(_) =>
               if generation <> !_generation then () else _play_after_jump(passes, rounds - 1))
-          | ChapterSupersededByFailure() => $P.finish<Int>(reader_jump_landed(), llam(_) =>
-              if generation <> !_generation then () else _play_after_jump(passes, rounds - 1))
           | SpineNotRead() => _stop()
           | NoSuchChapter() => _stop()
           | NoRoomForChapter() => _stop()

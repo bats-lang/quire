@@ -6270,9 +6270,9 @@ in _boxes_show() end
 
 (* How a chapter's load went: shown; or not, because the book's chapters
    could not be found, it has no such chapter, there is no room to read
-   it, it could not be read, a later jump took its place, or a later jump that could not be shown took it with nothing of this
-   chapter in the page (keyword: load-superseded, quire#1573) *)
-#pub datatype load_outcome = ChapterShown | SpineNotRead | NoSuchChapter | NoRoomForChapter | ChapterNotRead | ChapterSuperseded | ChapterSupersededByFailure
+   it, it could not be read, or a later jump took its place (keyword:
+   load-superseded) *)
+#pub datatype load_outcome = ChapterShown | SpineNotRead | NoSuchChapter | NoRoomForChapter | ChapterNotRead | ChapterSuperseded
 
 implement $P.dispose<load_outcome>(_) = ()
 
@@ -6286,22 +6286,6 @@ implement load_shown (outcome) =
   | NoRoomForChapter() => false
   | ChapterNotRead() => false
   | ChapterSuperseded() => false
-  | ChapterSupersededByFailure() => false
-
-(* Whether a chapter's load ended for want of a chapter to show: a superseded one did not *)
-fn _load_failed (outcome: load_outcome): bool =
-  case+ outcome of
-  | ChapterShown() => false
-  | SpineNotRead() => true
-  | NoSuchChapter() => true
-  | NoRoomForChapter() => true
-  | ChapterNotRead() => true
-  | ChapterSuperseded() => false
-  | ChapterSupersededByFailure() => false
-
-(* The latest load that ended with no chapter to show, by its generation: a load overtaken by it, with nothing of its own in the page, is
-   superseded by a failure, which an opening ends as its own (keyword: load-superseded, quire#1573) *)
-val _failed_generation = ref<int>(0)
 
 (* How load generation went: one overtaken by a later load was superseded, whether it had shown its chapter, failed or neither
    (keyword: load-superseded, quire#1538) *)
@@ -6309,7 +6293,7 @@ fn _load_ended (generation: int, outcome: load_outcome): load_outcome =
   case+ _load_standing(generation) of
   | LoadLatest() => outcome
   | LoadInPage() => ChapterSuperseded()
-  | LoadOvertaken() => if !_failed_generation = !_load_generation then ChapterSupersededByFailure() else ChapterSuperseded()
+  | LoadOvertaken() => ChapterSuperseded()
 
 (* Whether the page load generation was going to is turned to: its chapter was shown, or is still in the page, a later load under way, which may
    show nothing (keyword: load-superseded) *)
@@ -7344,9 +7328,7 @@ in
      loads it took the place of were to bring (keyword: spread-in-place, quire#1545) *)
   $P.and_then<load_outcome><load_outcome>(loading, llam(outcome) => let
     val () = (case+ _load_standing(generation) of
-      | LoadLatest() => let
-          val () = _facing_owed_load()
-        in if _load_failed(outcome) then !_failed_generation := generation else () end
+      | LoadLatest() => _facing_owed_load()
       | LoadInPage() => ()
       | LoadOvertaken() => ())
   in $P.ret<load_outcome>(_load_ended(generation, outcome)) end)
@@ -7814,7 +7796,6 @@ fn _jump_said (outcome: load_outcome): void =
   case+ outcome of
   | ChapterShown() => ()
   | ChapterSuperseded() => ()
-  | ChapterSupersededByFailure() => ()
   | SpineNotRead() => _jump_failed()
   | NoSuchChapter() => _jump_failed()
   | NoRoomForChapter() => _jump_failed()
@@ -10056,7 +10037,6 @@ in
           val () = _jump_said(result)
         in $P.ret<turned>(case+ result of
           | ChapterSuperseded() => TurnSuperseded()
-          | ChapterSupersededByFailure() => TurnSuperseded()
           | ChapterShown() => TurnedChapter()
           | SpineNotRead() => NotTurned()
           | NoSuchChapter() => NotTurned()
