@@ -1858,10 +1858,29 @@ fn _load_standing (generation: int): load_standing =
 val _place_asked = ref<int>(0)
 
 (* The book whose chapter was last put in the page (book_serial); 0 before any *)
-val _page_serial = ref<int>(0)
+val _page_serial = ref<Int>(0)
 
-(* Whether the page is of the book in hand: until an opened book's first chapter is put in it, it is the book's before it *)
-fn _page_of_book (): bool = book_serial() = !_page_serial
+(* A place of the book in hand: the book the place is of and the book in hand, one number by the type, so it is made only where the two are
+   compared (_place_if_of), or of the book in hand alone. A chapter is loaded, and the page moved, only with one, so a way to move the page that does not
+   ask whose page it is does not compile (keyword: load-superseded, quire#1541) *)
+typedef own_place = [serial:int] @(int serial, int serial)
+
+datavtype place_answer =
+  | OwnPlace of own_place
+  | OtherBook of ()
+
+(* Whether what is of book serial is of the book in hand *)
+fn _place_if_of (serial: Int): place_answer = let
+  val in_hand = book_serial()
+in if serial = in_hand then OwnPlace(@(serial, in_hand)) else OtherBook() end
+
+(* A place that is only ever of the book in hand *)
+fn _place_in_hand (): own_place = let val in_hand = book_serial() in @(in_hand, in_hand) end
+
+(* The page is of the book in hand: until an opened book's first chapter is put in it, it is the book's before it *)
+fn _place_of_page (): place_answer = _place_if_of(!_page_serial)
+
+fn _page_of_book (): bool = case+ _place_of_page() of ~OwnPlace(_) => true | ~OtherBook() => false
 
 (* What a place asked for is taken from: the page shown (its links, notes, pages, and the scrubber, which counts from it), the contents and print
    pages listed, or what is only ever of the book in hand (its annotations, its search's hits, the places jumped from, another device's place) *)
@@ -1870,13 +1889,23 @@ datatype place_from = FromPage | FromContents | FromBook
 (* A place is asked for: whether it is one of the book in hand, and then counted. Until an opened book's own page and contents are there, those
    shown are the book's before it: what is asked for from them is no place of the opened book, which goes to its own. Every move and
    jump of the reader's asks here first, and goes only when it is (keyword: load-superseded, quire#1541) *)
-fn _place_ask (from: place_from): bool = let
-  val of_book = (case+ from of
-    | FromPage() => _page_of_book()
-    | FromContents() => toc_serial() = book_serial()
-    | FromBook() => true): bool
-  val () = (if of_book then !_place_asked := !_place_asked + 1 else ())
-in of_book end
+fn _place_ask (from: place_from): place_answer = let
+  val answer = (case+ from of
+    | FromPage() => _place_of_page()
+    | FromContents() => _place_if_of(toc_serial())
+    | FromBook() => OwnPlace(_place_in_hand())): place_answer
+  val () = (case+ answer of
+    | OwnPlace(_) => !_place_asked := !_place_asked + 1
+    | OtherBook() => ())
+in answer end
+
+(* The chapters of the book in hand, by its spine; 0 while that is not read yet. The page's own count is the book's before it until the opened book's
+   first chapter is loaded (keyword: load-superseded, quire#1541) *)
+fn _chapters_in_hand (): Nat =
+  case+ book_chapter_get(book_serial(), 0) of
+  | ~ChaptersUnknown() => 0
+  | ~ChapterNone(chapter_count) => chapter_count
+  | ~ChapterGot(_, _, _, _, _, _, _, _, chapter_count) => chapter_count
 
 (* The search's number: a new search makes the one before it stop *)
 val _search_generation = ref<int>(0)
@@ -7065,7 +7094,7 @@ end
 
 (* Shows chapter chapter_index of book serial, from its chapters, its
    overlay's clips matched to its content nodes as they are made *)
-fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
+fn _chapter_render {chapter_index:nat} (serial: Int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
   case+ book_chapter_get(serial, chapter_index) of
   | ~ChaptersUnknown() => $P.ret<load_outcome>(SpineNotRead())
   | ~ChapterNone(chapter_count) => let
@@ -7286,7 +7315,7 @@ fn _sizes_load {chapter_index:nat} (serial: int, chapter_index: int chapter_inde
 
 (* Shows chapter chapter_index of book serial: its publisher's sizes first, then
    the chapter *)
-fn _chapter_open {chapter_index:nat} (serial: int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
+fn _chapter_open {chapter_index:nat} (serial: Int, chapter_index: int chapter_index, generation: int): $P.promise(load_outcome, $P.Chained) =
   $P.and_then<measured><load_outcome>(_sizes_load(serial, chapter_index, generation), llam(_) =>
     case+ _load_standing(generation) of
     | LoadLatest() => _chapter_render(serial, chapter_index, generation)
@@ -7295,7 +7324,7 @@ fn _chapter_open {chapter_index:nat} (serial: int, chapter_index: int chapter_in
 
 (* The parts of book serial its chapters are shown with: its spine, contents and fonts. SpineNotBuilt also when another book was
    opened while the spine was measured: what the contents and the fonts are then found from is that book's *)
-fn _book_parts (serial: int): $P.promise(spine_built, $P.Chained) =
+fn _book_parts (serial: Int): $P.promise(spine_built, $P.Chained) =
   $P.and_then<spine_built><spine_built>(_spine_build(serial), llam(built) =>
     case+ built of
     | SpineNotBuilt() => $P.ret<spine_built>(SpineNotBuilt())
@@ -7339,7 +7368,8 @@ in
   | ~ChapterGot(_, _, _, _, _, _, _, _, _) => _chapter_open(serial, chapter_index, generation)
 end
 
-fn _load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) = let
+(* own: a place of the book in hand, whose chapter it is *)
+fn _load_chapter {chapter_index:nat} (own: own_place, chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained) = let
   (* the chapter shown, laid out with the inputs a load would lay it out with: shown as it is, a load begun since its own
      superseded (keyword: layout-held, quire#1326). Slices of it still to come go on (keyword: render-slice, quire#1534) *)
   val loading = (if (if _fragment_asked() then false else _held_now(chapter_index + 1)) then let
@@ -7738,11 +7768,11 @@ fn _land_delta (delta: Int): void =
 (* Loads a chapter (from 0) and shows its page, or the page of
    content node anchor (see _show_target); the promise resolves with how
    the load went *)
-fn _goto_relaid (chapter: Int, page: Int, anchor: Int, relaid: bool): $P.promise(load_outcome, $P.Chained) = let
+fn _goto_relaid (own: own_place, chapter: Int, page: Int, anchor: Int, relaid: bool): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
   (* the chapter at its first page is made in slices (keyword: render-slice) *)
   val token = _jump_begin(true)
-  val loading = _load_chapter(chapter)
+  val loading = _load_chapter(own, chapter)
   val generation = !_load_generation
 in
   $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
@@ -7774,20 +7804,20 @@ in
   end)
 end
 
-fn _goto (chapter: Int, page: Int, anchor: Int): $P.promise(load_outcome, $P.Chained) = _goto_relaid(chapter, page, anchor, false)
+fn _goto (own: own_place, chapter: Int, page: Int, anchor: Int): $P.promise(load_outcome, $P.Chained) = _goto_relaid(own, chapter, page, anchor, false)
 
 (* Loads a chapter and shows the page of its element whose id is
    fragment[0, fragment_len) (the first page when there is none); frees fragment *)
-fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (chapter: Int, fragment: $A.arr(byte, l, n), fragment_len: int fragment_len): $P.promise(load_outcome, $P.Chained) =
+fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (own: own_place, chapter: Int, fragment: $A.arr(byte, l, n), fragment_len: int fragment_len): $P.promise(load_outcome, $P.Chained) =
   if fragment_len <= 0 then let
     val () = $A.free<byte>(fragment)
-  in _goto(chapter, 0, ~1) end
+  in _goto(own, chapter, 0, ~1) end
   else let
     val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
     val token = _jump_begin(false)
     val () = _fragment_put(FragmentSome(fragment, fragment_len))
     val () = !_fragment_node := ~1
-    val loading = _load_chapter(chapter)
+    val loading = _load_chapter(own, chapter)
     val generation = !_load_generation
   in
     $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
@@ -7957,28 +7987,35 @@ fn _push_position (): void = if ~_page_of_book() then () else let
 in _back_offer(positions) end
 
 (* Whether a jump goes: to a place of the book in hand, which is then counted, and where the reader is remembered *)
-fn _jump_asked (from: place_from): bool =
-  if ~_place_ask(from) then false
-  else let
-    (* a jump is the reader's move *)
-    val () = !_dating := true
-    val () = _push_position()
-  in true end
+fn _jump_asked (from: place_from): place_answer = let
+  val answer = _place_ask(from)
+  val () = (case+ answer of
+    | OwnPlace(_) => let
+        (* a jump is the reader's move *)
+        val () = !_dating := true
+      in _push_position() end
+    | OtherBook() => ())
+in answer end
 
 (* Returns to the position last of positions; the button comes back, with
    a new timeout, while there are more *)
 fn _pop_from {count:pos} (positions: pstack(count)): void = let
-  val _ = _place_ask(FromBook())
+  val answer = _place_ask(FromBook())
   val+ ~ps_cons(chapter, page, anchor, rest) = positions
   val () = (case+ rest of
     | ~ps_nil() => _ps_put(PsHidden())
     | ps_cons(_, _, _, _) => _back_offer(rest))
-in _jump_checked(_goto(chapter, page, anchor)) end
+in
+  case+ answer of
+  | ~OwnPlace(own) => _jump_checked(_goto(own, chapter, page, anchor))
+  | ~OtherBook() => ()
+end
 
 (* Jumps to a chapter's element fragment[0, fragment_len), remembering where the reader was; frees fragment *)
 fn _jump_to_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (from: place_from, chapter: Int, fragment: $A.arr(byte, l, n), fragment_len: int fragment_len): void =
-  if _jump_asked(from) then _jump_checked(_goto_fragment(chapter, fragment, fragment_len))
-  else $A.free<byte>(fragment)
+  case+ _jump_asked(from) of
+  | ~OwnPlace(own) => _jump_checked(_goto_fragment(own, chapter, fragment, fragment_len))
+  | ~OtherBook() => $A.free<byte>(fragment)
 
 (* Returns to the position last jumped away from *)
 fn _pop_position (): void = let
@@ -7991,10 +8028,10 @@ in
 end
 
 (* Loads a chapter and shows its page at a thousandth of it *)
-fn _goto_part (chapter: Int, thousandth: Int): $P.promise(load_outcome, $P.Chained) = let
+fn _goto_part (own: own_place, chapter: Int, thousandth: Int): $P.promise(load_outcome, $P.Chained) = let
   val chapter = (if chapter >= 0 then chapter else 0): [chapter:nat] int chapter
   val token = _jump_begin(true)
-  val loading = _load_chapter(chapter)
+  val loading = _load_chapter(own, chapter)
   val generation = !_load_generation
 in
   $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
@@ -8014,7 +8051,7 @@ in
 end
 
 (* The next page: in this chapter, else the next chapter's first *)
-fn _page_next(): void = let
+fn _page_next (own: own_place): void = let
   val () = !_anchor_kept := ~1
   (* on the last page counted so far, the rest of the chapter is put in the page first (keyword: render-slice) *)
   val () = (case+ reading_get() of @(page, page_count, _, _) => if page + 1 >= page_count then _complete_now() else ())
@@ -8038,14 +8075,14 @@ in
       if next < chapter_count then let
         val () = _speed_turn()
         val turn = _turn_begin(TurnOn())
-      in _turn_jump(turn, _goto(next, 0, ~1)) end
+      in _turn_jump(turn, _goto(own, next, 0, ~1)) end
       (* the book's last page: a drag holding it goes back *)
       else let val () = _turn_return() val () = _edge_show(TurnOn()) in _show_page(page, page_count, chapter, chapter_count) end
     end
 end
 
 (* The previous page: in this chapter, else the previous chapter's last *)
-fn _page_previous(): void = let
+fn _page_previous (own: own_place): void = let
   val () = !_anchor_kept := ~1
 in
   case+ reading_get() of
@@ -8065,7 +8102,7 @@ in
     in
       if previous >= 0 then let
         val turn = _turn_begin(TurnBack())
-      in _turn_jump(turn, _goto(previous, ~1, ~1)) end
+      in _turn_jump(turn, _goto(own, previous, ~1, ~1)) end
       (* the book's first page: a drag holding it goes back *)
       else let val () = _turn_return() val () = _edge_show(TurnBack()) in _show_page(0, page_count, chapter, chapter_count) end
     end
@@ -8115,10 +8152,14 @@ fn _relayout (anew: bool): void = let
   val sliced = (anew && ~_is_fixed() && (!_anchor_kept >= 0 || !_anchor_last >= 0) && (!_content_count > SLICE_FIRST_NODES || !_chapter_cut)): bool
   val () = (if sliced then () else _complete_now())
 in
+  case+ _place_of_page() of
+  (* the first chapter of a book opened measures itself as it is shown, the page still of the book before it: that page laid out anew would load
+     its place in the opened book (keyword: load-superseded, quire#1541) *)
+  | ~OtherBook() => ()
+  | ~OwnPlace(own) =>
   (* no chapter shown yet (a reload, a first open): nothing is laid out, and the chapter measures itself as it is shown;
-     a layout now painted an empty place in the indicator (keyword: indicator-titled, quire#1227). So does the first chapter of a book opened,
-     the page still of the book before it: that page laid out anew would load its place in the opened book (keyword: load-superseded, quire#1541) *)
-  if (case+ reading_get() of @(_, _, chapter, _) => if chapter = 0 then true else ~_page_of_book()) then ()
+     a layout now painted an empty place in the indicator (keyword: indicator-titled, quire#1227) *)
+  if (case+ reading_get() of @(_, _, chapter, _) => chapter = 0) then ()
   (* a fixed page whose spreads are now wanted, or no longer: the page as it is, in its spread or alone *)
   else if (if _is_fixed() then (if _spreads_wanted() then ~(!_spreads_shown) else !_spreads_shown) else false) then
     _spread_in_place()
@@ -8140,7 +8181,7 @@ in
         else let
           (* a render's input changed: made again and counted anew (keyword: layout-held, relayout-sliced) *)
           val () = _held_forget()
-        in _jump_checked(_goto_relaid(chapter - 1, page, anchor, true)) end
+        in _jump_checked(_goto_relaid(own, chapter - 1, page, anchor, true)) end
     end
   end
   else let
@@ -8185,16 +8226,17 @@ in if kind = 1 then _relayout(false) else if kind = 2 then _relayout_for_bars() 
    now, not on the counts of the layout before (quire#1314), and by the place the layout kept (a node a jump or a search
    hit put mid-page); then a restored place no longer holds, and the move is told to the jump under way, which lands on it
    (a relayout may begin a jump of its own, whose landing the move is for, so the move is told last). page >= 0 is the page
-   of a Home or an End, -1 a move on or back by delta pages. Answers whether the page moves: one of the book before the one in
-   hand does not (_place_ask), and is put back where a drag held it *)
-fn _reader_moved (page: Int, delta: Int): bool =
-  if ~_place_ask(FromPage()) then let val () = _turn_return() in false end
-  else let
-    val () = !_part_wanted := ~1
-    val () = _relayout_now()
-    val () = !_anchor_kept := ~1
-    val () = _jump_note(page, delta)
-  in true end
+   of a Home or an End, -1 a move on or back by delta pages. Answers the place it moves from: the page of the book before the one in
+   hand does not move (_place_ask), and is put back where a drag held it *)
+fn _reader_moved (page: Int, delta: Int): place_answer =
+  case+ _place_ask(FromPage()) of
+  | ~OtherBook() => let val () = _turn_return() in OtherBook() end
+  | ~OwnPlace(own) => let
+      val () = !_part_wanted := ~1
+      val () = _relayout_now()
+      val () = !_anchor_kept := ~1
+      val () = _jump_note(page, delta)
+    in OwnPlace(own) end
 
 (* ============================================================
    Search: every chapter's text, for the query
@@ -8966,8 +9008,7 @@ in
   if book_fixed(serial) then ()
   else let
     val () = !_places_generation := !_places_generation + 1
-    val @(_, _, _, chapter_count) = reading_get()
-  in _places_chapters(serial, ~1, chapter_count, !_places_generation) end
+  in _places_chapters(serial, ~1, _chapters_in_hand(), !_places_generation) end
 end
 
 (* query[0, query_len) in lower case, in a new array *)
@@ -9053,10 +9094,11 @@ in
         else let
           val () = !_scroll_set := top
         in
-          if _reader_moved(~1, 0) then let
-            val () = !_dating := true
-          in !_anchor_kept := _anchor_now() end
-          else ()
+          case+ _reader_moved(~1, 0) of
+          | ~OtherBook() => ()
+          | ~OwnPlace(_) => let
+              val () = !_dating := true
+            in !_anchor_kept := _anchor_now() end
         end)
       else let
         val () = _measure_literal("page")
@@ -9069,10 +9111,11 @@ in
           val () = !_scroll_set := top
           val () = _scrolled_to_node()
         in
-          if _reader_moved(~1, 0) then let
-            val () = _record_position()
-          in ruler_page_shown(_ruler_view()) end
-          else ()
+          case+ _reader_moved(~1, 0) of
+          | ~OtherBook() => ()
+          | ~OwnPlace(_) => let
+              val () = _record_position()
+            in ruler_page_shown(_ruler_view()) end
         end
         (* the reader moved (keyword: reader-moved): the place is the screen scrolled to, and a relayout that waits is done
            by _reader_moved, which keeps it by the node at the top of that screen; its measures here are of the layout
@@ -9083,11 +9126,13 @@ in
           val moved = _reader_moved(~1, screen - page)
           val () = !_dating := true
         in
-          if ~moved then ()
-          else if waiting then ()
-          else let
-            val () = !_scroll_set := top
-          in _place_shown(screen, page_count, chapter, chapter_count) end
+          case+ moved of
+          | ~OtherBook() => ()
+          | ~OwnPlace(_) =>
+            if waiting then ()
+            else let
+              val () = !_scroll_set := top
+            in _place_shown(screen, page_count, chapter, chapter_count) end
         end
       end
     end
@@ -9114,13 +9159,13 @@ implement reader_scroll_seen () =
 implement page_next() = let
   val () = hint_hide(ActPageTurn())
   val () = reader_back_rest()
-in if _reader_moved(~1, 1) then _page_next() else () end
+in case+ _reader_moved(~1, 1) of ~OwnPlace(own) => _page_next(own) | ~OtherBook() => () end
 
 #pub fun page_prev(): void
 implement page_prev() = let
   val () = hint_hide(ActPageTurn())
   val () = reader_back_rest()
-in if _reader_moved(~1, ~1) then _page_previous() else () end
+in case+ _reader_moved(~1, ~1) of ~OwnPlace(own) => _page_previous(own) | ~OtherBook() => () end
 
 (* The chapter before (direction -1) or after (1) the one shown, from its
    first page; nothing when there is none *)
@@ -9135,13 +9180,11 @@ in
     in
       if target >= 0 then (if target < chapter_count then let
           val () = !_dating := true
-        in if _place_ask(FromPage()) then _jump_checked(_goto(target, 0, ~1)) else () end else ())
+        in case+ _place_ask(FromPage()) of ~OwnPlace(own) => _jump_checked(_goto(own, target, 0, ~1)) | ~OtherBook() => () end else ())
       else ()
     end
 end
 
-#pub fun load_chapter {chapter_index:nat} (chapter_index: int chapter_index): $P.promise(load_outcome, $P.Chained)
-implement load_chapter(chapter_index) = _load_chapter(chapter_index)
 
 
 
@@ -9156,7 +9199,11 @@ implement load_chapter(chapter_index) = _load_chapter(chapter_index)
 implement reader_goto (chapter, page, anchor) = let
   (* the reader's move (the narration going on into the next chapter) *)
   val () = !_dating := true
-in if _place_ask(FromPage()) then _goto(chapter, page, anchor) else $P.ret<load_outcome>(ChapterSuperseded()) end
+in
+  case+ _place_ask(FromPage()) of
+  | ~OwnPlace(own) => _goto(own, chapter, page, anchor)
+  | ~OtherBook() => $P.ret<load_outcome>(ChapterSuperseded())
+end
 
 (* The book's chapters, contents and fonts made ready without showing a
    chapter, as a first load does; the promise resolves with 1 when they
@@ -9230,9 +9277,9 @@ in
     $P.and_then<int><load_outcome>(_book_prepare(), llam(_) =>
       if asked <> !_place_asked then $P.ret<load_outcome>(ChapterSuperseded())
       else case+ toc_start_dest(serial) of
-      | ~TocNoDest() => _goto(chapter, page, anchor)
-      | ~TocDest(start_chapter, fragment, fragment_len) => _goto_fragment(start_chapter, fragment, fragment_len))
-  else _goto(chapter, page, anchor)
+      | ~TocNoDest() => _goto(_place_in_hand(), chapter, page, anchor)
+      | ~TocDest(start_chapter, fragment, fragment_len) => _goto_fragment(_place_in_hand(), start_chapter, fragment, fragment_len))
+  else _goto(_place_in_hand(), chapter, page, anchor)
 end
 
 (* Jumps to a row of the contents list, remembering where the reader
@@ -9260,7 +9307,7 @@ implement reader_goto_page (print_page) =
    it is not -1) of the book in hand, remembering where the reader was *)
 #pub fun reader_jump_to (chapter: Int, page: Int, anchor: Int): void
 implement reader_jump_to (chapter, page, anchor) =
-  if _jump_asked(FromBook()) then _jump_checked(_goto(chapter, page, anchor)) else ()
+  case+ _jump_asked(FromBook()) of ~OwnPlace(own) => _jump_checked(_goto(own, chapter, page, anchor)) | ~OtherBook() => ()
 
 (* The back button: to the position last jumped away from *)
 #pub fun reader_back (): void
@@ -9363,7 +9410,7 @@ in
   case+ reading_get() of
   | @(_, _, _, chapter_count) => let
       val @(chapter, chapter_thousandth) = _chapter_at(thousandth, 0, chapter_count)
-    in if _jump_asked(FromPage()) then _jump_checked(_goto_part(chapter, chapter_thousandth)) else () end
+    in case+ _jump_asked(FromPage()) of ~OwnPlace(own) => _jump_checked(_goto_part(own, chapter, chapter_thousandth)) | ~OtherBook() => () end
 end
 
 (* Stores where the reader is *)
@@ -9885,8 +9932,7 @@ in
     val () = _search_put(SearchCell(hits_nil(), 0, lowered, query_len))
     val () = _search_status("Searching\xE2\x80\xA6")
   in
-    case+ reading_get() of
-    | @(_, _, _, chapter_count) => _search_chapters(book_serial(), 0, chapter_count, generation)
+    _search_chapters(book_serial(), 0, _chapters_in_hand(), generation)
   end
 end
 
@@ -9929,8 +9975,9 @@ implement reader_search_go (hit) = let
   val @(chapter, node, offset, end_node, end_offset, hit_count) = _hit(hit)
 in
   if chapter < 0 then ()
-  else let
-    val _ = (if !_hit_jumped then _place_ask(FromBook()) else _jump_asked(FromBook())): bool
+  else case+ (if !_hit_jumped then _place_ask(FromBook()) else _jump_asked(FromBook())): place_answer of
+  | ~OtherBook() => ()
+  | ~OwnPlace(own) => let
     val () = !_hit_jumped := true
     val () = !_hit_current := hit
     val () = _hit_count(hit, hit_count)
@@ -9938,7 +9985,7 @@ in
   in
     (* the hit is marked only once its chapter is shown; a failure is
        told by _jump_checked *)
-    _jump_checked($P.and_then<load_outcome><load_outcome>(_goto(chapter, 0, node), llam(result) => let
+    _jump_checked($P.and_then<load_outcome><load_outcome>(_goto(own, chapter, 0, node), llam(result) => let
       val () = (if load_shown(result) then (if node >= 0 then (if !_count_pending then let
           (* the chapter is not all in the page: its text is rewritten when it is, so the hit is marked then *)
           val () = !_mark_node := node
@@ -10001,15 +10048,19 @@ implement reader_tcy_refit () = _tcy_refit()
 
 (* The chapter shown again where the reader is, so that its sizes are given
    to the page as the setting now says (quire#431): the place is kept by
-   its anchor, and the move is none of the reader's *)
+   its anchor, and the move is none of the reader's. The page of the book before the one in hand is no chapter of it, and the opened book's
+   first chapter is given them as it is loaded (keyword: load-superseded, quire#1541) *)
 #pub fun reader_sizes_reload (): void
 
-implement reader_sizes_reload () = let
-  val anchor = _anchor_now()
-in
-  case+ reading_get() of
-  | @(page, _, chapter, _) => _jump_checked(_goto(chapter - 1, page, anchor))
-end
+implement reader_sizes_reload () =
+  case+ _place_of_page() of
+  | ~OtherBook() => ()
+  | ~OwnPlace(own) => let
+      val anchor = _anchor_now()
+    in
+      case+ reading_get() of
+      | @(page, _, chapter, _) => _jump_checked(_goto(own, chapter - 1, page, anchor))
+    end
 
 #pub fun reader_relayout (): void
 implement reader_relayout () = _relayout(true)
@@ -10042,8 +10093,9 @@ implement reader_page (page) = let
   val () = !_dating := true
 in
   (* the reader moved (Home is a page below 0, End one past the last) *)
-  if ~_reader_moved((if page < 0 then 0 else page), 0) then ()
-  else let
+  case+ _reader_moved((if page < 0 then 0 else page), 0) of
+  | ~OtherBook() => ()
+  | ~OwnPlace(_) => let
     (* a jump within the chapter, not a turn: one under way ends *)
     val () = _turn_settle()
     (* past the last page counted so far, the rest of the chapter is put in the page first (keyword: render-slice) *)
@@ -10081,8 +10133,10 @@ implement reader_turn_on () = let
   val () = hint_hide(ActPageTurn())
   val () = reader_back_rest()
 in
-  if ~_reader_moved(~1, 1) then $P.ret<turned>(NotTurned())
-  else case+ reading_get() of
+  case+ _reader_moved(~1, 1) of
+  | ~OtherBook() => $P.ret<turned>(NotTurned())
+  | ~OwnPlace(own) =>
+  case+ reading_get() of
   | @(page, page_count, chapter, chapter_count) =>
     if page + 1 < page_count then let
       val () = _speed_turn()
@@ -10094,7 +10148,7 @@ in
       val () = _speed_turn()
       val turn = _turn_begin(TurnOn())
     in
-      $P.and_then<load_outcome><turned>(_goto(chapter, 0, ~1), llam(result) =>
+      $P.and_then<load_outcome><turned>(_goto(own, chapter, 0, ~1), llam(result) =>
         if load_shown(result) then let val () = _turn_go(turn) in $P.ret<turned>(TurnedChapter()) end
         else let
           val () = _turn_lift(turn)

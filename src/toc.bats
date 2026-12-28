@@ -534,14 +534,14 @@ fn _first_chapter {count:nat} (entries: !toc(count)): int =
     in chapter end
 
 (* The book whose entries are kept (book_serial); 0 before any *)
-val _toc_serial = ref<int>(0)
+val _toc_serial = ref<Int>(0)
 
-#pub fn toc_serial (): int
+#pub fn toc_serial (): Int
 implement toc_serial () = !_toc_serial
 
 (* Reads the entries of book serial from the document toc_locate found;
    the promise resolves with their count (0 when there is none) *)
-#pub fn toc_build (serial: int): $P.promise(int, $P.Chained)
+#pub fn toc_build (serial: Int): $P.promise(int, $P.Chained)
 
 implement toc_build (serial) = let
   val () = !_toc_serial := serial
