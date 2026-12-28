@@ -7,12 +7,13 @@
 import { test, expect, onAndroid } from './fixtures.js';
 import {
   start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
-  clockNow, pauseClock,
+  clockNow, pauseClock, selectText, selectionButton,
 } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 import { markerFont } from './font-books.js';
+import { bookmarkPage } from './replace-steps.js';
 import { holdStored, holdTexts, markedSheet, timersDrained } from './quiet.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
@@ -874,11 +875,26 @@ test('an opening of a book never read keeps a contents jump made while its font 
   expect(errors).toEqual([]);
 });
 
-test('an opening of a book read before keeps a contents jump made while its annotations are read', async ({ page }) => {
+/** The words highlighted in the chapter in the page, and whether the page shown is bookmarked */
+const annotationsShown = page => page.evaluate(() => [
+  [...CSS.highlights.values()].flatMap(marks => [...marks].map(range => range.toString())),
+  document.getElementById('bookmark-button').getAttribute('aria-pressed'),
+]);
+test('an opening of a book read before keeps a contents jump made while its annotations are read, and shows them there', async ({ page }) => {
   const errors = await start(page);
   await shelf(page, ['Later Book']);
-  // read before, so its contents are there while the annotations are read
   await openBook(page, 'Later Book');
+  await jumpTo(page, 'Third');
+  await expect.poll(() => onScreen(page, 'Para 3.0 ')).toBe(true);
+  await selectText(page, 0, 8);
+  await selectionButton(page, 'Highlight').click();
+  await jumpTo(page, 'Third part');
+  await expect.poll(() => onScreen(page, 'Later Book, deep in the third')).toBe(true);
+  await bookmarkPage(page);
+  const shown = await annotationsShown(page);
+  expect(shown).toEqual([['Para 3.0'], 'true']);
+  await jumpTo(page, 'First');
+  await expect.poll(() => onScreen(page, 'Para 1.0 ')).toBe(true);
   await toLibrary(page);
   await timersDrained(page);
   const read = await holdStored(page, 'annotations');
@@ -888,6 +904,52 @@ test('an opening of a book read before keeps a contents jump made while its anno
   await expect.poll(() => onScreen(page, 'Later Book, deep in the third')).toBe(true);
   await read.letGo();
   expect(await onScreen(page, 'Later Book, deep in the third'), 'the place the jump was going to').toBe(true);
+  expect(await annotationsShown(page), 'the highlight and the bookmark there').toEqual(shown);
+  expect(await alertsSaid(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+for (const [name, turn, lands] of [
+  ['a page turned', page => page.keyboard.press('ArrowRight'), { ch: 'First', p: 2 }],
+  ['a step to the next chapter', page => clickControl(page, 'Next chapter'), { ch: 'Second', p: 1 }],
+]) {
+  test(`an opening of a book read before keeps ${name} while its annotations are read`, async ({ page }) => {
+    const errors = await start(page);
+    await shelf(page, ['Later Book']);
+    await openBook(page, 'Later Book');
+    expect(await place(page)).toMatchObject({ ch: 'First', p: 1 });
+    await toLibrary(page);
+    await timersDrained(page);
+    const read = await holdStored(page, 'annotations');
+    await card(page, 'Later Book').click();
+    await read.held();
+    await turn(page);
+    await expect.poll(() => place(page)).toMatchObject(lands);
+    await read.letGo();
+    expect(await place(page), 'the page the reader went to').toMatchObject(lands);
+    expect(await alertsSaid(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('an opening of another book shows it at its place, a page turned before it was shown', async ({ page }) => {
+  const errors = await start(page);
+  await shelf(page, ['Early Book', 'Later Book']);
+  await openBook(page, 'Early Book');
+  await jumpTo(page, 'Second part');
+  await expect.poll(() => onScreen(page, 'Early Book, deep in the second')).toBe(true);
+  await toLibrary(page);
+  await openBook(page, 'Later Book');
+  await toLibrary(page);
+  await timersDrained(page);
+  const read = await holdStored(page, 'annotations');
+  await card(page, 'Early Book').click();
+  await read.held();
+  // the page is still the later book's: a turn there asks for no place of the early one's
+  await page.keyboard.press('ArrowRight');
+  await read.letGo();
+  await pageShown(page);
+  await expect.poll(() => onScreen(page, 'Early Book, deep in the second')).toBe(true);
   expect(await alertsSaid(page)).toEqual([]);
   expect(errors).toEqual([]);
 });
