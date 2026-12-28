@@ -73,7 +73,7 @@ ${spine.map(r => `    <itemref idref="${r.idref}"${r.properties ? ` properties="
     { name: 'META-INF/container.xml', data: container, store: true },
     { name: 'OEBPS/content.opf', data: opf, store: true },
     { name: 'OEBPS/nav.xhtml', data: nav, store: true },
-    ...items.filter(i => i.data !== undefined).map(i => ({ name: 'OEBPS/' + i.href, data: i.data, store: true })),
+    ...items.filter(i => i.data !== undefined).map(i => ({ name: 'OEBPS/' + i.href, data: i.data, store: !i.deflated, damaged: i.damaged })),
   ])));
 }
 
@@ -142,7 +142,9 @@ const SVG_DOCUMENT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 6
 
 // A JPEG XL image 64 by 48 pixels (lossless, made by libjxl), and a file that is no JPEG XL image
 const JXL_IMAGE = Buffer.from('ff0acb40240800010098004b188b1500d4d889317edcbf4008008004020096eb908104e7118062050441cd4f35b259e201', 'hex');
-const JXL_BROKEN = Buffer.from('JPEG XL, not an image the engine can decode');
+/** The words of the file that is no JPEG XL image, for holdTexts to hold it by */
+export const JXL_BROKEN_TEXT = 'JPEG XL, not an image the engine can decode';
+const JXL_BROKEN = Buffer.from(JXL_BROKEN_TEXT);
 
 const PAGE_TEXT = 'The text of the page.';
 // An svg 60 by 40, percent-encoded as a data URL carries it (single quotes: it sits in a double-quoted attribute)
@@ -248,6 +250,27 @@ export const w3cBooks = {
     ],
     spine: [{ idref: 'one' }],
   })),
+  // the broken file compressed, so that it is read in steps
+  'jxl-broken-deflated': book(() => packageEpub({
+    title: 'Broken JPEG XL image, compressed',
+    items: [
+      page('one', '<p>A broken JPEG XL image, compressed.</p><p><img src="broken.jxl" alt="Broken with a fallback"/></p>'),
+      { id: 'broken', href: 'broken.jxl', type: 'image/jxl', fallback: 'broken-png', data: JXL_BROKEN, deflated: true },
+      { id: 'broken-png', href: 'broken.png', type: 'image/png', data: solidPng(32, 32) },
+    ],
+    spine: [{ idref: 'one' }],
+  })),
+  // files that cannot be read from the book (one it lacks, one whose compressed data is damaged): the fallback is drawn in their place
+  'jxl-unreadable': book(() => packageEpub({
+    title: 'Unreadable JPEG XL images',
+    items: [
+      page('one', '<p>Unreadable JPEG XL images.</p><p><img src="missing.jxl" alt="Missing with a fallback"/></p><p><img src="damaged.jxl" alt="Damaged with a fallback"/></p>'),
+      { id: 'missing', href: 'missing.jxl', type: 'image/jxl', fallback: 'spare-png' },
+      { id: 'damaged', href: 'damaged.jxl', type: 'image/jxl', fallback: 'spare-png', data: JXL_IMAGE, deflated: true, damaged: true },
+      { id: 'spare-png', href: 'spare.png', type: 'image/png', data: solidPng(32, 32) },
+    ],
+    spine: [{ idref: 'one' }],
+  }), { valid: false, errors: ['RSC-001'] }),
   // the broken file before a chapter that cannot be read
   'jxl-broken-unclosed': book(() => packageEpub({
     title: 'Broken JPEG XL image, unclosed chapter',
