@@ -201,7 +201,7 @@ export async function holdStored(page, what, { gone = false } = {}) {
   await page.evaluate(([what, gone]) => {
     const [folder, store, letter] = { file: ['store', 'kv', 'b'], outside: ['outside', 'files', 'b'], annotations: ['store', 'kv', 'a'] }[what];
     const isKey = key => new RegExp(`^${letter}[0-9a-f]{14}$`).test(key);
-    const read = window.heldStored = { held: false, letGo: null };
+    const read = (window.heldStored ??= {})[what] = { held: false, letGo: null };
     const hold = answer => { read.held = true; read.letGo = answer; };
     window.__deviceFilesHold = (go, { path }) => {
       const [at, key] = String(path).split('/');
@@ -219,9 +219,9 @@ export async function holdStored(page, what, { gone = false } = {}) {
     };
   }, [what, gone]);
   return {
-    held: () => page.waitForFunction(() => window.heldStored.held, null, { polling: 'raf' }),
+    held: () => page.waitForFunction(what => window.heldStored[what].held, what, { polling: 'raf' }),
     letGo: async () => {
-      await page.evaluate(() => window.heldStored.letGo());
+      await page.evaluate(what => window.heldStored[what].letGo(), what);
       await timersDrained(page);
     },
   };

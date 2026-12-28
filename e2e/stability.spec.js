@@ -7,7 +7,7 @@
 import { test, expect, onAndroid } from './fixtures.js';
 import {
   start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
-  clockNow, pauseClock, selectText, selectionButton,
+  clockNow, pauseClock, selectText, selectionButton, showChrome, rawMouse, jumpBack,
 } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
@@ -951,6 +951,320 @@ test('an opening of another book shows it at its place, a page turned before it 
   await pageShown(page);
   await expect.poll(() => onScreen(page, 'Early Book, deep in the second')).toBe(true);
   expect(await alertsSaid(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+/** A book of three chapters, as sheetBook's, for asking for a place in every way: the part of each names its book, and links to the third
+    chapter's part and to a note there; the contents and the print pages list the parts; its font is read as its spine is built */
+function placesBook(title) {
+  const opts = sheetBook(title, {}, [{ name: 'marker.ttf', mediaType: 'font/ttf', data: markerFont }]);
+  const links = ' <a href="chapter3.xhtml#part">onward</a> <a epub:type="noteref" href="chapter3.xhtml#note">noted</a></p>';
+  opts.rawChapters = opts.rawChapters.map((chapter, k) => ({
+    ...chapter,
+    body: chapter.body.replace(/Deep in the (\w+)<\/p>/, `${title}, deep in the $1${links}${k === 2 ? `<aside id="note"><p>${title}, the note</p></aside>` : ''}`),
+  }));
+  opts.pageList = [1, 2, 3].map(k => ({ label: String(k), href: `chapter${k}.xhtml#part` }));
+  return opts;
+}
+const contentsPanel = page => dialog(page, 'Contents');
+const searchPanel = page => dialog(page, 'Search in book');
+async function scrubTo(page, share) {
+  await showChrome(page);
+  const box = await page.getByRole('slider', { name: 'Place in book' }).boundingBox();
+  await rawMouse(page, 'move', box.x + box.width * share, box.y + box.height / 2);
+  await rawMouse(page, 'down');
+  await rawMouse(page, 'up');
+}
+async function searchHit(page) {
+  await page.keyboard.press('/');
+  const field = searchPanel(page).getByRole('searchbox', { name: 'Search in book' });
+  await field.fill('deep in the third');
+  await expect(searchPanel(page).getByRole('status')).toHaveText('1 result');
+  await field.press('Enter');
+}
+async function printPage(page) {
+  await clickControl(page, 'Contents');
+  await contentsPanel(page).getByRole('tab', { name: 'Pages' }).click();
+  await contentsPanel(page).getByRole('button', { name: '3', exact: true }).click();
+}
+const linkOf = (page, name) => bookPage(page).getByRole('link', { name, exact: true });
+/** Every way to ask for a place from the page shown, a page of the second chapter's part: how, and the chapter, and the page or the words, it goes to (from is
+    the page's place) */
+const ways = [
+  ['the next page', page => page.keyboard.press('ArrowRight'), from => ({ ch: 'Second', p: from.p + 1 })],
+  ['the previous page', page => page.keyboard.press('ArrowLeft'), from => ({ ch: 'Second', p: from.p - 1 })],
+  ['Home', page => page.keyboard.press('Home'), () => ({ ch: 'Second', p: 1 })],
+  ['End', page => page.keyboard.press('End'), from => ({ ch: 'Second', p: from.t })],
+  ['a step to the next chapter', page => clickControl(page, 'Next chapter'), () => ({ ch: 'Third', p: 1 })],
+  ['a step to the previous chapter', page => clickControl(page, 'Previous chapter'), () => ({ ch: 'First', p: 1 })],
+  ['a link', page => linkOf(page, 'onward').click(), () => 'deep in the third'],
+  ['the scrubber', page => scrubTo(page, 0.02), () => ({ ch: 'First' })],
+];
+const noteWay = ['a note', page => linkOf(page, 'noted').click()];
+/** The chapter title is Loading... until a page of the book opened is shown, and the page of the book before it is the one shown until then */
+const goes = (page, title, to) => (typeof to === 'string'
+  ? expect.poll(() => onScreen(page, `${title}, ${to}`), { message: `${title}, ${to}` }).toBe(true)
+  : expect.poll(() => place(page)).toMatchObject(to));
+/** The number words (Para 1.36) of the first paragraph that begins on the page shown: a place is kept by what begins its page, whatever a layout after
+    holds below that */
+const topWords = page => bookPage(page).evaluate(doc => {
+  const c = doc.getBoundingClientRect();
+  return [...doc.querySelectorAll('p')].find(e => {
+    const r = e.getClientRects()[0];
+    return r && r.left >= c.left && r.left < c.right && r.top >= c.top && r.top < c.bottom;
+  }).textContent.match(/^\S+ \S+ /)[0];
+});
+async function topKept(page, title, words) {
+  await expect.poll(() => onScreen(page, words), { message: `${title}, ${words}` }).toBe(true);
+}
+/** Contents offers no way back: the button of a jump goes by itself after some seconds, its row there does not */
+async function noWayBack(page) {
+  await clickControl(page, 'Contents');
+  await expect(contentsPanel(page).getByRole('button', { name: 'Close' })).toBeVisible();
+  expect(await contentsPanel(page).getByRole('button', { name: /^Back to / }).count(), 'a way back').toBe(0);
+  await page.keyboard.press('Escape');
+}
+/** Books of placesBook, imported in this order and each read to the part of the chapter named (null: never opened), in the library. The
+    place the last one was left at, and by title the top of the page each was left at */
+async function readTo(page, places) {
+  let left = null;
+  const tops = {};
+  for (const [k, title] of Object.keys(places).entries()) await importFiles(page, [epubFile(placesBook(title))], k + 1);
+  for (const [title, part] of Object.entries(places).filter(([, part]) => part)) {
+    await openBook(page, title);
+    await jumpTo(page, `${part[0].toUpperCase()}${part.slice(1)} part`);
+    await goes(page, title, `deep in the ${part}`);
+    left = await place(page);
+    tops[title] = await topWords(page);
+    await toLibrary(page);
+  }
+  await timersDrained(page);
+  await alertsKept(page);
+  return { ...left, tops };
+}
+
+// the page is the opened book's own, read before and still in hand: what is asked for from it is where the reader is
+for (const [name, ask, lands] of [
+  ...ways,
+  ['a note gone to', async page => {
+    await linkOf(page, 'noted').click();
+    await dialog(page, 'Footnote').getByRole('button', { name: 'Go to note' }).click();
+  }, () => 'the note'],
+  ['a print page', printPage, () => 'deep in the third'],
+  ['a search hit', searchHit, () => 'deep in the third'],
+]) {
+  test(`an opening of the book in hand keeps ${name} asked for while its annotations are read`, async ({ page }) => {
+    const errors = await start(page);
+    const from = await readTo(page, { 'Later Book': 'second' });
+    const read = await holdStored(page, 'annotations');
+    await card(page, 'Later Book').click();
+    await read.held();
+    await ask(page);
+    await goes(page, 'Later Book', lands(from));
+    await read.letGo();
+    await goes(page, 'Later Book', lands(from));
+    expect(await alertsSaid(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
+// the page is still another book's: nothing asked for from it is a place of the book opened, in each wait it is still there for
+/** Holds the wait of an opening that is asked for, and gives it back once card has been pressed and the wait is held */
+const waits = {
+  'its annotations are read': async page => holdStored(page, 'annotations'),
+  'its font is read': async page => {
+    const loads = await holdTexts(page, ['Quire Marker']);
+    return { held: () => loads.held('Quire Marker'), letGo: () => loads.letGo('Quire Marker') };
+  },
+};
+// the type changed asks for no place: the page before is not laid out anew in the opened book, where a page turned then would be asked for
+const typeWay = ['a page turned after the type changed', async page => {
+  await change(page, 'Look', changes.size);
+  await timersDrained(page);
+  await page.keyboard.press('ArrowRight');
+}];
+const staleWays = [...ways, noteWay, typeWay,
+  ['the entries of the contents shown', async page => {
+    await clickControl(page, 'Contents');
+    await contentsPanel(page).getByRole('button', { name: 'Third part', exact: true }).click();
+  }]];
+for (const [when, hold] of Object.entries(waits)) {
+  for (const [name, ask] of when === 'its font is read' ? [...ways, noteWay, typeWay] : staleWays) {
+    test(`an opening of another book shows it at its place, ${name} asked for on the page before it while ${when}`, async ({ page }) => {
+      const errors = await start(page);
+      const { tops } = await readTo(page, { 'Early Book': 'first', 'Later Book': 'second' });
+      const read = await hold(page);
+      await card(page, 'Early Book').click();
+      await read.held();
+      await ask(page);
+      await read.letGo();
+      await pageShown(page);
+      if (name === typeWay[0]) await topKept(page, 'Early Book', tops['Early Book']);
+      else await goes(page, 'Early Book', 'deep in the first');
+      await expect(dialog(page, 'Footnote')).toBeHidden();
+      await noWayBack(page);
+      expect(await alertsSaid(page)).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+// never read, it opens where its reading starts, its contents and its text known once its font is waited for: a place of theirs is kept
+for (const [name, ask] of [...ways, noteWay, typeWay]) {
+  test(`an opening of a book never read shows its start, ${name} asked for on the page of another while its font is read`, async ({ page }) => {
+    const errors = await start(page);
+    await readTo(page, { 'Early Book': null, 'Later Book': 'second' });
+    const read = await waits['its font is read'](page);
+    await card(page, 'Early Book').click();
+    await read.held();
+    await ask(page);
+    await read.letGo();
+    await pageShown(page);
+    await goes(page, 'Early Book', { ch: 'First', p: 1 });
+    await noWayBack(page);
+    await jumpTo(page, 'First part');
+    await goes(page, 'Early Book', 'deep in the first');
+    expect(errors).toEqual([]);
+  });
+}
+for (const [name, ask] of [
+  ['a contents entry', page => jumpTo(page, 'Third part')],
+  ['a print page', printPage],
+  ['a search hit', searchHit],
+]) for (const [read, part] of [['never read', null], ['read before', 'first']]) {
+  test(`an opening of a book ${read} keeps ${name} asked for while its font is read, with no way back to the book before`, async ({ page }) => {
+    const errors = await start(page);
+    await readTo(page, { 'Early Book': part, 'Later Book': 'second' });
+    const loads = await waits['its font is read'](page);
+    await card(page, 'Early Book').click();
+    await loads.held();
+    await ask(page);
+    await goes(page, 'Early Book', 'deep in the third');
+    await loads.letGo();
+    await goes(page, 'Early Book', 'deep in the third');
+    await noWayBack(page);
+    expect(await alertsSaid(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
+// while its file is read the book before is still the one in hand: what is asked for there is that book's, and over once the file is read
+for (const [name, ask] of [
+  ['a page turned', page => page.keyboard.press('ArrowRight')],
+  ['a contents entry', page => jumpTo(page, 'Third part')],
+  ['a search hit', searchHit],
+]) {
+  test(`an opening of another book shows it at its place, with no way back to the book before, ${name} asked for there while its file is read`, async ({ page }) => {
+    const errors = await start(page);
+    await readTo(page, { 'Early Book': 'first', 'Later Book': 'second' });
+    const read = await holdStored(page, 'file');
+    await card(page, 'Early Book').click();
+    await read.held();
+    await ask(page);
+    await read.letGo();
+    await pageShown(page);
+    await goes(page, 'Early Book', 'deep in the first');
+    await noWayBack(page);
+    await expect(page.getByRole('toolbar', { name: 'Search results' }), 'the results of the search').toBeHidden();
+    expect(await alertsSaid(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+test('an opening of another book closes the note of the book before, opened while its file was read', async ({ page }) => {
+  const errors = await start(page);
+  await readTo(page, { 'Early Book': 'first', 'Later Book': 'second' });
+  const read = await holdStored(page, 'file');
+  await card(page, 'Early Book').click();
+  await read.held();
+  await linkOf(page, 'noted').click();
+  await expect(dialog(page, 'Footnote')).toBeVisible();
+  await read.letGo();
+  await expect(dialog(page, 'Footnote')).toBeHidden();
+  await goes(page, 'Early Book', 'deep in the first');
+  expect(errors).toEqual([]);
+});
+
+test('an opening keeps the place it was going back to while its annotations are read', async ({ page }) => {
+  const errors = await start(page);
+  await readTo(page, { 'Later Book': 'second' });
+  const read = await holdStored(page, 'annotations');
+  await card(page, 'Later Book').click();
+  await read.held();
+  await page.keyboard.press('Home');
+  await goes(page, 'Later Book', { ch: 'Second', p: 1 });
+  await jumpTo(page, 'Third part');
+  await goes(page, 'Later Book', 'deep in the third');
+  await jumpBack(page).click();
+  await goes(page, 'Later Book', { ch: 'Second', p: 1 });
+  await read.letGo();
+  await goes(page, 'Later Book', { ch: 'Second', p: 1 });
+  expect(errors).toEqual([]);
+});
+
+// scrolled, a scroll by hand is a move as a page turned is
+for (const [name, opened, lands] of [
+  ['of the book in hand keeps', 'Later Book', false],
+  ['of another book shows it at its place, not at', 'Early Book', true],
+]) {
+  test(`an opening ${name} a scroll by hand made while its annotations are read`, async ({ page }) => {
+    const errors = await start(page);
+    const { tops } = await readTo(page, { 'Early Book': 'first', 'Later Book': 'second' });
+    await openBook(page, 'Later Book');
+    await change(page, 'Page', sheet => group(sheet, 'Layout', 'Scroll'));
+    await toLibrary(page);
+    await timersDrained(page);
+    const read = await holdStored(page, 'annotations');
+    await card(page, opened).click();
+    await read.held();
+    await scrollListening(page);
+    await bookPage(page).evaluate(doc => { doc.scrollTop = 0; });
+    await page.evaluate(() => window.scrolled);
+    await timersDrained(page);
+    await read.letGo();
+    if (lands) await topKept(page, opened, tops[opened]);
+    else expect(await bookPage(page).evaluate(doc => doc.scrollTop)).toBe(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+// the place a book was read to is written only from a page of its own
+for (const [name, ask] of [
+  ['a page turned', page => page.keyboard.press('ArrowRight')],
+  ['the app put in the background', page => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); })],
+]) {
+  test(`an opening left for the library before its annotations were read keeps the place of its book, ${name} meanwhile`, async ({ page }) => {
+    const errors = await start(page);
+    await readTo(page, { 'Early Book': 'first', 'Later Book': 'second' });
+    const read = await holdStored(page, 'annotations');
+    await card(page, 'Early Book').click();
+    await read.held();
+    await ask(page);
+    await toLibrary(page);
+    await read.letGo();
+    await openBook(page, 'Early Book');
+    await goes(page, 'Early Book', 'deep in the first');
+    expect(errors).toEqual([]);
+  });
+}
+
+// a jump in the book before, its chapter's sheet still read as the file of the book opened is: its chapter is not laid out as that book's
+test('an opening of another book shows it at its place, a jump in the book before ending after its file was read', async ({ page }) => {
+  const errors = await start(page);
+  await readTo(page, { 'Early Book': 'first', 'Later Book': 'first' });
+  const loads = await holdTexts(page, ['Slow second']);
+  const file = await holdStored(page, 'file');
+  await card(page, 'Early Book').click();
+  await file.held();
+  await jumpTo(page, 'Second');
+  await loads.held('Slow second');
+  const read = await holdStored(page, 'annotations');
+  await file.letGo();
+  await read.held();
+  await loads.letGo('Slow second');
+  await page.keyboard.press('ArrowRight');
+  await read.letGo();
+  await pageShown(page);
+  await goes(page, 'Early Book', 'deep in the first');
   expect(errors).toEqual([]);
 });
 

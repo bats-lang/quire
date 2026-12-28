@@ -12,7 +12,7 @@ import {
 } from './helpers.js';
 import { ioDone } from './relaunch.js';
 import { store } from './legacy-library.js';
-import { observe } from './quiet.js';
+import { holdStored, observe } from './quiet.js';
 import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
 import { progressBooks } from './progress-books.js';
 
@@ -271,6 +271,36 @@ test('a jump to a far chapter and back leaves no far place: not after a reopen, 
   await expect(settingsScreen(a.page)).toBeHidden();
   await openBook(a.page, 'Shared Book');
   expect((await place(a.page)).ch).toBe(1);
+  expect(unexpected(a)).toEqual([]);
+  await a.context.close();
+});
+
+// quire#1541, keyword: load-superseded: the offer is of the book being opened, and the book before it is in hand until its file is read
+test('an opening keeps the offer of another device\'s place, pressed before the file of its book was read, until it can go there', async ({ browser }) => {
+  const server = webdav();
+  const a = await device(browser, server);
+  for (const [k, opts] of [book, { ...book, title: 'Other Book' }].entries()) await importFiles(a.page, [epubFile(opts)], k + 1);
+  await openBook(a.page, 'Shared Book');
+  await toLibrary(a.page);
+  await openBook(a.page, 'Other Book');
+  await nextChapter(a.page, 2);
+  await toLibrary(a.page);
+  await joinSync(a.page);
+  const file = server.json();
+  const shared = file.books.find(({ title }) => title === 'Shared Book');
+  Object.assign(shared, { chapter: 2, page: 0, anchor: -1, placeDevice: 2, placeModified: Math.max(...file.books.map(({ placeModified }) => placeModified)) + 1000 });
+  server.body = JSON.stringify(file);
+  server.version++;
+  const read = await holdStored(a.page, 'file');
+  await cards(a.page).filter({ hasText: 'Shared Book' }).click();
+  await read.held();
+  await expect.poll(() => offered(a.page)).toBe(true);
+  await offerPressed(a.page, 3);
+  await read.letGo();
+  await pageShown(a.page);
+  expect((await place(a.page)).ch).toBe(1);
+  await offerPressed(a.page, 3);
+  await expect.poll(async () => (await place(a.page)).ch).toBe(3);
   expect(unexpected(a)).toEqual([]);
   await a.context.close();
 });
