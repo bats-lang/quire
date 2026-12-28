@@ -1093,10 +1093,14 @@ const typeWay = ['a page turned after the type changed', async page => {
   await timersDrained(page);
   await page.keyboard.press('ArrowRight');
 }];
+// its spine is not read yet, so no word of its is found, and none of the book before's
 const staleWays = [...ways, noteWay, typeWay,
-  ['the entries of the contents shown', async page => {
-    await clickControl(page, 'Contents');
-    await contentsPanel(page).getByRole('button', { name: 'Third part', exact: true }).click();
+  ['a word', async page => {
+    await page.keyboard.press('/');
+    await searchPanel(page).getByRole('searchbox', { name: 'Search in book' }).fill('deep in the third');
+    await expect(searchPanel(page).getByRole('status')).toHaveText('No results');
+    await page.keyboard.press('Escape');
+    await expect(searchPanel(page)).toBeHidden();
   }]];
 for (const [when, hold] of Object.entries(waits)) {
   for (const [name, ask] of when === 'its font is read' ? [...ways, noteWay, typeWay] : staleWays) {
@@ -1144,11 +1148,16 @@ const sizeSwitch = sheet => sheet.getByRole('button', { name: 'Respect the publi
 const onwardSize = page => linkOf(page, 'onward').evaluate(link => parseFloat(getComputedStyle(link).fontSize));
 const bodySize = page => bookPage(page).locator('p').first().evaluate(text => parseFloat(getComputedStyle(text).fontSize));
 /** Each setting: how it is set, what is set before the opening, and how the page of the opened book shows it */
+const reset = sheet => sheet.getByRole('button', { name: 'Reset reading settings', exact: true }).click();
 const loadedSettings = [
   ['the publisher\'s sizes respected', sizeSwitch, null, page => expect.poll(() => onwardSize(page)).toBeCloseTo(12, 0)],
   ['the size changed with the publisher\'s sizes respected', changes.size, sizeSwitch, page => expect.poll(() => bodySize(page)).toBe(26)],
-  ['the settings reset with the publisher\'s sizes respected', sheet => sheet.getByRole('button', { name: 'Reset reading settings', exact: true }).click(), sizeSwitch,
+  ['the settings reset with the publisher\'s sizes respected', reset, sizeSwitch,
     page => expect.poll(async () => await onwardSize(page) / await bodySize(page)).toBeCloseTo(0.75, 2)],
+  ['the settings reset with the publisher\'s sizes respected and that undone', async sheet => {
+    await reset(sheet);
+    await sheet.page().getByRole('button', { name: 'Undo' }).click();
+  }, sizeSwitch, page => expect.poll(() => onwardSize(page)).toBeCloseTo(12, 0)],
   ['the book\'s styles turned off', sheet => sheet.getByRole('button', { name: 'Book\'s styles', exact: true }).click(), null,
     page => expect.poll(() => linkOf(page, 'onward').evaluate(link => getComputedStyle(link).textTransform)).toBe('none')],
 ];
@@ -1199,6 +1208,91 @@ test('an opening of a book finds a word of its last chapter searched for while i
   await noWayBack(page);
   expect(errors).toEqual([]);
 });
+// an annotation's own place in the book is said once its chapter's nodes are counted
+test('an opening of a book says where in it its highlight is, listed while its font is read, a book of one chapter opened before it', async ({ page }) => {
+  const errors = await start(page);
+  await readTo(page, { 'Early Book': 'third' });
+  await openBook(page, 'Early Book');
+  await selectText(page, 0, 8);
+  await selectionButton(page, 'Highlight').click();
+  await toLibrary(page);
+  await importFiles(page, [epubFile({ title: 'Short Book', author: 'Stability', rawChapters: chapters(1, 3) })], 2);
+  await openBook(page, 'Short Book');
+  await toLibrary(page);
+  await timersDrained(page);
+  const read = await waits['its font is read'](page);
+  await card(page, 'Early Book').click();
+  await read.held();
+  await clickControl(page, 'Annotations');
+  await expect(dialog(page, 'Annotations').locator('[id^=highlight-place]')).toHaveText(/^ · \d+%$/);
+  await read.letGo();
+  expect(errors).toEqual([]);
+});
+
+// a list of the book before is not one of the book opened, whose entries, pages and annotations its rows would lead to
+for (const [name, list, row] of [
+  ['the contents', page => clickControl(page, 'Contents'), page => contentsPanel(page).getByRole('button', { name: 'Third part', exact: true })],
+  ['the print pages', async page => {
+    await clickControl(page, 'Contents');
+    await contentsPanel(page).getByRole('tab', { name: 'Pages' }).click();
+  }, page => contentsPanel(page).getByRole('button', { name: '3', exact: true })],
+  ['the bookmarks', async page => {
+    await clickControl(page, 'Contents');
+    await contentsPanel(page).getByRole('tab', { name: 'Bookmarks' }).click();
+  }, page => contentsPanel(page).locator('[id^=bookmark-go]')],
+  ['the annotations', page => clickControl(page, 'Annotations'), page => dialog(page, 'Annotations').locator('[id^=highlight-go]')],
+]) {
+  test(`an opening of another book closes ${name} of the book before, listed while its file was read`, async ({ page }) => {
+    const errors = await start(page);
+    await readTo(page, { 'Early Book': 'first', 'Later Book': 'second' });
+    await openBook(page, 'Later Book');
+    await bookmarkPage(page);
+    await selectText(page, 0, 8);
+    await selectionButton(page, 'Highlight').click();
+    await toLibrary(page);
+    await timersDrained(page);
+    const read = await holdStored(page, 'file');
+    await card(page, 'Early Book').click();
+    await read.held();
+    await list(page);
+    await expect(row(page).first()).toBeVisible();
+    await read.letGo();
+    await pageShown(page);
+    await expect(row(page)).toHaveCount(0);
+    await goes(page, 'Early Book', 'deep in the first');
+    expect(errors).toEqual([]);
+  });
+}
+
+// its contents are read with its spine, after its annotations: none is listed until then, and its own as they are
+for (const [kind, more, entry, lands] of [
+  ['a book', {}, 'Third part', 'deep in the third'],
+  ['a book that lists no contents', { toc: [] }, 'Chapter 3', { ch: 'Chapter 3', p: 1 }],
+]) {
+  test(`an opening of ${kind} lists its own contents, asked for on the page of another while its annotations are read`, async ({ page }) => {
+    const errors = await start(page);
+    await importFiles(page, [epubFile({ ...placesBook('Early Book'), ...more })], 1);
+    await importFiles(page, [epubFile({ title: 'Short Book', author: 'Stability', rawChapters: chapters(1, 3) })], 2);
+    await openBook(page, 'Short Book');
+    await toLibrary(page);
+    await timersDrained(page);
+    const read = await holdStored(page, 'annotations');
+    const loads = await waits['its font is read'](page);
+    await card(page, 'Early Book').click();
+    await read.held();
+    await clickControl(page, 'Contents');
+    await expect(contentsPanel(page).getByRole('button', { name: 'Close' })).toBeVisible();
+    const rows = contentsPanel(page).getByRole('tabpanel', { name: 'Contents' }).locator('[id^=toc-row]');
+    await expect(rows).toHaveCount(0);
+    await read.letGo();
+    await loads.held();
+    await rows.filter({ hasText: entry }).last().click();
+    await goes(page, 'Early Book', lands);
+    await loads.letGo();
+    await goes(page, 'Early Book', lands);
+    expect(errors).toEqual([]);
+  });
+}
 for (const [name, ask] of [
   ['a contents entry', page => jumpTo(page, 'Third part')],
   ['a print page', printPage],
