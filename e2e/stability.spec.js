@@ -4,16 +4,16 @@
 // the page shown, in every reading mode, several changes in a row end on
 // the same paragraph, and an app killed after each opens at it.
 
-import { test, expect } from './fixtures.js';
+import { test, expect, onAndroid } from './fixtures.js';
 import {
-  start, clickControl, dialog, epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
+  start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
   clockNow, pauseClock,
 } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 import { markerFont } from './font-books.js';
-import { holdTexts, markedSheet, timersDrained } from './quiet.js';
+import { holdStored, holdTexts, markedSheet, timersDrained } from './quiet.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -789,6 +789,106 @@ test('the fonts of a chapter jumped to are loaded, the style sheet of the chapte
   await loads.letGo('Slow third');
   // a book's face has a family of its container's, which begins with book-
   expect(await page.evaluate(() => [...document.fonts].map(face => face.family.replace(/["']/g, '')).filter(family => family.startsWith('book-')).length), 'the face of its first sheet').toBe(1);
+  expect(errors).toEqual([]);
+});
+
+// quire#1541, keyword: load-superseded: an opening waits for its book's file, for the copy its styles are read from, for its annotations
+// and, never read, for its fonts. What is asked for in one of those waits, another book, the library or a place, is what
+// the reader has once the wait ends. Each wait is held until the later request has been answered
+/** Books of three chapters, each with a part that begins with its book's title, imported in this order, the last one left in hand
+    (its file is not read from storage at its opening) */
+async function shelf(page, titles) {
+  for (const [k, title] of titles.entries()) {
+    const opts = sheetBook(title);
+    opts.rawChapters = opts.rawChapters.map(chapter => ({ ...chapter, body: chapter.body.replace('Deep in', `${title}, deep in`) }));
+    await importFiles(page, [epubFile(opts)], k + 1);
+  }
+  await timersDrained(page);
+  await alertsKept(page);
+}
+const alertsSaid = page => page.evaluate(() => window.saidAlerts);
+/** The book in hand is title's: a chapter its contents go to, with its style sheet */
+async function reading(page, title) {
+  await jumpTo(page, 'Second part');
+  await expect.poll(() => onScreen(page, `${title}, deep in the second`)).toBe(true);
+  expect(await bookPage(page).getByText(`${title}, deep in the second`).evaluate(e => getComputedStyle(e).color), 'the style sheet of its chapter').toBe('rgb(18, 52, 86)');
+}
+for (const [name, titles, what, gone] of [
+  ['whose file is read after a later book, in hand, was opened', ['Early Book', 'Later Book'], 'file', false],
+  ['whose file is read after a later book was opened from storage', ['Early Book', 'Later Book', 'Last Book'], 'file', false],
+  ['whose file is found gone after a later book was opened', ['Early Book', 'Later Book'], 'file', true],
+  ['whose styles are read after a later book was opened', ['Early Book', 'Later Book'], 'outside', false],
+]) {
+  test(`an opening ${name} leaves the later book as it is`, async ({ page }, testInfo) => {
+    const errors = await start(page);
+    await shelf(page, titles);
+    const read = await holdStored(page, what, { gone });
+    await card(page, 'Early Book').click();
+    await read.held();
+    await toLibrary(page);
+    if (onAndroid(testInfo)) {
+      // the app's store answers its reads in turn, so the later book's end after the one held
+      await card(page, 'Later Book').click();
+      await read.letGo();
+      await pageShown(page);
+    } else {
+      await openBook(page, 'Later Book');
+      await jumpTo(page, 'Third part');
+      await expect.poll(() => onScreen(page, 'Later Book, deep in the third')).toBe(true);
+      await read.letGo();
+      await expect(bookPage(page), 'the reader').toBeVisible();
+      expect(await onScreen(page, 'Later Book, deep in the third'), 'the page of the later book').toBe(true);
+    }
+    await reading(page, 'Later Book');
+    expect(await alertsSaid(page)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('an opening left for the library before its file was read says nothing there', async ({ page }) => {
+  const errors = await start(page);
+  await shelf(page, ['Early Book', 'Later Book']);
+  const read = await holdStored(page, 'file', { gone: true });
+  await card(page, 'Early Book').click();
+  await read.held();
+  await toLibrary(page);
+  await read.letGo();
+  await expect(card(page, 'Early Book')).toBeVisible();
+  expect(await alertsSaid(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('an opening of a book never read keeps a contents jump made while its font is read', async ({ page }) => {
+  const errors = await start(page);
+  await importFiles(page, [epubFile(sheetBook('Font Behind', {}, [{ name: 'marker.ttf', mediaType: 'font/ttf', data: markerFont }]))], 1);
+  await timersDrained(page);
+  await alertsKept(page);
+  const loads = await holdTexts(page, ['Quire Marker']);
+  await card(page, 'Font Behind').click();
+  await loads.held('Quire Marker');
+  await jumpTo(page, 'Third part');
+  await expect.poll(() => onScreen(page, 'Deep in the third')).toBe(true);
+  await loads.letGo('Quire Marker');
+  expect(await onScreen(page, 'Deep in the third'), 'the place the jump was going to').toBe(true);
+  expect(await alertsSaid(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('an opening of a book read before keeps a contents jump made while its annotations are read', async ({ page }) => {
+  const errors = await start(page);
+  await shelf(page, ['Later Book']);
+  // read before, so its contents are there while the annotations are read
+  await openBook(page, 'Later Book');
+  await toLibrary(page);
+  await timersDrained(page);
+  const read = await holdStored(page, 'annotations');
+  await card(page, 'Later Book').click();
+  await read.held();
+  await jumpTo(page, 'Third part');
+  await expect.poll(() => onScreen(page, 'Later Book, deep in the third')).toBe(true);
+  await read.letGo();
+  expect(await onScreen(page, 'Later Book, deep in the third'), 'the place the jump was going to').toBe(true);
+  expect(await alertsSaid(page)).toEqual([]);
   expect(errors).toEqual([]);
 });
 
