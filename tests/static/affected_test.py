@@ -1204,13 +1204,13 @@ class E2eBalance(unittest.TestCase):
 
     def test_every_spec_has_a_time_every_time_a_spec_and_no_group_is_too_heavy(self):
         module = self.module()
-        self.assertEqual(module.balance_problems(GROUPS, module.e2e_timings()), [])
+        self.assertEqual(module.recorded_problems(GROUPS, module.e2e_timings()), [])
 
     def test_level_groups_pass_and_one_over_the_limit_is_named(self):
         module = self.module()
-        self.assertEqual(module.balance_problems(*self.ten()), [])
-        self.assertEqual(module.balance_problems(*self.ten(134)), [])
-        self.assertRegex(' '.join(module.balance_problems(*self.ten(135))), '^e2e group g0 has 13[.]0% .* over the 13[.]0%')
+        self.assertEqual(module.balance_problems(*self.ten(), {}), [])
+        self.assertEqual(module.balance_problems(*self.ten(134), {}), [])
+        self.assertRegex(' '.join(module.balance_problems(*self.ten(135), {})), '^e2e group g0 has 13[.]0% .* over the 13[.]0%')
 
     def test_serial_time_and_a_step_of_the_job_weigh_what_they_take(self):
         module = self.module()
@@ -1224,7 +1224,7 @@ class E2eBalance(unittest.TestCase):
         module = self.module()
         groups, timings = self.ten()
         timings['specs']['gone.spec.js'] = timings['specs'].pop('s3.spec.js')
-        found = module.balance_problems(groups, timings)
+        found = module.balance_problems(groups, timings, {})
         self.assertEqual(len(found), 2)
         self.assertIn('s3.spec.js has no time', found[0])
         self.assertIn('gone.spec.js, which is in no group', found[1])
@@ -1240,6 +1240,57 @@ class E2eBalance(unittest.TestCase):
         report = {'suites': [{'file': 'a.spec.js', 'specs': [{'tests': [1, 2], 'file': 'b.spec.js'}],
                               'suites': [{'file': 'b.spec.js', 'specs': [{'tests': [1]}]}]}]}
         self.assertEqual(self.module().listed_tests(report), {'a.spec.js': 3})
+
+
+class E2eBalanceListed(unittest.TestCase):
+    """quire#1577 (keyword: e2e balance): `balance`, `local` and CI's e2e step weigh the groups by the same listed test counts."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('ci_groups_balance_listed', ROOT / 'scripts' / 'ci-groups.py')
+        cls.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.module)
+
+    def playwright(self, grown):
+        """A stand-in for `npx playwright test --list --reporter=json <specs>`: each spec lists its recorded tests, `grown`'s ten times as many."""
+        timings = self.module.e2e_timings()
+        real_run = subprocess.run
+        def run(command, **options):
+            if '--list' not in command:
+                return real_run(command, **options)
+            suites = [{'file': spec[len('e2e/'):], 'specs': [{'tests': [0] * timings['specs'][spec[len('e2e/'):]]['tests'] * (10 if spec == f'e2e/{grown}' else 1)}]}
+                      for spec in command[command.index('--reporter=json') + 1:]]
+            return subprocess.CompletedProcess(command, 0, json.dumps({'errors': [], 'suites': suites}), '')
+        return run
+
+    def grown_spec(self):
+        timings = self.module.e2e_timings()['specs']
+        return max(timings, key=lambda name: timings[name]['parallel'] / self.module.E2E_WORKERS + timings[name]['serial'])
+
+    def test_balance_and_the_e2e_step_both_fail_for_a_spec_that_lists_more_tests_than_recorded(self):
+        grown = self.grown_spec()
+        group = next(name for name, members in GROUPS['e2e'].items() if grown in members)
+        out = io.StringIO()
+        with patch.object(self.module.subprocess, 'run', self.playwright(grown)), contextlib.redirect_stdout(out):
+            balance_status = self.module.main(['balance'])
+            step_status = self.module.run_e2e(GROUPS, group, tempfile.mkdtemp())
+            local_status = self.module.main(['local', 'origin/main'])
+        self.assertEqual((balance_status, step_status, local_status), (1, 1, 1))
+        self.assertIn(f'over: the heaviest e2e group, {group},', out.getvalue())
+        self.assertIn(f'e2e group {group} has', out.getvalue())
+
+    def test_balance_as_recorded_when_every_spec_lists_what_was_recorded(self):
+        with patch.object(self.module.subprocess, 'run', self.playwright(None)), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.module.main(['balance']), 0)
+
+    def test_each_group_is_listed_on_its_own(self):
+        asked = []
+        run = self.playwright(None)
+        def recording(command, **options):
+            asked.append(command[command.index('--reporter=json') + 1:])
+            return run(command, **options)
+        self.module.listed_counts(GROUPS, recording)
+        self.assertEqual(sorted(asked), sorted(['e2e/' + member for member in members] for members in GROUPS['e2e'].values()))
 
 
 def strip_hash_comments(text):
