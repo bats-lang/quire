@@ -11,9 +11,9 @@ jobs:
     permissions:
       actions: write
       contents: read
-    uses: bats-lang/repository-prototype/.github/workflows/supersede-check.yml@b7c7d878c04c46cbceeac277e54f53b5e742eff8 # repository-prototype main b7c7d87
+    uses: bats-lang/repository-prototype/.github/workflows/supersede-check.yml@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
     with:
-      tools-ref: b7c7d878c04c46cbceeac277e54f53b5e742eff8
+      tools-ref: 7d40721ee4e94097c83449e4236937f5087e7b98
       workflow: check.yml
       queue-ref: ${{ github.event.merge_group.head_ref }}
       group-sha: ${{ github.event.merge_group.head_sha }}
