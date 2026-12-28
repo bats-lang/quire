@@ -42,7 +42,7 @@ jobs:
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`.
       - name: Set up bats
         if: steps.queue.outputs.skip != 'true'
-        uses: bats-lang/bats/.github/actions/setup@4d7f71465df2b4e735729b99520905ba8f860156 # bats main 4d7f714
+        uses: bats-lang/bats/.github/actions/setup@b55c8813a5c3478139498c2688b784b86b976f6b # bats main b55c881
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -83,7 +83,7 @@ jobs:
           fetch-depth: 2
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`.
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@4d7f71465df2b4e735729b99520905ba8f860156 # bats main 4d7f714
+        uses: bats-lang/bats/.github/actions/setup@b55c8813a5c3478139498c2688b784b86b976f6b # bats main b55c881
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`.
       - name: Build the job clock command
@@ -114,7 +114,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@4d7f71465df2b4e735729b99520905ba8f860156 # bats main 4d7f714
+        uses: bats-lang/bats/.github/actions/setup@b55c8813a5c3478139498c2688b784b86b976f6b # bats main b55c881
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -138,7 +138,7 @@ jobs:
       - name: Upload the checked app
         id: upload-checked-app
         if: steps.app.outcome == 'success'
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@b7c7d878c04c46cbceeac277e54f53b5e742eff8 # repository-prototype main b7c7d87
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
         with:
           name: quire-app-checked
           include-hidden-files: true
@@ -171,7 +171,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@4d7f71465df2b4e735729b99520905ba8f860156 # bats main 4d7f714
+        uses: bats-lang/bats/.github/actions/setup@b55c8813a5c3478139498c2688b784b86b976f6b # bats main b55c881
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -221,7 +221,7 @@ jobs:
 
       - name: Upload Android project
         id: upload-android
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@b7c7d878c04c46cbceeac277e54f53b5e742eff8 # repository-prototype main b7c7d87
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
         with:
           name: quire-android
           include-hidden-files: true
@@ -233,7 +233,7 @@ jobs:
 
       - name: Upload the PWA generator
         id: upload-gen-pwa
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@b7c7d878c04c46cbceeac277e54f53b5e742eff8 # repository-prototype main b7c7d87
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
         with:
           name: quire-gen-pwa
           path: dist/debug/gen-pwa
@@ -324,7 +324,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_BATS == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@4d7f71465df2b4e735729b99520905ba8f860156 # bats main 4d7f714
+        uses: bats-lang/bats/.github/actions/setup@b55c8813a5c3478139498c2688b784b86b976f6b # bats main b55c881
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`.
       - name: Build the job clock command
@@ -426,7 +426,7 @@ jobs:
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`.
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@4d7f71465df2b4e735729b99520905ba8f860156 # bats main 4d7f714
+        uses: bats-lang/bats/.github/actions/setup@b55c8813a5c3478139498c2688b784b86b976f6b # bats main b55c881
 
       - name: Build the job clock command
         if: env.GROUP_RUN == 'yes'
@@ -464,7 +464,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@4d7f71465df2b4e735729b99520905ba8f860156 # bats main 4d7f714
+        uses: bats-lang/bats/.github/actions/setup@b55c8813a5c3478139498c2688b784b86b976f6b # bats main b55c881
 
       # the evidence check is a bats program (quire#1193, bats-lang/repository-prototype#753)
       - name: Build the evidence check
@@ -618,7 +618,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@4d7f71465df2b4e735729b99520905ba8f860156 # bats main 4d7f714
+        uses: bats-lang/bats/.github/actions/setup@b55c8813a5c3478139498c2688b784b86b976f6b # bats main b55c881
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -627,21 +627,21 @@ jobs:
 
       # No shell in this job's summary (quire#1201, we write bats, not shell)
       - name: The app passed its check (the step 'Check the app' of job checked)
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@b7c7d878c04c46cbceeac277e54f53b5e742eff8 # repository-prototype main b7c7d87
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
         with:
           jobs: app
           results: ${{ toJSON(fromJSON(format('{{"app":{{"result":"{0}"}}}}', needs.checked.outputs.app))) }}
 
       - name: Plan and build passed (a draft; static, e2e and android are not run, marking the pull request ready runs the whole check on this head)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@b7c7d878c04c46cbceeac277e54f53b5e742eff8 # repository-prototype main b7c7d87
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
         with:
           jobs: plan checked build
           results: ${{ toJSON(needs) }}
 
       - name: Every group passed (queue-passed skip=${{ needs.queue.outputs.skip }}, ${{ needs.queue.outputs.reason }}, ${{ needs.queue.outputs.run_url }})
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@b7c7d878c04c46cbceeac277e54f53b5e742eff8 # repository-prototype main b7c7d87
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@7d40721ee4e94097c83449e4236937f5087e7b98 # repository-prototype main 7d40721
         with:
           jobs: plan queue checked build static e2e
           results: ${{ toJSON(needs) }}
