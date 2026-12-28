@@ -5,7 +5,7 @@
 
 import { test, expect, onAndroid, androidInsets } from './fixtures.js';
 import { start, readBook, chapters, openSettings, reload, toLibrary, openBook, selectText, selectionButton, marks, card, dialog, libraryShown, libraryMenu } from './helpers.js';
-import { syncEnded, storeRecords, put, reloadSettled, copiedReport, deviceFacts } from './legacy-library.js';
+import { syncEnded, storeRecords, storeKeys, stopStore, put, reloadSettled, copiedReport, deviceFacts } from './legacy-library.js';
 import { hide } from './sync-devices.js';
 import { writesDone } from './quiet.js';
 import { relaunch } from './relaunch.js';
@@ -416,25 +416,12 @@ async function restartLost(page, testInfo, { backupKept }) {
     for (const type of ['pagehide', 'visibilitychange', 'beforeunload', 'unload', 'freeze'])
       window.addEventListener(type, event => event.stopImmediatePropagation(), true);
   });
-  const deleted = await page.evaluate(() => new Promise((resolve, reject) => {
-    const opened = indexedDB.open('bats');
-    opened.onerror = () => reject(opened.error);
-    opened.onsuccess = () => {
-      const db = opened.result;
-      const tx = db.transaction('kv', 'readwrite');
-      let count = 0;
-      tx.objectStore('kv').openCursor().onsuccess = event => {
-        const cursor = event.target.result;
-        if (!cursor) return;
-        const key = String(cursor.key);
-        if (key.startsWith('library/') || key === 'set' || /^a[0-9a-f]{14}$/.test(key)) { cursor.delete(); count++; }
-        cursor.continue();
-      };
-      tx.oncomplete = () => { db.close(); resolve(count); };
-      tx.onerror = () => { db.close(); reject(tx.error); };
-    };
-  }));
-  expect(deleted, 'the library\'s records and the settings were in IndexedDB').toBeGreaterThan(1);
+  // no save the app comes to after this is kept, so the records named here are all there are
+  await stopStore(page);
+  const deleted = await storeKeys(page, /^(library\/|set$|a[0-9a-f]{14}$)/);
+  for (const key of deleted) await put(page, key, null);
+  expect(deleted, 'the library\'s records and the settings were in IndexedDB').toContain('library/index');
+  expect(deleted).toContain('set');
   await page.close();
   const next = await context.newPage();
   await next.goto('/');
@@ -464,6 +451,48 @@ test('the library\'s records gone with no backup to restore: the failure says so
   expect(report).toMatch(/\nSettings: empty\n/);
   expect(report).toMatch(/\nKept view: held\n/);
   expect(report).toMatch(deviceFacts(onAndroid(testInfo)));
+});
+
+/** How long the reader rests on a place before the app makes its CFI and saves the library (PLACE_CFI_REST_MS of src/reader.bats) */
+const PLACE_REST_MS = 1500;
+
+// the save the reader's rest makes is held until the records are taken away, then let go before the page closes: the order a
+// loaded machine gave (quire#1564)
+test('a save of the library the app comes to after its records are taken away is not kept: the next start finds them gone', async ({ page }, testInfo) => {
+  test.skip(onAndroid(testInfo), "in the app the next start has the files the test chose, whatever the app writes after them");
+  await page.addInitScript(rest => {
+    const set = window.setTimeout;
+    window.heldSaves = [];
+    window.setTimeout = function (callback, delay, ...given) {
+      if (delay === rest) { window.heldSaves.push(callback); return 0; }
+      return set.call(window, callback, delay, ...given);
+    };
+  }, PLACE_REST_MS);
+  await start(page);
+  await readBook(page, { title: 'Gone Late', author: 'Store Tests', rawChapters: chapters(2) });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
+  await expect.poll(() => idbKeys(page)).toContain('set');
+  await expect.poll(() => viewNamesBook(page)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.heldSaves.length), { message: 'a save waits for the reader to rest' }).toBeGreaterThan(0);
+  const close = page.close.bind(page);
+  page.close = async (...options) => {
+    await page.evaluate(() => {
+      const transaction = IDBDatabase.prototype.transaction;
+      window.savesAsked = 0;
+      IDBDatabase.prototype.transaction = function (stores, mode, ...given) {
+        if (mode === 'readwrite') window.savesAsked += 1;
+        return transaction.call(this, stores, mode, ...given);
+      };
+      for (const save of window.heldSaves.splice(0)) save();
+    });
+    await expect.poll(() => page.evaluate(() => window.savesAsked), { message: 'the app saved the library behind the test' }).toBeGreaterThan(0);
+    await writesDone(page);
+    return close(...options);
+  };
+  const next = await restartLost(page, testInfo, { backupKept: false });
+  await expect(next.getByRole('alert')).toContainText('Your library is no longer stored on this device');
+  await expect(card(next, 'Gone Late')).toHaveCount(0);
 });
 
 /** The books of the backup the app keeps for Auto Backup (backup/quire-sync.json), as its JSON has them */

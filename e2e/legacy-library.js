@@ -118,8 +118,33 @@ export const store = page => storeRecords(page);
 /** The store's keys whose name matches pattern (a RegExp), where the app keeps them */
 export const storeKeys = async (page, pattern) => Object.keys(await storeRecords(page, { pattern: pattern.source, bytes: false }));
 
-/** Puts bytes under key (null: deletes the key), where the app keeps it; in the app on the fixture's device the app is stopped
-    first, so a spec reloads after its changes */
+/** The app of a browser's page stopped for its store, as window.__deviceFilesStop stops the fixture's device: a transaction it asks
+    of a database it has open never answers and changes nothing, so a save it comes to later (the reader's rest, a timer) does not
+    write over what a spec changes behind its back; the transactions it asked before run first, in the store's order. A database
+    opened after the stop is the spec's. The page started again is not stopped (quire#1564) */
+export async function stopStore(page) {
+  await page.evaluate(() => {
+    if (window.__storeStopped) return;
+    window.__storeStopped = true;
+    const { open } = IDBFactory.prototype;
+    const { transaction } = IDBDatabase.prototype;
+    const opened = new WeakSet();
+    IDBFactory.prototype.open = function (...given) {
+      const request = open.apply(this, given);
+      const mine = () => opened.add(request.result);
+      request.addEventListener('upgradeneeded', mine);
+      request.addEventListener('success', mine);
+      return request;
+    };
+    const unanswered = new Proxy({}, { get: () => () => ({}) });
+    IDBDatabase.prototype.transaction = function (...given) {
+      return opened.has(this) ? transaction.apply(this, given) : { objectStore: () => unanswered };
+    };
+  });
+}
+
+/** Puts bytes under key (null: deletes the key), where the app keeps it; the app is stopped first (in the app, on the fixture's
+    device), so a spec starts it again after its changes */
 export async function put(page, key, bytes) {
   if (await isApp(page)) {
     await page.evaluate(async ({ path, bytes, dropSyncCopy }) => {
@@ -149,6 +174,7 @@ export async function put(page, key, bytes) {
     }, { path: storePath(key), bytes, dropSyncCopy: inSyncCopy(key) });
     return;
   }
+  await stopStore(page);
   await page.evaluate(async ({ key, bytes }) => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('bats');
