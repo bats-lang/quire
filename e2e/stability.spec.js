@@ -6,7 +6,7 @@
 
 import { test, expect } from './fixtures.js';
 import {
-  start, clickControl, dialog, epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
+  start, clickControl, control, cards, dialog, epubFile, importFiles, openBook, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters,
   clockNow, pauseClock, alertsKept,
 } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
@@ -766,6 +766,33 @@ for (const [label, title] of [
     });
   }
 }
+
+// quire#1573, keyword: load-superseded: the opening of a book is a load like a jump's. A jump to a chapter that cannot be read, kept (a Contents entry),
+// made while the opening's first chapter is read, takes the opening's place and fails with nothing of the book in the page: the opening ends as its
+// own failure does, in the library, not as one a later jump took the place of. The opening's read is held until the jump has failed
+test('a jump to a chapter that cannot be read, made while a book opens, takes the reader to the library as the opening failing does', async ({ page }) => {
+  const errors = await start(page);
+  const [first, second, third] = chapters(3, 40);
+  const opts = {
+    title: 'Opening Overtaken', author: 'Stability', storeChapters: false,
+    rawChapters: [{ body: part('slow', 'Slow first') + first.body }, second, third], damagedChapters: [3],
+    toc: ['First', 'Second', 'Third'].map((label, k) => ({ label, href: `chapter${k + 1}.xhtml` })),
+  };
+  await importFiles(page, [epubFile(opts)], 1);
+  await timersDrained(page);
+  await alertsKept(page);
+  const loads = await holdTexts(page, ['Slow first']);
+  await card(page, opts.title).click();
+  await loads.held('Slow first');
+  await clickControl(page, 'Contents');
+  await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Third', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.saidAlerts.length)).toBeGreaterThan(0);
+  await loads.letGo('Slow first');
+  await expect(cards(page).first()).toBeVisible();
+  await expect(control(page, 'Previous page')).toBeHidden();
+  expect((await page.evaluate(() => window.saidAlerts)).join(), 'the chapter that could not be read is named').toContain('Chapter 3');
+  expect(errors).toEqual([]);
+});
 
 // the fonts the sheets of the chapter in the page name wait in one list until its last sheet is read: the end of a load
 // it took the place of leaves them there
