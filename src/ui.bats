@@ -1685,7 +1685,9 @@ fn _content_held (node: Int): bool = !_held_from >= 0 && node >= !_held_from
    1 for an element it measured and 0 for an id it has no element for (a
    text node's number), with every measure slot 0, so only 1 is one: a
    number with no element would otherwise start at the page's left edge.
-   A node held back is not in the page yet: every reader of a node's place measures it here (keyword: rest-held) *)
+   A node held back is not in the page yet: every reader of a node's place measures it here (keyword: rest-held).
+   An element with no box (display none, as a ruby's rp or a hidden block is, measures 0 by 0 at the corner) is not drawn, so it is on no page:
+   the measure says false for it, as for no element (keyword: not-drawn, quire#1544) *)
 #pub fn content_measure {node:nat} (node: int node): bool
 implement content_measure (node) =
   if _content_held(node) then false
@@ -1696,7 +1698,7 @@ implement content_measure (node) =
     val () = release_bytes(id_frozen, id_bytes)
   in
     case+ measured of
-    | $DR.Measured() => true
+    | $DR.Measured() => $DR.get_measure_w() > 0 || $DR.get_measure_h() > 0
     | $DR.NoElement() => false
   end
 
