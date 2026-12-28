@@ -1853,8 +1853,8 @@ fn _load_standing (generation: int): load_standing =
   else if generation = !_shown_generation then LoadInPage()
   else LoadOvertaken()
 
-(* The places asked for, counted: a book opened or left, and each jump. An opening goes to its place once its waits end, unless one was asked for
-   since. A chapter laid out anew loads too, but asks for no place (keyword: load-superseded, quire#1541) *)
+(* The places asked for, counted: a book opened or left, a jump, and a move from the page shown (_move_asked). An opening goes to its place once
+   its waits end, unless one was asked for since. A chapter laid out anew loads too, but asks for no place (keyword: load-superseded, quire#1541) *)
 val _place_asked = ref<int>(0)
 
 #pub fn reader_place_asked (): int
@@ -6781,6 +6781,13 @@ fn _sizes_code (): int = case+ set_sizes_get() of SizesInProportion() => 1 | Siz
 
 fn _styles_code (): int = case+ set_book_styles_get() of BookStylesOn() => 1 | BookStylesOff() => 2
 
+(* Whether the page is of the book in hand: until an opened book's first chapter is laid out, it is the book's before it *)
+fn _page_of_book (): bool = book_serial() = !_held_serial
+
+(* The reader moves on or back from the page shown, by pages or by a chapter: a place asked for, unless the page is still that of the book left,
+   from which the opening goes to its own (keyword: load-superseded, quire#1541) *)
+fn _move_asked (): void = if _page_of_book() then !_place_asked := !_place_asked + 1 else ()
+
 (* Whether a load of chapter (from 1) of the open book, with the settings as they are, would render what the last layout made was
    rendered with: the area and what only the page's style names (the columns, the type) are none of a render's inputs *)
 fn _held_render (chapter: int): bool = let
@@ -6788,7 +6795,7 @@ fn _held_render (chapter: int): bool = let
 in
   if !_held_chapter <= 0 then false
   else if chapter <> !_held_chapter then false
-  else if book_serial() <> !_held_serial then false
+  else if ~_page_of_book() then false
   else if _sizes_code() <> !_held_sizes then false
   else if size <> !_held_size then false
   else _styles_code() = !_held_styles
@@ -8155,6 +8162,7 @@ in if kind = 1 then _relayout(false) else if kind = 2 then _relayout_for_bars() 
    (a relayout may begin a jump of its own, whose landing the move is for, so the move is told last). page >= 0 is the page
    of a Home or an End, -1 a move on or back by delta pages *)
 fn _reader_moved (page: Int, delta: Int): void = let
+  val () = _move_asked()
   val () = !_part_wanted := ~1
   val () = _relayout_now()
   val () = !_anchor_kept := ~1
@@ -9094,6 +9102,7 @@ in
     in
       if target >= 0 then (if target < chapter_count then let
           val () = !_dating := true
+          val () = _move_asked()
         in _jump_checked(_goto(target, 0, ~1)) end else ())
       else ()
     end
@@ -9115,6 +9124,7 @@ implement load_chapter(chapter_index) = _load_chapter(chapter_index)
 implement reader_goto (chapter, page, anchor) = let
   (* the reader's move (the narration going on into the next chapter) *)
   val () = !_dating := true
+  val () = _move_asked()
 in _goto(chapter, page, anchor) end
 
 (* The book's chapters, contents and fonts made ready without showing a
@@ -9154,6 +9164,16 @@ implement reader_closing () = let
   val () = reader_media_pause()
 in _media_forget() end
 
+(* The annotations just read, shown in the page the reader went to while they were: it was made without them. One still being put in the page
+   shows them itself when it is whole (_chapter_whole), and so does one still being loaded (keyword: load-superseded, quire#1541) *)
+fn _annotations_late (): void =
+  if ~_page_of_book() then ()
+  else if !_count_pending then annot_star()
+  else let
+    val () = annot_chapter_shown(!_content_count)
+    val () = annot_marks()
+  in annot_star() end
+
 (* A book opened at the place it was left (as reader_goto shows it):
    showing it there is no move of the reader's, so it is not dated. A
    book never read (unread: no move, no minute) opens where it says
@@ -9162,7 +9182,7 @@ in _media_forget() end
    (keyword: load-superseded, quire#1541) *)
 #pub fun reader_open_at (asked: int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool): $P.promise(load_outcome, $P.Chained)
 implement reader_open_at (asked, chapter, page, pages, anchor, unread) =
-  if asked <> !_place_asked then $P.ret<load_outcome>(ChapterSuperseded())
+  if asked <> !_place_asked then let val () = _annotations_late() in $P.ret<load_outcome>(ChapterSuperseded()) end
   else let
   val () = !_dating := false
   val () = !_dated_chapter := chapter
