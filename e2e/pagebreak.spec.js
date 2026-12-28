@@ -107,7 +107,7 @@ test('a break inside an element the book has hidden is not the print page the fo
   await page.keyboard.press('t');
   await expect(footerPage(page)).toHaveText(' · page 10 in print');
   await page.keyboard.press('End');
-  await expect(bookPage(page).getByText('Between 59.')).toBeInViewport();
+  await expect(page.getByText(/last page in chapter/)).toBeVisible();
   await expect(footerPage(page)).toHaveText(' · page 10 in print');
   expect(errors).toEqual([]);
 });

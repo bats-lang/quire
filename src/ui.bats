@@ -1681,12 +1681,17 @@ implement content_held_set (node) = !_held_from := node
 
 fn _content_held (node: Int): bool = !_held_from >= 0 && node >= !_held_from
 
+(* Whether the node measured last has no box: the platform gives a node with no box (display none) an empty rect at 0, 0, which a drawn node
+   does not have (a drawn empty marker, as a page break is, is 0 by 0 but where the layout puts it, not at the window's corner; keyword: not-drawn) *)
+fn _no_box (): bool =
+  $DR.get_measure_x() = 0 && $DR.get_measure_y() = 0 && $DR.get_measure_w() = 0 && $DR.get_measure_h() = 0
+
 (* Measures content node node: whether it is in the page. The page answers
    1 for an element it measured and 0 for an id it has no element for (a
    text node's number), with every measure slot 0, so only 1 is one: a
    number with no element would otherwise start at the page's left edge.
    A node held back is not in the page yet: every reader of a node's place measures it here (keyword: rest-held).
-   An element with no box (display none, as a ruby's rp or a hidden block is, measures 0 by 0 at the corner) is not drawn, so it is on no page:
+   An element with no box (display none, as a ruby's rp or a hidden block is, measures 0 by 0 at 0, 0) is not drawn, so it is on no page:
    the measure says false for it, as for no element (keyword: not-drawn, quire#1544) *)
 #pub fn content_measure {node:nat} (node: int node): bool
 implement content_measure (node) =
@@ -1698,7 +1703,7 @@ implement content_measure (node) =
     val () = release_bytes(id_frozen, id_bytes)
   in
     case+ measured of
-    | $DR.Measured() => $DR.get_measure_w() > 0 || $DR.get_measure_h() > 0
+    | $DR.Measured() => ~_no_box()
     | $DR.NoElement() => false
   end
 
