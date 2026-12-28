@@ -137,7 +137,8 @@
       "toc-levels.spec.js"
     ],
     "perf": [
-      "pathological.spec.js"
+      "pathological.spec.js",
+      "load-superseded.spec.js"
     ]
   },
   "static": {
