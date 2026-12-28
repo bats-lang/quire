@@ -387,7 +387,12 @@ fn _thousandth (position: Int, total: Int): [thousandth:nat | thousandth <= 1000
 fn _of_thousandth (thousandth: Int, total: Int): Int =
   if total < 2000000 then total * thousandth / 1000 else (total / 1000) * thousandth
 
-(* Where a page of page_count in a chapter (from 0) is in the book *)
+(* Whether slices of the chapter shown are still to be made: its pages are those of what is in the page so far *)
+(* keyword: render-slice *)
+val _count_pending = ref<bool>(false)
+
+(* Where a page of page_count in the chapter shown (from 0) is in the book: the chapter's start while its pages are not all
+   counted, since the last page so far is not its last (keyword: render-slice, quire#1563) *)
 fn _permille (chapter: Int, page: Int, page_count: Int): [thousandth:nat | thousandth <= 1000] int thousandth = let
   val @(size_before, chapter_size, book_size) = book_weights(book_serial(), chapter)
   val page_thousandth = (if page_count > 0 then page * 1000 / page_count else 0): Int
@@ -396,7 +401,8 @@ fn _permille (chapter: Int, page: Int, page_count: Int): [thousandth:nat | thous
      since book_weights gives it no size *)
   val last_page_of_text = (if book_size > 0 then (if chapter_size > 0 then (if size_before + chapter_size >= book_size then page + 1 >= page_count else false) else false) else false): bool
 in
-  if last_page_of_text then 1000
+  if !_count_pending then _thousandth(size_before, book_size)
+  else if last_page_of_text then 1000
   else _thousandth(size_before + _of_thousandth(page_thousandth, chapter_size), book_size)
 end
 
@@ -421,10 +427,6 @@ in
   else if size_after / chapter_size > 10000 then ~1
   else (size_after / chapter_size) * page_count + (size_after - (size_after / chapter_size) * chapter_size) * page_count / chapter_size
 end
-
-(* Whether slices of the chapter shown are still to be made: its pages are those of what is in the page so far *)
-(* keyword: render-slice *)
-val _count_pending = ref<bool>(false)
 
 (* The footer's readouts (the setting rd), each naming its scope. The
    times are there only once the reading speed is known. *)
@@ -648,8 +650,7 @@ fn _show_footer {current_page,total,chapter,chapter_count:nat} (current_page: in
   val offset = _put_separator(buf, 0)
   val offset = _put_readout(buf, offset, _readout_shown(current_page, total, chapter_index), current_page, total, chapter, chapter_count)
   val () = _set_text_of("footer-readout", buf, offset)
-  (* the chapter's pages are not all known: the book's percentage is the chapter's start (keyword: render-slice) *)
-  val thousandth = (if !_count_pending then _permille(chapter_index, 0, 1) else _permille(chapter_index, current_page, total)): [thousandth:nat | thousandth <= 1000] int thousandth
+  val thousandth = _permille(chapter_index, current_page, total)
   (* " · ", the percentage (at most 11) and "% of book" *)
   val buf = $A.alloc<byte>(32)
   val offset = _put_separator(buf, 0)
@@ -2246,7 +2247,7 @@ in
       val weighed = _weighed_stored(chapter_index, page, page_count)
       (* the end of the text is the end of the book: its last page, or the
          back matter after it, finishes it (#426) *)
-      val at_end = (if chapter_count > 0 then (if chapter >= chapter_count then page + 1 >= page_count else false) else false): bool
+      val at_end = (~(!_count_pending) && chapter_count > 0 && chapter >= chapter_count && page + 1 >= page_count): bool
       val at_end = (if at_end then true else weighed >= 1001): bool
       val minutes_read = !_book_minutes
       val pages_read = !_book_pages
@@ -2273,6 +2274,8 @@ in
             val () = !_dated_page := page
           in !_dated_pages := page_count end else ())
         val kept_anchor = (if holds then record.anchor else anchor): Int
+        (* how far the chapter was read stays as it was kept until its pages are counted (keyword: render-slice, quire#1563) *)
+        val progress = (if !_count_pending && chapter_index = record.chapter && record.progress_weighted > 0 then record.progress_weighted else weighed): Int
         val () = lib_nums_set(book_index, @{
         key = record.key, id_high = record.id_high, id_low = record.id_low, shelf = record.shelf, added = record.added, opened = now,
         chapter = chapter_index, chapters = (if chapter_count > 0 then (chapter_count: Int) else record.chapters), page = page,
@@ -2283,7 +2286,7 @@ in
         (* finished now: a change sync passes on *)
         finished_modified = (if at_end then (if record.done = 0 then stamp_now() else record.finished_modified) else record.finished_modified),
         minutes_elsewhere = record.minutes_elsewhere, pages_elsewhere = record.pages_elsewhere,
-        place_modified = (if moved then stamp_now() else record.place_modified), place_declined = record.place_declined, progress_weighted = weighed, text_directions = record.text_directions, want_to_read = record.want_to_read, want_modified = record.want_modified })
+        place_modified = (if moved then stamp_now() else record.place_modified), place_declined = record.place_declined, progress_weighted = progress, text_directions = record.text_directions, want_to_read = record.want_to_read, want_modified = record.want_modified })
       (* the CFI of the place recorded (keyword: place-cfi) *)
       in _place_cfi_follow(book_serial(), book_index, open_key_get(), record.chapter, record.anchor, place_chapter, kept_anchor) end)
       val () = lib_touch(book_index)
