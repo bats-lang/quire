@@ -794,6 +794,52 @@ test('a jump to a chapter that cannot be read, made while a book opens, takes th
   expect(errors).toEqual([]);
 });
 
+// the other order: the opening's read ends while the failing jump's is still under way (its damaged data held until the browser's refusal is
+// let go), so the opening ends first and the jump's failure is the last word on a page that is no book's
+test('a jump to a chapter that cannot be read, still read when the book\'s opening ends, takes the reader to the library once it fails', async ({ page }) => {
+  await page.addInitScript(() => {
+    const Real = window.DecompressionStream;
+    window.damaged = { held: 0 };
+    const gate = new Promise(resolve => { window.damaged.release = resolve; });
+    window.DecompressionStream = function (format) {
+      const real = new Real(format);
+      const reader = real.readable.getReader();
+      const readable = new ReadableStream({ async pull(controller) {
+        const { done, value } = await reader.read().catch(async error => {
+          window.damaged.held++;
+          await gate;
+          throw error;
+        });
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } });
+      return { writable: real.writable, readable };
+    };
+  });
+  const errors = await start(page);
+  const [first, second, third] = chapters(3, 40);
+  const opts = {
+    title: 'Opening Ends First', author: 'Stability', storeChapters: false,
+    rawChapters: [{ body: part('slow', 'Slow first') + first.body }, second, third], damagedChapters: [3],
+    toc: ['First', 'Second', 'Third'].map((label, k) => ({ label, href: `chapter${k + 1}.xhtml` })),
+  };
+  await importFiles(page, [epubFile(opts)], 1);
+  await timersDrained(page);
+  await alertsKept(page);
+  const loads = await holdTexts(page, ['Slow first']);
+  await card(page, opts.title).click();
+  await loads.held('Slow first');
+  await clickControl(page, 'Contents');
+  await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Third', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.damaged.held)).toBe(1);
+  await loads.letGo('Slow first');
+  await page.evaluate(() => window.damaged.release());
+  await expect(cards(page).first()).toBeVisible();
+  await expect(control(page, 'Previous page')).toBeHidden();
+  expect((await page.evaluate(() => window.saidAlerts)).join(), 'the chapter that could not be read is named').toContain('Chapter 3');
+  expect(errors).toEqual([]);
+});
+
 // the fonts the sheets of the chapter in the page name wait in one list until its last sheet is read: the end of a load
 // it took the place of leaves them there
 test('the fonts of a chapter jumped to are loaded, the style sheet of the chapter left ending between its own two', async ({ page }) => {
