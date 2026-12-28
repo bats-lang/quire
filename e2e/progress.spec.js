@@ -11,7 +11,7 @@ import {
   start, readBook, openBook, card, cards, place, toLibrary, bookMenu, menuItem, dialog, showChrome, titles,
   importFiles, epubFile, rawFile, oneColumn, readFixed, fixedPlace, libraryMenu, importInput,
   librarySettings, settingsButton, restoreInput, exportedBackup, importOffered, emptyTrash,
-  rawMouse, bookPage, fixedBoxes, fixedLayoutBook,
+  rawMouse, bookPage, fixedBoxes, fixedLayoutBook, chapters, holdFrame, resizeFrameHeld,
 } from './helpers.js';
 import { solidPng } from './create-epub.js';
 import { progressBooks } from './progress-books.js';
@@ -117,6 +117,27 @@ test('three chapters of one size read about a third, two thirds and all at their
   expect(await infoPercent(page, title)).toBe(100);
   expect(errors).toEqual([]);
 });
+
+// quire#1546: the window has its new size when End is pressed, and the app is told of it only then
+const NARROW = { width: 700, height: 600 }, WIDE = { width: 1024, height: 768 };
+for (const [name, from, to] of [['a narrower window', WIDE, NARROW], ['a window wide enough for two pages', NARROW, WIDE]]) {
+  test(`End pressed just before the resize to ${name} is told ends on the last page of the chapter`, async ({ page }) => {
+    await page.setViewportSize(from);
+    await page.addInitScript(holdFrame);
+    const errors = await start(page);
+    await readBook(page, { title: 'End Before Resize', author: 'Progress', rawChapters: chapters(1, 90) });
+    await timersDrained(page);
+    const before = await place(page);
+    await resizeFrameHeld(page, to);
+    await page.keyboard.press('End');
+    await page.evaluate(() => window.frameLet());
+    await timersDrained(page);
+    const here = await place(page);
+    expect(here.t, 'the chapter is laid out for the window it is in').not.toBe(before.t);
+    expect(here.p, 'the last page').toBe(here.t);
+    expect(errors).toEqual([]);
+  });
+}
 
 test('back matter after the text weighs nothing: the end of the text reads 100%, and the last page of the index shows no jump', async ({ page }) => {
   const errors = await start(page);

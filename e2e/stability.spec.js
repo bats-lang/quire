@@ -5,7 +5,7 @@
 // the same paragraph, and an app killed after each opens at it.
 
 import { test, expect, onAndroid } from './fixtures.js';
-import { start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters, clockNow, pauseClock, selectText, selectionButton, showChrome, rawMouse, jumpBack, alertsKept } from './helpers.js';
+import { start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters, clockNow, pauseClock, selectText, selectionButton, showChrome, rawMouse, jumpBack, alertsKept, holdFrame, resizeFrameHeld } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
@@ -396,39 +396,6 @@ test('scrolled, two window changes within a scroll\'s rest keep the paragraph', 
   await rested(page);
   await expect.poll(() => topParagraph(page)).toBe(top);
 });
-
-/** Holds the window's resize events and the page's scroll events from the listeners the app adds (installed before the
-    page opens) while `window.frameHeld` is true; `window.frameLet()` ends the hold and sends what was held, the resizes
-    first, as the browser's frame runs them. The browser sends both with the next frame after the window changed size, and
-    a timer can run before it. `window.frameCaught(type)` resolves once an event of that type is held: the frame has run,
-    and the app has not had it. A listener so wrapped is no longer found by removeEventListener with the listener given,
-    so neither the app nor a test removes one of these while this hold is installed */
-function holdFrame() {
-  const held = { resize: [], scroll: [] };
-  const waiting = { resize: [], scroll: [] };
-  window.frameHeld = false;
-  window.frameLet = () => { window.frameHeld = false; for (const send of [...held.resize.splice(0), ...held.scroll.splice(0)]) send(); };
-  window.frameCaught = type => (held[type].length > 0 ? null : new Promise(done => waiting[type].push(done)));
-  const hold = (type, send) => { held[type].push(send); for (const done of waiting[type].splice(0)) done(); };
-  const add = EventTarget.prototype.addEventListener;
-  EventTarget.prototype.addEventListener = function (type, listener, options) {
-    const kept = (type === 'resize' && this === window) || (type === 'scroll' && this instanceof Element && this.id === 'page');
-    if (!kept) return add.call(this, type, listener, options);
-    const call = event => (typeof listener === 'function' ? listener.call(this, event) : listener.handleEvent(event));
-    return add.call(this, type, event => { if (window.frameHeld) hold(type, () => call(event)); else call(event); }, options);
-  };
-}
-
-/** Changes the window to size with the frame held (holdFrame), and waits until that frame has run and its events are
-    held: its resize, and the browser's scroll when the page moved (its anchoring). The page is then laid out and anchored
-    at the new size, and the app has had neither event, as when a timer runs before that frame; waiting for the frame
-    leaves nothing to how soon the browser draws it */
-async function resizeFrameHeld(page, size) {
-  const from = await bookPage(page).evaluate(doc => { window.frameHeld = true; return doc.scrollTop; });
-  await page.setViewportSize(size);
-  await page.evaluate(() => window.frameCaught('resize'));
-  await bookPage(page).evaluate((doc, from) => (doc.scrollTop === from ? null : window.frameCaught('scroll')), from);
-}
 
 // scrolled, a scroll's rest that comes after the window changed size and before the frame that brings its resize event
 // is no move of the reader's (keyword: reader-moved, quire#1355): the page is laid out for the new size, the browser has
