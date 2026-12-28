@@ -808,24 +808,24 @@ fn _reopen_failed_shown {c:int | 2 <= c; c <= 10} (opening: book_opening(c)): $P
   val () = notice_say_reopen(reopen_failure_of(opening), lib_count())
 in $P.ret<opened>(OpenedInLibrary()) end
 
-(* The number of the latest opening of a book *)
-val _opening_latest = ref<int>(0)
-
-(* The book put in the book cell by opening number opening, whose key is key, shown at its place once its annotations are read; a later opening
-   may have put another book there meanwhile, whose chapters this place is not one of (keyword: load-superseded) *)
-fn _opened_at (opening: int, key: int, id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool): $P.promise(opened, $P.Chained) =
+(* The book just put in the book cell, or there already, shown at its place once its annotations are read, unless another place is asked for
+   meanwhile (keyword: load-superseded) *)
+fn _opened_at (id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool): $P.promise(opened, $P.Chained) = let
+  val asked = reader_place_asked()
+in
   (* the annotations' load deals with its own value *)
   $P.and_then<int><opened>(annot_load(id_high, id_low), llam(_) =>
-    if (if opening <> !_opening_latest then open_key_get() <> key else false) then $P.ret<opened>(OpenedSuperseded())
-    else $P.and_then<load_outcome><opened>(reader_open_at(chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome))))
+    $P.and_then<load_outcome><opened>(reader_open_at(asked, chapter, page, pages, anchor, unread), llam(outcome) => $P.ret<opened>(_opened_of(outcome))))
+end
 
 (* How a stored book's reopen went, each outcome its own (quire#1448): the book read from its place; or the library, with
    the notice of the outcome *)
 fn _reopen_answered {c:int}
-  (opening: book_opening(c), number: int, key: int, id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool)
+  (opening: book_opening(c), id_high: Int, id_low: Int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool)
   : $P.promise(opened, $P.Chained) =
   case+ opening of
-  | BookOpened() => _opened_at(number, key, id_high, id_low, chapter, page, pages, anchor, unread)
+  | BookOpened() => _opened_at(id_high, id_low, chapter, page, pages, anchor, unread)
+  | BookSuperseded() => $P.ret<opened>(OpenedSuperseded())
   (* a passing failure of storage: importing again is not the fix *)
   | BookFileUnreadable() => let
       val () = _show_library()
@@ -859,7 +859,7 @@ fn _open_book {book:int} (book: int book, cause: opening_cause, place: opening_p
       val () = _hint_offer()
       (* what another book was reading aloud stops *)
       val () = aloud_stop()
-      val () = reader_opening()
+      val number = reader_opening()
       val () = reader_stack_clear()
       (* the Ruby row waits for this book's first ruby *)
       val () = reader_ruby_forget()
@@ -884,17 +884,15 @@ fn _open_book {book:int} (book: int book, cause: opening_cause, place: opening_p
       (* the file this tab reads: another tab may replace it *)
       val () = file_version_remember(id_high, id_low)
       val () = !_opening_pending := !_opening_pending + 1
-      val number = !_opening_latest + 1
-      val () = !_opening_latest := number
       (* the other devices' place and annotations, brought *)
       val () = sync_book_opened(book_numbers.key)
     in
       if open_key_get() = key then
-        $P.finish<opened>(_opened_at(number, key, id_high, id_low, chapter, page, pages, anchor, unread), llam(result) =>
+        $P.finish<opened>(_opened_at(id_high, id_low, chapter, page, pages, anchor, unread), llam(result) =>
           _opened_checked(place, result))
       else
-        $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(key, id_high, id_low), llam(opening) =>
-          _reopen_answered(opening, number, key, id_high, id_low, chapter, page, pages, anchor, unread)), llam(result) =>
+        $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(number, key, id_high, id_low), llam(opening) =>
+          _reopen_answered(opening, id_high, id_low, chapter, page, pages, anchor, unread)), llam(result) =>
           _opened_checked(place, result))
     end
 

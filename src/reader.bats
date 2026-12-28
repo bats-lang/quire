@@ -1852,6 +1852,14 @@ fn _load_standing (generation: int): load_standing =
   else if generation = !_shown_generation then LoadInPage()
   else LoadOvertaken()
 
+(* The places asked for, counted: a book opened or left, and each jump. An opening goes to its place once its waits end, unless one was asked for
+   since. A chapter laid out anew loads too, but asks for no place (keyword: load-superseded, quire#1541) *)
+val _place_asked = ref<int>(0)
+
+#pub fn reader_place_asked (): int
+
+implement reader_place_asked () = !_place_asked
+
 (* The search's number: a new search makes the one before it stop *)
 val _search_generation = ref<int>(0)
 
@@ -7918,6 +7926,7 @@ in _ps_put(PsShown(armed | timeout, positions)) end
 fn _push_position (): void = let
   (* a jump is the reader's move *)
   val () = !_dating := true
+  val () = !_place_asked := !_place_asked + 1
   val anchor = _anchor_now()
   val cell = _ps_take()
   val positions = (case+ cell of
@@ -9119,22 +9128,26 @@ in
 end
 
 (* The book in the page is left, for another or for the library: its loads are superseded from now on, not only once the next book's first
-   chapter is asked for, so what they end as is not said, or gone to, and what they read is not the page's (keyword: load-superseded, late-file,
-   quire#1538, quire#1552) *)
-fn _book_left (): void = let
+   chapter is asked for, so what they end as is not said, or gone to, and what they read is not the page's; so are the openings before it, whose
+   next number is answered (keyword: load-superseded, late-file, quire#1538, quire#1541, quire#1552) *)
+fn _book_left (): int = let
+  val number = opening_next()
+  val () = !_place_asked := !_place_asked + 1
   (* nothing is owed to the page left (keyword: spread-in-place) *)
   val () = !_facing_owed := false
   val () = _chapter_leave()
-in !_shown_generation := _load_begin() end
+  val () = !_shown_generation := _load_begin()
+in number end
 
-(* A book is being opened *)
-#pub fn reader_opening (): void
+(* A book is being opened: the opening's number (opening_stands) *)
+#pub fn reader_opening (): int
 implement reader_opening () = _book_left()
 
 (* The book is closed: its media stop and their URLs are revoked, and nothing still being read makes another *)
 #pub fn reader_closing (): void
 implement reader_closing () = let
-  val () = _book_left()
+  (* ignored: no opening has this number, so none stands *)
+  val _ = _book_left()
   val () = reader_media_pause()
 in _media_forget() end
 
@@ -9142,9 +9155,12 @@ in _media_forget() end
    showing it there is no move of the reader's, so it is not dated. A
    book never read (unread: no move, no minute) opens where it says
    reading starts (its landmarks' bodymatter, or its guide's text), else
-   at its first chapter *)
-#pub fun reader_open_at (chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool): $P.promise(load_outcome, $P.Chained)
-implement reader_open_at (chapter, page, pages, anchor, unread) = let
+   at its first chapter. asked is reader_place_asked as the book came into the book cell: a place asked for since is the one gone to
+   (keyword: load-superseded, quire#1541) *)
+#pub fun reader_open_at (asked: int, chapter: Int, page: Int, pages: Int, anchor: Int, unread: bool): $P.promise(load_outcome, $P.Chained)
+implement reader_open_at (asked, chapter, page, pages, anchor, unread) =
+  if asked <> !_place_asked then $P.ret<load_outcome>(ChapterSuperseded())
+  else let
   val () = !_dating := false
   val () = !_dated_chapter := chapter
   val () = !_dated_page := page
@@ -9155,8 +9171,7 @@ implement reader_open_at (chapter, page, pages, anchor, unread) = let
 in
   if unread then
     $P.and_then<int><load_outcome>(_book_prepare(), llam(_) =>
-      (* another book was opened meanwhile: the place is not one of its (keyword: load-superseded) *)
-      if serial <> book_serial() then $P.ret<load_outcome>(ChapterSuperseded())
+      if asked <> !_place_asked then $P.ret<load_outcome>(ChapterSuperseded())
       else case+ toc_start_dest(serial) of
       | ~TocNoDest() => _goto(chapter, page, anchor)
       | ~TocDest(start_chapter, fragment, fragment_len) => _goto_fragment(start_chapter, fragment, fragment_len))
