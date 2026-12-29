@@ -698,19 +698,19 @@ async function holdListing(page) {
 /** Whether the listing waits at a held step or has said its words: one of the two, whichever comes */
 const listingAt = page => page.evaluate(() => (document.querySelector('#words-status').textContent !== '' ? 'listed' : window.heldSteps.length > 0 ? 'held' : 'reading'));
 const listingRests = async page => {
-  await expect.poll(() => listingAt(page), { message: 'the listing waits at a step or is done', timeout: 60000 }).not.toBe('reading');
+  await expect.poll(() => listingAt(page), { message: 'the listing waits at a step or is done', timeout: 180000 }).not.toBe('reading');
   return listingAt(page);
 };
 
 // held, not timed (quire#1527): the words are listed in steps, and each step after the first waits until the test lets it go
 test('the Words screen answers Back while its words are still being listed, no step of it listing more words than the screen draws', async ({ page }) => {
-  test.setTimeout(240000);
+  test.setTimeout(600000);
   const errors = await start(page);
   const slow = expect.configure({ timeout: 200000 });
-  const count = 2 * WORDS_DRAWN + 1;
-  const after = i => (i * 5) % count; // each word at a minute of its own, the newest spread over the whole store
+  const count = 10000;
+  const after = i => (i * 7) % count; // 7 shares no factor with count: each word at a minute of its own, the newest spread over the whole store
   await restoreWords(page, wordsBackup(count, 'step', after), slow);
-  await expect(() => wordsHeld(page, count)).toPass({ timeout: 200000, intervals: [2000] });
+  await expect(() => wordsHeld(page, count)).toPass({ timeout: 400000, intervals: [20000] });
   await holdListing(page);
   await openWords(page);
   expect(await listingRests(page), 'the first task of the listing has not listed every word').toBe('held');
