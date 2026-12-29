@@ -137,7 +137,8 @@
       "toc-levels.spec.js"
     ],
     "perf": [
-      "pathological.spec.js"
+      "pathological.spec.js",
+      "load-superseded.spec.js"
     ]
   },
   "static": {
@@ -223,6 +224,7 @@
       "reject/aloud-placement-unmatched",
       "reject/look-of-unmatched",
       "reject/back-forged-proof",
+      "reject/place-in-hand-not-asked",
       "reject/bytes-from-other-cells",
       "reject/cfi-written-unmatched",
       "reject/codec-crc-omitted",

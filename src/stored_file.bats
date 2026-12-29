@@ -65,12 +65,16 @@ implement file_kept_free (kept) =
 
 implement $P.dispose<file_kept>(kept) = file_kept_free(kept)
 
-implement $P.dispose<stored_lookup>(found) =
+#pub fn stored_lookup_free (found: stored_lookup): void
+
+implement stored_lookup_free (found) =
   case+ found of
   | ~StoredFileFound(file) => $BF.file_close(file)
   | ~StoredFileAbsent() => ()
   | ~StoredFileEmpty() => ()
   | ~StoredFileUnreadable() => ()
+
+implement $P.dispose<stored_lookup>(found) = stored_lookup_free(found)
 
 implement whole_put (key, nk, whole) =
   case+ whole of

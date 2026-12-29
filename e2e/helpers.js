@@ -385,6 +385,13 @@ export async function placeChanged(page, before) {
   return place(page);
 }
 
+/** Every text the banner shows from now on, kept in the page (window.saidAlerts) */
+export const alertsKept = page => page.evaluate(() => {
+  window.saidAlerts = [];
+  const look = () => { for (const alert of document.querySelectorAll('[role="alert"]')) if (alert.checkVisibility() && alert.textContent) window.saidAlerts.push(alert.textContent); };
+  new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+});
+
 /** Resolves once the page has drawn `count` frames after now (quire#985):
     what the step before did has been styled, laid out and painted, and the
     handlers of the events it sent have run. The event is the page's own
