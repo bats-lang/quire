@@ -189,7 +189,7 @@ async function prove(env, { cwd = process.cwd(), version = '149.0.7827.55', laun
  * written out (`fatal-kernel.txt.gz`) between the error and the exit, and `reading`, what the monitor still reads of the watchdog, is waited for (woken watchdog, quire#1585).
  * Both may block on what blocked the watchdog, so they are waited for together and for ROOT_MS at most: the run ends whatever they do.
  */
-export async function fatal(part, why, out, env = process.env, reading = null) {
+export async function fatal(part, why, out, env = process.env, reading = Promise.resolve()) {
   const message = `EVIDENCE MISSING: ${part}: ${why}`;
   console.error(`::error title=EVIDENCE MISSING::${message}`);
   if (out) { try { writeFileSync(join(out, 'FATAL.txt'), `${message}\n`); } catch (error) { /* the directory is gone */ } }
