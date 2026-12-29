@@ -81,13 +81,14 @@ export async function openTimed(page, opts, slow) {
 }
 
 /** Opens `opts` with the rest of its chapter's build held by the paused page clock, judged by what the reader shows meanwhile, and by
-    what `during` does and expects while it is still held (keyword: open held) */
+    what `during` does and expects while it is still held, given the reader's place and how many paragraphs are in the page (keyword: open held) */
 export async function openHeld(page, opts, slow, { firstText, paragraphs, during = async () => {} }) {
   await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
   await page.clock.install();
   await pauseClock(page);
   const build = held();
-  const inPage = () => page.evaluate(() => document.querySelectorAll('[role="document"] p').length);
+  // the copy of the page a turn slides off (hidden from readers of the screen) is not the page
+  const inPage = () => page.evaluate(() => [...document.querySelectorAll('[role="document"] p')].filter(paragraph => !paragraph.closest('[aria-hidden="true"]')).length);
   const place = async () => {
     const text = (await indicator(page).textContent()).trim();
     expect(text, 'no count of pages is stated while the chapter is held open').not.toMatch(/ of \d+ in chapter|% of chapter/);
@@ -105,7 +106,7 @@ export async function openHeld(page, opts, slow, { firstText, paragraphs, during
     await page.keyboard.press('ArrowRight');
     await expect.poll(place, { message: 'the key is answered while the chapter is held open' }).toBeGreaterThan(before);
     expect(await inPage(), 'still held after the key').toBeLessThan(paragraphs);
-    await during();
+    await during({ place, inPage });
   }, { promise: build.promise, release: async () => { await page.clock.resume(); build.release(); } });
   await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
   expect(await inPage(), 'the whole chapter is in the page after the release').toBeGreaterThanOrEqual(paragraphs);

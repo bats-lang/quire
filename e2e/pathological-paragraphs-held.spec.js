@@ -3,7 +3,7 @@
 import { test, expect } from './fixtures.js';
 import { solidPng } from './create-epub.js';
 import { mediaBooks } from './media-books.js';
-import { start, bookPage, cards, card, control, dialog, epubFile, importFiles, indicator, rawMouse, readBook, showChrome, pauseClock, openReadingSettings, readingSettings } from './helpers.js';
+import { start, bookPage, cards, card, control, dialog, epubFile, importFiles, indicator, rawMouse, readBook, showChrome, pauseClock, openReadingSettings, readingSettings, toLibrary } from './helpers.js';
 import { held } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
 import { book, manyParagraphsChapter, heldParagraphsBook, heldParagraphsChapter, HELD_PARAGRAPHS, HELD_PLACE } from './pathological-books.js';
@@ -192,6 +192,125 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
     await openHeld(page, heldParagraphsBook(), slow, { firstText: 'Short 0', paragraphs: HELD_PARAGRAPHS });
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1604: a turn past the pages in the page so far puts in the slices up to the page turned to, not the whole chapter (keyword: render-slice)
+  test('while the rest of the chapter is held open: every turn on is answered, and the chapter is not finished for it', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, heldParagraphsBook(), slow, {
+      firstText: 'Short 0', paragraphs: HELD_PARAGRAPHS, during: async ({ place, inPage }) => {
+        for (let turn = 1; turn <= 5; turn++) {
+          const before = await place();
+          await page.keyboard.press('ArrowRight');
+          await expect.poll(place, { message: `turn ${turn} is answered while the chapter is held open` }).toBeGreaterThan(before);
+          expect(await inPage(), `turn ${turn} did not put the rest of the chapter in the page`).toBeLessThan(HELD_PARAGRAPHS / 2);
+        }
+      },
+    });
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1604: End while the chapter is being made does not make the rest in its own task, and ends on the last page once the rest is in
+  test('End while the rest of the chapter is held open does not finish it, and lands on the last page when it is whole', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openHeld(page, heldParagraphsBook(), slow, {
+      firstText: 'Short 0', paragraphs: HELD_PARAGRAPHS, during: async ({ place, inPage }) => {
+        const before = await place();
+        await page.keyboard.press('End');
+        expect(await place(), 'End shows the last page so far').toBeGreaterThanOrEqual(before);
+        expect(await inPage(), 'End did not put the rest of the chapter in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
+      },
+    });
+    await expect.poll(async () => (await where(page)).end, { message: 'the reader is at the end the End was for' }).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1604: the same, scrolled: the browser stops the last screen so far short of its step, and the rest of that scroll (150 ms on, run here with
+  // one slice, before the chapter is whole) is no move of the reader's that would cancel the End
+  test('scrolled, End while the rest of the chapter is held open lands on the chapter\'s end when it is whole', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openTimed(page, secondChapterBook(), slow);
+    await arrange(page, 'scrolled', slow);
+    await settled(page);
+    await page.clock.install();
+    await pauseClock(page);
+    const inPage = () => bookPage(page).locator('p').count();
+    const build = held();
+    await whileHeld('End answered while the rest of the scrolled chapter was held', async () => {
+      await page.keyboard.press('ArrowRight');
+      await slow(bookPage(page)).toContainText('Short 0');
+      await page.evaluate(() => {
+        window.scrolledTo = 0;
+        window.addEventListener('scroll', (event) => { if (event.target.id === 'page') window.scrolledTo = event.target.scrollTop; }, true);
+      });
+      await page.keyboard.press('End');
+      await expect.poll(() => page.evaluate(() => window.scrolledTo), { message: 'the app is told of the End\'s scroll' }).toBeGreaterThan(0);
+      expect(await inPage(), 'End did not put the rest of the chapter in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
+      // each timer due runs once: the scroll's rest, and one slice, whose next is left
+      await page.clock.fastForward(200);
+      expect(await inPage(), 'the chapter is still held after the scroll\'s rest').toBeLessThan(HELD_PARAGRAPHS);
+    }, { promise: build.promise, release: async () => { await page.clock.resume(); build.release(); } });
+    await slow(indicator(page)).toHaveText(/ 100% of chapter$/);
+    expect(await inPage(), 'the whole chapter is in the page').toBeGreaterThanOrEqual(HELD_PARAGRAPHS);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1604: the turn does the relayout that waits first (keyword: reader-moved), which lays out what is in the page so far, not all the chapter
+  test('a turn after the window narrowed, while the rest of the chapter is held open, does not finish the chapter', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    const size = page.viewportSize();
+    await openHeld(page, heldParagraphsBook(), slow, {
+      firstText: 'Short 0', paragraphs: HELD_PARAGRAPHS, during: async ({ place, inPage }) => {
+        const before = await place();
+        await page.setViewportSize({ width: size.width - 80, height: size.height });
+        await page.keyboard.press('ArrowRight');
+        await expect.poll(place, { message: 'the turn is answered while the chapter is held open' }).toBeGreaterThan(before);
+        expect(await inPage(), 'the relayout did not put the rest of the chapter in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
+      },
+    });
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1604: the browser's frame after each slice is over all the chapter so far, so their number may not grow with its length: four times the
+  // chapter is at most four slices more (each half as long as what is made so far: the logarithm of 4 to the base 1.5 is 3.4) (keyword: render-slice)
+  test('a chapter four times as long is not made in four times the slices', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    const slicesOf = async (paragraphs) => {
+      const opts = book(`Short ${paragraphs}`, [manyParagraphsChapter(paragraphs)]);
+      await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
+      await page.evaluate(() => {
+        // a slice is one task, and its paragraphs come to the observer in one call; the copy of the page kept for turns is no slice
+        window.slicesMade = 0;
+        const made = node => node.nodeType === 1 && (node.localName === 'p' || node.querySelector('p')) && node.closest('[role="document"]') && !node.closest('[aria-hidden="true"]');
+        window.sliceWatch = new MutationObserver((records) => {
+          if (records.some(record => [...record.addedNodes].some(made))) window.slicesMade++;
+        });
+        window.sliceWatch.observe(document.body, { childList: true, subtree: true });
+      });
+      await card(page, opts.title).click();
+      // the chapter's own last paragraph first: until then the indicator may be the book's before it
+      await slow(bookPage(page).getByText(`Short ${paragraphs - 1}`, { exact: true })).toHaveCount(1);
+      await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+      return page.evaluate(() => { window.sliceWatch.disconnect(); return window.slicesMade; });
+    };
+    const short = await slicesOf(HELD_PARAGRAPHS);
+    await toLibrary(page);
+    const long = await slicesOf(4 * HELD_PARAGRAPHS);
+    console.log(`slices: ${short} for ${HELD_PARAGRAPHS} paragraphs, ${long} for ${4 * HELD_PARAGRAPHS}`);
+    expect(short, 'the shorter chapter is made in slices').toBeGreaterThan(1);
+    expect(long, 'the longer chapter is made in no fewer').toBeGreaterThanOrEqual(short);
+    expect(long - short, `${short} slices became ${long}`).toBeLessThanOrEqual(4);
     expect(errors).toEqual([]);
   });
 
