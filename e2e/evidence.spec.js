@@ -2072,7 +2072,7 @@ async function monitorOn(testInfo, name, state, { pid = 4242, blockedStaleMs = 6
     import { startMonitor } from ${JSON.stringify(new URL('./preflight.js', import.meta.url).href)};
     writeFileSync(${JSON.stringify(out)} + '/heartbeat-' + process.pid + '-1.json', JSON.stringify({ at: Date.now(), pid: ${pid}, scans: 1, ring: { on: '1', written: 5 } }));
     startMonitor({ watchdog: { exited: null, child: { pid: ${pid} } }, kernel: { instance: 'x' }, out: ${JSON.stringify(out)} },
-      { ...process.env, ${INSTANCE_VARIABLE}: '', QUIRE_FLIGHT_BEAT_STALE_MS: '1000', QUIRE_FLIGHT_BLOCKED_STALE_MS: '${blockedStaleMs}', QUIRE_FLIGHT_RING_QUIET_MS: '600000' }, ${state === undefined ? '' : `() => ${JSON.stringify(state)}`});
+      { QUIRE_FLIGHT_BEAT_STALE_MS: '1000', QUIRE_FLIGHT_BLOCKED_STALE_MS: '${blockedStaleMs}', QUIRE_FLIGHT_RING_QUIET_MS: '600000' }, ${state === undefined ? '' : `() => ${JSON.stringify(state)}`});
     // clock: the child stays alive for at most 20 s so that a monitor that never ends the run leaves no process behind; the test waits for its exit (ended), not for this time
     setTimeout(() => {}, 20000);`;
   // the exit is the event: the monitor ends the run by itself (process.exit), and the test's own budget is the only limit
@@ -2097,9 +2097,9 @@ test('the monitor lets a watchdog blocked in the kernel stay silent past the pla
 /**
  * The monitor over checks the test makes one by one (keyword: woken watchdog, quire#1585), with the real limits (6 s, and 30 s in state D): the interval and the
  * clock of its process are the test's (node:test's mock timers), so a check is a tick of 2 s and no time is waited. `checks` is, for each, the watchdog's `state`
- * then and whether it wrote a `beat` just before; `instance` is the ring the monitor keeps at its end (none: this run's own is not read). Answers the exit status, the text and the number of the check that ended the run (null when none did).
+ * then and whether it wrote a `beat` just before; `env` is the monitor's whole environment, which names no ring of this run. Answers the exit status, the text and the number of the check that ended the run (null when none did).
  */
-async function monitorChecks(testInfo, name, checks, instance = '') {
+async function monitorChecks(testInfo, name, checks, env = {}) {
   const out = testInfo.outputPath(name);
   mkdirSync(out, { recursive: true });
   const script = `
@@ -2110,8 +2110,7 @@ async function monitorChecks(testInfo, name, checks, instance = '') {
     let state = 'S';
     const beat = () => writeFileSync(${JSON.stringify(out)} + '/heartbeat-' + process.pid + '-1.json', JSON.stringify({ at: Date.now(), pid: process.pid, scans: 1, ring: { on: '1', written: Date.now() } }));
     beat();
-    startMonitor({ watchdog: { exited: null, child: { pid: process.pid } }, kernel: { instance: 'x' }, out: ${JSON.stringify(out)} },
-      { ...process.env, ...${JSON.stringify({ [INSTANCE_VARIABLE]: instance, [OUT_VARIABLE]: out })} }, () => state);
+    startMonitor({ watchdog: { exited: null, child: { pid: process.pid } }, kernel: { instance: 'x' }, out: ${JSON.stringify(out)} }, ${JSON.stringify(env)}, () => state);
     for (const [at, check] of ${JSON.stringify(checks)}.entries()) {
       if (check.beat) beat();
       state = check.state;
@@ -2155,7 +2154,7 @@ test('the monitor says of a watchdog with an old beat how old it is, its state a
   mkdirSync(instance, { recursive: true });
   writeFileSync(join(instance, 'trace_clock'), 'local [mono]\n');
   writeFileSync(join(instance, 'snapshot'), '0 the ring\n');
-  const run = await monitorChecks(testInfo, 'said', Array.from({ length: 5 }, () => ({ state: 'T' })), instance);
+  const run = await monitorChecks(testInfo, 'said', Array.from({ length: 5 }, () => ({ state: 'T' })), { QUIRE_FLIGHT_INSTANCE: instance });
   expect(run.code, run.text).toBe(1);
   expect(run.text, 'a beat 6 s old is not over the limit').not.toMatch(/\[monitor\] check 3:/);
   expect(run.text).toMatch(/\[monitor\] check 4: the last beat is 8000 ms old, the monitor 0 ms late, the watchdog \d+ in state T\n/);
