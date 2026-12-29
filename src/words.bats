@@ -315,9 +315,6 @@ fun _shown_word {count:nat} .<count>. (list: !shown(count), row: int): [word_loc
       in @(word_copy, word_len, language_copy, language_len) end
     else _shown_word(rest, row - 1)
 
-(* How many words are due now, for the review (keyword: vocabulary) *)
-val _due_count = ref<Int>(0)
-
 fn _numbers_of (word: !stored_word): word_numbers =
   case+ word of StoredWord(_, _, image) => word_image_numbers(image)
 
@@ -726,7 +723,7 @@ end
 (* Which listing is the last begun: one begun before it stops at its next step and draws nothing (keyword: vocabulary) *)
 val _listing_last = ref<int>(0)
 
-(* The most records one step of the listing reads: fewer than the rows the screen draws (keyword: vocabulary) *)
+(* The most records one step of the listing or of the review reads: fewer than the rows the words screen draws (keyword: vocabulary) *)
 #define LISTING_STEP_RECORDS 100
 
 (* The records left read a step at a time, the page free for input and frames between two steps, then the screen drawn (keyword: vocabulary, quire#1527) *)
@@ -940,31 +937,36 @@ datavtype best =
   | NoBest of ()
   | Best of (Int, stored_word)
 
-fun _earliest {count:nat} .<count>. (words: stored_words(count), now: Int, held: best): best =
+fn _best_free (held: best): void =
+  case+ held of
+  | ~NoBest() => ()
+  | ~Best(_, word) => stored_word_free(word)
+
+(* The one of the two due the longest, and found when both are due at the same minute (keyword: vocabulary) *)
+fn _more_overdue (held: best, found: best): best =
+  case+ held of
+  | ~NoBest() => found
+  | ~Best(held_due, held_word) =>
+    (case+ found of
+     | ~NoBest() => Best(held_due, held_word)
+     | ~Best(found_due, found_word) =>
+       if held_due < found_due then let val () = stored_word_free(found_word) in Best(held_due, held_word) end
+       else let val () = stored_word_free(held_word) in Best(found_due, found_word) end)
+
+(* The word due the longest of words and held, and due_count with the words that are due counted (keyword: vocabulary) *)
+fun _earliest {count:nat} .<count>. (words: stored_words(count), now: Int, held: best, due_count: Int): @(best, Int) =
   case+ words of
-  | ~StoredWordsNone() => held
+  | ~StoredWordsNone() => @(held, due_count)
   | ~StoredWordsSome(word, rest) => let
       val numbers = _numbers_of(word)
     in
-    if numbers.deleted > 0 then let val () = stored_word_free(word) in _earliest(rest, now, held) end
-    else
-      (case+ word_state_of(numbers) of
-       | ~Mastered() => let val () = stored_word_free(word) in _earliest(rest, now, held) end
-       | ~Learning(_, due) =>
-         if due > now then let val () = stored_word_free(word) in _earliest(rest, now, held) end
-         else let
-           val () = !_due_count := !_due_count + 1
-         in
-           case+ held of
-           | ~NoBest() => _earliest(rest, now, Best(due, word))
-           | ~Best(earlier_due, earlier) =>
-             if due < earlier_due then let
-               val () = stored_word_free(earlier)
-             in _earliest(rest, now, Best(due, word)) end
-             else let
-               val () = stored_word_free(word)
-             in _earliest(rest, now, Best(earlier_due, earlier)) end
-         end)
+      if numbers.deleted > 0 then let val () = stored_word_free(word) in _earliest(rest, now, held, due_count) end
+      else
+        (case+ word_state_of(numbers) of
+         | ~Mastered() => let val () = stored_word_free(word) in _earliest(rest, now, held, due_count) end
+         | ~Learning(_, due) =>
+           if due > now then let val () = stored_word_free(word) in _earliest(rest, now, held, due_count) end
+           else _earliest(rest, now, _more_overdue(Best(due, word), held), due_count + 1))
     end
 
 (* The sentence of the review, with the word marked, in its element (keyword: vocabulary) *)
@@ -1042,27 +1044,69 @@ fn _review_draw {c:wordx} (id_high: Int, id_low: Int, image: !word_image(c), due
   val () = ui_show("review-forgot", false)
 in () end
 
+(* The screen while its words are read for the first card: no card and no button that acts on one (keyword: vocabulary) *)
+fn _review_reading (): void = let
+  val () = ui_show("review-card", false)
+  val () = ui_show("review-empty", false)
+  val () = ui_show("review-show", false)
+  val () = ui_show("review-known", false)
+  val () = ui_show("review-forgot", false)
+in ui_text("review-progress", "Reading your words.") end
+
+(* Which reading of the review's words is the last begun: one begun before it, or before the review was closed, stops at its next step and draws nothing
+   (keyword: vocabulary) *)
+val _review_last = ref<int>(0)
+
+(* A reading begun, the one before it over: its number (keyword: vocabulary) *)
+fn _review_begin (): int = let
+  val reading = !_review_last + 1
+  val () = !_review_last := reading
+in reading end
+
+(* The records left read a step at a time, the page free for input and frames between two steps, then the word most overdue shown
+   (keyword: vocabulary, quire#1597) *)
+fun _review_steps {left:pos} .<left>. (unread: words_unread(left), reading: int, now: Int, held: best, due_count: Int): void =
+  case+ wordstore_next(unread, LISTING_STEP_RECORDS) of
+  | ~WordsLast(words) => let
+      val @(found, due_count) = _earliest(words, now, NoBest(), due_count)
+    in
+      case+ _more_overdue(held, found) of
+      | ~NoBest() => _review_empty()
+      | ~Best(_, word) => let
+          val ~StoredWord(id_high, id_low, image) = word
+          val () = _review_draw(id_high, id_low, image, due_count)
+        in word_image_free(image) end
+    end
+  | ~WordsMore(words, rest) => let
+      val @(found, due_count) = _earliest(words, now, NoBest(), due_count)
+      val held = _more_overdue(held, found)
+    in
+      (* a timer's status carries nothing *)
+      $P.finish<Int>($P.vow($TM.timer_set(0)), llam(_) =>
+        if reading = !_review_last then _review_steps(rest, reading, now, held, due_count)
+        else let
+          val () = words_unread_free(rest)
+        in _best_free(held) end)
+    end
+
 (* The word most overdue shown, as a card (keyword: vocabulary) *)
-fn _review_next (): void =
-  $P.finish<words_read>(wordstore_read(), llam(read) =>
-    case+ read of
-    | ~WordsUnreadable() => ui_text("review-progress", "Your words could not be read.")
-    | ~WordsRead(words, _) => let
-        val () = !_due_count := 0
-        val chosen = _earliest(words, $TM.epoch_minutes(), NoBest())
-      in
-        case+ chosen of
-        | ~NoBest() => _review_empty()
-        | ~Best(_, word) => let
-            val ~StoredWord(id_high, id_low, image) = word
-            val () = _review_draw(id_high, id_low, image, !_due_count)
-          in word_image_free(image) end
-      end)
+fn _review_next (): void = let
+  val reading = _review_begin()
+in
+  $P.finish<words_opened>(wordstore_open(), llam(opened) =>
+    case+ opened of
+    | ~WordsNotOpened() => ui_text("review-progress", "Your words could not be read.")
+    | ~WordsNoneKept() => _review_empty()
+    | ~WordsOpened(unread) =>
+      if reading = !_review_last then _review_steps(unread, reading, $TM.epoch_minutes(), NoBest(), 0)
+      else words_unread_free(unread))
+end
 
 (* The review screen opened over the words, at the word most overdue (keyword: vocabulary) *)
 #pub fn words_review_open (): void
 
 implement words_review_open () = let
+  val () = _review_reading()
   val () = layer_open(LReview())
   val () = _review_next()
 in ui_focus("review-back") end
@@ -1102,6 +1146,9 @@ implement words_review_answer (answer) =
   | ~Card(id_high, id_low, word, _, language, _) => let
       val () = $A.free<byte>(word)
       val () = $A.free<byte>(language)
+      (* the buttons have no card to act on until the next one comes (keyword: vocabulary) *)
+      val () = ui_show("review-known", false)
+      val () = ui_show("review-forgot", false)
     in
       $P.finish<word_saved>(wordstore_edit(id_high, id_low, ReviewWord(answer, $TM.epoch_minutes(), stamp_now())), llam(saved) => let
         val () = (case+ saved of
@@ -1117,6 +1164,7 @@ implement words_review_answer (answer) =
 #pub fn words_review_closed (): void
 
 implement words_review_closed () = let
+  val _ = _review_begin() (* no reading is after it: the one still going stops (keyword: vocabulary) *)
   val () = _card_free(_card_swap(NoCard()))
 in words_render() end
 
