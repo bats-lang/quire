@@ -275,14 +275,14 @@ export const stores = {
 
 /** One sync the reader starts, done: the store has taken a write and
     this device has had time to take the merge (it takes it once the
-    file is written) */
-export async function sync(store, server, d) {
+    file is written). `wait` is the test's `expect` with a longer limit, for more than the usual few records */
+export async function sync(store, server, d, wait = expect) {
   const before = store.writes(server, d);
   if (store.shared) {
     if (!(await panel(d.page).isVisible())) await openSync(d.page);
     await panel(d.page).getByRole('button', { name: 'Sync now' }).click();
-    await expect.poll(() => store.writes(server, d)).toBeGreaterThan(before);
-    await expect(status(d.page)).toHaveText(/^Last synced on /);
+    await wait.poll(() => store.writes(server, d)).toBeGreaterThan(before);
+    await wait(status(d.page)).toHaveText(/^Last synced on /);
     // the merge is taken: the requests have ended and the writes reached the store
     await ioDone(d.page);
     await closeSync(d.page);

@@ -198,58 +198,103 @@ fn _read_word {l:agz}{owner:addr}{n:nat}{at,len:nat | at + len <= n}
     | ~WR_damaged() => WordNotFound()
   end
 
-(* The words of the blob get_prefix gave, from at on, onto words (keyword: vocabulary) *)
-fun _read_entries {l:agz}{owner:addr}{n:nat}{at:nat | at <= n}{count:nat | count <= WORDS_MOST} .<n - at>.
-  (piece: !$A.arrx(byte, l, n, owner), size: int n, at: int at, words: stored_words(count), count: int count)
-  : [total:nat | total <= WORDS_MOST] @(stored_words(total), int total) =
-  if at + 2 > size then @(words, count)
+(* The words of the next records records of the blob get_prefix gave, from at on, onto words; next is where the record after them is, size when there is
+   none (keyword: vocabulary) *)
+fun _read_entries {l:agz}{owner:addr}{n:nat}{at:nat | at <= n}{count:nat | count <= WORDS_MOST}{records:nat} .<n - at>.
+  (piece: !$A.arrx(byte, l, n, owner), size: int n, at: int at, words: stored_words(count), count: int count, records: int records)
+  : [total:nat | total <= WORDS_MOST][next:nat | at <= next; next <= n; next == n || records == 0 || next > at] @(stored_words(total), int total, int next) =
+  if records <= 0 then @(words, count, at)
+  else if at + 2 > size then @(words, count, size)
   else let
     val key_len = _u16_at(piece, at)
     val key_at = at + 2
   in
-    if key_at + key_len + 4 > size then @(words, count)
+    if key_at + key_len + 4 > size then @(words, count, size)
     else let
       val value_len = _u32_at(piece, key_at + key_len)
       val value_at = key_at + key_len + 4
     in
-      if value_len < 0 then @(words, count)
-      else if value_at + value_len > size then @(words, count)
-      else if key_len <> 20 then _read_entries(piece, size, value_at + value_len, words, count)
-      else if count >= 10000 then @(words, count)
+      if value_len < 0 then @(words, count, size)
+      else if value_at + value_len > size then @(words, count, size)
+      else if key_len <> 20 then _read_entries(piece, size, value_at + value_len, words, count, records - 1)
+      else if count >= 10000 then @(words, count, size)
       else let
         val @(id_high, id_low) = _key_id(piece, key_at)
       in
-        if id_high < 0 then _read_entries(piece, size, value_at + value_len, words, count)
+        if id_high < 0 then _read_entries(piece, size, value_at + value_len, words, count, records - 1)
         else (case+ _read_word(piece, value_at, value_len) of
           | ~WordFound(image) =>
-            _read_entries(piece, size, value_at + value_len, StoredWordsSome(StoredWord(id_high, id_low, image), words), count + 1)
-          | ~WordNotFound() => _read_entries(piece, size, value_at + value_len, words, count))
+            _read_entries(piece, size, value_at + value_len, StoredWordsSome(StoredWord(id_high, id_low, image), words), count + 1, records - 1)
+          | ~WordNotFound() => _read_entries(piece, size, value_at + value_len, words, count, records - 1))
       end
     end
   end
 
-(* The words kept: every record under "words/" in one view (keyword: vocabulary) *)
-#pub fun wordstore_read (): $P.promise(words_read, $P.Chained)
-
-implement wordstore_read () = let
+(* Every record under "words/" in one view, not read into words yet (keyword: vocabulary) *)
+fn _stored_view (): $P.promise($KV.kv_lookup, $P.Chained) = let
   val key_prefix = $A.alloc<byte>(6)
   val () = $A.write_text(key_prefix, 0, $A.text_lit("words/"), 6)
   val @(key_prefix_frozen, key_prefix_bytes) = $A.freeze<byte>(key_prefix)
   val stored = $KV.kv_get_prefix(key_prefix_bytes, 6)
   val () = release_bytes(key_prefix_frozen, key_prefix_bytes)
+in stored end
+
+(* The words kept: every record under "words/" in one view (keyword: vocabulary) *)
+#pub fun wordstore_read (): $P.promise(words_read, $P.Chained)
+
+implement wordstore_read () =
+  $P.and_then<$KV.kv_lookup><words_read>(_stored_view(), llam(found) =>
+    case+ kv_lookup_content(found) of
+    | ~StoredContent(owner, piece, size) => let
+        val @(words, count, _) = _read_entries(piece, size, 0, StoredWordsNone(), 0, size)
+        val () = piece_free(owner, piece)
+      in $P.ret<words_read>(WordsRead(words, count)) end
+    | ~NoStoredContent() => $P.ret<words_read>(WordsRead(StoredWordsNone(), 0))
+    | ~ContentUnreadable() => $P.ret<words_read>(WordsUnreadable()))
+
+(* The records of one view still to be read into words, in left bytes: they are read a step at a time (keyword: vocabulary, quire#1527) *)
+#pub datavtype words_unread(left:int) =
+  | {arena_loc:addr}{piece_loc:agz}{size:pos}{at:nat | at < size}
+    WordsUnread(size - at) of (piece_owner(size, arena_loc), $A.arrx(byte, piece_loc, size, arena_loc), int size, int at)
+
+(* What opening the words came to: they could not be read, there are none, or their records are held to be read (keyword: vocabulary) *)
+#pub datavtype words_opened =
+  | WordsNotOpened of ()
+  | WordsNoneKept of ()
+  | {left:pos} WordsOpened of words_unread(left)
+
+(* A step's words, and the records still unread, fewer than before, when there are any (keyword: vocabulary) *)
+#pub datavtype words_step(left:int) =
+  | {count:nat} WordsLast(left) of stored_words(count)
+  | {count:nat}{rest:pos | rest < left} WordsMore(left) of (stored_words(count), words_unread(rest))
+
+#pub fun words_unread_free {left:int} (unread: words_unread(left)): void
+implement words_unread_free {left} (unread) = case+ unread of ~WordsUnread(owner, piece, _, _) => piece_free(owner, piece)
+
+implement $P.dispose<words_opened>(opened) =
+  case+ opened of
+  | ~WordsNotOpened() => ()
+  | ~WordsNoneKept() => ()
+  | ~WordsOpened(unread) => words_unread_free(unread)
+
+#pub fun wordstore_open (): $P.promise(words_opened, $P.Chained)
+
+implement wordstore_open () =
+  $P.and_then<$KV.kv_lookup><words_opened>(_stored_view(), llam(found) =>
+    case+ kv_lookup_content(found) of
+    | ~StoredContent(owner, piece, size) => $P.ret<words_opened>(WordsOpened(WordsUnread(owner, piece, size, 0)))
+    | ~NoStoredContent() => $P.ret<words_opened>(WordsNoneKept())
+    | ~ContentUnreadable() => $P.ret<words_opened>(WordsNotOpened()))
+
+(* The words of the next records records at most (keyword: vocabulary) *)
+#pub fun wordstore_next {left:pos}{records:pos} (unread: words_unread(left), records: int records): words_step(left)
+
+implement wordstore_next {left}{records} (unread, records) = let
+  val+ ~WordsUnread(owner, piece, size, at) = unread
+  val @(words, _, next) = _read_entries(piece, size, at, StoredWordsNone(), 0, records)
 in
-  $P.and_then<$KV.kv_lookup><words_read>(stored, llam(found) =>
-    case+ found of
-    | ~$KV.KvUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in $P.ret<words_read>(WordsUnreadable()) end
-    | ~$KV.KvAbsent() => $P.ret<words_read>(WordsRead(StoredWordsNone(), 0))
-    | ~$KV.KvFound(blob) =>
-      (case+ kv_lookup_content($KV.KvFound(blob)) of
-       | ~StoredContent(owner, piece, size) => let
-           val @(words, count) = _read_entries(piece, size, 0, StoredWordsNone(), 0)
-           val () = piece_free(owner, piece)
-         in $P.ret<words_read>(WordsRead(words, count)) end
-       | ~NoStoredContent() => $P.ret<words_read>(WordsRead(StoredWordsNone(), 0))
-       | ~ContentUnreadable() => $P.ret<words_read>(WordsUnreadable())))
+  if next >= size then let val () = piece_free(owner, piece) in WordsLast(words) end
+  else WordsMore(words, WordsUnread(owner, piece, size, next))
 end
 
 (* Words, changed (keyword: vocabulary) *)

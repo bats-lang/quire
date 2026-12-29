@@ -131,10 +131,13 @@ fun _words_range {l:agz}{arena:addr}{n:nat}{count,skip,take:nat}{position:nat | 
          in _words_range(out, after, rest, 0, take - 1, LaterWord(), tombstones, now) end
        end))
 
-fun _words_count {count:nat} .<count>. (words: !stored_words(count)): int count =
+(* How many words there are, more than the ones before them: a tail call for each word (keyword: vocabulary, quire#1527) *)
+fun _words_count_from {count,before:nat} .<count>. (words: !stored_words(count), before: int before): int(before + count) =
   case+ words of
-  | StoredWordsNone() => 0
-  | StoredWordsSome(_, rest) => 1 + _words_count(rest)
+  | StoredWordsNone() => before
+  | StoredWordsSome(_, rest) => _words_count_from(rest, before + 1)
+
+fn _words_count {count:nat} (words: !stored_words(count)): int count = _words_count_from(words, 0)
 
 (* The most words one piece holds: 64 + 7200 * 2000 bytes, within array's largest arena class, 16 MiB (keyword: words-pieces) *)
 #define WORDS_GROUP 2000
@@ -396,16 +399,22 @@ end
 (* Whether the words of a file replace what is stored or are merged into it (keyword: vocabulary) *)
 #pub datatype words_restore_mode = WordsReplace | WordsMerge
 
-(* Each word of words edited into the store (keyword: vocabulary) *)
-fun _apply {count:nat} .<count>. (words: stored_words(count), mode: words_restore_mode, done: Int): $P.promise(Int, $P.Chained) =
+(* Each word of words edited into the store, then answer resolved with how many: an edit's end starts the next edit, and no promise waits for
+   the one after it, so the answer does not pass through a frame for each word (keyword: vocabulary, quire#1527) *)
+fun _apply_each {count:nat} .<count>. (words: stored_words(count), mode: words_restore_mode, done: Int, answer: $P.resolver(Int)): void =
   case+ words of
-  | ~StoredWordsNone() => $P.ret<Int>(done)
+  | ~StoredWordsNone() => $P.resolve<Int>(answer, done)
   | ~StoredWordsSome(word, rest) => let
       val ~StoredWord(id_high, id_low, image) = word
       val edit = (case+ mode of WordsReplace() => PutWord(image, stamp_now()) | WordsMerge() => MergeWord(image)): word_edit
     in
-      $P.and_then<word_saved><Int>(wordstore_edit(id_high, id_low, edit), llam(_) => _apply(rest, mode, done + 1))
+      $P.finish<word_saved>(wordstore_edit(id_high, id_low, edit), llam(_) => _apply_each(rest, mode, done + 1, answer))
     end
+
+fn _apply {count:nat} (words: stored_words(count), mode: words_restore_mode): $P.promise(Int, $P.Chained) = let
+  val @(applied, answer) = $P.create<Int>()
+  val () = _apply_each(words, mode, 0, answer)
+in $P.vow(applied) end
 
 (* Whether words holds the word with the id (keyword: vocabulary) *)
 fun _holds {count:nat} .<count>. (words: !stored_words(count), high: Int, low: Int): bool =
@@ -438,14 +447,14 @@ implement words_restore (read, mode) =
   | ~WordsUnreadable() => $P.ret<Int>(~1)
   | ~WordsRead(words, _) =>
     (case+ mode of
-     | WordsMerge() => _apply(words, WordsMerge(), 0)
+     | WordsMerge() => _apply(words, WordsMerge())
      | WordsReplace() =>
       $P.and_then<words_read><Int>(wordstore_read(), llam(kept) =>
         case+ kept of
         | ~WordsUnreadable() => let val () = stored_words_free(words) in $P.ret<Int>(~1) end
         | ~WordsRead(nearby, _) => let
             val () = _delete_missing(nearby, words)
-          in _apply(words, WordsReplace(), 0) end))
+          in _apply(words, WordsReplace()) end))
 
 
 (* Sync: the words of two devices, merged (keyword: vocabulary) *)
@@ -454,21 +463,31 @@ datavtype taken =
   | NotTaken of ()
   | Taken of stored_word
 
-(* words without the word of the id, which is given when there is one (keyword: vocabulary) *)
-fun _take_id {count:nat} .<count>. (words: stored_words(count), high: Int, low: Int): [rest:nat] @(taken, stored_words(rest)) =
+(* words without the word of the id, put in found when there is one: a tail call for each word (keyword: vocabulary, quire#1527) *)
+fun _take_from {count:nat} .<count>. (words: &stored_words(count) >> stored_words(rest), high: Int, low: Int, found: &ptr? >> taken): #[rest:nat] void =
   case+ words of
-  | ~StoredWordsNone() => @(NotTaken(), StoredWordsNone())
-  | ~StoredWordsSome(word, rest) => let
-      val ~StoredWord(word_high, word_low, image) = word
+  | ~StoredWordsNone() => let
+      val () = words := StoredWordsNone()
+    in found := NotTaken() end
+  | @StoredWordsSome(word, rest) => let
+      val same = (case+ word of StoredWord(word_high, word_low, _) => (if word_high = high then word_low = low else false)): bool
     in
-      if word_high = high then (if word_low = low then @(Taken(StoredWord(word_high, word_low, image)), rest)
-        else let
-          val @(found, left) = _take_id(rest, high, low)
-        in @(found, StoredWordsSome(StoredWord(word_high, word_low, image), left)) end)
+      if same then let
+        prval () = fold@(words)
+        val+ ~StoredWordsSome(own, others) = words
+        val () = words := others
+      in found := Taken(own) end
       else let
-        val @(found, left) = _take_id(rest, high, low)
-      in @(found, StoredWordsSome(StoredWord(word_high, word_low, image), left)) end
+        val () = _take_from(rest, high, low, found)
+        prval () = fold@(words)
+      in end
     end
+
+fn _take_id {count:nat} (words: stored_words(count), high: Int, low: Int): [rest:nat] @(taken, stored_words(rest)) = let
+  var left: [rest:nat] stored_words(rest) = words
+  var found: ptr
+  val () = _take_from(left, high, low, found)
+in @(found, left) end
 
 fun _append {count,kept:nat} .<count>. (words: stored_words(count), onto: stored_words(kept)): [total:nat] stored_words(total) =
   case+ words of
