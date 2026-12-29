@@ -686,11 +686,10 @@ test('an opening of another book shows it at its place, a jump in the book befor
   expect(errors).toEqual([]);
 });
 
-
 // the chapter in the page is the reader's until another's text is read, so a later jump that fails takes none of its style sheets and fonts from
 // it. The first sheet read is held until the jump has failed; the chapter opened with nothing held says how it looks whole
 test('a chapter has its style sheets and fonts after a jump to a chapter that cannot be read, made while they are read', async ({ page }) => {
-  await start(page);
+  const errors = await start(page);
   const opts = { ...sheetBook('Sheets After Damage', {}, [
     { name: 'marker.ttf', mediaType: 'font/ttf', data: markerFont, store: true },
     { name: 'face.css', mediaType: 'text/css', data: Buffer.from('@font-face { font-family: "Marker"; src: url(marker.ttf) }\np { font-family: "Marker", serif; text-transform: uppercase }\n') },
@@ -718,6 +717,8 @@ test('a chapter has its style sheets and fonts after a jump to a chapter that ca
   await jumpTo(page, 'Third');
   await expect.poll(async () => (await alertsSaid(page)).join()).toContain('Chapter 3 of this book could not be read');
   await loads.letGo('Slow second');
-  expect(await onScreen(page, 'Deep in the second'), 'the chapter in the page').toBe(true);
   await expect.poll(look, { message: 'the chapter whose sheets were read as the jump failed' }).toEqual(whole);
+  // the jump lands once the last of the chapter's sheets and fonts is read
+  await expect.poll(() => onScreen(page, 'Deep in the second'), { message: 'the chapter in the page' }).toBe(true);
+  expect(errors).toEqual([]);
 });

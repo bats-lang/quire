@@ -644,7 +644,10 @@ for (const [label, lands] of [['First part', 'Deep in the first'], ['Third part'
       await loads.held(lands);
       await loads.letGo(first);
       await loads.letGo(['Slow second', lands].find(mark => mark !== first));
+      // the sheet's second read is the one that adds it to the page
+      await loads.delivered('Slow second', 2);
       expect(await onScreen(page, lands), 'the place the jump was going to').toBe(true);
+      expect(await bookPage(page).getByText(lands).evaluate(text => getComputedStyle(text).color), 'the style sheet of the chapter left').not.toBe('rgb(18, 52, 86)');
       expect(await page.evaluate(() => window.saidAlerts)).toEqual([]);
       expect(errors).toEqual([]);
     });
