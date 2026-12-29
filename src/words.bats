@@ -256,13 +256,6 @@ fn _books_put {count:nat} (list: books(count)): void = let
   val () = ref_exch_elt<[count:nat] books(count)>(_books, previous)
 in _books_free(previous) end
 
-(* The book added to the books the words are of, when it is not there (keyword: vocabulary) *)
-fn _books_put_one (high: Int, low: Int): void = let
-  val list = _books_take()
-  var next: [count:nat] books(count) = _books_add(list, high, low)
-  val () = ref_exch_elt<[count:nat] books(count)>(_books, next)
-in _books_free(next) end
-
 (* One row of the list as it is drawn (keyword: vocabulary) *)
 datavtype shown(int) =
   | ShownNil(0) of ()
@@ -314,11 +307,8 @@ fun _shown_word {count:nat} .<count>. (list: !shown(count), row: int): [word_loc
       in @(word_copy, word_len, language_copy, language_len) end
     else _shown_word(rest, row - 1)
 
-(* The words as the screen lists them: how many are due, still learning and mastered, whatever the tab and the book (keyword: vocabulary) *)
+(* How many words are due now, for the review (keyword: vocabulary) *)
 val _due_count = ref<Int>(0)
-val _learning_count = ref<Int>(0)
-val _mastered_count = ref<Int>(0)
-val _hidden_count = ref<Int>(0)
 
 fn _numbers_of (word: !stored_word): word_numbers =
   case+ word of StoredWord(_, _, image) => word_image_numbers(image)
@@ -333,43 +323,71 @@ in
   else first.modified > second.modified
 end
 
-(* sorted with word in its place, the newest first (keyword: vocabulary) *)
-fun _insert_newest {count:nat} .<count>. (word: stored_word, sorted: stored_words(count)): stored_words(count + 1) =
-  case+ sorted of
-  | ~StoredWordsNone() => StoredWordsSome(word, StoredWordsNone())
-  | ~StoredWordsSome(first, rest) =>
-    if _newer(word, first) then StoredWordsSome(word, StoredWordsSome(first, rest))
-    else StoredWordsSome(first, _insert_newest(word, rest))
+(* The words of two lists sorted newest first, as one: of two as new as each other the first's is first (keyword: vocabulary) *)
+fun _merge_newest {first_count,second_count:nat} .<first_count + second_count>.
+  (first: stored_words(first_count), second: stored_words(second_count)): stored_words(first_count + second_count) =
+  case+ first of
+  | ~StoredWordsNone() => second
+  | ~StoredWordsSome(first_word, first_rest) =>
+    (case+ second of
+     | ~StoredWordsNone() => StoredWordsSome(first_word, first_rest)
+     | ~StoredWordsSome(second_word, second_rest) =>
+       if _newer(second_word, first_word) then StoredWordsSome(second_word, _merge_newest(StoredWordsSome(first_word, first_rest), second_rest))
+       else StoredWordsSome(first_word, _merge_newest(first_rest, StoredWordsSome(second_word, second_rest))))
 
-(* The words the screen lists, newest first (keyword: vocabulary) *)
-fun _gather {count,kept:nat} .<count>.
-  (words: stored_words(count), now: Int, tab: words_tab, scope: book_scope, book_high: Int, book_low: Int, listed: stored_words(kept))
-  : [total:nat] stored_words(total) =
+(* The first most words, and the ones after them (keyword: vocabulary) *)
+fun _split_words {count,most:nat | most <= count} .<most>. (words: stored_words(count), most: int most): @(stored_words(most), stored_words(count - most)) =
+  if most <= 0 then @(StoredWordsNone(), words)
+  else let
+    val+ ~StoredWordsSome(word, rest) = words
+    val @(front, back) = _split_words(rest, most - 1)
+  in @(StoredWordsSome(word, front), back) end
+
+(* The words sorted, the newest first, by merging halves: inserting each word in its place took a time that grew with the square of the
+   count (keyword: vocabulary, quire#1527) *)
+fun _sort_newest {count:nat} .<count>. (words: stored_words(count), count: int count): stored_words(count) =
+  if count <= 1 then words
+  else let
+    val half = count / 2
+    val @(front, back) = _split_words(words, half)
+  in _merge_newest(_sort_newest(front, half), _sort_newest(back, count - half)) end
+
+(* What the screen lists: the tab, the book, and the minute it is now (keyword: vocabulary) *)
+typedef words_view = @{now = Int, tab = words_tab, scope = book_scope, book_high = Int, book_low = Int}
+
+(* How many words are due, still learning and mastered, whatever the tab and the book, and how many of the listed are not shown (keyword: vocabulary) *)
+typedef words_counts = @{due = Int, learning = Int, mastered = Int, hidden = Int}
+
+(* The words of the view onto found, each word counted and its book added to books (keyword: vocabulary) *)
+fun _gather {count,found_count,books_count:nat} .<count>.
+  (words: stored_words(count), view: words_view, counts: words_counts, books: books(books_count), found: stored_words(found_count), found_count: int found_count)
+  : [total:nat | total <= found_count + count][books_total:nat] @(words_counts, books(books_total), stored_words(total), int total) =
   case+ words of
-  | ~StoredWordsNone() => listed
+  | ~StoredWordsNone() => @(counts, books, found, found_count)
   | ~StoredWordsSome(word, rest) => let
       val numbers = _numbers_of(word)
     in
       if numbers.deleted > 0 then let
         val () = stored_word_free(word)
-      in _gather(rest, now, tab, scope, book_high, book_low, listed) end
+      in _gather(rest, view, counts, books, found, found_count) end
       else let
+        var counted: words_counts = counts
         val in_tab = (case+ word_state_of(numbers) of
           | ~Mastered() => let
-              val () = !_mastered_count := !_mastered_count + 1
-            in (case+ tab of TabMastered() => true | TabLearning() => false) end
+              val () = counted.mastered := counts.mastered + 1
+            in (case+ view.tab of TabMastered() => true | TabLearning() => false) end
           | ~Learning(_, due) => let
-              val () = !_learning_count := !_learning_count + 1
-              val () = (if due <= now then !_due_count := !_due_count + 1 else ())
-            in (case+ tab of TabLearning() => true | TabMastered() => false) end): bool
-        val () = _books_put_one(numbers.book_high, numbers.book_low)
-        val in_book = (case+ scope of
+              val () = counted.learning := counts.learning + 1
+              val () = (if due <= view.now then counted.due := counts.due + 1 else ())
+            in (case+ view.tab of TabLearning() => true | TabMastered() => false) end): bool
+        val books = (if _books_has(books, numbers.book_high, numbers.book_low) then books
+          else _books_add(books, numbers.book_high, numbers.book_low)): [books_total:nat] books(books_total)
+        val in_book = (case+ view.scope of
           | AllBooks() => true
-          | ChosenBook() => (if numbers.book_high = book_high then numbers.book_low = book_low else false)): bool
+          | ChosenBook() => (if numbers.book_high = view.book_high then numbers.book_low = view.book_low else false)): bool
       in
-        if in_tab then (if in_book then _gather(rest, now, tab, scope, book_high, book_low, _insert_newest(word, listed))
-          else let val () = stored_word_free(word) in _gather(rest, now, tab, scope, book_high, book_low, listed) end)
-        else let val () = stored_word_free(word) in _gather(rest, now, tab, scope, book_high, book_low, listed) end
+        if (if in_tab then in_book else false) then _gather(rest, view, counted, books, StoredWordsSome(word, found), found_count + 1)
+        else let val () = stored_word_free(word) in _gather(rest, view, counted, books, found, found_count) end
       end
     end
 
@@ -521,12 +539,6 @@ in
   else lib_text(index, TitleText())
 end
 
-
-fun _words_count {count:nat} .<count>. (words: !stored_words(count)): int count =
-  case+ words of
-  | StoredWordsNone() => 0
-  | StoredWordsSome(_, rest) => 1 + _words_count(rest)
-
 (* A number's decimal digits in a new array (keyword: vocabulary) *)
 fn _digits {k:nat} (k: int k): [l:agz][n:pos | n <= 20] @($A.arr(byte, l, n), int n) = let
   val buffer = $A.alloc<byte>(20)
@@ -585,17 +597,11 @@ fn _row_draw {k:nat}{c:wordx} (k: int k, image: !word_image(c), now: Int): void 
     | ~Learning(_, _) => _child_text_button("word-tools", "word-master", k, "hbtn", "Mark as mastered"))
 in _child_text_button("word-tools", "word-delete", k, "hbtn quiet", "Delete") end
 
-(* The rows of the words sorted, from row k on, at most as many as the screen draws: the list of what they are (keyword: vocabulary) *)
+(* The rows of the words sorted, from row k on: the list of what they are (keyword: vocabulary) *)
 fun _rows {count,k:nat} .<count>. (words: stored_words(count), k: int k, now: Int): [shown_count:nat] shown(shown_count) =
   case+ words of
   | ~StoredWordsNone() => ShownNil()
-  | ~StoredWordsSome(word, rest) =>
-    if k >= 500 then let
-      val () = !_hidden_count := _words_count(rest) + 1
-      val () = stored_word_free(word)
-      val () = stored_words_free(rest)
-    in ShownNil() end
-    else let
+  | ~StoredWordsSome(word, rest) => let
       val ~StoredWord(id_high, id_low, image) = word
       val numbers = word_image_numbers(image)
       val () = _row_draw(k, image, now)
@@ -630,56 +636,103 @@ val _book_high = ref<Int>(0)
 val _book_low = ref<Int>(0)
 
 (* The line under the tabs: how many words are due, still being learned and mastered (keyword: vocabulary) *)
-fn _status_show (): void = let
+fn _status_show (counts: words_counts): void = let
   val line = $A.alloc<byte>(400)
-  val at = _within($S.int_to_str(line, 0, 400, !_due_count), 20)
+  val at = _within($S.int_to_str(line, 0, 400, counts.due), 20)
   val at = _put_literal(line, at, " due, ")
-  val at = _within($S.int_to_str(line, at, 400, !_learning_count), 60)
+  val at = _within($S.int_to_str(line, at, 400, counts.learning), 60)
   val at = _put_literal(line, at, " learning, ")
-  val at = _within($S.int_to_str(line, at, 400, !_mastered_count), 120)
+  val at = _within($S.int_to_str(line, at, 400, counts.mastered), 120)
   val at = _put_literal(line, at, " mastered")
 in ui_text_buf("words-status", line, at) end
+
+(* The screen drawn: the rows of the words listed, the newest first, the tabs, the books and the counts (keyword: vocabulary) *)
+fn _listing_draw {count:nat | count <= WORDS_SHOWN_MOST}{books_count:nat}
+  (view: words_view, counts: words_counts, books: books(books_count), listed: stored_words(count)): void = let
+  val () = ui_clear("words-list")
+  val () = _shown_put(_rows(listed, 0, view.now))
+  val () = (case+ view.tab of
+    | TabLearning() => let
+        val () = ui_attr("words-tab-learning", APressed, "true")
+      in ui_attr("words-tab-mastered", APressed, "false") end
+    | TabMastered() => let
+        val () = ui_attr("words-tab-learning", APressed, "false")
+      in ui_attr("words-tab-mastered", APressed, "true") end)
+  val () = ui_clear("words-book")
+  val @(all_id, all_id_len) = nid_make("words-book-opt", 99999)
+  val all_value = $A.alloc<byte>(3)
+  val () = $A.write_text(all_value, 0, $A.text_lit("all"), 3)
+  val all_label = $A.alloc<byte>(9)
+  val () = $A.write_text(all_label, 0, $A.text_lit("All books"), 9)
+  val () = ui_option("words-book", all_id, all_id_len, all_value, 3, all_label, 9, (case+ view.scope of AllBooks() => true | ChosenBook() => false))
+  val () = _book_options(books, 0, view.scope, view.book_high, view.book_low)
+  val () = _books_put(books)
+  val () = _status_show(counts)
+  val () = ui_show("words-none", counts.learning + counts.mastered = 0)
+in ui_show("words-more", counts.hidden > 0) end
+
+(* The words listed with a step's words among them: the newest the screen draws are kept, the others counted as hidden and freed (keyword: vocabulary) *)
+fn _listed_with {count:nat | count <= WORDS_SHOWN_MOST}{found_count:nat}
+  (listed: stored_words(count), count: int count, found: stored_words(found_count), found_count: int found_count, counts: words_counts)
+  : [total:nat | total <= WORDS_SHOWN_MOST] @(stored_words(total), int total, words_counts) = let
+  val both = _merge_newest(listed, _sort_newest(found, found_count))
+  val total = count + found_count
+in
+  if total <= 500 then @(both, total, counts)
+  else let
+    val @(newest, others) = _split_words(both, 500)
+    val () = stored_words_free(others)
+    var counted: words_counts = counts
+    val () = counted.hidden := counts.hidden + (total - 500)
+  in @(newest, 500, counted) end
+end
+
+(* Which listing is the last begun: one begun before it stops at its next step and draws nothing (keyword: vocabulary) *)
+val _listing_last = ref<int>(0)
+
+(* The most records one step of the listing reads: fewer than the rows the screen draws (keyword: vocabulary) *)
+#define LISTING_STEP_RECORDS 100
+
+(* The records left read a step at a time, the page free for input and frames between two steps, then the screen drawn (keyword: vocabulary, quire#1527) *)
+fun _list_steps {left:pos}{count:nat | count <= WORDS_SHOWN_MOST}{books_count:nat} .<left>.
+  (unread: words_unread(left), listing: int, view: words_view, counts: words_counts, books: books(books_count), listed: stored_words(count), count: int count): void =
+  case+ wordstore_next(unread, LISTING_STEP_RECORDS) of
+  | ~WordsLast(words) => let
+      val @(counts, books, found, found_count) = _gather(words, view, counts, books, StoredWordsNone(), 0)
+      val @(listed, _, counts) = _listed_with(listed, count, found, found_count, counts)
+    in _listing_draw(view, counts, books, listed) end
+  | ~WordsMore(words, rest) => let
+      val @(counts, books, found, found_count) = _gather(words, view, counts, books, StoredWordsNone(), 0)
+      val @(listed, count, counts) = _listed_with(listed, count, found, found_count, counts)
+    in
+      (* a timer's status carries nothing *)
+      $P.finish<Int>($P.vow($TM.timer_set(0)), llam(_) =>
+        if listing = !_listing_last then _list_steps(rest, listing, view, counts, books, listed, count)
+        else let
+          val () = words_unread_free(rest)
+          val () = _books_free(books)
+        in stored_words_free(listed) end)
+    end
 
 (* The screen drawn from the words kept: the tab's and the book's, newest first (keyword: vocabulary) *)
 #pub fn words_render (): void
 
-implement words_render () =
-  $P.finish<words_read>(wordstore_read(), llam(read) =>
-    case+ read of
-    | ~WordsUnreadable() => ui_text("words-status", "Your words could not be read.")
-    | ~WordsRead(words, _) => let
-        val () = !_due_count := 0
-        val () = !_learning_count := 0
-        val () = !_mastered_count := 0
-        val () = !_hidden_count := 0
-        val () = _books_free(_books_take())
-        val now = $TM.epoch_minutes()
-        val tab = !_tab
-        val sorted = _gather(words, now, tab, !_book_scope, !_book_high, !_book_low, StoredWordsNone())
-        val () = ui_clear("words-list")
-        val listed = _rows(sorted, 0, now)
-        val () = _shown_put(listed)
-        val () = (case+ tab of
-          | TabLearning() => let
-              val () = ui_attr("words-tab-learning", APressed, "true")
-            in ui_attr("words-tab-mastered", APressed, "false") end
-          | TabMastered() => let
-              val () = ui_attr("words-tab-learning", APressed, "false")
-            in ui_attr("words-tab-mastered", APressed, "true") end)
-        val () = ui_clear("words-book")
-        val @(all_id, all_id_len) = nid_make("words-book-opt", 99999)
-        val all_value = $A.alloc<byte>(3)
-        val () = $A.write_text(all_value, 0, $A.text_lit("all"), 3)
-        val all_label = $A.alloc<byte>(9)
-        val () = $A.write_text(all_label, 0, $A.text_lit("All books"), 9)
-        val () = ui_option("words-book", all_id, all_id_len, all_value, 3, all_label, 9, (case+ !_book_scope of AllBooks() => true | ChosenBook() => false))
-        val books = _books_take()
-        val () = _book_options(books, 0, !_book_scope, !_book_high, !_book_low)
-        val () = _books_put(books)
-        val () = _status_show()
-        val () = ui_show("words-none", !_learning_count + !_mastered_count = 0)
-        val () = ui_show("words-more", !_hidden_count > 0)
-      in () end)
+implement words_render () = let
+  val listing = !_listing_last + 1
+  val () = !_listing_last := listing
+in
+  $P.finish<words_opened>(wordstore_open(), llam(opened) => let
+    val view = @{now = $TM.epoch_minutes(), tab = !_tab, scope = !_book_scope, book_high = !_book_high, book_low = !_book_low}: words_view
+    val counts = @{due = 0, learning = 0, mastered = 0, hidden = 0}: words_counts
+  in
+    case+ opened of
+    | ~WordsNotOpened() => ui_text("words-status", "Your words could not be read.")
+    | ~WordsNoneKept() => _listing_draw(view, counts, BooksNil(), StoredWordsNone())
+    | ~WordsOpened(unread) =>
+      if listing = !_listing_last then _list_steps(unread, listing, view, counts, BooksNil(), StoredWordsNone(), 0)
+      else words_unread_free(unread)
+  end)
+end
 
 
 (* The words screen: opened, and what its controls do (keyword: vocabulary) *)
@@ -1085,15 +1138,15 @@ fn _csv_row {l:agz}{arena:addr}{n:nat}{c:wordx}{position:nat | position + 2600 <
   val () = $A.free<byte>(language)
 in after end
 
-(* The live words onto sorted, the newest first (keyword: vocabulary) *)
-fun _alive_sorted {count,kept:nat} .<count>. (words: stored_words(count), sorted: stored_words(kept)): [total:nat] stored_words(total) =
+(* The live words onto alive (keyword: vocabulary) *)
+fun _alive {count,kept:nat} .<count>. (words: stored_words(count), alive: stored_words(kept), kept: int kept): [total:nat] @(stored_words(total), int total) =
   case+ words of
-  | ~StoredWordsNone() => sorted
+  | ~StoredWordsNone() => @(alive, kept)
   | ~StoredWordsSome(word, rest) => let
       val numbers = _numbers_of(word)
     in
-      if numbers.deleted > 0 then let val () = stored_word_free(word) in _alive_sorted(rest, sorted) end
-      else _alive_sorted(rest, _insert_newest(word, sorted))
+      if numbers.deleted > 0 then let val () = stored_word_free(word) in _alive(rest, alive, kept) end
+      else _alive(rest, StoredWordsSome(word, alive), kept + 1)
     end
 
 (* The rows of words onto out (keyword: vocabulary) *)
@@ -1132,8 +1185,8 @@ implement words_share (way) =
     case+ read of
     | ~WordsUnreadable() => $P.ret<share_end>(ShareOver())
     | ~WordsRead(words, _) => let
-        val sorted = _alive_sorted(words, StoredWordsNone())
-        val count = _words_count(sorted)
+        val @(alive, count) = _alive(words, StoredWordsNone(), 0)
+        val sorted = _sort_newest(alive, count)
       in
         if count > 10000 then let val () = stored_words_free(sorted) in $P.ret<share_end>(ShareOver()) end
         else _csv_build(sorted, count, way)
