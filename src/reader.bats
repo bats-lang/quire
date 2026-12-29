@@ -9250,8 +9250,6 @@ in
   | ~ChapterGot(_, _, _, _, _, _, _, _, _) => $P.ret<int>(1)
 end
 
-val _left_generation = ref<int>(0)
-
 (* The book in the page is left: its loads are superseded from now on, not only once the next book's first chapter is asked for, so what they
    end as is not said, or gone to, and what they read is not the page's (keyword: load-superseded, late-file, quire#1538, quire#1552) *)
 fn _page_left (): void = let
@@ -9259,13 +9257,12 @@ fn _page_left (): void = let
   (* nothing is owed to the page left (keyword: spread-in-place) *)
   val () = !_facing_owed := false
   val () = _chapter_leave()
-  val generation = _load_begin()
-  val () = !_left_generation := generation
-in !_shown_generation := generation end
+in !_shown_generation := _load_begin() end
 
-(* Whether a chapter of the book opened is in the page: none is while it opens, until a load shows one (keyword: load-superseded, quire#1573) *)
+(* Whether the page is the book opened's: a book that was in the page and is opened again keeps its page (a page turned in it is shown), another
+   book's page is the one before until a load shows the first chapter (keyword: load-superseded, quire#1573) *)
 #pub fun reader_book_shown (): bool
-implement reader_book_shown () = !_shown_generation <> !_left_generation
+implement reader_book_shown () = _page_of_book()
 
 (* The book in the page is left, for another or for the library: so are the openings before it, whose next number is answered (quire#1541) *)
 fn _book_left (): int = let
