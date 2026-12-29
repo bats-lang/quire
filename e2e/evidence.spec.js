@@ -2025,6 +2025,59 @@ test('the monitor lets a watchdog blocked in the kernel stay silent past the pla
   expect(quiet.silentMs, 'asleep and quiet: the plain limit (1 s) is passed').toBeGreaterThanOrEqual(1000);
 });
 
+/**
+ * The monitor over checks the test makes one by one (keyword: woken watchdog, quire#1585), with the real limits (6 s, and 30 s in state D): the interval and the
+ * clock of its process are the test's (node:test's mock timers), so a check is a tick of 2 s and no time is waited. `checks` is, for each, the watchdog's `state`
+ * then and whether it wrote a `beat` just before. Answers the exit status, the text and the number of the check that ended the run (null when none did).
+ */
+async function monitorChecks(testInfo, name, checks) {
+  const out = testInfo.outputPath(name);
+  mkdirSync(out, { recursive: true });
+  const script = `
+    import { mock } from 'node:test';
+    import { writeFileSync } from 'node:fs';
+    import { startMonitor } from ${JSON.stringify(new URL('./preflight.js', import.meta.url).href)};
+    mock.timers.enable({ apis: ['setInterval', 'Date'], now: 1800000000000 });
+    let state = 'S';
+    const beat = () => writeFileSync(${JSON.stringify(out)} + '/heartbeat-' + process.pid + '-1.json', JSON.stringify({ at: Date.now(), pid: process.pid, scans: 1, ring: { on: '1', written: Date.now() } }));
+    beat();
+    startMonitor({ watchdog: { exited: null, child: { pid: process.pid } }, kernel: { instance: 'x' }, out: ${JSON.stringify(out)} }, { ...process.env }, () => state);
+    for (const [at, check] of ${JSON.stringify(checks)}.entries()) {
+      if (check.beat) beat();
+      state = check.state;
+      console.error('check ' + (at + 1));
+      mock.timers.tick(2000);
+    }`;
+  const answer = await ended(testInfo, process.execPath, ['--input-type=module', '-e', script], { cwd: process.cwd() });
+  const lines = answer.stderr.split('\n');
+  const verdict = lines.findIndex((line) => line.includes('EVIDENCE MISSING'));
+  const endedAt = verdict < 0 ? null : Number(/\d+/.exec(lines.slice(0, verdict).findLast((line) => /^check \d+$/.test(line)))[0]);
+  return { code: answer.status, text: answer.stderr, endedAt };
+}
+
+// Run 52418355591 (quire#1585): the watchdog was blocked for 17.9 s, woke, and the monitor's check came before its first beat: state R, the plain limit, the run ended.
+test('a watchdog woke from a block between two checks of the monitor: it is judged on the beat it writes after, and one that writes none is ended at the next check (quire#1585)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const times = (count, check) => Array.from({ length: count }, () => check);
+  const blocked = times(8, { state: 'D' }); // the beat is 2 to 16 s old at these checks
+  const woken = await monitorChecks(testInfo, 'woken', [...blocked, { state: 'R' }, { state: 'S', beat: true }, { state: 'S', beat: true }]);
+  expect(woken.text, 'it woke, and its beat came before the next check').not.toMatch(/EVIDENCE MISSING/);
+  expect(woken.code, woken.text).toBe(0);
+  const again = await monitorChecks(testInfo, 'blocked-again', [...blocked, { state: 'R' }, { state: 'D' }, { state: 'R' }, { state: 'S', beat: true }]);
+  expect(again.text, 'it woke, was blocked again before it could write, and woke').not.toMatch(/EVIDENCE MISSING/);
+  expect(again.code, again.text).toBe(0);
+  const silent = await monitorChecks(testInfo, 'woken-silent', [...blocked, ...times(4, { state: 'R' })]);
+  expect(silent.code, silent.text).toBe(1);
+  expect(silent.endedAt, 'awake at check 9 and still the same old beat at check 10').toBe(10);
+  const stopped = await monitorChecks(testInfo, 'stopped', times(8, { state: 'T' }));
+  expect(stopped.code, stopped.text).toBe(1);
+  expect(stopped.endedAt, 'never blocked: over 6 s old at check 4, the same beat at check 5').toBe(5);
+  expect(stopped.text).toMatch(/EVIDENCE MISSING: watchdog: no heartbeat for 10000 ms \(the watchdog's state: T\)/);
+  const long = await monitorChecks(testInfo, 'blocked-long', times(18, { state: 'D' }));
+  expect(long.code, long.text).toBe(1);
+  expect(long.endedAt, 'blocked for more than 30 s').toBe(16);
+});
+
 // The same with a real process in state D, read from /proc by the monitor itself (no injected state): a vfork parent whose child waits on a FIFO (blocked-process.js).
 test('a real process in state D, silent past the plain limit, is let live to the longer one; with the old single limit the same process ends the run (quire#972)', async ({}, testInfo) => {
   const blocked = await startBlockedProcess();
