@@ -380,7 +380,7 @@ def fixture_members(tree):
 
 def local_plan(changes, tree):
     """What a worker's local run takes from a change by CI's rule, without the fixtures a
-    source module reaches: those are `bats fixtures --list-affected`'s (the memo's recorded
+    source module reaches: those are `bats fixtures --changed-since`'s (the memo's recorded
     reads, scripts/ci-groups.py `local`, quire#1006). Returns {'static': sorted members,
     'whole': [why] (paths for which CI runs the whole static population: a seeded sample
     stands in locally), 'e2e': ALL or specs, 'why': [line]}. A source module of the app

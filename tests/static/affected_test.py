@@ -21,8 +21,8 @@ selects everything. What is tested here:
   text of the e2e suite, the static tests and the app's staloads, and not
   only believed. That is a test of the table, not a proof of it;
 * the local run (`scripts/ci-groups.py local`, quire#957 and #1006): the rule's part of it
-  (`LocalRun`), the command and its merge of the fixtures `bats fixtures --list-affected` lists
-  (`LocalCommand`, `ListedFixtures`), with a stand-in for bats: the list itself is bats's own.
+  (`LocalRun`), the command and its merge of the fixtures `bats fixtures --changed-since` lists
+  (`LocalCommand`, `ListedFixtures`, `ChangedSince`), with a stand-in for bats: the list itself is bats's own.
 
 No bats and no patsopt: it reads files (and runs git on a repository of its own).
 
@@ -787,7 +787,7 @@ class Readers(unittest.TestCase):
 class LocalRun(unittest.TestCase):
     """The local run takes CI's rule for what it does not take from bats: `check`, `checkers`, a
     fixture's own directory and the specs (quire#957, keyword: affected). The fixtures a source
-    module reaches are `bats fixtures --list-affected`'s (quire#1006, LocalCommand)."""
+    module reaches are `bats fixtures --changed-since`'s (quire#1006, LocalCommand)."""
 
     FILES = {
         'src/a.bats': 'val a = 1\n',
@@ -886,11 +886,11 @@ class LocalCommand(unittest.TestCase):
     def run_local(self, changes, *options, listed=(), failure=None):
         """`local` with git's changes given and bats's list stood in for: self.asked is what it was asked."""
         self.asked = []
-        def stand_in(paths, repository, environment, run=None):
-            self.asked.append((paths, repository))
+        def stand_in(base, repository, environment, run=None):
+            self.asked.append((base, repository))
             if failure:
                 raise RuntimeError(failure)
-            return ['bats', 'fixtures', 'tests/static'], list(listed)
+            return list(listed)
         out, err = io.StringIO(), io.StringIO()
         with patch.object(self.module.selection, 'git_changes', return_value=changes), \
                 patch.object(self.module, 'listed_fixtures', side_effect=stand_in), \
@@ -901,23 +901,19 @@ class LocalCommand(unittest.TestCase):
     LISTED = ['accept/image-roundtrip', 'reject/image-roundtrip-another-book']
 
     def test_a_change_to_a_module_lists_the_fixtures_bats_lists(self):
-        """quire#1006: the fixtures are `bats fixtures --list-affected`'s; quire#890: those anchored in src/bookimage.bats."""
+        """quire#1006: the fixtures are `bats fixtures --changed-since`'s; quire#890: those anchored in src/bookimage.bats."""
         with patch.dict(os.environ, {'BATS_REPOSITORY': '/repo'}):
             status, lines, err = self.run_local([('M', 'src/bookimage.bats')], listed=self.LISTED)
         self.assertEqual(status, 0)
         self.assertEqual([line for line in lines if not line.startswith('e2e/')],
                          ['accept/image-roundtrip', 'check', 'checkers', 'reject/image-roundtrip-another-book'])
-        self.assertEqual(self.asked, [(['src/bookimage.bats'], '/repo')])
-        self.assertIn('2 fixtures from `bats fixtures tests/static --list-affected` over 1 changed paths', err)
+        self.assertEqual(self.asked, [('origin/main', '/repo')])
+        self.assertIn('2 fixtures from `bats fixtures tests/static --changed-since origin/main`', err)
 
     def test_run_gives_bats_its_repository(self):
         with patch.dict(os.environ, {'BATS_REPOSITORY': '/other'}), patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)):
             self.run_local([('M', 'e2e/folders.spec.js')], '--run', '/repository')
         self.assertEqual(self.asked[0][1], '/repository')
-
-    def test_bats_is_asked_for_each_changed_path_once_a_rename_as_both(self):
-        self.run_local([('D', 'src/old.bats'), ('A', 'src/new.bats'), ('M', 'src/new.bats'), ('M', 'e2e/folders.spec.js')])
-        self.assertEqual(self.asked[0][0], ['src/old.bats', 'src/new.bats', 'e2e/folders.spec.js'])
 
     def test_a_fixture_both_rules_select_is_listed_once(self):
         member = 'reject/image-roundtrip-another-book'
@@ -929,27 +925,11 @@ class LocalCommand(unittest.TestCase):
         self.assertEqual((status, lines), (1, []))
         self.assertIn('error: bats is not on PATH', err)
 
-    def test_a_change_too_long_for_bats_is_the_whole_population_and_says_why(self):
-        """quire#1401: listed_fixtures gave no command (bats was not asked): local says the bound and lists every fixture."""
-        every = self.module.selection.fixture_members(self.module.selection.Tree(str(ROOT)))
-        self.asked = []
-        def stand_in(paths, repository, environment, run=None):
-            self.asked.append((paths, repository))
-            return None, list(every)
-        out, err = io.StringIO(), io.StringIO()
-        with patch.object(self.module.selection, 'git_changes', return_value=[('M', 'src/bookimage.bats')]), \
-                patch.object(self.module, 'listed_fixtures', side_effect=stand_in), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = self.module.local(GROUPS, ['origin/main'])
-        lines = out.getvalue().split('\n')[:-1]
-        self.assertEqual(status, 0)
-        self.assertEqual([line for line in lines if not line.startswith('e2e/')], sorted(every + ['check', 'checkers']))
-        self.assertIn(f'every fixture ({len(every)}), the static population whole', err.getvalue())
-        self.assertIn('65536 bytes', err.getvalue())
-
-    def test_no_change_asks_bats_nothing(self):
-        self.run_local([])
-        self.assertEqual(self.asked, [])
+    def test_bats_is_asked_when_no_tracked_file_changed(self):
+        """quire#1425: the untracked paths are bats's to find, so its answer is taken for a diff of none."""
+        status, lines, _ = self.run_local([], listed=self.LISTED)
+        self.assertEqual((status, len(self.asked)), (0, 1))
+        self.assertEqual([line for line in lines if not line.startswith('e2e/')], self.LISTED)
 
     def test_a_spec_only_change_lists_no_fixture(self):
         status, lines, _ = self.run_local([('M', 'e2e/folders.spec.js')])
@@ -1042,7 +1022,7 @@ class LocalCommand(unittest.TestCase):
 
 
 class ListedFixtures(unittest.TestCase):
-    """The call of `local` to `bats fixtures tests/static --list-affected` (quire#1006), with a stand-in for bats given as `run`."""
+    """The call of `local` to `bats fixtures tests/static --changed-since` (quire#1006, quire#1425), with a stand-in for bats given as `run`."""
 
     @staticmethod
     def module():
@@ -1060,86 +1040,42 @@ class ListedFixtures(unittest.TestCase):
         run.calls = calls
         return run
 
-    def test_it_runs_bats_fixtures_list_affected_over_the_paths(self):
+    def test_it_runs_bats_fixtures_changed_since_the_base(self):
         run = self.bats('accept/x\nreject/y\n')
-        command, found = self.module().listed_fixtures(
-            ['src/a.bats', 'tests/static/accept/x/snippet.bats'], '/repo', {'QUIRE_STATIC_WORK': '/work'}, run)
-        self.assertEqual(command, ['bats', 'fixtures', 'tests/static', '--work', '/work', '--memo', '/work/memo',
-                                   '--repository', '/repo', '--list-affected',
-                                   'src/a.bats', 'tests/static/accept/x/snippet.bats'])
+        found = self.module().listed_fixtures('origin/main', '/repo', {'QUIRE_STATIC_WORK': '/work'}, run)
+        self.assertEqual(run.calls[0][0], ['bats', 'fixtures', 'tests/static', '--work', '/work', '--memo', '/work/memo',
+                                           '--repository', '/repo', '--changed-since', 'origin/main'])
         self.assertEqual(found, ['accept/x', 'reject/y'])
-        self.assertEqual(run.calls[0][0], command)
         self.assertEqual(os.path.realpath(run.calls[0][1]['cwd']), str(ROOT))
 
     def test_the_work_directory_defaults_to_the_cache(self):
-        command, _ = self.module().listed_fixtures(['a'], '/r', {'XDG_CACHE_HOME': '/cache'}, self.bats(''))
-        self.assertEqual(command[3:7], ['--work', '/cache/quire-static', '--memo', '/cache/quire-static/memo'])
+        run = self.bats('')
+        self.module().listed_fixtures('HEAD', '/r', {'XDG_CACHE_HOME': '/cache'}, run)
+        self.assertEqual(run.calls[0][0][3:7], ['--work', '/cache/quire-static', '--memo', '/cache/quire-static/memo'])
 
     def test_no_fixture_is_an_empty_list(self):
-        self.assertEqual(self.module().listed_fixtures(['a'], '/r', {}, self.bats(''))[1], [])
+        self.assertEqual(self.module().listed_fixtures('HEAD', '/r', {}, self.bats('')), [])
 
     def test_no_repository_is_refused(self):
         with self.assertRaises(RuntimeError):
-            self.module().listed_fixtures(['a'], None, {}, self.bats(''))
+            self.module().listed_fixtures('HEAD', None, {}, self.bats(''))
 
     def test_a_failing_bats_is_refused_with_its_words(self):
         with self.assertRaises(RuntimeError) as raised:
-            self.module().listed_fixtures(['a'], '/r', {}, self.bats('accept/x\n', 2, 'usage'))
+            self.module().listed_fixtures('HEAD', '/r', {}, self.bats('accept/x\n', 2, 'usage'))
         self.assertIn('failed (status 2): usage', str(raised.exception))
 
     def test_a_missing_bats_is_refused(self):
         def run(command, **_):
             raise FileNotFoundError('bats')
         with self.assertRaises(RuntimeError) as raised:
-            self.module().listed_fixtures(['a'], '/r', {}, run)
+            self.module().listed_fixtures('HEAD', '/r', {}, run)
         self.assertIn('not on PATH', str(raised.exception))
-
-    @staticmethod
-    def line_bytes(command):
-        """What bats fixtures reads of its command line (env's args_read: every word of argv, argv[0] too, and a NUL after each)."""
-        return sum(len(word.encode()) + 1 for word in command)
-
-    def bats_at_its_bound(self):
-        """A stand-in for bats that refuses a line it cannot read, as bats#671 does (status 2, the bound named)."""
-        calls = []
-        def run(command, **options):
-            calls.append(command)
-            if self.line_bytes(command) >= 65536:
-                return subprocess.CompletedProcess(command, 2, '', 'error: bats fixtures: the command line is 65536 bytes or longer, '
-                                                   'the most bats fixtures reads; name fewer --only members\n')
-            return subprocess.CompletedProcess(command, 0, 'accept/x\n', '')
-        run.calls = calls
-        return run
-
-    def paths_making(self, total):
-        """Changed paths that make the --list-affected line exactly `total` bytes long."""
-        module = self.module()
-        command, _ = module.listed_fixtures(['p'], '/r', {'QUIRE_STATIC_WORK': '/w'}, self.bats(''))
-        rest = total - self.line_bytes(command) + 2
-        paths = [f'src/module{index:05}.bats' for index in range(rest // 21 - 1)]
-        rest -= self.line_bytes(paths)
-        return paths + ['s' * (rest - 1)]
-
-    def test_a_line_bats_fixtures_cannot_read_lists_every_fixture_and_asks_bats_nothing(self):
-        """quire#1401: a diff whose paths make a line of 65536 bytes or more (bats#659's bound) is the population whole."""
-        module, run = self.module(), self.bats_at_its_bound()
-        paths = self.paths_making(65536)
-        command, found = module.listed_fixtures(paths, '/r', {'QUIRE_STATIC_WORK': '/w'}, run)
-        self.assertEqual((command, run.calls), (None, []))
-        self.assertEqual(found, module.selection.fixture_members(module.selection.Tree(str(ROOT))))
-        self.assertGreater(len(found), 300)
-
-    def test_a_line_one_byte_under_the_bound_is_listed_by_bats(self):
-        run = self.bats_at_its_bound()
-        paths = self.paths_making(65535)
-        command, found = self.module().listed_fixtures(paths, '/r', {'QUIRE_STATIC_WORK': '/w'}, run)
-        self.assertEqual(self.line_bytes(command), 65535)
-        self.assertEqual((run.calls, found), ([command], ['accept/x']))
 
     def test_a_line_that_is_no_fixture_is_refused(self):
         for line in ('check', 'accept/', 'e2e/x.spec.js', 'accept/a/b'):
             with self.subTest(line), self.assertRaises(RuntimeError):
-                self.module().listed_fixtures(['a'], '/r', {}, self.bats(f'accept/x\n{line}\n'))
+                self.module().listed_fixtures('HEAD', '/r', {}, self.bats(f'accept/x\n{line}\n'))
 
 
 class ChangedSince(Repository):
