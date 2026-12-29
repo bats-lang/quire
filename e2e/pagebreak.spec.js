@@ -99,6 +99,19 @@ test('a page break whose text is the page number is shown as the book has it, an
   expect(errors).toEqual([]);
 });
 
+// quire#1544: an element that is not drawn is measured as an empty box at the window's corner, which is no page of the chapter
+test('a break inside an element the book has hidden is not the print page the footer shows', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, pagebreakBooks.hiddenBreak.opts);
+  await expect(bookPage(page).getByText('Hidden words.')).toBeHidden();
+  await page.keyboard.press('t');
+  await expect(footerPage(page)).toHaveText(' · page 10 in print');
+  await page.keyboard.press('End');
+  await expect(page.getByText(/last page in chapter/)).toBeVisible();
+  await expect(footerPage(page)).toHaveText(' · page 10 in print');
+  expect(errors).toEqual([]);
+});
+
 test('a block-level page break neither hides nor duplicates the text round it, and a break inside a word or an inline element leaves it whole', async ({ page }) => {
   const errors = await start(page);
   await readBook(page, pagebreakBooks.structure.opts);

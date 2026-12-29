@@ -47,6 +47,14 @@ export const pagebreakBooks = {
       '<p>The needle after every break. ' + filler + '</p>' }],
     pageList: [{ href: 'chapter1.xhtml#p10', label: '10' }, { href: 'chapter1.xhtml#p20', label: '20' }, { href: 'chapter1.xhtml#p30', label: '30' }] } },
 
+  /** A break at the start, and one the book hides at the end */
+  hiddenBreak: { valid: true, opts: {
+    title: 'A hidden page break', author: 'Breaks',
+    rawChapters: [{ body:
+      '<div epub:type="pagebreak" id="p10" title="10"></div>\n' +
+      Array.from({ length: 60 }, (_, k) => `<p>Between ${k}. ${filler}</p>`).join('\n') + '\n' +
+      '<div style="display:none"><p id="hidden"><span epub:type="pagebreak" id="p99" title="99"></span>Hidden words.</p></div>' }] } },
+
   /** Inline elements inside a phrase (#437): a drop cap, emphasis inside
       a word, nested inline elements, a ruby, and a block break */
   inline: { valid: true, opts: {
