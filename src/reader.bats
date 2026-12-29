@@ -8262,6 +8262,14 @@ fn _relayout_now (): void = let
   val () = !_relayout_wait := 0
 in if kind = 1 then _relayout(false) else if kind = 2 then _relayout_for_bars() else () end
 
+(* The area changed and the app has not heard of it (no relayout waits, the page is not laid out as shown): the layout the
+   area has is made now, as the wait's end would, so a turn or a jump acts on its pages and not on the counts of the layout
+   before (keyword: reader-moved, quire#1546). Not for a hand scroll (reader_scrolled keeps its node for the relayout the
+   resize brings, quire#1355) *)
+fn _relayout_unheard (): void =
+  if !_relayout_wait = 0 && (~_is_fixed()) && (~_laid_as_shown()) then _relayout(false) else ()
+
+
 (* The reader moves the page, by a key, a tap, a swipe, a hand scroll, any turn: the one place a move of the page begins
    (keyword: reader-moved, quire#1318). The relayout that waits is done first, so the move acts on the layout the area has
    now, not on the counts of the layout before (quire#1314), and by the place the layout kept (a node a jump or a search
@@ -8276,6 +8284,7 @@ fn _reader_moved (page: Int, delta: Int): place_answer = let
     | OwnPlace(_) => let
         val () = !_part_wanted := ~1
         val () = _relayout_now()
+        val () = (if page >= 0 || delta <> 0 then _relayout_unheard() else ())
         val () = !_anchor_kept := ~1
       in _jump_note(page, delta) end)
 in answer end
