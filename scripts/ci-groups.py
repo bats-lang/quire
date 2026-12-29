@@ -77,13 +77,12 @@ usage:
                                        merge base with origin/main, tracked files of the
                                        working tree included): the members to run, one per
                                        line, the reasons on standard error. The fixtures are
-                                       what `bats fixtures tests/static --list-affected <paths>`
-                                       lists over the changed paths (bats#570: the files patsopt
+                                       what `bats fixtures tests/static --changed-since <base>`
+                                       lists (bats#582: bats asks git for the changed paths, the
+                                       untracked ones too, and lists by the files patsopt
                                        read for each fixture, kept by its memo; a fixture with no
                                        memo entry is listed, so no memo lists every fixture); a bats
                                        that is not on PATH or fails is an error, not an empty list.
-                                       Changed paths that make a line of 65536 bytes or more, the
-                                       most bats fixtures reads (bats#659), are every fixture, said.
                                        Needs the package repository, from --run or BATS_REPOSITORY;
                                        the work directory and the memo are $QUIRE_STATIC_WORK's
                                        (the ones run.sh keeps), else ~/.cache/quire-static.
@@ -378,45 +377,29 @@ def group_affected(groups, group, base):
     return 'yes' if result['static'][group]['members'] else 'no'
 
 
-# The bytes of the command line bats fixtures reads (bats#659, keyword: fixtures-line-limit): a longer
-# one is refused with status 2 (bats#671). CI's static jobs never come near it: their largest group's
-# line is under 2500 bytes, and every fixture as an --only word about 13300 (quire#1401)
-FIXTURES_LINE_BOUND = 65536
-
-
-def line_bytes(command):
-    """The bytes bats reads of a command line: every word of argv, argv[0] too, each with its NUL (env's args_read)."""
-    return sum(len(word.encode()) + 1 for word in command)
-
-
-def listed_fixtures(paths, repository, environment, run=subprocess.run):
-    """The fixtures `bats fixtures tests/static --list-affected <paths>` lists (bats#570,
-    quire#1006, keyword: list-affected), one `accept/<name>` or `reject/<name>` a line, with the
-    work directory and the memo that tests/static/run.sh keeps when QUIRE_STATIC_WORK names one.
-    Returns (the command, the fixtures); (None, every fixture) when the command would be too long for
-    bats to read (FIXTURES_LINE_BOUND), and bats is not run. Anything that is not a fixture line, a
-    failing bats or none on PATH is an error: the list is never made up, and never left short."""
+def listed_fixtures(base, repository, environment, run=subprocess.run):
+    """The fixtures `bats fixtures tests/static --changed-since <base>` lists (bats#582, quire#1425,
+    keyword: list-affected), one `accept/<name>` or `reject/<name>` a line, with the work directory and
+    the memo that tests/static/run.sh keeps when QUIRE_STATIC_WORK names one. bats asks git for the
+    changed paths, the untracked ones too. Anything that is not a fixture line, a failing bats (a base
+    git does not know) or none on PATH is an error: the list is never made up, and never left short."""
     if not repository:
-        raise RuntimeError('--run <repository> or BATS_REPOSITORY (the package repository) is needed for bats fixtures --list-affected')
+        raise RuntimeError('--run <repository> or BATS_REPOSITORY (the package repository) is needed for bats fixtures --changed-since')
     work = environment.get('QUIRE_STATIC_WORK') or os.path.join(
         environment.get('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache'), 'quire-static')
     command = ['bats', 'fixtures', 'tests/static', '--work', work, '--memo', os.path.join(work, 'memo'),
-               '--repository', repository, '--list-affected'] + paths
-    if line_bytes(command) >= FIXTURES_LINE_BOUND:
-        # keyword: fixtures-line-limit (quire#1401): bats refuses the line (exit 2), and it has no other way to
-        # take the paths, so the list is every fixture, as bats's own listing with no memo is: never short
-        return None, selection.fixture_members(selection.Tree(ROOT))
+               '--repository', repository, '--changed-since', base]
     try:
         done = run(command, cwd=ROOT, capture_output=True, text=True)
     except FileNotFoundError:
-        raise RuntimeError('bats is not on PATH (bats fixtures --list-affected lists the fixtures)')
+        raise RuntimeError('bats is not on PATH (bats fixtures --changed-since lists the fixtures)')
     if done.returncode != 0:
-        raise RuntimeError(f'bats fixtures --list-affected failed (status {done.returncode}): {done.stderr.strip()}')
+        raise RuntimeError(f'bats fixtures --changed-since failed (status {done.returncode}): {done.stderr.strip()}')
     found = [line for line in done.stdout.splitlines() if line]
     for line in found:
         if not re.fullmatch(r'(accept|reject)/[^/\s]+', line):
-            raise RuntimeError(f'bats fixtures --list-affected printed a line that is no fixture: {line}')
-    return command, found
+            raise RuntimeError(f'bats fixtures --changed-since printed a line that is no fixture: {line}')
+    return found
 
 
 def local(groups, arguments):
@@ -435,26 +418,16 @@ def local(groups, arguments):
             repository, options = options[1], options[2:]
         else:
             return None
-    changes = selection.git_changes(base, ROOT, head=None)
-    result = selection.local_plan(changes, selection.Tree(ROOT))
+    # bats first: it says why a base git does not know lists nothing (quire#1425)
+    try:
+        listed = listed_fixtures(base, repository or os.environ.get('BATS_REPOSITORY'), os.environ)
+    except RuntimeError as error:
+        print(f'error: {error}', file=sys.stderr)
+        return 1
+    result = selection.local_plan(selection.git_changes(base, ROOT, head=None), selection.Tree(ROOT))
     for line in result['why']:
         print(line, file=sys.stderr)
-    paths = []
-    for _, path in changes:
-        if path not in paths:
-            paths.append(path)
-    listed = []
-    if paths:
-        try:
-            command, listed = listed_fixtures(paths, repository or os.environ.get('BATS_REPOSITORY'), os.environ)
-        except RuntimeError as error:
-            print(f'error: {error}', file=sys.stderr)
-            return 1
-        if command is None:
-            print(f'{len(paths)} changed paths make a `bats fixtures --list-affected` line of {FIXTURES_LINE_BOUND} bytes or more, '
-                  f'the most bats fixtures reads (bats#659): every fixture ({len(listed)}), the static population whole', file=sys.stderr)
-        else:
-            print(f'{len(listed)} fixtures from `{" ".join(command[:3])} --list-affected` over {len(paths)} changed paths', file=sys.stderr)
+    print(f'{len(listed)} fixtures from `bats fixtures tests/static --changed-since {base}`', file=sys.stderr)
     members = sorted(set(result['static']) | set(listed))
     if result['whole']:
         print('CI runs the whole static population for: ' + '; '.join(result['whole']), file=sys.stderr)
