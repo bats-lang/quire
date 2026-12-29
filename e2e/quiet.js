@@ -187,6 +187,28 @@ export async function holdTexts(page, marks) {
   };
 }
 
+/** Damaged data is held once the browser finds it cannot be read, and the app is told after window.damaged.release(): run in the page, by
+    page.addInitScript before the app starts, or by page.evaluate for what is read from then on, before holdTexts */
+export function holdDamaged() {
+  const Real = window.DecompressionStream;
+  window.damaged = { held: 0 };
+  const gate = new Promise(resolve => { window.damaged.release = resolve; });
+  window.DecompressionStream = function (format) {
+    const real = new Real(format);
+    const reader = real.readable.getReader();
+    const readable = new ReadableStream({ async pull(controller) {
+      const { done, value } = await reader.read().catch(async error => {
+        window.damaged.held++;
+        await gate;
+        throw error;
+      });
+      if (done) controller.close();
+      else controller.enqueue(value);
+    } });
+    return { writable: real.writable, readable };
+  };
+}
+
 /** A style sheet holdTexts can hold by its mark: the head of a chapter that links it, and the file for the book's extraFiles (deflated, as a chapter is) */
 export const markedSheet = (name, mark) => ({
   head: `<link rel="stylesheet" type="text/css" href="${name}"/>`,

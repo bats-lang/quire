@@ -7695,6 +7695,10 @@ fn _slice_kick (): void = if !_count_pending then _slice_tick(100000000, !_shown
    goes through *)
 val _jump_open = ref<bool>(false)
 val _jump_token = ref<int>(0)
+(* The jumps begun and not ended, and the token of the last that landed, which every earlier jump ended with (keyword: jump-handed-back,
+   quire#1570): a jump that ends without landing leaves the jump under way open for the earlier ones still waiting *)
+val _jump_pending = ref<int>(0)
+val _jump_floor = ref<int>(0)
 val _jump_wish = ref<Int>(~1)
 val _jump_delta = ref<Int>(0)
 
@@ -7726,6 +7730,7 @@ fn _jump_begin (sliced: bool): int = let
   val () = !_slice_wanted := sliced
   val () = !_jump_token := !_jump_token + 1
   val () = !_jump_open := true
+  val () = !_jump_pending := !_jump_pending + 1
   val () = !_jump_wish := ~1
   val () = !_jump_delta := 0
 in !_jump_token end
@@ -7756,18 +7761,29 @@ fn _landing_put (waiting: landing_waiting): void = let
   val () = ref_exch_elt<landing_waiting>(_landing, cell)
 in _landing_tell(cell) end
 
-(* The jump with this token lands, or ends without a page: what the reader asked for (the page, -1 when none; the pages on
-   or back); an earlier jump that a later one superseded neither reads nor ends it *)
-fn _jump_land (token: int): @(Int, Int) =
-  if token = !_jump_token then let
-    val wish = !_jump_wish
-    val delta = !_jump_delta
-    val () = !_jump_open := false
-    val () = !_jump_wish := ~1
-    val () = !_jump_delta := 0
-    val () = _landing_tell(_landing_take())
-  in @(wish, delta) end
-  else @(~1, 0)
+(* The jump with this token ends, landing (landed: its chapter is the page's) or not: what the reader asked for (the page, -1 when
+   none; the pages on or back). The one place a jump ends (keyword: jump-handed-back, quire#1570): a jump that lands ends every
+   earlier one with it; one that does not (it failed, or a later jump took its place) hands the jump under way back to the earlier
+   jumps still waiting, which the reader's moves since are for, and the last of them to end takes them and ends it *)
+fn _jump_land (token: int, landed: bool): @(Int, Int) =
+  if token <= !_jump_floor then @(~1, 0)
+  else let
+    val pending = !_jump_pending - 1
+    val current = (token = !_jump_token): bool
+    val ends = (if landed && current then true else pending <= 0): bool
+    val () = !_jump_pending := (if ends then 0 else pending)
+  in
+    if ends then let
+      val wish = !_jump_wish
+      val delta = !_jump_delta
+      val () = (if landed then (!_jump_floor := (if current then token else !_jump_token)) else ())
+      val () = !_jump_open := false
+      val () = !_jump_wish := ~1
+      val () = !_jump_delta := 0
+      val () = _landing_tell(_landing_take())
+    in (if landed then @(wish, delta) else @(~1, 0)) end
+    else @(~1, 0)
+  end
 
 (* A move of the reader's while a jump is under way is for the jump's landing: Home and End (page >= 0) name the page,
    on and back (page = -1) are by pages from it *)
@@ -7808,7 +7824,7 @@ fn _goto_relaid (own: own_place, chapter: Int, page: Int, anchor: Int, relaid: b
   val generation = !_load_generation
 in
   $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
-    val @(wish, delta) = _jump_land(token)
+    val @(wish, delta) = _jump_land(token, _load_lands(generation, result))
   in
     if ~_load_lands(generation, result) then let
       (* the chapter stays: what was held back of it for the layout anew is shown (keyword: pieces-held) *)
@@ -7854,7 +7870,7 @@ fn _goto_fragment {l:agz}{n:pos}{fragment_len:nat | fragment_len < n} (own: own_
     $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
       (* a later jump's fragment is its own *)
       val () = (if token = !_jump_token then _fragment_put(FragmentNone()) else ())
-      val @(wish, delta) = _jump_land(token)
+      val @(wish, delta) = _jump_land(token, _load_lands(generation, result))
     in
       if ~_load_lands(generation, result) then $P.ret<load_outcome>(result)
       else let
@@ -8066,7 +8082,7 @@ fn _goto_part (own: own_place, chapter: Int, thousandth: Int): $P.promise(load_o
   val generation = !_load_generation
 in
   $P.and_then<load_outcome><load_outcome>(loading, llam(result) => let
-    val @(wish, delta) = _jump_land(token)
+    val @(wish, delta) = _jump_land(token, _load_lands(generation, result))
   in
     if ~_load_lands(generation, result) then $P.ret<load_outcome>(result)
     else let
@@ -10030,11 +10046,13 @@ in
     val () = !_hit_current := hit
     val () = _hit_count(hit, hit_count)
     val () = ui_show("search-nav", true)
+    val going = _goto(own, chapter, 0, node)
+    val generation = !_load_generation
   in
-    (* the hit is marked only once its chapter is shown; a failure is
-       told by _jump_checked *)
-    _jump_checked($P.and_then<load_outcome><load_outcome>(_goto(own, chapter, 0, node), llam(result) => let
-      val () = (if load_shown(result) then (if node >= 0 then (if !_count_pending then let
+    (* the hit is marked once its chapter is the page's: shown, or still in the page when a later jump took its place (keyword:
+       jump-handed-back, quire#1570); a failure is told by _jump_checked *)
+    _jump_checked($P.and_then<load_outcome><load_outcome>(going, llam(result) => let
+      val () = (if _load_lands(generation, result) then (if node >= 0 then (if !_count_pending then let
           (* the chapter is not all in the page: its text is rewritten when it is, so the hit is marked then *)
           val () = !_mark_node := node
           val () = !_mark_offset := offset

@@ -5,13 +5,13 @@
 // the same paragraph, and an app killed after each opens at it.
 
 import { test, expect, onAndroid } from './fixtures.js';
-import { start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters, clockNow, pauseClock, selectText, selectionButton, showChrome, rawMouse, jumpBack, alertsKept, holdFrame, resizeFrameHeld } from './helpers.js';
+import { start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters, clockNow, pauseClock, marks, selectText, selectionButton, showChrome, rawMouse, jumpBack, alertsKept, holdFrame, resizeFrameHeld } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
 import { markerFont } from './font-books.js';
 import { bookmarkPage } from './replace-steps.js';
-import { holdStored, holdTexts, markedSheet, timersDrained } from './quiet.js';
+import { holdDamaged, holdStored, holdTexts, markedSheet, timersDrained, writesDone } from './quiet.js';
 import { onScreen, change, group, row, slider, changes, scrollListening, part, jumpTo, sheetBook } from './stability-steps.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
@@ -682,6 +682,90 @@ for (const [label, title] of [
       expect((await place(page)).ch).toBe('Second');
       expect(await onScreen(page, 'Deep in the second'), 'the place the jump shown was going to').toBe(true);
       expect((await page.evaluate(() => window.saidAlerts)).join(), 'the chapter that could not be read is named').toContain('Chapter 3');
+    });
+  }
+}
+
+// quire#1570, keyword: load-superseded: what the reader did while the style sheet of a jump's chapter was read is kept when a later jump fails
+/** The damaged book opened, with every text of the banner kept from then on */
+async function openDamaged(page, title = 'Handed Back', total = 1, tail = 0) {
+  await start(page);
+  const opts = { ...sheetBook(title), damagedChapters: [3] };
+  opts.rawChapters[1].body += Array.from({ length: tail }, (_, k) => `<p>Tail ${k}.</p>`).join('');
+  await importFiles(page, [epubFile(opts)], total);
+  await openBook(page, opts.title);
+  await timersDrained(page);
+  await alertsKept(page);
+}
+const failureSaid = page => expect.poll(async () => (await page.evaluate(() => window.saidAlerts)).join()).toContain('Chapter 3 of this book could not be read');
+
+for (const label of ['Third', 'Third part']) {
+  for (const failsFirst of [true, false]) {
+    test(`a search hit whose chapter's style sheet is read while a jump to ${label} fails is marked, the ${failsFirst ? 'failure' : 'sheet'} first`, async ({ page }) => {
+      await openDamaged(page);
+      await page.keyboard.press('/');
+      const search = dialog(page, 'Search in book');
+      const field = search.getByRole('searchbox', { name: 'Search in book' });
+      await field.fill('deep in the second');
+      await expect(search.getByRole('status')).toContainText('1 result');
+      await page.evaluate(holdDamaged);
+      const loads = await holdTexts(page, ['Slow second']);
+      await field.press('Enter');
+      await loads.held('Slow second');
+      await jumpTo(page, label);
+      await expect.poll(() => page.evaluate(() => window.damaged.held)).toBe(1);
+      const fail = async () => {
+        await page.evaluate(() => window.damaged.release());
+        await failureSaid(page);
+      };
+      if (failsFirst) await fail();
+      await loads.letGo('Slow second');
+      if (!failsFirst) await fail();
+      await timersDrained(page);
+      expect(await onScreen(page, 'Deep in the second'), 'the page of the hit').toBe(true);
+      expect(await marks(page), 'the hit marked').toEqual({ size: 1, text: 'Deep in the second' });
+    });
+  }
+}
+
+/** A jump to the second chapter's part, its style sheet held, and a jump to later (none for null) that failed meanwhile */
+async function overtakenByFailure(page, later) {
+  const loads = await holdTexts(page, ['Slow second']);
+  await jumpTo(page, 'Second part');
+  await loads.held('Slow second');
+  if (later) {
+    await jumpTo(page, later);
+    await failureSaid(page);
+  }
+  return loads;
+}
+for (const label of ['Third', 'Third part']) {
+  test(`a page turned while the style sheet of a jump's chapter is read is the same whether or not a jump to ${label} failed before the turn`, async ({ page }) => {
+    const turnedAfter = async later => {
+      const loads = await overtakenByFailure(page, later);
+      await page.keyboard.press('ArrowRight');
+      await loads.letGo('Slow second');
+      return place(page);
+    };
+    await openDamaged(page, 'Turned Alone', 1);
+    const alone = await turnedAfter(null);
+    expect(await onScreen(page, 'Deep in the second'), 'the page after the part').toBe(false);
+    await toLibrary(page);
+    await writesDone(page);
+    await openDamaged(page, 'Turned After Damage', 2);
+    expect(await turnedAfter(label)).toEqual(alone);
+  });
+}
+
+for (const label of ['Third', 'Third part']) {
+  for (const [length, tail] of [['short', 0], ['long', 6000]]) {
+    test(`the type's size changed after a jump to ${label} failed, while the style sheet of a ${length} chapter jumped to is read, keeps the part jumped to on the page`, async ({ page }) => {
+      await openDamaged(page, 'Sized After Damage', 1, tail);
+      const loads = await overtakenByFailure(page, label);
+      await change(page, 'Look', sheet => slider(sheet, 'Size', 26));
+      await loads.letGo('Slow second');
+      expect((await place(page)).ch).toBe('Second');
+      expect(await onScreen(page, 'Deep in the second'), 'the part jumped to').toBe(true);
     });
   }
 }
