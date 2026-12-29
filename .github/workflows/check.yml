@@ -42,7 +42,7 @@ jobs:
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`.
       - name: Set up bats
         if: steps.queue.outputs.skip != 'true'
-        uses: bats-lang/bats/.github/actions/setup@49ba3f7602bc80f6b299652b709852f175e13c60 # bats main 49ba3f7
+        uses: bats-lang/bats/.github/actions/setup@8c4706c8ba4d150dd94603c4ec4ae06d3d9c5e6a # bats main 8c4706c
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -83,7 +83,7 @@ jobs:
           fetch-depth: 2
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`.
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@49ba3f7602bc80f6b299652b709852f175e13c60 # bats main 49ba3f7
+        uses: bats-lang/bats/.github/actions/setup@8c4706c8ba4d150dd94603c4ec4ae06d3d9c5e6a # bats main 8c4706c
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`.
       - name: Build the job clock command
@@ -114,7 +114,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@49ba3f7602bc80f6b299652b709852f175e13c60 # bats main 49ba3f7
+        uses: bats-lang/bats/.github/actions/setup@8c4706c8ba4d150dd94603c4ec4ae06d3d9c5e6a # bats main 8c4706c
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -171,7 +171,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@49ba3f7602bc80f6b299652b709852f175e13c60 # bats main 49ba3f7
+        uses: bats-lang/bats/.github/actions/setup@8c4706c8ba4d150dd94603c4ec4ae06d3d9c5e6a # bats main 8c4706c
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -324,7 +324,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_BATS == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@49ba3f7602bc80f6b299652b709852f175e13c60 # bats main 49ba3f7
+        uses: bats-lang/bats/.github/actions/setup@8c4706c8ba4d150dd94603c4ec4ae06d3d9c5e6a # bats main 8c4706c
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`.
       - name: Build the job clock command
@@ -426,7 +426,7 @@ jobs:
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`.
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@49ba3f7602bc80f6b299652b709852f175e13c60 # bats main 49ba3f7
+        uses: bats-lang/bats/.github/actions/setup@8c4706c8ba4d150dd94603c4ec4ae06d3d9c5e6a # bats main 8c4706c
 
       - name: Build the job clock command
         if: env.GROUP_RUN == 'yes'
@@ -464,7 +464,7 @@ jobs:
 
       - name: Set up bats
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/bats/.github/actions/setup@49ba3f7602bc80f6b299652b709852f175e13c60 # bats main 49ba3f7
+        uses: bats-lang/bats/.github/actions/setup@8c4706c8ba4d150dd94603c4ec4ae06d3d9c5e6a # bats main 8c4706c
 
       # the evidence check is a bats program (quire#1193, bats-lang/repository-prototype#753)
       - name: Build the evidence check
@@ -618,7 +618,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@49ba3f7602bc80f6b299652b709852f175e13c60 # bats main 49ba3f7
+        uses: bats-lang/bats/.github/actions/setup@8c4706c8ba4d150dd94603c4ec4ae06d3d9c5e6a # bats main 8c4706c
 
       - name: Build the job clock command
         working-directory: tools/job-clock
