@@ -8,7 +8,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import {
   importFiles, epubFile, start, readBook, toLibrary, openBook, selectText, dialog, libraryMenu, menuItem, reload, rawFile, bookPage, card,
-  librarySettings, settingsButton, settingsScreen, exportedBackup, restoreInput, place, indicator, clickControl,
+  librarySettings, settingsButton, settingsScreen, exportedBackup, restoreInput, place, indicator, clickControl, libraryShown,
 } from './helpers.js';
 import { createStardict } from './create-stardict.js';
 import { book as sharedBook, NOON, minutesLater, stores, sync, clockFixed, unexpected, closeSync } from './sync-devices.js';
@@ -673,6 +673,59 @@ test('when 10000 words are kept a new word is not kept, and the reader is told w
   const backup = JSON.parse(await exportedBackup(page));
   expect(backup.words.length).toBe(10000);
   expect(backup.words.some(w => w.word === 'Ephemeral')).toBe(false);
+});
+
+/** The words one task of the page lists: no more than the screen draws */
+const WORDS_DRAWN = 500;
+
+/** Holds the steps the Words screen is listed in: each step after the first waits for a timer of no delay (_list_steps of src/words.bats) */
+async function holdListing(page) {
+  await page.evaluate(() => {
+    const set = window.setTimeout;
+    window.heldSteps = [];
+    window.setTimeout = function (callback, delay, ...given) {
+      if (delay === 0) { window.heldSteps.push(() => callback(...given)); return 0; }
+      return set.call(window, callback, delay, ...given);
+    };
+    window.letListingGo = () => {
+      window.setTimeout = set;
+      for (const step of window.heldSteps.splice(0)) step();
+    };
+  });
+}
+
+/** Whether the listing waits at a held step or has said its words: one of the two, whichever comes */
+const listingAt = page => page.evaluate(() => (document.querySelector('#words-status').textContent !== '' ? 'listed' : window.heldSteps.length > 0 ? 'held' : 'reading'));
+const listingRests = async page => {
+  await expect.poll(() => listingAt(page), { message: 'the listing waits at a step or is done', timeout: 60000 }).not.toBe('reading');
+  return listingAt(page);
+};
+
+// held, not timed (quire#1527): the words are listed in steps, and each step after the first waits until the test lets it go
+test('the Words screen answers Back while its words are still being listed, no step of it listing more words than the screen draws', async ({ page }) => {
+  test.setTimeout(240000);
+  const errors = await start(page);
+  const slow = expect.configure({ timeout: 200000 });
+  const count = 2 * WORDS_DRAWN + 1;
+  await restoreWords(page, wordsBackup(count, 'step'), slow);
+  await expect(() => wordsHeld(page, count)).toPass({ timeout: 200000, intervals: [20000] });
+  await holdListing(page);
+  await openWords(page);
+  expect(await listingRests(page), 'the first task of the listing has not listed every word').toBe('held');
+  await closeWords(page);
+  await expect(libraryShown(page)).toBeVisible();
+  // opened again, the listing left behind and the new one let go a step at a time
+  await openWords(page);
+  let steps = 1;
+  for (; await listingRests(page) === 'held'; steps++) {
+    await page.evaluate(() => { for (const step of window.heldSteps.splice(0)) step(); });
+  }
+  expect(steps, 'the tasks the words were listed in').toBeGreaterThanOrEqual(Math.ceil(count / WORDS_DRAWN));
+  await expect(wordsScreen(page).getByRole('status')).toHaveText(wordsDue(count));
+  await expect(wordsScreen(page).locator('.hrow')).toHaveCount(WORDS_DRAWN);
+  await expect(wordsScreen(page).getByText('More words are not shown here. Choose a book to see them.')).toBeVisible();
+  await page.evaluate(() => window.letListingGo());
+  expect(errors).toEqual([]);
 });
 
 // counted, not timed: a message posted as the dialog is shown is delivered to the page with words left to store (quire#1523)
