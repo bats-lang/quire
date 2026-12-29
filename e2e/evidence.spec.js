@@ -2097,16 +2097,17 @@ test('the monitor lets a watchdog blocked in the kernel stay silent past the pla
 /**
  * The monitor over checks the test makes one by one (keyword: woken watchdog, quire#1585), with the real limits (6 s, and 30 s in state D): the interval and the
  * clock of its process are the test's (node:test's mock timers), so a check is a tick of 2 s and no time is waited. `checks` is, for each, the watchdog's `state`
- * then and whether it wrote a `beat` just before; `env` is the monitor's whole environment, which names no ring of this run. Answers the exit status, the text and the number of the check that ended the run (null when none did).
+ * then and whether it wrote a `beat` just before; `env` is the monitor's whole environment, which names no ring of this run; `after` is what the process does once the checks are
+ * made, with its one-off timers the test's too, and `processEnv` is added to its own environment. Answers the exit status, the text and the number of the check that ended the run (null when none did).
  */
-async function monitorChecks(testInfo, name, checks, env = {}) {
+async function monitorChecks(testInfo, name, checks, env = {}, { after = '', processEnv = {} } = {}) {
   const out = testInfo.outputPath(name);
   mkdirSync(out, { recursive: true });
   const script = `
     import { mock } from 'node:test';
     import { writeFileSync } from 'node:fs';
     import { startMonitor } from ${JSON.stringify(new URL('./preflight.js', import.meta.url).href)};
-    mock.timers.enable({ apis: ['setInterval', 'Date'], now: 1800000000000 });
+    mock.timers.enable({ apis: ${JSON.stringify(['setInterval', 'Date', ...(after ? ['setTimeout'] : [])])}, now: 1800000000000 });
     let state = 'S';
     const beat = () => writeFileSync(${JSON.stringify(out)} + '/heartbeat-' + process.pid + '-1.json', JSON.stringify({ at: Date.now(), pid: process.pid, scans: 1, ring: { on: '1', written: Date.now() } }));
     beat();
@@ -2116,8 +2117,9 @@ async function monitorChecks(testInfo, name, checks, env = {}) {
       state = check.state;
       console.error('check ' + (at + 1));
       mock.timers.tick(2000);
-    }`;
-  const answer = await ended(testInfo, process.execPath, ['--input-type=module', '-e', script], { cwd: process.cwd() });
+    }
+    ${after}`;
+  const answer = await ended(testInfo, process.execPath, ['--input-type=module', '-e', script], { cwd: process.cwd(), env: { ...process.env, ...processEnv } });
   const lines = answer.stderr.split('\n');
   const verdict = lines.findIndex((line) => line.includes('EVIDENCE MISSING'));
   const endedAt = verdict < 0 ? null : Number(/\d+/.exec(lines.slice(0, verdict).findLast((line) => /^check \d+$/.test(line)))[0]);
@@ -2163,6 +2165,40 @@ test('the monitor says of a watchdog with an old beat how old it is, its state a
   expect(gunzipSync(readFileSync(join(run.out, 'fatal-kernel.txt.gz'))).toString('utf8'), 'the snapshot taken for the end').toMatch(/^1 the ring$/m);
   expect(readFileSync(join(run.out, 'FATAL.txt'), 'utf8')).toMatch(/^EVIDENCE MISSING: watchdog: no heartbeat for 10000 ms/);
 });
+
+// The ring's snapshot opens tracefs and writes to the output disk, which are what blocks a watchdog: the end of the run cannot hang on it. The ring's `snapshot` is a FIFO
+// nobody reads, so the capture's open(2) never returns; once its process is there the test passes two minutes of the monitor's clock, and nothing else.
+for (const [who, processEnv] of [['through sudo', { QUIRE_FLIGHT_VIA_SUDO: '1' }], ['as this user', { QUIRE_FLIGHT_VIA_SUDO: '' }]]) {
+  test(`a snapshot of the ring that never answers does not hold the end of the run, ${who} (quire#1585)`, async ({}, testInfo) => {
+    desktopOnly(testInfo);
+    const instance = testInfo.outputPath('ring');
+    const snapshot = join(instance, 'snapshot');
+    mkdirSync(instance, { recursive: true });
+    expect((await ended(testInfo, 'mkfifo', [snapshot])).status).toBe(0);
+    const after = `
+      const { readdirSync, readFileSync } = await import('node:fs');
+      const capturing = () => readdirSync('/proc').some((entry) => {
+        if (!/^[0-9]+$/.test(entry) || Number(entry) === process.pid) return false;
+        try { const line = readFileSync('/proc/' + entry + '/cmdline', 'utf8'); return line.includes('flight-tracefs.js\\0snapshot\\0') && line.includes(${JSON.stringify(instance)}); } catch (gone) { return false; }
+      });
+      while (!capturing()) await new Promise((next) => setImmediate(next));
+      mock.timers.tick(120000);
+      await new Promise((next) => setImmediate(next));
+      console.error('two minutes after the verdict the run has not ended');
+      process.exit(3);`;
+    try {
+      const run = await monitorChecks(testInfo, 'held', Array.from({ length: 16 }, () => ({ state: 'D' })), { QUIRE_FLIGHT_INSTANCE: instance }, { after, processEnv });
+      expect(run.text).toMatch(/EVIDENCE MISSING: watchdog: no heartbeat for 32000 ms \(the watchdog's state: D\)/);
+      expect(run.code, run.text).toBe(1);
+      expect(run.text).toMatch(/\[monitor\] snapshot not had after \d+ ms\n/);
+    } finally {
+      // the capture's process outlives the run it was made in: one that waits in open(2) is let go, one that has not come there yet finds no file
+      const reader = openSync(snapshot, 'r+');
+      unlinkSync(snapshot);
+      closeSync(reader);
+    }
+  });
+}
 
 test('where a process is in the kernel is read from its /proc files, and a file that cannot be read says why (quire#1585)', async ({}, testInfo) => {
   desktopOnly(testInfo);
