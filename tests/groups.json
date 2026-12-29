@@ -33,6 +33,7 @@
     "reading-tools": [
       "sanitizer.spec.js",
       "vocabulary.spec.js",
+      "review.spec.js",
       "w3c-epub-tests.spec.js",
       "backup.spec.js",
       "narration.spec.js",

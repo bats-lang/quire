@@ -7,13 +7,16 @@ import { test, expect, onAndroid } from './fixtures.js';
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import {
-  importFiles, epubFile, start, readBook, toLibrary, openBook, selectText, dialog, libraryMenu, menuItem, reload, rawFile, bookPage, card,
+  importFiles, epubFile, start, readBook, toLibrary, openBook, selectText, dialog, reload, rawFile, bookPage, card,
   librarySettings, settingsButton, settingsScreen, exportedBackup, restoreInput, place, indicator, clickControl, libraryShown,
 } from './helpers.js';
 import { createStardict } from './create-stardict.js';
 import { book as sharedBook, NOON, minutesLater, stores, sync, clockFixed, unexpected, closeSync } from './sync-devices.js';
 import { holdTexts, markedSheet } from './quiet.js';
 import { refuseWrites } from './legacy-library.js';
+import {
+  wordsScreen, reviewScreen, openWords, closeWords, wordsBackup, restoreWords, wordsHeld, wordsDue, WORDS_DRAWN, holdSteps, letOneStepGo, readingRests,
+} from './words-kept.js';
 
 const english = {
   name: 'Pocket English',
@@ -38,8 +41,6 @@ const novel = (title, extra = {}) => ({
   ...extra,
 });
 
-const wordsScreen = page => dialog(page, 'Words');
-const reviewScreen = page => dialog(page, 'Review');
 const entry = page => dialog(page, 'Dictionary');
 const selection = page => page.getByRole('toolbar', { name: 'Selection' });
 const lookUpHere = page => selection(page).getByRole('button', { name: 'Look up', exact: true });
@@ -70,17 +71,6 @@ async function lookUp(page, word) {
   await expect(entry(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(entry(page)).toBeHidden();
-}
-
-async function openWords(page) {
-  await libraryMenu(page);
-  await menuItem(page, 'Words').click();
-  await expect(wordsScreen(page)).toBeVisible();
-}
-
-async function closeWords(page) {
-  await wordsScreen(page).getByRole('button', { name: 'Back' }).click();
-  await expect(wordsScreen(page)).toBeHidden();
 }
 
 const audit = async page => {
@@ -575,44 +565,6 @@ test('the Words screen and the Review screen are screens: Back and Escape leave 
 // Bounds, each said when reached (quire#565, keyword: vocabulary): a sentence cut at a character, the rows the screen draws,
 // the words the store holds, a write that fails.
 
-const STAMP = 1780000020000;
-const STAMP_MINUTE = STAMP / 60000;
-
-/** A backup file holding count words named name0.. (their ids are 1.. in 14 hex digits), all due, each with a short sentence, word i last
-    looked up `after(i)` minutes past the stamp */
-const wordsBackup = (count, name, after = () => 0) => JSON.stringify({
-  quire: 1,
-  words: Array.from({ length: count }, (_, i) => ({
-    id: (i + 1).toString(16).padStart(14, '0'), word: `${name}${i}`, language: 'en', sentence: `A sentence with ${name}${i} in it.`,
-    lookups: 1, mastered: 0, streak: 0, due: STAMP_MINUTE, first: STAMP_MINUTE, last: STAMP_MINUTE + after(i), modified: STAMP, deleted: 0,
-    chapter: 0, node: 0, offset: 0,
-  })),
-});
-
-/** Restores the words of a backup file and returns to the library; `slow` is the test's `expect` with the limit it allows the restored dialog */
-async function restoreWords(page, json, slow) {
-  await librarySettings(page);
-  await restoreInput(page).setInputFiles(rawFile('quire-backup.json', json));
-  await slow(dialog(page, 'Backup restored')).toBeVisible();
-  await dialog(page, 'Backup restored').getByRole('button', { name: 'Done' }).click();
-  await page.keyboard.press('Escape');
-  await expect(settingsScreen(page)).toBeHidden();
-}
-
-/** Checks that the store holds count words, through a backup: the restore puts them into the store after it has reported, and the store is
-    read through a backup, not through the Words screen, which opened over and over holds the store's updates back (quire#565, keyword: vocabulary).
-    The test repeats it with `toPass`, and opens the Words screen once the store holds them */
-async function wordsHeld(page, count) {
-  await librarySettings(page);
-  const held = JSON.parse(await exportedBackup(page)).words.length;
-  await page.keyboard.press('Escape');
-  await expect(settingsScreen(page)).toBeHidden();
-  expect(held).toBe(count);
-}
-
-/** What the Words screen says of count words, all due */
-const wordsDue = (count) => `${count} due, ${count} learning, 0 mastered`;
-
 const ALERT_TIMEOUT = { timeout: 30000 };
 
 test('a sentence longer than the list keeps is cut at a character: the word is in it, no character is broken', async ({ page }) => {
@@ -778,32 +730,6 @@ test('10000 words are restored, backed up, read at the start, reviewed and synce
   expect(unexpected({ errors })).toEqual([]);
 });
 
-/** The words one task of the page lists: no more than the screen draws */
-const WORDS_DRAWN = 500;
-
-/** Holds the steps the Words screen is listed in: each step after the first waits for a timer of no delay (_list_steps of src/words.bats) */
-async function holdListing(page) {
-  await page.evaluate(() => {
-    const set = window.setTimeout;
-    window.heldSteps = [];
-    window.setTimeout = function (callback, delay, ...given) {
-      if (delay === 0) { window.heldSteps.push(() => callback(...given)); return 0; }
-      return set.call(window, callback, delay, ...given);
-    };
-    window.letListingGo = () => {
-      window.setTimeout = set;
-      for (const step of window.heldSteps.splice(0)) step();
-    };
-  });
-}
-
-/** Whether the listing waits at a held step or has said its words: one of the two, whichever comes */
-const listingAt = page => page.evaluate(() => (document.querySelector('#words-status').textContent !== '' ? 'listed' : window.heldSteps.length > 0 ? 'held' : 'reading'));
-const listingRests = async page => {
-  await expect.poll(() => listingAt(page), { message: 'the listing waits at a step or is done', timeout: 180000 }).not.toBe('reading');
-  return listingAt(page);
-};
-
 // held, not timed (quire#1527): the words are listed in steps, and each step after the first waits until the test lets it go
 test('the Words screen answers Back while its words are still being listed, no step of it listing more words than the screen draws', async ({ page }) => {
   test.setTimeout(600000);
@@ -813,23 +739,23 @@ test('the Words screen answers Back while its words are still being listed, no s
   const after = i => (i * 7) % count; // 7 shares no factor with count: each word at a minute of its own, the newest spread over the whole store
   await restoreWords(page, wordsBackup(count, 'step', after), slow);
   await expect(() => wordsHeld(page, count)).toPass({ timeout: 400000, intervals: [20000] });
-  await holdListing(page);
+  await holdSteps(page);
   await openWords(page);
-  expect(await listingRests(page), 'the first task of the listing has not listed every word').toBe('held');
+  expect(await readingRests(page, '#words-status', slow), 'the first task of the listing has not listed every word').toBe('held');
   await closeWords(page);
   await expect(libraryShown(page)).toBeVisible();
   // opened again, the listing left behind and the new one let go a step at a time
   await openWords(page);
   let steps = 1;
-  for (; await listingRests(page) === 'held'; steps++) {
-    await page.evaluate(() => { for (const step of window.heldSteps.splice(0)) step(); });
+  for (; await readingRests(page, '#words-status', slow) === 'held'; steps++) {
+    await letOneStepGo(page);
   }
   expect(steps, 'the tasks the words were listed in').toBeGreaterThanOrEqual(Math.ceil(count / WORDS_DRAWN));
   await expect(wordsScreen(page).getByRole('status')).toHaveText(wordsDue(count));
   const newest = Array.from({ length: count }, (_, i) => i).sort((one, other) => after(other) - after(one)).slice(0, WORDS_DRAWN);
   expect(await wordsScreen(page).locator('.hrow .bt').allTextContents()).toEqual(newest.map(i => `step${i}`));
   await expect(wordsScreen(page).getByText('More words are not shown here. Choose a book to see them.')).toBeVisible();
-  await page.evaluate(() => window.letListingGo());
+  await page.evaluate(() => window.letStepsGo());
   expect(errors).toEqual([]);
 });
 
