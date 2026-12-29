@@ -2193,6 +2193,7 @@ for (const [who, processEnv] of [['through sudo', { QUIRE_FLIGHT_VIA_SUDO: '1' }
       expect(run.text).toMatch(/\[monitor\] snapshot not had after \d+ ms\n/);
     } finally {
       // the capture's process outlives the run it was made in: one that waits in open(2) is let go, one that has not come there yet finds no file
+      // clock: a fifo opened for reading and writing does not wait for its other end (open(2): unspecified by POSIX, returns at once on Linux)
       const reader = openSync(snapshot, 'r+');
       unlinkSync(snapshot);
       closeSync(reader);
