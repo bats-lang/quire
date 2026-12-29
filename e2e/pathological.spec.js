@@ -321,7 +321,7 @@ test.describe('a single-file book of 5 MB', () => {
 
   for (const mode of MODES) {
     test(`${mode}: opening, turns, a jump to the end, a search and a highlight, each judged by its work`, { tag: '@serial' }, async ({ page }) => {
-      test.fixme(true, '#1117 the close-search press loses its release again after the #1102 fix');
+      test.fixme(true, '#1604 in Two columns the 5 MB chapter takes longer than the 120 s of this test');
       // Where the time goes (#471, a trace of each step on the desktop,
       // 1024 x 768, the chapter at 5 MB): the app's own script is 20 to
       // 30 ms a turn and 3 ms for the highlight; the rest is Chrome's style
