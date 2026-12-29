@@ -696,6 +696,45 @@ test('a stall of the machine names the memory, io and cpu pressure and the swap,
   expect(dog.stalls[2].vmstatDuring).toMatch(/^not available: ENOENT/);
 });
 
+test('a stall names the step of the watchdog that held it and for how long, and only the steps since the tick before (quire#1585)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const proc = testInfo.outputPath('proc1585');
+  lay909(proc, { memory: 0 });
+  const stat = '100 (chrome) S 1 0 0 0 0 0 0 0 0 0 5 5 0 0 20 0 1 0 0\n';
+  mkdirSync(join(proc, '100', 'task', '100'), { recursive: true });
+  for (const file of ['stat', 'task/100/stat']) writeFileSync(join(proc, '100', file), stat);
+  writeFileSync(join(proc, '100', 'cmdline'), 'chrome\0--type=renderer');
+  // the time passes only where the test holds a step: in the scan's read of the renderer, and in the heartbeat's chown
+  let now = 0;
+  let scanHeld = 17000;
+  let chownHeld = 0;
+  const dog = new Watchdog({
+    root: 100, out: testInfo.outputPath('steps1585'), proc, env: { SUDO_UID: '65533', SUDO_GID: '65533' }, clock: () => now,
+    read: () => { now += scanHeld; return 'running\n'; }, chown: (path) => { if (path.endsWith('.part')) now += chownHeld; },
+  });
+  dog.tick(now);
+  await dog.scan(now);
+  dog.heartbeat();
+  dog.tick(now, now);
+  expect(dog.stalls).toHaveLength(1);
+  expect(dog.stalls[0].gapMs).toBe(16900);
+  expect(dog.stalls[0].steps[0], 'the longest first').toEqual({ step: 'scan', ms: 17000 });
+  expect(dog.stalls[0].steps.map((each) => each.step), 'and what else ran').toEqual(expect.arrayContaining(['heartbeat write', 'heartbeat owner', 'heartbeat rename']));
+  scanHeld = 0;
+  chownHeld = 4000;
+  await dog.scan(now);
+  dog.heartbeat();
+  dog.tick(now, now);
+  expect(dog.stalls).toHaveLength(2);
+  expect(dog.stalls[1].steps[0]).toEqual({ step: 'heartbeat owner', ms: 4000 });
+  expect(dog.stalls[1].steps.filter((each) => each.ms > 0), 'the scan of the first stall is not in the second').toHaveLength(1);
+  // the ring's reading is a step too, where there is a ring
+  const ringed = new Watchdog({ root: 100, out: testInfo.outputPath('ringed1585'), proc, instance: testInfo.outputPath('no-ring') });
+  ringed.heartbeat();
+  expect(ringed.steps.map((each) => each.step)).toContain('ring stats');
+  expect(JSON.parse(readFileSync(join(dog.out, `host-stalls-100-${process.pid}.json`), 'utf8'))[0].steps[0].step).toBe('scan');
+});
+
 test('the reading of the runner load says memory reclaim when the memory pressure covers most of a stall (quire#909)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   expect(memoryReclaim(7965, 7500000), 'most of the gap').toBe(true);
