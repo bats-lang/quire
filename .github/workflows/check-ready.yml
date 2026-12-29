@@ -31,7 +31,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@8c4706c8ba4d150dd94603c4ec4ae06d3d9c5e6a # bats main 8c4706c
+        uses: bats-lang/bats/.github/actions/setup@f77fe1e167cfd7b95016e7f33237e3eae1038dec # bats main f77fe1e
 
       - name: Build the job clock command
         working-directory: tools/job-clock
@@ -41,7 +41,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PULL: ${{ github.event.pull_request.number || github.event.merge_group.head_ref }}
-        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@f84dcc2d44c6095d7365a4073552ddf7b40e36f7" pitboss check-ready bats-lang/quire "$PULL"
+        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@acab8acac2bbe052dd89aa2d85b0436b587dea61" pitboss check-ready bats-lang/quire "$PULL"
 
       - name: How long the job took
         if: always()
