@@ -564,12 +564,13 @@ test('the Words screen and the Review screen are screens: Back and Escape leave 
 const STAMP = 1780000020000;
 const STAMP_MINUTE = STAMP / 60000;
 
-/** A backup file holding count words named name0.. (their ids are 1.. in 14 hex digits), all due, each with a short sentence */
-const wordsBackup = (count, name) => JSON.stringify({
+/** A backup file holding count words named name0.. (their ids are 1.. in 14 hex digits), all due, each with a short sentence, word i last
+    looked up `after(i)` minutes past the stamp */
+const wordsBackup = (count, name, after = () => 0) => JSON.stringify({
   quire: 1,
   words: Array.from({ length: count }, (_, i) => ({
     id: (i + 1).toString(16).padStart(14, '0'), word: `${name}${i}`, language: 'en', sentence: `A sentence with ${name}${i} in it.`,
-    lookups: 1, mastered: 0, streak: 0, due: STAMP_MINUTE, first: STAMP_MINUTE, last: STAMP_MINUTE, modified: STAMP, deleted: 0,
+    lookups: 1, mastered: 0, streak: 0, due: STAMP_MINUTE, first: STAMP_MINUTE, last: STAMP_MINUTE + after(i), modified: STAMP, deleted: 0,
     chapter: 0, node: 0, offset: 0,
   })),
 });
@@ -707,8 +708,9 @@ test('the Words screen answers Back while its words are still being listed, no s
   const errors = await start(page);
   const slow = expect.configure({ timeout: 200000 });
   const count = 2 * WORDS_DRAWN + 1;
-  await restoreWords(page, wordsBackup(count, 'step'), slow);
-  await expect(() => wordsHeld(page, count)).toPass({ timeout: 200000, intervals: [20000] });
+  const after = i => (i * 5) % count; // each word at a minute of its own, the newest spread over the whole store
+  await restoreWords(page, wordsBackup(count, 'step', after), slow);
+  await expect(() => wordsHeld(page, count)).toPass({ timeout: 200000, intervals: [2000] });
   await holdListing(page);
   await openWords(page);
   expect(await listingRests(page), 'the first task of the listing has not listed every word').toBe('held');
@@ -722,7 +724,8 @@ test('the Words screen answers Back while its words are still being listed, no s
   }
   expect(steps, 'the tasks the words were listed in').toBeGreaterThanOrEqual(Math.ceil(count / WORDS_DRAWN));
   await expect(wordsScreen(page).getByRole('status')).toHaveText(wordsDue(count));
-  await expect(wordsScreen(page).locator('.hrow')).toHaveCount(WORDS_DRAWN);
+  const newest = Array.from({ length: count }, (_, i) => i).sort((one, other) => after(other) - after(one)).slice(0, WORDS_DRAWN);
+  expect(await wordsScreen(page).locator('.hrow .bt').allTextContents()).toEqual(newest.map(i => `step${i}`));
   await expect(wordsScreen(page).getByText('More words are not shown here. Choose a book to see them.')).toBeVisible();
   await page.evaluate(() => window.letListingGo());
   expect(errors).toEqual([]);
