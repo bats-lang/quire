@@ -17,7 +17,7 @@ import { request } from 'node:https';
 import { join } from 'node:path';
 import { capabilities } from './evidence.js';
 import { directoryChanged } from './changed.js';
-import { INSTANCE_VARIABLE, OUT_VARIABLE, WATCHDOG_DIRECTORY, pauseInstance, resumeInstance, ringStats, serialRun, settleOutstanding, startBrowserTrace, startKernel, startWatchdog, stopKernel, stopWatchdog, wanted } from './flight-recorder.js';
+import { INSTANCE_VARIABLE, OUT_VARIABLE, WATCHDOG_DIRECTORY, keepKernel, pauseInstance, readBlock, resumeInstance, ringStats, serialRun, settleOutstanding, startBrowserTrace, startKernel, startWatchdog, stopKernel, stopWatchdog, track, wanted } from './flight-recorder.js';
 import { HEARTBEAT_STALE_MS } from './flight-watchdog.js';
 
 const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
@@ -184,12 +184,19 @@ async function prove(env, { cwd = process.cwd(), version = '149.0.7827.55', laun
   return { kernel, watchdog, out };
 }
 
-/** Prints the named error and ends the run with a failure: a part of the evidence is gone, and the job is red now. */
-export function fatal(part, why, out) {
+/**
+ * Prints the named error and ends the run with a failure: a part of the evidence is gone, and the job is red now. The ring's last seconds say why, so they are
+ * written out (`fatal-kernel.txt.gz`) between the error and the exit, and `reading`, what the monitor still reads of the watchdog, is waited for (woken watchdog, quire#1585).
+ */
+export async function fatal(part, why, out, env = process.env, reading = null) {
   const message = `EVIDENCE MISSING: ${part}: ${why}`;
   console.error(`::error title=EVIDENCE MISSING::${message}`);
   if (out) { try { writeFileSync(join(out, 'FATAL.txt'), `${message}\n`); } catch (error) { /* the directory is gone */ } }
-  process.exit(1);
+  try {
+    await reading;
+    const { file, lines, lastAt, error, unavailable } = await keepKernel(join(out, 'fatal-kernel.txt.gz'), env);
+    console.error(`[monitor] the ring at the end: ${JSON.stringify({ file, lines, lastAt, error, unavailable })}`);
+  } finally { process.exit(1); }
 }
 
 /**
@@ -257,9 +264,12 @@ export function startMonitor(started, env = process.env, stateOf = processState)
   let awakeBeat = null; // the old beat of a watchdog that was not in D at the check before this one (woken watchdog, quire#1585)
   const seen = { stalls: 0, checks: 0, beats: new Set(), lastRing: null, lastScans: null };
   const summary = () => `${seen.checks} checks in ${Math.round((Date.now() - began) / 1000)} s; ${seen.beats.size} distinct heartbeats of the watchdog read (last: ${seen.lastScans === null ? 'none' : `${seen.lastScans} scans`}); ${seen.lastRing === null ? 'no reading of the ring was made' : `the ring had written ${seen.lastRing} events at the last reading`}${seen.stalls ? `; the monitor itself was late ${seen.stalls} time(s) (host stall)` : ''}`;
-  const die = (part, why) => { console.error(`[monitor] ended the run: ${summary()}`); return fatal(part, why, out); };
+  let reading = Promise.resolve(); // the readings of a watchdog with an old beat, each said when it is had
+  let timer = null;
+  // tracked: a run that comes to its own end meanwhile waits for the ring to be written, and ends as this failure (settleOutstanding)
+  const die = (part, why) => { clearInterval(timer); console.error(`[monitor] ended the run: ${summary()}`); track(fatal(part, why, out, env, reading)); };
   console.error(`[monitor] started (${serialRun() ? 'the @serial run' : 'the run'}): every ${MONITOR_EVERY_MS} ms the watchdog ${started.watchdog.child ? started.watchdog.child.pid : '?'} (child and heartbeat), the ring ${started.kernel.instance} (on, taking events: no capture stops it)`);
-  const timer = setInterval(() => {
+  timer = setInterval(() => {
     seen.checks += 1;
     const monitorLateMs = Date.now() - lastTick - MONITOR_EVERY_MS;
     lastTick = Date.now();
@@ -272,8 +282,13 @@ export function startMonitor(started, env = process.env, stateOf = processState)
     seen.lastScans = beat.scans;
     const beatAgeMs = Date.now() - beat.at;
     // the monitor's own lateness comes off the age first (a stop of the whole machine, quire#908), then the limit is the plain one or, for a watchdog in D, the longer one (quire#972)
-    const quietAgeMs = beatAgeMs - Math.max(0, monitorLateMs);
-    const watchdogState = quietAgeMs > staleMs ? stateOf(beat.pid) : null; // read only when the beat is old
+    const watchdogState = beatAgeMs > staleMs ? stateOf(beat.pid) : null; // read only when the beat is old
+    if (beatAgeMs > staleMs) {
+      const at = `check ${seen.checks}`;
+      console.error(`[monitor] ${at}: the last beat is ${beatAgeMs} ms old, the monitor ${Math.max(0, monitorLateMs)} ms late, the watchdog ${beat.pid} in state ${watchdogState === null ? 'not read or gone' : watchdogState}`);
+      const read = readBlock(beat.pid).then((block) => console.error(`[monitor] ${at}: the watchdog ${beat.pid} read as root: ${JSON.stringify(block)}`));
+      reading = Promise.all([reading, read]);
+    }
     const quiet = heartbeatQuiet({ beatAgeMs, monitorLateMs, staleMs: heartbeatLimitMs({ watchdogState, staleMs, blockedStaleMs }) });
     // woken watchdog (quire#1585): one out of D has had from its waking to now to write a beat, which may be no time; it is quiet when the same beat is there a check later
     const woken = quiet && watchdogState !== 'D' && awakeBeat !== beat.at;

@@ -52,9 +52,9 @@ export function wanted(env = process.env) {
 // whole ring and its time follows the ring's size and the machine's load (run 49016302957: 3.9M events at load 14 on 4 cores ran past 60 s and was killed, so its
 // capture had no kernel ring); every step of it ends by itself (its readers are ended on every outcome, "ring readers"; a lock held by a live holder is waited for and a dead
 // holder's is taken). start, stop, stats, state, pause, resume and silence write or read a few tracefs files. readmem and readsyscall read /proc/<pid>/mem and
-// /proc/<pid>/syscall of a renderer that is frozen, and a read of a process in an uninterruptible state may never return: they keep ROOT_MS.
-export const rootLimit = (op) => (['readmem', 'readsyscall'].includes(op) ? ROOT_MS : null);
-// clock: a root step has a limit only where rootLimit(op) says so (readmem and readsyscall read a frozen renderer); every other step has none and ends with its process
+// /proc/<pid>/syscall of a renderer that is frozen, and a read of a process in an uninterruptible state may never return: they keep ROOT_MS, as readblock does (the watchdog's).
+export const rootLimit = (op) => (['readmem', 'readsyscall', 'readblock'].includes(op) ? ROOT_MS : null);
+// clock: a root step has a limit only where rootLimit(op) says so (readmem and readsyscall read a frozen renderer, readblock a blocked watchdog); every other step has none and ends with its process
 export const rootOptions = (op) => ({ ...(rootLimit(op) === null ? {} : { timeout: rootLimit(op), killSignal: 'SIGKILL' }), maxBuffer: 1 << 20, encoding: 'utf8' });
 
 function asRoot(op, args) {
@@ -224,6 +224,9 @@ export function readMemory(pid, address, length = 64) { return asRoot('readmem',
 
 /** The system call the main thread of a process is in (root reads /proc/<pid>/task/<pid>/syscall): { syscall: '202 0xaddress 0x189 ...' } or { error }. */
 export function readSyscall(pid) { return asRoot('readsyscall', { pid }); }
+
+/** Where a process is in the kernel right now, read as root: { state, wchan, syscall, stack } or { error } (woken watchdog, quire#1585). */
+export function readBlock(pid) { return asRoot('readblock', { pid }); }
 
 // FUTEX_WAIT 0, WAKE 1, REQUEUE 3, WAKE_OP 5, WAIT_BITSET 9, WAKE_BITSET 10 (flags 0x80 private and 0x100 realtime are masked off)
 const FUTEX_WAITS = new Set([0, 9, 11, 13]);

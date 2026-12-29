@@ -30,7 +30,7 @@ import { heartbeatLimitMs, heartbeatQuiet, processState, resumeUntilRunning } fr
 import { startBlockedProcess } from './blocked-process.js';
 import { EMPTY_LOOP, EMPTY_LOOP_PAGE, ENDLESS_ANSWERS, GREEN_PAGE, HUNG_PAGE, hungRequest } from './busy-pages.js';
 import { memoryReclaim, runnerLoad } from './runner-load.js';
-import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
+import { LINES_KEPT, LOCK_NAME, LOCK_RENEW_MS, RING_LINE, RING_STAMP, LOCK_UNREADABLE_MS, leaveRing, readblock, segmentsIn, withRingLock, withRingLockAsync } from './flight-tracefs.js';
 import { COST_FILE } from './preflight.js';
 import { rootLimit, rootOptions } from './flight-recorder.js';
 import { ended, eventOf, gate, held, untilEvent, whenEnded } from './budget-wait.js';
@@ -482,7 +482,7 @@ test('a root step ends with its process, but a read of a frozen renderer keeps i
     expect(rootOptions(op), op).not.toHaveProperty('timeout');
     expect(rootOptions(op), op).not.toHaveProperty('killSignal');
   }
-  for (const op of ['readmem', 'readsyscall']) expect(rootOptions(op), op).toMatchObject({ timeout: 60000, killSignal: 'SIGKILL' }); // clock: the read of a renderer that is frozen may never return
+  for (const op of ['readmem', 'readsyscall', 'readblock']) expect(rootOptions(op), op).toMatchObject({ timeout: 60000, killSignal: 'SIGKILL' }); // clock: the read of a renderer that is frozen may never return
 });
 
 test('a ring snapshot held by another capture waits for it, and answers what its own swap said (quire#1445)', async ({}, testInfo) => {
@@ -2003,7 +2003,7 @@ async function monitorOn(testInfo, name, state, { pid = 4242, blockedStaleMs = 6
     import { startMonitor } from ${JSON.stringify(new URL('./preflight.js', import.meta.url).href)};
     writeFileSync(${JSON.stringify(out)} + '/heartbeat-' + process.pid + '-1.json', JSON.stringify({ at: Date.now(), pid: ${pid}, scans: 1, ring: { on: '1', written: 5 } }));
     startMonitor({ watchdog: { exited: null, child: { pid: ${pid} } }, kernel: { instance: 'x' }, out: ${JSON.stringify(out)} },
-      { ...process.env, QUIRE_FLIGHT_BEAT_STALE_MS: '1000', QUIRE_FLIGHT_BLOCKED_STALE_MS: '${blockedStaleMs}', QUIRE_FLIGHT_RING_QUIET_MS: '600000' }, ${state === undefined ? '' : `() => ${JSON.stringify(state)}`});
+      { ...process.env, ${INSTANCE_VARIABLE}: '', QUIRE_FLIGHT_BEAT_STALE_MS: '1000', QUIRE_FLIGHT_BLOCKED_STALE_MS: '${blockedStaleMs}', QUIRE_FLIGHT_RING_QUIET_MS: '600000' }, ${state === undefined ? '' : `() => ${JSON.stringify(state)}`});
     // clock: the child stays alive for at most 20 s so that a monitor that never ends the run leaves no process behind; the test waits for its exit (ended), not for this time
     setTimeout(() => {}, 20000);`;
   // the exit is the event: the monitor ends the run by itself (process.exit), and the test's own budget is the only limit
@@ -2028,9 +2028,9 @@ test('the monitor lets a watchdog blocked in the kernel stay silent past the pla
 /**
  * The monitor over checks the test makes one by one (keyword: woken watchdog, quire#1585), with the real limits (6 s, and 30 s in state D): the interval and the
  * clock of its process are the test's (node:test's mock timers), so a check is a tick of 2 s and no time is waited. `checks` is, for each, the watchdog's `state`
- * then and whether it wrote a `beat` just before. Answers the exit status, the text and the number of the check that ended the run (null when none did).
+ * then and whether it wrote a `beat` just before; `instance` is the ring the monitor keeps at its end (none: this run's own is not read). Answers the exit status, the text and the number of the check that ended the run (null when none did).
  */
-async function monitorChecks(testInfo, name, checks) {
+async function monitorChecks(testInfo, name, checks, instance = '') {
   const out = testInfo.outputPath(name);
   mkdirSync(out, { recursive: true });
   const script = `
@@ -2041,7 +2041,8 @@ async function monitorChecks(testInfo, name, checks) {
     let state = 'S';
     const beat = () => writeFileSync(${JSON.stringify(out)} + '/heartbeat-' + process.pid + '-1.json', JSON.stringify({ at: Date.now(), pid: process.pid, scans: 1, ring: { on: '1', written: Date.now() } }));
     beat();
-    startMonitor({ watchdog: { exited: null, child: { pid: process.pid } }, kernel: { instance: 'x' }, out: ${JSON.stringify(out)} }, { ...process.env }, () => state);
+    startMonitor({ watchdog: { exited: null, child: { pid: process.pid } }, kernel: { instance: 'x' }, out: ${JSON.stringify(out)} },
+      { ...process.env, ...${JSON.stringify({ [INSTANCE_VARIABLE]: instance, [OUT_VARIABLE]: out })} }, () => state);
     for (const [at, check] of ${JSON.stringify(checks)}.entries()) {
       if (check.beat) beat();
       state = check.state;
@@ -2052,7 +2053,7 @@ async function monitorChecks(testInfo, name, checks) {
   const lines = answer.stderr.split('\n');
   const verdict = lines.findIndex((line) => line.includes('EVIDENCE MISSING'));
   const endedAt = verdict < 0 ? null : Number(/\d+/.exec(lines.slice(0, verdict).findLast((line) => /^check \d+$/.test(line)))[0]);
-  return { code: answer.status, text: answer.stderr, endedAt };
+  return { code: answer.status, text: answer.stderr, endedAt, out };
 }
 
 // Run 52418355591 (quire#1585): the watchdog was blocked for 17.9 s, woke, and the monitor's check came before its first beat: state R, the plain limit, the run ended.
@@ -2076,6 +2077,33 @@ test('a watchdog woke from a block between two checks of the monitor: it is judg
   const long = await monitorChecks(testInfo, 'blocked-long', times(18, { state: 'D' }));
   expect(long.code, long.text).toBe(1);
   expect(long.endedAt, 'blocked for more than 30 s').toBe(16);
+});
+
+test('the monitor says of a watchdog with an old beat how old it is, its state and where it is in the kernel, and keeps the ring before it ends the run (quire#1585)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // a ring of plain files: the swap writes 1 over the first byte of `snapshot`, so what is read back says it was made
+  const instance = testInfo.outputPath('ring');
+  mkdirSync(instance, { recursive: true });
+  writeFileSync(join(instance, 'trace_clock'), 'local [mono]\n');
+  writeFileSync(join(instance, 'snapshot'), '0 the ring\n');
+  const run = await monitorChecks(testInfo, 'said', Array.from({ length: 5 }, () => ({ state: 'T' })), instance);
+  expect(run.code, run.text).toBe(1);
+  expect(run.text, 'a beat 6 s old is not over the limit').not.toMatch(/\[monitor\] check 3:/);
+  expect(run.text).toMatch(/\[monitor\] check 4: the last beat is 8000 ms old, the monitor 0 ms late, the watchdog \d+ in state T\n/);
+  expect(run.text).toMatch(/\[monitor\] check 5: the last beat is 10000 ms old, the monitor 0 ms late, the watchdog \d+ in state T\n/);
+  for (const check of [4, 5]) expect(run.text, 'every reading is said before the exit').toMatch(new RegExp(`\\[monitor\\] check ${check}: the watchdog \\d+ read as root: \\{"state":"[RSD]","wchan":"[^"]*","syscall":"[^"]+","stack":"`));
+  expect(gunzipSync(readFileSync(join(run.out, 'fatal-kernel.txt.gz'))).toString('utf8'), 'the snapshot taken for the end').toMatch(/^1 the ring$/m);
+  expect(readFileSync(join(run.out, 'FATAL.txt'), 'utf8')).toMatch(/^EVIDENCE MISSING: watchdog: no heartbeat for 10000 ms/);
+});
+
+test('where a process is in the kernel is read from its /proc files, and a file that cannot be read says why (quire#1585)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const proc = testInfo.outputPath('proc');
+  mkdirSync(join(proc, '4242'), { recursive: true });
+  writeFileSync(join(proc, '4242', 'stat'), '4242 (node (a b) c) D 1 4242 4242 0 -1\n');
+  writeFileSync(join(proc, '4242', 'wchan'), 'folio_wait_bit_common');
+  writeFileSync(join(proc, '4242', 'syscall'), '82 0x7ffe 0x7fff\n');
+  expect(readblock({ pid: 4242, proc })).toEqual({ state: 'D', wchan: 'folio_wait_bit_common', syscall: '82 0x7ffe 0x7fff', stack: 'not available: ENOENT' });
 });
 
 // The same with a real process in state D, read from /proc by the monitor itself (no injected state): a vfork parent whose child waits on a FIFO (blocked-process.js).
