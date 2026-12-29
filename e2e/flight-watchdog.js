@@ -9,7 +9,7 @@
  * (preflight.js) fails the job when that stops, so a dead watchdog is not found by reading a log after a loss.
  * A renderer (or a process matching `match`) whose main thread has been in an untimed wait with no CPU used for `sustainMs` is
  * written out to `<out>/watchdog-<root>-<pid>-<n>.json`; a tick late by more than `gapMs` is kept in `host-stalls-*.json`, with what the
- * machine was doing over it (pressure stall time, swap, major faults, direct reclaim: `activityOf`, quire#909) and the watchdog's own steps before it.
+ * machine was doing over it (pressure stall time, swap, major faults, direct reclaim, the disk: `activityOf`, quire#909) and the watchdog's own steps before it.
  */
 
 import { execFile } from 'node:child_process';
@@ -140,6 +140,43 @@ export function stealMs(proc = '/proc') {
   return line ? Number(line.trim().split(/\s+/)[8] || 0) * 10 : 0;
 }
 
+const DISK_COUNTERS = ['reads', 'readsMerged', 'sectorsRead', 'readMs', 'writes', 'writesMerged', 'sectorsWritten', 'writeMs', 'inFlight', 'ioMs', 'weightedIoMs'];
+
+/**
+ * The state of the disk, read from `proc` (woken watchdog, quire#1585): the kilobytes that wait to be written (`Dirty`) and that are being written (`Writeback`)
+ * of /proc/meminfo, and the counters of each device of /proc/diskstats, by the kernel's names for its fields. A source that cannot be read is the text `not available: why`.
+ */
+export function diskOf(proc = '/proc') {
+  let memory;
+  try {
+    const lines = readFileSync(`${proc}/meminfo`, 'utf8');
+    const kilobytes = (name) => Number(new RegExp(`^${name}:\\s+(\\d+) kB$`, 'm').exec(lines)[1]);
+    memory = { dirtyKb: kilobytes('Dirty'), writebackKb: kilobytes('Writeback') };
+  } catch (error) { memory = `not available: ${error.code || error.message}`; }
+  let devices;
+  try {
+    devices = {};
+    for (const line of readFileSync(`${proc}/diskstats`, 'utf8').trim().split('\n')) {
+      const [, , name, ...values] = line.trim().split(/\s+/);
+      devices[name] = Object.fromEntries(DISK_COUNTERS.map((counter, at) => [counter, Number(values[at])]));
+    }
+  } catch (error) { devices = `not available: ${error.code || error.message}`; }
+  return { memory, devices };
+}
+
+/** The disk over a stall (both from `diskOf`): what waited to be written before and after it, and, for each device that worked, its counters' change (`inFlight` is the count after). */
+export function diskDuring(before, after) {
+  if (typeof before.devices === 'string' || typeof after.devices === 'string') return { memory: { before: before.memory, after: after.memory }, devices: typeof after.devices === 'string' ? after.devices : before.devices };
+  const devices = {};
+  for (const [name, now] of Object.entries(after.devices)) {
+    const was = before.devices[name];
+    if (!was) continue; // a device that came during the stall has no count before it
+    const change = Object.fromEntries(DISK_COUNTERS.map((counter) => [counter, counter === 'inFlight' ? now.inFlight : now[counter] - was[counter]]));
+    if (Object.values(change).some((value) => value !== 0)) devices[name] = change;
+  }
+  return { memory: { before: before.memory, after: after.memory }, devices };
+}
+
 /**
  * What the kernel accumulated, read from `proc` (quire#909, keyword: host-stall): the `total=` microseconds of `some` and `full` of
  * /proc/pressure/{memory,io,cpu} (PSI, kernel 4.20 or later with CONFIG_PSI; a kernel before 5.13 has no `full` line for cpu), and from
@@ -169,7 +206,7 @@ export function activityOf(proc = '/proc') {
     }
     if (vmstat.pgmajfault === undefined) throw new Error('no pgmajfault line');
   } catch (error) { vmstat = `not available: ${error && error.code ? error.code : String(error && error.message || error)}`; }
-  return { steal: stealMs(proc), pressure, vmstat };
+  return { steal: stealMs(proc), pressure, vmstat, disk: diskOf(proc) };
 }
 
 /** What `after` accumulated over `before` (both from `activityOf`): microseconds of pressure and the vmstat counters' change. */
@@ -184,7 +221,7 @@ export function activityDuring(before, after) {
   let vmstat;
   if (typeof before.vmstat === 'string' || typeof after.vmstat === 'string') vmstat = typeof after.vmstat === 'string' ? after.vmstat : before.vmstat;
   else vmstat = Object.fromEntries(Object.keys(after.vmstat).filter((name) => name in before.vmstat).map((name) => [name, after.vmstat[name] - before.vmstat[name]]));
-  return { stealMsDuring: after.steal - before.steal, pressureDuringUs: pressureUs, vmstatDuring: vmstat };
+  return { stealMsDuring: after.steal - before.steal, pressureDuringUs: pressureUs, vmstatDuring: vmstat, diskDuring: diskDuring(before.disk, after.disk) };
 }
 
 /** The sentence that goes with a stall: memory reclaim when the memory pressure (some) covers most of the gap, else what was and was not seen. */

@@ -735,6 +735,36 @@ test('a stall names the step of the watchdog that held it and for how long, and 
   expect(JSON.parse(readFileSync(join(dog.out, `host-stalls-100-${process.pid}.json`), 'utf8'))[0].steps[0].step).toBe('scan');
 });
 
+test('a stall holds the disk over it: what waited to be written before and after, and what each device did (quire#1585)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const proc = testInfo.outputPath('disk1585');
+  const lay = (dirty, writeback, sda) => {
+    lay909(proc, { memory: 0 });
+    writeFileSync(join(proc, 'meminfo'), `MemTotal:       16000000 kB\nDirty:            ${dirty} kB\nWriteback:        ${writeback} kB\nWritebackTmp:          7 kB\n`);
+    writeFileSync(join(proc, 'diskstats'), `   7       0 loop0 3 0 4 1 0 0 0 0 0 1 1 0 0 0 0 0 0\n   8       0 sda ${sda} 0 0 0 0 5 6\n`);
+  };
+  lay(900000, 0, '10 1 80 5 20 2 160 50 0 40 55');
+  const dog = new Watchdog({ root: process.pid, out: testInfo.outputPath('stalls1585'), proc });
+  dog.tick(1000);
+  lay(200000, 51200, '11 1 88 9 120 7 90160 15050 31 16040 15059');
+  dog.tick(1100 + 16000);
+  expect(dog.stalls).toHaveLength(1);
+  expect(dog.stalls[0].diskDuring).toEqual({
+    memory: { before: { dirtyKb: 900000, writebackKb: 0 }, after: { dirtyKb: 200000, writebackKb: 51200 } },
+    devices: { sda: { reads: 1, readsMerged: 0, sectorsRead: 8, readMs: 4, writes: 100, writesMerged: 5, sectorsWritten: 90000, writeMs: 15000, inFlight: 31, ioMs: 16000, weightedIoMs: 15004 } },
+  });
+  // a machine without these files says so, with the stall kept
+  for (const file of ['meminfo', 'diskstats']) rmSync(join(proc, file));
+  dog.tick(17100 + 100 + 2000);
+  expect(dog.stalls).toHaveLength(2);
+  expect(dog.stalls[1].diskDuring.memory.after).toBe('not available: ENOENT');
+  expect(dog.stalls[1].diskDuring.devices).toBe('not available: ENOENT');
+  // and the real files of this machine are read
+  const real = watchdogModule.diskOf();
+  expect(real.memory).toEqual({ dirtyKb: expect.any(Number), writebackKb: expect.any(Number) });
+  expect(Object.values(real.devices).every((device) => Object.values(device).every(Number.isFinite)), JSON.stringify(real.devices)).toBe(true);
+});
+
 test('the reading of the runner load says memory reclaim when the memory pressure covers most of a stall (quire#909)', async ({}, testInfo) => {
   desktopOnly(testInfo);
   expect(memoryReclaim(7965, 7500000), 'most of the gap').toBe(true);
