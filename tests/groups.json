@@ -8,7 +8,6 @@
       "sync-android.spec.js",
       "font-latency.spec.js",
       "replace-corrected.spec.js",
-      "pagelist.spec.js",
       "languages.spec.js",
       "publisher.spec.js",
       "landmarks.spec.js",
@@ -43,7 +42,8 @@
       "settings-screen.spec.js",
       "book-css-fixed.spec.js",
       "book-css-first-letter.spec.js",
-      "book-css-body.spec.js"
+      "book-css-body.spec.js",
+      "pagelist.spec.js"
     ],
     "reading-tools-2": [
       "reader.spec.js",
@@ -92,16 +92,14 @@
       "screen-reader.spec.js"
     ],
     "settings-2": [
-      "library-records.spec.js",
-      "fractional-window.spec.js",
-      "reading-ruler.spec.js",
       "library-grouping.spec.js",
       "a11y.spec.js",
       "math-layout.spec.js",
       "inflate-responsive.spec.js",
       "search-responsive.spec.js",
       "titles-redraw.spec.js",
-      "store-files.spec.js"
+      "store-files.spec.js",
+      "load-superseded.spec.js"
     ],
     "relaunch": [
       "fonts.spec.js",
@@ -138,7 +136,9 @@
     ],
     "perf": [
       "pathological.spec.js",
-      "load-superseded.spec.js"
+      "library-records.spec.js",
+      "fractional-window.spec.js",
+      "reading-ruler.spec.js"
     ]
   },
   "static": {

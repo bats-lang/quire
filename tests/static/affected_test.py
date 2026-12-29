@@ -1186,7 +1186,7 @@ class SettingsShard(unittest.TestCase):
 
 
 class E2eBalance(unittest.TestCase):
-    """quire#1555 (keyword: e2e balance): no e2e group has too large a share of the recorded time, and the record names every spec."""
+    """quire#1555, quire#1591 (keyword: e2e balance): no e2e group is predicted to take too long, and the record names every spec."""
 
     @staticmethod
     def module():
@@ -1195,30 +1195,35 @@ class E2eBalance(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
-    def ten(self, first=100, **changed):
-        """Ten groups of one spec each, the first of `first` seconds and the others of 100."""
+    def ten(self, first=3600, **changed):
+        """Ten groups of one spec each, the first of `first` seconds on four workers and the others of 3600: 20 minutes with the job's 300."""
         names = [f's{number}.spec.js' for number in range(10)]
-        specs = {name: {'tests': 10, 'parallel': 100, 'serial': 0} for name in names}
+        specs = {name: {'tests': 10, 'parallel': 3600, 'serial': 0} for name in names}
         specs['s0.spec.js']['parallel'] = first
-        return {'e2e': {f'g{number}': [name] for number, name in enumerate(names)}}, {'steps': {}, 'specs': specs, **changed}
+        return {'e2e': {f'g{number}': [name] for number, name in enumerate(names)}}, {'job': 300, 'steps': {}, 'specs': specs, **changed}
 
     def test_every_spec_has_a_time_every_time_a_spec_and_no_group_is_too_heavy(self):
         module = self.module()
-        self.assertEqual(module.recorded_problems(GROUPS, module.e2e_timings()), [])
+        self.assertEqual(module.balance_problems(GROUPS, module.e2e_timings(), {}), [])
 
-    def test_level_groups_pass_and_one_over_the_limit_is_named(self):
+    def test_groups_at_the_limit_pass_and_one_over_it_is_named(self):
         module = self.module()
         self.assertEqual(module.balance_problems(*self.ten(), {}), [])
-        self.assertEqual(module.balance_problems(*self.ten(134), {}), [])
-        self.assertRegex(' '.join(module.balance_problems(*self.ten(135), {})), '^e2e group g0 has 13[.]0% .* over the 13[.]0%')
+        found = module.balance_problems(*self.ten(3624), {})
+        self.assertEqual(len(found), 1)
+        self.assertRegex(found[0], '^e2e group g0 is predicted to take 20[.]10 minutes, over the 20 minutes')
 
     def test_serial_time_and_a_step_of_the_job_weigh_what_they_take(self):
         module = self.module()
         groups, timings = self.ten()
-        timings['specs']['s0.spec.js'].update(parallel=0, serial=25)
-        self.assertEqual(module.e2e_shares(groups, timings)['g0'], 10)
-        groups, timings = self.ten(steps={'g1': 25})
-        self.assertAlmostEqual(module.e2e_shares(groups, timings)['g1'], 100 * 2 / 11)
+        timings['specs']['s0.spec.js'].update(parallel=0, serial=900)
+        self.assertEqual(module.e2e_minutes(groups, timings)['g0'], 20)
+        groups, timings = self.ten(steps={'g1': 60})
+        self.assertEqual(module.e2e_minutes(groups, timings)['g1'], 21)
+
+    def test_what_every_job_takes_beside_its_tests_counts(self):
+        module = self.module()
+        self.assertEqual(set(module.e2e_minutes(*self.ten(job=360)).values()), {21})
 
     def test_a_spec_with_no_time_and_a_time_with_no_spec_are_named(self):
         module = self.module()
@@ -1231,15 +1236,37 @@ class E2eBalance(unittest.TestCase):
 
     def test_a_spec_that_grew_weighs_more_and_one_that_shrank_as_recorded(self):
         module = self.module()
-        groups, timings = self.ten()
-        self.assertEqual(module.balance_problems(groups, timings, {'s0.spec.js': 13}), [])
-        self.assertEqual(module.balance_problems(groups, timings, {'s0.spec.js': 1}), [])
-        self.assertIn('g0', module.balance_problems(groups, timings, {'s0.spec.js': 14})[0])
+        groups, timings = self.ten(3000)
+        self.assertEqual(module.balance_problems(groups, timings, {'s0.spec.js': 12}), [])
+        self.assertEqual(module.e2e_minutes(groups, timings, {'s0.spec.js': 1}), module.e2e_minutes(groups, timings))
+        self.assertIn('g0', module.balance_problems(groups, timings, {'s0.spec.js': 13})[0])
 
     def test_the_tests_are_counted_by_the_file_the_run_was_given(self):
         report = {'suites': [{'file': 'a.spec.js', 'specs': [{'tests': [1, 2], 'file': 'b.spec.js'}],
                               'suites': [{'file': 'b.spec.js', 'specs': [{'tests': [1]}]}]}]}
         self.assertEqual(self.module().listed_tests(report), {'a.spec.js': 3})
+
+
+class E2eBalanceMinutes(unittest.TestCase):
+    """quire#1591 (keyword: e2e balance): the limit is a group's predicted minutes, not its share, so groups that are level and slow fail."""
+
+    LOAD = {'tests': 279, 'parallel': 2330, 'serial': 0}  # load-superseded.spec.js, and below pathological.spec.js, as recorded at 36fd9431
+
+    def recorded(self, others):
+        """The perf group of 36fd9431 as recorded there, beside nine groups of `others` seconds each."""
+        names = [f's{number}.spec.js' for number in range(1, 10)]
+        specs = {name: {'tests': 10, 'parallel': 0, 'serial': others} for name in names}
+        specs.update({'pathological.spec.js': {'tests': 48, 'parallel': 238, 'serial': 548}, 'load-superseded.spec.js': self.LOAD})
+        groups = {f'g{number}': [name] for number, name in enumerate(names, 1)}
+        return {'e2e': {**groups, 'perf': ['pathological.spec.js', 'load-superseded.spec.js']}}, {'job': 124, 'steps': {}, 'specs': specs}
+
+    def test_the_perf_group_that_took_over_twenty_minutes_is_named(self):
+        found = E2eBalance.module().balance_problems(*self.recorded(915), {})
+        self.assertEqual([problem.split(':')[0] for problem in found],
+                         ['e2e group perf is predicted to take 21.90 minutes, over the 20 minutes one group may take'])
+
+    def test_ten_groups_that_are_level_and_slow_are_all_named(self):
+        self.assertEqual(len(E2eBalance.module().balance_problems(*self.recorded(1190), {})), 10)
 
 
 class E2eBalanceListed(unittest.TestCase):
@@ -1276,8 +1303,10 @@ class E2eBalanceListed(unittest.TestCase):
             step_status = self.module.run_e2e(GROUPS, group, tempfile.mkdtemp())
             local_status = self.module.main(['local', 'origin/main'])
         self.assertEqual((balance_status, step_status, local_status), (1, 1, 1))
-        self.assertIn(f'over: the heaviest e2e group, {group},', out.getvalue())
-        self.assertIn(f'e2e group {group} has', out.getvalue())
+        said = f'e2e group {group} is predicted to take '
+        self.assertIn(f'over: {said}', out.getvalue())
+        self.assertIn(f'::error file=tests/static/e2e-timings.json::with the tests its specs have now, {said}', out.getvalue())
+        self.assertIn(f'::error file=tests/groups.json::{said}', out.getvalue())
 
     def test_balance_as_recorded_when_every_spec_lists_what_was_recorded(self):
         with patch.object(self.module.subprocess, 'run', self.playwright(None)), contextlib.redirect_stdout(io.StringIO()):

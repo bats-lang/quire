@@ -106,9 +106,9 @@ usage:
                                        check, then print that group's
                                        members, one per line (e2e specs
                                        as paths from the checkout's root)
-  scripts/ci-groups.py balance         print each e2e group's share of the recorded time
-                                       (tests/static/e2e-timings.json) and the heaviest one's, and
-                                       fail when that is over E2E_SHARE_LIMIT (quire#1555, keyword:
+  scripts/ci-groups.py balance         print each e2e group's predicted minutes by the recorded times
+                                       (tests/static/e2e-timings.json) and the slowest one's, and
+                                       fail when a group is over E2E_MINUTES_LIMIT (quire#1591, keyword:
                                        e2e balance); no clock is read, so one commit has one answer
   scripts/ci-groups.py e2e <group> <timings-dir>
                                        check that playwright's filters name exactly
@@ -129,9 +129,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import affected as selection  # noqa: E402  (which specs and members a change can affect, #619)
 
 
-# e2e balance (quire#1555): percent of the recorded time one e2e group may have. Ten equal groups have 10 each; perf and the
-# settings groups are lighter by their own rules, so the levelled groups' heaviest has 12.3. One percent is about 1.7 minutes.
-E2E_SHARE_LIMIT = 13.0
+# e2e balance (quire#1591): the predicted minutes one e2e group's job may take. Minutes and not a share of the recorded time: groups
+# that are all slow have level shares. A recorded second is about one on an AMD EPYC 9V45, the runner quire#1591 states its limit for.
+E2E_MINUTES_LIMIT = 20
 E2E_WORKERS = 4  # gen-pwa test's workers on CI's runner: the @serial tests run on one, so they weigh this much more
 
 
@@ -141,15 +141,14 @@ def e2e_timings():
         return json.load(timings_file)
 
 
-def e2e_shares(groups, timings, listed=None):
-    """{group: percent of the recorded time}; a spec that lists more tests than were recorded (`listed`, {spec: count})
-    weighs as much more."""
+def e2e_minutes(groups, timings, listed=None):
+    """{group: predicted minutes of its job}: its specs' recorded time, its own steps and what every e2e job takes beside its tests
+    (`job`); a spec that lists more tests than were recorded (`listed`, {spec: count}) weighs as much more."""
     def weight(member):
         spec = timings['specs'][member]
         return (spec['parallel'] / E2E_WORKERS + spec['serial']) * max(1, (listed or {}).get(member, 0) / spec['tests'])
-    weights = {group: timings['steps'].get(group, 0) + sum(weight(member) for member in members)
-               for group, members in groups['e2e'].items()}
-    return {group: 100 * mine / sum(weights.values()) for group, mine in weights.items()}
+    return {group: (timings['job'] + timings['steps'].get(group, 0) + sum(weight(member) for member in members)) / 60
+            for group, members in groups['e2e'].items()}
 
 
 def recorded_problems(groups, timings):
@@ -163,14 +162,14 @@ def recorded_problems(groups, timings):
 
 
 def balance_problems(groups, timings, listed):
-    """What keeps the e2e groups from being level by the recorded times and the tests the specs list now (`listed_counts`,
-    one answer for `balance`, `local` and CI's e2e step, quire#1577): a spec with none, a time with no spec, a group too heavy."""
+    """What keeps an e2e group from ending in time by the recorded times and the tests the specs list now (`listed_counts`,
+    one answer for `balance`, `local` and CI's e2e step, quire#1577): a spec with none, a time with no spec, a group too slow."""
     found = recorded_problems(groups, timings)
     if found:
         return found
-    return [f'e2e group {group} has {share:.1f}% of the recorded time, over the {E2E_SHARE_LIMIT}% one group may have: '
+    return [f'e2e group {group} is predicted to take {minutes:.2f} minutes, over the {E2E_MINUTES_LIMIT} minutes one group may take: '
             'move a spec to a lighter group (`scripts/ci-groups.py balance` prints them)'
-            for group, share in sorted(e2e_shares(groups, timings, listed).items()) if share > E2E_SHARE_LIMIT]
+            for group, minutes in sorted(e2e_minutes(groups, timings, listed).items()) if minutes > E2E_MINUTES_LIMIT]
 
 
 def list_group(groups, group, run=None):
@@ -193,13 +192,17 @@ def listed_totals(by_group):
 
 
 def balance(groups, timings, listed):
-    """The `balance` command: each group's share by the listed test counts, the heaviest one's last; 1 when it is over the limit."""
-    shares = sorted(e2e_shares(groups, timings, listed).items(), key=lambda item: (-item[1], item[0]))
-    for group, share in shares:
-        print(f'{share:5.1f}% {group}')
-    over = shares[0][1] > E2E_SHARE_LIMIT
-    print(f"{'over' if over else 'ok'}: the heaviest e2e group, {shares[0][0]}, has {shares[0][1]:.1f}% of the recorded time (limit {E2E_SHARE_LIMIT}%)")
-    return 1 if over else 0
+    """The `balance` command: each group's predicted minutes by the listed test counts, the slowest first, then
+    what `balance_problems` finds; 1 when it finds any."""
+    slowest = sorted(e2e_minutes(groups, timings, listed).items(), key=lambda item: (-item[1], item[0]))
+    for group, minutes in slowest:
+        print(f'{minutes:6.2f} minutes {group}')
+    found = balance_problems(groups, timings, listed)
+    for problem in found:
+        print(f'over: {problem}')
+    if not found:
+        print(f'ok: the slowest e2e group, {slowest[0][0]}, is predicted to take {slowest[0][1]:.2f} minutes (limit {E2E_MINUTES_LIMIT})')
+    return 1 if found else 0
 
 
 def specs():
@@ -547,7 +550,7 @@ def listed_tests(report):
 
 def run_e2e(groups, group, timings):
     """The `e2e` command (#1202): the group's filters must name exactly its specs, and the tests they have now must not make
-    the group too heavy (e2e balance, quire#1555), then gen-pwa test runs them."""
+    a group too slow (e2e balance, quire#1591), then gen-pwa test runs them."""
     members = groups['e2e'][group]
     specs_list = ['e2e/' + member for member in members]
     by_group = listed_counts(groups)
