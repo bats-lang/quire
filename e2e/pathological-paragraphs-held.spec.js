@@ -59,10 +59,18 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     expect(errors).toEqual([]);
   });
 
-  // the same, scrolled: the wheel turns the screen on by a screenful of the layout it scrolled in, and the reader ends
-  // a screenful on from the place in the layout the area has now
+  // the same, scrolled (quire#1582): the window narrows under a wheel that is still turning. The wheel's first event turns the
+  // screen on and the app then takes no other for 250 ms (_wheel_busy), so the next one, made while the relayout waits, is the
+  // browser's scroll alone. #1318's fix does the waiting relayout by the paragraph that scroll brought to the top; before it
+  // the relayout knew the number of the nearest screen alone, and showed that screen's start. (A first event made while the
+  // relayout waits does not tell the two apart: the turn itself measures the narrowed page, so its place is recorded.)
+  // The wheel's scrolls end PIXELS_PART of a screen past a screen's start, paragraphs away from any, and the reader is judged by
+  // where the paragraph at the top is, to within a paragraph (the app shows it from its start). The clock is held from before
+  // the first event, and each step waits for the event that tells the app of the one before, so the last scroll's rest
+  // (150 ms) comes with the relayout (200 ms) waiting
   test('a wheel turn made while a relayout is held ends a screen on, and stays', async ({ page }) => {
     test.setTimeout(300000);
+    const PIXELS_PART = 0.4;
     const slow = expect.configure({ timeout: 240000 });
     const errors = await start(page);
     await openTimed(page, heldParagraphsBook(), slow);
@@ -71,54 +79,56 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     await expect(bookPage(page)).toContainText('Short chapter');
     const { hold, release } = await heldTools(page);
     const size = page.viewportSize();
-    const fromScreenFour = async () => {
-      await page.keyboard.press('Home');
-      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
-      await settled(page);
-    };
-    const narrow = () => page.setViewportSize({ width: size.width - 80, height: size.height });
-    await fromScreenFour();
-    await narrow();
-    await settled(page);
-    const placed = (await where(page)).fraction;
-    // the screens of the layout the narrowed window has: the reader's end is a screen of it
-    const count = await screens(page);
-    await page.setViewportSize(size);
-    await settled(page);
-    // a screen's pixels: how far a turn on scrolls
     const top = () => bookPage(page).evaluate(doc => doc.scrollTop);
-    await fromScreenFour();
-    const before = await top();
+    // how far below the page's top a paragraph starts, and the first that starts on the page
+    const startOf = (index) => bookPage(page).evaluate((doc, index) => doc.querySelectorAll('p')[index].getBoundingClientRect().top - doc.getBoundingClientRect().top, index);
+    const firstShown = () => bookPage(page).evaluate(doc => [...doc.querySelectorAll('p')].findIndex(paragraph => paragraph.getBoundingClientRect().top >= doc.getBoundingClientRect().top));
+    const awayFrom = async (index, was) => Math.abs((await startOf(index)) - was);
+    // what the app has been told, by the events it listens to
+    await page.evaluate(() => {
+      window.toldEvents = { resized: false, scrolledTo: -1 };
+      window.addEventListener('resize', () => { window.toldEvents.resized = true; });
+      window.addEventListener('scroll', (event) => { if (event.target.id === 'page') window.toldEvents.scrolledTo = event.target.scrollTop; }, true);
+    });
+    const toldOfScroll = (end, what) => expect.poll(async () => Math.abs((await page.evaluate(() => window.toldEvents.scrolledTo)) - end), { message: `the app is told of the scroll: ${what}` }).toBeLessThan(1);
+    // a screen's pixels: how far a turn on scrolls
+    await page.keyboard.press('Home');
+    await settled(page);
     await page.keyboard.press('ArrowRight');
     await settled(page);
-    const step = (await top()) - before;
+    const step = await top();
+    const pixels = Math.round(PIXELS_PART * step / 2);
+    const paragraph = (await startOf(1)) - (await startOf(0));
+    expect(2 * pixels, 'the wheel ends paragraphs past a screen\'s start').toBeGreaterThan(3 * paragraph);
+    // the middle of the chapter, at a screen's start
+    const screen = Math.floor((await screens(page)) / 2);
+    await bookPage(page).evaluate((doc, at) => { doc.scrollTop = at; }, screen * step);
+    await toldOfScroll(screen * step, 'the middle of the chapter');
+    await settled(page);
     const box = await bookPage(page).boundingBox();
-    const wheel = async () => {
-      await rawMouse(page, 'move', box.x + box.width / 2, box.y + box.height / 2);
-      await rawMouse(page, 'wheel', 0, step);
-    };
-    // the wheel in a window narrowed and laid out: where a screen on from the place ends
-    await fromScreenFour();
-    await narrow();
-    await settled(page);
-    await wheel();
-    await settled(page);
-    const expected = (await where(page)).fraction;
-    expect(expected, 'the wheel turns a screen on in the laid out window').toBeGreaterThan(placed + 0.5 / count);
-    await page.setViewportSize(size);
-    await settled(page);
-    // the same wheel while the window's relayout is held
-    await fromScreenFour();
+    await rawMouse(page, 'move', box.x + box.width / 2, box.y + box.height / 2);
     await hold();
-    await narrow();
-    await wheel();
+    await rawMouse(page, 'wheel', 0, pixels);
+    await toldOfScroll((screen + 1) * step + pixels, 'a screen on, and the pixels of the wheel');
+    const turnedTo = await firstShown();
+    const turnedAt = await startOf(turnedTo);
+    await page.setViewportSize({ width: size.width - 80, height: size.height });
+    await expect.poll(() => page.evaluate(() => window.toldEvents.resized), { message: 'the app is told the window narrowed' }).toBe(true);
+    // the browser keeps the paragraph at the top where it is as the page narrows (its scroll anchoring)
+    await expect.poll(() => awayFrom(turnedTo, turnedAt), { message: 'the narrowed page is at the same paragraph' }).toBeLessThan(1);
+    const narrowed = await top();
+    await rawMouse(page, 'wheel', 0, pixels);
+    await toldOfScroll(narrowed + pixels, 'the pixels of the wheel alone');
+    const endedOn = await firstShown();
+    const endedAt = await startOf(endedOn);
     await release();
-    const seen = (await where(page)).fraction;
-    expect(Math.abs(seen - expected) * count, `the wheel's screen on, ${seen} against ${expected} (screens of ${count}): the same place`).toBeLessThan(0.5);
+    expect(await awayFrom(endedOn, endedAt), 'how far from where the wheel ended the paragraph at the top is').toBeLessThan(paragraph);
+    const shownAt = await startOf(endedOn);
     await settled(page);
-    expect((await where(page)).fraction, 'stays where it is').toBeCloseTo(seen, 6);
+    expect(await awayFrom(endedOn, shownAt), 'stays where it is').toBeLessThan(1);
     expect(errors).toEqual([]);
   });
+
   // quire#1422: a chapter opens at its first page, the rest of the chapter put in the page after it (the reader waits for
   // what it can show, not for the count). The page's own DOM is the witness: no time is read, so no machine's speed is in it.
   // The first paragraph the reader can see is on the page when the observer first finds a paragraph in the book; the
