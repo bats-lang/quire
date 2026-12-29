@@ -98,6 +98,18 @@ export const nestedBook = () => book('Deep Nesting', [
 /** 10,000 short paragraphs in one chapter */
 export const shortParagraphsBook = () => book('Short Paragraphs', [manyParagraphsChapter(SHORT_PARAGRAPHS)]);
 
+/** The chapter of the held tests (e2e/pathological-paragraphs-held.spec.js), which hold the rest of a chapter open by the page's clock and
+    so need only a chapter larger than what the reader puts in the page at once, not one of SHORT_PARAGRAPHS (keyword: held size).
+    A first slice is SLICE_FIRST_NODES (120) content nodes and each next one SLICE_NEXT_NODES (400), src/reader.bats (keyword: render-slice):
+    - HELD_PLACE 300: a jump's place is beyond the first slice, so the chapter is put in the page up to it in more than one slice;
+    - the place's slices end at 520 paragraphs at most (one first slice of 120 and one of 400), and a test judges that the chapter was not all
+      in the page then (`< HELD_PARAGRAPHS / 2`), so the chapter is over twice that: 1200, which also leaves the held rest slices of its own,
+      pages on both sides of the fourth page (about 30 a page at the desktop's size) and a middle (0.35 to 0.65) far from both ends */
+export const HELD_PLACE = 300;
+export const HELD_PARAGRAPHS = 1200;
+export const heldParagraphsChapter = () => manyParagraphsChapter(HELD_PARAGRAPHS);
+export const heldParagraphsBook = () => book('Short Paragraphs', [heldParagraphsChapter()]);
+
 /** One paragraph of 1 MB without a space */
 export const unbrokenBook = (bytes = UNBROKEN_BYTES) => book('Unbroken Paragraph', [longParagraphChapter(bytes)]);
 
