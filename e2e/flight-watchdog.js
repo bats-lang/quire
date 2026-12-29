@@ -9,7 +9,7 @@
  * (preflight.js) fails the job when that stops, so a dead watchdog is not found by reading a log after a loss.
  * A renderer (or a process matching `match`) whose main thread has been in an untimed wait with no CPU used for `sustainMs` is
  * written out to `<out>/watchdog-<root>-<pid>-<n>.json`; a tick late by more than `gapMs` is kept in `host-stalls-*.json`, with what the
- * machine was doing over it (pressure stall time, swap, major faults, direct reclaim: `activityOf`, quire#909).
+ * machine was doing over it (pressure stall time, swap, major faults, direct reclaim, the disk: `activityOf`, quire#909) and the watchdog's own steps before it.
  */
 
 import { execFile } from 'node:child_process';
@@ -140,6 +140,43 @@ export function stealMs(proc = '/proc') {
   return line ? Number(line.trim().split(/\s+/)[8] || 0) * 10 : 0;
 }
 
+const DISK_COUNTERS = ['reads', 'readsMerged', 'sectorsRead', 'readMs', 'writes', 'writesMerged', 'sectorsWritten', 'writeMs', 'inFlight', 'ioMs', 'weightedIoMs'];
+
+/**
+ * The state of the disk, read from `proc` (woken watchdog, quire#1585): the kilobytes that wait to be written (`Dirty`) and that are being written (`Writeback`)
+ * of /proc/meminfo, and the counters of each device of /proc/diskstats, by the kernel's names for its fields. A source that cannot be read is the text `not available: why`.
+ */
+export function diskOf(proc = '/proc') {
+  let memory;
+  try {
+    const lines = readFileSync(`${proc}/meminfo`, 'utf8');
+    const kilobytes = (name) => Number(new RegExp(`^${name}:\\s+(\\d+) kB$`, 'm').exec(lines)[1]);
+    memory = { dirtyKb: kilobytes('Dirty'), writebackKb: kilobytes('Writeback') };
+  } catch (error) { memory = `not available: ${error.code || error.message}`; }
+  let devices;
+  try {
+    devices = {};
+    for (const line of readFileSync(`${proc}/diskstats`, 'utf8').trim().split('\n')) {
+      const [, , name, ...values] = line.trim().split(/\s+/);
+      devices[name] = Object.fromEntries(DISK_COUNTERS.map((counter, at) => [counter, Number(values[at])]));
+    }
+  } catch (error) { devices = `not available: ${error.code || error.message}`; }
+  return { memory, devices };
+}
+
+/** The disk over a stall (both from `diskOf`): what waited to be written before and after it, and, for each device that worked, its counters' change (`inFlight` is the count after). */
+export function diskDuring(before, after) {
+  if (typeof before.devices === 'string' || typeof after.devices === 'string') return { memory: { before: before.memory, after: after.memory }, devices: typeof after.devices === 'string' ? after.devices : before.devices };
+  const devices = {};
+  for (const [name, now] of Object.entries(after.devices)) {
+    const was = before.devices[name];
+    if (!was) continue; // a device that came during the stall has no count before it
+    const change = Object.fromEntries(DISK_COUNTERS.map((counter) => [counter, counter === 'inFlight' ? now.inFlight : now[counter] - was[counter]]));
+    if (Object.values(change).some((value) => value !== 0)) devices[name] = change;
+  }
+  return { memory: { before: before.memory, after: after.memory }, devices };
+}
+
 /**
  * What the kernel accumulated, read from `proc` (quire#909, keyword: host-stall): the `total=` microseconds of `some` and `full` of
  * /proc/pressure/{memory,io,cpu} (PSI, kernel 4.20 or later with CONFIG_PSI; a kernel before 5.13 has no `full` line for cpu), and from
@@ -169,7 +206,7 @@ export function activityOf(proc = '/proc') {
     }
     if (vmstat.pgmajfault === undefined) throw new Error('no pgmajfault line');
   } catch (error) { vmstat = `not available: ${error && error.code ? error.code : String(error && error.message || error)}`; }
-  return { steal: stealMs(proc), pressure, vmstat };
+  return { steal: stealMs(proc), pressure, vmstat, disk: diskOf(proc) };
 }
 
 /** What `after` accumulated over `before` (both from `activityOf`): microseconds of pressure and the vmstat counters' change. */
@@ -184,7 +221,7 @@ export function activityDuring(before, after) {
   let vmstat;
   if (typeof before.vmstat === 'string' || typeof after.vmstat === 'string') vmstat = typeof after.vmstat === 'string' ? after.vmstat : before.vmstat;
   else vmstat = Object.fromEntries(Object.keys(after.vmstat).filter((name) => name in before.vmstat).map((name) => [name, after.vmstat[name] - before.vmstat[name]]));
-  return { stealMsDuring: after.steal - before.steal, pressureDuringUs: pressureUs, vmstatDuring: vmstat };
+  return { stealMsDuring: after.steal - before.steal, pressureDuringUs: pressureUs, vmstatDuring: vmstat, diskDuring: diskDuring(before.disk, after.disk) };
 }
 
 /** The sentence that goes with a stall: memory reclaim when the memory pressure (some) covers most of the gap, else what was and was not seen. */
@@ -200,9 +237,11 @@ const run = (command, args, ms) => new Promise((resolve) => {
 });
 
 export class Watchdog {
-  constructor({ root, out, instance, proc = '/proc', sustainMs = SUSTAIN_MS, gapMs = GAP_MS, stacks = true, match = '--type=renderer\\b', ringDir = null, env = process.env, chown = chownSync, read = text }) {
+  constructor({ root, out, instance, proc = '/proc', sustainMs = SUSTAIN_MS, gapMs = GAP_MS, stacks = true, match = '--type=renderer\\b', ringDir = null, env = process.env, chown = chownSync, read = text, clock = () => performance.now() }) {
     // read: a file's text (a thread's syscall file is read with it, so a test can play what a sampled thread says read after read, keyword: flight recorder, quire#1427)
-    Object.assign(this, { root, out, instance, proc, sustainMs, gapMs, stacks, ringDir: ringDir || out, owner: ownerOf(env), chown, read });
+    // clock: the milliseconds the steps are timed on (woken watchdog, quire#1585)
+    Object.assign(this, { root, out, instance, proc, sustainMs, gapMs, stacks, ringDir: ringDir || out, owner: ownerOf(env), chown, read, clock });
+    this.steps = [];            // the synchronous steps since the last tick, with how long each held this process
     this.written = false;       // a file was written since own() last walked (owner)
     this.listed = '';           // the names in the output and the ring's directory at that walk
     this.walks = 0;
@@ -225,9 +264,18 @@ export class Watchdog {
     this.own(top || out);
   }
 
+  /** Runs a synchronous step (of an async one, what runs before its first await) and keeps its name and how long it held this process: a stall names them (woken watchdog, quire#1585). */
+  step(name, action) {
+    const from = this.clock();
+    try { return action(); } finally { this.steps.push({ step: name, ms: Math.round(this.clock() - from) }); }
+  }
+
   /** Gives the output and the ring's lock and segments (their directory) to the invoking user, so no file this run leaves is root's alone (owner). */
   own(path) {
-    if (!this.owner) return;
+    if (this.owner) this.step('output owner', () => this.giveOver(path));
+  }
+
+  giveOver(path) {
     const listing = this.listing();
     // owner: the whole tree is walked only when a file was written or a name came or went (compared by content, not by time)
     if (path === undefined && !this.written && listing === this.listed) return;
@@ -262,20 +310,22 @@ export class Watchdog {
    * is a stall of the machine or of this process; a wall clock that moved differently from the monotonic one is a jump of the clock.
    */
   tick(now, wall = Date.now()) {
-    const activity = activityOf(this.proc);
+    const steps = this.steps.sort((a, b) => b.ms - a.ms); // of the time up to this tick, the longest first
+    this.steps = [];
+    const activity = this.step('activity read', () => activityOf(this.proc));
     if (this.lastTick !== null) {
       if (now - this.lastTick - TICK_MS > this.gapMs) {
         const during = activityDuring(this.lastActivity, activity);
         const gapMs = now - this.lastTick - TICK_MS;
-        this.stalls.push({ at: new Date().toISOString(), gapMs, ...during, reading: stallReading(gapMs, during) });
+        this.stalls.push({ at: new Date().toISOString(), gapMs, ...during, steps, reading: stallReading(gapMs, during) });
         if (this.stalls.length > 100) this.stalls.shift();
-        try { writeFileSync(join(this.out, `host-stalls-${this.root}-${process.pid}.json`), JSON.stringify(this.stalls, null, 2)); this.written = true; } catch (error) { /* the output directory is gone */ }
+        try { this.step('stall write', () => writeFileSync(join(this.out, `host-stalls-${this.root}-${process.pid}.json`), JSON.stringify(this.stalls, null, 2))); this.written = true; } catch (error) { /* the output directory is gone */ }
         this.own();
       }
       const jump = (wall - this.lastWall) - (now - this.lastTick);
       if (Math.abs(jump) > CLOCK_JUMP_MS) {
         this.clockJumps.push({ at: new Date(wall).toISOString(), jumpMs: Math.round(jump) });
-        try { writeFileSync(join(this.out, `clock-jumps-${this.root}-${process.pid}.json`), JSON.stringify(this.clockJumps, null, 2)); this.written = true; } catch (error) { /* the output directory is gone */ }
+        try { this.step('clock jump write', () => writeFileSync(join(this.out, `clock-jumps-${this.root}-${process.pid}.json`), JSON.stringify(this.clockJumps, null, 2))); this.written = true; } catch (error) { /* the output directory is gone */ }
         this.own();
       }
     }
@@ -287,16 +337,16 @@ export class Watchdog {
   /** What the monitor reads: when this looked last, what the ring has taken, and what was seen. */
   heartbeat() {
     this.scans += 1;
-    const ring = this.instance ? tracefs.stats({ instance: this.instance }) : { unavailable: 'no ring' };
+    const ring = this.instance ? this.step('ring stats', () => tracefs.stats({ instance: this.instance })) : { unavailable: 'no ring' };
     const body = { at: Date.now(), pid: process.pid, scans: this.scans, ring, stalls: this.stalls.length, clockJumps: this.clockJumps.length, reports: this.count };
     // written whole or not at all: the monitor reads this file while it is written, and a half-written one must not look like a missing one
     try {
       const file = join(this.out, `heartbeat-${this.root}-${process.pid}.json`);
-      writeFileSync(`${file}.part`, JSON.stringify(body));
+      this.step('heartbeat write', () => writeFileSync(`${file}.part`, JSON.stringify(body)));
       // owner: only the file written is given over here; the rename keeps its owner, and the listing check in own() sees a new name
       const failed = [];
-      ownTree(`${file}.part`, this.owner, failed, this.chown);
-      renameSync(`${file}.part`, file);
+      this.step('heartbeat owner', () => ownTree(`${file}.part`, this.owner, failed, this.chown));
+      this.step('heartbeat rename', () => renameSync(`${file}.part`, file));
       this.own();
       this.noteFailures(failed);
     } catch (error) { /* the output directory is gone */ }
@@ -304,7 +354,9 @@ export class Watchdog {
   }
 
   /** One look at the tree; resolves with the reports it wrote (their file names). */
-  async scan(now) {
+  scan(now) { return this.step('scan', () => this.look(now)); }
+
+  async look(now) {
     const before = this.lastScan;
     this.lastScan = nowSeconds();
     const table = processTable(this.proc);
@@ -361,21 +413,21 @@ export class Watchdog {
       // the snapshot is read from the live ring, which goes on recording (ring snapshot), under the ring lock; the lock, the segments and the ring's file
       // are owned too, whatever the snapshot does (finally)
       const snapshotBegan = Date.now();
-      const kept = await tracefs.snapshot({ instance: this.instance, out: ring, lines: RING_LINES, dir: this.ringDir }).finally(() => { this.written = true; this.own(); });
+      const kept = await this.step('ring snapshot', () => tracefs.snapshot({ instance: this.instance, out: ring, lines: RING_LINES, dir: this.ringDir })).finally(() => { this.written = true; this.own(); });
       body.kernelRing = kept;
       const analysisBegan = Date.now();
       if (kept.file && futex) body.futex.ring = await futexAnalysis(ring, { address: futex.address, tid: pid }).catch((error) => ({ error: String(error && error.message || error) }));
       body.timings = { snapshotMs: analysisBegan - snapshotBegan, analysisMs: Date.now() - analysisBegan }; // the cost of keeping the whole ring (ring reach)
     } else body.kernelRing = { unavailable: 'no ring was started' };
     // written now and again with the stacks, which take up to STACK_MS: what is known is not held back by them
-    writeFileSync(join(this.out, `${name}.json`), JSON.stringify(body, null, 2));
+    this.step('report write', () => writeFileSync(join(this.out, `${name}.json`), JSON.stringify(body, null, 2)));
     this.written = true;
     this.own();
     if (this.stacks) {
       const stacks = await run('eu-stack', ['-p', String(pid), '-m', '-n', '40'], STACK_MS);
       body.userSpaceStacks = /#\d+\s/.test(stacks.stdout) ? stacks.stdout.slice(0, 20000) : `not available: ${stacks.error || stacks.stderr.slice(0, 200) || 'no frames'}`;
     }
-    writeFileSync(join(this.out, `${name}.json`), JSON.stringify(body, null, 2));
+    this.step('report write', () => writeFileSync(join(this.out, `${name}.json`), JSON.stringify(body, null, 2)));
     this.written = true;
     this.own();
     console.error(`[watchdog] ${body.reason}: ${name}.json`);
@@ -399,7 +451,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (busy) return;
     busy = true;
     try {
-      if (!processTable().has(root)) { clearInterval(ticker); clearInterval(scanner); clearInterval(beater); return; }
+      if (!dog.step('process table', () => processTable()).has(root)) { clearInterval(ticker); clearInterval(scanner); clearInterval(beater); return; }
       await dog.scan(performance.now() - origin);
     } catch (error) { console.error(`[watchdog] ${error && error.stack || error}`); } finally { busy = false; }
   }, SCAN_MS);

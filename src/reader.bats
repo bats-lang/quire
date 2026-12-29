@@ -819,17 +819,11 @@ val _content_count = ref<[count:nat] int count>(0)
    "t" and its number, apart from the content nodes' *)
 val _part_count = ref<[count:nat] int count>(0)
 
-(* Whether a content node has a box: an element, and not one that is not
-   drawn (display none, as a ruby's rp is, measures 0 by 0) *)
-fn _drawn {node:nat} (node: int node): bool =
-  if ~content_measure(node) then false
-  else $DR.get_measure_w() > 0 || $DR.get_measure_h() > 0
-
-(* The first of content nodes node to node + more that is drawn; -1 when
+(* The first of content nodes node to node + more that is drawn (content_measure: not-drawn); -1 when
    none is *)
 fun _first_drawn {node:nat}{more:nat} .<more>. (node: int node, more: int more): [found:int | found >= ~1; found < 0 || (found >= node && found < node + more)] int found =
   if more <= 0 then ~1
-  else if _drawn(node) then node
+  else if content_measure(node) then node
   else _first_drawn(node + 1, more - 1)
 
 (* Whether the node measured last starts before the page [low, high):
@@ -885,7 +879,7 @@ fun _first_on_or_after {low_node,high_node:nat | low_node <= high_node} .<high_n
 fun _last_drawn_before {node:nat}{more:nat} .<more>. (node: int node, more: int more): [found:int | found >= ~1] int found =
   if node <= 0 then ~1
   else if more <= 0 then ~1
-  else if _drawn(node - 1) then node - 1
+  else if content_measure(node - 1) then node - 1
   else _last_drawn_before(node - 1, more - 1)
 
 (* The content node the page shown starts with (its number), or -1: the
@@ -9283,6 +9277,11 @@ fn _page_left (): void = let
   val () = !_facing_owed := false
   val () = _chapter_leave()
 in !_shown_generation := _load_begin() end
+
+(* Whether the page is the book opened's: a book that was in the page and is opened again keeps its page (a page turned in it is shown), another
+   book's page is the one before until a load shows the first chapter (keyword: load-superseded, quire#1573) *)
+#pub fun reader_book_shown (): bool
+implement reader_book_shown () = _page_of_book()
 
 (* The book in the page is left, for another or for the library: so are the openings before it, whose next number is answered (quire#1541) *)
 fn _book_left (): int = let

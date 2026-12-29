@@ -20,7 +20,7 @@ import * as tracefs from './flight-tracefs.js';
 
 export const INSTANCE_VARIABLE = 'QUIRE_FLIGHT_INSTANCE';
 const ROOT_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'flight-tracefs.js');
-const ROOT_MS = 60000;
+export const ROOT_MS = 60000;
 export const TRACE_END_MS = 15000; // for Chrome to answer `Tracing.end` (a command of the DevTools protocol)
 // For `Tracing.tracingComplete` after it: an event Chrome always sends, so the wait is for Chrome, not a guess at its speed. A renderer in a group stop (the
 // frozen renderer this recorder exists for) hands over nothing, and Chrome gives up on it by its own timeout of 5 s before it exports the ring (measured: 5.1 s
@@ -52,17 +52,20 @@ export function wanted(env = process.env) {
 // whole ring and its time follows the ring's size and the machine's load (run 49016302957: 3.9M events at load 14 on 4 cores ran past 60 s and was killed, so its
 // capture had no kernel ring); every step of it ends by itself (its readers are ended on every outcome, "ring readers"; a lock held by a live holder is waited for and a dead
 // holder's is taken). start, stop, stats, state, pause, resume and silence write or read a few tracefs files. readmem and readsyscall read /proc/<pid>/mem and
-// /proc/<pid>/syscall of a renderer that is frozen, and a read of a process in an uninterruptible state may never return: they keep ROOT_MS.
-export const rootLimit = (op) => (['readmem', 'readsyscall'].includes(op) ? ROOT_MS : null);
-// clock: a root step has a limit only where rootLimit(op) says so (readmem and readsyscall read a frozen renderer); every other step has none and ends with its process
-export const rootOptions = (op) => ({ ...(rootLimit(op) === null ? {} : { timeout: rootLimit(op), killSignal: 'SIGKILL' }), maxBuffer: 1 << 20, encoding: 'utf8' });
+// /proc/<pid>/syscall of a renderer that is frozen, and a read of a process in an uninterruptible state may never return: they keep ROOT_MS, as readblock does (the watchdog's).
+export const rootLimit = (op) => (['readmem', 'readsyscall', 'readblock'].includes(op) ? ROOT_MS : null);
+// clock: a root step has a limit only where rootLimit(op) says so (readmem and readsyscall read a frozen renderer, readblock a blocked watchdog); every other step has none and ends with its process
+export const rootOptions = (op, limitMs = rootLimit(op)) => ({ ...(limitMs === null ? {} : { timeout: limitMs, killSignal: 'SIGKILL' }), maxBuffer: 1 << 20, encoding: 'utf8' });
 
-function asRoot(op, args) {
-  if (isRoot) return Promise.resolve(tracefs[op](args));
+// `limitMs` is a caller's own limit of the step: the step is then a process of its own for a root runner too, since no timer of this process ends an open(2) made in it
+function asRoot(op, args, limitMs = null) {
+  if (isRoot && limitMs === null) return Promise.resolve(tracefs[op](args));
   // clock: the sudo step of the recorder (it runs outside any test): readmem and readsyscall read a frozen renderer and may never answer, so rootLimit gives them ROOT_MS; every other step ends with its process
   return new Promise((resolve) => {
     // clock: the sudo call of the promise above: readmem and readsyscall have ROOT_MS, every other step ends with its process
-    execFile('sudo', ['-n', process.execPath, ROOT_SCRIPT, op, JSON.stringify(args)], rootOptions(op), (error, stdout, stderr) => {
+    const [command, ...before] = isRoot ? [process.execPath] : ['sudo', '-n', process.execPath];
+    // clock: the same call: the caller's limit when it gives one (the end of the run, `fatal`), else rootLimit's
+    execFile(command, [...before, ROOT_SCRIPT, op, JSON.stringify(args)], rootOptions(op, limitMs ?? rootLimit(op)), (error, stdout, stderr) => {
       // what the root step said on stderr is said here as it is by the in-process path of a root runner: the runner on CI is not root
       if (stderr) process.stderr.write(String(stderr));
       const last = String(stdout).trim().split('\n').pop();
@@ -101,15 +104,15 @@ export const REACH_SLACK_S = 0.5;
  * stops nothing, so a freeze that begins in another worker while this one reads is in the ring.
  * The answer has `reach` (the red's time, the last event's time, whether the file reaches the red).
  * `clock` is the time the red is taken at, in the ring's seconds (a test of a ring a fault stopped gives a clock later than the
- * ring's last event, so that no time is waited for the gap, quire#985).
+ * ring's last event, so that no time is waited for the gap, quire#985). `limitMs` ends the snapshot's process (the end of the run gives one, `fatal`).
  */
-export async function keepKernel(out, env = process.env, clock = nowSeconds) {
+export async function keepKernel(out, env = process.env, clock = nowSeconds, limitMs = null) {
   const instance = env[INSTANCE_VARIABLE];
   if (!instance) return { unavailable: wanted(env) ? 'the kernel ring did not start (no tracefs, or sudo refused: see the run\'s first lines)' : 'not recording (neither CI nor QUIRE_FLIGHT=1, or QUIRE_NO_RECORDER)' };
   const dir = env[OUT_VARIABLE];
   const redAt = clock();
   let kept;
-  try { kept = await asRoot('snapshot', { instance, out, dir }); } catch (error) { kept = { error: String((error && error.message) || error) }; }
+  try { kept = await asRoot('snapshot', { instance, out, dir }, limitMs); } catch (error) { kept = { error: String((error && error.message) || error) }; }
   if (kept.file) {
     try { kept.bytes = statSync(kept.file).size; } catch (gone) { /* kept.file is not there */ }
     const lastAt = typeof kept.lastAt === 'number' ? kept.lastAt : null;
@@ -122,7 +125,7 @@ export async function keepKernel(out, env = process.env, clock = nowSeconds) {
 
 export const OUT_VARIABLE = 'QUIRE_FLIGHT_OUT';
 // clock: a browser's Tracing.end and its completion may never answer from a frozen renderer: TRACE_END_MS and TRACE_COMPLETE_MS end the wait (the recorder's own, outside any test)
-const within = (promise, ms) => new Promise((resolve) => {
+export const within = (promise, ms) => new Promise((resolve) => {
   // clock: the limit of a browser's Tracing step that may never answer from a frozen renderer (see above); the recorder's own, outside any test
   const timer = setTimeout(() => resolve({ timedOut: true }), ms);
   promise.then((value) => { clearTimeout(timer); resolve({ value }); }, (error) => { clearTimeout(timer); resolve({ error: String((error && error.message) || error) }); });
@@ -224,6 +227,9 @@ export function readMemory(pid, address, length = 64) { return asRoot('readmem',
 
 /** The system call the main thread of a process is in (root reads /proc/<pid>/task/<pid>/syscall): { syscall: '202 0xaddress 0x189 ...' } or { error }. */
 export function readSyscall(pid) { return asRoot('readsyscall', { pid }); }
+
+/** Where a process is in the kernel right now, read as root: { state, wchan, syscall, stack } or { error } (woken watchdog, quire#1585). */
+export function readBlock(pid) { return asRoot('readblock', { pid }); }
 
 // FUTEX_WAIT 0, WAKE 1, REQUEUE 3, WAKE_OP 5, WAIT_BITSET 9, WAKE_BITSET 10 (flags 0x80 private and 0x100 realtime are masked off)
 const FUTEX_WAITS = new Set([0, 9, 11, 13]);

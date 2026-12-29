@@ -5,7 +5,7 @@
 // the same paragraph, and an app killed after each opens at it.
 
 import { test, expect, onAndroid } from './fixtures.js';
-import { start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters, clockNow, pauseClock, marks, selectText, selectionButton, showChrome, rawMouse, jumpBack, alertsKept, holdFrame, resizeFrameHeld } from './helpers.js';
+import { start, clickControl, dialog, epubFile, importFiles, openBook, pageShown, card, placeChanged, toLibrary, bookPage, place, chapters, openReadingSettings, readingSettings, fixedLayoutBook, readFixed, fixedPlace, japaneseChapters, clockNow, pauseClock, marks, selectText, selectionButton, showChrome, rawMouse, jumpBack, alertsKept, control, cards, holdFrame, resizeFrameHeld } from './helpers.js';
 import { launch, relaunch, rested, settled, chapterShown, nextChapter } from './relaunch.js';
 import { styledLong } from './book-css-books.js';
 import { legacyLibrary, store, put, forgetRecords, syncEnded, reloadSettled } from './legacy-library.js';
@@ -685,6 +685,80 @@ for (const [label, title] of [
     });
   }
 }
+
+// quire#1573, keyword: load-superseded: the opening of a book is a load like a jump's. A jump to a chapter that cannot be read, kept (a Contents entry),
+// made while the opening's first chapter is read, takes the opening's place and fails with nothing of the book in the page: the opening ends as its
+// own failure does, in the library, not as one a later jump took the place of. The opening's read is held until the jump has failed
+test('a jump to a chapter that cannot be read, made while a book opens, takes the reader to the library as the opening failing does', async ({ page }) => {
+  const errors = await start(page);
+  const [first, second, third] = chapters(3, 40);
+  const opts = {
+    title: 'Opening Overtaken', author: 'Stability', storeChapters: false,
+    rawChapters: [{ body: part('slow', 'Slow first') + first.body }, second, third], damagedChapters: [3],
+    toc: ['First', 'Second', 'Third'].map((label, k) => ({ label, href: `chapter${k + 1}.xhtml` })),
+  };
+  await importFiles(page, [epubFile(opts)], 1);
+  await timersDrained(page);
+  await alertsKept(page);
+  const loads = await holdTexts(page, ['Slow first']);
+  await card(page, opts.title).click();
+  await loads.held('Slow first');
+  await clickControl(page, 'Contents');
+  await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Third', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.saidAlerts.length)).toBeGreaterThan(0);
+  await loads.letGo('Slow first');
+  await expect(cards(page).first()).toBeVisible();
+  await expect(control(page, 'Previous page')).toBeHidden();
+  expect((await page.evaluate(() => window.saidAlerts)).join(), 'the chapter that could not be read is named').toContain('Chapter 3');
+  expect(errors).toEqual([]);
+});
+
+// the other order: the opening's read ends while the failing jump's is still under way (its damaged data held until the browser's refusal is
+// let go), so the opening ends first and the jump's failure is the last word on a page that is no book's
+test('a jump to a chapter that cannot be read, still read when the book\'s opening ends, takes the reader to the library once it fails', async ({ page }) => {
+  await page.addInitScript(() => {
+    const Real = window.DecompressionStream;
+    window.damaged = { held: 0 };
+    const gate = new Promise(resolve => { window.damaged.release = resolve; });
+    window.DecompressionStream = function (format) {
+      const real = new Real(format);
+      const reader = real.readable.getReader();
+      const readable = new ReadableStream({ async pull(controller) {
+        const { done, value } = await reader.read().catch(async error => {
+          window.damaged.held++;
+          await gate;
+          throw error;
+        });
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } });
+      return { writable: real.writable, readable };
+    };
+  });
+  const errors = await start(page);
+  const [first, second, third] = chapters(3, 40);
+  const opts = {
+    title: 'Opening Ends First', author: 'Stability', storeChapters: false,
+    rawChapters: [{ body: part('slow', 'Slow first') + first.body }, second, third], damagedChapters: [3],
+    toc: ['First', 'Second', 'Third'].map((label, k) => ({ label, href: `chapter${k + 1}.xhtml` })),
+  };
+  await importFiles(page, [epubFile(opts)], 1);
+  await timersDrained(page);
+  await alertsKept(page);
+  const loads = await holdTexts(page, ['Slow first']);
+  await card(page, opts.title).click();
+  await loads.held('Slow first');
+  await clickControl(page, 'Contents');
+  await dialog(page, 'Contents').getByRole('tabpanel', { name: 'Contents' }).getByRole('button', { name: 'Third', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.damaged.held)).toBe(1);
+  // letGo answers once the opening's read has been delivered and its chain has ended, the jump's damaged data still held: the opening ends first
+  await loads.letGo('Slow first');
+  await page.evaluate(() => window.damaged.release());
+  await expect(cards(page).first()).toBeVisible();
+  await expect(control(page, 'Previous page')).toBeHidden();
+  expect((await page.evaluate(() => window.saidAlerts)).join(), 'the chapter that could not be read is named').toContain('Chapter 3');
+  expect(errors).toEqual([]);
+});
 
 // quire#1570, keyword: load-superseded: what the reader did while the style sheet of a jump's chapter was read is kept when a later jump fails
 /** The damaged book opened, with every text of the banner kept from then on */

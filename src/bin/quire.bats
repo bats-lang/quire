@@ -788,18 +788,29 @@ fn _pending_jump (place: opening_place): void =
   | ~PlaceLeft() => ()
   | ~PlaceIn(chapter, node) => if chapter >= 0 then reader_jump_to(chapter, 0, node) else ()
 
-fn _opened_checked (place: opening_place, result: opened): void = let
+(* A book's opening that ended with no chapter of the book in the page: the library, and the notice of the chapter asked for *)
+fn _opening_failed (): void = let
+  val () = (if _in_reader() then _show_library() else ())
+in notice_say_part(reader_chapter_asked()) end
+
+fn _opened_checked (number: int, place: opening_place, result: opened): void = let
   val () = !_opening_pending := !_opening_pending - 1
 in
   case+ result of
   | OpenedShown() => _pending_jump(place)
   | OpenedInLibrary() => _opening_place_free(place)
   (* the words screen's Go to is not for the jump that took its place *)
-  | OpenedSuperseded() => _opening_place_free(place)
+  | OpenedSuperseded() => let
+    val () = _opening_place_free(place)
+  in
+    (* a jump that took the opening's place and failed, nothing of the book in the page then, ends the opening as its own failure does
+       (keyword: load-superseded, quire#1573); a later opening, or the library gone back to, has its own end *)
+    $P.finish<Int>(reader_jump_landed(), llam(_) =>
+      if (if opening_stands(number) then (if _in_reader() then ~reader_book_shown() else false) else false) then _opening_failed() else ())
+  end
   | OpenedNotShown() => let
     val () = _opening_place_free(place)
-    val () = (if _in_reader() then _show_library() else ())
-  in notice_say_part(reader_chapter_asked()) end
+  in _opening_failed() end
 end
 
 (* A stored book's reopen that failed for a cause of its own: the library, with the notice of that cause (quire#1448) *)
@@ -889,11 +900,11 @@ fn _open_book {book:int} (book: int book, cause: opening_cause, place: opening_p
     in
       if open_key_get() = key then
         $P.finish<opened>(_opened_at(id_high, id_low, chapter, page, pages, anchor, unread), llam(result) =>
-          _opened_checked(place, result))
+          _opened_checked(number, place, result))
       else
         $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(number, key, id_high, id_low), llam(opening) =>
           _reopen_answered(opening, id_high, id_low, chapter, page, pages, anchor, unread)), llam(result) =>
-          _opened_checked(place, result))
+          _opened_checked(number, place, result))
     end
 
 (* Where a file handed to the app from outside it (an intent) is: none
