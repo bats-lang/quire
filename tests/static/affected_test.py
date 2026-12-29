@@ -1242,6 +1242,28 @@ class E2eBalance(unittest.TestCase):
         self.assertEqual(self.module().listed_tests(report), {'a.spec.js': 3})
 
 
+class E2eBalanceMinutes(unittest.TestCase):
+    """quire#1591 (keyword: e2e balance): the limit is a group's predicted minutes, not its share, so groups that are level and slow fail."""
+
+    LOAD = {'tests': 279, 'parallel': 2330, 'serial': 0}  # load-superseded.spec.js, and below pathological.spec.js, as recorded at 36fd9431
+
+    def recorded(self, others):
+        """The perf group of 36fd9431 as recorded there, beside nine groups of `others` seconds each."""
+        names = [f's{number}.spec.js' for number in range(1, 10)]
+        specs = {name: {'tests': 10, 'parallel': 0, 'serial': others} for name in names}
+        specs.update({'pathological.spec.js': {'tests': 48, 'parallel': 238, 'serial': 548}, 'load-superseded.spec.js': self.LOAD})
+        groups = {f'g{number}': [name] for number, name in enumerate(names, 1)}
+        return {'e2e': {**groups, 'perf': ['pathological.spec.js', 'load-superseded.spec.js']}}, {'job': 124, 'steps': {}, 'specs': specs}
+
+    def test_the_perf_group_that_took_over_twenty_minutes_is_named(self):
+        found = E2eBalance.module().balance_problems(*self.recorded(915), {})
+        self.assertEqual([problem.split(':')[0] for problem in found],
+                         ['e2e group perf is predicted to take 21.90 minutes, over the 20 minutes one group may take'])
+
+    def test_ten_groups_that_are_level_and_slow_are_all_named(self):
+        self.assertEqual(len(E2eBalance.module().balance_problems(*self.recorded(1190), {})), 10)
+
+
 class E2eBalanceListed(unittest.TestCase):
     """quire#1577 (keyword: e2e balance): `balance`, `local` and CI's e2e step weigh the groups by the same listed test counts."""
 
