@@ -686,3 +686,38 @@ test('an opening of another book shows it at its place, a jump in the book befor
   expect(errors).toEqual([]);
 });
 
+
+// the chapter in the page is the reader's until another's text is read, so a later jump that fails takes none of its style sheets and fonts from
+// it. The first sheet read is held until the jump has failed; the chapter opened with nothing held says how it looks whole
+test('a chapter has its style sheets and fonts after a jump to a chapter that cannot be read, made while they are read', async ({ page }) => {
+  await start(page);
+  const opts = { ...sheetBook('Sheets After Damage', {}, [
+    { name: 'marker.ttf', mediaType: 'font/ttf', data: markerFont, store: true },
+    { name: 'face.css', mediaType: 'text/css', data: Buffer.from('@font-face { font-family: "Marker"; src: url(marker.ttf) }\np { font-family: "Marker", serif; text-transform: uppercase }\n') },
+  ]), damagedChapters: [3] };
+  opts.rawChapters[1].head += '<link rel="stylesheet" type="text/css" href="face.css"/>';
+  await importFiles(page, [epubFile(opts)], 1);
+  await openBook(page, opts.title);
+  await timersDrained(page);
+  await alertsKept(page);
+  // a book's face has a family of its container's, which begins with book-
+  const look = () => bookPage(page).getByText('Deep in the second').evaluate(text => {
+    const { color, textTransform } = getComputedStyle(text);
+    const faces = [...document.fonts].filter(face => face.family.replace(/["']/g, '').startsWith('book-'));
+    return { color, textTransform, faces: faces.length };
+  });
+  const whole = { color: 'rgb(18, 52, 86)', textTransform: 'uppercase', faces: 1 };
+  await jumpTo(page, 'Second part');
+  await expect.poll(look, { message: 'the chapter opened with nothing held' }).toEqual(whole);
+  await jumpTo(page, 'First');
+  await expect.poll(() => onScreen(page, 'Para 1.0 ')).toBe(true);
+  await timersDrained(page);
+  const loads = await holdTexts(page, ['Slow second']);
+  await jumpTo(page, 'Second part');
+  await loads.held('Slow second');
+  await jumpTo(page, 'Third');
+  await expect.poll(async () => (await alertsSaid(page)).join()).toContain('Chapter 3 of this book could not be read');
+  await loads.letGo('Slow second');
+  expect(await onScreen(page, 'Deep in the second'), 'the chapter in the page').toBe(true);
+  await expect.poll(look, { message: 'the chapter whose sheets were read as the jump failed' }).toEqual(whole);
+});
