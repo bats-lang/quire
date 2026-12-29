@@ -31,7 +31,7 @@ jobs:
           fetch-depth: 2
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@49ba3f7602bc80f6b299652b709852f175e13c60 # bats main 49ba3f7
+        uses: bats-lang/bats/.github/actions/setup@8c4706c8ba4d150dd94603c4ec4ae06d3d9c5e6a # bats main 8c4706c
 
       - name: Build the job clock command
         working-directory: tools/job-clock

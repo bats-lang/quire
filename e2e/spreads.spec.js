@@ -12,7 +12,7 @@ import {
 } from './helpers.js';
 import { mediaBooks } from './media-books.js';
 import { solidPng } from './create-epub.js';
-import { holdTexts, markedSheet, timersDrained } from './quiet.js';
+import { holdDamaged, holdTexts, markedSheet, timersDrained } from './quiet.js';
 import { goToResult, searchFor } from './pathological-steps.js';
 
 const LANDSCAPE = { width: 1024, height: 768 };
@@ -462,29 +462,6 @@ test('a picture of the page beside that is read after the reader has turned on i
   expect(errors).toEqual([]);
 });
 
-/** Damaged data is held once the browser finds it cannot be read, and the app is told after window.damaged.release(); before start */
-async function holdDamaged(page) {
-  await page.addInitScript(() => {
-    const Real = window.DecompressionStream;
-    window.damaged = { held: 0 };
-    const gate = new Promise(resolve => { window.damaged.release = resolve; });
-    window.DecompressionStream = function (format) {
-      const real = new Real(format);
-      const reader = real.readable.getReader();
-      const readable = new ReadableStream({ async pull(controller) {
-        const { done, value } = await reader.read().catch(async error => {
-          window.damaged.held++;
-          await gate;
-          throw error;
-        });
-        if (done) controller.close();
-        else controller.enqueue(value);
-      } });
-      return { writable: real.writable, readable };
-    };
-  });
-}
-
 /** The words a page of damagedBook has for holdTexts to hold it by */
 const wordsOf = number => `Words of page ${number}.`;
 
@@ -514,7 +491,7 @@ for (const { how, from, failing, jump, sides } of [
 ]) {
   test(`a jump that fails, by ${how}, leaves the page put in a spread meanwhile with both its sides`, async ({ page }) => {
     await page.setViewportSize(PORTRAIT);
-    await holdDamaged(page);
+    await page.addInitScript(holdDamaged);
     const errors = await start(page);
     await readFixed(page, damagedBook(failing));
     for (let number = 2; number <= from; number++) {
@@ -534,7 +511,7 @@ for (const { how, from, failing, jump, sides } of [
 
 test('a jump that fails from a spread keeps both its sides as they were', async ({ page }) => {
   await page.setViewportSize(LANDSCAPE);
-  await holdDamaged(page);
+  await page.addInitScript(holdDamaged);
   const errors = await start(page);
   await readFixed(page, damagedBook(6));
   await page.keyboard.press('ArrowRight');
@@ -553,7 +530,7 @@ test('a jump that fails from a spread keeps both its sides as they were', async 
 /** Page 2 alone, and what is read from now on held by the pages' words */
 async function besideOwed(page, damaged, held) {
   await page.setViewportSize(PORTRAIT);
-  await holdDamaged(page);
+  await page.addInitScript(holdDamaged);
   const errors = await start(page);
   await readFixed(page, damagedBook(damaged));
   await turnOn(page);
@@ -729,7 +706,7 @@ test('a page beside that cannot be read leaves its side blank, read once, whatev
 for (const failsFirst of [true, false]) {
   test(`a jump that fails, made while the style sheet of the page turned to is read, leaves both sides, the ${failsFirst ? 'failure' : 'sheet'} first`, async ({ page }) => {
     await page.setViewportSize(LANDSCAPE);
-    await holdDamaged(page);
+    await page.addInitScript(holdDamaged);
     const errors = await start(page);
     const sheet = markedSheet('second.css', 'Slow second');
     const opts = damagedBook(6);

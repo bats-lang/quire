@@ -387,6 +387,12 @@ export function readsyscall({ pid }) {
   try { return { syscall: readFileSync(`/proc/${Number(pid)}/task/${Number(pid)}/syscall`, 'utf8').trim() }; } catch (error) { return { error: String((error && error.code) || (error && error.message) || error) }; }
 }
 
+/** Where process `pid` is in the kernel right now (root reads it): { state, wchan, syscall, stack }, each its file's text or `not available: why` (woken watchdog, quire#1585). */
+export function readblock({ pid, proc = '/proc' }) {
+  const read = (name) => { try { return readFileSync(`${proc}/${Number(pid)}/${name}`, 'utf8').trim(); } catch (error) { return `not available: ${error.code}`; } };
+  return { state: read('stat').replace(/^.*\) (\S+) .*$/s, '$1'), wchan: read('wchan'), syscall: read('syscall'), stack: read('stack') };
+}
+
 /** How many events the ring has taken so far, and whether it records: the heartbeat's reading. { on, written } or { error }. */
 export function stats({ instance }) {
   try {
@@ -417,7 +423,7 @@ export function state({ instance }) {
   try { return { on: readFileSync(`${instance}/tracing_on`, 'utf8').trim() }; } catch (error) { return { error: String((error && error.code) || error) }; }
 }
 
-const ops = { start, pause, snapshot, stop, readmem, readsyscall, resume, state, stats, silence };
+const ops = { start, pause, snapshot, stop, readmem, readsyscall, readblock, resume, state, stats, silence };
 
 // `sudo -n node flight-tracefs.js <op> <json>`: the answer is one line of JSON
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
