@@ -504,8 +504,9 @@ test('sync carries the list: a word, its state and its deletion, by the latest c
   await b.context.close();
 });
 
-test('the list is shared as a CSV file: word, sentence, book and language, quoted', async ({ page }, testInfo) => {
-  if (testInfo.project.name === 'android') await page.addInitScript(() => { delete Navigator.prototype.share; delete navigator.share; });
+/** Keeps what the page shares, for sharedCsv: the files navigator.share is given, or in the app the calls of its plugins */
+async function keepShares(page, testInfo) {
+  if (onAndroid(testInfo)) await page.addInitScript(() => { delete Navigator.prototype.share; delete navigator.share; });
   else await page.addInitScript(() => {
     window.shared = [];
     navigator.canShare = d => !!d.files;
@@ -514,6 +515,31 @@ test('the list is shared as a CSV file: word, sentence, book and language, quote
       window.shared.push({ text: d.text, files });
     };
   });
+}
+
+const pluginCalls = (page, plugin) => page.evaluate(name => window.__android.calls.filter(c => c.plugin === name), plugin);
+
+/** The shares the app made of the CSV file (a backup is shared too) */
+const csvShares = async page => (await pluginCalls(page, 'Share')).filter(c => c.options.title === 'quire-words.csv');
+
+/** How many times the page has shared the CSV file */
+const sharesMade = async (page, testInfo) => (onAndroid(testInfo) ? (await csvShares(page)).length : page.evaluate(() => window.shared.length));
+
+/** The text of the CSV file the page shared */
+async function sharedCsv(page, testInfo) {
+  if (onAndroid(testInfo)) {
+    const written = (await pluginCalls(page, 'Filesystem')).find(c => c.method === 'writeFile' && c.options.path === 'quire-words.csv');
+    expect(written.options.directory).toBe('CACHE');
+    expect((await csvShares(page))[0].options).toEqual({ title: 'quire-words.csv', files: ['file:///quire-words.csv'] });
+    return Buffer.from(written.options.data, 'base64').toString();
+  }
+  const [file] = await page.evaluate(() => window.shared[0].files);
+  expect(file).toMatchObject({ name: 'quire-words.csv', type: 'text/csv' });
+  return file.text;
+}
+
+test('the list is shared as a CSV file: word, sentence, book and language, quoted', async ({ page }, testInfo) => {
+  await keepShares(page, testInfo);
   await start(page);
   await importDictionary(page, english, 'en');
   await readBook(page, novel('Vocabulary "Ten"'));
@@ -522,20 +548,8 @@ test('the list is shared as a CSV file: word, sentence, book and language, quote
   await toLibrary(page);
   await openWords(page);
   await wordsScreen(page).getByRole('button', { name: 'Share as CSV' }).click();
-  let csv;
-  if (testInfo.project.name === 'android') {
-    const calls = plugin => page.evaluate(name => window.__android.calls.filter(c => c.plugin === name), plugin);
-    await expect.poll(async () => (await calls('Share')).length).toBe(1);
-    const written = (await calls('Filesystem')).find(c => c.method === 'writeFile' && c.options.path === 'quire-words.csv');
-    expect(written.options.directory).toBe('CACHE');
-    expect((await calls('Share'))[0].options).toEqual({ title: 'quire-words.csv', files: ['file:///quire-words.csv'] });
-    csv = Buffer.from(written.options.data, 'base64').toString();
-  } else {
-    await expect.poll(() => page.evaluate(() => window.shared.length)).toBe(1);
-    const [file] = await page.evaluate(() => window.shared[0].files);
-    expect(file).toMatchObject({ name: 'quire-words.csv', type: 'text/csv' });
-    csv = file.text;
-  }
+  await expect.poll(() => sharesMade(page, testInfo)).toBe(1);
+  const csv = await sharedCsv(page, testInfo);
   const lines = csv.trimEnd().split('\n');
   expect(lines[0]).toBe('word,sentence,book,language');
   expect(lines.slice(1).sort()).toEqual([
@@ -674,6 +688,94 @@ test('when 10000 words are kept a new word is not kept, and the reader is told w
   const backup = JSON.parse(await exportedBackup(page));
   expect(backup.words.length).toBe(10000);
   expect(backup.words.some(w => w.word === 'Ephemeral')).toBe(false);
+});
+
+/** From `window.stackTaken = true` on, the app is entered with three fifths of the page's stack in use: frames are taken until the stack
+    is full, and the app is called from the one three fifths down, whatever a frame's size is. How much stack the app's own frames take
+    depends on how V8 has compiled it, so a stack that grows with the words overflowed in some runs only (quire#1527). No more than three
+    fifths: bridge writes a file as base64 with 32768 arguments in one call, a quarter of the stack whatever the words are */
+async function takeStack(page) {
+  await page.addInitScript(() => {
+    const instantiate = WebAssembly.instantiate;
+    let entered = false;
+    const enter = (level, call) => {
+      let deepest = level;
+      try { deepest = enter(level + 1, call); } catch (error) { if (!(error instanceof RangeError) || call.made) throw error; }
+      if (!call.made && level <= deepest * 3 / 5) { call.made = true; call.answer = call.run(); }
+      return deepest;
+    };
+    const wrapped = exported => (...given) => {
+      if (!window.stackTaken || entered) return exported(...given);
+      entered = true;
+      const call = { made: false, answer: undefined, run: () => exported(...given) };
+      try { enter(1, call); } finally { entered = false; }
+      return call.answer;
+    };
+    WebAssembly.instantiate = async (...given) => {
+      const { module, instance } = await instantiate.apply(WebAssembly, given);
+      const exports = Object.fromEntries(Object.entries(instance.exports).map(([name, value]) => [name, typeof value === 'function' ? wrapped(value) : value]));
+      return { module, instance: { exports } };
+    };
+  });
+}
+
+// the most words the store holds: the words are sorted and written in a stack that does not grow with their count (quire#1527)
+test('10000 words are shared as a CSV file: a row for each, the newest first', async ({ page }, testInfo) => {
+  test.setTimeout(600000);
+  await keepShares(page, testInfo);
+  await takeStack(page);
+  const errors = await start(page);
+  const slow = expect.configure({ timeout: 200000 });
+  const count = 10000;
+  const after = i => (i * 7) % count; // 7 shares no factor with count: each word at a minute of its own, in an order the store does not have
+  await restoreWords(page, wordsBackup(count, 'shared', after), slow);
+  await expect(() => wordsHeld(page, count)).toPass({ timeout: 400000, intervals: [20000] });
+  await openWords(page);
+  await expect(wordsScreen(page).getByRole('status')).toHaveText(wordsDue(count), { timeout: 180000 });
+  await page.evaluate(() => { window.stackTaken = true; });
+  await wordsScreen(page).getByRole('button', { name: 'Share as CSV' }).click();
+  await expect.poll(async () => errors.length > 0 || await sharesMade(page, testInfo) > 0, { message: 'the file is shared, or the page has failed', timeout: 180000 }).toBe(true);
+  expect(errors).toEqual([]);
+  const [header, ...rows] = (await sharedCsv(page, testInfo)).trimEnd().split('\n');
+  expect(header).toBe('word,sentence,book,language');
+  expect(rows.length).toBe(count);
+  const newestFirst = Array.from({ length: count }, (_, i) => i).sort((one, other) => after(other) - after(one));
+  const expected = newestFirst.map(i => `"shared${i}","A sentence with shared${i} in it.","A book not in your library","en"`);
+  const wrong = rows.findIndex((given, place) => given !== expected[place]); // one row said, not 10000
+  expect({ wrong, row: rows[wrong] }).toEqual({ wrong: -1, row: undefined });
+});
+
+// the other tasks over every word kept, in the same stack: the restore, the backup, the start, Review and the sync's merge (quire#1527)
+test('10000 words are restored, backed up, read at the start, reviewed and synced', async ({ page }) => {
+  test.setTimeout(600000);
+  const store = stores.webdav;
+  const server = store.make();
+  await page.context().route('**/dav/books/quire-sync.json', server.handle);
+  await takeStack(page);
+  await page.addInitScript(() => { window.stackTaken = true; });
+  const errors = await start(page);
+  const slow = expect.configure({ timeout: 200000 });
+  const count = 10000;
+  const backup = wordsBackup(count, 'every');
+  await store.join({ page });
+  await restoreWords(page, backup, slow);
+  // a page that has failed is said at once, not waited for
+  await expect(async () => { if (unexpected({ errors }).length === 0) await wordsHeld(page, count); }).toPass({ timeout: 400000, intervals: [20000] });
+  expect(unexpected({ errors })).toEqual([]);
+  await reload(page);
+  await expect(libraryShown(page)).toBeVisible();
+  await openWords(page);
+  await wordsScreen(page).getByRole('button', { name: 'Review', exact: true }).click();
+  await slow(reviewScreen(page).getByRole('status')).toHaveText(`${count} words are due`);
+  await reviewScreen(page).getByRole('button', { name: 'Back' }).click();
+  await closeWords(page);
+  // the store's file with the first and the last word only: one of the two is found after every other word kept here
+  const words = JSON.parse(backup).words;
+  server.body = JSON.stringify({ ...server.json(), words: [words[0], words.at(-1)] });
+  await sync(store, server, { page }, slow);
+  const ids = of => of.map(word => word.id).sort();
+  expect(ids(server.json().words)).toEqual(ids(words));
+  expect(unexpected({ errors })).toEqual([]);
 });
 
 /** The words one task of the page lists: no more than the screen draws */

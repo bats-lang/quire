@@ -242,13 +242,21 @@ fun _books_at {count:nat} .<count>. (list: !books(count), place: int): @(Int, In
   | BooksNil() => @(~1, ~1)
   | BooksCons(high, low, rest) => if place <= 0 then @(high, low) else _books_at(rest, place - 1)
 
-(* list with the book added at its end, when it is not there (keyword: vocabulary) *)
-fun _books_add {count:nat} .<count>. (list: books(count), high: Int, low: Int): [total:nat] books(total) =
+(* list with the book added at its end, when it is not there: a tail call for each book, so the stack does not grow with their count (keyword: vocabulary, quire#1527) *)
+fun _books_append {count:nat} .<count>. (list: &books(count) >> books(total), high: Int, low: Int): #[total:nat] void =
   case+ list of
-  | ~BooksNil() => BooksCons(high, low, BooksNil())
-  | ~BooksCons(book_high, book_low, rest) =>
-    if book_high = high then (if book_low = low then BooksCons(book_high, book_low, rest) else BooksCons(book_high, book_low, _books_add(rest, high, low)))
-    else BooksCons(book_high, book_low, _books_add(rest, high, low))
+  | ~BooksNil() => list := BooksCons(high, low, BooksNil())
+  | @BooksCons(book_high, book_low, rest) =>
+    if (if book_high = high then book_low = low else false) then let prval () = fold@(list) in end
+    else let
+      val () = _books_append(rest, high, low)
+      prval () = fold@(list)
+    in end
+
+fn _books_add {count:nat} (list: books(count), high: Int, low: Int): [total:nat] books(total) = let
+  var added: [total:nat] books(total) = list
+  val () = _books_append(added, high, low)
+in added end
 
 (* The books kept again after the select was drawn from them, for the choice made in it (keyword: vocabulary) *)
 fn _books_put {count:nat} (list: books(count)): void = let
@@ -323,25 +331,53 @@ in
   else first.modified > second.modified
 end
 
-(* The words of two lists sorted newest first, as one: of two as new as each other the first's is first (keyword: vocabulary) *)
-fun _merge_newest {first_count,second_count:nat} .<first_count + second_count>.
-  (first: stored_words(first_count), second: stored_words(second_count)): stored_words(first_count + second_count) =
+(* The words of two lists sorted newest first put in merged, as one: of two as new as each other the first's is first. The rest is put in the
+   last cell by a tail call, so the stack does not grow with the count (keyword: vocabulary, quire#1527) *)
+fun _merge_into {first_count,second_count:nat} .<first_count + second_count>.
+  (first: stored_words(first_count), second: stored_words(second_count), merged: &ptr? >> stored_words(first_count + second_count)): void =
   case+ first of
-  | ~StoredWordsNone() => second
+  | ~StoredWordsNone() => merged := second
   | ~StoredWordsSome(first_word, first_rest) =>
     (case+ second of
-     | ~StoredWordsNone() => StoredWordsSome(first_word, first_rest)
+     | ~StoredWordsNone() => merged := StoredWordsSome(first_word, first_rest)
      | ~StoredWordsSome(second_word, second_rest) =>
-       if _newer(second_word, first_word) then StoredWordsSome(second_word, _merge_newest(StoredWordsSome(first_word, first_rest), second_rest))
-       else StoredWordsSome(first_word, _merge_newest(first_rest, StoredWordsSome(second_word, second_rest))))
+       if _newer(second_word, first_word) then let
+         val () = merged := StoredWordsSome{0}(second_word, _)
+         val+ StoredWordsSome(_, merged_rest) = merged
+         val () = _merge_into(StoredWordsSome(first_word, first_rest), second_rest, merged_rest)
+         prval () = fold@(merged)
+       in end
+       else let
+         val () = merged := StoredWordsSome{0}(first_word, _)
+         val+ StoredWordsSome(_, merged_rest) = merged
+         val () = _merge_into(first_rest, StoredWordsSome(second_word, second_rest), merged_rest)
+         prval () = fold@(merged)
+       in end)
+
+fn _merge_newest {first_count,second_count:nat}
+  (first: stored_words(first_count), second: stored_words(second_count)): stored_words(first_count + second_count) = let
+  var merged: ptr
+  val () = _merge_into(first, second, merged)
+in merged end
+
+(* words cut after its first most words, the ones after them put in back: a tail call for each word (keyword: vocabulary, quire#1527) *)
+fun _cut_words {count,most:nat | most <= count} .<most>.
+  (words: &stored_words(count) >> stored_words(most), most: int most, back: &ptr? >> stored_words(count - most)): void =
+  if most <= 0 then let
+    val () = back := words
+  in words := StoredWordsNone() end
+  else let
+    val+ @StoredWordsSome(_, rest) = words
+    val () = _cut_words(rest, most - 1, back)
+    prval () = fold@(words)
+  in end
 
 (* The first most words, and the ones after them (keyword: vocabulary) *)
-fun _split_words {count,most:nat | most <= count} .<most>. (words: stored_words(count), most: int most): @(stored_words(most), stored_words(count - most)) =
-  if most <= 0 then @(StoredWordsNone(), words)
-  else let
-    val+ ~StoredWordsSome(word, rest) = words
-    val @(front, back) = _split_words(rest, most - 1)
-  in @(StoredWordsSome(word, front), back) end
+fn _split_words {count,most:nat | most <= count} (words: stored_words(count), most: int most): @(stored_words(most), stored_words(count - most)) = let
+  var front: stored_words(count) = words
+  var back: ptr
+  val () = _cut_words(front, most, back)
+in @(front, back) end
 
 (* The words sorted, the newest first, by merging halves: inserting each word in its place took a time that grew with the square of the
    count (keyword: vocabulary, quire#1527) *)
