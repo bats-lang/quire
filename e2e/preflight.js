@@ -197,6 +197,7 @@ export function fatal(part, why, out) {
  * blocked in the kernel, on the disk or on the lock every tracefs instance of the host shares (wchan `submit_bio_wait`, `folio_wait_bit_common`,
  * `tracing_check_open_get_tr`), at the heartbeat's own write or ring reading: it has no beat to write and is not dead, so it gets `blockedStaleMs`; one
  * that is asleep, stopped or gone gets `staleMs`, and one that stays in D past `blockedStaleMs` is still ended. Numbers in, a number out.
+ * One that is over `staleMs` and not in D may have woken from D since the check before: the monitor judges it on the beat it writes after (woken watchdog).
  */
 export function heartbeatLimitMs({ watchdogState, staleMs, blockedStaleMs }) {
   return watchdogState === 'D' ? Math.max(staleMs, blockedStaleMs) : staleMs;
@@ -253,6 +254,7 @@ export function startMonitor(started, env = process.env, stateOf = processState)
   let lastMoved = Date.now();
   let unreadable = 0;
   let lastTick = began;
+  let awakeBeat = null; // the old beat of a watchdog that was not in D at the check before this one (woken watchdog, quire#1585)
   const seen = { stalls: 0, checks: 0, beats: new Set(), lastRing: null, lastScans: null };
   const summary = () => `${seen.checks} checks in ${Math.round((Date.now() - began) / 1000)} s; ${seen.beats.size} distinct heartbeats of the watchdog read (last: ${seen.lastScans === null ? 'none' : `${seen.lastScans} scans`}); ${seen.lastRing === null ? 'no reading of the ring was made' : `the ring had written ${seen.lastRing} events at the last reading`}${seen.stalls ? `; the monitor itself was late ${seen.stalls} time(s) (host stall)` : ''}`;
   const die = (part, why) => { console.error(`[monitor] ended the run: ${summary()}`); return fatal(part, why, out); };
@@ -272,7 +274,11 @@ export function startMonitor(started, env = process.env, stateOf = processState)
     // the monitor's own lateness comes off the age first (a stop of the whole machine, quire#908), then the limit is the plain one or, for a watchdog in D, the longer one (quire#972)
     const quietAgeMs = beatAgeMs - Math.max(0, monitorLateMs);
     const watchdogState = quietAgeMs > staleMs ? stateOf(beat.pid) : null; // read only when the beat is old
-    if (heartbeatQuiet({ beatAgeMs, monitorLateMs, staleMs: heartbeatLimitMs({ watchdogState, staleMs, blockedStaleMs }) })) return die('watchdog', `no heartbeat for ${beatAgeMs} ms (the watchdog's state: ${watchdogState === null ? 'not read or gone' : watchdogState})`);
+    const quiet = heartbeatQuiet({ beatAgeMs, monitorLateMs, staleMs: heartbeatLimitMs({ watchdogState, staleMs, blockedStaleMs }) });
+    // woken watchdog (quire#1585): one out of D has had from its waking to now to write a beat, which may be no time; it is quiet when the same beat is there a check later
+    const woken = quiet && watchdogState !== 'D' && awakeBeat !== beat.at;
+    awakeBeat = quiet && watchdogState !== 'D' ? beat.at : null;
+    if (quiet && !woken) return die('watchdog', `no heartbeat for ${beatAgeMs} ms (the watchdog's state: ${watchdogState === null ? 'not read or gone' : watchdogState})`);
     const ring = beat.ring || {};
     if (ring.error) return die('kernel ring', `unreadable by the watchdog: ${ring.error}`);
     if (ring.written !== undefined) seen.lastRing = ring.written;
