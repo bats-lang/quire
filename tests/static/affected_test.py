@@ -510,8 +510,8 @@ class Workflow(unittest.TestCase):
         return module
 
 
-class Diff(unittest.TestCase):
-    """The paths a change touched, as git says them (-z: any name).
+class Repository(unittest.TestCase):
+    """A git repository of the test's own, in self.directory.
 
     tests/static/run.sh points git at the checkout's repository (GIT_DIR, for the
     app's version): a repository made here must not see it, or `git init` and
@@ -542,6 +542,10 @@ class Diff(unittest.TestCase):
         full = Path(self.directory.name) / path
         full.parent.mkdir(parents=True, exist_ok=True)
         full.write_text(text)
+
+
+class Diff(Repository):
+    """The paths a change touched, as git says them (-z: any name)."""
 
     def test_added_modified_deleted_and_renamed_paths(self):
         self.write('keep.txt', 'one\n')
@@ -1136,6 +1140,92 @@ class ListedFixtures(unittest.TestCase):
         for line in ('check', 'accept/', 'e2e/x.spec.js', 'accept/a/b'):
             with self.subTest(line), self.assertRaises(RuntimeError):
                 self.module().listed_fixtures(['a'], '/r', {}, self.bats(f'accept/x\n{line}\n'))
+
+
+class ChangedSince(Repository):
+    """`local` in a repository of its own, with a program named bats on PATH (quire#1425, bats#582): the fixtures of the
+    working tree's change since the base, untracked paths included, and the reason of a base git does not know."""
+
+    # what the test needs of `bats fixtures`: both listings, --changed-since asking git as bats#675 does (rev-parse first, git's
+    # words and then its own on stderr, status 1), and a fixture listed when its module or a file of its own is a changed path
+    BATS = '''#!{python}
+import os
+import subprocess
+import sys
+
+
+def git(*arguments):
+    done = subprocess.run(['git', *arguments], stdout=subprocess.PIPE, text=True)
+    if done.returncode != 0:
+        sys.exit('error: bats fixtures: --changed-since: `git ' + arguments[0] + '` failed with status ' + str(done.returncode)
+                 + ' (git said why above), so the changed paths are not known and nothing is listed')
+    return [path for path in done.stdout.split(chr(0)) if path]
+
+
+words = sys.argv[1:]
+if '--changed-since' in words:
+    base = words[words.index('--changed-since') + 1]
+    git('rev-parse', '--verify', base + '^{{commit}}')
+    changed = git('diff', '--name-only', '--no-renames', '-z', base, '--') + git('ls-files', '--others', '--exclude-standard', '-z')
+else:
+    changed = words[words.index('--list-affected') + 1:]
+for kind in ('accept', 'reject'):
+    for name in sorted(os.listdir(os.path.join(words[1], kind))):
+        fixture = os.path.join(words[1], kind, name)
+        with open(os.path.join(fixture, 'file')) as module:
+            reads = module.read().strip()
+        if reads in changed or any(path.startswith(fixture + '/') for path in changed):
+            print(kind + '/' + name)
+'''
+
+    def setUp(self):
+        super().setUp()
+        programs = tempfile.TemporaryDirectory()
+        self.addCleanup(programs.cleanup)
+        program = Path(programs.name) / 'bats'
+        program.write_text(self.BATS.format(python=sys.executable))
+        program.chmod(0o755)
+        os.environ.update(PATH=programs.name + os.pathsep + os.environ['PATH'], BATS_REPOSITORY='/repository')
+        for path, text in {'src/kept.bats': 'val kept = 1\n', 'src/edited.bats': 'val edited = 1\n',
+                           'tests/static/accept/of-kept/file': 'src/kept.bats\n',
+                           'tests/static/accept/of-edited/file': 'src/edited.bats\n',
+                           'tests/static/reject/of-new/file': 'src/new.bats\n',
+                           'e2e/one.spec.js': 'export {};\n'}.items():
+            self.write(path, text)
+        self.git('add', '.')
+        self.git('commit', '-q', '-m', 'base')
+
+    def local(self, base):
+        """(status, the lines of standard output, standard error) of `local <base>` in the test's repository."""
+        spec = importlib.util.spec_from_file_location('ci_groups_since', ROOT / 'scripts' / 'ci-groups.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(module, 'ROOT', self.directory.name), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = module.local(GROUPS, [base])
+        return status, out.getvalue().splitlines(), err.getvalue()
+
+    def fixtures(self):
+        status, lines, _ = self.local('HEAD')
+        self.assertEqual(status, 0)
+        return [line for line in lines if line.startswith(('accept/', 'reject/'))]
+
+    def test_an_untracked_module_lists_its_fixtures(self):
+        self.write('src/new.bats', 'val new = 1\n')
+        self.assertEqual(self.fixtures(), ['reject/of-new'])
+
+    def test_an_untracked_fixture_is_listed_beside_those_of_an_edited_module(self):
+        self.write('src/edited.bats', 'val edited = 2\n')
+        self.write('tests/static/reject/unadded/file', 'src/kept.bats\n')
+        self.assertEqual(self.fixtures(), ['accept/of-edited', 'reject/unadded'])
+
+    def test_a_base_git_does_not_know_fails_with_the_reason_of_bats_and_lists_nothing(self):
+        self.write('src/new.bats', 'val new = 1\n')
+        status, lines, err = self.local('no-such-revision')
+        self.assertEqual((status, lines), (1, []))
+        self.assertIn('error: bats fixtures: --changed-since: ', err)
+        self.assertIn('nothing is listed', err)
+        self.assertIn('Needed a single revision', err)
 
 
 class SettingsParallel(unittest.TestCase):
