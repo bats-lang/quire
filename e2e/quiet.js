@@ -182,6 +182,14 @@ export async function holdTexts(page, marks) {
     letGo: async mark => {
       await page.evaluate(mark => window.heldTexts[mark].letGo(), mark);
       await reached(mark, 'ended');
+      // the text's end is delivered to the app by promise reactions of the page (a Response's arrayBuffer, then the callback into the app, whose
+      // chain runs on at once): they are all run before a task that is begun after them, so a load that ends with the text has ended its own chain
+      // when this one is answered, as far as the app's short timers, which timersDrained waits for (keyword: letgo-delivered, quire#1573)
+      await page.evaluate(() => new Promise(resolve => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => resolve();
+        channel.port2.postMessage(null);
+      }));
       await timersDrained(page);
     },
   };

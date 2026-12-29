@@ -9269,6 +9269,11 @@ fn _page_left (): void = let
   val () = _chapter_leave()
 in !_shown_generation := _load_begin() end
 
+(* Whether the page is the book opened's: a book that was in the page and is opened again keeps its page (a page turned in it is shown), another
+   book's page is the one before until a load shows the first chapter (keyword: load-superseded, quire#1573) *)
+#pub fun reader_book_shown (): bool
+implement reader_book_shown () = _page_of_book()
+
 (* The book in the page is left, for another or for the library: so are the openings before it, whose next number is answered (quire#1541) *)
 fn _book_left (): int = let
   val number = opening_next()
