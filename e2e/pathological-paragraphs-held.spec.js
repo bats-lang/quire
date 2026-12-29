@@ -59,12 +59,15 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     expect(errors).toEqual([]);
   });
 
-  // the same, scrolled (quire#1582). The app turns the screen on at a wheel, and the browser scrolls the wheel's own pixels past
-  // that screen's start. The turn does the waiting relayout first, so nothing is left to move the page after it. Before #1318's
-  // fix the relayout came after the turn, with the turned screen's number alone, and showed that screen's start again: the
-  // wheel's pixels were lost. They are PIXELS_PART of a screen here, paragraphs (a whole screen would end on a screen's start,
-  // where the two are one), and the reader is judged by the paragraph at the top. The scroll has reached the app before the
-  // clock runs, so its rest (150 ms) is over before the relayout's 200 ms are
+  // the same, scrolled (quire#1582): the window narrows under a wheel that is still turning. The wheel's first event turns the
+  // screen on and the app then takes no other for 250 ms (_wheel_busy), so the next one, made while the relayout waits, is the
+  // browser's scroll alone. #1318's fix does the waiting relayout by the paragraph that scroll brought to the top; before it
+  // the relayout knew the number of the nearest screen alone, and showed that screen's start. (A first event made while the
+  // relayout waits does not tell the two apart: the turn itself measures the narrowed page, so its place is recorded.)
+  // The wheel's scrolls end PIXELS_PART of a screen past a screen's start, paragraphs away from any, and the reader is judged by
+  // where the paragraph at the top is, to within a paragraph (the app shows it from its start). The clock is held from before
+  // the first event, and each step waits for the event that tells the app of the one before, so the last scroll's rest
+  // (150 ms) comes with the relayout (200 ms) waiting
   test('a wheel turn made while a relayout is held ends a screen on, and stays', async ({ page }) => {
     test.setTimeout(300000);
     const PIXELS_PART = 0.4;
@@ -77,44 +80,52 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     const { hold, release } = await heldTools(page);
     const size = page.viewportSize();
     const top = () => bookPage(page).evaluate(doc => doc.scrollTop);
-    // the first paragraph that starts on the screen, were the page scrolled to `at`
-    const paragraphAt = (at) => bookPage(page).evaluate((doc, at) => {
-      const origin = doc.getBoundingClientRect().top - doc.scrollTop;
-      return [...doc.querySelectorAll('p')].findIndex(paragraph => paragraph.getBoundingClientRect().top - origin >= at - 1);
-    }, at);
-    // a screen's pixels: how far a turn on scrolls
-    await page.keyboard.press('Home');
-    await settled(page);
-    await page.keyboard.press('ArrowRight');
-    await settled(page);
-    const step = await top();
-    expect(step, 'a turn on scrolls the page').toBeGreaterThan(0);
-    // the middle of the chapter, at a screen's start
-    const screen = Math.floor((await screens(page)) / 2);
-    await bookPage(page).evaluate((doc, at) => { doc.scrollTop = at; }, screen * step);
-    await settled(page);
-    const pixels = Math.round(PIXELS_PART * step);
-    const wheelEnd = (screen + 1) * step + pixels;
-    const box = await bookPage(page).boundingBox();
-    await rawMouse(page, 'move', box.x + box.width / 2, box.y + box.height / 2);
+    // how far below the page's top a paragraph starts, and the first that starts on the page
+    const startOf = (index) => bookPage(page).evaluate((doc, index) => doc.querySelectorAll('p')[index].getBoundingClientRect().top - doc.getBoundingClientRect().top, index);
+    const firstShown = () => bookPage(page).evaluate(doc => [...doc.querySelectorAll('p')].findIndex(paragraph => paragraph.getBoundingClientRect().top >= doc.getBoundingClientRect().top));
+    const awayFrom = async (index, was) => Math.abs((await startOf(index)) - was);
     // what the app has been told, by the events it listens to
     await page.evaluate(() => {
       window.toldEvents = { resized: false, scrolledTo: -1 };
       window.addEventListener('resize', () => { window.toldEvents.resized = true; });
       window.addEventListener('scroll', (event) => { if (event.target.id === 'page') window.toldEvents.scrolledTo = event.target.scrollTop; }, true);
     });
+    const toldOfScroll = (end, what) => expect.poll(async () => Math.abs((await page.evaluate(() => window.toldEvents.scrolledTo)) - end), { message: `the app is told of the scroll: ${what}` }).toBeLessThan(1);
+    // a screen's pixels: how far a turn on scrolls
+    await page.keyboard.press('Home');
+    await settled(page);
+    await page.keyboard.press('ArrowRight');
+    await settled(page);
+    const step = await top();
+    const pixels = Math.round(PIXELS_PART * step / 2);
+    const paragraph = (await startOf(1)) - (await startOf(0));
+    expect(2 * pixels, 'the wheel ends paragraphs past a screen\'s start').toBeGreaterThan(3 * paragraph);
+    // the middle of the chapter, at a screen's start
+    const screen = Math.floor((await screens(page)) / 2);
+    await bookPage(page).evaluate((doc, at) => { doc.scrollTop = at; }, screen * step);
+    await toldOfScroll(screen * step, 'the middle of the chapter');
+    await settled(page);
+    const box = await bookPage(page).boundingBox();
+    await rawMouse(page, 'move', box.x + box.width / 2, box.y + box.height / 2);
     await hold();
+    await rawMouse(page, 'wheel', 0, pixels);
+    await toldOfScroll((screen + 1) * step + pixels, 'a screen on, and the pixels of the wheel');
+    const turnedTo = await firstShown();
+    const turnedAt = await startOf(turnedTo);
     await page.setViewportSize({ width: size.width - 80, height: size.height });
     await expect.poll(() => page.evaluate(() => window.toldEvents.resized), { message: 'the app is told the window narrowed' }).toBe(true);
+    // the browser keeps the paragraph at the top where it is as the page narrows (its scroll anchoring)
+    await expect.poll(() => awayFrom(turnedTo, turnedAt), { message: 'the narrowed page is at the same paragraph' }).toBeLessThan(1);
+    const narrowed = await top();
     await rawMouse(page, 'wheel', 0, pixels);
-    await expect.poll(async () => Math.abs((await page.evaluate(() => window.toldEvents.scrolledTo)) - wheelEnd), { message: 'the app is told of the scroll to a screen on and the wheel\'s pixels' }).toBeLessThan(1);
-    const turnedTo = await paragraphAt(await top());
-    const screenStart = await paragraphAt((screen + 1) * step);
-    expect(turnedTo - screenStart, 'the wheel ends paragraphs past the start of the screen turned to').toBeGreaterThan(1);
+    await toldOfScroll(narrowed + pixels, 'the pixels of the wheel alone');
+    const endedOn = await firstShown();
+    const endedAt = await startOf(endedOn);
     await release();
-    expect(await paragraphAt(await top()), `the paragraph the wheel brought to the top (the screen turned to starts with ${screenStart})`).toBe(turnedTo);
+    expect(await awayFrom(endedOn, endedAt), 'how far from where the wheel ended the paragraph at the top is').toBeLessThan(paragraph);
+    const shownAt = await startOf(endedOn);
     await settled(page);
-    expect(await paragraphAt(await top()), 'stays where it is').toBe(turnedTo);
+    expect(await awayFrom(endedOn, shownAt), 'stays where it is').toBeLessThan(1);
     expect(errors).toEqual([]);
   });
 
