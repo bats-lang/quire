@@ -17,7 +17,7 @@ import { request } from 'node:https';
 import { join } from 'node:path';
 import { capabilities } from './evidence.js';
 import { directoryChanged } from './changed.js';
-import { INSTANCE_VARIABLE, OUT_VARIABLE, WATCHDOG_DIRECTORY, keepKernel, pauseInstance, readBlock, resumeInstance, ringStats, serialRun, settleOutstanding, startBrowserTrace, startKernel, startWatchdog, stopKernel, stopWatchdog, track, wanted } from './flight-recorder.js';
+import { INSTANCE_VARIABLE, OUT_VARIABLE, ROOT_MS, WATCHDOG_DIRECTORY, keepKernel, pauseInstance, readBlock, resumeInstance, ringStats, serialRun, settleOutstanding, startBrowserTrace, startKernel, startWatchdog, stopKernel, stopWatchdog, track, wanted, within } from './flight-recorder.js';
 import { HEARTBEAT_STALE_MS } from './flight-watchdog.js';
 
 const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
@@ -187,15 +187,20 @@ async function prove(env, { cwd = process.cwd(), version = '149.0.7827.55', laun
 /**
  * Prints the named error and ends the run with a failure: a part of the evidence is gone, and the job is red now. The ring's last seconds say why, so they are
  * written out (`fatal-kernel.txt.gz`) between the error and the exit, and `reading`, what the monitor still reads of the watchdog, is waited for (woken watchdog, quire#1585).
+ * Both may block on what blocked the watchdog, so they are waited for together and for ROOT_MS at most: the run ends whatever they do.
  */
 export async function fatal(part, why, out, env = process.env, reading = null) {
   const message = `EVIDENCE MISSING: ${part}: ${why}`;
   console.error(`::error title=EVIDENCE MISSING::${message}`);
   if (out) { try { writeFileSync(join(out, 'FATAL.txt'), `${message}\n`); } catch (error) { /* the directory is gone */ } }
   try {
-    await reading;
-    const { file, lines, lastAt, error, unavailable } = await keepKernel(join(out, 'fatal-kernel.txt.gz'), env);
-    console.error(`[monitor] the ring at the end: ${JSON.stringify({ file, lines, lastAt, error, unavailable })}`);
+    const had = async (what, promise) => {
+      const { value, timedOut } = await within(promise, ROOT_MS);
+      if (timedOut) console.error(`[monitor] ${what} not had after ${ROOT_MS} ms`);
+      return value;
+    };
+    const [kept] = await Promise.all([had('snapshot', keepKernel(join(out, 'fatal-kernel.txt.gz'), env, undefined, ROOT_MS)), had('the reading of the watchdog', reading)]);
+    if (kept) console.error(`[monitor] the ring at the end: ${JSON.stringify({ file: kept.file, lines: kept.lines, lastAt: kept.lastAt, error: kept.error, unavailable: kept.unavailable })}`);
   } finally { process.exit(1); }
 }
 
