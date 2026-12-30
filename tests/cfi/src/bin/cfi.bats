@@ -687,11 +687,13 @@ fn emit_letters {l:agz} (doc: !$A.arr(byte, l, 4096)): void =
    highlight tests are made in (spec/unit/readerhighlight_spec.lua): the 37th
    holds, in a paragraph, text, <b>, text, <i>, text, each of 31 characters;
    the 38th, the 40th and the 41st hold one text of 31 characters in theirs; the
-   others are small *)
+   others are small. The odd ones are a blockquote's paragraph and the even ones a
+   paragraph's <strong>, so that the xpointers of those tests name them too *)
 fun emit_items {l:agz}{k:nat | k <= 42} .<42 - k>. (doc: !$A.arr(byte, l, 4096), k: int k): void =
   if k > 41 then ()
   else let
-    val () = emit_text(doc, "<blockquote><p>", 15, 0)
+    val quoted = nmod(k, 2) = 1
+    val () = (if quoted then emit_text(doc, "<blockquote><p>", 15, 0) else emit_text(doc, "<p><strong>", 11, 0))
     val () = (if k = 37 then let
         val () = !_first_a := !_doc_len
         val () = emit_letters(doc)
@@ -705,7 +707,7 @@ fun emit_items {l:agz}{k:nat | k <= 42} .<42 - k>. (doc: !$A.arr(byte, l, 4096),
       else if k = 40 then let val () = !_first_e := !_doc_len in emit_letters(doc) end
       else if k = 41 then let val () = !_first_f := !_doc_len in emit_letters(doc) end
       else emit(doc, 120))
-    val () = emit_text(doc, "</p></blockquote>", 17, 0)
+    val () = (if quoted then emit_text(doc, "</p></blockquote>", 17, 0) else emit_text(doc, "</strong></p>", 13, 0))
   in emit_items(doc, k + 1) end
 
 fn check_made {l:agz}{n:pos}{size:nat}{m:pos | m <= 255}
@@ -722,10 +724,41 @@ fn check_made {l:agz}{n:pos}{size:nat}{m:pos | m <= 255}
   val () = $A.free<byte>($A.thaw<byte>(idref_frozen))
 in end
 
+(* The xpointer text leads to kind and position, in the spine item its DocFragment names (the fifth) *)
+fn check_pointer {l:agz}{n:pos}{size:nat}{m:pos | m <= 255}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), text: string m, m: int m, kind: place_kind, position: Int, what: string): void = let
+  val pointer = $A.alloc<byte>(256)
+  val () = fill_bytes(pointer, text, m, 0)
+  val @(pointer_frozen, pointer_bytes) = $A.freeze<byte>(pointer)
+  val @(found_kind, found_position) = place_parts(xpointer_resolve(data, nodes, pointer_bytes, m, 0))
+  val () = expect(same_kind(found_kind, kind), what)
+  val () = (if is_no_place(kind) then () else expect(found_position = position, what))
+  val @(spine, _) = xpointer_spine(pointer_bytes, 0, m)
+  val step = (case+ spine of ~CfiSpineItem(item_step) => item_step | ~CfiNotSpine() => 0): Int
+  val () = (if is_no_place(kind) then () else expect(step = 10, what))
+  val () = $A.drop<byte>(pointer_frozen, pointer_bytes)
+  val () = $A.free<byte>($A.thaw<byte>(pointer_frozen))
+in end
+
+(* The quote text, which begins at from, ends at kind and position *)
+fn check_quote {l:agz}{n:pos}{size:nat}{m:pos | m <= 255}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), from: Int, text: string m, m: int m, kind: place_kind, position: Int, what: string): void = let
+  val quote = $A.alloc<byte>(256)
+  val () = fill_bytes(quote, text, m, 0)
+  val @(quote_frozen, quote_bytes) = $A.freeze<byte>(quote)
+  val clamped = (if from >= 0 then from else 0): Nat
+  val @(found_kind, found_position) = place_parts(quote_end_from(data, nodes, clamped, quote_bytes, m, 0))
+  val () = expect(same_kind(found_kind, kind), what)
+  val () = (if is_no_place(kind) then () else expect(found_position = position, what))
+  val () = $A.drop<byte>(quote_frozen, quote_bytes)
+  val () = $A.free<byte>($A.thaw<byte>(quote_frozen))
+in end
+
 (* The CFIs KOReader's tests assert for its highlights (koreader/koreader
    spec/unit/readerhighlight_spec.lua at c07752e8c8575ff83888347b96b74586337bc093,
    whose epub is not copied): the steps they name are read in a chapter shaped
-   to have them, and the ranges made from the places found are theirs *)
+   to have them, and the ranges made from the places found are theirs. The
+   xpointers those highlights were made from (pos0, pos1) lead to the same places *)
 fn check_koreader (): void = let
   val doc = $A.alloc<byte>(4096)
   val () = !_doc_len := 0
@@ -749,6 +782,13 @@ fn check_koreader (): void = let
   val () = check_range(data, nodes, "epubcfi(/6/10!/4/2/2[section_77306]/4,/80/2/1:0,/82/2/1:27)", 59, TextKind(), first_e, TextKind(), first_f + 27, "KOReader: a tap")
   val () = check_made(data, nodes, first_e, first_f + 27, "epubcfi(/6/10!/4/2/2[section_77306]/4,/80/2/1:0,/82/2/1:27)", 59, "KOReader: a tap, made")
   val () = check_parts("epubcfi(/6/10!/4/2/2[section_77306]/4,/80/2/1:0,/82/2/1:27)", 59, 8, 58, true, 10, CfiSideNone(), "KOReader: the spine step")
+  (* the pos0 and pos1 the same tests assert beside each of those CFIs *)
+  val () = check_pointer(data, nodes, "/body[1]/DocFragment[5]/body[1]/div[1]/div[1]/div[1]/blockquote[19]/p[1]/text()[2].28", 85, TextKind(), first_b + 28, "KOReader: the xpointer of the start of a word is its CFI's place")
+  val () = check_pointer(data, nodes, "/body[1]/DocFragment[5]/body[1]/div[1]/div[1]/div[1]/blockquote[19]/p[1]/text()[2].31", 85, TextKind(), first_b + 31, "KOReader: the xpointer of the end of a word is its CFI's place")
+  val () = check_pointer(data, nodes, "/body[1]/DocFragment[5]/body[1]/div[1]/div[1]/div[1]/blockquote[19]/p[1]/text()[3].25", 85, TextKind(), first_c + 25, "KOReader: the xpointer of the start of a text across two blocks is its CFI's place")
+  val () = check_pointer(data, nodes, "/body[1]/DocFragment[5]/body[1]/div[1]/div[1]/div[1]/p[19]/strong[1]/text()[1].7", 80, TextKind(), first_d + 7, "KOReader: the xpointer of the end of a text across two blocks is its CFI's place")
+  val () = check_pointer(data, nodes, "/body[1]/DocFragment[5]/body[1]/div[1]/div[1]/div[1]/p[20]/strong[1]/text()[1].0", 80, TextKind(), first_e, "KOReader: the xpointer of the start of a tap is its CFI's place")
+  val () = check_pointer(data, nodes, "/body[1]/DocFragment[5]/body[1]/div[1]/div[1]/div[1]/blockquote[21]/p[1]/text()[1].27", 85, TextKind(), first_f + 27, "KOReader: the xpointer of the end of a tap is its CFI's place")
   val () = $X.free_nodes(nodes)
   val () = $A.drop<byte>(doc_frozen, data)
   val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
@@ -793,6 +833,53 @@ fn check_astral (): void = let
   val () = check_resolve(data, nodes, "/2/2/1:2", 8, TextKind(), emoji, "astral: an offset between the two units is the character's start")
   val () = check_resolve(data, nodes, "/2/2/1:6", 8, TextKind(), after_emoji + 7, "astral: the end of the text")
   val () = check_resolve(data, nodes, "/2/2/1:7", 8, NoPlaceKind(), 0, "astral: past the end of the text")
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in end
+
+(* The xpointers of a chapter written with white space between its elements, and where quotes end in it (keyword cfi-import, #1487):
+   crengine keeps white space as one character, and none of it between blocks *)
+fn check_pointers (): void = let
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html>\n<head><title>t</title></head>\n<body>\n  <h1>One</h1>\n  <p>\n   A  b <i>c</i> <b>d</b></p>\n<pre> a  b</pre><p>x", 115, 0)
+  val emoji = !_doc_len
+  val _ = emit_token(doc, 4)
+  val after_emoji = !_doc_len
+  val () = emit_text(doc, "y&amp;z</p></body></html>", 25, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val heading = find_text(data, 4096, "h1>One", 6, 0)
+  val first_p = find_text(data, 4096, "p>\n   A", 7, 0)
+  val letter_a = find_text(data, 4096, "A  b", 4, 0)
+  val space_at = find_text(data, 4096, "</i> <b>", 8, 0) + 4
+  val pre_at = find_text(data, 4096, "pre> a", 6, 0) + 4
+  val last_p = find_text(data, 4096, "p>x", 3, 0)
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text().1", 36, TextKind(), letter_a, "xpointers: a run of white space is one character, and no index is the first")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text().2", 36, TextKind(), letter_a + 1, "xpointers: after a character")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text().3", 36, TextKind(), letter_a + 3, "xpointers: a run of white space inside a text is one")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text()[2].0", 39, TextKind(), space_at, "xpointers: white space between two inline elements is a text")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre/text().3", 38, TextKind(), pre_at + 3, "xpointers: in a pre each white space counts")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[2]/text().1", 39, TextKind(), emoji, "xpointers: before a character outside the BMP")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[2]/text().2", 39, TextKind(), after_emoji, "xpointers: after it, one character and not two units")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[2]/text().4", 39, TextKind(), after_emoji + 6, "xpointers: after a reference, which is one character")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[2]/text().5", 39, TextKind(), after_emoji + 7, "xpointers: the end of a text")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[2]", 30, ElementKind(), last_p, "xpointers: an element")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body.0", 27, ElementKind(), heading, "xpointers: the first child: white space where a block starts is none")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body.1", 27, ElementKind(), first_p, "xpointers: the second child: white space between two blocks is none")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]", 20, ElementKind(), heading, "xpointers: a whole spine item is its first block")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[2]/text().6", 39, NoPlaceKind(), 0, "xpointers: past the end of a text")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[3]/text().0", 39, NoPlaceKind(), 0, "xpointers: an element the chapter has not")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[0]/text().0", 39, NoPlaceKind(), 0, "xpointers: no element is number 0")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text()[3].0", 39, NoPlaceKind(), 0, "xpointers: a text the element has not")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/autoBoxing[1]/p/text().0", 50, NoPlaceKind(), 0, "xpointers: a box of an older KOReader is no element")
+  val () = check_pointer(data, nodes, "/html/body/p/text().0", 21, NoPlaceKind(), 0, "xpointers: a path in no spine item")
+  val () = check_quote(data, nodes, letter_a, "A b c d\na b x", 13, TextKind(), emoji, "quotes: across elements and blocks, white space aside")
+  val () = check_quote(data, nodes, after_emoji, "y&z", 3, TextKind(), after_emoji + 7, "quotes: over a reference")
+  val () = check_quote(data, nodes, after_emoji, "y&x", 3, NoPlaceKind(), 0, "quotes: another text")
+  val () = check_quote(data, nodes, after_emoji, "y&z and more", 12, NoPlaceKind(), 0, "quotes: a text longer than the chapter")
+  val () = check_quote(data, nodes, after_emoji, "  ", 2, NoPlaceKind(), 0, "quotes: no text")
   val () = $X.free_nodes(nodes)
   val () = $A.drop<byte>(doc_frozen, data)
   val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
@@ -899,6 +986,7 @@ implement main0 () = let
   val () = check_spec()
   val () = check_epubjs()
   val () = check_koreader()
+  val () = check_pointers()
   val () = check_astral()
   val () = check_escapes()
   val () = check_seeds(1)

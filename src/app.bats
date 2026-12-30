@@ -69,7 +69,7 @@ implement app_backup_input () =
   ui_file_input("settings-restore", "backup-file", "Restore backup", ".json,application/json", false)
 
 (* The annotations panel's Import, with no file chosen: a file of annotations another reading system made, a Readium
-   annotation set, what epub.js's reader kept or KOReader's book settings (quire#904, keyword: cfi-import) *)
+   annotation set, what epub.js's reader kept, or KOReader's book settings or JSON export (quire#904, keyword: cfi-import) *)
 #pub fn app_annotations_input (): void
 implement app_annotations_input () =
   ui_file_input("annotations-import", "annotations-file", "Import", ".annotation,.json,.lua,application/json,application/rd-annotations+json", false)

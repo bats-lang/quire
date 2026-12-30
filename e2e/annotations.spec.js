@@ -723,7 +723,7 @@ test('annotations another reading system made are imported: each CFI marks its t
 // KOReader's book settings (#904): the sidecar metadata.epub.lua it keeps beside a book, a Lua table its frontend/dump.lua
 // writes, whose annotations each carry the epubcfi crengine makes from the highlight's xpointers (ldomEPubCFI::toRangeString,
 // which puts the common steps before the first comma). Each that resolves is a highlight in its style; one whose steps point
-// at nothing in this version is kept under "Not found in this version"; a page bookmark, which has no epubcfi, is not read
+// at nothing in this version is kept under "Not found in this version"; a page bookmark, which has no epubcfi, is read by its xpointer (below)
 test('KOReader\'s book settings are imported: each epubcfi marks its text, the one that does not resolve is kept as not found (#904)', async ({ page }) => {
   const errors = await start(page);
   await readBook(page, { title: 'KOReader Marks', author: 'Annotations Tests', rawChapters: chapters(2) });
@@ -801,6 +801,100 @@ test('KOReader\'s book settings are imported: each epubcfi marks its text, the o
   await panel(page).getByRole('button', { name: /Para 2\.0/ }).click();
   await expect.poll(async () => (await place(page)).ch).toBe(2);
   await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-4': ['Para 2.0'] });
+  expect(errors).toEqual([]);
+});
+
+// KOReader's JSON export of a book (#1487; plugins/exporter.koplugin, target/json.lua and clip.lua): each entry has the xpointer
+// of its start ("pn_xp") and its text, which says where it ends. The one whose element this version has not, and the one whose
+// text is not the text there, are kept under "Not found in this version"
+test('KOReader\'s JSON export is imported: each xpointer and its text mark the text, those that do not resolve are kept as not found (#1487)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, { title: 'KOReader Export', author: 'Annotations Tests', rawChapters: chapters(2) });
+  const exported = {
+    title: 'KOReader Export',
+    author: 'Annotations Tests',
+    entries: [
+      { sort: 'highlight', page: 1, time: 1762074871, chapter: 'Chapter 1', drawer: 'lighten', color: 'orange', text: 'Para 1.0', note: 'From the export', pn_xp: '/body/DocFragment[1]/body/p[1]/text().0' },
+      { sort: 'highlight', page: 3, time: 1762075205, chapter: 'Chapter 2', drawer: 'underscore', color: 'red', text: 'Para 2.0', pn_xp: '/body[1]/DocFragment[2]/body[1]/p[1]/text()[1].0' },
+      { sort: 'highlight', page: 2, time: 1762075907, chapter: 'Chapter 1', drawer: 'lighten', color: 'yellow', text: 'A passage KOReader exported', note: 'Kept from the export', pn_xp: '/body/DocFragment[1]/body/p[200]/text().0' },
+      { sort: 'highlight', page: 2, time: 1762075999, chapter: 'Chapter 1', drawer: 'lighten', color: 'yellow', text: 'Words of another edition', pn_xp: '/body/DocFragment[1]/body/p[2]/text().0' },
+    ],
+    exported: true,
+    file: '/mnt/onboard/KOReader Export.epub',
+    number_of_pages: 4,
+    created_on: 1762076000,
+    version: 'json/1.0.0',
+  };
+  await openPanel(page);
+  await panel(page).getByLabel('Import').setInputFiles(rawFile('KOReader Export.json', JSON.stringify(exported)));
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-3': ['Para 1.0'] });
+  await expect(panel(page).getByRole('button', { name: /^Orange.*Para 1\.0/ })).toBeVisible();
+  await expect(panel(page)).toContainText('From the export');
+  await expect(panel(page).getByRole('button', { name: /^Underlined.*Para 2\.0/ })).toBeVisible();
+  await expect(panel(page)).toContainText('Not found in this version');
+  await expect(panel(page)).toContainText('A passage KOReader exported');
+  await expect(panel(page)).toContainText('Kept from the export');
+  await expect(panel(page)).toContainText('Words of another edition');
+  await panel(page).getByRole('button', { name: /Para 2\.0/ }).click();
+  await expect.poll(async () => (await place(page)).ch).toBe(2);
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-4': ['Para 2.0'] });
+  expect(errors).toEqual([]);
+});
+
+// KOReader's book settings with no epubcfi (#1487), as a KOReader from before it wrote them keeps them: a highlight's ends are its
+// xpointers "pos0" and "pos1", a page bookmark's place its "page"
+test('KOReader\'s book settings with no epubcfi are imported by their xpointers, the one that does not resolve is kept as not found (#1487)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, { title: 'KOReader Xpointers', author: 'Annotations Tests', rawChapters: chapters(2) });
+  const settings = [
+    '-- we can read Lua syntax here!',
+    'return {',
+    '    ["annotations"] = {',
+    '        [1] = {',
+    '            ["chapter"] = "Chapter 1",',
+    '            ["color"] = "orange",',
+    '            ["datetime"] = "2024-11-02 09:14:31",',
+    '            ["drawer"] = "lighten",',
+    '            ["note"] = "From an older KOReader",',
+    '            ["page"] = "/body/DocFragment[1]/body/p[1]/text().5",',
+    '            ["pos0"] = "/body/DocFragment[1]/body/p[1]/text().5",',
+    '            ["pos1"] = "/body/DocFragment[1]/body/p[1]/text().8",',
+    '            ["text"] = "1.0",',
+    '        },',
+    '        [2] = {',
+    '            ["chapter"] = "Chapter 1",',
+    '            ["color"] = "yellow",',
+    '            ["datetime"] = "2024-11-02 09:31:47",',
+    '            ["drawer"] = "lighten",',
+    '            ["note"] = "Kept from an older KOReader",',
+    '            ["page"] = "/body/DocFragment[1]/body/p[200]/text().0",',
+    '            ["pos0"] = "/body/DocFragment[1]/body/p[200]/text().0",',
+    '            ["pos1"] = "/body/DocFragment[1]/body/p[200]/text().5",',
+    '            ["text"] = "A passage it kept",',
+    '        },',
+    '        [3] = {',
+    '            ["chapter"] = "Chapter 2",',
+    '            ["datetime"] = "2024-11-02 09:40:12",',
+    '            ["page"] = "/body/DocFragment[2]/body/p[1]/text().0",',
+    '            ["text"] = "in Chapter 2",',
+    '        },',
+    '    },',
+    '}',
+    '',
+  ].join('\n');
+  await openPanel(page);
+  await panel(page).getByLabel('Import').setInputFiles(rawFile('metadata.epub.lua', settings));
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-3': ['1.0'] });
+  await expect(panel(page).getByRole('button', { name: /^Orange.*1\.0/ })).toBeVisible();
+  await expect(panel(page)).toContainText('From an older KOReader');
+  await expect(panel(page)).toContainText('Not found in this version');
+  await expect(panel(page)).toContainText('A passage it kept');
+  await expect(panel(page)).toContainText('Kept from an older KOReader');
+  await page.keyboard.press('Escape');
+  await showChrome(page);
+  await control(page, 'Contents').click();
+  await dialog(page, 'Contents').getByRole('tab', { name: 'Bookmarks' }).click();
+  await expect(dialog(page, 'Contents').getByRole('tabpanel', { name: 'Bookmarks' })).toContainText('in Chapter 2');
   expect(errors).toEqual([]);
 });
 
