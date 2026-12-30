@@ -446,23 +446,25 @@ for (const [minute, minuteTurns] of [['the same minute', false], ['the next minu
     });
   });
 
-  // quire#1335 (keyword: platform look): the same walk in Apple's look, as the walk above is made, the
-  // Android app's own rows shown, and in every project, the android one too: the reader's Design set to
-  // Apple (Settings of a book, Look) makes any shell HIG (src/look.bats, LookAlwaysHig). Every screen
-  // wears it and keeps every check of fits: no text cut, 48 px targets, the placeholders' contrast, a
+  // quire#1335 and quire#1434 (keyword: platform look): the same walk in Apple's look and in Adwaita's, as the walk
+  // above is made, the Android app's own rows shown, and in every project, the android one too: the reader's Design
+  // (Settings of a book, Look) makes any shell HIG or Adwaita (src/look.bats, LookAlwaysHig and LookAlwaysAdwaita).
+  // Every screen wears it and keeps every check of fits: no text cut, 48 px targets, the placeholders' contrast, a
   // chosen tab's cue that is not a tint alone
-  test(`in the app, in Apple's look, every screen shows each control's whole text and each toggle's state, and none is left unwalked, the second book added in ${minute}`, async ({ page }) => {
-    await page.addInitScript(appPlayed);
-    await walkEveryScreen(page, {
-      design: 'Apple',
-      minuteTurns,
-      look: async screen => {
-        await expect(page.locator('#bats-root'), `the look on ${screen}`).toHaveAttribute('data-look', 'hig');
-        await fits(page, screen);
-      },
-      back: () => page.keyboard.press('Escape'),
+  for (const [design, worn] of [['Apple', 'hig'], ['Adwaita', 'adwaita']]) {
+    test(`in the app, in ${design}'s look, every screen shows each control's whole text and each toggle's state, and none is left unwalked, the second book added in ${minute}`, async ({ page }) => {
+      await page.addInitScript(appPlayed);
+      await walkEveryScreen(page, {
+        design,
+        minuteTurns,
+        look: async screen => {
+          await expect(page.locator('#bats-root'), `the look on ${screen}`).toHaveAttribute('data-look', worn);
+          await fits(page, screen);
+        },
+        back: () => page.keyboard.press('Escape'),
+      });
     });
-  });
+  }
 }
 
 // What toastClear finds (quire#1528): the control Covered lies under a toast 60 px tall, 16 px above the window's foot, with
