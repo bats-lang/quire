@@ -889,6 +889,16 @@ fun _same_name {l:agz}{n:pos}{cl:agz}{cn:pos}{offset,at,len:nat | offset + len <
   else if _byte(data, offset + i) <> _byte(pointer, at + i) then false
   else _same_name(data, offset, pointer, at, len, i + 1)
 
+(* The letter c in lower case *)
+fn _lower_case (c: int): int = if c < 65 then c else if c > 90 then c else c + 32
+
+(* The same but for the case of their letters *)
+fun _same_letters {l:agz}{n:pos}{cl:agz}{cn:pos}{offset,at,len:nat | offset + len <= n; at + len <= cn}{i:nat | i <= len} .<len - i>.
+  (data: !$A.borrow(byte, l, n), offset: int offset, pointer: !$A.borrow(byte, cl, cn), at: int at, len: int len, i: int i): bool =
+  if i >= len then true
+  else if _lower_case(_byte(data, offset + i)) <> _lower_case(_byte(pointer, at + i)) then false
+  else _same_letters(data, offset, pointer, at, len, i + 1)
+
 fn _is_space (c: int): bool = c = 32 || c = 9 || c = 10 || c = 13
 
 (* The names of the elements crengine makes blocks, and of those it makes inline blocks: every element of its table (include/fb2def.h,
@@ -962,9 +972,6 @@ fn _opens_block {l:agz}{n:pos}{offset,name_len:nat | offset + name_len <= n}
   (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len): bool =
   if _is_block(data, offset, name_len) then true else _name_among(data, offset, name_len, INLINE_BLOCKS)
 
-(* The letter c in lower case *)
-fn _lower_case (c: int): int = if c < 65 then c else if c > 90 then c else c + 32
-
 (* Whether data[offset + i, offset + m) is text, whatever the case of its letters *)
 fun _letters_are {l:agz}{n:pos}{m:nat}{offset:nat | offset + m <= n}{i:nat | i <= m} .<m - i>.
   (data: !$A.borrow(byte, l, n), offset: int offset, text: string m, m: int m, i: int i): bool =
@@ -972,16 +979,23 @@ fun _letters_are {l:agz}{n:pos}{m:nat}{offset:nat | offset + m <= n}{i:nat | i <
   else if _lower_case(_byte(data, offset + i)) <> $AR.byte_of_char(string_get_at(text, i)) then false
   else _letters_are(data, offset, text, m, i + 1)
 
-(* Whether the name data[offset, offset + name_len), its prefix aside (epub:type), is text *)
-fn _local_name_is {l:agz}{n:pos}{m:nat}{offset,name_len:nat | offset + name_len <= n}
+(* Whether the name of an attribute, data[offset, offset + name_len), is text: crengine makes it lower case (m_citags, lvxml.cpp), but an
+   element's name with an upper case letter is not known here *)
+fn _attribute_is {l:agz}{n:pos}{m:nat}{offset,name_len:nat | offset + name_len <= n}
+  (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len, text: string m): bool = let
+  val text_len = g1u2i(string1_length(text))
+in if name_len = text_len then _letters_are(data, offset, text, text_len, 0) else false end
+
+(* The same with its prefix aside (epub:type) *)
+fn _local_attribute_is {l:agz}{n:pos}{m:nat}{offset,name_len:nat | offset + name_len <= n}
   (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len, text: string m): bool = let
   val text_len = g1u2i(string1_length(text))
   val prefix_len = name_len - text_len
 in
   if prefix_len < 0 then false
-  else if prefix_len = 0 then _bytes_are(data, offset, text, text_len, 0)
+  else if prefix_len = 0 then _letters_are(data, offset, text, text_len, 0)
   else if _byte(data, offset + prefix_len - 1) <> 58 then false
-  else _bytes_are(data, offset + prefix_len, text, text_len, 0)
+  else _letters_are(data, offset + prefix_len, text, text_len, 0)
 end
 
 (* Whether one of attrs hides its element: hidden, or a type that is hidden_type ("" is none) *)
@@ -990,10 +1004,10 @@ fun _hidden_by {l:agz}{n:pos}{size:nat}{m:nat} .<size>.
   case+ attrs of
   | $X.xml_attrs_nil() => false
   | $X.xml_attrs_cons(name_offset, name_len, value_offset, value_len, rest) =>
-    if _local_name_is(data, name_offset, name_len, "hidden") then true
+    if _local_attribute_is(data, name_offset, name_len, "hidden") then true
     else if m <= 0 then _hidden_by(data, rest, hidden_type, m)
     else if value_len <> m then _hidden_by(data, rest, hidden_type, m)
-    else if ~_local_name_is(data, name_offset, name_len, "type") then _hidden_by(data, rest, hidden_type, m)
+    else if ~_local_attribute_is(data, name_offset, name_len, "type") then _hidden_by(data, rest, hidden_type, m)
     else if _letters_are(data, value_offset, hidden_type, m, 0) then true
     else _hidden_by(data, rest, hidden_type, m)
 
@@ -1327,12 +1341,12 @@ fun _moved_by {l:agz}{n:pos}{size:nat} .<size>. (data: !$A.borrow(byte, l, n), a
   case+ attrs of
   | $X.xml_attrs_nil() => false
   | $X.xml_attrs_cons(name_offset, name_len, value_offset, value_len, rest) =>
-    if _name_is(data, name_offset, name_len, "style") then
+    if _attribute_is(data, name_offset, name_len, "style") then
       (if _has_letters(data, value_offset + value_len, value_offset, "display", 7) then true
        else if _has_letters(data, value_offset + value_len, value_offset, "float", 5) then true
        else _moved_by(data, rest, aligned))
     else if ~aligned then _moved_by(data, rest, aligned)
-    else if ~_name_is(data, name_offset, name_len, "align") then _moved_by(data, rest, aligned)
+    else if ~_attribute_is(data, name_offset, name_len, "align") then _moved_by(data, rest, aligned)
     else if _has_letters(data, value_offset + value_len, value_offset, "left", 4) then true
     else if _has_letters(data, value_offset + value_len, value_offset, "right", 5) then true
     else _moved_by(data, rest, aligned)
@@ -1342,7 +1356,7 @@ fun _spaced_by {l:agz}{n:pos}{size:nat} .<size>. (data: !$A.borrow(byte, l, n), 
   case+ attrs of
   | $X.xml_attrs_nil() => false
   | $X.xml_attrs_cons(name_offset, name_len, value_offset, value_len, rest) =>
-    if ~_name_is(data, name_offset, name_len, "style") then _spaced_by(data, rest)
+    if ~_attribute_is(data, name_offset, name_len, "style") then _spaced_by(data, rest)
     else if _has_letters(data, value_offset + value_len, value_offset, "white-space", 11) then true
     else _spaced_by(data, rest)
 
@@ -1662,7 +1676,8 @@ fun _pointer_in {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{self:nat | self <= n}{u
 
 (* The element number index (from 1) of the name pointer[at + 1, name_end) of nodes, and the rest of the steps from it. body
    itself is no place a reader can be at: a pointer that ends there is its first child. Nor is the inside of an element crengine keeps as
-   a pre by another name: how it counts there is not known here. uncounted: nodes are in an element of UncountedContent *)
+   a pre by another name: how it counts there is not known here. An element of that name in upper case is counted by crengine and not known
+   here, so none after it is a place. uncounted: nodes are in an element of UncountedContent *)
 and _pointer_element {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{at:nat | at < until}{name_end,after:int | at < name_end; name_end <= after; after <= until} .<until - at, 0, size>.
   (data: !$A.borrow(byte, l, n), data_len: int n, nodes: !$X.xml_node_list(n, size), index: Nat, uncounted: bool, pre: bool,
    pointer: !$A.borrow(byte, cl, cn), until: int until, at: int at, name_end: int name_end, after: int after): cfi_place =
@@ -1673,8 +1688,10 @@ and _pointer_element {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until 
      | $X.xml_text(_, _) => _pointer_element(data, data_len, rest, index, uncounted, pre, pointer, until, at, name_end, after)
      | $X.xml_element(name_offset, name_len, attrs, children) => let
          val named = (if name_len = name_end - at - 1 then _same_name(data, name_offset, pointer, at + 1, name_len, 0) else false): bool
+         val alike = (if name_len = name_end - at - 1 then _same_letters(data, name_offset, pointer, at + 1, name_len, 0) else false): bool
        in
-         if ~named then _pointer_element(data, data_len, rest, index, uncounted, pre, pointer, until, at, name_end, after)
+         if (if alike then ~named else false) then CfiNoPlace()
+         else if ~named then _pointer_element(data, data_len, rest, index, uncounted, pre, pointer, until, at, name_end, after)
          else if index > 1 then _pointer_element(data, data_len, rest, index - 1, uncounted, pre, pointer, until, at, name_end, after)
          else let
            val parent = _parent_kind(data, uncounted, name_offset, name_len, attrs)
@@ -1736,7 +1753,8 @@ implement xpointer_spine (pointer, start, stop) =
   end
 
 (* The place of the xpointer pointer[from, until) in the chapter its DocFragment names (the caller found it by xpointer_spine):
-   data[0, data_len); cfi_resolve's answers, CfiNoPlace when it names no element or text of this chapter or an offset past its text *)
+   data[0, data_len); cfi_resolve's answers, CfiNoPlace when it names no element or text of this chapter or an offset past its text, or when
+   crengine's tree of the chapter is not known to be nodes *)
 #pub fn xpointer_resolve {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{from:nat | from <= until}
   (data: !$A.borrow(byte, l, n), data_len: int n, nodes: !$X.xml_node_list(n, size), pointer: !$A.borrow(byte, cl, cn), until: int until, from: int from): cfi_place
 
@@ -1745,7 +1763,7 @@ implement xpointer_resolve (data, data_len, nodes, pointer, until, from) = let
 in
   case+ spine of
   | ~CfiNotSpine() => CfiNoPlace()
-  | ~CfiSpineItem(_) => _pointer_root(data, data_len, nodes, pointer, until, after)
+  | ~CfiSpineItem(_) => if ~xhtml_read_alike(data, data_len) then CfiNoPlace() else _pointer_root(data, data_len, nodes, pointer, until, after)
 end
 
 (* ---------------- where a quote ends ----------------
