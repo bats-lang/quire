@@ -16,6 +16,8 @@ test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screensh
 
 // a short first chapter and then the chapter of the held tests' size: a jump from the first to a place in the second loads it
 const secondChapterBook = () => book('Short Second', [{ body: '<h1>First</h1><p>A first chapter.</p>' }, heldParagraphsChapter()]);
+// the other way round: a chapter of the held tests' size, with one after it to turn into and back from
+const heldThenSecondBook = () => book('Short First', [heldParagraphsChapter(), { body: '<h1>Second</h1><p>A second chapter.</p>' }]);
 
 test.describe('short paragraphs in one chapter, more than its first slice', () => {
   // quire#1318: the window narrowed, its relayout not yet made (the page's clock is paused to hold it), and a move made: the
@@ -402,11 +404,44 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     expect(errors).toEqual([]);
   });
 
+  // quire#1604: the same part, and a turn made from its last page before the opening shows its place: the turn is kept (keyword: load-superseded),
+  // the part's last page is not the chapter's, and the chapter is made whole all the same
+  for (const [way, key] of [['on', 'ArrowRight'], ['back', 'ArrowLeft']]) {
+    test(`a turn ${way} from the last page of a part of the chapter, made while its book is being opened again, stays in the chapter, which is then made whole (#1604)`, async ({ page }) => {
+      test.setTimeout(300000);
+      const slow = expect.configure({ timeout: 200000 });
+      const errors = await start(page);
+      const opts = heldThenSecondBook();
+      await reopenHeld(page, opts, 'pages', slow);
+      await endSoFar(page);
+      const left = await paragraphShown(page);
+      await toLibrary(page);
+      const read = await holdStored(page, 'annotations');
+      await card(page, opts.title).click();
+      await read.held();
+      expect(await paragraphsInPage(page), 'the part alone is in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
+      await page.keyboard.press(key);
+      await read.letGo();
+      await page.evaluate(() => window.letSlicesGo());
+      await settled(page);
+      await expect.poll(() => paragraphsInPage(page), { message: 'the whole chapter is in the page' }).toBeGreaterThanOrEqual(HELD_PARAGRAPHS);
+      await expect(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+      const shown = expect.poll(() => paragraphShown(page), { message: `the page ${way} from the one left` });
+      if (way === 'on') await shown.toBeGreaterThan(left);
+      else await shown.toBeLessThan(left);
+      expect((await where(page)).end, 'the place is not the chapter\'s end').toBe(false);
+      await toLibrary(page);
+      await expect(card(page, opts.title)).toContainText('%');
+      await expect(card(page, opts.title)).not.toContainText('Finished');
+      expect(errors).toEqual([]);
+    });
+  }
+
   test('scrolled, the next chapter is offered at the end of the whole chapter, not at the last screen so far', async ({ page }) => {
     test.setTimeout(300000);
     const slow = expect.configure({ timeout: 200000 });
     const errors = await start(page);
-    await reopenHeld(page, book('Short First', [heldParagraphsChapter(), { body: '<h1>Second</h1><p>A second chapter.</p>' }]), 'scrolled', slow);
+    await reopenHeld(page, heldThenSecondBook(), 'scrolled', slow);
     const offer = page.getByRole('button', { name: 'Next chapter →', exact: true });
     await endSoFar(page);
     await expect(offer, 'the last screen so far is not the chapter\'s end').toBeHidden();
@@ -455,36 +490,118 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     expect(errors).toEqual([]);
   });
 
+  // quire#1604: a turn back into the chapter before is for its last page: the last so far now, and the chapter's once it is whole, as an End
+  test('a turn back into the chapter before does not finish it while the rest of it is held, and lands on its last page when it is whole (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openTimed(page, heldThenSecondBook(), slow);
+    await arrange(page, 'pages', slow);
+    await settled(page);
+    await page.keyboard.press('End');
+    await expect.poll(async () => (await where(page)).end, { message: 'the last page of the first chapter' }).toBe(true);
+    await page.keyboard.press('ArrowRight');
+    await slow(bookPage(page)).toContainText('A second chapter.');
+    await settled(page);
+    await holdSlices(page);
+    await page.keyboard.press('ArrowLeft');
+    // the chapter before is shown past its first page: the turn has landed (the second chapter has one paragraph, number 0)
+    await slow.poll(() => paragraphShown(page), { message: 'the turn back shows the last page so far' }).toBeGreaterThan(0);
+    expect(await paragraphsInPage(page), 'the turn back did not put all of the chapter in the page in its own task').toBeLessThan(HELD_PARAGRAPHS / 2);
+    await expect(indicator(page), 'the place alone, no total').toHaveText(/ pages? [\d–]+ in chapter$/);
+    await letSlicesGo(page, slow);
+    await expect.poll(async () => (await where(page)).end, { message: 'the reader is at the end the turn back was for' }).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1604: a drag shows the page it would turn to beneath the finger (page-turn.spec.js): on the last page so far that is the chapter's next
+  // page, not the blank of a chapter's end
+  test('a drag on from the last page so far, while the rest of the chapter is held, has the next page beneath it, not a blank one (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await reopenHeld(page, heldParagraphsBook(), 'pages', slow);
+    await endSoFar(page);
+    const left = await paragraphShown(page);
+    const box = await bookPage(page).boundingBox();
+    const y = box.y + box.height / 2;
+    // a finger's events, each stamped 16 ms after the one before (as touchPath's), the finger staying down between the calls
+    const finger = events => bookPage(page).evaluate(async (doc, [events, y]) => {
+      window.fingerAt ??= new Event('begun').timeStamp;
+      for (const [type, x] of events) {
+        const event = new PointerEvent(type, { bubbles: true, pointerId: 34, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y });
+        Object.defineProperty(event, 'timeStamp', { value: window.fingerAt });
+        window.fingerAt += 16;
+        doc.dispatchEvent(event);
+        await new Promise(next => requestAnimationFrame(next));
+      }
+    }, [events, y]);
+    const at = part => box.x + box.width * part;
+    await finger([['pointerdown', at(0.8)], ['pointermove', at(0.7)], ['pointermove', at(0.6)], ['pointermove', at(0.5)]]);
+    const sheet = page.locator('#page-turn');
+    await expect(sheet, 'the finger holds the page being left').toHaveClass(/to-left/);
+    await expect(sheet, 'what is beneath the page being left').not.toHaveClass(/blank/);
+    await expect.poll(() => paragraphShown(page), { message: 'the page beneath is the next' }).toBeGreaterThan(left);
+    expect(await paragraphsInPage(page), 'the drag did not put the rest of the chapter in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
+    // let go, the drag turns to that page, where the reader stays
+    await finger([['pointermove', at(0.4)], ['pointerup', at(0.4)]]);
+    await expect(sheet, 'the turn has ended').toHaveClass(/idle/);
+    const turned = await paragraphShown(page);
+    expect(turned, 'the page turned to').toBeGreaterThan(left);
+    await letSlicesGo(page, slow);
+    expect(await paragraphShown(page), 'the page turned to, once the chapter is whole').toBe(turned);
+    expect((await where(page)).end, 'the page turned to is not the chapter\'s end').toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  // opens a book of one chapter of so many short paragraphs, and counts the slices the chapter is made in
+  const slicesOf = async (page, slow, chapter, paragraphs) => {
+    const opts = book(`Short ${paragraphs}`, [chapter]);
+    await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
+    await page.evaluate(() => {
+      // a slice is one task, and its paragraphs come to the observer in one call; the copy of the page kept for turns is no slice
+      window.slicesMade = 0;
+      const made = node => node.nodeType === 1 && (node.localName === 'p' || node.querySelector('p')) && node.closest('[role="document"]') && !node.closest('[aria-hidden="true"]');
+      window.sliceWatch = new MutationObserver((records) => {
+        if (records.some(record => [...record.addedNodes].some(made))) window.slicesMade++;
+      });
+      window.sliceWatch.observe(document.body, { childList: true, subtree: true });
+    });
+    await card(page, opts.title).click();
+    // the chapter's own last paragraph first: until then the indicator may be the book's before it
+    await slow(bookPage(page).getByText(`Short ${paragraphs - 1}`, { exact: true })).toHaveCount(1);
+    await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+    return page.evaluate(() => { window.sliceWatch.disconnect(); return window.slicesMade; });
+  };
+
   // quire#1604: the browser's frame after each slice is over all the chapter so far, so their number may not grow with its length: four times the
   // chapter is at most four slices more (each half as long as what is made so far: the logarithm of 4 to the base 1.5 is 3.4) (keyword: render-slice)
   test('a chapter four times as long is not made in four times the slices', async ({ page }) => {
     test.setTimeout(240000);
     const slow = expect.configure({ timeout: 200000 });
     const errors = await start(page);
-    const slicesOf = async (paragraphs) => {
-      const opts = book(`Short ${paragraphs}`, [manyParagraphsChapter(paragraphs)]);
-      await importFiles(page, [epubFile(opts)], (await cards(page).count()) + 1);
-      await page.evaluate(() => {
-        // a slice is one task, and its paragraphs come to the observer in one call; the copy of the page kept for turns is no slice
-        window.slicesMade = 0;
-        const made = node => node.nodeType === 1 && (node.localName === 'p' || node.querySelector('p')) && node.closest('[role="document"]') && !node.closest('[aria-hidden="true"]');
-        window.sliceWatch = new MutationObserver((records) => {
-          if (records.some(record => [...record.addedNodes].some(made))) window.slicesMade++;
-        });
-        window.sliceWatch.observe(document.body, { childList: true, subtree: true });
-      });
-      await card(page, opts.title).click();
-      // the chapter's own last paragraph first: until then the indicator may be the book's before it
-      await slow(bookPage(page).getByText(`Short ${paragraphs - 1}`, { exact: true })).toHaveCount(1);
-      await slow(indicator(page)).toHaveText(/ of \d+ in chapter$/);
-      return page.evaluate(() => { window.sliceWatch.disconnect(); return window.slicesMade; });
-    };
-    const short = await slicesOf(HELD_PARAGRAPHS);
+    const short = await slicesOf(page, slow, manyParagraphsChapter(HELD_PARAGRAPHS), HELD_PARAGRAPHS);
     await toLibrary(page);
-    const long = await slicesOf(4 * HELD_PARAGRAPHS);
+    const long = await slicesOf(page, slow, manyParagraphsChapter(4 * HELD_PARAGRAPHS), 4 * HELD_PARAGRAPHS);
     console.log(`slices: ${short} for ${HELD_PARAGRAPHS} paragraphs, ${long} for ${4 * HELD_PARAGRAPHS}`);
     expect(short, 'the shorter chapter is made in slices').toBeGreaterThan(1);
     expect(long, 'the longer chapter is made in no fewer').toBeGreaterThanOrEqual(short);
+    expect(long - short, `${short} slices became ${long}`).toBeLessThanOrEqual(4);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1604: many books wrap a chapter in one element, whose children are the chapter's: it is made in slices as one that is not wrapped
+  test('a chapter wrapped in one element is made in slices, more of them for a longer one (#1604)', async ({ page }) => {
+    test.setTimeout(240000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    const wrapped = paragraphs => ({ body: `<div>${manyParagraphsChapter(paragraphs).body}</div>` });
+    const short = await slicesOf(page, slow, wrapped(HELD_PARAGRAPHS), HELD_PARAGRAPHS);
+    await toLibrary(page);
+    const long = await slicesOf(page, slow, wrapped(4 * HELD_PARAGRAPHS), 4 * HELD_PARAGRAPHS);
+    console.log(`slices of a wrapped chapter: ${short} for ${HELD_PARAGRAPHS} paragraphs, ${long} for ${4 * HELD_PARAGRAPHS}`);
+    expect(short, 'the shorter chapter is made in slices').toBeGreaterThan(1);
+    expect(long, 'the longer chapter is made in more').toBeGreaterThan(short);
     expect(long - short, `${short} slices became ${long}`).toBeLessThanOrEqual(4);
     expect(errors).toEqual([]);
   });
