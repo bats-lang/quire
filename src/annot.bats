@@ -3344,18 +3344,26 @@ end
    resolved in its chapter's text (reader.bats) to a highlight, or a bookmark when its CFI is not a range; one that does not
    resolve, or whose chapter this version has not, is kept under LOST_CHAPTER, "Not found in this version", never dropped *)
 #define IMPORT_CFI_MAX 1024
-(* An xpointer's most bytes, the most of a quote whose end is looked for, and the most of a pending import's place: the two *)
+(* An xpointer's most bytes, the most of a quote looked for in the chapter, the most of what follows a place's first xpointer (an
+   xpointer and a quote), and the most of a pending import's place *)
 #define IMPORT_POINTER_MAX 512
 #define IMPORT_QUOTE_MAX 16384
-#define IMPORT_PLACE_MAX 16896
+#define IMPORT_AFTER_MAX 16896
+#define IMPORT_PLACE_MAX 17408
 #define IMPORT_HREF_MAX 1024
 #define IMPORT_FILE_MAX 16777216
 #define IMPORT_WORDS_MAX 120
 
-(* What a pending import's place is, as its file wrote it (cfi[0, cfi_len), whose start ends at first_len): a CFI, whole; two
-   xpointers, a highlight's start and end; an xpointer and the highlight's whole text, whose end is where that text ends; an
-   xpointer alone, a bookmark's; or one of these too long to be read whole, which would point elsewhere: kept as not found *)
-datatype import_form = CfiForm | XpointerRangeForm | XpointerQuoteForm | XpointerPlaceForm | CutForm
+(* What a pending import's place is, as its file wrote it (cfi[0, place_len), whose start ends at first_len): a CFI, whole; two
+   xpointers, a highlight's start and end (which ends at second_end), and the highlight's whole text, which must be the text
+   between them; an xpointer and the highlight's whole text, whose end is where that text ends; an xpointer alone, a bookmark's;
+   or one of these not whole (too long, or a highlight with no text to compare), which could mark other words: kept as not found *)
+datatype import_form(place_len:int, first_len:int) =
+  | CfiForm(place_len, first_len)
+  | {second_end:int | first_len < second_end; second_end <= place_len} XpointerRangeForm(place_len, first_len) of (int second_end)
+  | XpointerQuoteForm(place_len, first_len)
+  | XpointerPlaceForm(place_len, first_len)
+  | CutForm(place_len, first_len)
 
 (* Each pending import: its chapter (-1 when none is known yet or none matched), its number in the file, the highlight style its
    body names, its place's form, its place (as its form says), its length and its start's, its target's source (none: 0 bytes),
@@ -3364,7 +3372,7 @@ datavtype imports(int) =
   | imports_nil(0) of ()
   | {count:nat}{cfi_loc,href_loc,text_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= cfi_len}
     {href_len:nat | href_len <= IMPORT_HREF_MAX}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
-    imports_cons(count + 1) of (Int, Int, annotation_kind, import_form, $A.arr(byte, cfi_loc, cfi_len), int cfi_len, int first_len, $A.arr(byte, href_loc, href_len + 1), int href_len,
+    imports_cons(count + 1) of (Int, Int, annotation_kind, import_form(cfi_len, first_len), $A.arr(byte, cfi_loc, cfi_len), int cfi_len, int first_len, $A.arr(byte, href_loc, href_len + 1), int href_len,
       $A.arr(byte, text_loc, text_len + 1), int text_len, $A.arr(byte, note_loc, note_len + 1), int note_len, imports(count))
 
 datavtype imports_cell =
@@ -3524,7 +3532,7 @@ fun _href_file {l:agz}{size:pos}{href_len:nat | href_len <= size}{i:nat | i <= h
 fn _import_push {cfi_loc,quote_loc,href_loc,note_loc:agz}{cfi_size,quote_size:pos}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX; cfi_len <= cfi_size}
   {first_len:pos | first_len <= cfi_len}{quote_len:nat | quote_len <= TEXT_MAX; quote_len <= quote_size}
   {href_len:nat | href_len <= IMPORT_HREF_MAX}{note_len:nat | note_len <= NOTE_MAX}
-  (number: Int, style: annotation_kind, form: import_form, cfi: !$A.arr(byte, cfi_loc, cfi_size), cfi_len: int cfi_len, first_len: int first_len,
+  (number: Int, style: annotation_kind, form: import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_size), cfi_len: int cfi_len, first_len: int first_len,
    quote: !$A.arr(byte, quote_loc, quote_size), quote_len: int quote_len, href: $A.arr(byte, href_loc, href_len + 1), href_len: int href_len,
    note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
   val cfi_copy = $A.alloc<byte>(cfi_len)
@@ -3626,12 +3634,22 @@ fun _copy_bytes_to {source_loc,destination_loc:agz}{source_size,destination_size
     val () = $A.set<byte>(destination, at + j, $A.get<byte>(source, j))
   in _copy_bytes_to(source, destination, at, count, j + 1) end
 
-(* An annotation of KOReader's whose place is the xpointer start and, as the form says, the xpointer or the text after
-   (0 bytes when it has none), with its text and its note, a pending import; all freed or kept *)
+(* The forms of KOReader's places, whole or not: two xpointers and the text between them, one and the text after it, one alone *)
+fn _range_form {start_len,finish_len:pos}{quote_len:nat} (start_len: int start_len, finish_len: int finish_len, quote_len: int quote_len, whole: bool): import_form(start_len + finish_len + quote_len, start_len) =
+  if whole then XpointerRangeForm(start_len + finish_len) else CutForm()
+
+fn _quote_form {start_len:pos}{quote_len:nat} (start_len: int start_len, quote_len: int quote_len, whole: bool): import_form(start_len + quote_len, start_len) =
+  if whole then XpointerQuoteForm() else CutForm()
+
+fn _place_form {start_len:pos} (start_len: int start_len, whole: bool): import_form(start_len, start_len) =
+  if whole then XpointerPlaceForm() else CutForm()
+
+(* An annotation of KOReader's whose place is the xpointer start and, as the form says, what follows it in after
+   (0 bytes when nothing does), with its text and its note, a pending import; all freed or kept *)
 fn _import_xpointer_push {start_loc,after_loc,text_loc,note_loc:agz}{start_size,after_size,text_size:pos}
-  {start_len:pos | start_len <= start_size; start_len <= IMPORT_POINTER_MAX}{after_len:nat | after_len <= after_size; after_len <= IMPORT_QUOTE_MAX}
+  {start_len:pos | start_len <= start_size; start_len <= IMPORT_POINTER_MAX}{after_len:nat | after_len <= after_size; after_len <= IMPORT_AFTER_MAX}
   {text_len:nat | text_len <= text_size; text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
-  (number: Int, style: annotation_kind, form: import_form, start: $A.arr(byte, start_loc, start_size), start_len: int start_len,
+  (number: Int, style: annotation_kind, form: import_form(start_len + after_len, start_len), start: $A.arr(byte, start_loc, start_size), start_len: int start_len,
    after: $A.arr(byte, after_loc, after_size), after_len: int after_len, text: $A.arr(byte, text_loc, text_size), text_len: int text_len,
    note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
   val place_len = start_len + after_len
@@ -3678,11 +3696,12 @@ fn _import_koreader_entry_at {l,key_loc,pointer_loc:agz}{owner:addr}{n:nat}{insi
   val style = _koreader_style(drawer, drawer_len, colour, colour_len)
 in
   if is_highlight then let
-    val form = (if cut then CutForm() else if quote_cut then CutForm() else XpointerQuoteForm()): import_form
+    val whole = (if cut then false else ~quote_cut): bool
+    val form = _quote_form(pointer_len, quote_len, whole)
     val () = _import_xpointer_push(number, style, form, pointer, pointer_len, quote, quote_len, text, text_len, note, note_len)
   in true end
   else let
-    val form = (if cut then CutForm() else XpointerPlaceForm()): import_form
+    val form = _place_form(pointer_len, ~cut)
     val () = _import_xpointer_push(number, Bookmark(), form, pointer, pointer_len, quote, 0, text, text_len, note, note_len)
   in true end
 end
@@ -3965,7 +3984,7 @@ fun _lua_read {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{out_loc:a
 
 (* The string at at (none when at is -1 or not a string), at most most bytes of it, in an array of its length + 1 bytes, and
    whether it was whole *)
-fn _lua_string {l:agz}{owner:addr}{n:nat}{at:int | ~1 <= at; at < n}{most:pos | most <= 2000}
+fn _lua_string {l:agz}{owner:addr}{n:nat}{at:int | ~1 <= at; at < n}{most:pos | most <= IMPORT_QUOTE_MAX}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, at: int at, most: int most)
   : [text_loc:agz][text_len:nat | text_len <= most] @($A.arr(byte, text_loc, text_len + 1), int text_len, bool) =
   if at < 0 then let val empty = $A.alloc<byte>(1) in @(empty, 0, false) end
@@ -3994,14 +4013,15 @@ in
     val () = $A.free<byte>(note)
   in false end
   else let
-    val form = (if page_whole then XpointerPlaceForm() else CutForm()): import_form
+    val form = _place_form(page_len, page_whole)
     val none = $A.alloc<byte>(1)
     val () = _import_xpointer_push(number, Bookmark(), form, page, page_len, none, 0, text, text_len, note, note_len)
   in true end
 end
 
 (* KOReader's annotation whose entries start at inside and that has no CFI, the number-th, read into a pending import by its
-   xpointers, with its style, text and note: whether it has any (a PDF's places are tables) *)
+   xpointers and its whole text, which KOReader compares with the text between them too (readerannotation.lua's
+   isTextAtXPointers), with its style, text and note: whether it has any (a PDF's places are tables) *)
 fn _import_koreader_pointers {l,text_loc,note_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, number: Int, style: annotation_kind,
    text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): bool = let
@@ -4017,8 +4037,16 @@ in
     val () = $A.free<byte>(finish)
   in _import_koreader_mark(buf, n, inside, number, text, text_len, note, note_len) end
   else let
-    val form = (if start_whole then (if finish_whole then XpointerRangeForm() else CutForm()) else CutForm()): import_form
-    val () = _import_xpointer_push(number, style, form, start, start_len, finish, finish_len, text, text_len, note, note_len)
+    val @(quote, quote_len, quote_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "text", 4), IMPORT_QUOTE_MAX)
+    val whole = (if start_whole then (if finish_whole then quote_whole else false) else false): bool
+    val form = _range_form(start_len, finish_len, quote_len, whole)
+    val after_len = finish_len + quote_len
+    val after = $A.alloc<byte>(after_len)
+    val () = _copy_bytes_to(finish, after, 0, finish_len, 0)
+    val () = _copy_bytes_to(quote, after, finish_len, quote_len, 0)
+    val () = $A.free<byte>(finish)
+    val () = $A.free<byte>(quote)
+    val () = _import_xpointer_push(number, style, form, start, start_len, after, after_len, text, text_len, note, note_len)
   in true end
 end
 
@@ -4133,13 +4161,13 @@ in _chapter_of_spine(spine) end
 
 (* The chapter a pending import's place names: a whole CFI's spine step's, or its first xpointer's; -1 for none *)
 fn _import_spine_chapter {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= cfi_len}
-  (form: import_form, cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, first_len: int first_len): Int = let
+  (form: import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, first_len: int first_len): Int = let
   val copy = $A.alloc<byte>(cfi_len)
   val () = _copy_bytes(cfi, copy, cfi_len, 0)
   val @(copy_frozen, copy_bytes) = $A.freeze<byte>(copy)
   val chapter = (case+ form of
     | CfiForm() => _cfi_chapter(copy_bytes, cfi_len)
-    | XpointerRangeForm() => _xpointer_chapter(copy_bytes, 0, first_len)
+    | XpointerRangeForm(_) => _xpointer_chapter(copy_bytes, 0, first_len)
     | XpointerQuoteForm() => _xpointer_chapter(copy_bytes, 0, first_len)
     | XpointerPlaceForm() => _xpointer_chapter(copy_bytes, 0, first_len)
     | CutForm() => _xpointer_chapter(copy_bytes, 0, first_len)): Int
@@ -4230,7 +4258,7 @@ end
 (* ---------------- resolving in a chapter ---------------- *)
 
 (* Whether a pending import's place is a range, a highlight's (a CFI's is read from a copy: a pending import keeps its own) *)
-fn _import_is_range {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX} (form: import_form, cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len): bool =
+fn _import_is_range {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:int} (form: import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len): bool =
   case+ form of
   | CfiForm() => let
       val copy = $A.alloc<byte>(cfi_len)
@@ -4239,7 +4267,7 @@ fn _import_is_range {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX} (fo
       val is_range = cfi_is_range(copy_bytes, cfi_len)
       val () = release_bytes(copy_frozen, copy_bytes)
     in is_range end
-  | XpointerRangeForm() => true
+  | XpointerRangeForm(_) => true
   | XpointerQuoteForm() => true
   | XpointerPlaceForm() => false
   (* as its style says: a bookmark's is Bookmark *)
@@ -4313,14 +4341,19 @@ fn _place_free (place: cfi_place): void =
 (* The two ends of a pending import's place place[0, place_len) in its chapter (the second is not looked at when it is not a
    range): a highlight whose end is in another chapter, or whose text is not the chapter's, has none *)
 fn _import_places {l:agz}{n:pos}{tree_size:nat}{place_loc:agz}{place_len:pos | place_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= place_len}
-  (form: import_form, chapter: Int, data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, tree_size),
+  (form: import_form(place_len, first_len), chapter: Int, data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, tree_size),
    place: !$A.borrow(byte, place_loc, place_len), place_len: int place_len, first_len: int first_len): @(cfi_place, cfi_place) =
   case+ form of
   | CfiForm() => cfi_resolve_range(data, nodes, place, place_len)
-  | XpointerRangeForm() => let
+  | XpointerRangeForm(second_end) => let
       val start = xpointer_resolve(data, nodes, place, first_len, 0)
-      val finish = (if _xpointer_chapter(place, first_len, place_len) = chapter then xpointer_resolve(data, nodes, place, place_len, first_len)
+      val second = (if _xpointer_chapter(place, first_len, second_end) = chapter then xpointer_resolve(data, nodes, place, second_end, first_len)
         else CfiNoPlace()): cfi_place
+      val from = _place_position(start)
+      val until = _place_position(second)
+      val () = _place_free(second)
+      val finish = (if from < 0 then CfiNoPlace() else if until < from then CfiNoPlace()
+        else quote_range_end(data, nodes, from, until, place, place_len, second_end)): cfi_place
     in @(start, finish) end
   | XpointerQuoteForm() => let
       val start = xpointer_resolve(data, nodes, place, first_len, 0)
@@ -4445,7 +4478,7 @@ end
 fn _import_resolve_one {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{cfi_loc,text_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= cfi_len}
   {text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
   (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n,
-   chapter: Int, number: Int, style: annotation_kind, form: import_form, cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, first_len: int first_len,
+   chapter: Int, number: Int, style: annotation_kind, form: import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, first_len: int first_len,
    text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
   val is_range = _import_is_range(form, cfi, cfi_len)
   val copy = $A.alloc<byte>(cfi_len)

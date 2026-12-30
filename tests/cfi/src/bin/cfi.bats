@@ -754,6 +754,21 @@ fn check_quote {l:agz}{n:pos}{size:nat}{m:pos | m <= 255}
   val () = $A.free<byte>($A.thaw<byte>(quote_frozen))
 in end
 
+(* The quote text, whose highlight's ends its file gives as from and finish, ends at kind and position *)
+fn check_quote_range {l:agz}{n:pos}{size:nat}{m:pos | m <= 255}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), from: Int, finish: Int, text: string m, m: int m, kind: place_kind, position: Int, what: string): void = let
+  val quote = $A.alloc<byte>(256)
+  val () = fill_bytes(quote, text, m, 0)
+  val @(quote_frozen, quote_bytes) = $A.freeze<byte>(quote)
+  val start_at = (if from >= 0 then from else 0): Nat
+  val finish_at = (if finish >= 0 then finish else 0): Nat
+  val @(found_kind, found_position) = place_parts(quote_range_end(data, nodes, start_at, finish_at, quote_bytes, m, 0))
+  val () = expect(same_kind(found_kind, kind), what)
+  val () = (if is_no_place(kind) then () else expect(found_position = position, what))
+  val () = $A.drop<byte>(quote_frozen, quote_bytes)
+  val () = $A.free<byte>($A.thaw<byte>(quote_frozen))
+in end
+
 (* The CFIs KOReader's tests assert for its highlights (koreader/koreader
    spec/unit/readerhighlight_spec.lua at c07752e8c8575ff83888347b96b74586337bc093,
    whose epub is not copied): the steps they name are read in a chapter shaped
@@ -880,6 +895,71 @@ fn check_pointers (): void = let
   val () = check_quote(data, nodes, after_emoji, "y&x", 3, NoPlaceKind(), 0, "quotes: another text")
   val () = check_quote(data, nodes, after_emoji, "y&z and more", 12, NoPlaceKind(), 0, "quotes: a text longer than the chapter")
   val () = check_quote(data, nodes, after_emoji, "  ", 2, NoPlaceKind(), 0, "quotes: no text")
+  val () = check_quote_range(data, nodes, letter_a, emoji, "A b c d\na b x", 13, TextKind(), emoji, "quotes: the text between two ends")
+  val () = check_quote_range(data, nodes, letter_a, letter_a + 5, "A b", 3, TextKind(), letter_a + 4, "quotes: white space before the second end is no other text")
+  val () = check_quote_range(data, nodes, letter_a, after_emoji, "A b c d\na b x", 13, NoPlaceKind(), 0, "quotes: ends further apart than the text")
+  val () = check_quote_range(data, nodes, letter_a, space_at, "A b c d\na b x", 13, NoPlaceKind(), 0, "quotes: ends nearer than the text")
+  val () = check_quote_range(data, nodes, letter_a + 1, emoji, "A b c d\na b x", 13, NoPlaceKind(), 0, "quotes: a start past the text's")
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in end
+
+(* A chapter's soft hyphens, written as they are and as a reference: KOReader's text has none (keyword cfi-import, #1487) *)
+fn check_soft_hyphens (): void = let
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html><body><p>", 15, 0)
+  val start = !_doc_len
+  val () = emit_text(doc, "co", 2, 0)
+  val () = emit(doc, 194)
+  val () = emit(doc, 173)
+  val () = emit_text(doc, "op&#173;er", 10, 0)
+  val stop = !_doc_len
+  val () = emit_text(doc, " x</p></body></html>", 20, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val () = check_quote(data, nodes, start, "cooper", 6, TextKind(), stop, "quotes: soft hyphens are passed")
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in end
+
+(* target[at, at + count) := value *)
+fun fill_same {l:agz}{n:pos}{at,count:nat | at + count <= n}{value:nat | value < 256}{i:nat | i <= count} .<count - i>.
+  (target: !$A.arr(byte, l, n), at: int at, count: int count, value: int value, i: int i): void =
+  if i >= count then ()
+  else let
+    val () = $A.write_byte(target, at + i, value)
+  in fill_same(target, at, count, value, i + 1) end
+
+(* target[at, at + m) := text *)
+fun fill_text_at {l:agz}{n:pos}{at,m:nat | at + m <= n}{i:nat | i <= m} .<m - i>.
+  (target: !$A.arr(byte, l, n), at: int at, text: string m, m: int m, i: int i): void =
+  if i >= m then ()
+  else let
+    val () = $A.write_byte(target, at + i, $AR.byte_of_char(string_get_at(text, i)))
+  in fill_text_at(target, at, text, m, i + 1) end
+
+(* Texts of over 8192 characters, which crengine cuts into several (TEXT_SPLIT_SIZE; keyword cfi-import, #1487): a paragraph of 8000
+   letters a from 15, a space and 400 letters b from 8016, cut after the space; one of 8193 letters c from 8423, cut at 8192 *)
+fn check_long_texts (): void = let
+  val doc = $A.alloc<byte>(16640)
+  val () = fill_text_at(doc, 0, "<html><body><p>", 15, 0)
+  val () = fill_same(doc, 15, 8000, 97, 0)
+  val () = fill_same(doc, 8015, 1, 32, 0)
+  val () = fill_same(doc, 8016, 400, 98, 0)
+  val () = fill_text_at(doc, 8416, "</p><p>", 7, 0)
+  val () = fill_same(doc, 8423, 8193, 99, 0)
+  val () = fill_text_at(doc, 16616, "</p></body></html>", 18, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 16640)
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text().5", 36, TextKind(), 20, "xpointers: the first of a long text's pieces")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text()[2].3", 39, TextKind(), 8019, "xpointers: a long text goes on in a second one after its last space")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p.1", 29, TextKind(), 8016, "xpointers: the second piece of a long text is a child")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text().8002", 39, NoPlaceKind(), 0, "xpointers: past the end of a long text's first piece")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text()[3].0", 39, NoPlaceKind(), 0, "xpointers: a piece a long text has not")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[2]/text()[2].1", 42, TextKind(), 16616, "xpointers: a long text with no space is cut at 8192 characters")
   val () = $X.free_nodes(nodes)
   val () = $A.drop<byte>(doc_frozen, data)
   val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
@@ -987,6 +1067,8 @@ implement main0 () = let
   val () = check_epubjs()
   val () = check_koreader()
   val () = check_pointers()
+  val () = check_soft_hyphens()
+  val () = check_long_texts()
   val () = check_astral()
   val () = check_escapes()
   val () = check_seeds(1)

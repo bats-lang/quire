@@ -864,8 +864,8 @@ implement cfi_resolve_range (data, nodes, cfi, len) =
    createXPointerV2): "/body/DocFragment[N]" is the spine item N (from 1) and stands for its html, then "/name[i]" is the
    i-th child element of that name (from 1; no index is the first), "/text()[i]" the i-th text of the element, and a last
    ".offset" the characters (code points) into that text, or the number of a child (from 0) of an element. crengine makes a
-   run of white space in a text one space (but in a pre), and keeps no text of white space only where a block starts or ends;
-   so do the counts here. A name only an older KOReader wrote (autoBoxing, floatBox: its own boxes) names no element of the
+   run of white space in a text one space (but in a pre), keeps no text of white space only where a block starts or ends, and
+   cuts a text of 8192 characters or more into several (_piece_end); so do the counts here. A name only an older KOReader wrote (autoBoxing, floatBox: its own boxes) names no element of the
    chapter, so it is no place. *)
 
 (* Whether data[offset, offset + m) is text *)
@@ -958,6 +958,62 @@ fn _text_kept {l:agz}{n:pos}{size:nat}{offset,text_len:nat | offset + text_len <
   else if at_edge then false
   else ~_block_first(data, rest)
 
+(* The most characters of the source crengine reads into one text (TEXT_SPLIT_SIZE, crengine/src/lvxml.cpp; a reference counts the
+   characters it is written in) *)
+#define TEXT_SPLIT_SIZE 8192
+
+(* The characters read for one text of data[from, limit): as many as one holds, up to stop, or the source's text ends before *)
+datavtype text_window(from:int, limit:int) =
+  | {stop:int | from < stop; stop <= limit} WindowFull(from, limit) of (int stop)
+  | WindowEnds(from, limit)
+
+fun _text_window {l:agz}{n:pos}{limit:nat | limit <= n}{from,at:nat | from <= at; at <= limit}{points:nat | points <= at - from} .<limit - at>.
+  (data: !$A.borrow(byte, l, n), limit: int limit, from: int from, at: int at, points: int points): text_window(from, limit) =
+  if points >= TEXT_SPLIT_SIZE then WindowFull(at)
+  else if at >= limit then WindowEnds()
+  else let
+    val width = _char_width(_byte(data, at))
+    val stop = (if at + width <= limit then at + width else limit): [s:int | at < s; s <= limit] int s
+  in _text_window(data, limit, from, stop, points + 1) end
+
+(* Past the last space or line end of data[from, at), or stop when it has none *)
+fun _last_break {l:agz}{n:pos}{from:nat}{stop:int | from < stop; stop <= n}{at:int | from <= at; at <= stop} .<at - from>.
+  (data: !$A.borrow(byte, l, n), from: int from, stop: int stop, at: int at): [after:int | from < after; after <= stop] int after =
+  if at <= from then stop
+  else let
+    val c = _byte(data, at - 1)
+  in if c = 32 || c = 10 || c = 13 then at else _last_break(data, from, stop, at - 1) end
+
+(* Where the text crengine makes from data[from, limit), the rest of a text of the source, ends: at limit, or, once it has read
+   the most characters one holds, after the last space or line end of them (LVXMLParser::ReadText) *)
+fn _piece_end {l:agz}{n:pos}{limit:nat | limit <= n}{from:nat | from < limit}
+  (data: !$A.borrow(byte, l, n), limit: int limit, from: int from): [stop:int | from < stop; stop <= limit] int stop =
+  case+ _text_window(data, limit, from, from, 0) of
+  | ~WindowFull(stop) => _last_break(data, from, stop, stop)
+  | ~WindowEnds() => limit
+
+(* Which of crengine's texts of one text of the source was looked for: data[start, stop), or none of them, how many more to pass
+   and whether what follows is at the start of a block *)
+datavtype piece_found(n:int) =
+  | {start,stop:nat | start <= stop; stop <= n} PieceAt(n) of (int start, int stop)
+  | PiecesPassed(n) of (Nat, bool)
+
+(* Text number index (from 0) of those crengine makes of data[from, limit), a text of the source followed by rest, and keeps *)
+fun _piece_of {l:agz}{n:pos}{size:nat}{limit:nat | limit <= n}{from:nat | from <= limit} .<limit - from>.
+  (data: !$A.borrow(byte, l, n), rest: !$X.xml_node_list(n, size), limit: int limit, from: int from, index: Nat, at_edge: bool, pre: bool): piece_found(n) =
+  if from >= limit then PiecesPassed(index, at_edge)
+  else let
+    val stop = _piece_end(data, limit, from)
+    val kept = (if stop >= limit then _text_kept(data, rest, from, stop - from, at_edge, pre)
+      else if pre then true
+      else if at_edge then ~_only_space(data, stop, from)
+      else true): bool
+  in
+    if ~kept then _piece_of(data, rest, limit, stop, index, at_edge, pre)
+    else if index <= 0 then PieceAt(from, stop)
+    else _piece_of(data, rest, limit, stop, index - 1, false, pre)
+  end
+
 (* The code points of the UTF-8 bytes out[at, until) *)
 fun _points_of_decoded {l:agz}{size:pos}{until:nat | until <= size}{at:nat | at <= until} .<until - at>.
   (out: !$A.arr(byte, l, size), until: int until, at: int at, points: Nat): Nat =
@@ -1037,9 +1093,9 @@ fun _pointer_child {l:agz}{n:pos}{size:nat} .<size>.
   | $X.xml_nodes_cons(node, rest) =>
     (case+ node of
      | $X.xml_text(offset, text_len) =>
-       if ~_text_kept(data, rest, offset, text_len, at_edge, pre) then _pointer_child(data, rest, self, index, at_edge, pre)
-       else if index <= 0 then CfiText(offset)
-       else _pointer_child(data, rest, self, index - 1, false, pre)
+       (case+ _piece_of(data, rest, offset + text_len, offset, index, at_edge, pre) of
+        | ~PieceAt(start, _) => CfiText(start)
+        | ~PiecesPassed(left, edge) => _pointer_child(data, rest, self, left, edge, pre))
      | $X.xml_element(name_offset, name_len, _, _) =>
        if index <= 0 then CfiElement(name_offset)
        else _pointer_child(data, rest, self, index - 1, _is_block(data, name_offset, name_len), pre))
@@ -1060,7 +1116,7 @@ fn _pointer_point {l:agz}{n:pos}{cl:agz}{cn:pos}{offset,text_len:nat | offset + 
        | ~UnitsEnded() => CfiNoPlace())
   end
 
-(* Text number index (from 1) of nodes, as crengine keeps them, and the place in it *)
+(* Text number index (from 0) of nodes, as crengine keeps them, and the place in it *)
 fun _pointer_text {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{after:nat | after <= until} .<size>.
   (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), index: Nat, at_edge: bool, pre: bool,
    pointer: !$A.borrow(byte, cl, cn), until: int until, after: int after): cfi_place =
@@ -1069,9 +1125,9 @@ fun _pointer_text {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= 
   | $X.xml_nodes_cons(node, rest) =>
     (case+ node of
      | $X.xml_text(offset, text_len) =>
-       if ~_text_kept(data, rest, offset, text_len, at_edge, pre) then _pointer_text(data, rest, index, at_edge, pre, pointer, until, after)
-       else if index <= 1 then _pointer_point(data, offset, text_len, pre, pointer, until, after)
-       else _pointer_text(data, rest, index - 1, false, pre, pointer, until, after)
+       (case+ _piece_of(data, rest, offset + text_len, offset, index, at_edge, pre) of
+        | ~PieceAt(start, stop) => _pointer_point(data, start, stop - start, pre, pointer, until, after)
+        | ~PiecesPassed(left, edge) => _pointer_text(data, rest, left, edge, pre, pointer, until, after))
      | $X.xml_element(name_offset, name_len, _, _) =>
        _pointer_text(data, rest, index, _is_block(data, name_offset, name_len), pre, pointer, until, after))
 
@@ -1088,7 +1144,7 @@ fun _pointer_in {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn
       val @(name_end, index, after) = _pointer_step(pointer, until, at)
     in
       if index <= 0 then CfiNoPlace()
-      else if _name_is(pointer, at + 1, name_end - at - 1, "text()") then _pointer_text(data, nodes, index, block, pre, pointer, until, after)
+      else if _name_is(pointer, at + 1, name_end - at - 1, "text()") then _pointer_text(data, nodes, index - 1, block, pre, pointer, until, after)
       else _pointer_element(data, nodes, index, pre, pointer, until, at, name_end, after)
     end
     else CfiNoPlace()
@@ -1181,7 +1237,8 @@ end
 
 (* ---------------- where a quote ends ----------------
    KOReader's JSON export keeps a highlight's start and its text, and no end (plugins/exporter.koplugin/clip.lua: pn_xp and
-   text). White space is KOReader's own in that text (one line for a block, trimmed), so it is not compared *)
+   text). White space is KOReader's own in that text (one line for a block, trimmed), so it is not compared, and it has none of
+   the chapter's soft hyphens (ldomXRange::getRangeText), which are passed *)
 
 (* How far a quote of until bytes was found: its bytes from next are still to be found, its end was found at a position, or
    the chapter's text is not the quote's *)
@@ -1196,6 +1253,20 @@ fun _past_space {cl:agz}{cn:pos}{until:nat | until <= cn}{at:nat | at <= until} 
   if at >= until then at
   else if _is_space(_byte(quote, at)) then _past_space(quote, until, at + 1)
   else at
+
+(* Past the soft hyphen (U+00AD) data[at, limit) starts with, or at when it starts with none *)
+fn _past_soft_hyphen {l:agz}{n:pos}{limit:nat | limit <= n}{at:nat | at < limit}
+  (data: !$A.borrow(byte, l, n), limit: int limit, at: int at): [stop:int | at <= stop; stop <= limit] int stop =
+  if at + 1 >= limit then at
+  else if _byte(data, at) <> 194 then at
+  else if _byte(data, at + 1) <> 173 then at
+  else at + 2
+
+(* Whether a reference's text out[0, len) is a soft hyphen *)
+fn _soft_hyphen_decoded {l:agz}{size:pos}{len:nat | len <= size} (out: !$A.arr(byte, l, size), len: int len): bool =
+  if len <> 2 then false
+  else if byte2int0($A.get<byte>(out, 0)) <> 194 then false
+  else byte2int0($A.get<byte>(out, 1)) = 173
 
 (* A reference's text out[i, len) found in the quote from next *)
 fun _quote_decoded {l:agz}{size:pos}{cl:agz}{cn:pos}{len:nat | len <= size}{i:nat | i <= len}{until:nat | until <= cn}{next:nat | next <= until} .<len - i>.
@@ -1217,13 +1288,16 @@ fun _quote_text {l:agz}{n:pos}{cl:agz}{cn:pos}{limit:nat | limit <= n}{at:nat | 
   else if at >= limit then QuoteGoesOn(next)
   else let
     val c = _byte(data, at)
+    val past_hyphen = _past_soft_hyphen(data, limit, at)
   in
     if _is_space(c) then _quote_text(data, limit, at + 1, quote, until, next)
+    else if past_hyphen > at then _quote_text(data, limit, past_hyphen, quote, until, next)
     else if c = 38 then let
       val stop = _reference_end(data, limit, at, 0)
       val out = $A.alloc<byte>(34)
       val decoded_len = decode_text(data, at, stop - at, out)
-      val decoded = _quote_decoded(out, decoded_len, 0, quote, until, next)
+      val decoded = (if _soft_hyphen_decoded(out, decoded_len) then QuoteGoesOn(next)
+        else _quote_decoded(out, decoded_len, 0, quote, until, next)): quote_walk(until)
       val () = $A.free<byte>(out)
     in
       case+ decoded of
@@ -1269,6 +1343,42 @@ in
      | ~QuoteEndsAt(position) => CfiText(position)
      | ~QuoteGoesOn(_) => CfiNoPlace()
      | ~QuoteDiffers() => CfiNoPlace())
+end
+
+(* Whether the texts of nodes hold nothing but white space between the positions from and finish *)
+fun _blank_nodes {l:agz}{n:pos}{size:nat}{from,finish:nat} .<size, 1>.
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), from: int from, finish: int finish): bool =
+  case+ nodes of
+  | $X.xml_nodes_nil() => true
+  | $X.xml_nodes_cons(node, rest) => if _blank_node(data, node, from, finish) then _blank_nodes(data, rest, from, finish) else false
+
+and _blank_node {l:agz}{n:pos}{size:pos}{from,finish:nat} .<size, 0>.
+  (data: !$A.borrow(byte, l, n), node: !$X.xml_node(n, size), from: int from, finish: int finish): bool =
+  case+ node of
+  | $X.xml_text(offset, text_len) => let
+      val stop = (if finish < offset + text_len then finish else offset + text_len): [s:nat | s <= n] int s
+      val start = (if from > offset then from else offset): Nat
+    in if start >= stop then true else _only_space(data, stop, start) end
+  | $X.xml_element(_, _, _, children) => _blank_nodes(data, children, from, finish)
+
+(* The end of a highlight whose ends its file gives, the positions from and finish of the chapter, and whose text is
+   quote[start, until): CfiText of the text's end when the text between them is the quote, white space aside, or CfiNoPlace when
+   it is another (the places were counted otherwise, or the text was edited), or there is no quote *)
+#pub fn quote_range_end {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{from,finish:nat}{until:nat | until <= cn}{start:nat | start <= until}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), from: int from, finish: int finish, quote: !$A.borrow(byte, cl, cn), until: int until, start: int start): cfi_place
+
+implement quote_range_end (data, nodes, from, finish, quote, until, start) = let
+  val ended = quote_end_from(data, nodes, from, quote, until, start)
+in
+  case+ ended of
+  | ~CfiText(position) =>
+    if position < 0 then CfiNoPlace()
+    else if position > finish then CfiNoPlace()
+    else if _blank_nodes(data, nodes, position, finish) then CfiText(position)
+    else CfiNoPlace()
+  | ~CfiElement(_) => CfiNoPlace()
+  | ~CfiEmptyText(_) => CfiNoPlace()
+  | ~CfiNoPlace() => CfiNoPlace()
 end
 
 (* ---------------- the text assertion and the side bias ---------------- *)
