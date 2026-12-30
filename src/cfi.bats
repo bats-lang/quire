@@ -1107,15 +1107,17 @@ in
     val first_byte = byte2int0($A.get<byte>(out, 0))
     val () = $A.free<byte>(out)
     val first = (if decoded_len = 1 then first_byte else 0): int
+    val after = _columns_on(column, points)
   in
     if first = 9 then @(stop, 8 - column, 0)
     else if first = 10 || first = 13 then @(stop, 1, 1)
-    else @(stop, points, _columns_on(column, points))
+    else @(stop, points, after)
   end
   else let
     val width = _char_width(lead)
     val stop = (if from + width <= limit then from + width else limit): [s:int | from < s; s <= limit] int s
-  in @(stop, 1, _columns_on(column, 1)) end
+    val after = _columns_on(column, 1)
+  in @(stop, 1, after) end
 end
 
 (* _position_of_points in a pre, where each white space counts (a target inside a tab's spaces is the tab's end) *)
