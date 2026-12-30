@@ -349,9 +349,10 @@ export async function pageShown(page) {
     before the first chapter is shown paints nothing). A title is the text before
     the " · page". The total is not waited for: a chapter opens at its first page before
     its pages are all counted, "page 1 in chapter" (keyword: render-slice, quire#1483);
-    place() waits for the total where it is read */
+    place() waits for the total where it is read. Scrolled, the text after the title is "opening chapter" until then,
+    and "34% of chapter" after (quire#1604) */
 export async function indicatorTitled(page) {
-  await expect(indicator(page)).toHaveText(/\S.*\s· pages? \d+(–\d+)?( of \d+)? in chapter\s*$/);
+  await expect(indicator(page)).toHaveText(/\S.*\s· (pages? \d+(–\d+)?( of \d+)? in chapter|opening chapter|\d+% of chapter)\s*$/);
 }
 
 /** Imports one book made from opts and opens it */

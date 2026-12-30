@@ -321,7 +321,6 @@ test.describe('a single-file book of 5 MB', () => {
 
   for (const mode of MODES) {
     test(`${mode}: opening, turns, a jump to the end, a search and a highlight, each judged by its work`, { tag: '@serial' }, async ({ page }) => {
-      test.fixme(true, '#1604 in Two columns the 5 MB chapter takes longer than the 120 s of this test');
       // Where the time goes (#471, a trace of each step on the desktop,
       // 1024 x 768, the chapter at 5 MB): the app's own script is 20 to
       // 30 ms a turn and 3 ms for the highlight; the rest is Chrome's style
@@ -355,6 +354,8 @@ test.describe('a single-file book of 5 MB', () => {
       const bigOpen = await opened(page, 'Single File', 'Novel chapter');
       await settled(page);
       const bigCounts = await countsAtFirstPage(page);
+      // printed here, before the steps that follow, and judged by nothing (quire#1604)
+      console.log(`${mode}: first page to count: ${Math.round(bigCounts.countedAt - bigCounts.firstPageAt)} ms`);
       const big = await operations(page, slow);
       // the same turns with the error banner up (#538): a selector that asks
       // :has() of the root re-evaluates over the chapter at each change of

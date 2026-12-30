@@ -3336,25 +3336,53 @@ end
    Annotations another reading system made, imported (quire#904, keyword: cfi-import)
    ============================================================ *)
 
-(* Three files are read: what epub.js's reader kept and KOReader's book settings (below, each with its CFIs), and a Readium
-   annotation set (github.com/readium/annotations: an object whose "items" are annotations): each of its items names its chapter
-   by its target's "source" (the manifest item's href, matched as a corrected file's chapters are, quire#425) and its place by
+(* Four files are read: what epub.js's reader kept (with its CFIs), KOReader's book settings and its JSON export (below, with
+   CFIs or xpointers), and a Readium annotation set (github.com/readium/annotations: an object whose "items" are annotations):
+   each of its items names its chapter by its target's "source" (the manifest item's href, matched as a corrected file's chapters are, quire#425) and its place by
    an "EPUBCFISelector" (the CFI's steps after the spine item) or a "FragmentSelector" of a whole CFI ("epubcfi(/6/N!...)", the
    form epub.js writes; with no source, its spine step names the chapter). Each is read into a pending import, then
    resolved in its chapter's text (reader.bats) to a highlight, or a bookmark when its CFI is not a range; one that does not
    resolve, or whose chapter this version has not, is kept under LOST_CHAPTER, "Not found in this version", never dropped *)
 #define IMPORT_CFI_MAX 1024
+(* An xpointer's most bytes, the most of a quote looked for in the chapter, the most of what follows a place's first xpointer (an
+   xpointer and a quote), and the most of a pending import's place *)
+#define IMPORT_POINTER_MAX 512
+#define IMPORT_QUOTE_MAX 16384
+#define IMPORT_AFTER_MAX 16896
+#define IMPORT_PLACE_MAX 17408
 #define IMPORT_HREF_MAX 1024
 #define IMPORT_FILE_MAX 16777216
 #define IMPORT_WORDS_MAX 120
 
+(* What a pending import's place is, as its file wrote it (cfi[0, place_len), whose start ends at first_len): a CFI, whole; two
+   xpointers, a highlight's start and end (which ends at second_end), and the highlight's whole text, which must be the text
+   between them; an xpointer and the highlight's whole text, whose end is where that text ends; an xpointer alone, a bookmark's or
+   that of a JSON export's entry with no text; or one of these not whole (too long, or a settings highlight with no "text"), which
+   could mark other words: kept as not found. A settings highlight whose "text" is empty is two xpointers and an empty text, which
+   is the text between no two ends: kept as not found too *)
+datavtype import_form(place_len:int, first_len:int) =
+  | CfiForm(place_len, first_len)
+  | {second_end:int | first_len < second_end; second_end <= place_len} XpointerRangeForm(place_len, first_len) of (int second_end)
+  | XpointerQuoteForm(place_len, first_len)
+  | XpointerPlaceForm(place_len, first_len)
+  | CutForm(place_len, first_len)
+
+fn _import_form_free {place_len,first_len:int} (form: import_form(place_len, first_len)): void =
+  case+ form of
+  | ~CfiForm() => ()
+  | ~XpointerRangeForm(_) => ()
+  | ~XpointerQuoteForm() => ()
+  | ~XpointerPlaceForm() => ()
+  | ~CutForm() => ()
+
 (* Each pending import: its chapter (-1 when none is known yet or none matched), its number in the file, the highlight style its
-   body names, its CFI, its target's source (none: 0 bytes), its quote (a TextQuoteSelector's, none: 0 bytes) and its note *)
+   body names, its place's form, its place (as its form says), its length and its start's, its target's source (none: 0 bytes),
+   its quote (a TextQuoteSelector's or KOReader's text, none: 0 bytes) and its note *)
 datavtype imports(int) =
   | imports_nil(0) of ()
-  | {count:nat}{cfi_loc,href_loc,text_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX}{href_len:nat | href_len <= IMPORT_HREF_MAX}
-    {text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
-    imports_cons(count + 1) of (Int, Int, annotation_kind, $A.arr(byte, cfi_loc, cfi_len), int cfi_len, $A.arr(byte, href_loc, href_len + 1), int href_len,
+  | {count:nat}{cfi_loc,href_loc,text_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= cfi_len}
+    {href_len:nat | href_len <= IMPORT_HREF_MAX}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
+    imports_cons(count + 1) of (Int, Int, annotation_kind, import_form(cfi_len, first_len), $A.arr(byte, cfi_loc, cfi_len), int cfi_len, int first_len, $A.arr(byte, href_loc, href_len + 1), int href_len,
       $A.arr(byte, text_loc, text_len + 1), int text_len, $A.arr(byte, note_loc, note_len + 1), int note_len, imports(count))
 
 datavtype imports_cell =
@@ -3371,7 +3399,8 @@ val _import_read = ref<import_read>(ImportNotRead())
 fun _imports_free {count:nat} .<count>. (list: imports(count)): void =
   case+ list of
   | ~imports_nil() => ()
-  | ~imports_cons(_, _, _, cfi, _, href, _, text, _, note, _, rest) => let
+  | ~imports_cons(_, _, _, form, cfi, _, _, href, _, text, _, note, _, rest) => let
+      val () = _import_form_free(form)
       val () = $A.free<byte>(cfi)
       val () = $A.free<byte>(href)
       val () = $A.free<byte>(text)
@@ -3509,17 +3538,19 @@ fun _href_file {l:agz}{size:pos}{href_len:nat | href_len <= size}{i:nat | i <= h
   else if byte2int0($A.get<byte>(href, i)) = 35 then i
   else _href_file(href, href_len, i + 1)
 
-(* A pending import added: its CFI cfi[0, cfi_len) and its quote quote[0, quote_len) copied, its source href and its note kept *)
-fn _import_push {cfi_loc,quote_loc,href_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX}{quote_len:nat | quote_len <= TEXT_MAX}
+(* A pending import added: its place cfi[0, cfi_len) (its start cfi[0, first_len)) and its quote quote[0, quote_len) copied, its
+   source href and its note kept *)
+fn _import_push {cfi_loc,quote_loc,href_loc,note_loc:agz}{cfi_size,quote_size:pos}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX; cfi_len <= cfi_size}
+  {first_len:pos | first_len <= cfi_len}{quote_len:nat | quote_len <= TEXT_MAX; quote_len <= quote_size}
   {href_len:nat | href_len <= IMPORT_HREF_MAX}{note_len:nat | note_len <= NOTE_MAX}
-  (number: Int, style: annotation_kind, cfi: !$A.arr(byte, cfi_loc, IMPORT_CFI_MAX), cfi_len: int cfi_len,
-   quote: !$A.arr(byte, quote_loc, TEXT_MAX), quote_len: int quote_len, href: $A.arr(byte, href_loc, href_len + 1), href_len: int href_len,
+  (number: Int, style: annotation_kind, form: import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_size), cfi_len: int cfi_len, first_len: int first_len,
+   quote: !$A.arr(byte, quote_loc, quote_size), quote_len: int quote_len, href: $A.arr(byte, href_loc, href_len + 1), href_len: int href_len,
    note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
   val cfi_copy = $A.alloc<byte>(cfi_len)
   val () = _copy_bytes(cfi, cfi_copy, cfi_len, 0)
   val text = _copy_prefix(quote, quote_len)
   val+ ~ImportsCell(list) = _imports_take()
-in _imports_put(ImportsCell(imports_cons(~1, number, style, cfi_copy, cfi_len, href, href_len, text, quote_len, note, note_len, list))) end
+in _imports_put(ImportsCell(imports_cons(~1, number, style, form, cfi_copy, cfi_len, first_len, href, href_len, text, quote_len, note, note_len, list))) end
 
 (* The annotation whose members start at inside, the number-th of the file, read into a pending import: whether it has a CFI *)
 fn _import_item {l,key_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}
@@ -3549,7 +3580,7 @@ in
       val value_at = (if body >= 0 then jr_member(buf, n, body, key, "value") else ~1): [at:int | ~1 <= at; at < n] int at
       val @(note, note_len) = _import_string(buf, n, value_at, NOTE_MAX)
       val style = _import_style(buf, n, body, key)
-      val () = _import_push(number, style, cfi, cfi_len, quote, quote_len, href, href_len, note, note_len)
+      val () = _import_push(number, style, CfiForm(), cfi, cfi_len, cfi_len, quote, quote_len, href, href_len, note, note_len)
       val () = $A.free<byte>(cfi)
       val () = $A.free<byte>(quote)
     in true end
@@ -3567,7 +3598,7 @@ fn _import_cfi_push {cfi_loc,note_loc:agz}{cfi_len:nat | cfi_len <= IMPORT_CFI_M
   else let
     val quote = $A.alloc<byte>(TEXT_MAX)
     val href = $A.alloc<byte>(1)
-    val () = _import_push(number, style, cfi, cfi_len, quote, 0, href, 0, note, note_len)
+    val () = _import_push(number, style, CfiForm(), cfi, cfi_len, cfi_len, quote, 0, href, 0, note, note_len)
     val () = $A.free<byte>(quote)
     val () = $A.free<byte>(cfi)
   in true end
@@ -3597,10 +3628,121 @@ fn _import_epubjs_item {l,key_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <=
   val () = $A.free<byte>(kind)
 in _import_cfi_string(buf, n, cfi_at, number, style, note, note_len) end
 
-(* The annotations of an array from position, to its closing bracket, read as the form says (1 a Readium annotation set's
-   items, 2 epub.js's): how many were read *)
+(* The highlight style KOReader's "drawer" and "color" name; both freed *)
+fn _koreader_style {drawer_loc,colour_loc:agz}{drawer_size,colour_size:pos}{drawer_len:nat | drawer_len <= drawer_size}{colour_len:nat | colour_len <= colour_size}
+  (drawer: $A.arr(byte, drawer_loc, drawer_size), drawer_len: int drawer_len, colour: $A.arr(byte, colour_loc, colour_size), colour_len: int colour_len): annotation_kind = let
+  val style = (if jr_key_is(drawer, drawer_len, "underscore") then UnderlinedHighlight()
+    else if jr_key_is(colour, colour_len, "orange") then OrangeHighlight() else YellowHighlight()): annotation_kind
+  val () = $A.free<byte>(drawer)
+  val () = $A.free<byte>(colour)
+in style end
+
+(* destination[at, at + count) := source[0, count) *)
+fun _copy_bytes_to {source_loc,destination_loc:agz}{source_size,destination_size:pos}{count,at:nat | count <= source_size; at + count <= destination_size}{j:nat | j <= count} .<count - j>.
+  (source: !$A.arr(byte, source_loc, source_size), destination: !$A.arr(byte, destination_loc, destination_size), at: int at, count: int count, j: int j): void =
+  if j >= count then ()
+  else let
+    val () = $A.set<byte>(destination, at + j, $A.get<byte>(source, j))
+  in _copy_bytes_to(source, destination, at, count, j + 1) end
+
+(* The forms of KOReader's places, whole or not: two xpointers and the text between them, one and the text after it, one alone *)
+fn _range_form {start_len,finish_len:pos}{quote_len:nat} (start_len: int start_len, finish_len: int finish_len, quote_len: int quote_len, whole: bool): import_form(start_len + finish_len + quote_len, start_len) =
+  if whole then XpointerRangeForm(start_len + finish_len) else CutForm()
+
+fn _quote_form {start_len:pos}{quote_len:nat} (start_len: int start_len, quote_len: int quote_len, whole: bool): import_form(start_len + quote_len, start_len) =
+  if whole then XpointerQuoteForm() else CutForm()
+
+fn _place_form {start_len:pos} (start_len: int start_len, whole: bool): import_form(start_len, start_len) =
+  if whole then XpointerPlaceForm() else CutForm()
+
+(* An annotation of KOReader's whose place is the xpointer start and, as the form says, what follows it in after
+   (0 bytes when nothing does), with its text and its note, a pending import; all freed or kept *)
+fn _import_xpointer_push {start_loc,after_loc,text_loc,note_loc:agz}{start_size,after_size,text_size:pos}
+  {start_len:pos | start_len <= start_size; start_len <= IMPORT_POINTER_MAX}{after_len:nat | after_len <= after_size; after_len <= IMPORT_AFTER_MAX}
+  {text_len:nat | text_len <= text_size; text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
+  (number: Int, style: annotation_kind, form: import_form(start_len + after_len, start_len), start: $A.arr(byte, start_loc, start_size), start_len: int start_len,
+   after: $A.arr(byte, after_loc, after_size), after_len: int after_len, text: $A.arr(byte, text_loc, text_size), text_len: int text_len,
+   note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
+  val place_len = start_len + after_len
+  val place = $A.alloc<byte>(place_len)
+  val () = _copy_bytes_to(start, place, 0, start_len, 0)
+  val () = _copy_bytes_to(after, place, start_len, after_len, 0)
+  val () = $A.free<byte>(start)
+  val () = $A.free<byte>(after)
+  val href = $A.alloc<byte>(1)
+  val () = _import_push(number, style, form, place, place_len, start_len, text, text_len, href, 0, note, note_len)
+  val () = $A.free<byte>(place)
+in $A.free<byte>(text) end
+
+(* The string at at read whole into an array of most bytes: its length (0 when there is none), or, when it is longer, 0 and that
+   it was cut *)
+fn _import_string_whole {l:agz}{owner:addr}{n:nat}{at:int | ~1 <= at; at < n}{most:pos | most <= IMPORT_QUOTE_MAX}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, at: int at, most: int most)
+  : [text_loc:agz][text_len:nat | text_len <= most] @($A.arr(byte, text_loc, most), int text_len, bool) = let
+  val text = $A.alloc<byte>(most)
+in
+  if at < 0 then @(text, 0, false)
+  else let
+    val @(read, _) = jr_str_whole(buf, n, at, text, most)
+  in
+    case+ read of
+    | ~StrWhole(text_len) => @(text, text_len, false)
+    | ~StrCut() => @(text, 0, true)
+    | ~StrNone() => @(text, 0, false)
+  end
+end
+
+(* The rest of an entry of KOReader's JSON export (below), whose place starts at pointer[0, pointer_len) (cut: not the whole of
+   it), a pending import *)
+fn _import_koreader_entry_at {l,key_loc,pointer_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}{pointer_size:pos}{pointer_len:pos | pointer_len <= pointer_size; pointer_len <= IMPORT_POINTER_MAX}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16), number: Int,
+   pointer: $A.arr(byte, pointer_loc, pointer_size), pointer_len: int pointer_len, cut: bool): bool = let
+  val text_at = jr_member(buf, n, inside, key, "text")
+  val @(text, text_len) = _import_string(buf, n, text_at, TEXT_MAX)
+  val @(quote, quote_len, quote_cut) = _import_string_whole(buf, n, text_at, IMPORT_QUOTE_MAX)
+  val @(note, note_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "note"), NOTE_MAX)
+  val @(drawer, drawer_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "drawer"), 16)
+  val @(colour, colour_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "color"), 16)
+  val is_highlight = (if drawer_len > 0 then text_len > 0 else false): bool
+  val style = _koreader_style(drawer, drawer_len, colour, colour_len)
+in
+  if is_highlight then let
+    val whole = (if cut then false else ~quote_cut): bool
+    val form = _quote_form(pointer_len, quote_len, whole)
+    val () = _import_xpointer_push(number, style, form, pointer, pointer_len, quote, quote_len, text, text_len, note, note_len)
+  in true end
+  else let
+    val form = _place_form(pointer_len, ~cut)
+    val () = _import_xpointer_push(number, Bookmark(), form, pointer, pointer_len, quote, 0, text, text_len, note, note_len)
+  in true end
+end
+
+(* An entry of KOReader's JSON export (plugins/exporter.koplugin: target/json.lua and clip.lua), read into a pending import:
+   whether it has a place. "pn_xp" is the xpointer of its start (a number in a PDF: no place), "text" the text of the highlight,
+   which says where it ends, "drawer" its style, which a page bookmark has not *)
+fn _import_koreader_entry {l,key_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16), number: Int): bool = let
+  val pointer_at = jr_member(buf, n, inside, key, "pn_xp")
+  val @(pointer, pointer_len, pointer_cut) = _import_string_whole(buf, n, pointer_at, IMPORT_POINTER_MAX)
+in
+  if pointer_cut then let
+    val () = $A.free<byte>(pointer)
+    (* its first bytes, which is what is listed of it when it has no text *)
+    val @(shown, shown_len) = _import_string(buf, n, pointer_at, IMPORT_POINTER_MAX)
+  in
+    if shown_len <= 0 then let val () = $A.free<byte>(shown) in false end
+    else _import_koreader_entry_at(buf, n, inside, key, number, shown, shown_len, true)
+  end
+  else if pointer_len <= 0 then let val () = $A.free<byte>(pointer) in false end
+  else _import_koreader_entry_at(buf, n, inside, key, number, pointer, pointer_len, false)
+end
+
+(* How a list's annotations are written: a Readium annotation set's items, epub.js's, or the entries of KOReader's JSON export *)
+datatype import_list = ReadiumItems | EpubjsItems | KoreaderEntries
+
+(* The annotations of an array from position, to its closing bracket, read as the form says: how many were read *)
 fun _import_items {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16), form: int, number: Int, read: int): int = let
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16), form: import_list, number: Int, read: int): int = let
   val next = jr_ws(buf, n, position)
 in
   if next >= n then read
@@ -3608,8 +3750,11 @@ in
   else if jr_is(buf, n, next, 44) then _import_items(buf, n, next + 1, key, form, number, read)
   else let
     val inside = jr_object(buf, n, next)
-    val taken = (if inside < 0 then false else if form = 1 then _import_item(buf, n, inside, key, number)
-      else _import_epubjs_item(buf, n, inside, key, number)): bool
+    val taken = (if inside < 0 then false else
+      (case+ form of
+       | ReadiumItems() => _import_item(buf, n, inside, key, number)
+       | EpubjsItems() => _import_epubjs_item(buf, n, inside, key, number)
+       | KoreaderEntries() => _import_koreader_entry(buf, n, inside, key, number))): bool
     val after = jr_skip(buf, n, next)
     val read_after = (if taken then read + 1 else read): int
   in
@@ -3639,15 +3784,17 @@ in
 end
 
 (* The JSON file buf[0, n) whose object's members start at root, read into pending imports: a Readium annotation set's "items",
-   or what epub.js's reader kept ("annotations" and "bookmarks"); how many *)
+   the "entries" of KOReader's JSON export of one book, or what epub.js's reader kept ("annotations" and "bookmarks"); how many *)
 fn _import_items_in {l,key_loc:agz}{owner:addr}{n:pos}{root:nat | root <= n}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, root: int root, key: !$A.arr(byte, key_loc, 16)): int = let
   val items = jr_member(buf, n, root, key, "items")
+  val entries = jr_member(buf, n, root, key, "entries")
 in
-  if items >= 0 then (if jr_is(buf, n, items, 91) then _import_items(buf, n, items + 1, key, 1, 0, 0) else 0)
+  if items >= 0 then (if jr_is(buf, n, items, 91) then _import_items(buf, n, items + 1, key, ReadiumItems(), 0, 0) else 0)
+  else if entries >= 0 then (if jr_is(buf, n, entries, 91) then _import_items(buf, n, entries + 1, key, KoreaderEntries(), 0, 0) else 0)
   else let
     val annotations = jr_member(buf, n, root, key, "annotations")
-    val read = (if annotations < 0 then 0 else if jr_is(buf, n, annotations, 91) then _import_items(buf, n, annotations + 1, key, 2, 0, 0) else 0): int
+    val read = (if annotations < 0 then 0 else if jr_is(buf, n, annotations, 91) then _import_items(buf, n, annotations + 1, key, EpubjsItems(), 0, 0) else 0): int
     (* numbered after the annotations, so that a bookmark kept as not found is not taken for one of them *)
     val marks = jr_member(buf, n, root, key, "bookmarks")
     val marked = (if marks < 0 then 0 else if jr_is(buf, n, marks, 91) then _import_epubjs_marks(buf, n, marks + 1, 65536, 0) else 0): int
@@ -3659,8 +3806,8 @@ end
    written by frontend/dump.lua: "-- we can read Lua syntax here!", "return " and a table of ["key"] = value entries, strings
    as Lua's %q writes them. Its "annotations" are a list of tables (frontend/apps/reader/modules/readerannotation.lua), each
    with "epubcfi", the range crengine writes from the highlight's xpointers ("epubcfi(/6/N!...,...,...)",
-   ldomEPubCFI::toRangeString), its "text", "note", "drawer" (its style) and "color". An annotation with no "epubcfi" (a page
-   bookmark, or one an older KOReader made, which kept xpointers only) has no CFI and is not read. *)
+   ldomEPubCFI::toRangeString), its "text", "note", "drawer" (its style) and "color". An annotation with no "epubcfi" is read by
+   its xpointers: "pos0" and "pos1", the ends of a highlight an older KOReader made, or "page", the place of a page bookmark. *)
 
 fn _lua_byte {l:agz}{owner:addr}{n:nat}{position:nat | position < n}
   (buf: !$A.arrx(byte, l, n, owner), position: int position): [value:nat | value < 256] int value =
@@ -3848,7 +3995,7 @@ fun _lua_read {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{out_loc:a
 
 (* The string at at (none when at is -1 or not a string), at most most bytes of it, in an array of its length + 1 bytes, and
    whether it was whole *)
-fn _lua_string {l:agz}{owner:addr}{n:nat}{at:int | ~1 <= at; at < n}{most:pos | most <= 2000}
+fn _lua_string {l:agz}{owner:addr}{n:nat}{at:int | ~1 <= at; at < n}{most:pos | most <= IMPORT_QUOTE_MAX}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, at: int at, most: int most)
   : [text_loc:agz][text_len:nat | text_len <= most] @($A.arr(byte, text_loc, text_len + 1), int text_len, bool) =
   if at < 0 then let val empty = $A.alloc<byte>(1) in @(empty, 0, false) end
@@ -3864,33 +4011,78 @@ fn _lua_string {l:agz}{owner:addr}{n:nat}{at:int | ~1 <= at; at < n}{most:pos | 
     in @(text, read_len, whole) end
   end
 
-(* KOReader's annotation whose entries start at inside, the number-th, read into a pending import: whether it has a CFI *)
+(* A page bookmark of KOReader's whose entries start at inside, the number-th, read into a pending import by its "page", an
+   xpointer (a number in a PDF: no place), with its text and note: whether it has one *)
+fn _import_koreader_mark {l,text_loc,note_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, number: Int,
+   text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): bool = let
+  val @(page, page_len, page_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "page", 4), IMPORT_POINTER_MAX)
+in
+  if page_len <= 0 then let
+    val () = $A.free<byte>(page)
+    val () = $A.free<byte>(text)
+    val () = $A.free<byte>(note)
+  in false end
+  else let
+    val form = _place_form(page_len, page_whole)
+    val none = $A.alloc<byte>(1)
+    val () = _import_xpointer_push(number, Bookmark(), form, page, page_len, none, 0, text, text_len, note, note_len)
+  in true end
+end
+
+(* KOReader's annotation whose entries start at inside and that has no CFI, the number-th, read into a pending import by its
+   xpointers and its whole text, which KOReader compares with the text between them too (readerannotation.lua's
+   isTextAtXPointers), with its style, text and note: whether it has any (a PDF's places are tables) *)
+fn _import_koreader_pointers {l,text_loc,note_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, number: Int, style: annotation_kind,
+   text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): bool = let
+  val @(start, start_len, start_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "pos0", 4), IMPORT_POINTER_MAX)
+  val @(finish, finish_len, finish_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "pos1", 4), IMPORT_POINTER_MAX)
+in
+  if start_len <= 0 then let
+    val () = $A.free<byte>(start)
+    val () = $A.free<byte>(finish)
+  in _import_koreader_mark(buf, n, inside, number, text, text_len, note, note_len) end
+  else if finish_len <= 0 then let
+    val () = $A.free<byte>(start)
+    val () = $A.free<byte>(finish)
+  in _import_koreader_mark(buf, n, inside, number, text, text_len, note, note_len) end
+  else let
+    val @(quote, quote_len, quote_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "text", 4), IMPORT_QUOTE_MAX)
+    val whole = (if start_whole then (if finish_whole then quote_whole else false) else false): bool
+    val form = _range_form(start_len, finish_len, quote_len, whole)
+    val after_len = finish_len + quote_len
+    val after = $A.alloc<byte>(after_len)
+    val () = _copy_bytes_to(finish, after, 0, finish_len, 0)
+    val () = _copy_bytes_to(quote, after, finish_len, quote_len, 0)
+    val () = $A.free<byte>(finish)
+    val () = $A.free<byte>(quote)
+    val () = _import_xpointer_push(number, style, form, start, start_len, after, after_len, text, text_len, note, note_len)
+  in true end
+end
+
+(* KOReader's annotation whose entries start at inside, the number-th, read into a pending import: whether it has a place *)
 fn _import_koreader_item {l:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, number: Int): bool = let
-  val @(cfi_text, cfi_len, cfi_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "epubcfi", 7), IMPORT_CFI_MAX)
+  val @(text, text_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "text", 4), TEXT_MAX)
+  val @(note, note_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "note", 4), NOTE_MAX)
+  val @(drawer, drawer_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "drawer", 6), 16)
+  val @(colour, colour_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "color", 5), 16)
+  val style = _koreader_style(drawer, drawer_len, colour, colour_len)
+  val @(cfi, cfi_len, cfi_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "epubcfi", 7), IMPORT_CFI_MAX)
 in
-  (* a CFI cut short points elsewhere: not taken *)
-  if cfi_len <= 0 then let val () = $A.free<byte>(cfi_text) in false end
-  else if ~cfi_whole then let val () = $A.free<byte>(cfi_text) in false end
-  else let
-    val cfi = $A.alloc<byte>(IMPORT_CFI_MAX)
-    val () = _copy_bytes(cfi_text, cfi, cfi_len, 0)
-    val () = $A.free<byte>(cfi_text)
-    val @(text, text_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "text", 4), TEXT_MAX)
-    val quote = $A.alloc<byte>(TEXT_MAX)
-    val () = _copy_bytes(text, quote, text_len, 0)
-    val () = $A.free<byte>(text)
-    val @(note, note_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "note", 4), NOTE_MAX)
-    val @(drawer, drawer_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "drawer", 6), 16)
-    val @(colour, colour_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "color", 5), 16)
-    val style = (if jr_key_is(drawer, drawer_len, "underscore") then UnderlinedHighlight()
-      else if jr_key_is(colour, colour_len, "orange") then OrangeHighlight() else YellowHighlight()): annotation_kind
-    val () = $A.free<byte>(drawer)
-    val () = $A.free<byte>(colour)
-    val href = $A.alloc<byte>(1)
-    val () = _import_push(number, style, cfi, cfi_len, quote, text_len, href, 0, note, note_len)
-    val () = $A.free<byte>(quote)
+  if cfi_len <= 0 then let
     val () = $A.free<byte>(cfi)
+  in _import_koreader_pointers(buf, n, inside, number, style, text, text_len, note, note_len) end
+  (* a CFI cut short points elsewhere: not taken *)
+  else if ~cfi_whole then let
+    val () = $A.free<byte>(cfi)
+  in _import_koreader_pointers(buf, n, inside, number, style, text, text_len, note, note_len) end
+  else let
+    val href = $A.alloc<byte>(1)
+    val () = _import_push(number, style, CfiForm(), cfi, cfi_len, cfi_len, text, text_len, href, 0, note, note_len)
+    val () = $A.free<byte>(cfi)
+    val () = $A.free<byte>(text)
   in true end
 end
 
@@ -3947,8 +4139,8 @@ fn _import_koreader {l:agz}{owner:addr}{n:pos}{start:nat | start < n}
     end
   end
 
-(* The file buf[0, n) read into pending imports: a JSON object (a Readium annotation set, or what epub.js's reader kept), or
-   KOReader's Lua book settings; how many *)
+(* The file buf[0, n) read into pending imports: a JSON object (a Readium annotation set, KOReader's JSON export, or what
+   epub.js's reader kept), or KOReader's Lua book settings; how many *)
 fn _import_set {l:agz}{owner:addr}{n:pos} (buf: !$A.arrx(byte, l, n, owner), n: int n): int = let
   val start = _lua_ws(buf, n, 0)
 in
@@ -3961,27 +4153,45 @@ in
   in read end
 end
 
-(* The chapter a whole CFI's spine step names: item N / 2 - 1 of the spine, as Quire writes its own; -1 for none *)
-fn _import_spine_chapter {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX} (cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len): Int = let
-  val copy = $A.alloc<byte>(cfi_len)
-  val () = _copy_bytes(cfi, copy, cfi_len, 0)
-  val @(copy_frozen, copy_bytes) = $A.freeze<byte>(copy)
-  val @(start, stop) = cfi_body(copy_bytes, cfi_len)
-  val @(spine, _) = cfi_spine(copy_bytes, start, stop)
-  val () = release_bytes(copy_frozen, copy_bytes)
-in
+(* The chapter a spine step names: item N / 2 - 1 of the spine, as Quire writes its own; -1 for none *)
+fn _chapter_of_spine (spine: cfi_spine_step): Int =
   case+ spine of
   | ~CfiSpineItem(step) => if step < 2 then ~1 else if (step / 2) * 2 <> step then ~1 else step / 2 - 1
   | ~CfiNotSpine() => ~1
-end
 
-(* Each pending import's chapter: its source's in found (the book's chapters' hrefs); with no source, its CFI's spine step's
-   (the item N / 2 - 1, as Quire writes its own); none (-1) when its source names a file this version has not *)
+(* The chapter the xpointer place[start, stop) names; -1 for none *)
+fn _xpointer_chapter {place_loc:agz}{place_size:pos}{start,stop:nat | start <= stop; stop <= place_size}
+  (place: !$A.borrow(byte, place_loc, place_size), start: int start, stop: int stop): Int = let
+  val @(spine, _) = xpointer_spine(place, start, stop)
+in _chapter_of_spine(spine) end
+
+fn _cfi_chapter {place_loc:agz}{place_size:pos} (place: !$A.borrow(byte, place_loc, place_size), size: int place_size): Int = let
+  val @(start, stop) = cfi_body(place, size)
+  val @(spine, _) = cfi_spine(place, start, stop)
+in _chapter_of_spine(spine) end
+
+(* The chapter a pending import's place names: a whole CFI's spine step's, or its first xpointer's; -1 for none *)
+fn _import_spine_chapter {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= cfi_len}
+  (form: !import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, first_len: int first_len): Int = let
+  val copy = $A.alloc<byte>(cfi_len)
+  val () = _copy_bytes(cfi, copy, cfi_len, 0)
+  val @(copy_frozen, copy_bytes) = $A.freeze<byte>(copy)
+  val chapter = (case+ form of
+    | CfiForm() => _cfi_chapter(copy_bytes, cfi_len)
+    | XpointerRangeForm(_) => _xpointer_chapter(copy_bytes, 0, first_len)
+    | XpointerQuoteForm() => _xpointer_chapter(copy_bytes, 0, first_len)
+    | XpointerPlaceForm() => _xpointer_chapter(copy_bytes, 0, first_len)
+    | CutForm() => _xpointer_chapter(copy_bytes, 0, first_len)): Int
+  val () = release_bytes(copy_frozen, copy_bytes)
+in chapter end
+
+(* Each pending import's chapter: its source's in found (the book's chapters' hrefs); with no source, the one its
+   place names (_import_spine_chapter); none (-1) when its source names a file this version has not *)
 fun _import_chapters {count:nat} .<count>. (list: !imports(count), found: !hrefs): void =
   case+ list of
   | imports_nil() => ()
-  | @imports_cons(chapter, _, _, cfi, cfi_len, href, href_len, _, _, _, _, rest) => let
-      val matched = (if href_len > 0 then hrefs_find(found, href, href_len) else _import_spine_chapter(cfi, cfi_len)): Int
+  | @imports_cons(chapter, _, _, form, cfi, cfi_len, first_len, href, href_len, _, _, _, _, rest) => let
+      val matched = (if href_len > 0 then hrefs_find(found, href, href_len) else _import_spine_chapter(form, cfi, cfi_len, first_len)): Int
       val () = chapter := matched
       val () = _import_chapters(rest, found)
       prval () = fold@(list)
@@ -4058,14 +4268,21 @@ end
 
 (* ---------------- resolving in a chapter ---------------- *)
 
-(* Whether cfi[0, cfi_len) is a range, read from a copy (a pending import keeps its own) *)
-fn _import_is_range {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX} (cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len): bool = let
-  val copy = $A.alloc<byte>(cfi_len)
-  val () = _copy_bytes(cfi, copy, cfi_len, 0)
-  val @(copy_frozen, copy_bytes) = $A.freeze<byte>(copy)
-  val is_range = cfi_is_range(copy_bytes, cfi_len)
-  val () = release_bytes(copy_frozen, copy_bytes)
-in is_range end
+(* Whether a pending import's place is a range, a highlight's (a CFI's is read from a copy: a pending import keeps its own) *)
+fn _import_is_range {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:int} (form: !import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len): bool =
+  case+ form of
+  | CfiForm() => let
+      val copy = $A.alloc<byte>(cfi_len)
+      val () = _copy_bytes(cfi, copy, cfi_len, 0)
+      val @(copy_frozen, copy_bytes) = $A.freeze<byte>(copy)
+      val is_range = cfi_is_range(copy_bytes, cfi_len)
+      val () = release_bytes(copy_frozen, copy_bytes)
+    in is_range end
+  | XpointerRangeForm(_) => true
+  | XpointerQuoteForm() => true
+  | XpointerPlaceForm() => false
+  (* as its style says: a bookmark's is Bookmark *)
+  | CutForm() => true
 
 (* Whether the import is still for the book open, in the session it began in *)
 fn _import_current (): bool =
@@ -4077,14 +4294,14 @@ fn _import_current (): bool =
 fun _import_after_walk {count:nat} .<count>. (list: !imports(count), after: Int, best: Int): Int =
   case+ list of
   | imports_nil() => best
-  | imports_cons(chapter, _, _, _, _, _, _, _, _, _, _, rest) => let
+  | imports_cons(chapter, _, _, _, _, _, _, _, _, _, _, _, _, rest) => let
       val wanted = (if chapter > after then (if best < 0 then true else chapter < best) else false): bool
     in _import_after_walk(rest, after, (if wanted then chapter else best): Int) end
 
 fun _imports_count {count:nat} .<count>. (list: !imports(count)): int count =
   case+ list of
   | imports_nil() => 0
-  | imports_cons(_, _, _, _, _, _, _, _, _, _, _, rest) => 1 + _imports_count(rest)
+  | imports_cons(_, _, _, _, _, _, _, _, _, _, _, _, _, rest) => 1 + _imports_count(rest)
 
 (* How many imports are pending: a bound of the chapters their resolving takes, one at most for each *)
 #pub fn annot_import_count (): [count:nat] int count
@@ -4131,6 +4348,31 @@ fn _place_free (place: cfi_place): void =
   | ~CfiText(_) => ()
   | ~CfiEmptyText(_) => ()
   | ~CfiNoPlace() => ()
+
+(* The two ends of a pending import's place place[0, place_len) in its chapter (the second is not looked at when it is not a
+   range): a highlight whose end is in another chapter, or whose text is not the chapter's, has none *)
+fn _import_places {l:agz}{n:pos}{tree_size:nat}{place_loc:agz}{place_len:pos | place_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= place_len}
+  (form: !import_form(place_len, first_len), chapter: Int, data: !$A.borrow(byte, l, n), size: int n, nodes: !$X.xml_node_list(n, tree_size),
+   place: !$A.borrow(byte, place_loc, place_len), place_len: int place_len, first_len: int first_len): @(cfi_place, cfi_place) =
+  case+ form of
+  | CfiForm() => cfi_resolve_range(data, nodes, place, place_len)
+  | XpointerRangeForm(second_end) => let
+      val start = xpointer_resolve(data, size, nodes, place, first_len, 0)
+      val second = (if _xpointer_chapter(place, first_len, second_end) = chapter then xpointer_resolve(data, size, nodes, place, second_end, first_len)
+        else CfiNoPlace()): cfi_place
+      val from = _place_position(start)
+      val until = _place_position(second)
+      val () = _place_free(second)
+      val finish = (if from < 0 then CfiNoPlace() else if until < from then CfiNoPlace()
+        else quote_range_end(data, nodes, from, until, place, place_len, second_end)): cfi_place
+    in @(start, finish) end
+  | XpointerQuoteForm() => let
+      val start = xpointer_resolve(data, size, nodes, place, first_len, 0)
+      val from = _place_position(start)
+      val finish = (if from >= 0 then quote_end_from(data, nodes, from, place, place_len, first_len) else CfiNoPlace()): cfi_place
+    in @(start, finish) end
+  | XpointerPlaceForm() => let val start = xpointer_resolve(data, size, nodes, place, first_len, 0) in @(start, CfiNoPlace()) end
+  | CutForm() => @(CfiNoPlace(), CfiNoPlace())
 
 (* The text of data[from, until), its markup left out and each run of white space one space, into out[at, most): its length,
    cut before a character that does not fit (entities are kept as written) *)
@@ -4213,26 +4455,26 @@ fn _mark_index_of (kind: annotation_kind, chapter: Int, start_node: Int, start_o
   val () = _put(cell)
 in found end
 
-(* What a pending import kept as not found shows: its quote (consumed), or, when it has none, its CFI *)
-fn _lost_text {cfi_loc,text_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX}{text_len:nat | text_len <= TEXT_MAX}
-  (cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len)
+(* What a pending import kept as not found shows: its quote (consumed), or, when it has none, its CFI or its first xpointer *)
+fn _lost_text {cfi_loc,text_loc:agz}{cfi_len:pos}{first_len:pos | first_len <= cfi_len}{text_len:nat | text_len <= TEXT_MAX}
+  (cfi: !$A.arr(byte, cfi_loc, cfi_len), first_len: int first_len, text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len)
   : [shown_loc:agz][shown_len:nat | shown_len <= TEXT_MAX] @($A.arr(byte, shown_loc, shown_len + 1), int shown_len) =
   if text_len > 0 then @(text, text_len)
   else let
     val () = $A.free<byte>(text)
-    val shown_len = (if cfi_len <= TEXT_MAX then cfi_len else TEXT_MAX): [shown_len:pos | shown_len <= TEXT_MAX; shown_len <= cfi_len] int shown_len
+    val shown_len = (if first_len <= TEXT_MAX then first_len else TEXT_MAX): [shown_len:pos | shown_len <= TEXT_MAX; shown_len <= first_len] int shown_len
     val shown = $A.alloc<byte>(shown_len + 1)
     val () = _copy_bytes(cfi, shown, shown_len, 0)
   in @(shown, shown_len) end
 
 (* A pending import kept as not found in this version: under LOST_CHAPTER and its chapter (0 when none matched), its number in
-   the file as its node so that two are two, with its quote or, when it has none, its CFI as its text; one already kept so (the
+   the file as its node so that two are two, with its quote or, when it has none, its place as its text; one already kept so (the
    same file imported again) is not added twice *)
-fn _import_lost {cfi_loc,text_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
-  (chapter: Int, number: Int, kind: annotation_kind, cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len,
+fn _import_lost {cfi_loc,text_loc,note_loc:agz}{cfi_len:pos}{first_len:pos | first_len <= cfi_len}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
+  (chapter: Int, number: Int, kind: annotation_kind, cfi: !$A.arr(byte, cfi_loc, cfi_len), first_len: int first_len,
    text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
   val kept_chapter = (if chapter >= 0 then LOST_CHAPTER + chapter else LOST_CHAPTER): Int
-  val @(shown, shown_len) = _lost_text(cfi, cfi_len, text, text_len)
+  val @(shown, shown_len) = _lost_text(cfi, first_len, text, text_len)
   val index = _index_of(kept_chapter, number, 0)
 in
   if (if index >= 0 then _same_text_at(index, shown, shown_len) else false) then let
@@ -4241,19 +4483,19 @@ in
   else _import_add(kind, kept_chapter, number, 0, number, 0, shown, shown_len, note, note_len)
 end
 
-(* A pending import of the chapter (its text data, its cells bytes, its nodes) resolved: a highlight between the places of its
-   CFI's range, or a bookmark at the place of a CFI that is not one, with its quote or the chapter's text there; one already there
+(* A pending import of the chapter (its text data, its cells bytes, its nodes) resolved: a highlight between the ends of its
+   place, or a bookmark at a place that is not a range, with its quote or the chapter's text there; one already there
    is not added twice; one that does not resolve is kept as not found *)
-fn _import_resolve_one {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{cfi_loc,text_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_CFI_MAX}
+fn _import_resolve_one {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{cfi_loc,text_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= cfi_len}
   {text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
   (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n,
-   chapter: Int, number: Int, style: annotation_kind, cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len,
+   chapter: Int, number: Int, style: annotation_kind, form: !import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, first_len: int first_len,
    text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
-  val is_range = _import_is_range(cfi, cfi_len)
+  val is_range = _import_is_range(form, cfi, cfi_len)
   val copy = $A.alloc<byte>(cfi_len)
   val () = _copy_bytes(cfi, copy, cfi_len, 0)
   val @(copy_frozen, copy_bytes) = $A.freeze<byte>(copy)
-  val @(start_place, finish_place) = cfi_resolve_range(data, nodes, copy_bytes, cfi_len)
+  val @(start_place, finish_place) = _import_places(form, chapter, data, size, nodes, copy_bytes, cfi_len, first_len)
   val () = release_bytes(copy_frozen, copy_bytes)
   val start_position = _place_position(start_place)
   val start_in_tag = _place_in_tag(start_place)
@@ -4267,14 +4509,14 @@ in
   case+ start of
   | ~ContentAnchorNone() => let
       val () = (case+ finish of ~ContentAnchorAt(_, _) => () | ~ContentAnchorNone() => ())
-    in _import_lost(chapter, number, kind, cfi, cfi_len, text, text_len, note, note_len) end
+    in _import_lost(chapter, number, kind, cfi, first_len, text, text_len, note, note_len) end
   | ~ContentAnchorAt(start_node, start_offset) =>
     (case+ finish of
-     | ~ContentAnchorNone() => _import_lost(chapter, number, kind, cfi, cfi_len, text, text_len, note, note_len)
+     | ~ContentAnchorNone() => _import_lost(chapter, number, kind, cfi, first_len, text, text_len, note, note_len)
      | ~ContentAnchorAt(end_node, end_offset) =>
        (* a range that ends before it starts, or where it starts, marks nothing *)
        if (if is_range then (if start_node = end_node then start_offset >= end_offset else start_node > end_node) else false) then
-         _import_lost(chapter, number, kind, cfi, cfi_len, text, text_len, note, note_len)
+         _import_lost(chapter, number, kind, cfi, first_len, text, text_len, note, note_len)
        else if _mark_index_of(kind, chapter, start_node, start_offset) >= 0 then let
          val () = $A.free<byte>(text)
        in $A.free<byte>(note) end
@@ -4298,13 +4540,14 @@ fun _import_resolve_walk {count:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat} .
   : [left:nat] imports(left) =
   case+ list of
   | ~imports_nil() => imports_nil()
-  | ~imports_cons(chapter, number, style, cfi, cfi_len, href, href_len, text, text_len, note, note_len, rest) =>
+  | ~imports_cons(chapter, number, style, form, cfi, cfi_len, first_len, href, href_len, text, text_len, note, note_len, rest) =>
     if chapter = shown_chapter then let
-      val () = _import_resolve_one(data, bytes, nodes, size, chapter, number, style, cfi, cfi_len, text, text_len, note, note_len)
+      val () = _import_resolve_one(data, bytes, nodes, size, chapter, number, style, form, cfi, cfi_len, first_len, text, text_len, note, note_len)
+      val () = _import_form_free(form)
       val () = $A.free<byte>(cfi)
       val () = $A.free<byte>(href)
     in _import_resolve_walk(rest, shown_chapter, data, bytes, nodes, size) end
-    else imports_cons(chapter, number, style, cfi, cfi_len, href, href_len, text, text_len, note, note_len,
+    else imports_cons(chapter, number, style, form, cfi, cfi_len, first_len, href, href_len, text, text_len, note, note_len,
       _import_resolve_walk(rest, shown_chapter, data, bytes, nodes, size))
 
 (* The pending imports of chapter (its text data of size bytes, its cells bytes, its nodes) resolved into the open book's
@@ -4324,9 +4567,10 @@ implement annot_import_resolve (chapter, data, bytes, nodes, size) =
 fun _import_lost_all {count:nat} .<count>. (list: imports(count)): void =
   case+ list of
   | ~imports_nil() => ()
-  | ~imports_cons(chapter, number, style, cfi, cfi_len, href, _, text, text_len, note, note_len, rest) => let
-      val is_range = _import_is_range(cfi, cfi_len)
-      val () = _import_lost(chapter, number, (if is_range then style else Bookmark()), cfi, cfi_len, text, text_len, note, note_len)
+  | ~imports_cons(chapter, number, style, form, cfi, cfi_len, first_len, href, _, text, text_len, note, note_len, rest) => let
+      val is_range = _import_is_range(form, cfi, cfi_len)
+      val () = _import_form_free(form)
+      val () = _import_lost(chapter, number, (if is_range then style else Bookmark()), cfi, first_len, text, text_len, note, note_len)
       val () = $A.free<byte>(cfi)
       val () = $A.free<byte>(href)
     in _import_lost_all(rest) end
@@ -4355,7 +4599,7 @@ in
       in modal_text_lit("The file could not be read.") end
     | ImportNothing() => let
         val () = modal_inform("Import annotations")
-      in modal_text_lit("This file holds no annotation with an EPUB CFI that Quire can read.") end
+      in modal_text_lit("This file holds no annotation that Quire can read.") end
     | ImportSome() => ()
   end
 end

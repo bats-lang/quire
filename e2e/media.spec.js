@@ -27,7 +27,7 @@ import {
   start, readBook, importFiles, epubFile, openBook, bookPage, card, control, toLibrary, indicator,
 } from './helpers.js';
 import { heldAudio, heldChapter, mediaBooks } from './media-books.js';
-import { holdTexts } from './quiet.js';
+import { holdSlices, holdTexts } from './quiet.js';
 
 test('pub-cmt-mp3, pub-cmt-mp4, pub-cmt-opus (must): an audio or video element has the browser\'s controls and the book\'s file, and nothing plays by itself', async ({ page }) => {
   const errors = await start(page);
@@ -421,22 +421,6 @@ const longChapter = title => ({
   title, author: 'Media', toc: [{ label: 'The only chapter', href: 'chapter1.xhtml' }],
   rawChapters: [{ body: Array.from({ length: PARAGRAPHS }, (_, k) => `<p>${k + 1} ${'lorem ipsum dolor sit amet '.repeat(8)}</p>`).join('') }],
 });
-
-/** Holds the slices of a chapter that follow the one shown: each waits for a timer of no delay (_slice_step of src/reader.bats) */
-async function holdSlices(page) {
-  await page.evaluate(() => {
-    const set = window.setTimeout;
-    window.heldSlices = [];
-    window.setTimeout = function (callback, delay, ...given) {
-      if (delay === 0) { window.heldSlices.push(() => callback(...given)); return 0; }
-      return set.call(window, callback, delay, ...given);
-    };
-    window.letSlicesGo = () => {
-      window.setTimeout = set;
-      for (const slice of window.heldSlices.splice(0)) slice();
-    };
-  });
-}
 
 /** The chapter is not whole: the rest of it is held, and no count of its pages is stated */
 async function chapterHeld(page) {
