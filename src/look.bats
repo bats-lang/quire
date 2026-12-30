@@ -1,6 +1,6 @@
-(* look -- which look the page wears: Material, Apple's HIG or GNOME's Adwaita, chosen from
+(* look -- which look the page wears: Material, Apple's HIG, GNOME's Adwaita or Windows' Fluent, chosen from
    what bridge reads of the platform and the reader's Design setting
-   (quire#688, quire#1334, quire#1434, keyword: platform look) *)
+   (quire#688, quire#1334, quire#1434, quire#1433, keyword: platform look) *)
 
 (* The rule is the table in `look_of`, quire#688's rows: the app shell (a
    WebView of Android, a WKWebView of iOS) and anything bridge cannot tell is
@@ -8,14 +8,17 @@
    browser with no brand of its own) and Material in Chrome, Edge and Firefox
    there, which draw with WebKit but are the brands of the owner's rows
    (\"Chrome / Chromium (any OS)\", \"Firefox on any other OS\"), a Mac is HIG
-   in Safari (WebKit) and Firefox (Gecko) and Material in Chrome (Blink); the
-   rest is Material. No row is Adwaita: a browser says the system is Linux and
+   in Safari (WebKit) and Firefox (Gecko) and Material in Chrome (Blink);
+   Windows is Fluent in every browser (quire#1433: the system decides, as in
+   Flutter's TargetPlatform and Qt's default style, and Chromium draws its own
+   scrollbars there in Fluent; quire#688 has the decision); the rest is
+   Material. No row is Adwaita: a browser says the system is Linux and
    never that its desktop is GNOME, so Adwaita is the reader's choice alone.
-   The reader's Design setting (Device, Material, Apple, Adwaita) is look_of's first argument, so the setting is one more column of the one
+   The reader's Design setting (Device, Material, Apple, Adwaita, Fluent) is look_of's first argument, so the setting is one more column of the one
    table, not a second place that decides. The look is a typed value matched
    with case+, so a platform with no look does not type-check. Only the
-   choice is made here: Apple's and Adwaita's own rules are look_rules.bats'
-   (quire#1335, quire#1434). *)
+   choice is made here: the looks' own rules are look_rules.bats'
+   (quire#1335, quire#1434, quire#1433). *)
 
 #target wasm begin
 
@@ -25,7 +28,7 @@ staload "ui.sats"
 staload PL = "wasm.bats-packages.dev/bridge/src/platform.sats"
 
 (* The looks *)
-#pub datatype look = Material | Hig | Adwaita
+#pub datatype look = Material | Hig | Adwaita | Fluent
 
 (* What bridge read, without the texts it keeps for the unexpected: a look
    needs only which case it was *)
@@ -63,7 +66,7 @@ staload PL = "wasm.bats-packages.dev/bridge/src/platform.sats"
 
 (* What the reader chose in Settings, Design: the device's look (the
    table), or one look whatever the device *)
-#pub datatype look_choice = LookAsDevice | LookAlwaysMaterial | LookAlwaysHig | LookAlwaysAdwaita
+#pub datatype look_choice = LookAsDevice | LookAlwaysMaterial | LookAlwaysHig | LookAlwaysAdwaita | LookAlwaysFluent
 
 (* WebKit on an iPhone or an iPad, by brand: Chrome, Edge and Firefox are the
    owner's rows of those brands (Material on any OS, Firefox on any OS but
@@ -103,7 +106,7 @@ fn _browser_look (engine: look_engine, brand: look_brand, os: look_os): look =
   | LookOsIos() => _apple_mobile_look(engine, brand)
   | LookOsIpadOs() => _apple_mobile_look(engine, brand)
   | LookOsMacOs() => _mac_look(engine)
-  | LookOsWindows() => Material()
+  | LookOsWindows() => Fluent()
   | LookOsLinux() => Material()
   | LookOsChromeOs() => Material()
   | LookOsUnexpected() => Material()
@@ -126,6 +129,7 @@ implement look_of (choice, engine, brand, os, shell) =
   | LookAlwaysMaterial() => Material()
   | LookAlwaysHig() => Hig()
   | LookAlwaysAdwaita() => Adwaita()
+  | LookAlwaysFluent() => Fluent()
 
 (* The root's data-look: the look as a word *)
 #pub fn look_name (the_look: look): [name_len:pos | name_len < 256] string name_len
@@ -135,6 +139,7 @@ implement look_name (the_look) =
   | Material() => "material"
   | Hig() => "hig"
   | Adwaita() => "adwaita"
+  | Fluent() => "fluent"
 
 fn _engine_class (engine: $PL.engine_reading): look_engine =
   case+ engine of

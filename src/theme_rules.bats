@@ -15,13 +15,13 @@ staload "declarations.sats"
 
 (* Where a palette is written, with the most bytes of its selector: at the
    theme's own class (the light theme's is also the root's), or, for a
-   palette Adwaita's look draws a theme in, at that class under the look, on
-   the root and on the theme's swatch in the settings (keyword: platform
+   palette a look draws a theme in, at that class under the look, on the root and on the theme's swatch in the settings (keyword: platform
    look) *)
 #pub datatype palette_place(palette, int) =
   | LightPlace(PaletteLight, 20) of () | SepiaPlace(PaletteSepia, 20) of () | DarkPlace(PaletteDark, 20) of ()
   | NightPlace(PaletteNight, 20) of () | GreyPlace(PaletteGrey, 20) of ()
   | AdwaitaLightPlace(PaletteAdwaitaLight, 60) of () | AdwaitaDarkPlace(PaletteAdwaitaDark, 60) of ()
+  | FluentLightPlace(PaletteFluentLight, 60) of () | FluentDarkPlace(PaletteFluentDark, 60) of ()
 
 fn place_selector {which:palette}{most:int} (place: palette_place(which, most)): [length:nat | length <= most] string length =
   case+ place of
@@ -29,6 +29,8 @@ fn place_selector {which:palette}{most:int} (place: palette_place(which, most)):
   | GreyPlace() => ".th-grey"
   | AdwaitaLightPlace() => "[data-look=adwaita].th-light,[data-look=adwaita] .th-light"
   | AdwaitaDarkPlace() => "[data-look=adwaita].th-dark,[data-look=adwaita] .th-dark"
+  | FluentLightPlace() => "[data-look=fluent].th-light,[data-look=fluent] .th-light"
+  | FluentDarkPlace() => "[data-look=fluent].th-dark,[data-look=fluent] .th-dark"
 
 fn declare_role {left:nat | left >= 30}{role:colour_role}{colour:nat | colour < 16777216}
   (sheet: sheet(left, false, true), role: role_value(role), colour: int colour): [after:nat | after >= left - 30] sheet(after, false, true) = let

@@ -1,1 +1,15 @@
-pending
+function _static_ruler_veil_fluent_unproven
+line 3
+the dynamic expression cannot be assigned the type [S2Eapp(S2Ecst(WORN_DIMMED); S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteAdwaitaLight); ), S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteFluentLight); ), S2Eapp(S2Ecst(WornEnd); ))), S2Eintinf(25))].
+mismatch of static terms (equal):
+The actual term is: S2Eapp(S2Ecst(PaletteLight); )
+The needed term is: S2Eapp(S2Ecst(PaletteFluentLight); )
+mismatch of static terms (equal):
+The actual term is: S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteLight); ), S2Eapp(S2Ecst(WornEnd); ))
+The needed term is: S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteFluentLight); ), S2Eapp(S2Ecst(WornEnd); ))
+mismatch of static terms (equal):
+The actual term is: S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteAdwaitaLight); ), S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteLight); ), S2Eapp(S2Ecst(WornEnd); )))
+The needed term is: S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteAdwaitaLight); ), S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteFluentLight); ), S2Eapp(S2Ecst(WornEnd); )))
+mismatch of static terms (tyleq):
+The actual term is: S2Eapp(S2Ecst(WORN_DIMMED); S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteAdwaitaLight); ), S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteLight); ), S2Eapp(S2Ecst(WornEnd); ))), S2Eintinf(25))
+The needed term is: S2Eapp(S2Ecst(WORN_DIMMED); S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteAdwaitaLight); ), S2Eapp(S2Ecst(WornMore); S2Eapp(S2Ecst(PaletteFluentLight); ), S2Eapp(S2Ecst(WornEnd); ))), S2Eintinf(25))
