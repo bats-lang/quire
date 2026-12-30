@@ -930,12 +930,13 @@ fun _emit_name {l:agz}{m:nat}{stop:nat | stop <= m}{at:nat | at <= stop} .<stop 
     val () = emit(doc, $AR.byte_of_char(string_get_at(names, at)))
   in _emit_name(doc, names, m, stop, at + 1) end
 
-(* The white space at before and at after in the div is a text each, or none is *)
+(* The white space at before the element is the div's first text, or no text; a later text beside it is no place, since how crengine counts
+   there is not shown the same for every such element *)
 fn _check_beside {l:agz}{n:pos}{size:nat}
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), inline_block: bool, before: Int, after: Int): void =
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), inline_block: bool, before: Int): void =
   if inline_block then let
     val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()", 36, TextKind(), before, "xpointers: the white space before an inline block is a text")
-  in check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()[2]", 39, TextKind(), after, "xpointers: the white space after an inline block is a text") end
+  in check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()[2]", 39, NoPlaceKind(), 0, "xpointers: a later text beside an inline block is no place") end
   else check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()", 36, NoPlaceKind(), 0, "xpointers: the white space beside a block is no text")
 
 (* The white space on both sides of the element of each name of names[from, m), between two inline elements: none is a text beside a
@@ -955,11 +956,10 @@ fun check_names {m:nat}{from:nat | from <= m} .<m - from>.
     val () = emit_text(doc, "></", 3, 0)
     val () = _emit_name(doc, names, m, stop, from)
     val () = emit_text(doc, ">", 1, 0)
-    val after = !_doc_len
     val () = emit_text(doc, "\n<u>b</u></div></body></html>", 29, 0)
     val @(doc_frozen, data) = $A.freeze<byte>(doc)
     val nodes = xhtml_parse(data, 4096)
-    val () = _check_beside(data, nodes, inline_block, before, after)
+    val () = _check_beside(data, nodes, inline_block, before)
     val () = $X.free_nodes(nodes)
     val () = $A.drop<byte>(doc_frozen, data)
     val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
@@ -995,19 +995,18 @@ fn _emit_element {l:agz}{m:nat}{from,stop:nat | from <= stop; stop <= m}{attribu
   val () = _emit_name(doc, names, m, stop, from)
 in emit_text(doc, ">", 1, 0) end
 
-(* The second div's texts and children: its line end before the hidden element, and its tail after it *)
+(* The second div's texts: its line end before the hidden element is the first, and what comes after that element is no place *)
 fn _check_beside_inline {l:agz}{n:pos}{size:nat}
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), block: bool, line_end: Int, tail: Int): void =
-  if block then
-    check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/text()[2].1", 44, NoPlaceKind(), 0, "xpointers: a text beside a hidden element with a block's name is no place")
-  else let
-    val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/text().0", 41, TextKind(), line_end, "xpointers: beside a hidden element and inline children only, white space is a text")
-    val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/text()[2].1", 44, TextKind(), tail + 1, "xpointers: and the text after the hidden element is the next")
-  in check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2].3", 34, TextKind(), tail, "xpointers: and a child of its own") end
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), block: bool, line_end: Int): void = let
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/text()[2].1", 44, NoPlaceKind(), 0, "xpointers: a later text beside a hidden element is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2].3", 34, NoPlaceKind(), 0, "xpointers: nor is a later child")
+in
+  if block then ()
+  else check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/text().0", 41, TextKind(), line_end, "xpointers: beside a hidden element and inline children only, white space is a text")
+end
 
 (* The element name with attributes, which crengine hides, in two divs. In the first, beside a block and inline children, no text and no
-   child but the first is a place. In the second, beside inline children only, the white space next to it is a text, unless its name is
-   a block's (block), which is no place either *)
+   child but the first is a place. In the second, beside inline children only, only the first text is, unless the name is a block's (block) *)
 fn check_hidden {m:nat}{from,stop:nat | from <= stop; stop <= m}{attributes_len:nat}
   (names: string m, m: int m, stop: int stop, from: int from, attributes: string attributes_len, attributes_len: int attributes_len, block: bool): void = let
   val failures_before = !_failures
@@ -1018,7 +1017,6 @@ fn check_hidden {m:nat}{from,stop:nat | from <= stop; stop <= m}{attributes_len:
   val () = emit_text(doc, "tail <i>y</i> more</div><div><b>x</b>", 37, 0)
   val line_end = !_doc_len
   val () = _emit_element(doc, names, m, stop, from, attributes, attributes_len)
-  val tail = !_doc_len
   val () = emit_text(doc, "tail <i>y</i> more</div></body></html>", 38, 0)
   val @(doc_frozen, data) = $A.freeze<byte>(doc)
   val nodes = xhtml_parse(data, 4096)
@@ -1028,7 +1026,7 @@ fn check_hidden {m:nat}{from,stop:nat | from <= stop; stop <= m}{attributes_len:
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div.2", 31, NoPlaceKind(), 0, "xpointers: nor is a child there")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div.0", 31, ElementKind(), first_child, "xpointers: the first child there is a place")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/p/text().1", 40, TextKind(), first_child + 3, "xpointers: so is a text of an element there")
-  val () = _check_beside_inline(data, nodes, block, line_end, tail)
+  val () = _check_beside_inline(data, nodes, block, line_end)
   val () = $X.free_nodes(nodes)
   val () = $A.drop<byte>(doc_frozen, data)
   val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
@@ -1084,7 +1082,7 @@ fn check_beside_hidden (): void = let
 in end
 
 (* An element's child by its number (keyword cfi-import, #1487). In the first div, blocks beside inline children, which crengine boxes: only
-   the first child is sure. In the second, inline children only: the white space beside an inline block is a child, and none where one
+   the first child is sure. In the second, inline blocks beside inline children: the first child only, and no white space where one
    starts. In the third, elements crengine keeps as a pre, whose inside is no place here *)
 fn check_children (): void = let
   val doc = $A.alloc<byte>(4096)
@@ -1098,14 +1096,13 @@ fn check_children (): void = let
   val group_title = find_text(data, 4096, "h2>One", 6, 0)
   val group_text = find_text(data, 4096, "p>Two", 5, 0)
   val in_button = find_text(data, 4096, "em>e", 4, 0)
-  val last_inline = find_text(data, 4096, "u>last", 6, 0)
   val pre_like = find_text(data, 4096, "xmp>i", 5, 0)
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/hgroup.0", 38, ElementKind(), group_title, "xpointers: an hgroup's first child is its heading")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/hgroup.1", 38, ElementKind(), group_text, "xpointers: an hgroup's second child is its paragraph")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div.0", 31, ElementKind(), first_inline, "xpointers: the first child of blocks and inline children together")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div.1", 31, NoPlaceKind(), 0, "xpointers: another child of blocks and inline children together is no place, since crengine boxes the inline ones")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div.3", 31, NoPlaceKind(), 0, "xpointers: nor is their count")
-  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2].6", 34, ElementKind(), last_inline, "xpointers: the white space beside a button or an input is a child")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2].6", 34, NoPlaceKind(), 0, "xpointers: another child beside a button or an input is no place")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/button.0", 41, ElementKind(), in_button, "xpointers: white space where an inline block starts is none")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[3]/listing/text().0", 49, NoPlaceKind(), 0, "xpointers: inside a listing is no place, since crengine keeps it as a pre")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[3]/textarea/text().0", 50, NoPlaceKind(), 0, "xpointers: inside a textarea is no place, since crengine keeps it as a pre")
@@ -1118,8 +1115,7 @@ fn check_children (): void = let
 in end
 
 (* How many children and texts an element has by what it is and holds (keyword cfi-import, #1487): crengine keeps the white space of an
-   inline element that holds blocks only, and makes it a block to its own parent; it keeps the white space between a table's rows, boxes
-   the parts of a ruby, and drops the white space beside a block in a pre too *)
+   inline element that holds blocks only, and makes it a block to its own parent; it gives a table no text, boxes the parts of a ruby, and drops the white space beside a block in a pre too *)
 fn check_parents (): void = let
   val doc = $A.alloc<byte>(4096)
   val () = !_doc_len := 0
@@ -1128,7 +1124,6 @@ fn check_parents (): void = let
   val () = emit_text(doc, "<div><span>in<h3>Three</h3>\n<i>z</i>later</span></div>", 54, 0)
   val () = emit_text(doc, "<section>first<a>\n<h4>Four</h4></a>\n<b>q</b>last</section>", 58, 0)
   val () = emit_text(doc, "<section>first<a><h5>Five</h5>and</a>", 37, 0)
-  val beside_inline = !_doc_len
   val () = emit_text(doc, "\n<b>q</b>end</section>", 22, 0)
   val () = emit_text(doc, "<table>\n<tr><td>a</td>\n<td>second</td></tr>\n<tr><td>third</td></tr></table>", 75, 0)
   val () = emit_text(doc, "<ruby>ka<rt>k</rt>ji<rt>j</rt></ruby><ruby><rb>r</rb>\n<rt>s</rt>t</ruby>", 72, 0)
@@ -1139,30 +1134,313 @@ fn check_parents (): void = let
   val first_heading = find_text(data, 4096, "h1>One", 6, 0)
   val second_heading = find_text(data, 4096, "h2>Two", 6, 0)
   val last_inline = find_text(data, 4096, "i>y", 3, 0)
-  val later = find_text(data, 4096, "later", 5, 0)
   val second_cell = find_text(data, 4096, "td>second", 9, 0)
+  val second_row = find_text(data, 4096, "tr><td>third", 12, 0)
   val third_cell = find_text(data, 4096, "third", 5, 0)
-  val base_text = find_text(data, 4096, "ji<", 3, 0)
+  val base_text = find_text(data, 4096, "ka<", 3, 0)
   val boxed = find_text(data, 4096, "boxed", 5, 0)
   val kept_text = find_text(data, 4096, "kept", 4, 0)
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/a.0", 33, ElementKind(), first_heading, "xpointers: the first child of an inline element that holds blocks only")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/a.1", 33, NoPlaceKind(), 0, "xpointers: another child of an inline element that holds blocks only is no place, since crengine keeps the white space there")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/a/h2", 34, ElementKind(), second_heading, "xpointers: an element of such an inline element is a place")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/a.3", 36, ElementKind(), last_inline, "xpointers: white space where an inline element starts is a child when it holds no block")
-  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[3]/span/text()[2].1", 49, TextKind(), later + 1, "xpointers: white space beside a block is no text of an inline element that holds text too")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[3]/span/text()[2].1", 49, NoPlaceKind(), 0, "xpointers: a later text of an inline element that holds a block too is no place")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[3]/span.1", 39, NoPlaceKind(), 0, "xpointers: a child of an inline element that holds a block and text is no place")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/section/text()[2].0", 45, NoPlaceKind(), 0, "xpointers: a text beside an inline element that holds blocks only is no place, since crengine makes that a block")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/section.2", 35, NoPlaceKind(), 0, "xpointers: nor is a child there")
-  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/section[2]/text()[2].0", 48, TextKind(), beside_inline, "xpointers: white space beside an inline element that holds a block and text is a text")
-  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table.1", 33, NoPlaceKind(), 0, "xpointers: another child of a table is no place, since crengine keeps the white space between its rows")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/section[2]/text()[2].0", 48, NoPlaceKind(), 0, "xpointers: a text beside an inline element that holds a block and text is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table.1", 33, ElementKind(), second_row, "xpointers: a table's second child is its second row, since crengine gives a table no text (fb2def.h)")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table/tr.1", 36, ElementKind(), second_cell, "xpointers: white space between the cells of a row is no child")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table/tr[2]/td/text().1", 49, TextKind(), third_cell + 1, "xpointers: a text of a table's cell is a place")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/ruby.1", 32, NoPlaceKind(), 0, "xpointers: another child of a ruby is no place, since crengine boxes its parts")
-  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/ruby/text()[2].1", 42, TextKind(), base_text + 1, "xpointers: a ruby's texts are counted when none is white space only")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/ruby/text()[2].1", 42, NoPlaceKind(), 0, "xpointers: a later text of a ruby is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/ruby/text().1", 39, TextKind(), base_text + 1, "xpointers: a ruby's first text is a place")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/ruby[2]/text()[2].1", 45, NoPlaceKind(), 0, "xpointers: a text of a ruby with white space between its parts is no place")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre/text()[2].1", 41, NoPlaceKind(), 0, "xpointers: a later text of a pre that holds a block is no place, since crengine drops the white space beside the block")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre/div/text().1", 42, TextKind(), boxed + 1, "xpointers: a text of a block in a pre is a place")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre[2]/text()[3].1", 44, TextKind(), kept_text + 1, "xpointers: white space between the inline elements of a pre is a text")
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in end
+
+(* The names of the elements crengine keeps plainly inline, with text (XS_TAG1I of include/fb2def.h, no display or float in html5.css and
+   epub.css, keyword cfi-import, #1487), at the commit above: written here again, so that a name lost from src/cfi.bats fails *)
+#define CRENGINE_PLAIN "a b big code em font i nobr s small strike strong tt u abbr acronym bdi bdo blink br cite data del dfn emphasis ins kbd label mark q samp slot spacer span sub sup time var meter progress wbr"
+
+(* Names that are not plainly inline to crengine, or not shown to be, beside which only the first child is a place: images and foreign
+   content (XS_TAG1OBJ), a ruby and its parts, what it hides by a case of its own, FB2's own names and a name it has not *)
+#define CRENGINE_NOT_PLAIN "img image embed object svg math ruby rb rt rp rbc rtc picture option switch case default pagebreak custom-name button marquee input script"
+
+(* The names of the elements crengine gives no text (allow_text false, include/fb2def.h): the white space inside is no text either *)
+#define CRENGINE_TEXTLESS "table colgroup col thead tbody tfoot tr applet track input keygen audio source FictionBook annotation author coverpage epigraph part poem stanza document-info empty-line publish-info src-title-info title-info img image embed"
+
+(* The third child of the div and its third text, at second and at tail, are places when plain, and none is otherwise *)
+fn _check_later {l:agz}{n:pos}{size:nat}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), plain: bool, second: Int, tail: Int): void =
+  if plain then let
+      val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div.3", 31, ElementKind(), second, "xpointers: a later child among plainly inline elements")
+    in check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()[3].1", 41, TextKind(), tail + 1, "xpointers: a later text among plainly inline elements") end
+    else let
+      val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div.3", 31, NoPlaceKind(), 0, "xpointers: a later child beside an element that is not plainly inline is no place")
+    in check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()[3].1", 41, NoPlaceKind(), 0, "xpointers: nor is a later text there") end
+
+(* In a div that holds, between texts, two elements of the name names[from, stop) and an i after them: its third child and its later text
+   are places when the name is plainly inline, and no place when it is not. Its first child is one always *)
+fn check_plain_name {m:nat}{from,stop:nat | from <= stop; stop <= m}
+  (names: string m, m: int m, stop: int stop, from: int from, plain: bool): void = let
+  val failures_before = !_failures
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html><body><div>head<", 22, 0)
+  val () = _emit_name(doc, names, m, stop, from)
+  val () = emit_text(doc, ">a</", 4, 0)
+  val () = _emit_name(doc, names, m, stop, from)
+  val () = emit_text(doc, ">\n<", 3, 0)
+  val second = !_doc_len
+  val () = _emit_name(doc, names, m, stop, from)
+  val () = emit_text(doc, ">b</", 4, 0)
+  val () = _emit_name(doc, names, m, stop, from)
+  val () = emit_text(doc, ">", 1, 0)
+  val tail = !_doc_len
+  val () = emit_text(doc, "tail<i>c</i></div></body></html>", 32, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text().1", 38, TextKind(), 18, "xpointers: a first text that is not white space is a place whatever is beside it")
+  val () = _check_later(data, nodes, plain, second, tail)
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in
+  if !_failures > failures_before then let
+    val () = print! ("  the name at ", from, " of: ", names)
+  in print_newline() end else ()
+end
+
+(* The pointer steps[0, len), to a text, is no place *)
+fn _check_no_text {l:agz}{n:pos}{size:nat}{cl:agz}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), steps: !$A.borrow(byte, cl, 4096), len: Nat): void =
+  if len > 4096 then fail("xpointers: a pointer too long")
+  else let
+    val @(kind, _) = place_parts(xpointer_resolve(data, nodes, steps, len, 0))
+  in expect(is_no_place(kind), "xpointers: a text of an element crengine gives none is no place") end
+
+(* A first text of white space alone inside an element of the name names[from, stop), which has another element and no other text *)
+fn check_textless_name {m:nat}{from,stop:nat | from <= stop; stop <= m} (names: string m, m: int m, stop: int stop, from: int from): void = let
+  val failures_before = !_failures
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html><body><div><", 18, 0)
+  val () = _emit_name(doc, names, m, stop, from)
+  val () = emit_text(doc, "><i>x</i>\n<b>y</b></", 20, 0)
+  val () = _emit_name(doc, names, m, stop, from)
+  val () = emit_text(doc, "></div></body></html>", 21, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val pointer = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(pointer, "/body/DocFragment[5]/body/div/", 30, 0)
+  val () = _emit_name(pointer, names, m, stop, from)
+  val () = emit_text(pointer, "/text()", 7, 0)
+  val pointer_len = !_doc_len
+  val @(pointer_frozen, steps) = $A.freeze<byte>(pointer)
+  val () = _check_no_text(data, nodes, steps, pointer_len)
+  val () = $A.drop<byte>(pointer_frozen, steps)
+  val () = $A.free<byte>($A.thaw<byte>(pointer_frozen))
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in
+  if !_failures > failures_before then let
+    val () = print! ("  the name at ", from, " of: ", names)
+  in print_newline() end else ()
+end
+
+(* The div's second child is the element at beside, or, beside a part of a table, no place *)
+fn _check_block_child {l:agz}{n:pos}{size:nat}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), in_table: bool, beside: Int): void =
+  if in_table then check_pointer(data, nodes, "/body/DocFragment[5]/body/div.1", 31, NoPlaceKind(), 0, "xpointers: a child beside a part of a table with no table is no place")
+    else check_pointer(data, nodes, "/body/DocFragment[5]/body/div.1", 31, ElementKind(), beside, "xpointers: a child among blocks only")
+
+(* The second child of a div that holds an element of the name names[from, stop) and a p, with white space around each: the p, or no place
+   when the name is a part of a table, which crengine wraps in a table outside one *)
+fn check_block_name {m:nat}{from,stop:nat | from <= stop; stop <= m} (names: string m, m: int m, stop: int stop, from: int from, in_table: bool): void = let
+  val failures_before = !_failures
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html><body><div>", 17, 0)
+  val () = _emit_element(doc, names, m, stop, from, "", 0)
+  val () = emit_text(doc, "\n<p>x</p>\n</div></body></html>", 30, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val beside = find_text(data, 4096, "p>x", 3, 0)
+  val () = _check_block_child(data, nodes, in_table, beside)
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in
+  if !_failures > failures_before then let
+    val () = print! ("  the name at ", from, " of: ", names)
+  in print_newline() end else ()
+end
+
+(* What check_each_name checks each name of *)
+datatype name_check = CheckPlain | CheckNotPlain | CheckTextless | CheckBlock | CheckTablePart
+
+fun check_each_name {m:nat}{from:nat | from <= m} .<m - from>. (names: string m, m: int m, from: int from, wanted: name_check, counted: Nat): Nat =
+  if from >= m then counted
+  else let
+    val stop = _name_stop(names, m, from)
+    val () = (case+ wanted of
+      | CheckPlain() => check_plain_name(names, m, stop, from, true)
+      | CheckNotPlain() => check_plain_name(names, m, stop, from, false)
+      | CheckTextless() => check_textless_name(names, m, stop, from)
+      | CheckBlock() => check_block_name(names, m, stop, from, false)
+      | CheckTablePart() => check_block_name(names, m, stop, from, true)): void
+  in
+    if stop >= m then counted + 1
+    else check_each_name(names, m, stop + 1, wanted, counted + 1)
+  end
+
+fn _names_checked {m:nat} (names: string m, wanted: name_check): Nat = check_each_name(names, g1u2i(string1_length(names)), 0, wanted, 0)
+
+fn check_child_names (): void = let
+  val plain = _names_checked(CRENGINE_PLAIN, CheckPlain())
+  val not_plain = _names_checked(CRENGINE_NOT_PLAIN, CheckNotPlain())
+  val textless = _names_checked(CRENGINE_TEXTLESS, CheckTextless())
+  val flow = _names_checked(CRENGINE_FLOW, CheckBlock())
+  val table = _names_checked("table", CheckBlock())
+  val page = _names_checked(CRENGINE_PAGE, CheckBlock())
+  val widget = _names_checked(CRENGINE_WIDGET, CheckBlock())
+  val fb2 = _names_checked(CRENGINE_FB2, CheckBlock())
+  val fb2_dashed = _names_checked(CRENGINE_FB2_DASHED, CheckBlock())
+  val parts = _names_checked("caption colgroup col thead tbody tfoot tr th td", CheckTablePart())
+in println! ("crengine's names as children: ", plain, " plainly inline, ", not_plain, " not, ", textless, " with no text, ", flow + table + page + widget + fb2 + fb2_dashed, " blocks and ", parts, " parts of a table") end
+
+(* A table's children and texts (keyword cfi-import, #1487): crengine gives it, its bodies and its rows no text (include/fb2def.h), so a
+   well-formed one's children are its elements; what is no part of it, it boxes (initTableRendMethods, lvtinydom.cpp) *)
+fn check_tables (): void = let
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html><body><table>\n<caption>c</caption>\n<colgroup>\n<col/>\n<col span=\"2\"/>\n</colgroup>\n<tbody>\n<tr>\n<th>h</th>\n<td>d</td>\n</tr>\n<tr><td>e</td></tr>\n</tbody>\n</table>", 165, 0)
+  val () = emit_text(doc, "<table>\n<tr><td>f</td></tr>\n<p>stray</p>\n<tr><td>g</td></tr>\n</table>", 69, 0)
+  val () = emit_text(doc, "<table><tr>\n<td>i</td>\n<b>stray</b>\n<td>j</td></tr></table></body></html>", 73, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val body_at = find_text(data, 4096, "tbody>\n<tr", 10, 0)
+  val group_at = find_text(data, 4096, "colgroup>\n<col/", 15, 0)
+  val second_col = find_text(data, 4096, "col span", 8, 0)
+  val data_cell = find_text(data, 4096, "td>d", 4, 0)
+  val later_row = find_text(data, 4096, "tr><td>e", 8, 0)
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table.1", 33, ElementKind(), group_at, "xpointers: a table with white space between its parts has only the parts as children")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table.2", 33, ElementKind(), body_at, "xpointers: a table's third child")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table/colgroup.1", 42, ElementKind(), second_col, "xpointers: the second column of a group")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table/tbody.1", 39, ElementKind(), later_row, "xpointers: the second row of a body")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table/tbody/tr.1", 42, ElementKind(), data_cell, "xpointers: the second cell of a row")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table/text()", 38, NoPlaceKind(), 0, "xpointers: a table has no text")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table/tbody/text()", 44, NoPlaceKind(), 0, "xpointers: nor has a table's body")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table/tbody/tr/text()[2]", 50, NoPlaceKind(), 0, "xpointers: nor has a row")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table[2].1", 36, NoPlaceKind(), 0, "xpointers: a child of a table that holds a stray element is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/table[3]/tr.1", 39, NoPlaceKind(), 0, "xpointers: a child of a row that holds a stray element is no place")
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in end
+
+(* Foreign content (keyword cfi-import, #1487): crengine drops the white space of a MathML container and trims a token's (mathml.cpp), gives an
+   svg no text, and ignores the white space an object starts with (OnText, lvtinydom.cpp): only their elements by name are places *)
+fn check_foreign (): void = let
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html><body><p>one <math>\n<mrow>\n<mi> x </mi>\n<mo>+</mo>\n<mn>2</mn></mrow>\n<mfrac>\n<mi>a</mi>\n<mi>b</mi></mfrac></math> two</p>", 127, 0)
+  val () = emit_text(doc, "<div><svg>\n<g>\n<text>t</text>\n<text>v</text></g>\n<title>w</title></svg></div>", 77, 0)
+  val () = emit_text(doc, "<div><object>\n<b>k</b>\n<i>m</i> fallback</object></div></body></html>", 69, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val row_at = find_text(data, 4096, "mrow>", 5, 0)
+  val fraction_at = find_text(data, 4096, "mfrac>", 6, 0)
+  val drawn_text = find_text(data, 4096, "text>v", 6, 0)
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/math.0", 34, ElementKind(), row_at, "xpointers: the first child of a math is its first element")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/object.0", 41, ElementKind(), find_text(data, 4096, "b>k", 3, 0), "xpointers: the first child of an object is its first element")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/math.1", 34, NoPlaceKind(), 0, "xpointers: another child of a math is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/math/mrow.1", 39, NoPlaceKind(), 0, "xpointers: nor is one of a row of it")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/math/mfrac.1", 40, NoPlaceKind(), 0, "xpointers: nor is one of a fraction")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/math/mrow", 37, ElementKind(), row_at, "xpointers: an element of a math is a place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/math/mfrac[1]", 41, ElementKind(), fraction_at, "xpointers: a later element of a math is a place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text()[2].1", 39, NoPlaceKind(), 0, "xpointers: a later text beside a math is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text().1", 36, TextKind(), find_text(data, 4096, "one", 3, 0) + 1, "xpointers: the first text beside a math is a place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/svg.1", 35, NoPlaceKind(), 0, "xpointers: another child of an svg is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/svg/g.1", 37, NoPlaceKind(), 0, "xpointers: nor is one of a group in an svg")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/svg/g/text[2]", 43, ElementKind(), drawn_text, "xpointers: an element of an svg is a place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/object.1", 41, NoPlaceKind(), 0, "xpointers: another child of an object is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/object/text()[2]", 49, NoPlaceKind(), 0, "xpointers: nor is a later text of an object")
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in end
+
+(* What crengine floats or a style moves (keyword cfi-import, #1487): a table and an iframe aligned to a side (html5.css) leave the white
+   space beside them in the parent, which a block would not; a style attribute's display or float may do either *)
+fn check_floats (): void = let
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html><body><div><b>a</b>\n<table align=\"left\"><tr><td>c</td></tr></table>\n<i>d</i>end</div>", 91, 0)
+  val () = emit_text(doc, "<div><b>a</b>\n<iframe align=\"RIGHT\"></iframe>\n<i>d</i>end</div>", 63, 0)
+  val () = emit_text(doc, "<div><b>a</b>\n<table align=\"center\"><tr><td>c</td></tr></table>\nmiddle</div>", 76, 0)
+  val () = emit_text(doc, "<div>\n<p>e</p>\n<table align=\"right\"></table>\n<p>f</p></div>", 59, 0)
+  val () = emit_text(doc, "<div>first <span style=\"FLOAT: left\">g</span> <b>h</b> last</div>", 65, 0)
+  val () = emit_text(doc, "<div>first <span style=\"display:block\">g</span> <b>h</b> last</div>", 67, 0)
+  val () = emit_text(doc, "<div>first <span style=\"color:red\">g</span> <b>h</b> last</div>", 63, 0)
+  val () = emit_text(doc, "<div>\n<p>e</p>\n<p>q</p></div></body></html>", 43, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val middle = find_text(data, 4096, "middle", 6, 0)
+  val styled_last = find_text(data, 4096, "last</div><div>\n<p>e</p>\n<p>q", 29, 0)
+  val block_last = find_text(data, 4096, "p>q", 3, 0)
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()", 36, NoPlaceKind(), 0, "xpointers: the white space beside a table aligned to the left, which crengine floats, is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()[2]", 39, NoPlaceKind(), 0, "xpointers: nor is a later text there")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/text()", 39, NoPlaceKind(), 0, "xpointers: the white space beside an iframe aligned to the right is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/text()[3]", 42, NoPlaceKind(), 0, "xpointers: nor is a later text beside it")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[3]/text().1", 41, TextKind(), middle, "xpointers: a table aligned to the center is a block, and the white space before the text after it is one character")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[4].1", 34, NoPlaceKind(), 0, "xpointers: a child beside a floated table is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[5]/text()[3].1", 44, NoPlaceKind(), 0, "xpointers: a later text beside an element a style floats is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[5]/text().1", 41, TextKind(), find_text(data, 4096, "first", 5, 0) + 1, "xpointers: the first text beside it is a place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[6]/text()[3].1", 44, NoPlaceKind(), 0, "xpointers: a later text beside an element a style makes a block is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[7]/text()[3].2", 44, TextKind(), styled_last + 1, "xpointers: a style of a color changes no count")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[8].1", 34, ElementKind(), block_last, "xpointers: a block's second block")
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in end
+
+(* Smaller ways a count is another in crengine (keyword cfi-import, #1487): the marks a q's style adds are children of it, white space written
+   as a reference is dropped where a block starts too, and what an inline element holds may make it a block *)
+fn check_other_counts (): void = let
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html><body><p>say <q>one <b>two</b> three</q> <i>x</i></p>", 59, 0)
+  val () = emit_text(doc, "<p><b>a</b>&#32;<i>c</i>end</p>", 31, 0)
+  val () = emit_text(doc, "<p>in <a>x <span>y<div>z</div></span></a> <i>c</i>end</p>", 57, 0)
+  val () = emit_text(doc, "<p>in <a>x <span>y</span></a> <i>c</i>end</p>", 45, 0)
+  val () = emit_text(doc, "<p>&#32;<i>c</i>late</p>", 24, 0)
+  val () = emit_text(doc, "<ul>\n<li>text<ul><li>n</li></ul>more</li>\n<li>second</li></ul></body></html>", 76, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val quoted = find_text(data, 4096, "three</q>", 9, 0)
+  val plain_end = find_text(data, 4096, "end</p><p>&#32;<i>c</i>late", 27, 0)
+  val second_item = find_text(data, 4096, "li>second", 9, 0)
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/q.1", 31, NoPlaceKind(), 0, "xpointers: a child of a q is no place, since its marks are children too")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/q/text()[2].1", 41, NoPlaceKind(), 0, "xpointers: nor is a later text of a q")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/q/text().1", 38, TextKind(), find_text(data, 4096, "one ", 4, 0) + 1, "xpointers: the first text of a q is a place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text()[2].0", 39, TextKind(), quoted + 9, "xpointers: a q beside is plainly inline")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[2]/text()[2].1", 42, TextKind(), find_text(data, 4096, "end</p>", 7, 0) + 1, "xpointers: white space written as a reference between inline elements is a text")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[5]/text().1", 39, NoPlaceKind(), 0, "xpointers: a text of a block that starts with white space written as a reference is no place, since crengine drops it")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[5]/text()[2].1", 42, NoPlaceKind(), 0, "xpointers: nor is a later one there")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[3]/text()[3].1", 42, NoPlaceKind(), 0, "xpointers: a later text beside an inline element that holds a block deeper is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[4]/text()[3].1", 42, TextKind(), plain_end + 1, "xpointers: one beside an inline element that holds plainly inline ones is a place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/ul.1", 30, ElementKind(), second_item, "xpointers: a list's second item")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/ul/li.1", 33, NoPlaceKind(), 0, "xpointers: a child of an item with text and a list is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/ul/li/text()[2].1", 43, NoPlaceKind(), 0, "xpointers: nor is a later text there")
   val () = $X.free_nodes(nodes)
   val () = $A.drop<byte>(doc_frozen, data)
   val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
@@ -1381,6 +1659,11 @@ implement main0 () = let
   val () = check_beside_hidden()
   val () = check_children()
   val () = check_parents()
+  val () = check_child_names()
+  val () = check_tables()
+  val () = check_foreign()
+  val () = check_floats()
+  val () = check_other_counts()
   val () = check_soft_hyphens()
   val () = check_pre_texts()
   val () = check_long_texts()
