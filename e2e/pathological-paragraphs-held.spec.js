@@ -334,6 +334,21 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     await expect.poll(() => paragraphShown(page), { message: 'End shows the last page so far' }).toBeGreaterThan(0);
     expect(await paragraphsInPage(page), 'End did not put the rest of the chapter in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
   };
+  // the last page so far, reached a page at a time from the first: each turn is to a page of the slices there are, so none asks for more of the
+  // chapter, as an End or a turn past the last page so far may; the pages are counted as the reader counts them (_count_across, src/reader.bats)
+  const turnToLastSoFar = async (page) => {
+    const screens = await bookPage(page).evaluate(doc => Math.floor((doc.scrollWidth + doc.clientWidth - 8) / doc.clientWidth));
+    expect(screens, 'the part of the chapter in the page is more than a page').toBeGreaterThan(1);
+    for (let turned = 1; turned < screens; turned++) {
+      const before = await indicator(page).textContent();
+      await page.keyboard.press('ArrowRight');
+      await expect(indicator(page)).not.toHaveText(before);
+    }
+    await expect(page.locator('#page-turn'), 'the last turn has ended').toHaveClass(/idle/);
+    await expect.poll(() => bookPage(page).evaluate(doc => Math.round(doc.scrollLeft / doc.clientWidth)), { message: 'the last page so far is shown' }).toBe(screens - 1);
+    expect(await paragraphShown(page), 'a paragraph starts on the last page so far').toBeGreaterThan(0);
+    expect(await paragraphsInPage(page), 'the turns did not put the rest of the chapter in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
+  };
   const letSlicesGo = async (page, slow) => {
     await page.evaluate(() => window.letSlicesGo());
     await slow(indicator(page)).toHaveText(/ of \d+ in chapter$|% of chapter$/);
@@ -403,6 +418,39 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     await expect(card(page, opts.title), 'after').not.toContainText('Finished');
     expect(errors).toEqual([]);
   });
+
+  // quire#1604: the same part, and a turn made from its last page before the opening shows its place: the turn is kept (keyword: load-superseded),
+  // the part's last page is not the chapter's, and the chapter is made whole all the same
+  for (const [way, key] of [['on', 'ArrowRight'], ['back', 'ArrowLeft']]) {
+    test(`a turn ${way} from the last page of a part of the chapter, made while its book is being opened again, stays in the chapter, which is then made whole (#1604)`, async ({ page }) => {
+      test.setTimeout(300000);
+      const slow = expect.configure({ timeout: 200000 });
+      const errors = await start(page);
+      const opts = heldThenSecondBook();
+      await reopenHeld(page, opts, 'pages', slow);
+      await turnToLastSoFar(page);
+      const left = await paragraphShown(page);
+      await toLibrary(page);
+      const read = await holdStored(page, 'annotations');
+      await card(page, opts.title).click();
+      await read.held();
+      expect(await paragraphsInPage(page), 'the part alone is in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
+      await page.keyboard.press(key);
+      await read.letGo();
+      await page.evaluate(() => window.letSlicesGo());
+      await settled(page);
+      await expect.poll(() => paragraphsInPage(page), { message: 'the whole chapter is in the page' }).toBeGreaterThanOrEqual(HELD_PARAGRAPHS);
+      await expect(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+      const shown = expect.poll(() => paragraphShown(page), { message: `the page ${way} from the one left` });
+      if (way === 'on') await shown.toBeGreaterThan(left);
+      else await shown.toBeLessThan(left);
+      expect((await where(page)).end, 'the place is not the chapter\'s end').toBe(false);
+      await toLibrary(page);
+      await expect(card(page, opts.title)).toContainText('%');
+      await expect(card(page, opts.title)).not.toContainText('Finished');
+      expect(errors).toEqual([]);
+    });
+  }
 
   test('scrolled, the next chapter is offered at the end of the whole chapter, not at the last screen so far', async ({ page }) => {
     test.setTimeout(300000);
@@ -478,6 +526,46 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     await expect(indicator(page), 'the place alone, no total').toHaveText(/ pages? [\d–]+ in chapter$/);
     await letSlicesGo(page, slow);
     await expect.poll(async () => (await where(page)).end, { message: 'the reader is at the end the turn back was for' }).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1604: a drag shows the page it would turn to beneath the finger (page-turn.spec.js): on the last page so far that is the chapter's next
+  // page, not the blank of a chapter's end
+  test('a drag on from the last page so far, while the rest of the chapter is held, has the next page beneath it, not a blank one (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await reopenHeld(page, heldParagraphsBook(), 'pages', slow);
+    await turnToLastSoFar(page);
+    const left = await paragraphShown(page);
+    const box = await bookPage(page).boundingBox();
+    const y = box.y + box.height / 2;
+    // a finger's events, each stamped 16 ms after the one before (as touchPath's), the finger staying down between the calls
+    const finger = events => bookPage(page).evaluate(async (doc, [events, y]) => {
+      window.fingerAt ??= new Event('begun').timeStamp;
+      for (const [type, x] of events) {
+        const event = new PointerEvent(type, { bubbles: true, pointerId: 34, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y });
+        Object.defineProperty(event, 'timeStamp', { value: window.fingerAt });
+        window.fingerAt += 16;
+        doc.dispatchEvent(event);
+        await new Promise(next => requestAnimationFrame(next));
+      }
+    }, [events, y]);
+    const at = part => box.x + box.width * part;
+    await finger([['pointerdown', at(0.8)], ['pointermove', at(0.7)], ['pointermove', at(0.6)], ['pointermove', at(0.5)]]);
+    const sheet = page.locator('#page-turn');
+    await expect(sheet, 'the finger holds the page being left').toHaveClass(/to-left/);
+    await expect(sheet, 'what is beneath the page being left').not.toHaveClass(/blank/);
+    await expect.poll(() => paragraphShown(page), { message: 'the page beneath is the next' }).toBeGreaterThan(left);
+    expect(await paragraphsInPage(page), 'the drag did not put the rest of the chapter in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
+    // let go, the drag turns to that page, where the reader stays
+    await finger([['pointermove', at(0.4)], ['pointerup', at(0.4)]]);
+    await expect(sheet, 'the turn has ended').toHaveClass(/idle/);
+    const turned = await paragraphShown(page);
+    expect(turned, 'the page turned to').toBeGreaterThan(left);
+    await letSlicesGo(page, slow);
+    expect(await paragraphShown(page), 'the page turned to, once the chapter is whole').toBe(turned);
+    expect((await where(page)).end, 'the page turned to is not the chapter\'s end').toBe(false);
     expect(errors).toEqual([]);
   });
 

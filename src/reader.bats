@@ -392,7 +392,7 @@ fn _of_thousandth (thousandth: Int, total: Int): Int =
 val _count_pending = ref<bool>(false)
 
 (* Whether the slices still to come of the chapter in the page were given up (its book closed, or another opened): the page keeps the part there
-   is until a chapter is put in it (keyword: render-slice, quire#1604) *)
+   is until a chapter is put in it, which the reader's first move in it asks for (_rest_again; keyword: render-slice, quire#1604) *)
 val _rest_given_up = ref<bool>(false)
 
 (* Whether the page has only a part of its chapter, so that the last page of it is neither the chapter's end nor the book's: the one question
@@ -8162,6 +8162,26 @@ in
   end)
 end
 
+(* How a turn on past the part of a chapter whose rest was given up ended: into the rest, its chapter loaded again, or on the part's last page
+   still, the chapter not read *)
+datatype rest_turn = IntoRest | RestNotRead
+
+implement $P.dispose<rest_turn>(_) = ()
+
+(* The turn on from the last page of that part: the page being left waits over the page for the load the move began or was told to (_reader_moved),
+   which lands on the page turned to; the next chapter does not follow a part (keyword: render-slice, quire#1604) *)
+fn _turn_into_rest (): $P.promise(rest_turn, $P.Chained) = let
+  val turn = _turn_begin(TurnOn())
+in
+  $P.and_then<Int><rest_turn>(reader_jump_landed(), llam(_) =>
+    if !_rest_given_up then let
+      val () = _turn_lift(turn)
+    in $P.ret<rest_turn>(RestNotRead()) end
+    else let
+      val () = _turn_go(turn)
+    in $P.ret<rest_turn>(IntoRest()) end)
+end
+
 (* The next page: in this chapter, else the next chapter's first *)
 fn _page_next (own: own_place): void = let
   val () = !_anchor_kept := ~1
@@ -8173,6 +8193,9 @@ in
       val turn = _turn_begin(TurnOn())
       val () = _show_page(page + 1, page_count, chapter, chapter_count)
     in _turn_go(turn) end
+    else if !_rest_given_up then let
+      val () = _speed_turn()
+    in $P.finish<rest_turn>(_turn_into_rest(), llam(_) => ()) end
     else let
       (* past a spread's facing page, when it is the next *)
       val next = (case+ !_shape of
@@ -8343,6 +8366,14 @@ fn _relayout_unheard (): void =
   if !_relayout_wait = 0 && (~_is_fixed()) && (~_laid_as_shown()) then _relayout(false) else ()
 
 
+(* The chapter in the page is a part whose rest was given up (its book closed, then opened again): it is loaded again where the reader is, since
+   the reader's move takes the place of the opening's own load; a jump under way loads its chapter already (keyword: render-slice, quire#1604) *)
+fn _rest_again (own: own_place, anchor: Int): void =
+  if ~(!_rest_given_up) then ()
+  else if !_jump_open then ()
+  else case+ reading_get() of
+  | @(page, _, chapter, _) => $P.finish<load_outcome>(_goto(own, chapter - 1, page, anchor), llam(result) => _jump_said(result))
+
 (* The reader moves the page, by a key, a tap, a swipe, a hand scroll, any turn: the one place a move of the page begins
    (keyword: reader-moved, quire#1318). The relayout that waits is done first, so the move acts on the layout the area has
    now, not on the counts of the layout before (quire#1314), and by the place the layout kept (a node a jump or a search
@@ -8354,11 +8385,13 @@ fn _reader_moved (page: Int, delta: Int): place_answer = let
   val answer = _place_ask(FromPage())
   val () = (case+ answer of
     | OtherBook() => _turn_return()
-    | OwnPlace(_) => let
+    | OwnPlace(own) => let
         val () = !_part_wanted := ~1
         val () = _relayout_now()
         val () = (if page >= 0 || delta <> 0 then _relayout_unheard() else ())
         val () = !_anchor_kept := ~1
+        (* a scroll that turns no page is kept by the node at the top, any other move is told from the page *)
+        val () = _rest_again(own, (if page < 0 && delta = 0 then _anchor_now() else ~1))
         (* every turn on, by the reader or read aloud, has the page it goes to (keyword: render-slice, quire#1604) *)
         val () = (if delta > 0 then (case+ reading_get() of @(shown, _, _, _) => _pages_reach(shown + delta)) else ())
       in _jump_note(page, delta) end)
@@ -9159,6 +9192,14 @@ implement apply_diff(diff) = _apply_diff(diff)
 #pub fun measure_pagination(): void
 implement measure_pagination() = _measure_pagination()
 
+(* A drag held across: one the way a turn on goes has the page it would turn to in the page first, as the turn has (_reader_moved), so that on the
+   last page so far the chapter's next is beneath it (keyword: render-slice, quire#1604) *)
+fn _drag_hold (shift: int): void = let
+  val slide = (if shift < 0 then SlideLeft() else SlideRight()): slide
+  val on = (if shift = 0 then false else _slide_same(slide, _slide_of(TurnOn()))): bool
+  val () = (if on then (case+ reading_get() of @(page, _, _, _) => _pages_reach(page + 1)) else ())
+in _turn_hold(shift) end
+
 (* A drag across the page, shift px to the right of where it started:
    the page being left follows the finger, over the page it would turn
    to (a committed drag turns the page, page_next or page_prev, going
@@ -9170,8 +9211,8 @@ implement reader_pan(shift) =
      nothing: a committed drag turns the page *)
   case+ _page_axis() of
   | Down() => ()
-  | AcrossBack() => _turn_hold(shift)
-  | Across() => _turn_hold(shift)
+  | AcrossBack() => _drag_hold(shift)
+  | Across() => _drag_hold(shift)
 
 (* A drag let go without a turn (cancelled, or not across): the page
    being left goes back over the page *)
@@ -9377,10 +9418,11 @@ implement reader_closing () = let
 in _media_forget() end
 
 (* The annotations just read, shown in the page the reader went to while they were: it was made without them. One still being put in the page
-   shows them itself when it is whole (_chapter_whole), and so does one still being loaded (keyword: load-superseded, quire#1541) *)
+   shows them itself when it is whole (_chapter_whole), and so does one still being loaded, a part whose
+   rest was given up among them (keyword: load-superseded, quire#1541) *)
 fn _annotations_late (): void =
   if ~_page_of_book() then ()
-  else if !_count_pending then annot_star()
+  else if _part_only() then annot_star()
   else let
     val () = annot_chapter_shown(!_content_count)
     val () = annot_marks()
@@ -10288,6 +10330,14 @@ in
       val () = _show_page(page + 1, page_count, chapter, chapter_count)
       val () = _turn_go(turn)
     in $P.ret<turned>(TurnedPage()) end
+    else if !_rest_given_up then let
+      val () = _speed_turn()
+    in
+      $P.and_then<rest_turn><turned>(_turn_into_rest(), llam(ended) =>
+        $P.ret<turned>(case+ ended of
+          | IntoRest() => TurnedPage()
+          | RestNotRead() => NotTurned()))
+    end
     else if chapter < chapter_count then let
       val () = _speed_turn()
       val turn = _turn_begin(TurnOn())
