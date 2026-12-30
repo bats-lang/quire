@@ -69,7 +69,7 @@ implement app_backup_input () =
   ui_file_input("settings-restore", "backup-file", "Restore backup", ".json,application/json", false)
 
 (* The annotations panel's Import, with no file chosen: a file of annotations another reading system made, a Readium
-   annotation set, what epub.js's reader kept or KOReader's book settings (quire#904, keyword: cfi-import) *)
+   annotation set, what epub.js's reader kept, or KOReader's book settings or JSON export (quire#904, keyword: cfi-import) *)
 #pub fn app_annotations_input (): void
 implement app_annotations_input () =
   ui_file_input("annotations-import", "annotations-file", "Import", ".annotation,.json,.lua,application/json,application/rd-annotations+json", false)
@@ -1037,8 +1037,9 @@ fn _settings (): void = let
   val () = ui_worded_swatch_btn("theme-choice", "theme-grey", "themesw th-grey", "Grey", "Grey theme")
   (* the chosen theme said in words (set by settings.bats's _show_controls) *)
   val () = ui_el("theme-row", "theme-current", TSpan, "sabout")
-  (* the look the app wears: the device's, Material or Apple's HIG
-     whatever the device (quire#1334, keyword: platform look) *)
+  (* the look the app wears: the device's, or Material, Apple's HIG,
+     GNOME's Adwaita or Windows' Fluent whatever the device (quire#1334,
+     quire#1434, quire#1433, keyword: platform look) *)
   val () = ui_el("typography-look", "design-row", TDiv, "srow")
   val () = ui_el("design-row", "design-label", TSpan, "slabel")
   val () = ui_text("design-label", "Design")
@@ -1047,6 +1048,8 @@ fn _settings (): void = let
   val () = ui_text_btn("design-choice", "design-device", "sbtn", "Device")
   val () = ui_text_btn("design-choice", "design-material", "sbtn", "Material")
   val () = ui_text_btn("design-choice", "design-apple", "sbtn", "Apple")
+  val () = ui_text_btn("design-choice", "design-adwaita", "sbtn", "Adwaita")
+  val () = ui_text_btn("design-choice", "design-fluent", "sbtn", "Fluent")
   val () = ui_el("typography-look", "font-row", TDiv, "srow stack")
   val () = ui_el("font-row", "font-label", TSpan, "slabel")
   val () = ui_text("font-label", "Font")
@@ -1328,7 +1331,7 @@ implement app_build () = let
   val () = ui_add("bats-root", "style-sizes", TStyle)
   val @(sizes_css, sizes_css_len) = size_style()
   val () = ui_text_buf("style-sizes", sizes_css, sizes_css_len)
-  (* Apple's switch's motion, a query of the system's motion setting in an element with no layer and no font face
+  (* Apple's, Adwaita's and Fluent's switches' motion, a query of the system's motion setting in an element with no layer and no font face
      (look_rules.bats's motion_style, keyword: fonts-with-media) *)
   val () = ui_add("bats-root", "style-motion", TStyle)
   val @(motion_css, motion_css_len) = motion_style()

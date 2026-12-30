@@ -152,12 +152,13 @@ export async function writesDone(page) {
 
 /** Holds the browser's decompression of each text that has one of the marks, at the mark, until it is let go: a load is kept under way
     for as long as a test needs it, whatever the machine's speed (quire#1538, keyword: load-superseded). held waits until the text with
-    the mark is being read, letGo lets it be read to its end and waits for that and for the app's short timers. */
+    the mark is being read, letGo lets it be read to its end and waits for that and for the app's short timers, and delivered waits the same
+    way until the text has been read to its end that many times: the app reads a style sheet twice, for its imports and then to add it. */
 export async function holdTexts(page, marks) {
   await page.evaluate(marks => {
     const Real = window.DecompressionStream;
     window.heldTexts = Object.fromEntries(marks.map(mark => {
-      const text = { held: false, ended: false };
+      const text = { held: false, ends: 0 };
       text.gate = new Promise(resolve => { text.letGo = resolve; });
       return [mark, text];
     }));
@@ -171,26 +172,29 @@ export async function holdTexts(page, marks) {
           if (mark) { text = window.heldTexts[mark]; text.held = true; await text.gate; }
           controller.enqueue(chunk);
         },
-        flush() { if (text) text.ended = true; },
+        flush() { if (text) text.ends++; },
       });
       return { writable: real.writable, readable: real.readable.pipeThrough(pass) };
     };
   }, marks);
-  const reached = (mark, state) => page.waitForFunction(([mark, state]) => window.heldTexts[mark][state], [mark, state], { polling: 'raf' });
+  const delivered = async (mark, times) => {
+    await page.waitForFunction(([mark, times]) => window.heldTexts[mark].ends >= times, [mark, times], { polling: 'raf' });
+    // the text's end is delivered to the app by promise reactions of the page (a Response's arrayBuffer, then the callback into the app, whose
+    // chain runs on at once): they are all run before a task that is begun after them, so a load that ends with the text has ended its own chain
+    // when this one is answered, as far as the app's short timers, which timersDrained waits for (keyword: letgo-delivered, quire#1573)
+    await page.evaluate(() => new Promise(resolve => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => resolve();
+      channel.port2.postMessage(null);
+    }));
+    await timersDrained(page);
+  };
   return {
-    held: mark => reached(mark, 'held'),
+    held: mark => page.waitForFunction(mark => window.heldTexts[mark].held, mark, { polling: 'raf' }),
+    delivered,
     letGo: async mark => {
       await page.evaluate(mark => window.heldTexts[mark].letGo(), mark);
-      await reached(mark, 'ended');
-      // the text's end is delivered to the app by promise reactions of the page (a Response's arrayBuffer, then the callback into the app, whose
-      // chain runs on at once): they are all run before a task that is begun after them, so a load that ends with the text has ended its own chain
-      // when this one is answered, as far as the app's short timers, which timersDrained waits for (keyword: letgo-delivered, quire#1573)
-      await page.evaluate(() => new Promise(resolve => {
-        const channel = new MessageChannel();
-        channel.port1.onmessage = () => resolve();
-        channel.port2.postMessage(null);
-      }));
-      await timersDrained(page);
+      await delivered(mark, 1);
     },
   };
 }
@@ -222,6 +226,23 @@ export const markedSheet = (name, mark) => ({
   head: `<link rel="stylesheet" type="text/css" href="${name}"/>`,
   file: { name, mediaType: 'text/css', data: Buffer.from(`/* ${mark} */ p { color: #123456; }\n`.repeat(5)) },
 });
+
+/** Holds the slices of a chapter that follow the one shown: each waits for a timer of no delay (_slice_step of src/reader.bats). The page's
+    other timers run, so the book can be left and opened again meanwhile; `window.letSlicesGo()` ends the hold */
+export async function holdSlices(page) {
+  await page.evaluate(() => {
+    const set = window.setTimeout;
+    window.heldSlices = [];
+    window.setTimeout = function (callback, delay, ...given) {
+      if (delay === 0) { window.heldSlices.push(() => callback(...given)); return 0; }
+      return set.call(window, callback, delay, ...given);
+    };
+    window.letSlicesGo = () => {
+      window.setTimeout = set;
+      for (const slice of window.heldSlices.splice(0)) slice();
+    };
+  });
+}
 
 /** Holds the answer of the page's first read, from now on, of a stored book's record, until it is let go (quire#1541, keyword:
     load-superseded): 'file' its EPUB, 'outside' the copy its styles are read from, 'annotations' its highlights. In the app the read is

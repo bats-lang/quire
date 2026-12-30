@@ -13,11 +13,24 @@ staload "palette_proofs.sats"
 staload "sheet.sats"
 staload "declarations.sats"
 
-(* The rule's selector of a theme (the light theme's is also the root's) *)
-fn theme_selector {which:palette} (which: palette_theme(which)): [length:nat | length <= 20] string length =
-  case+ which of
-  | Light() => ":root,.th-light" | Sepia() => ".th-sepia" | Dark() => ".th-dark" | Night() => ".th-night"
-  | Grey() => ".th-grey"
+(* Where a palette is written, with the most bytes of its selector: at the
+   theme's own class (the light theme's is also the root's), or, for a
+   palette a look draws a theme in, at that class under the look, on the root and on the theme's swatch in the settings (keyword: platform
+   look) *)
+#pub datatype palette_place(palette, int) =
+  | LightPlace(PaletteLight, 20) of () | SepiaPlace(PaletteSepia, 20) of () | DarkPlace(PaletteDark, 20) of ()
+  | NightPlace(PaletteNight, 20) of () | GreyPlace(PaletteGrey, 20) of ()
+  | AdwaitaLightPlace(PaletteAdwaitaLight, 60) of () | AdwaitaDarkPlace(PaletteAdwaitaDark, 60) of ()
+  | FluentLightPlace(PaletteFluentLight, 60) of () | FluentDarkPlace(PaletteFluentDark, 60) of ()
+
+fn place_selector {which:palette}{most:int} (place: palette_place(which, most)): [length:nat | length <= most] string length =
+  case+ place of
+  | LightPlace() => ":root,.th-light" | SepiaPlace() => ".th-sepia" | DarkPlace() => ".th-dark" | NightPlace() => ".th-night"
+  | GreyPlace() => ".th-grey"
+  | AdwaitaLightPlace() => "[data-look=adwaita].th-light,[data-look=adwaita] .th-light"
+  | AdwaitaDarkPlace() => "[data-look=adwaita].th-dark,[data-look=adwaita] .th-dark"
+  | FluentLightPlace() => "[data-look=fluent].th-light,[data-look=fluent] .th-light"
+  | FluentDarkPlace() => "[data-look=fluent].th-dark,[data-look=fluent] .th-dark"
 
 fn declare_role {left:nat | left >= 30}{role:colour_role}{colour:nat | colour < 16777216}
   (sheet: sheet(left, false, true), role: role_value(role), colour: int colour): [after:nat | after >= left - 30] sheet(after, false, true) = let
@@ -28,9 +41,9 @@ fn declare_role {left:nat | left >= 30}{role:colour_role}{colour:nat | colour < 
   val () = raw(sheet, ";")
 in sheet end
 
-(* .th-<name>{--role:#rrggbb;...} for a theme: each colour is the one
+(* .th-<name>{--role:#rrggbb;...} for a palette at its place: each colour is the one
    PAL gives, so the proofs above are about these *)
-#pub fn theme_rule {theme_number:palette}{left:nat | left >= 770}
+#pub fn theme_rule {theme_number:palette}{most:nat | most <= 60}{left:nat | left >= 750 + most}
   {bg_colour,fg_colour,muted_colour,card_colour,line_colour,
    edge_colour,bar_colour,barfg_colour,accent_colour,accentfg_colour,
    hl_colour,barhi_colour,banner_colour,bannerfg_colour,mark_colour,
@@ -52,16 +65,16 @@ in sheet end
    danger_from_pal: PAL(theme_number, DANGER, danger_colour), hl2_from_pal: PAL(theme_number, HL2, hl2_colour),
    ruler_from_pal: PAL(theme_number, RULER, ruler_colour),
    harmony: HARMONY(theme_number) |
-   sheet: sheet(left, false, false), which: palette_theme(theme_number),
+   sheet: sheet(left, false, false), place: palette_place(theme_number, most),
    bg_colour: int bg_colour, fg_colour: int fg_colour, muted_colour: int muted_colour,
    card_colour: int card_colour, line_colour: int line_colour, edge_colour: int edge_colour,
    bar_colour: int bar_colour, barfg_colour: int barfg_colour, accent_colour: int accent_colour,
    accentfg_colour: int accentfg_colour, hl_colour: int hl_colour, barhi_colour: int barhi_colour,
    banner_colour: int banner_colour, bannerfg_colour: int bannerfg_colour, mark_colour: int mark_colour,
-   markfg_colour: int markfg_colour, danger_colour: int danger_colour, hl2_colour: int hl2_colour, ruler_colour: int ruler_colour): [after:nat | after >= left - 770] sheet(after, false, false)
+   markfg_colour: int markfg_colour, danger_colour: int danger_colour, hl2_colour: int hl2_colour, ruler_colour: int ruler_colour): [after:nat | after >= left - 750 - most] sheet(after, false, false)
 
-implement theme_rule (bg_from_pal, fg_from_pal, muted_from_pal, card_from_pal, line_from_pal, edge_from_pal, bar_from_pal, barfg_from_pal, accent_from_pal, accentfg_from_pal, hl_from_pal, barhi_from_pal, banner_from_pal, bannerfg_from_pal, mark_from_pal, markfg_from_pal, danger_from_pal, hl2_from_pal, ruler_from_pal, harmony | sheet, which, bg_colour, fg_colour, muted_colour, card_colour, line_colour, edge_colour, bar_colour, barfg_colour, accent_colour, accentfg_colour, hl_colour, barhi_colour, banner_colour, bannerfg_colour, mark_colour, markfg_colour, danger_colour, hl2_colour, ruler_colour) = let
-  val sheet = rule(sheet, theme_selector(which))
+implement theme_rule (bg_from_pal, fg_from_pal, muted_from_pal, card_from_pal, line_from_pal, edge_from_pal, bar_from_pal, barfg_from_pal, accent_from_pal, accentfg_from_pal, hl_from_pal, barhi_from_pal, banner_from_pal, bannerfg_from_pal, mark_from_pal, markfg_from_pal, danger_from_pal, hl2_from_pal, ruler_from_pal, harmony | sheet, place, bg_colour, fg_colour, muted_colour, card_colour, line_colour, edge_colour, bar_colour, barfg_colour, accent_colour, accentfg_colour, hl_colour, barhi_colour, banner_colour, bannerfg_colour, mark_colour, markfg_colour, danger_colour, hl2_colour, ruler_colour) = let
+  val sheet = rule(sheet, place_selector(place))
   val sheet = declare_role(sheet, RoleGround(), bg_colour)
   val sheet = declare_role(sheet, RoleText(), fg_colour)
   val sheet = declare_role(sheet, RoleMuted(), muted_colour)

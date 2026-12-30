@@ -5,16 +5,25 @@ import { expect } from '@playwright/test';
 export async function countAtFirstPage(page) {
   await page.evaluate(() => {
     const counted = () => Number(document.getElementById('reader').getAttribute('data-counted'));
-    const notes = { before: counted(), atFirstPage: null };
+    const notes = { before: counted(), atFirstPage: null, firstPageAt: null, countedAt: null };
     window.quireFirstPageCounts = notes;
     document.addEventListener('click', () => {
       // the counts as the click comes: a face's count while the step was set up is not the step's (keyword: open work)
       notes.before = counted();
+      // when the chapter was first counted whole after the click, to print and never to judge (keyword: open work)
+      const watch = new MutationObserver(() => {
+        if (counted() <= notes.before) return;
+        notes.countedAt = performance.now();
+        watch.disconnect();
+      });
+      watch.observe(document.getElementById('reader'), { attributes: true, attributeFilter: ['data-counted'] });
       const frame = () => {
         const doc = document.querySelector('[role=document][aria-label=Page]');
         const place = document.getElementById('indicator-pages');
-        if (doc && doc.checkVisibility() && place && /chapter$/.test(place.textContent.trim())) notes.atFirstPage = counted();
-        else requestAnimationFrame(frame);
+        if (doc && doc.checkVisibility() && place && /chapter$/.test(place.textContent.trim())) {
+          notes.atFirstPage = counted();
+          notes.firstPageAt = performance.now();
+        } else requestAnimationFrame(frame);
       };
       requestAnimationFrame(frame);
     }, { capture: true, once: true });

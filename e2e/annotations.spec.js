@@ -4,6 +4,7 @@
 import { test, expect, onAndroid } from './fixtures.js';
 import { readFileSync } from 'node:fs';
 import { reloadSettled, store, storeKeys, put } from './legacy-library.js';
+import { TINY_PNG } from './create-epub.js';
 import { book as madeBook } from './pathological-books.js';
 import {
   start, readBook, place, showChrome, toLibrary, openBook, selectText, marks, chapters, dialog, epubFile, importFiles, rawMouse,
@@ -723,7 +724,7 @@ test('annotations another reading system made are imported: each CFI marks its t
 // KOReader's book settings (#904): the sidecar metadata.epub.lua it keeps beside a book, a Lua table its frontend/dump.lua
 // writes, whose annotations each carry the epubcfi crengine makes from the highlight's xpointers (ldomEPubCFI::toRangeString,
 // which puts the common steps before the first comma). Each that resolves is a highlight in its style; one whose steps point
-// at nothing in this version is kept under "Not found in this version"; a page bookmark, which has no epubcfi, is not read
+// at nothing in this version is kept under "Not found in this version"; a page bookmark, which has no epubcfi, is read by its xpointer (below)
 test('KOReader\'s book settings are imported: each epubcfi marks its text, the one that does not resolve is kept as not found (#904)', async ({ page }) => {
   const errors = await start(page);
   await readBook(page, { title: 'KOReader Marks', author: 'Annotations Tests', rawChapters: chapters(2) });
@@ -804,6 +805,174 @@ test('KOReader\'s book settings are imported: each epubcfi marks its text, the o
   expect(errors).toEqual([]);
 });
 
+// KOReader's JSON export of a book (#1487; plugins/exporter.koplugin, target/json.lua and clip.lua): each entry has the xpointer
+// of its start ("pn_xp") and its text, which says where it ends. The one whose element this version has not, the one whose text
+// is not the text there, and those whose xpointer or text is too long to be read whole (over 512 bytes, over 16384) are kept
+// under "Not found in this version"
+test('KOReader\'s JSON export is imported: each xpointer and its text mark the text, those that do not resolve are kept as not found (#1487)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, { title: 'KOReader Export', author: 'Annotations Tests', rawChapters: chapters(2) });
+  const exported = {
+    title: 'KOReader Export',
+    author: 'Annotations Tests',
+    entries: [
+      { sort: 'highlight', page: 1, time: 1762074871, chapter: 'Chapter 1', drawer: 'lighten', color: 'orange', text: 'Para 1.0', note: 'From the export', pn_xp: '/body/DocFragment[1]/body/p[1]/text().0' },
+      { sort: 'highlight', page: 3, time: 1762075205, chapter: 'Chapter 2', drawer: 'underscore', color: 'red', text: 'Para 2.0', pn_xp: '/body[1]/DocFragment[2]/body[1]/p[1]/text()[1].0' },
+      { sort: 'highlight', page: 2, time: 1762075907, chapter: 'Chapter 1', drawer: 'lighten', color: 'yellow', text: 'A passage KOReader exported', note: 'Kept from the export', pn_xp: '/body/DocFragment[1]/body/p[200]/text().0' },
+      { sort: 'highlight', page: 2, time: 1762075999, chapter: 'Chapter 1', drawer: 'lighten', color: 'yellow', text: 'Words of another edition', pn_xp: '/body/DocFragment[1]/body/p[2]/text().0' },
+      { sort: 'highlight', page: 2, time: 1762076011, chapter: 'Chapter 1', drawer: 'lighten', color: 'yellow', text: 'Deep in the tree', pn_xp: `/body/DocFragment[1]/body${'/div[1]'.repeat(80)}/p[1]/text().0` },
+      { sort: 'highlight', page: 2, time: 1762076023, chapter: 'Chapter 1', drawer: 'lighten', color: 'yellow', text: `A chapter marked whole${' and more of it'.repeat(1200)}`, pn_xp: '/body/DocFragment[1]/body/p[3]/text().0' },
+    ],
+    exported: true,
+    file: '/mnt/onboard/KOReader Export.epub',
+    number_of_pages: 4,
+    created_on: 1762076000,
+    version: 'json/1.0.0',
+  };
+  await openPanel(page);
+  await panel(page).getByLabel('Import').setInputFiles(rawFile('KOReader Export.json', JSON.stringify(exported)));
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-3': ['Para 1.0'] });
+  await expect(panel(page).getByRole('button', { name: /^Orange.*Para 1\.0/ })).toBeVisible();
+  await expect(panel(page)).toContainText('From the export');
+  await expect(panel(page).getByRole('button', { name: /^Underlined.*Para 2\.0/ })).toBeVisible();
+  await expect(panel(page)).toContainText('Not found in this version');
+  await expect(panel(page)).toContainText('A passage KOReader exported');
+  await expect(panel(page)).toContainText('Kept from the export');
+  await expect(panel(page)).toContainText('Words of another edition');
+  await expect(panel(page)).toContainText('Deep in the tree');
+  await expect(panel(page)).toContainText('A chapter marked whole and more of it');
+  // none of them is marked in the chapter
+  await expect.poll(() => markSets(page)).toEqual({ 'bats-mark-3': ['Para 1.0'] });
+  await panel(page).getByRole('button', { name: /Para 2\.0/ }).click();
+  await expect.poll(async () => (await place(page)).ch).toBe(2);
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-4': ['Para 2.0'] });
+  expect(errors).toEqual([]);
+});
+
+// KOReader's book settings with no epubcfi (#1487), as a KOReader from before it wrote them keeps them: a highlight's ends are its
+// xpointers "pos0" and "pos1", a page bookmark's place its "page". One whose ends are in two chapters, and one whose text is not the
+// text between its ends, are kept as not found and mark nothing
+test('KOReader\'s book settings with no epubcfi are imported by their xpointers, the one that does not resolve is kept as not found (#1487)', async ({ page }) => {
+  const errors = await start(page);
+  await readBook(page, { title: 'KOReader Xpointers', author: 'Annotations Tests', rawChapters: chapters(2) });
+  const settings = [
+    '-- we can read Lua syntax here!',
+    'return {',
+    '    ["annotations"] = {',
+    '        [1] = {',
+    '            ["chapter"] = "Chapter 1",',
+    '            ["color"] = "orange",',
+    '            ["datetime"] = "2024-11-02 09:14:31",',
+    '            ["drawer"] = "lighten",',
+    '            ["note"] = "From an older KOReader",',
+    '            ["page"] = "/body/DocFragment[1]/body/p[1]/text().5",',
+    '            ["pos0"] = "/body/DocFragment[1]/body/p[1]/text().5",',
+    '            ["pos1"] = "/body/DocFragment[1]/body/p[1]/text().8",',
+    '            ["text"] = "1.0",',
+    '        },',
+    '        [2] = {',
+    '            ["chapter"] = "Chapter 1",',
+    '            ["color"] = "yellow",',
+    '            ["datetime"] = "2024-11-02 09:31:47",',
+    '            ["drawer"] = "lighten",',
+    '            ["note"] = "Kept from an older KOReader",',
+    '            ["page"] = "/body/DocFragment[1]/body/p[200]/text().0",',
+    '            ["pos0"] = "/body/DocFragment[1]/body/p[200]/text().0",',
+    '            ["pos1"] = "/body/DocFragment[1]/body/p[200]/text().5",',
+    '            ["text"] = "A passage it kept",',
+    '        },',
+    '        [3] = {',
+    '            ["chapter"] = "Chapter 2",',
+    '            ["datetime"] = "2024-11-02 09:40:12",',
+    '            ["page"] = "/body/DocFragment[2]/body/p[1]/text().0",',
+    '            ["text"] = "in Chapter 2",',
+    '        },',
+    '        [4] = {',
+    '            ["chapter"] = "Chapter 1",',
+    '            ["color"] = "yellow",',
+    '            ["datetime"] = "2024-11-02 09:52:03",',
+    '            ["drawer"] = "lighten",',
+    '            ["page"] = "/body/DocFragment[1]/body/p[20]/text().0",',
+    '            ["pos0"] = "/body/DocFragment[1]/body/p[20]/text().0",',
+    '            ["pos1"] = "/body/DocFragment[2]/body/p[1]/text().8",',
+    '            ["text"] = "From one chapter into the next",',
+    '        },',
+    '        [5] = {',
+    '            ["chapter"] = "Chapter 1",',
+    '            ["color"] = "yellow",',
+    '            ["datetime"] = "2024-11-02 10:05:44",',
+    '            ["drawer"] = "lighten",',
+    '            ["page"] = "/body/DocFragment[1]/body/p[2]/text().0",',
+    '            ["pos0"] = "/body/DocFragment[1]/body/p[2]/text().0",',
+    '            ["pos1"] = "/body/DocFragment[1]/body/p[2]/text().8",',
+    '            ["text"] = "Words the ends do not hold",',
+    '        },',
+    '    },',
+    '}',
+    '',
+  ].join('\n');
+  await openPanel(page);
+  await panel(page).getByLabel('Import').setInputFiles(rawFile('metadata.epub.lua', settings));
+  await expect.poll(() => markSets(page)).toMatchObject({ 'bats-mark-3': ['1.0'] });
+  await expect(panel(page).getByRole('button', { name: /^Orange.*1\.0/ })).toBeVisible();
+  await expect(panel(page)).toContainText('From an older KOReader');
+  await expect(panel(page)).toContainText('Not found in this version');
+  await expect(panel(page)).toContainText('A passage it kept');
+  await expect(panel(page)).toContainText('Kept from an older KOReader');
+  await expect(panel(page)).toContainText('From one chapter into the next');
+  await expect(panel(page)).toContainText('Words the ends do not hold');
+  // neither they nor the one of the element this version has not is marked in the chapter
+  await expect.poll(() => markSets(page)).toEqual({ 'bats-mark-3': ['1.0'] });
+  await page.keyboard.press('Escape');
+  await showChrome(page);
+  await control(page, 'Contents').click();
+  await dialog(page, 'Contents').getByRole('tab', { name: 'Bookmarks' }).click();
+  await expect(dialog(page, 'Contents').getByRole('tabpanel', { name: 'Bookmarks' })).toContainText('in Chapter 2');
+  expect(errors).toEqual([]);
+});
+
+// Files of KOReader's that Quire reads nothing from (#1487): its JSON export of several books at once, whose books are under
+// "documents" (target/json.lua), and the settings a KOReader from before its "annotations" table kept, whose highlights are by page
+for (const [what, file] of [
+  ['an export of several books', () => rawFile('KOReader Library.json', JSON.stringify({
+    created_on: 1762076000,
+    version: 'json/1.0.0',
+    documents: ['KOReader Shelf', 'Another Book'].map(title => ({
+      title,
+      author: 'Annotations Tests',
+      entries: [{ sort: 'highlight', page: 1, time: 1762074871, chapter: 'Chapter 1', drawer: 'lighten', color: 'yellow', text: 'Para 1.0', pn_xp: '/body/DocFragment[1]/body/p[1]/text().0' }],
+      exported: true,
+      number_of_pages: 4,
+    })),
+  }))],
+  ['settings with no annotations table', () => rawFile('metadata.epub.lua', [
+    '-- we can read Lua syntax here!',
+    'return {',
+    '    ["highlight"] = {',
+    '        [1] = {',
+    '            [1] = {',
+    '                ["drawer"] = "lighten",',
+    '                ["pos0"] = "/body/DocFragment[1]/body/p[1]/text().0",',
+    '                ["pos1"] = "/body/DocFragment[1]/body/p[1]/text().8",',
+    '                ["text"] = "Para 1.0",',
+    '            },',
+    '        },',
+    '    },',
+    '}',
+    '',
+  ].join('\n'))],
+]) {
+  test(`a KOReader file Quire reads nothing from is said so: ${what} (#1487)`, async ({ page }) => {
+    const errors = await start(page);
+    await readBook(page, { title: 'KOReader Shelf', author: 'Annotations Tests', rawChapters: chapters(2) });
+    await openPanel(page);
+    await panel(page).getByLabel('Import').setInputFiles(file());
+    await expect(dialog(page, 'Import annotations')).toContainText('This file holds no annotation that Quire can read.');
+    await expect.poll(() => markSets(page)).toEqual({});
+    expect(errors).toEqual([]);
+  });
+}
+
 // What epub.js's reader keeps (#904): futurepress/epubjs-reader saves its settings as JSON (saveSettings), its "annotations"
 // each {annotatedAt, anchor, body}, the anchor a CFI of a place (a note on it, a bookmark here), and its "bookmarks" CFIs of
 // places; one of epub.js's own Annotations ({type, cfiRange, data}) is a highlight. Each that resolves is in its chapter; the
@@ -842,5 +1011,197 @@ test('what epub.js\'s reader kept is imported: each CFI marks its place, the one
   await expect(list).toContainText('Not found in this version');
   await expect(list).toContainText('Kept from epub.js');
   await expect(list).toContainText('epubcfi(/6/2!/4/400/1:3)');
+  expect(errors).toEqual([]);
+});
+
+// The CFIs other systems' documents and tests give, read in a chapter shown (#1403): the EPUB CFI specification's own examples,
+// those epub.js's tests assert for its chapter, and those KOReader's tests assert for its highlights. Each is imported from the
+// annotations panel as the whole CFI its source writes. A range is a highlight, whose text is read from the page's marks; a place
+// is a bookmark with a note, whose words are the chapter's from there. The export then writes each one's CFI anew, from the content
+// node and offset it resolved to, so a place one unit away, or in the element beside, has another CFI
+const cfiSet = marks => JSON.stringify({
+  '@context': 'http://www.w3.org/ns/anno.jsonld',
+  id: 'urn:uuid:0d2b6c1e-7f3a-4c55-9a51-140300000001',
+  type: 'AnnotationSet',
+  about: { 'dc:format': 'application/epub+zip' },
+  items: marks.map(({ cfi, body }) => ({
+    type: 'Annotation',
+    target: { selector: [{ type: 'FragmentSelector', conformsTo: 'http://www.idpf.org/epub/linking/cfi/epub-cfi.html', value: cfi }] },
+    body: { type: 'TextualBody', ...body },
+  })),
+});
+const placeAt = cfi => ({ cfi, body: { value: 'A place' } });
+const highlightAt = (cfi, body = {}) => ({ cfi, body });
+const withoutSpace = text => text.replace(/\s+/g, '');
+/** The texts marked in the chapter shown, by style, white space left out */
+const markedTexts = async page => Object.fromEntries(Object.entries(await markSets(page)).map(([name, texts]) => [name, texts.map(withoutSpace)]));
+
+/** The marks imported into the book and the chapter of the one listed as listed shown: what the export has of them, each
+    highlight's CFIs and each bookmark's words and CFI */
+async function cfisResolved(page, opts, marked, listed) {
+  await readBook(page, { author: 'Annotations Tests', ...opts });
+  await openPanel(page);
+  await panel(page).getByLabel('Import').setInputFiles(rawFile('cfis.annotation', cfiSet(marked)));
+  await panel(page).getByRole('button', { name: listed }).click();
+  await expect.poll(async () => Object.values(await markSets(page)).flat().length).toBeGreaterThan(0);
+  await openPanel(page);
+  const exportButton = panel(page).getByRole('button', { name: 'Export', exact: true });
+  await expect(exportButton).toHaveAttribute('aria-disabled', 'false');
+  const download = page.waitForEvent('download');
+  await exportButton.click();
+  const md = readFileSync(await (await download).path(), 'utf8');
+  expect(md, 'every CFI resolved').not.toContain('Not found in this version');
+  const highlights = [...md.matchAll(/\*\*CFI:\*\* `([^`]+)` to `([^`]+)`/g)].map(([, from, to]) => [from, to]);
+  const places = [...md.matchAll(/\*\*Bookmark:\*\* ([^\n]*)\n\n\*\*Note:\*\* A place\n\n\*\*CFI:\*\* `([^`]+)`\n/g)].map(([, words, cfi]) => [cfi, words]);
+  return { highlights, places };
+}
+
+/** The bookmarks exported are those of expected, [CFI, the first of its words], in the book's order, and no other */
+function expectPlaces(places, expected) {
+  expect(places.map(([cfi]) => cfi)).toEqual(expected.map(([cfi]) => cfi));
+  places.forEach(([cfi, words], k) => expect(words.startsWith(expected[k][1]), `${cfi} is at "${expected[k][1]}", not "${words}"`).toBe(true));
+}
+
+test('the CFIs of the specification\'s examples resolve to their text in the chapter shown (#1403)', async ({ page }) => {
+  const errors = await start(page);
+  // the content document the examples are read in (https://idpf.org/epub/linking/cfi/), its "…"
+  // given words; it is the second item of the spine, and the seventh, which one example names
+  const chapter = {
+    bodyAttributes: 'id="body01"',
+    body: '<p>One.</p>\n<p>Two.</p>\n<p>Three.</p>\n<p>Four.</p>\n<p id="para05">xxx<em>yyy</em>0123456789</p>\n<p>Six.</p>\n<p>Seven.</p>\n'
+      + '<img id="svgimg" src="foo.png" alt="Eight"/>\n<p>Nine.</p>\n<p>Ten.</p>',
+  };
+  const other = k => ({ body: `<p>Item ${k} of the spine.</p>` });
+  const para = 'epubcfi(/6/4[chap01ref]!/4[body01]/10[para05]';
+  const { highlights, places } = await cfisResolved(page, {
+    title: 'Specification Examples',
+    rawChapters: [other(1), chapter, other(3), other(4), other(5), other(6), chapter],
+    extraImages: [{ name: 'foo.png', data: TINY_PNG }],
+  }, [
+    // the specification's range
+    highlightAt(`${para},/2/1:1,/3:4)`, { color: 'orange' }),
+    // ranges whose ends are its examples of places: before xxx, before yyy, after yyy, after the digit 9
+    highlightAt(`${para},/1:0,/2/1:0)`),
+    highlightAt(`${para},/2/1:0,/2/1:3)`),
+    highlightAt(`${para},/2/1:3,/3:10)`),
+    placeAt(`${para}/3:10)`),
+    placeAt('epubcfi(/6/4[chap01ref]!/4[body01]/16[svgimg])'),
+    placeAt(`${para}/1:0)`),
+    placeAt(`${para}/2/1:0)`),
+    placeAt(`${para}/2/1:3)`),
+    // the text around the place, and the side it belongs with
+    placeAt(`${para}/2/1:3[yyy])`),
+    placeAt(`${para}/1:3[xx,y])`),
+    placeAt(`${para}/2/1:3[,y])`),
+    placeAt(`${para}/2/1:3[;s=b])`),
+    placeAt(`${para}/2/1:3[yyy;s=b])`),
+    placeAt(`${para}/2[;s=b])`),
+    // characters escaped in an assertion
+    placeAt('epubcfi(/6/14[chap05ref]!/4[body01]/10/2/1:3[2^[1^]])'),
+    placeAt('epubcfi(/6/4!/4/10/2/1:3[Ф-"spa ce"-99%-aa^[bb^]^^])'),
+  ], /^Orange.*yy0123/);
+  await expect.poll(() => markedTexts(page)).toMatchObject({ 'bats-mark-1': ['xxx', 'yyy', '0123456789'], 'bats-mark-3': ['yy0123'] });
+  const made = 'epubcfi(/6/4!/4[body01]/10[para05]';
+  expect(highlights).toEqual([
+    [`${made}/1:0)`, `${made}/2/1:0)`],
+    [`${made}/2/1:0)`, `${made}/2/1:3)`],
+    [`${made}/2/1:1)`, `${made}/3:4)`],
+    [`${made}/2/1:3)`, `${made}/3:10)`],
+  ]);
+  // the examples of one place are one bookmark
+  expectPlaces(places, [
+    [`${made}/1:0)`, 'xxxyyy0123456789 Six.'],
+    [`${made}/1:3)`, 'yyy0123456789 Six.'],
+    [`${made}/2)`, 'yyy0123456789 Six.'],
+    [`${made}/2/1:0)`, 'yyy0123456789 Six.'],
+    [`${made}/2/1:3)`, '0123456789 Six.'],
+    [`${made}/3:10)`, 'Six. Seven.'],
+    ['epubcfi(/6/4!/4[body01]/16[svgimg])', 'Nine. Ten.'],
+    ['epubcfi(/6/14!/4[body01]/10[para05]/2/1:3)', '0123456789 Six.'],
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('the CFIs epub.js\'s tests assert for its chapter resolve to their text in the chapter shown (#1403)', async ({ page }) => {
+  const errors = await start(page);
+  // epub.js's own chapter and the CFIs of its test/epubcfi.js (where they come from: tests/cfi/fixtures/README.md)
+  const source = readFileSync(new URL('../tests/cfi/fixtures/epubjs-chapter1.xhtml', import.meta.url), 'utf8');
+  const [, body] = source.match(/<body>([^]*)<\/body>/);
+  /** Where the text of the span id begins in the chapter */
+  const textStart = id => body.indexOf(`id="${id}">`) + `id="${id}">`.length;
+  const words = (id, from, length) => body.slice(textStart(id) + from, textStart(id) + from + length);
+  const across = body.slice(textStart('c001p0004') + 6, textStart('c001p0007') + 27).replace(/<[^>]*>/g, '');
+  const { highlights, places } = await cfisResolved(page, {
+    title: 'Epub.js Chapter', rawChapters: [{ body: '<p>A title page.</p>' }, { body }],
+  }, [
+    highlightAt('epubcfi(/6/4[chap01ref]!/4/2,/10/2[c001p0004]/1:6,/16/2[c001p0007]/1:27)', { color: 'orange' }),
+    highlightAt('epubcfi(/6/4[chap01ref]!/4/2/10/2[c001p0004],/1:0,/1:1)'),
+    highlightAt('epubcfi(/6/4[chap01ref]!/4/2/4/2[c001s0001],/1:5,/1:41)', { highlight: 'underline' }),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/4/2[c001s0001]/1:41)'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/10/2[c001p0004])'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/10/2[c001p0004]/1)'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/10/2[c001p0004]/1:6)'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/32/2[c001p0017])'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/32/2[c001p0017]/1)'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/32/2[c001p0017]/1:43)'),
+  ], /^Orange.*ok! here come/);
+  expect(across).toMatch(/^ok! here come more crowds,[^]*\nNow, when I say that I am i$/);
+  await expect.poll(() => markedTexts(page)).toMatchObject({
+    'bats-mark-1': ['B'],
+    'bats-mark-3': [withoutSpace(across)],
+    'bats-mark-4': [withoutSpace(words('c001s0001', 5, 36))],
+  });
+  const first = 'epubcfi(/6/4!/4/2/4/2[c001s0001]';
+  const fourth = 'epubcfi(/6/4!/4/2/10/2[c001p0004]';
+  const last = 'epubcfi(/6/4!/4/2/32/2[c001p0017]';
+  expect(highlights).toEqual([
+    [`${first}/1:5)`, `${first}/1:41)`],
+    [`${fourth}/1:0)`, `${fourth}/1:1)`],
+    [`${fourth}/1:6)`, 'epubcfi(/6/4!/4/2/16/2[c001p0007]/1:27)'],
+  ]);
+  expectPlaces(places, [
+    [`${first}/1:41)`, words('c001s0001', 41, 30)],
+    [`${fourth})`, 'But look! here come more crowds'],
+    [`${fourth}/1:0)`, 'But look! here come more crowds'],
+    [`${fourth}/1:6)`, 'ok! here come more crowds'],
+    [`${last})`, 'By reason of these things'],
+    [`${last}/1:0)`, 'By reason of these things'],
+    [`${last}/1:43)`, words('c001p0017', 43, 30)],
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('the CFIs KOReader\'s tests assert for its highlights resolve to their text in the chapter shown (#1403)', async ({ page }) => {
+  const errors = await start(page);
+  // KOReader's spec/unit/readerhighlight_spec.lua names its book, which is not copied (tests/cfi/fixtures/README.md): the fifth item
+  // of the spine is shaped to have the steps its CFIs name, 41 quotations of which these have text of their own
+  const before = count => 'abcdefghijklmnopqrstuvwxyz0123456789'.slice(0, count);
+  const quoted = {
+    37: `First,<b>bold</b>${before(28)}thy vow<i>italic</i>${before(25)}from here`,
+    38: 'to here and on',
+    40: 'The fortieth.',
+    41: `${before(27)} and past it`,
+  };
+  const quotations = Array.from({ length: 41 }, (_, k) => `<blockquote><p>${quoted[k + 1] || `Quotation ${k + 1}.`}</p></blockquote>`);
+  const section = 'epubcfi(/6/10!/4/2/2[section_77306]/4';
+  const { highlights } = await cfisResolved(page, {
+    title: 'KOReader Highlights',
+    rawChapters: [1, 2, 3, 4].map(k => ({ body: `<p>Item ${k} of the spine.</p>` }))
+      .concat({ body: `<div><div id="section_77306"><h1>Scene</h1><div>${quotations.join('')}</div></div></div>` }),
+  }, [
+    highlightAt(`${section}/74/2,/3:28,/3:31)`, { color: 'orange' }),
+    highlightAt(`${section},/74/2/5:25,/76/2/1:7)`),
+    highlightAt(`${section},/80/2/1:0,/82/2/1:27)`, { highlight: 'underline' }),
+  ], /^Orange.*thy/);
+  await expect.poll(() => markedTexts(page)).toMatchObject({
+    'bats-mark-1': ['fromheretohere'],
+    'bats-mark-3': ['thy'],
+    'bats-mark-4': [`Thefortieth.${before(27)}`],
+  });
+  expect(highlights).toEqual([
+    [`${section}/74/2/3:28)`, `${section}/74/2/3:31)`],
+    [`${section}/74/2/5:25)`, `${section}/76/2/1:7)`],
+    [`${section}/80/2/1:0)`, `${section}/82/2/1:27)`],
+  ]);
   expect(errors).toEqual([]);
 });

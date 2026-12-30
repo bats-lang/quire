@@ -62,8 +62,8 @@ export async function syncSteps(page, checked, back = () => page.keyboard.press(
   }
 }
 
-/** The reader's Design (Settings of a book, Look: Device, Material or
-    Apple) set to the choice named, before anything is walked: a book is
+/** The reader's Design (Settings of a book, Look: Device, Material,
+    Apple, Adwaita or Fluent) set to the choice named, before anything is walked: a book is
     read to reach the setting, then deleted for good, so the walk starts
     from the empty library as it does with no choice (quire#1335, keyword:
     platform look) */
@@ -88,7 +88,7 @@ async function designChosen(page, choice) {
 /** Walks every screen: look(screen) is called on each as it is shown
     (named), and back() closes the one on top, one step back (given
     what it is when it is a step within a screen, not a screen). With a
-    design (a choice of Settings' Design, 'Apple'), the walk is made in
+    design (a choice of Settings' Design, 'Apple', 'Adwaita' or 'Fluent'), the walk is made in
     that look, chosen before the first screen. With minuteTurns, false or
     true, its clock is held (minuteHeld) */
 export async function walkEveryScreen(page, { look, back, design, minuteTurns }) {
