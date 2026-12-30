@@ -1,0 +1,12 @@
+[package]
+name = "test-books"
+kind = "bin"
+unsafe = false
+
+[dependencies]
+"array" = ""
+"arith" = ""
+"builder" = ""
+"file" = ""
+"json" = ""
+"result" = ""

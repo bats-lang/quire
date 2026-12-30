@@ -10,11 +10,10 @@ import {
   start, epubFile, importFiles, readBook, showChrome, chapters, bookPage,
   libraryMenu, menuItem, dialog, librarySettings, settingsScreen,
   settingsButton, bookMenu, clickControl, topBar,
-  readingSettings, openReadingSettings, selectText, rawFile, openSortMenu, shelfTitle, openShelf, emptyTrashDialog, toLibrary, openBook, visibleText,
+  readingSettings, openReadingSettings, selectText, madeDictionary, openSortMenu, shelfTitle, openShelf, emptyTrashDialog, toLibrary, openBook, visibleText,
   emptyTrash, cards,
 } from './helpers.js';
 import { solidPng } from './create-epub.js';
-import { createStardict } from './create-stardict.js';
 
 /** The Android app's plugins, played (Capacitor's SystemBars, the
     rotation lock, the brightness), so the screens show the app's own
@@ -173,10 +172,8 @@ export async function walkEveryScreen(page, { look, back, design, minuteTurns })
   await librarySettings(page);
   await check('Settings');
   // a dictionary, so the Dictionaries screen lists one and a word is looked up below
-  const made = createStardict({ name: 'Pocket English', entries: [{ word: 'ephemeral', article: 'lasting a very short time' }] });
   await settingsButton(page, 'Dictionaries').click();
-  await page.getByLabel('Import dictionary').setInputFiles([
-    rawFile('walk.ifo', made.ifo), rawFile('walk.idx', made.idx), rawFile('walk.dict', made.dict)]);
+  await page.getByLabel('Import dictionary').setInputFiles(madeDictionary('ephemeral-alone'));
   await expect(dialog(page, 'Dictionaries').getByRole('status')).toHaveText('Dictionary added.', { timeout: 30000 });
   await back();
   for (const row of ['Sync', 'Dictionaries', 'About Quire']) {
