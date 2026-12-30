@@ -4,6 +4,7 @@
 import { test, expect, onAndroid } from './fixtures.js';
 import { readFileSync } from 'node:fs';
 import { reloadSettled, store, storeKeys, put } from './legacy-library.js';
+import { TINY_PNG } from './create-epub.js';
 import { book as madeBook } from './pathological-books.js';
 import {
   start, readBook, place, showChrome, toLibrary, openBook, selectText, marks, chapters, dialog, epubFile, importFiles, rawMouse,
@@ -842,5 +843,197 @@ test('what epub.js\'s reader kept is imported: each CFI marks its place, the one
   await expect(list).toContainText('Not found in this version');
   await expect(list).toContainText('Kept from epub.js');
   await expect(list).toContainText('epubcfi(/6/2!/4/400/1:3)');
+  expect(errors).toEqual([]);
+});
+
+// The CFIs other systems' documents and tests give, read in a chapter shown (#1403): the EPUB CFI specification's own examples,
+// those epub.js's tests assert for its chapter, and those KOReader's tests assert for its highlights. Each is imported from the
+// annotations panel as the whole CFI its source writes. A range is a highlight, whose text is read from the page's marks; a place
+// is a bookmark with a note, whose words are the chapter's from there. The export then writes each one's CFI anew, from the content
+// node and offset it resolved to, so a place one unit away, or in the element beside, has another CFI
+const cfiSet = marks => JSON.stringify({
+  '@context': 'http://www.w3.org/ns/anno.jsonld',
+  id: 'urn:uuid:0d2b6c1e-7f3a-4c55-9a51-140300000001',
+  type: 'AnnotationSet',
+  about: { 'dc:format': 'application/epub+zip' },
+  items: marks.map(({ cfi, body }) => ({
+    type: 'Annotation',
+    target: { selector: [{ type: 'FragmentSelector', conformsTo: 'http://www.idpf.org/epub/linking/cfi/epub-cfi.html', value: cfi }] },
+    body: { type: 'TextualBody', ...body },
+  })),
+});
+const placeAt = cfi => ({ cfi, body: { value: 'A place' } });
+const highlightAt = (cfi, body = {}) => ({ cfi, body });
+const withoutSpace = text => text.replace(/\s+/g, '');
+/** The texts marked in the chapter shown, by style, white space left out */
+const markedTexts = async page => Object.fromEntries(Object.entries(await markSets(page)).map(([name, texts]) => [name, texts.map(withoutSpace)]));
+
+/** The marks imported into the book and the chapter of the one listed as listed shown: what the export has of them, each
+    highlight's CFIs and each bookmark's words and CFI */
+async function cfisResolved(page, opts, marked, listed) {
+  await readBook(page, { author: 'Annotations Tests', ...opts });
+  await openPanel(page);
+  await panel(page).getByLabel('Import').setInputFiles(rawFile('cfis.annotation', cfiSet(marked)));
+  await panel(page).getByRole('button', { name: listed }).click();
+  await expect.poll(async () => Object.values(await markSets(page)).flat().length).toBeGreaterThan(0);
+  await openPanel(page);
+  const exportButton = panel(page).getByRole('button', { name: 'Export', exact: true });
+  await expect(exportButton).toHaveAttribute('aria-disabled', 'false');
+  const download = page.waitForEvent('download');
+  await exportButton.click();
+  const md = readFileSync(await (await download).path(), 'utf8');
+  expect(md, 'every CFI resolved').not.toContain('Not found in this version');
+  const highlights = [...md.matchAll(/\*\*CFI:\*\* `([^`]+)` to `([^`]+)`/g)].map(([, from, to]) => [from, to]);
+  const places = [...md.matchAll(/\*\*Bookmark:\*\* ([^\n]*)\n\n\*\*Note:\*\* A place\n\n\*\*CFI:\*\* `([^`]+)`\n/g)].map(([, words, cfi]) => [cfi, words]);
+  return { highlights, places };
+}
+
+/** The bookmarks exported are those of expected, [CFI, the first of its words], in the book's order, and no other */
+function expectPlaces(places, expected) {
+  expect(places.map(([cfi]) => cfi)).toEqual(expected.map(([cfi]) => cfi));
+  places.forEach(([cfi, words], k) => expect(words.startsWith(expected[k][1]), `${cfi} is at "${expected[k][1]}", not "${words}"`).toBe(true));
+}
+
+test('the CFIs of the specification\'s examples resolve to their text in the chapter shown (#1403)', async ({ page }) => {
+  const errors = await start(page);
+  // the content document the examples are read in (https://idpf.org/epub/linking/cfi/), its "…"
+  // given words; it is the second item of the spine, and the seventh, which one example names
+  const chapter = {
+    bodyAttributes: 'id="body01"',
+    body: '<p>One.</p>\n<p>Two.</p>\n<p>Three.</p>\n<p>Four.</p>\n<p id="para05">xxx<em>yyy</em>0123456789</p>\n<p>Six.</p>\n<p>Seven.</p>\n'
+      + '<img id="svgimg" src="foo.png" alt="Eight"/>\n<p>Nine.</p>\n<p>Ten.</p>',
+  };
+  const other = k => ({ body: `<p>Item ${k} of the spine.</p>` });
+  const para = 'epubcfi(/6/4[chap01ref]!/4[body01]/10[para05]';
+  const { highlights, places } = await cfisResolved(page, {
+    title: 'Specification Examples',
+    rawChapters: [other(1), chapter, other(3), other(4), other(5), other(6), chapter],
+    extraImages: [{ name: 'foo.png', data: TINY_PNG }],
+  }, [
+    // the specification's range
+    highlightAt(`${para},/2/1:1,/3:4)`, { color: 'orange' }),
+    // ranges whose ends are its examples of places: before xxx, before yyy, after yyy, after the digit 9
+    highlightAt(`${para},/1:0,/2/1:0)`),
+    highlightAt(`${para},/2/1:0,/2/1:3)`),
+    highlightAt(`${para},/2/1:3,/3:10)`),
+    placeAt(`${para}/3:10)`),
+    placeAt('epubcfi(/6/4[chap01ref]!/4[body01]/16[svgimg])'),
+    placeAt(`${para}/1:0)`),
+    placeAt(`${para}/2/1:0)`),
+    placeAt(`${para}/2/1:3)`),
+    // the text around the place, and the side it belongs with
+    placeAt(`${para}/2/1:3[yyy])`),
+    placeAt(`${para}/1:3[xx,y])`),
+    placeAt(`${para}/2/1:3[,y])`),
+    placeAt(`${para}/2/1:3[;s=b])`),
+    placeAt(`${para}/2/1:3[yyy;s=b])`),
+    placeAt(`${para}/2[;s=b])`),
+    // characters escaped in an assertion
+    placeAt('epubcfi(/6/14[chap05ref]!/4[body01]/10/2/1:3[2^[1^]])'),
+    placeAt('epubcfi(/6/4!/4/10/2/1:3[Ф-"spa ce"-99%-aa^[bb^]^^])'),
+  ], /^Orange.*yy0123/);
+  await expect.poll(() => markedTexts(page)).toMatchObject({ 'bats-mark-1': ['xxx', 'yyy', '0123456789'], 'bats-mark-3': ['yy0123'] });
+  const made = 'epubcfi(/6/4!/4[body01]/10[para05]';
+  expect(highlights).toEqual([
+    [`${made}/1:0)`, `${made}/2/1:0)`],
+    [`${made}/2/1:0)`, `${made}/2/1:3)`],
+    [`${made}/2/1:1)`, `${made}/3:4)`],
+    [`${made}/2/1:3)`, `${made}/3:10)`],
+  ]);
+  // the examples of one place are one bookmark
+  expectPlaces(places, [
+    [`${made}/1:0)`, 'xxxyyy0123456789 Six.'],
+    [`${made}/1:3)`, 'yyy0123456789 Six.'],
+    [`${made}/2)`, 'yyy0123456789 Six.'],
+    [`${made}/2/1:0)`, 'yyy0123456789 Six.'],
+    [`${made}/2/1:3)`, '0123456789 Six.'],
+    [`${made}/3:10)`, 'Six. Seven.'],
+    ['epubcfi(/6/4!/4[body01]/16[svgimg])', 'Nine. Ten.'],
+    ['epubcfi(/6/14!/4[body01]/10[para05]/2/1:3)', '0123456789 Six.'],
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('the CFIs epub.js\'s tests assert for its chapter resolve to their text in the chapter shown (#1403)', async ({ page }) => {
+  const errors = await start(page);
+  // epub.js's own chapter and the CFIs of its test/epubcfi.js (where they come from: tests/cfi/fixtures/README.md)
+  const source = readFileSync(new URL('../tests/cfi/fixtures/epubjs-chapter1.xhtml', import.meta.url), 'utf8');
+  const [, body] = source.match(/<body>([^]*)<\/body>/);
+  /** Where the text of the span id begins in the chapter */
+  const textStart = id => body.indexOf(`id="${id}">`) + `id="${id}">`.length;
+  const words = (id, from, length) => body.slice(textStart(id) + from, textStart(id) + from + length);
+  const across = body.slice(textStart('c001p0004') + 6, textStart('c001p0007') + 27).replace(/<[^>]*>/g, '');
+  const { highlights, places } = await cfisResolved(page, {
+    title: 'Epub.js Chapter', rawChapters: [{ body: '<p>A title page.</p>' }, { body }],
+  }, [
+    highlightAt('epubcfi(/6/4[chap01ref]!/4/2,/10/2[c001p0004]/1:6,/16/2[c001p0007]/1:27)', { color: 'orange' }),
+    highlightAt('epubcfi(/6/4[chap01ref]!/4/2/10/2[c001p0004],/1:0,/1:1)'),
+    highlightAt('epubcfi(/6/4[chap01ref]!/4/2/4/2[c001s0001],/1:5,/1:41)', { highlight: 'underline' }),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/4/2[c001s0001]/1:41)'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/10/2[c001p0004])'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/10/2[c001p0004]/1)'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/10/2[c001p0004]/1:6)'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/32/2[c001p0017])'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/32/2[c001p0017]/1)'),
+    placeAt('epubcfi(/6/4[chap01ref]!/4/2/32/2[c001p0017]/1:43)'),
+  ], /^Orange.*ok! here come/);
+  expect(across).toMatch(/^ok! here come more crowds,[^]*\nNow, when I say that I am i$/);
+  await expect.poll(() => markedTexts(page)).toMatchObject({
+    'bats-mark-1': ['B'],
+    'bats-mark-3': [withoutSpace(across)],
+    'bats-mark-4': [withoutSpace(words('c001s0001', 5, 36))],
+  });
+  const first = 'epubcfi(/6/4!/4/2/4/2[c001s0001]';
+  const fourth = 'epubcfi(/6/4!/4/2/10/2[c001p0004]';
+  const last = 'epubcfi(/6/4!/4/2/32/2[c001p0017]';
+  expect(highlights).toEqual([
+    [`${first}/1:5)`, `${first}/1:41)`],
+    [`${fourth}/1:0)`, `${fourth}/1:1)`],
+    [`${fourth}/1:6)`, 'epubcfi(/6/4!/4/2/16/2[c001p0007]/1:27)'],
+  ]);
+  expectPlaces(places, [
+    [`${first}/1:41)`, words('c001s0001', 41, 30)],
+    [`${fourth})`, 'But look! here come more crowds'],
+    [`${fourth}/1:0)`, 'But look! here come more crowds'],
+    [`${fourth}/1:6)`, 'ok! here come more crowds'],
+    [`${last})`, 'By reason of these things'],
+    [`${last}/1:0)`, 'By reason of these things'],
+    [`${last}/1:43)`, words('c001p0017', 43, 30)],
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('the CFIs KOReader\'s tests assert for its highlights resolve to their text in the chapter shown (#1403)', async ({ page }) => {
+  const errors = await start(page);
+  // KOReader's spec/unit/readerhighlight_spec.lua names its book, which is not copied (tests/cfi/fixtures/README.md): the fifth item
+  // of the spine is shaped to have the steps its CFIs name, 41 quotations of which these have text of their own
+  const before = count => 'abcdefghijklmnopqrstuvwxyz0123456789'.slice(0, count);
+  const quoted = {
+    37: `First,<b>bold</b>${before(28)}thy vow<i>italic</i>${before(25)}from here`,
+    38: 'to here and on',
+    40: 'The fortieth.',
+    41: `${before(27)} and past it`,
+  };
+  const quotations = Array.from({ length: 41 }, (_, k) => `<blockquote><p>${quoted[k + 1] || `Quotation ${k + 1}.`}</p></blockquote>`);
+  const section = 'epubcfi(/6/10!/4/2/2[section_77306]/4';
+  const { highlights } = await cfisResolved(page, {
+    title: 'KOReader Highlights',
+    rawChapters: [1, 2, 3, 4].map(k => ({ body: `<p>Item ${k} of the spine.</p>` }))
+      .concat({ body: `<div><div id="section_77306"><h1>Scene</h1><div>${quotations.join('')}</div></div></div>` }),
+  }, [
+    highlightAt(`${section}/74/2,/3:28,/3:31)`, { color: 'orange' }),
+    highlightAt(`${section},/74/2/5:25,/76/2/1:7)`),
+    highlightAt(`${section},/80/2/1:0,/82/2/1:27)`, { highlight: 'underline' }),
+  ], /^Orange.*thy/);
+  await expect.poll(() => markedTexts(page)).toMatchObject({
+    'bats-mark-1': ['fromheretohere'],
+    'bats-mark-3': ['thy'],
+    'bats-mark-4': [`Thefortieth.${before(27)}`],
+  });
+  expect(highlights).toEqual([
+    [`${section}/74/2/3:28)`, `${section}/74/2/3:31)`],
+    [`${section}/74/2/5:25)`, `${section}/76/2/1:7)`],
+    [`${section}/80/2/1:0)`, `${section}/82/2/1:27)`],
+  ]);
   expect(errors).toEqual([]);
 });
