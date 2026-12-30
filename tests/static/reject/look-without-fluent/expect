@@ -1,0 +1,4 @@
+function _static_look_without_fluent
+line 3
+pattern match is nonexhaustive:
+among Fluent()

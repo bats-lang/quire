@@ -2304,6 +2304,7 @@ fn _typography_chosen (control: typography_control): bool =
   | DesignMaterial() => let val () = set_look_set(LookAlwaysMaterial()) in true end
   | DesignApple() => let val () = set_look_set(LookAlwaysHig()) in true end
   | DesignAdwaita() => let val () = set_look_set(LookAlwaysAdwaita()) in true end
+  | DesignFluent() => let val () = set_look_set(LookAlwaysFluent()) in true end
   | LayoutPages() => let val () = set_flow_set(Paged()) in true end
   | LayoutScroll() => let val () = set_flow_set(Scrolled()) in true end
   | ColumnsAuto() => let val () = set_cols_set(AutoColumns()) in true end

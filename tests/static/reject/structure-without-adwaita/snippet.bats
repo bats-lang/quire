@@ -3,3 +3,4 @@ fn _static_structure_without_adwaita (worn: look): structure =
   case+ worn of
   | Material() => MaterialStructure()
   | Hig() => HigStructure()
+  | Fluent() => MaterialStructure()

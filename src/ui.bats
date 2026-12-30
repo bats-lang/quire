@@ -2690,6 +2690,7 @@ implement ui_sync_offer_control (bytes, n, at) = _sync_offer_control_from(bytes,
   | DesignMaterial
   | DesignApple
   | DesignAdwaita
+  | DesignFluent
   | LayoutPages
   | LayoutScroll
   | ColumnsAuto
@@ -2739,6 +2740,7 @@ implement typography_control_id (control) =
   | DesignMaterial() => "design-material"
   | DesignApple() => "design-apple"
   | DesignAdwaita() => "design-adwaita"
+  | DesignFluent() => "design-fluent"
   | LayoutPages() => "layout-pages"
   | LayoutScroll() => "layout-scroll"
   | ColumnsAuto() => "columns-auto"
@@ -2787,7 +2789,8 @@ fn _typography_control_after (control: typography_control): $R.option(typography
   | DesignDevice() => $R.some(DesignMaterial())
   | DesignMaterial() => $R.some(DesignApple())
   | DesignApple() => $R.some(DesignAdwaita())
-  | DesignAdwaita() => $R.some(LayoutPages())
+  | DesignAdwaita() => $R.some(DesignFluent())
+  | DesignFluent() => $R.some(LayoutPages())
   | LayoutPages() => $R.some(LayoutScroll())
   | LayoutScroll() => $R.some(ColumnsAuto())
   | ColumnsAuto() => $R.some(ColumnsOne())

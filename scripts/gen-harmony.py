@@ -16,14 +16,15 @@ palette_src = open(palette_path).read()
 pal = {}
 for t, role, c in re.findall(r"PAL(\d)_(\w+)\(\w+, \w+, 0x([0-9a-f]{6})\)", palette_src):
     pal[(int(t), role)] = int(c, 16)
-# every palette: the reader's five themes, then the two Adwaita's look draws Light and Dark in
-THEMES = (0, 1, 2, 3, 4, 5, 6)
-NAMES = {0: "light", 1: "sepia", 2: "dark", 3: "night", 4: "grey", 5: "adwaita_light", 6: "adwaita_dark"}
+# every palette: the reader's five themes, then the two Adwaita's look draws Light and Dark in, then Fluent's two
+THEMES = (0, 1, 2, 3, 4, 5, 6, 7, 8)
+NAMES = {0: "light", 1: "sepia", 2: "dark", 3: "night", 4: "grey", 5: "adwaita_light", 6: "adwaita_dark",
+         7: "fluent_light", 8: "fluent_dark"}
 # each theme's index in the palette datasort
 PALETTES = {0: "PaletteLight", 1: "PaletteSepia", 2: "PaletteDark", 3: "PaletteNight", 4: "PaletteGrey",
-            5: "PaletteAdwaitaLight", 6: "PaletteAdwaitaDark"}
-# the palette Adwaita's look draws each theme in (ADWAITA_WEARS)
-WEARS = {0: 5, 1: 1, 2: 6, 3: 3, 4: 4}
+            5: "PaletteAdwaitaLight", 6: "PaletteAdwaitaDark", 7: "PaletteFluentLight", 8: "PaletteFluentDark"}
+# the palettes the looks draw each theme in beside its own (LOOKS_WEAR, in its order)
+WEARS = {0: (5, 7), 1: (), 2: (6, 8), 3: (), 4: ()}
 
 # Text on a ground (SURF, 4.5:1) and control edges (EDGEP, 3:1)
 SURFS = [("fg", "bg"), ("fg", "card"), ("fg", "line"), ("fg", "hl"), ("fg", "hl2"), ("muted", "bg"),
@@ -39,7 +40,9 @@ FAM = {0: ((25, 50), (135, 165), (-15, 15)),
        3: ((25, 50), (25, 50), (-15, 15)),
        4: ((25, 50), (130, 160), (-15, 15)),
        5: ((210, 240), (25, 50), (-15, 15)),
-       6: ((200, 230), (25, 50), (-15, 15))}
+       6: ((200, 230), (25, 50), (-15, 15)),
+       7: ((200, 220), (25, 50), (-15, 15)),
+       8: ((200, 220), (25, 50), (-15, 15))}
 NEUTRALS = ["bg", "fg", "muted", "card", "line", "edge", "bar", "barfg", "barhi", "ruler"]
 OTHERS = ["accent", "accentfg", "hl", "banner", "bannerfg", "mark", "markfg", "danger", "hl2"]
 ROLES = ["bg", "fg", "muted", "card", "line", "edge", "bar", "barfg", "accent", "accentfg",
@@ -142,7 +145,7 @@ for t in THEMES:
 SHADES = {0: (6, 12, 18, 24), 1: (5, 10, 15, 20), 2: (2, 4, 6, 8), 3: (0,), 4: (2, 4, 6, 8)}
 # a palette worn for a theme is proven at that theme's strengths
 def worn_too(strengths):
-    return {**strengths, **{worn: strengths[t] for t, worn in WEARS.items() if worn != t}}
+    return {**strengths, **{worn: strengths[t] for t, looks in WEARS.items() for worn in looks}}
 VEILED = [("fg", "bg", 70), ("accent", "bg", 45), ("fg", "hl", 45), ("fg", "hl2", 45), ("markfg", "mark", 45)]
 ROLE_STATIC = {"fg": "FG", "bg": "BG", "accent": "ACCENT", "hl": "HL", "hl2": "HL2", "markfg": "MARKFG", "mark": "MARK"}
 def shaded(c, strength):
@@ -164,8 +167,11 @@ def worn_out(prop, own, out_name, strengths):
     for t in WEARS:
         for strength in strengths[t]:
             name = f"{out_name}_{NAMES[t]}_{strength}"
+            looks = f"WORN_{prop}_end()"
+            for worn in reversed(WEARS[t]):
+                looks = f"WORN_{prop}_more({own}_{NAMES[worn]}_{strength}, {looks})"
             out.append(f"#pub prval {name}: {prop}({PALETTES[t]}, {strength})\n\nprimplement {name} = {prop}c("
-                       f"WEARS_{NAMES[t]}(), {own}_{NAMES[t]}_{strength}, {own}_{NAMES[WEARS[t]]}_{strength})")
+                       f"WEARS_{NAMES[t]}(), {own}_{NAMES[t]}_{strength}, {looks})")
 worn_out("VEILED", "LV", "V", SHADES)
 
 # The reading ruler (keyword: reading ruler, quire#566). RULED: the grey bar's ground keeps the body's text at

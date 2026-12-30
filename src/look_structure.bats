@@ -37,6 +37,7 @@ implement structure_of (worn) =
   | Material() => MaterialStructure()
   | Hig() => HigStructure()
   | Adwaita() => MaterialStructure()
+  | Fluent() => MaterialStructure()
 
 (* The structure the elements stand in: structure_build's first *)
 val _standing = ref<structure>(MaterialStructure())

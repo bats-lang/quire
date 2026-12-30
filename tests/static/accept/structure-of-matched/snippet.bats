@@ -4,3 +4,4 @@ fn _static_structure_matched (worn: look): icon =
   | Material() => _back_icon(structure_of(worn))
   | Hig() => _back_icon(HigStructure())
   | Adwaita() => _back_icon(MaterialStructure())
+  | Fluent() => _back_icon(MaterialStructure())

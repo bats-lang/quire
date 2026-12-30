@@ -382,12 +382,13 @@ implement book_styles_of_code (code) = _book_styles_of_code(code)
 
 (* The look the reader chose, Settings' Design (quire#1334, keyword: platform
    look): the device's to begin with *)
-fn _look_code (choice: look_choice): [code:nat | code <= 3] int code =
+fn _look_code (choice: look_choice): [code:nat | code <= 4] int code =
   case+ choice of LookAsDevice() => 0 | LookAlwaysMaterial() => 1 | LookAlwaysHig() => 2 | LookAlwaysAdwaita() => 3
+  | LookAlwaysFluent() => 4
 
 fn _look_of_code (code: int): look_choice =
   if code = 1 then LookAlwaysMaterial() else if code = 2 then LookAlwaysHig()
-  else if code = 3 then LookAlwaysAdwaita() else LookAsDevice()
+  else if code = 3 then LookAlwaysAdwaita() else if code = 4 then LookAlwaysFluent() else LookAsDevice()
 
 val _look = ref<look_choice>(LookAsDevice())
 
@@ -395,7 +396,7 @@ val _look = ref<look_choice>(LookAsDevice())
 implement set_look_get () = !_look
 #pub fn set_look_set (choice: look_choice): void
 implement set_look_set (choice) = !_look := choice
-#pub fn look_choice_code (choice: look_choice): [code:nat | code <= 3] int code
+#pub fn look_choice_code (choice: look_choice): [code:nat | code <= 4] int code
 implement look_choice_code (choice) = _look_code(choice)
 #pub fn look_choice_of_code (code: int): look_choice
 implement look_choice_of_code (code) = _look_of_code(code)
@@ -1178,6 +1179,7 @@ fn _show_controls (): void = let
   val () = _pressed("design-material", look_chosen = _look_code(LookAlwaysMaterial()))
   val () = _pressed("design-apple", look_chosen = _look_code(LookAlwaysHig()))
   val () = _pressed("design-adwaita", look_chosen = _look_code(LookAlwaysAdwaita()))
+  val () = _pressed("design-fluent", look_chosen = _look_code(LookAlwaysFluent()))
   (* the chosen theme in words, beside its pressed state (#863) *)
   val () = if _is_chosen(theme, Auto()) then ui_text("theme-current", "Selected: Auto, light or dark by the time of day")
     else if _is_chosen(theme, Fixed(Light())) then ui_text("theme-current", "Selected: Light")
