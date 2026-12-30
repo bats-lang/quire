@@ -1,6 +1,6 @@
-(* look_rules -- Apple's look (HIG): the tokens that differ from Material's,
-   written against the root's data-look (quire#688, quire#1335, keyword:
-   platform look) *)
+(* look_rules -- Apple's look (HIG) and GNOME's (Adwaita): the tokens that
+   differ from Material's, written against the root's data-look (quire#688,
+   quire#1335, quire#1434, keyword: platform look) *)
 
 #target wasm begin
 
@@ -96,6 +96,77 @@ implement hig_motion_rules (sheet) = let
   val sheet = close(sheet)
 in media_end(sheet) end
 
+(* What a page in Adwaita's look draws otherwise, each value as libadwaita's
+   stylesheet gives it (src/stylesheet at d1067cc2, read for quire#1434):
+
+   * the font (GNOME HIG, Typography: Adwaita Sans, a variant of Inter,
+     which is the face where it is not installed; Cantarell before it);
+   * a button's and a field's corners 9 px ($button_radius), a dialog's 15
+     ($dialog_radius);
+   * a switch 46 by 26 with a 14 px corner, 3 px round a 20 px knob
+     (_switch.scss). Its trough there is flat, 15% of the text on the
+     card, 1.32:1, which no EDGEP allows; here it is filled in the edge's
+     role (3:1), and the 3 px are 1 of the edge and 2 of room. The knob is
+     the card's colour off and the accent's text on, as theirs is white on
+     both;
+   * the knob moves in 0.1 s, ease-out-cubic (GTK, gtkswitch.c,
+     ANIMATION_DURATION), and is there at once under reduced motion.
+
+   The palettes are theme_rule's, at their places (style.bats). The targets
+   stay 48 px and the spacing is the one scale, as in Apple's look. A
+   dialog's corners are its own; a sheet's and a menu's stay. At most 1190
+   bytes, in the adaptive sheet as hig_rules' are *)
+#pub fn adwaita_rules {left:nat | left >= 1190} (edge_on_card: EDGEP(EDGE, CARD), accent_on_card: EDGEP(ACCENT, CARD) | sheet: sheet(left, false, false)): [after:nat | after >= left - 1190] sheet(after, false, false)
+
+implement adwaita_rules (edge_on_card, accent_on_card | sheet) = let
+  val sheet = rule(sheet, ".app[data-look=adwaita]")
+  val sheet = lay(sheet, FontFamily(), "'Adwaita Sans',Cantarell,Inter,system-ui,sans-serif")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=adwaita] :is(input:not([type=range]):not([type=file]),textarea,select,.seg button:not(.themesw):not(.tapbtn))")
+  val sheet = lay(sheet, BorderRadius(), "9px")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=adwaita] :is(.mbox,.menu[role=dialog])")
+  val sheet = lay(sheet, BorderRadius(), "15px")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=adwaita] .switch .track")
+  val sheet = lay(sheet, Width(), "46px")
+  val sheet = lay(sheet, Height(), "26px")
+  val sheet = lay(sheet, BorderRadius(), "14px")
+  val sheet = fill(sheet, RoleEdge())
+  val sheet = edge_line(edge_on_card | sheet, AllSides(), 1, RoleEdge(), RoleCard())
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=adwaita] .switch[aria-pressed=true] .track")
+  val sheet = fill(sheet, RoleAccent())
+  val sheet = edge_line(accent_on_card | sheet, AllSides(), 1, RoleAccent(), RoleCard())
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=adwaita] .switch .knob")
+  val sheet = lay(sheet, Top(), "2px")
+  val sheet = lay(sheet, Left(), "2px")
+  val sheet = lay(sheet, Width(), "20px")
+  val sheet = lay(sheet, Height(), "20px")
+  val sheet = fill(sheet, RoleCard())
+  val sheet = close(sheet)
+  (* on: the knob at the end, 2 px in from the 44 px inside the edge *)
+  val sheet = rule(sheet, "[data-look=adwaita] .switch[aria-pressed=true] .knob")
+  val sheet = lay(sheet, Left(), "22px")
+  val sheet = fill(sheet, RoleAccentText())
+  val sheet = close(sheet)
+  (* Inter's sample in Inter, as in Apple's look *)
+  val sheet = rule(sheet, "[data-look=adwaita] .seg button.own-font-inter")
+  val sheet = lay(sheet, FontFamily(), "Inter,sans-serif")
+  val sheet = close(sheet)
+in sheet end
+
+(* The knob's motion (above: GTK's), as Apple's is written. At most 170 bytes *)
+#pub fn adwaita_motion_rules {left:nat | left >= 170} (sheet: sheet(left, false, false)): [after:nat | after >= left - 170] sheet(after, false, false)
+
+implement adwaita_motion_rules (sheet) = let
+  val sheet = media(sheet, "(prefers-reduced-motion:no-preference)")
+  val sheet = rule(sheet, "[data-look=adwaita] .switch .knob")
+  val sheet = lay(sheet, Transition(), "left .1s cubic-bezier(.215,.61,.355,1)")
+  val sheet = close(sheet)
+in media_end(sheet) end
+
 (* The motion's own sheet (style-motion, app.bats), with no @layer and no
    @font-face in it: when a query's match changes, Chrome builds that
    sheet's rules again, and a sheet that holds a layer (the main sheet) or
@@ -111,6 +182,7 @@ implement motion_style () = let
   val builder = $B.create()
   val sheet: sheet(BUDGET, false, false) = Sheet(builder)
   val sheet = hig_motion_rules(sheet)
+  val sheet = adwaita_motion_rules(sheet)
   val+ ~Sheet(builder) = sheet
   val @(bytes, length) = $B.to_arr(builder)
 in @(bytes, length) end

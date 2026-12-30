@@ -1,6 +1,6 @@
-(* look -- which look the page wears: Material or Apple's HIG, chosen from
+(* look -- which look the page wears: Material, Apple's HIG or GNOME's Adwaita, chosen from
    what bridge reads of the platform and the reader's Design setting
-   (quire#688, quire#1334, keyword: platform look) *)
+   (quire#688, quire#1334, quire#1434, keyword: platform look) *)
 
 (* The rule is the table in `look_of`, quire#688's rows: the app shell (a
    WebView of Android, a WKWebView of iOS) and anything bridge cannot tell is
@@ -9,11 +9,13 @@
    there, which draw with WebKit but are the brands of the owner's rows
    (\"Chrome / Chromium (any OS)\", \"Firefox on any other OS\"), a Mac is HIG
    in Safari (WebKit) and Firefox (Gecko) and Material in Chrome (Blink); the
-   rest is Material. The reader's Design setting (Device, Material, Apple) is
-   look_of's first argument, so the setting is one more column of the one
+   rest is Material. No row is Adwaita: a browser says the system is Linux and
+   never that its desktop is GNOME, so Adwaita is the reader's choice alone.
+   The reader's Design setting (Device, Material, Apple, Adwaita) is look_of's first argument, so the setting is one more column of the one
    table, not a second place that decides. The look is a typed value matched
    with case+, so a platform with no look does not type-check. Only the
-   choice is made here: Apple's own rules are look_rules.bats' (quire#1335). *)
+   choice is made here: Apple's and Adwaita's own rules are look_rules.bats'
+   (quire#1335, quire#1434). *)
 
 #target wasm begin
 
@@ -22,8 +24,8 @@
 staload "ui.sats"
 staload PL = "wasm.bats-packages.dev/bridge/src/platform.sats"
 
-(* The two looks *)
-#pub datatype look = Material | Hig
+(* The looks *)
+#pub datatype look = Material | Hig | Adwaita
 
 (* What bridge read, without the texts it keeps for the unexpected: a look
    needs only which case it was *)
@@ -61,7 +63,7 @@ staload PL = "wasm.bats-packages.dev/bridge/src/platform.sats"
 
 (* What the reader chose in Settings, Design: the device's look (the
    table), or one look whatever the device *)
-#pub datatype look_choice = LookAsDevice | LookAlwaysMaterial | LookAlwaysHig
+#pub datatype look_choice = LookAsDevice | LookAlwaysMaterial | LookAlwaysHig | LookAlwaysAdwaita
 
 (* WebKit on an iPhone or an iPad, by brand: Chrome, Edge and Firefox are the
    owner's rows of those brands (Material on any OS, Firefox on any OS but
@@ -123,6 +125,7 @@ implement look_of (choice, engine, brand, os, shell) =
   | LookAsDevice() => _device_look(engine, brand, os, shell)
   | LookAlwaysMaterial() => Material()
   | LookAlwaysHig() => Hig()
+  | LookAlwaysAdwaita() => Adwaita()
 
 (* The root's data-look: the look as a word *)
 #pub fn look_name (the_look: look): [name_len:pos | name_len < 256] string name_len
@@ -131,6 +134,7 @@ implement look_name (the_look) =
   case+ the_look of
   | Material() => "material"
   | Hig() => "hig"
+  | Adwaita() => "adwaita"
 
 fn _engine_class (engine: $PL.engine_reading): look_engine =
   case+ engine of
