@@ -1100,8 +1100,10 @@ fn _read_show {id_len:pos | id_len < 256} (id: string id_len, book_numbers: bnum
         | StateFinished() => ui_text(id, "Read again"))
     in ui_show(id, true) end
 
-(* The book menu for the book, its items as its shelf asks *)
-fn _menu_open {book:int} (book: int book): void =
+(* The book menu for the book, its items as its shelf asks, opened from
+   the element of the book whose id starts with opener: it has the focus
+   back when the menu closes (layer.bats) *)
+fn _menu_open {book:nat}{prefix_len:pos | prefix_len <= 16} (book: int book, opener: string prefix_len): void =
   case+ lib_nums(book) of
   | ~$R.none() => ()
   | ~$R.some(book_numbers) => let
@@ -1116,6 +1118,7 @@ fn _menu_open {book:int} (book: int book): void =
       val () = (if book_numbers.want_to_read > 0 then ui_text("card-menu-want", "Remove from Want to read")
         else ui_text("card-menu-want", "Add to Want to read"))
       val () = ui_show("card-menu-want", ~in_trash)
+      val () = ui_focus_row(opener, book)
       val () = layer_open(LBookMenu())
     in ui_focus("card-menu-info") end
 
@@ -1742,25 +1745,11 @@ fn _stats_goal (goal: int): void = let
   val () = stats_goal_set(goal)
 in stats_show() end
 
-(* The sort and view menu closed, the focus back on its button *)
-fn _sort_menu_closed (): void = let
-  val () = layer_close(LSortMenu())
-in ui_focus("sort-menu-button") end
-
-(* The collection menu closed, the focus back on its button (or on the
-   filters, when the last collection is gone and the button with it) *)
-fn _collection_focus (): void =
-  if lib_coll_count() > 0 then ui_focus("collection-button") else ui_focus("filter-books-all")
-
-fn _collection_menu_closed (): void = let
-  val () = layer_close(LCollectionMenu())
-in _collection_focus() end
-
 (* A collection chosen in the menu (-1 for all books): its books are
    shown and the menu closes *)
 fn _collection_shown (collection: int): void = let
   val () = lib_coll_show(collection)
-in _collection_menu_closed() end
+in layer_close(LCollectionMenu()) end
 
 (* The books sorted in order, kept in that order: a save the app makes
    later (a sync as it opens) writes the order it reads back, so it
@@ -1770,13 +1759,13 @@ fn _sorted (order: sort_order): void = let
   val () = lib_save()
   val () = set_apply(lib_state_get())
   val () = lib_render()
-in _sort_menu_closed() end
+in layer_close(LSortMenu()) end
 
 (* The books laid out as chosen, kept with the settings *)
 fn _viewed (chosen: layout): void = let
   val () = lib_grid_set(chosen)
   val () = set_save(lib_state_get())
-in _sort_menu_closed() end
+in layer_close(LSortMenu()) end
 
 (* The bookshelf's look as the reader chose it: the plank's class on its box, and the choice pressed (keyword: bookshelf) *)
 fn _bookshelf_look_show (): void = let
@@ -1836,7 +1825,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
       val () = _target_free(clicked)
     in
       if book >= 0 then let val () = _open_book(book, ReaderChose(), PlaceLeft()) in 0 end
-      else if menu_book >= 0 then let val () = _menu_open(menu_book) in 0 end
+      else if menu_book >= 0 then let val () = _menu_open(menu_book, "book-more") in 0 end
       else 0
     end)
   (* the view: which books, as a list or a grid; kept with the settings *)
@@ -1853,7 +1842,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
         (* the collection menu, one button naming the collection shown
            (library-screen: two kinds of control) *)
         | ~$R.some(CollectionButton()) => let
-            val () = layer_open(LCollectionMenu())
+            val () = layer_open_from(LCollectionMenu(), "collection-button")
             val () = ui_focus("collection-all")
           in false end): bool
     in if changed then let val () = set_save(lib_state_get()) in 0 end else 0 end)
@@ -1868,15 +1857,16 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
         | ~$R.none() => (if collection >= 0 then _collection_shown(collection) else ())
         | ~$R.some(CollectionAll()) => _collection_shown(~1)
         | ~$R.some(CollectionRename()) => let
-            val () = _collection_menu_closed()
+            val () = layer_close(LCollectionMenu())
           in _collection_rename() end
         | ~$R.some(CollectionDelete()) => let
-            val () = layer_close(LCollectionMenu())
+            (* before the menu closes: the focus goes back to the button
+               only if a collection is left to show it for *)
             val () = lib_coll_delete(lib_coll_shown())
-          in _collection_focus() end
-        | ~$R.some(CollectionMenuDone()) => _collection_menu_closed()
+          in layer_close(LCollectionMenu()) end
+        | ~$R.some(CollectionMenuDone()) => layer_close(LCollectionMenu())
         (* a click outside *)
-        | ~$R.some(CollectionMenu()) => _collection_menu_closed())
+        | ~$R.some(CollectionMenu()) => layer_close(LCollectionMenu()))
     in 0 end)
   (* the book to continue: opened, and its book menu, as a list card's *)
   val listeners = RCons(listeners, OnEl("continue-list"), "click", llam(h) => let
@@ -1886,17 +1876,17 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
       val () = _target_free(clicked)
     in
       if book >= 0 then let val () = _open_book(book, ReaderChose(), PlaceLeft()) in 0 end
-      else if menu_book >= 0 then let val () = _menu_open(menu_book) in 0 end
+      else if menu_book >= 0 then let val () = _menu_open(menu_book, "continue-more") in 0 end
       else 0
     end)
   val listeners = RCons(listeners, OnEl("continue-list"), "contextmenu", llam(h) => let
       val () = $EV.prevent_default()
       val book = _target_number(h, "continue")
-    in if book >= 0 then let val () = _menu_open(book) in 0 end else 0 end)
+    in if book >= 0 then let val () = _menu_open(book, "continue") in 0 end else 0 end)
   val listeners = RCons(listeners, OnEl("book-list"), "contextmenu", llam(h) => let
       val () = $EV.prevent_default()
       val book = _target_number(h, "book")
-    in if book >= 0 then let val () = _menu_open(book) in 0 end else 0 end)
+    in if book >= 0 then let val () = _menu_open(book, "book") in 0 end else 0 end)
   val listeners = RCons(listeners, OnEl("card-menu"), "click", llam(h) => let
       val clicked = _target(h)
       val book = !_menu_index
@@ -1949,7 +1939,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
      are chosen from one menu, each group's current choice checked, and
      kept with the settings *)
   val listeners = RCons(listeners, OnEl("sort-menu-button"), "click", llam(_) => let
-      val () = layer_open(LSortMenu())
+      val () = layer_open_from(LSortMenu(), "sort-menu-button")
     in let val () = ui_focus("sort-last-opened") in 0 end end)
   val listeners = RCons(listeners, OnEl("sort-menu"), "click", llam(h) => let
       val clicked = _target(h)
@@ -1964,9 +1954,9 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
         | ~$R.some(SortBySeries()) => _sorted(BySeries())
         | ~$R.some(ViewList()) => _viewed(ListLayout())
         | ~$R.some(ViewGrid()) => _viewed(GridLayout())
-        | ~$R.some(SortMenuDone()) => _sort_menu_closed()
+        | ~$R.some(SortMenuDone()) => layer_close(LSortMenu())
         (* a click outside *)
-        | ~$R.some(SortMenu()) => _sort_menu_closed())
+        | ~$R.some(SortMenu()) => layer_close(LSortMenu()))
     in 0 end)
   (* a shelf's screen: back to the library *)
   val listeners = RCons(listeners, OnEl("shelf-back"), "click", llam(_) => let
@@ -1974,7 +1964,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
       val () = _shelf_left()
     in 0 end)
   val listeners = RCons(listeners, OnEl("shelf-more"), "click", llam(_) => let
-      val () = layer_open(LLibraryMenu())
+      val () = layer_open_from(LLibraryMenu(), "shelf-more")
     in let val () = ui_focus("menu-settings") in 0 end end)
   (* the Trash's heading, with Empty (quire#385), and the dictionaries in
      it, each with a Restore (#396) *)
@@ -2029,7 +2019,7 @@ fn _wire_library {count:nat} (listeners: regs(count)): regs(count + 32) = let
   val listeners = RCons(listeners, OnEl("install-hint-dismiss"), "click", llam(_) => let val () = lib_install_hint_dismiss() in 0 end)
   (* the library menu *)
   val listeners = RCons(listeners, OnEl("library-menu-button"), "click", llam(_) => let
-      val () = layer_open(LLibraryMenu())
+      val () = layer_open_from(LLibraryMenu(), "library-menu-button")
     in let val () = ui_focus("menu-settings") in 0 end end)
   val listeners = RCons(listeners, OnEl("library-menu"), "click", llam(h) => let
       val clicked = _target(h)
@@ -2656,10 +2646,6 @@ fn _escape_overlay (): bool =
   (* the review closed: the words follow what was reviewed (keyword: vocabulary) *)
   | ~Escaped(LReview()) => let
       val () = words_review_closed()
-    in true end
-  (* the collection menu: the focus goes back to its button *)
-  | ~Escaped(LCollectionMenu()) => let
-      val () = _collection_focus()
     in true end
   | ~Escaped(_) => true
 

@@ -18,7 +18,7 @@ import { test, expect, androidApp, deviceFilesPlayed } from './fixtures.js';
 import {
   start, libraryShown, bookPage, readBook, openBook, chapters, openReadingSettings, readingSettings, reload, toLibrary, dialog, rawFile,
   librarySettings, exportedBackup, restoreInput, appleDevice, epubFile, importFiles, menuItem, bookMenu, libraryMenu, openSortMenu,
-  collectionButton,
+  collectionButton, rawMouse,
 } from './helpers.js';
 import { walkEveryScreen, appPlayed } from './walk.js';
 import { toastClear } from './controls-shown.js';
@@ -365,6 +365,32 @@ test('in Apple\'s look each menu on a phone is an action sheet at the window\'s 
   const box = await page.getByRole('menu', { name: 'Library menu' }).boundingBox();
   expect(Math.abs(box.y + box.height / 2 - 384), 'in a tablet\'s window the menu is in the middle').toBeLessThan(2);
   await menuItem(page, 'Cancel').click();
+  expect(errors).toEqual([]);
+});
+
+// A menu gives the focus back to what opened it in every look and whichever way it is left (layer.bats, _gives_back): here
+// Material's, by Escape and by a press outside it
+test('in Material\'s look each menu left by Escape or by a press outside gives the focus back to what opened it', async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  const errors = await start(page);
+  await importFiles(page, [epubFile({ title: 'Shelved', author: 'A' })], 1);
+  const menus = [
+    ['Library menu', page.getByRole('button', { name: 'More options' })],
+    ['Sort and view', page.getByRole('button', { name: 'Sort and view', exact: true })],
+    ['Book menu', page.getByRole('button', { name: 'Book menu' })],
+  ];
+  const ways = [
+    ['Escape', () => page.keyboard.press('Escape')],
+    ['a press outside', () => rawMouse(page, 'click', 5, 5)],
+  ];
+  for (const [name, opener] of menus) for (const [way, leave] of ways) {
+    await opener.click();
+    const menu = page.getByRole('menu', { name, exact: true });
+    await expect(menu).toBeVisible();
+    await leave();
+    await expect(menu).toBeHidden();
+    await expect(opener, `the focus after ${name}, left by ${way}`).toBeFocused();
+  }
   expect(errors).toEqual([]);
 });
 

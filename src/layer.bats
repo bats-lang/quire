@@ -73,8 +73,9 @@ fn _number (overlay: layer): int =
    sheet, WAI-ARIA's modal dialog): while one is open, a scrim covers the
    reader, a tap on it closes the panel, the reader view is inert (no
    tap, drag, key or focus reaches the page), Tab keeps to the panel,
-   and the focus goes back where it was when the panel closes. The
-   other overlays are menus and screens that keep their own ways. *)
+   and the focus goes back where it was when the panel closes, as it
+   does when a menu closes (_gives_back). The other overlays are screens
+   that keep their own ways. *)
 fn _over_reader (overlay: layer): bool =
   case+ overlay of
   | LContents() => true | LTypography() => true | LSearch() => true
@@ -220,22 +221,50 @@ fun _has {count:nat} .<count>. (overlays: !layers(count), overlay: layer): bool 
   | LNil() => false
   | LCons(first, _, rest) => if _number(first) = _number(overlay) then true else _has(rest, overlay)
 
-(* The focus back where it was when overlay opened, for a reader panel
-   (the page, when that is gone) *)
+(* Whether overlay gives the focus back to the element that had it when
+   it opened, and where the focus goes when that element is gone. A reader
+   panel and a menu do, whichever way they are left (their Close or
+   Cancel, a choice, a tap outside, Escape, Back). The screens do not: what
+   closes one says where the focus goes *)
+datavtype gives_back =
+  | {id_len:pos | id_len < 256} GivesBackOr of string id_len
+  | KeepsNoFocus of ()
+
+fn _gives_back (overlay: layer): gives_back =
+  if _over_reader(overlay) then GivesBackOr("page")
+  else case+ overlay of
+  | LBookMenu() => GivesBackOr("library-menu-button")
+  | LLibraryMenu() => GivesBackOr("library-menu-button")
+  | LSortMenu() => GivesBackOr("sort-menu-button")
+  (* the last collection deleted, its button is gone *)
+  | LCollectionMenu() => GivesBackOr("filter-books-all")
+  | _ => KeepsNoFocus()
+
 fn _focus_back (overlay: layer, back: focus_return): void =
-  if _over_reader(overlay) then ui_focus_back(back, "page") else ui_focus_return_free(back)
+  case+ _gives_back(overlay) of
+  | ~GivesBackOr(fallback) => ui_focus_back(back, fallback)
+  | ~KeepsNoFocus() => ui_focus_return_free(back)
 
 (* Opens overlay on top of the others (moving it there if it was open).
-   A reader panel keeps the element that has the focus, to give it back *)
+   One that gives the focus back keeps the element that has it *)
 #pub fn layer_open (overlay: layer): void
 implement layer_open (overlay) = let
-  val back = (if _over_reader(overlay) then ui_focused() else NoFocusReturn()): focus_return
+  val back = (case+ _gives_back(overlay) of
+    | ~GivesBackOr(_) => ui_focused()
+    | ~KeepsNoFocus() => NoFocusReturn()): focus_return
   val @(rest, earlier) = _without(_open_take(), overlay, NoFocusReturn())
   val () = ui_focus_return_free(earlier)
   val () = ui_show(_element_id(overlay), true)
 in _open_set(LCons(overlay, back, rest)) end
 
-(* Closes overlay; a reader panel gives the focus back *)
+(* Opens the menu overlay from its button opener, which gets the focus
+   back: it is given the focus first, as Safari gives a pressed button none *)
+#pub fn layer_open_from {id_len:pos | id_len < 256} (overlay: layer, opener: string id_len): void
+implement layer_open_from (overlay, opener) = let
+  val () = ui_focus(opener)
+in layer_open(overlay) end
+
+(* Closes overlay; a reader panel or a menu gives the focus back *)
 #pub fn layer_close (overlay: layer): void
 implement layer_close (overlay) = let
   val @(rest, back) = _without(_open_take(), overlay, NoFocusReturn())
