@@ -3356,8 +3356,10 @@ end
 
 (* What a pending import's place is, as its file wrote it (cfi[0, place_len), whose start ends at first_len): a CFI, whole; two
    xpointers, a highlight's start and end (which ends at second_end), and the highlight's whole text, which must be the text
-   between them; an xpointer and the highlight's whole text, whose end is where that text ends; an xpointer alone, a bookmark's;
-   or one of these not whole (too long, or a highlight with no text to compare), which could mark other words: kept as not found *)
+   between them; an xpointer and the highlight's whole text, whose end is where that text ends; an xpointer alone, a bookmark's or
+   that of a JSON export's entry with no text; or one of these not whole (too long, or a settings highlight with no "text"), which
+   could mark other words: kept as not found. A settings highlight whose "text" is empty is two xpointers and an empty text, which
+   is the text between no two ends: kept as not found too *)
 datavtype import_form(place_len:int, first_len:int) =
   | CfiForm(place_len, first_len)
   | {second_end:int | first_len < second_end; second_end <= place_len} XpointerRangeForm(place_len, first_len) of (int second_end)
