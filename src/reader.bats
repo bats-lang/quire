@@ -1837,6 +1837,10 @@ val _load_generation = ref<int>(0)
    page's elements still being read are awaited (_node_awaited; keyword: late-file, quire#1548) *)
 val _shown_generation = ref<int>(0)
 
+(* Whether the chapter that load generation put in the page is still in it, whatever loads began since: one may show nothing, so its style sheets
+   and fonts are read on until another chapter takes the page (keyword: late-file, quire#1601) *)
+fn _load_in_page (generation: int): bool = !_shown_generation = generation
+
 (* Where a load stands when one of its waits ends (its book's parts, sizes, text, sheets, facing page): the latest one asked for; overtaken by a
    later one, its own chapter still in the page; or overtaken with nothing of it in the page. Asked after every wait of a load, before it touches
    anything (keyword: load-superseded, quire#1538) *)
@@ -6539,12 +6543,12 @@ fun _font_jobs_collect {file_size:pos}{name_offset,dir_len:nat | name_offset + d
       val () = (if !_font_total < 64 then _font_job_push(serial, file_size, name_offset, dir_len, bytes, n, cells, all, number, o, k, 0) else ())
     in _font_jobs_collect(serial, file_size, name_offset, dir_len, bytes, n, cells, all, rest) end
 
-(* The font held by outside_font_read added as a face of the container of the chapter last shown, when the chapter is still the one in hand,
+(* The font held by outside_font_read added as a face of the container of the chapter last shown, when the chapter is still in the page (_load_in_page),
    else dropped. A font is bytes, not text: it is not read through the text plan, which refuses what is no text (keyword: book fonts) *)
 fn _font_added {face:nat | face < 32}{weight:int | 1 <= weight; weight <= 1000}{style:int | 0 <= style; style <= 2}
   (generation: int, face: int face, weight: int weight, style: int style, held: bool): int =
   if held then
-    (if generation = !_load_generation then (if outside_font_added(face, weight, style) then 1 else 0)
+    (if _load_in_page(generation) then (if outside_font_added(face, weight, style) then 1 else 0)
      else let val () = outside_font_drop() in 0 end)
   else 0
 
@@ -6561,7 +6565,7 @@ fun _font_jobs_chain {count:nat} .<count>.
   case+ jobs of
   | ~FontJobsNil() => $P.ret<int>(0)
   | ~FontJobsCons(fs, data_offset, data_size, method, name_offset, face, weight, style, rest) =>
-    if generation <> !_load_generation then let val () = _font_jobs_free(rest) in $P.ret<int>(0) end
+    if not(_load_in_page(generation)) then let val () = _font_jobs_free(rest) in $P.ret<int>(0) end
     else
       $P.and_then<bool><int>(_font_bytes(serial, fs, data_offset, data_size, method, name_offset), llam(held) => let
         val added = _font_added(generation, face, weight, style, held)
@@ -6604,13 +6608,13 @@ fn _first_line_rule (): void =
 fn _first_letter_rule (): void =
   ui_text("style-book-first-letter", ":is(.th-dark,.th-night,.th-grey) [data-book-layout=\"1\"] [data-book-element]::first-letter{color:inherit!important}")
 
-(* The sheet text either added to the container of the chapter, when the chapter is still the one in hand: 1 when it was; its fonts are kept to be read *)
+(* The sheet text either added to the container of the chapter, when the chapter is still in the page (_load_in_page): 1 when it was; its fonts are kept to be read *)
 fn _sheet_added {g:int | g == 1 || g == 2}{file_size:pos}{name_offset:nat}{name_len:pos | name_offset + name_len <= file_size; name_len < 65536}
   (layout: int g, serial: int, file_size: int file_size, name_offset: int name_offset, name_len: int name_len, generation: int, either: text_either): int =
   case+ either of
   | ~TextEither(taken, length, own | owner, array, size, as_outside) => let
       val @(frozen, cells) = $A.barr_freeze(array)
-      val added = (if as_outside then (if generation = !_load_generation then let
+      val added = (if as_outside then (if _load_in_page(generation) then let
           prval OUTSIDE_OPT_yes(readable) = own
           val read = $CB.book_sheet_read(cells, size, layout, @(250, 248, 245), @(240, 230, 210))
           val added = outside_sheet_add(readable | layout, cells, read)
@@ -6637,7 +6641,7 @@ fn _sheet_added {g:int | g == 1 || g == 2}{file_size:pos}{name_offset:nat}{name_
 (* The sheet of the book that is the entry name[name_offset, name_offset + name_len): its imports first (four deep at most), then it *)
 fun _sheet_named {g:int | g == 1 || g == 2}{file_size,name_offset,name_len:int}{depth:nat | depth <= 5} .<5-depth, 0>.
   (layout: int g, serial: int, file_size: int file_size, name_offset: int name_offset, name_len: int name_len, depth: int depth, generation: int): $P.promise(int, $P.Chained) =
-  if generation <> !_load_generation then $P.ret<int>(0)
+  if not(_load_in_page(generation)) then $P.ret<int>(0)
   else if depth >= 5 then $P.ret<int>(0)
   else if !_sheet_total >= 32 then $P.ret<int>(0)
   else if file_size <= 0 then $P.ret<int>(0)
@@ -6690,8 +6694,8 @@ fun _sheet_paths_names {file_size:pos}{name_offset,dir_len:nat | name_offset + d
 fn _sheets_run {g:int | g == 1 || g == 2}{file_size:pos}{name_offset,dir_len:nat | name_offset + dir_len <= file_size; dir_len < 65536}{count:nat}
   (layout: int g, serial: int, file_size: int file_size, name_offset: int name_offset, dir_len: int dir_len, generation: int, paths: sheet_paths(count)): $P.promise(int, $P.Chained) =
   $P.and_then<int><int>(_sheets_chain(layout, serial, file_size, _sheet_paths_names(serial, file_size, name_offset, dir_len, paths, SheetNamesNil()), 0, generation), llam(sheets) =>
-    (* the fonts waiting are a later load's *)
-    if generation <> !_load_generation then $P.ret<int>(sheets)
+    (* the fonts waiting are those of the chapter that took the page *)
+    if not(_load_in_page(generation)) then $P.ret<int>(sheets)
     else (case+ _font_jobs_take() of
      | ~FontJobsCell(jobs) =>
        $P.and_then<int><int>(_font_jobs_chain(serial, generation, jobs), llam(fonts) => $P.ret<int>(sheets + fonts))))
