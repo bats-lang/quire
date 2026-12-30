@@ -467,6 +467,28 @@ for (const [minute, minuteTurns] of [['the same minute', false], ['the next minu
   }
 }
 
+// The Design row has four choices since Adwaita (quire#1434, keyword: platform look): on a narrow phone they take a
+// second line, each whole, in the window and pressable, in every look
+test('on a phone 320 or 360 px wide the Design choices are each shown whole and can be pressed, in every look', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the test sets its own window sizes: once, in desktop, is enough');
+  await start(page);
+  await readBook(page, { title: 'Designed', author: 'Chooser', rawChapters: chapters(1) });
+  await openReadingSettings(page, 'Look');
+  const choices = readingSettings(page).getByRole('group', { name: 'Design' }).getByRole('button');
+  await expect(choices).toHaveText(['Device', 'Material', 'Apple', 'Adwaita']);
+  for (const width of [360, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const [design, worn] of [['Device', 'material'], ['Material', 'material'], ['Apple', 'hig'], ['Adwaita', 'adwaita']]) {
+      const choice = choices.filter({ hasText: design });
+      await choice.click();
+      await expect(choice).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#bats-root')).toHaveAttribute('data-look', worn);
+      expect(await outside(page, [choices]), `choices out of the window in ${design} at ${width} px`).toEqual([]);
+      await fits(page, `the Design row in ${design} at ${width} px`);
+    }
+  }
+});
+
 // What toastClear finds (quire#1528): the control Covered lies under a toast 60 px tall, 16 px above the window's foot, with
 // `room` px under it to scroll into, in the page or in a box that scrolls, or fixed, where no scroll moves it
 for (const [held, room, found] of [
