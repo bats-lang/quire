@@ -14,10 +14,10 @@
 // its platform as far as what is read goes, not as a rendering. The rows are the desktop
 // project's only: a row makes its own context, so another project would play the same row again.
 
-import { test, expect, androidApp } from './fixtures.js';
+import { test, expect, androidApp, deviceFilesPlayed } from './fixtures.js';
 import {
   start, libraryShown, bookPage, readBook, openBook, chapters, openReadingSettings, readingSettings, reload, toLibrary, dialog, rawFile,
-  librarySettings, exportedBackup, restoreInput, settingsButton,
+  librarySettings, exportedBackup, restoreInput,
 } from './helpers.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
@@ -94,6 +94,8 @@ for (const row of ROWS) {
       Object.defineProperty(navigator, 'userAgentData', { get: () => agentData });
     }, { platform: row.platform, touch: row.touch, agentPlatform: row.agentPlatform ?? null });
     if (row.app) await context.addInitScript(row.app);
+    // the app's library reads the device's files
+    await deviceFilesPlayed(context);
     const page = await context.newPage();
     const errors = await start(page);
     await expect(libraryShown(page)).toBeVisible();
@@ -202,7 +204,6 @@ test('Adwaita is kept across a relaunch and in the backup, and the older codes o
     await restoreInput(page).setInputFiles([rawFile('quire-backup.json', JSON.stringify(backup))]);
     await dialog(page, 'Backup restored').getByRole('button', { name: 'Done' }).click();
     await expect(root, `code ${code}`).toHaveAttribute('data-look', look);
-    await settingsButton(page, 'Back').click();
     await openBook(page, 'Designed');
     await openReadingSettings(page, 'Look');
     const chosen = readingSettings(page).getByRole('group', { name: 'Design' }).getByRole('button', { name: choice, exact: true });
