@@ -101,14 +101,15 @@ in media_end(sheet) end
 
    * the font (GNOME HIG, Typography: Adwaita Sans, a variant of Inter,
      which is the face where it is not installed; Cantarell before it);
-   * a button's and a field's corners 9 px ($button_radius), a dialog's 15
+   * a segment's and a field's corners 9 px ($button_radius), a dialog's 15
      ($dialog_radius);
    * a switch 46 by 26 with a 14 px corner, 3 px round a 20 px knob
      (_switch.scss). Its trough there is flat, 15% of the text on the
      card, 1.32:1, which no EDGEP allows; here it is filled in the edge's
      role (3:1), and the 3 px are 1 of the edge and 2 of room. The knob is
-     the card's colour off and the accent's text on, as theirs is white on
-     both;
+     the card's colour off and the accent's text on, pairs EDGEP and SURF
+     prove: theirs off is white at 80% over the view (d2d2d2 in dark), and
+     on is white, 1.7:1 on the dark accent;
    * the knob moves in 0.1 s, ease-out-cubic (GTK, gtkswitch.c,
      ANIMATION_DURATION), and is there at once under reduced motion.
 

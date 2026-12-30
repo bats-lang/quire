@@ -96,16 +96,18 @@ implement role_name (role) =
 
    PAL5 and PAL6 are Adwaita's (quire#1434), from libadwaita's stylesheet (_colors.scss, _common.scss and the widgets'
    at d1067cc2; its translucent colours are written as what they give over their ground):
-   * bg the window's (light fafafb, dark 222226), card the dialog's and popover's (ffffff, 36363a), fg the window's
-     (light 80% of 000006), line the border's 15% of the text, ruler the sidebar's (light ebebed) or the line (dark);
+   * bg the window's (light fafafb, dark 222226), card the popover's (ffffff, 36363a; the dialog's is the window's fafafb in
+     light and 36363a in dark), fg the window's (light 80% of 000006), line the border's 15% of the text, ruler the sidebar's (light ebebed) or the line (dark);
    * accent the standalone blue, the one GNOME writes text and links in (light 0461be, dark 81d0ff): its button blue
      3584e4 holds white at 3.77:1, under SURF; danger the standalone destructive colour (c30000, ff938c);
    * bar and barhi the on-screen display's, black at 70% over the window and 10% of white on it, for quire's bars carry
      its toasts, the selection's bar and the image viewer, which GNOME draws in those colours.
    Ours, because Adwaita's own is under a proof's bound or it has none: edge (a switch's trough is 15% of the text,
-   1.32:1 on the card), muted (55% of the text, 3.23:1), dark fg (white, which MODE_dark refuses), the highlights, the
-   marks and the error banner (the reader's, as in quire's own light and dark). The book's own colours are fitted to
-   grounds (outside_chain.bats) that Adwaita's light window is no darker than, in any channel. *)
+   1.32:1 on the card), muted (theirs is the text at 55%: 3.23:1 in light; in dark it passes, but it is another colour
+   on each ground and a role is one, and the window's, 9c9c9d, is 4.39:1 on the card, so it is quire's a0a0a0), dark fg
+   (white, which MODE_dark refuses), the highlights, the marks and the error banner (the reader's, as in quire's own
+   light and dark). The book's own colours are fitted to grounds (outside_chain.bats) that Adwaita's light window is no
+   darker than, in any channel. *)
 #pub dataprop PAL(palette, colour_role, int) =
   | PAL0_bg(PaletteLight, BG, 0xfaf8f5) | PAL1_bg(PaletteSepia, BG, 0xf0e6d2) | PAL2_bg(PaletteDark, BG, 0x1e1e1e) | PAL3_bg(PaletteNight, BG, 0x1f1a14) | PAL4_bg(PaletteGrey, BG, 0x3a3a3a)
     | PAL5_bg(PaletteAdwaitaLight, BG, 0xfafafb) | PAL6_bg(PaletteAdwaitaDark, BG, 0x222226)
