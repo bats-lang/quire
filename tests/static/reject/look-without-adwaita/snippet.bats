@@ -3,3 +3,4 @@ fn _static_look_without_adwaita (the_look: look): string =
   case+ the_look of
   | Material() => "material"
   | Hig() => "hig"
+  | Fluent() => "fluent"
