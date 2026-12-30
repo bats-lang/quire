@@ -4559,8 +4559,6 @@ val _slice_wanted = ref<bool>(false)
    chapter is shown at its first page at once, and the reader's own move before then cancels it (keyword: render-slice) *)
 val _part_wanted = ref<Int>(~1)
 #define PART_END 1000
-(* The page of an End, past every chapter's last *)
-#define END_PAGE 1000000
 
 (* A search hit to mark once the chapter is all in the page, as the overlay finish rewrites its text (node, offset, end node, end
    offset), -1 for none (keyword: render-slice) *)
