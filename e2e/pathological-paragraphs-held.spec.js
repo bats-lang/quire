@@ -334,6 +334,21 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     await expect.poll(() => paragraphShown(page), { message: 'End shows the last page so far' }).toBeGreaterThan(0);
     expect(await paragraphsInPage(page), 'End did not put the rest of the chapter in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
   };
+  // the last page so far, reached a page at a time from the first: each turn is to a page of the slices there are, so none asks for more of the
+  // chapter, as an End or a turn past the last page so far may; the pages are counted as the reader counts them (_count_across, src/reader.bats)
+  const turnToLastSoFar = async (page) => {
+    const screens = await bookPage(page).evaluate(doc => Math.floor((doc.scrollWidth + doc.clientWidth - 8) / doc.clientWidth));
+    expect(screens, 'the part of the chapter in the page is more than a page').toBeGreaterThan(1);
+    for (let turned = 1; turned < screens; turned++) {
+      const before = await indicator(page).textContent();
+      await page.keyboard.press('ArrowRight');
+      await expect(indicator(page)).not.toHaveText(before);
+    }
+    await expect(page.locator('#page-turn'), 'the last turn has ended').toHaveClass(/idle/);
+    await expect.poll(() => bookPage(page).evaluate(doc => Math.round(doc.scrollLeft / doc.clientWidth)), { message: 'the last page so far is shown' }).toBe(screens - 1);
+    expect(await paragraphShown(page), 'a paragraph starts on the last page so far').toBeGreaterThan(0);
+    expect(await paragraphsInPage(page), 'the turns did not put the rest of the chapter in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
+  };
   const letSlicesGo = async (page, slow) => {
     await page.evaluate(() => window.letSlicesGo());
     await slow(indicator(page)).toHaveText(/ of \d+ in chapter$|% of chapter$/);
@@ -413,7 +428,7 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
       const errors = await start(page);
       const opts = heldThenSecondBook();
       await reopenHeld(page, opts, 'pages', slow);
-      await endSoFar(page);
+      await turnToLastSoFar(page);
       const left = await paragraphShown(page);
       await toLibrary(page);
       const read = await holdStored(page, 'annotations');
@@ -521,7 +536,7 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     const slow = expect.configure({ timeout: 200000 });
     const errors = await start(page);
     await reopenHeld(page, heldParagraphsBook(), 'pages', slow);
-    await endSoFar(page);
+    await turnToLastSoFar(page);
     const left = await paragraphShown(page);
     const box = await bookPage(page).boundingBox();
     const y = box.y + box.height / 2;
