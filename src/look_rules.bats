@@ -1,6 +1,6 @@
-(* look_rules -- Apple's look (HIG) and GNOME's (Adwaita): the tokens that
-   differ from Material's, written against the root's data-look (quire#688,
-   quire#1335, quire#1434, keyword: platform look) *)
+(* look_rules -- Apple's look (HIG), GNOME's (Adwaita) and Windows' (Fluent): the
+   tokens that differ from Material's, written against the root's data-look
+   (quire#688, quire#1335, quire#1434, quire#1433, keyword: platform look) *)
 
 #target wasm begin
 
@@ -168,6 +168,75 @@ implement adwaita_motion_rules (sheet) = let
   val sheet = close(sheet)
 in media_end(sheet) end
 
+(* What a page in Fluent's look draws otherwise, each value as Fluent 2
+   gives it (fluent2.microsoft.design, and the web tokens and the switch of
+   microsoft/fluentui at 6f679158, read for quire#1433):
+
+   * the font (Typography: Segoe UI Variable on Windows; Segoe UI where
+     that is not installed);
+   * the corners of a button, a field, a tab, a menu's item and a segment 4 px,
+     the default (Shapes: Medium, buttons and dropdowns), and of a progress
+     bar 2, a shape under 32 px (Small). Large, 8, is a dialog's
+     (DialogSurface) and a card's, and X-Large, 12, a sheet's: quire's own
+     already are;
+   * a switch 40 by 20, a capsule with a 1 px edge (useSwitchStyles). Its
+     thumb is a circle's icon of 18 px that fills 16 of 20 of its box, 14.4;
+     here the knob is 14 px, 3 px from each end. The roles are Fluent's: the
+     edge and the knob the accessible stroke off, the accent with the
+     inverted text's colour on, pairs EDGEP and SURF prove;
+   * the knob moves in 0.2 s on the easy ease curve (durationNormal,
+     curveEasyEase), and is there at once under reduced motion.
+
+   Every ground is a solid colour: no Mica and no Acrylic, for a page cannot
+   draw what is behind its window, and SURF holds of no translucent ground. The
+   palettes are theme_rule's, at their places (style.bats). The targets
+   stay 48 px and the spacing is the one scale, as in the other looks. At most
+   830 bytes, in the adaptive sheet as hig_rules' are *)
+#pub fn fluent_rules {left:nat | left >= 830} (edge_on_card: EDGEP(EDGE, CARD), accent_on_card: EDGEP(ACCENT, CARD) | sheet: sheet(left, false, false)): [after:nat | after >= left - 830] sheet(after, false, false)
+
+implement fluent_rules (edge_on_card, accent_on_card | sheet) = let
+  val sheet = rule(sheet, ".app[data-look=fluent]")
+  val sheet = lay(sheet, FontFamily(), "'Segoe UI Variable','Segoe UI',system-ui,sans-serif")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=fluent] :is(input:not([type=range]):not([type=file]),textarea,select,.btn,.ibtn,.tab,.mi,.seg button:not(.themesw):not(.tapbtn))")
+  val sheet = lay(sheet, BorderRadius(), "4px")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=fluent] :is(.imp-bar,.pbar)")
+  val sheet = lay(sheet, BorderRadius(), "2px")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=fluent] .switch .track")
+  val sheet = lay(sheet, Width(), "40px")
+  val sheet = lay(sheet, Height(), "20px")
+  val sheet = lay(sheet, BorderRadius(), "9999px")
+  val sheet = edge_line(edge_on_card | sheet, AllSides(), 1, RoleEdge(), RoleCard())
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=fluent] .switch[aria-pressed=true] .track")
+  val sheet = edge_line(accent_on_card | sheet, AllSides(), 1, RoleAccent(), RoleCard())
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=fluent] .switch .knob")
+  val sheet = lay(sheet, Top(), "2px")
+  val sheet = lay(sheet, Left(), "2px")
+  val sheet = close(sheet)
+  (* on: the knob at the end, 2 px in from the 38 px inside the edge *)
+  val sheet = rule(sheet, "[data-look=fluent] .switch[aria-pressed=true] .knob")
+  val sheet = lay(sheet, Left(), "22px")
+  val sheet = close(sheet)
+  (* Inter's sample in Inter, as in Apple's look *)
+  val sheet = rule(sheet, "[data-look=fluent] .seg button.own-font-inter")
+  val sheet = lay(sheet, FontFamily(), "Inter,sans-serif")
+  val sheet = close(sheet)
+in sheet end
+
+(* The knob's motion (above: Fluent's), as Apple's is written. At most 170 bytes *)
+#pub fn fluent_motion_rules {left:nat | left >= 170} (sheet: sheet(left, false, false)): [after:nat | after >= left - 170] sheet(after, false, false)
+
+implement fluent_motion_rules (sheet) = let
+  val sheet = media(sheet, "(prefers-reduced-motion:no-preference)")
+  val sheet = rule(sheet, "[data-look=fluent] .switch .knob")
+  val sheet = lay(sheet, Transition(), "left .2s cubic-bezier(.33,0,.67,1)")
+  val sheet = close(sheet)
+in media_end(sheet) end
+
 (* The motion's own sheet (style-motion, app.bats), with no @layer and no
    @font-face in it: when a query's match changes, Chrome builds that
    sheet's rules again, and a sheet that holds a layer (the main sheet) or
@@ -184,6 +253,7 @@ implement motion_style () = let
   val sheet: sheet(BUDGET, false, false) = Sheet(builder)
   val sheet = hig_motion_rules(sheet)
   val sheet = adwaita_motion_rules(sheet)
+  val sheet = fluent_motion_rules(sheet)
   val+ ~Sheet(builder) = sheet
   val @(bytes, length) = $B.to_arr(builder)
 in @(bytes, length) end

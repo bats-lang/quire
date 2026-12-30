@@ -183,6 +183,8 @@
       "reject/ruler-record-unmatched",
       "reject/ruler-veil-other-theme",
       "reject/ruler-veil-adwaita-unproven",
+      "reject/ruler-veil-fluent-unproven",
+      "reject/ruler-veil-look-left-out",
       "reject/ruler-veil-unproven-strength",
       "reject/picture-box-zoom-zero",
       "reject/shelf-unmatched",
@@ -226,6 +228,7 @@
       "reject/aloud-placement-unmatched",
       "reject/look-of-unmatched",
       "reject/look-without-adwaita",
+      "reject/look-without-fluent",
       "reject/back-forged-proof",
       "reject/place-in-hand-not-asked",
       "reject/bytes-from-other-cells",
@@ -342,7 +345,9 @@
       "accept/hig-rules-use",
       "reject/hig-rules-edge-of-the-accent",
       "accept/adwaita-rules-use",
-      "reject/adwaita-rules-edge-of-the-accent"
+      "reject/adwaita-rules-edge-of-the-accent",
+      "accept/fluent-rules-use",
+      "reject/fluent-rules-edge-of-the-accent"
     ],
     "rejects-2": [
       "reject/cut-view-out-at-thaw",

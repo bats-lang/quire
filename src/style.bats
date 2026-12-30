@@ -170,7 +170,7 @@ in @(bytes, length) end
    element with the window-size rules: the browser sends the fonts' loadingdone as a window changes size only then, and
    the chapter is laid out at once for it (_fonts_arrived, keyword: fonts-with-media, quire#1328). Apple's look (hig_rules,
    keyword: platform look) is last here too: its rules follow Material's in the cascade, so each one it gives wins; and
-   Adwaita's (adwaita_rules), with the palettes it draws Light and Dark in, for the same reason *)
+   Adwaita's (adwaita_rules) and Fluent's (fluent_rules), each with the palettes it draws Light and Dark in, for the same reason *)
 #pub fn adaptive_style (): [l:agz][k:nat | k < 65536] @($A.arr(byte, l, $B.BUILDER_CAP), int k)
 
 implement adaptive_style () = let
@@ -198,6 +198,19 @@ implement adaptive_style () = let
     0x0a0a0b, 0xe7e7e7, 0x81d0ff, 0x1d1d20, 0x6d5e2f, 0x202021, 0xfbe3e1, 0x6b1d16,
     0xffb300, 0x000000, 0xff938c, 0x7b5831, 0x434347)
   val sheet = adwaita_rules(E_edge_card, E_accent_card | sheet)
+  val sheet = theme_rule(PAL7_bg(), PAL7_fg(), PAL7_muted(), PAL7_card(), PAL7_line(), PAL7_edge(),
+    PAL7_bar(), PAL7_barfg(), PAL7_accent(), PAL7_accentfg(), PAL7_hl(), PAL7_barhi(),
+    PAL7_banner(), PAL7_bannerfg(), PAL7_mark(), PAL7_markfg(), PAL7_danger(), PAL7_hl2(), PAL7_ruler(), H_fluent_light |
+    sheet, FluentLightPlace(), 0xfafafa, 0x242424, 0x616161, 0xffffff, 0xe0e0e0, 0x616161,
+    0x292929, 0xffffff, 0x115ea3, 0xffffff, 0xfde59a, 0x3d3d3d, 0xfdf3f4, 0xb10e1c,
+    0xffb300, 0x000000, 0xb10e1c, 0xfbc58a, 0xf0f0f0)
+  val sheet = theme_rule(PAL8_bg(), PAL8_fg(), PAL8_muted(), PAL8_card(), PAL8_line(), PAL8_edge(),
+    PAL8_bar(), PAL8_barfg(), PAL8_accent(), PAL8_accentfg(), PAL8_hl(), PAL8_barhi(),
+    PAL8_banner(), PAL8_bannerfg(), PAL8_mark(), PAL8_markfg(), PAL8_danger(), PAL8_hl2(), PAL8_ruler(), H_fluent_dark |
+    sheet, FluentDarkPlace(), 0x1f1f1f, 0xe6e6e6, 0xadadad, 0x292929, 0x3d3d3d, 0xadadad,
+    0x141414, 0xe6e6e6, 0x96c6fa, 0x242424, 0x6d5e2f, 0x292929, 0xfbe3e1, 0x6b1d16,
+    0xffb300, 0x000000, 0xeeacb2, 0x7b5831, 0x3d3d3d)
+  val sheet = fluent_rules(E_edge_card, E_accent_card | sheet)
   val+ ~Sheet(builder) = sheet
   val @(bytes, length) = $B.to_arr(builder)
 in @(bytes, length) end
