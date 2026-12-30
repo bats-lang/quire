@@ -14,8 +14,11 @@
 // its platform as far as what is read goes, not as a rendering. The rows are the desktop
 // project's only: a row makes its own context, so another project would play the same row again.
 
-import { test, expect, androidApp } from './fixtures.js';
-import { start, libraryShown, bookPage, readBook, chapters, openReadingSettings, readingSettings, reload } from './helpers.js';
+import { test, expect, androidApp, deviceFilesPlayed } from './fixtures.js';
+import {
+  start, libraryShown, bookPage, readBook, openBook, chapters, openReadingSettings, readingSettings, reload, toLibrary, dialog, rawFile,
+  librarySettings, exportedBackup, restoreInput,
+} from './helpers.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -69,10 +72,19 @@ const ROWS = [
   { name: 'a user agent nobody knows on an iPhone', userAgent: 'Unknown/1.0', platform: 'iPhone', touch: 5, look: 'material' },
 ];
 
+/** The choice of Settings' Design named, chosen and shown as chosen (the reading settings' Look tab is open) */
+async function designChosen(page, choice) {
+  const button = readingSettings(page).getByRole('group', { name: 'Design' }).getByRole('button', { name: choice, exact: true });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+}
+
 const desktopOnly = testInfo => test.skip(testInfo.project.name !== 'desktop', 'a row makes its own context: once, in desktop, is enough');
 
 for (const row of ROWS) {
-  test(`${row.name} wears the ${row.look} look`, async ({ browser }, testInfo) => {
+  // Adwaita is a setting only (quire#1434): no browser says the desktop is GNOME, so the device's look is never
+  // Adwaita, and the reader's choice of it gives it on every row
+  test(`${row.name} wears the ${row.look} look, and Adwaita's only when chosen`, async ({ browser }, testInfo) => {
     desktopOnly(testInfo);
     const context = await browser.newContext({ userAgent: row.userAgent, hasTouch: row.touch > 0 });
     await context.addInitScript(({ platform, touch, agentPlatform }) => {
@@ -82,9 +94,17 @@ for (const row of ROWS) {
       Object.defineProperty(navigator, 'userAgentData', { get: () => agentData });
     }, { platform: row.platform, touch: row.touch, agentPlatform: row.agentPlatform ?? null });
     if (row.app) await context.addInitScript(row.app);
+    // the app's library reads the device's files
+    await deviceFilesPlayed(context);
     const page = await context.newPage();
     const errors = await start(page);
     await expect(libraryShown(page)).toBeVisible();
+    await expect(page.locator('#bats-root')).toHaveAttribute('data-look', row.look);
+    await readBook(page, { title: 'Designed', author: 'Chooser', rawChapters: chapters(1) });
+    await openReadingSettings(page, 'Look');
+    await designChosen(page, 'Adwaita');
+    await expect(page.locator('#bats-root')).toHaveAttribute('data-look', 'adwaita');
+    await designChosen(page, 'Device');
     await expect(page.locator('#bats-root')).toHaveAttribute('data-look', row.look);
     expect(errors).toEqual([]);
     await context.close();
@@ -113,5 +133,84 @@ test('the Design setting chooses the look over the device\'s, and keeps it', asy
   await expect(design.getByRole('button', { name: 'Apple' })).toHaveAttribute('aria-pressed', 'true');
   await design.getByRole('button', { name: 'Device' }).click();
   await expect(root).toHaveAttribute('data-look', 'material');
+  expect(errors).toEqual([]);
+});
+
+// Adwaita's shapes and palettes (quire#1434), as libadwaita's stylesheet has them (src/look_rules.bats and
+// src/palette.bats say which value is whose). It has a light and a dark style: Light and Dark wear them, the swatches that
+// show them too, and the themes it has no style for (Sepia, Night, Grey) keep their own colours
+test('Adwaita has its own font, corners, switch and palettes', async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  const errors = await start(page);
+  await readBook(page, { title: 'Designed', author: 'Chooser', rawChapters: chapters(1) });
+  await openReadingSettings(page, 'Look');
+  const root = page.locator('#bats-root');
+  const colours = place => place.evaluate(e => ['bg', 'card', 'accent', 'bar'].map(role => getComputedStyle(e).getPropertyValue(`--${role}`)).join(' '));
+  const theme = name => readingSettings(page).getByRole('button', { name: `${name} theme`, exact: true });
+  const own = {
+    Light: '#faf8f5 #ffffff #2f6f4f #333333', Sepia: '#f0e6d2 #f7efdf #7a4f1d #4a3b2a', Dark: '#1e1e1e #2a2a2a #7fc49b #111111',
+    Night: '#1f1a14 #2a231b #c9a36b #15110c', Grey: '#3a3a3a #444444 #8fd0a8 #2a2a2a',
+  };
+  const adwaita = { ...own, Light: '#fafafb #ffffff #0461be #4b4b4b', Dark: '#222226 #36363a #81d0ff #0a0a0b' };
+  for (const [design, palettes] of [['Adwaita', adwaita], ['Material', own], ['Apple', own]]) {
+    await designChosen(page, design);
+    for (const [name, palette] of Object.entries(palettes)) {
+      expect(await colours(theme(name)), `the swatch of ${name} in ${design}`).toBe(palette);
+      await theme(name).click();
+      await expect(theme(name)).toHaveAttribute('aria-pressed', 'true');
+      expect(await colours(root), `${name} in ${design}`).toBe(palette);
+    }
+  }
+  await designChosen(page, 'Adwaita');
+  expect(await root.evaluate(e => getComputedStyle(e).fontFamily)).toMatch(/^"Adwaita Sans", /);
+  const toggle = readingSettings(page).locator('.switch:visible').first();
+  const size = place => place.evaluate(e => { const box = e.getBoundingClientRect(); return [box.width, box.height]; });
+  expect(await size(toggle.locator('.track'))).toEqual([46, 26]);
+  expect(await size(toggle.locator('.knob'))).toEqual([20, 20]);
+  const material = readingSettings(page).getByRole('group', { name: 'Design' }).getByRole('button', { name: 'Material' });
+  expect(await material.evaluate(e => getComputedStyle(e).borderRadius)).toBe('9px');
+  // the knob stands 3 px from each end of the track, off and on
+  const room = () => toggle.evaluate(e => {
+    const track = e.querySelector('.track').getBoundingClientRect(), knob = e.querySelector('.knob').getBoundingClientRect();
+    return [knob.left - track.left, track.right - knob.right];
+  });
+  for (let press = 0; press < 2; press += 1) {
+    const on = await toggle.getAttribute('aria-pressed') === 'true';
+    await expect.poll(room).toEqual(on ? [23, 3] : [3, 23]);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', String(!on));
+  }
+  expect(errors).toEqual([]);
+});
+
+// The choice's stored code: Adwaita's is new (3), and the codes a stored library or a backup already holds (0 the
+// device's, 1 Material, 2 Apple) mean what they meant (quire#1434)
+test('Adwaita is kept across a relaunch and in the backup, and the older codes of a backup are read as before', async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  const errors = await start(page);
+  const root = page.locator('#bats-root');
+  await readBook(page, { title: 'Designed', author: 'Chooser', rawChapters: chapters(1) });
+  await openReadingSettings(page, 'Look');
+  await designChosen(page, 'Adwaita');
+  await reload(page);
+  await expect(bookPage(page)).toBeVisible();
+  await expect(root).toHaveAttribute('data-look', 'adwaita');
+  await toLibrary(page);
+  await librarySettings(page);
+  const backup = JSON.parse(await exportedBackup(page));
+  expect(backup.settings.look).toBe(3);
+  for (const [code, look, choice] of [[2, 'hig', 'Apple'], [3, 'adwaita', 'Adwaita'], [1, 'material', 'Material'], [0, 'material', 'Device']]) {
+    backup.settings.look = code;
+    await restoreInput(page).setInputFiles([rawFile('quire-backup.json', JSON.stringify(backup))]);
+    await dialog(page, 'Backup restored').getByRole('button', { name: 'Done' }).click();
+    await expect(root, `code ${code}`).toHaveAttribute('data-look', look);
+    await openBook(page, 'Designed');
+    await openReadingSettings(page, 'Look');
+    const chosen = readingSettings(page).getByRole('group', { name: 'Design' }).getByRole('button', { name: choice, exact: true });
+    await expect(chosen, `code ${code}`).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await toLibrary(page);
+    await librarySettings(page);
+  }
   expect(errors).toEqual([]);
 });

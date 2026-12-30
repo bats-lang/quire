@@ -2313,6 +2313,7 @@ fn _typography_chosen (control: typography_control): bool =
   | DesignDevice() => let val () = set_look_set(LookAsDevice()) in true end
   | DesignMaterial() => let val () = set_look_set(LookAlwaysMaterial()) in true end
   | DesignApple() => let val () = set_look_set(LookAlwaysHig()) in true end
+  | DesignAdwaita() => let val () = set_look_set(LookAlwaysAdwaita()) in true end
   | LayoutPages() => let val () = set_flow_set(Paged()) in true end
   | LayoutScroll() => let val () = set_flow_set(Scrolled()) in true end
   | ColumnsAuto() => let val () = set_cols_set(AutoColumns()) in true end

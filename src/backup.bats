@@ -157,7 +157,7 @@ fn _settings_chunk (): jchunk =
       val next = jw_int(out, next, sizes_code(set_sizes_get()))
       val next = jw_lit(out, next, ",\"bookStyles\":")
       val next = jw_int(out, next, book_styles_code(set_book_styles_get()))
-      (* the look chosen: 0 the device's, 1 Material, 2 Apple's HIG (keyword: platform look) *)
+      (* the look chosen: 0 the device's, 1 Material, 2 Apple's HIG, 3 Adwaita (keyword: platform look) *)
       val next = jw_lit(out, next, ",\"look\":")
       val next = jw_int(out, next, look_choice_code(set_look_get()))
       val next = jw_lit(out, next, ",\"readingRuler\":")
@@ -1670,7 +1670,7 @@ in
         val () = (if value >= 0 then (if value <= 1 then set_book_styles_set(book_styles_of_code(value)) else ()) else ())
       in _settings_members(buf, n, stop, key, sort) end
       else if jr_key_is(key, key_len, "look") then let
-        val () = (if value >= 0 then (if value <= 2 then set_look_set(look_choice_of_code(value)) else ()) else ())
+        val () = (if value >= 0 then (if value <= 3 then set_look_set(look_choice_of_code(value)) else ()) else ())
       in _settings_members(buf, n, stop, key, sort) end
       else if jr_key_is(key, key_len, "readingRuler") then let
         val () = (if value >= 0 then (if value <= 4 then set_ruler_set(ruler_of_code(value)) else ()) else ())
