@@ -1,6 +1,6 @@
 (* lemmas: a reject fixture for each lemma whose result no mutation operator reaches, solver_fixtures lemmas of quire#838.
 
-   `mutation_check.py` makes a false variant of a lemma by changing the arguments of its result type. A lemma that
+   `bats mutate` makes a false variant of a lemma by changing the arguments of its result type. A lemma that
    concludes FALSEP(), an EQFD, a tuple or a bare existential has no argument to change, so it makes no mutant, and a
    lemma whose premises had become contradictory (or whose FALSEP could be built) would type-check and prove nothing.
    Each fixture here is the lemma with its own body, and everything the body uses, copied from the text of the module,
