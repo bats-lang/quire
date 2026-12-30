@@ -434,6 +434,27 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     expect(errors).toEqual([]);
   });
 
+  // quire#1604: a choice of columns lays the part of the chapter in the page out anew as it is, not made again: that is no move of the reader's either
+  test('End, then two columns, both while the rest of the chapter is held, land on the last page when it is whole (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await reopenHeld(page, heldParagraphsBook(), 'pages', slow);
+    await endSoFar(page);
+    await openReadingSettings(page, 'Page');
+    const two = readingSettings(page).getByRole('group', { name: 'Pages on screen' }).getByRole('button', { name: 'Two', exact: true });
+    await two.click();
+    await slow(two).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    // the place alone, of a spread: the last screen so far is not said to be the chapter's end
+    await slow(indicator(page)).toHaveText(/ pages \d+ in chapter$/);
+    expect(await paragraphsInPage(page), 'the rest of the chapter is held').toBeLessThan(HELD_PARAGRAPHS / 2);
+    await letSlicesGo(page, slow);
+    await expect(indicator(page), 'the chapter is in two columns').toHaveText(/ pages \d+–\d+ of \d+ in chapter$/);
+    await expect.poll(async () => (await where(page)).end, { message: 'the reader is at the end the End was for' }).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
   // quire#1604: the browser's frame after each slice is over all the chapter so far, so their number may not grow with its length: four times the
   // chapter is at most four slices more (each half as long as what is made so far: the logarithm of 4 to the base 1.5 is 3.4) (keyword: render-slice)
   test('a chapter four times as long is not made in four times the slices', async ({ page }) => {
