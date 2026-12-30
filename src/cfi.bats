@@ -1362,6 +1362,10 @@ fun _quote_decoded {l:agz}{size:pos}{cl:agz}{cn:pos}{len:nat | len <= size}{i:na
     else QuoteDiffers()
   end
 
+(* How much of a decoded reference is passed whole: all of a soft hyphen, none of the rest *)
+fn _decoded_passed {len:nat} (soft_hyphen: bool, len: int len): [i:nat | i <= len] int i =
+  if soft_hyphen then len else 0
+
 (* The quote from next found in the text data[at, limit) *)
 fun _quote_text {l:agz}{n:pos}{cl:agz}{cn:pos}{limit:nat | limit <= n}{at:nat | at <= limit}{until:nat | until <= cn}{next:nat | next <= until} .<limit - at>.
   (data: !$A.borrow(byte, l, n), limit: int limit, at: int at, quote: !$A.borrow(byte, cl, cn), until: int until, next: int next): quote_walk(until) =
@@ -1379,7 +1383,7 @@ fun _quote_text {l:agz}{n:pos}{cl:agz}{cn:pos}{limit:nat | limit <= n}{at:nat | 
       val decoded_len = decode_text(data, at, stop - at, out)
       (* a soft hyphen is passed whole: none of its bytes is looked for *)
       val soft_hyphen = _soft_hyphen_decoded(out, decoded_len)
-      val passed = (if soft_hyphen then decoded_len else 0): [i:nat | i <= decoded_len] int i
+      val passed = _decoded_passed(soft_hyphen, decoded_len)
       val decoded = _quote_decoded(out, decoded_len, passed, quote, until, next)
       val () = $A.free<byte>(out)
     in
