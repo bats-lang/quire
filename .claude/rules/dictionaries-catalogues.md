@@ -7,7 +7,6 @@ paths:
   - src/url.bats
   - src/stored_key.bats
   - e2e/dictionary*
-  - e2e/create-stardict.js
   - e2e/catalogue*
 ---
 
