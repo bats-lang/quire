@@ -908,7 +908,7 @@ fn check_pointers (): void = let
   val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
 in end
 
-(* The elements that are blocks by crengine's own table (include/fb2def.h) (keyword cfi-import, #1487):
+(* The elements that are blocks by crengine's own table (include/fb2def.h; keyword cfi-import, #1487):
    the white space beside one is no text. In the first div, "hgroup" between two inline elements; in the second, the other names, each
    between two inline elements, so that a name that is taken for inline moves the children after it *)
 fn check_blocks (): void = let

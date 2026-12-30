@@ -890,7 +890,7 @@ fun _same_name {l:agz}{n:pos}{cl:agz}{cn:pos}{offset,at,len:nat | offset + len <
 
 fn _is_space (c: int): bool = c = 32 || c = 9 || c = 10 || c = 13
 
-(* Whether an element is a block, by its name, as crengine's own style sheet has it: white space at its start is no text *)
+(* Whether an element is a block, by its name, as crengine's own table has it (include/fb2def.h): white space at its start is no text *)
 fn _is_block {l:agz}{n:pos}{offset,name_len:nat | offset + name_len <= n}
   (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len): bool =
   if _name_is(data, offset, name_len, "p") then true
@@ -931,6 +931,25 @@ fn _is_block {l:agz}{n:pos}{offset,name_len:nat | offset + name_len <= n}
   else if _name_is(data, offset, name_len, "tr") then true
   else if _name_is(data, offset, name_len, "td") then true
   else if _name_is(data, offset, name_len, "th") then true
+  else if _name_is(data, offset, name_len, "colgroup") then true
+  else if _name_is(data, offset, name_len, "col") then true
+  else if _name_is(data, offset, name_len, "hgroup") then true
+  else if _name_is(data, offset, name_len, "form") then true
+  else if _name_is(data, offset, name_len, "fieldset") then true
+  else if _name_is(data, offset, name_len, "legend") then true
+  else if _name_is(data, offset, name_len, "menu") then true
+  else if _name_is(data, offset, name_len, "dir") then true
+  else if _name_is(data, offset, name_len, "dialog") then true
+  else if _name_is(data, offset, name_len, "search") then true
+  else if _name_is(data, offset, name_len, "noscript") then true
+  else if _name_is(data, offset, name_len, "output") then true
+  else if _name_is(data, offset, name_len, "canvas") then true
+  else if _name_is(data, offset, name_len, "video") then true
+  else if _name_is(data, offset, name_len, "audio") then true
+  else if _name_is(data, offset, name_len, "iframe") then true
+  else if _name_is(data, offset, name_len, "button") then true
+  else if _name_is(data, offset, name_len, "select") then true
+  else if _name_is(data, offset, name_len, "input") then true
   else if _name_is(data, offset, name_len, "body") then true
   else _name_is(data, offset, name_len, "html")
 
@@ -1169,12 +1188,12 @@ in
 end
 
 (* Child number index (from 0) of the element self, whose children are nodes, as crengine keeps them: a text's start or an
-   element; the element itself when it has no such child (as crengine's own CFI of that place).
+   element; the element itself when index is how many children it has, and no place past that (createXPointerV2, lvtinydom.cpp).
    opening: nodes are all the children of a pre *)
 fun _pointer_child {l:agz}{n:pos}{size:nat} .<size>.
   (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), self: Int, index: Nat, at_edge: bool, pre: bool, opening: bool): cfi_place =
   case+ nodes of
-  | $X.xml_nodes_nil() => CfiElement(self)
+  | $X.xml_nodes_nil() => if index <= 0 then CfiElement(self) else CfiNoPlace()
   | $X.xml_nodes_cons(node, rest) =>
     (case+ node of
      | $X.xml_text(offset, text_len) =>
