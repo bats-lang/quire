@@ -892,7 +892,7 @@ fn _is_space (c: int): bool = c = 32 || c = 9 || c = 10 || c = 13
 
 (* The names of the elements crengine makes blocks, and of those it makes inline blocks: every element of its table (include/fb2def.h,
    the defaults of include/dtddef.h) as the rules of cr3gui/data/html5.css and epub.css for a bare name change it, at koreader/crengine
-   1243d3359bcacb99f8ed1d57e86b67a1d3ff98c3; not here: its own boxes, and the elements it hides or keeps inline *)
+   1243d3359bcacb99f8ed1d57e86b67a1d3ff98c3; not here: its own boxes, and the elements it hides (HIDDEN_ELEMENTS) or keeps inline *)
 #define FLOW_BLOCKS "html body hr form pre blockquote div h1 h2 h3 h4 h5 h6 p output section ol ul li dl dt dd"
 #define TABLE_BLOCKS "table caption colgroup col thead tbody tfoot tr th td"
 #define PAGE_BLOCKS "address article aside canvas fieldset figcaption figure footer header hgroup legend main nav noscript video center dir menu multicol noframes search listing textarea plaintext xmp"
@@ -902,6 +902,10 @@ fn _is_space (c: int): bool = c = 32 || c = 9 || c = 10 || c = 13
 #define INLINE_BLOCKS "button marquee input"
 (* Those of the blocks whose white space crengine keeps, as a pre's *)
 #define PRE_LIKE_BLOCKS "listing textarea plaintext xmp"
+
+(* The names of the elements crengine hides (display: none), which are neither block nor inline: those of cr3gui/data/html5.css, then
+   those of its table (include/fb2def.h) html5.css has no rule for, at the commit above *)
+#define HIDDEN_ELEMENTS "area base basefont datalist head link meta noembed param script style template title bgsound binary description genre stylesheet"
 
 (* Past the first space of names[at, m), or m when it has none *)
 fun _next_name {m:nat}{at:nat | at < m} .<m - at>. (names: string m, m: int m, at: int at): [next:int | at < next; next <= m] int next =
@@ -943,6 +947,50 @@ fn _is_block {l:agz}{n:pos}{offset,name_len:nat | offset + name_len <= n}
 fn _opens_block {l:agz}{n:pos}{offset,name_len:nat | offset + name_len <= n}
   (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len): bool =
   if _is_block(data, offset, name_len) then true else _name_among(data, offset, name_len, INLINE_BLOCKS)
+
+(* The letter c in lower case *)
+fn _lower_case (c: int): int = if c < 65 then c else if c > 90 then c else c + 32
+
+(* Whether data[offset + i, offset + m) is text, whatever the case of its letters *)
+fun _letters_are {l:agz}{n:pos}{m:nat}{offset:nat | offset + m <= n}{i:nat | i <= m} .<m - i>.
+  (data: !$A.borrow(byte, l, n), offset: int offset, text: string m, m: int m, i: int i): bool =
+  if i >= m then true
+  else if _lower_case(_byte(data, offset + i)) <> $AR.byte_of_char(string_get_at(text, i)) then false
+  else _letters_are(data, offset, text, m, i + 1)
+
+(* Whether the name data[offset, offset + name_len), its prefix aside (epub:type), is text *)
+fn _local_name_is {l:agz}{n:pos}{m:nat}{offset,name_len:nat | offset + name_len <= n}
+  (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len, text: string m): bool = let
+  val text_len = g1u2i(string1_length(text))
+  val prefix_len = name_len - text_len
+in
+  if prefix_len < 0 then false
+  else if prefix_len = 0 then _bytes_are(data, offset, text, text_len, 0)
+  else if _byte(data, offset + prefix_len - 1) <> 58 then false
+  else _bytes_are(data, offset + prefix_len, text, text_len, 0)
+end
+
+(* Whether one of attrs hides its element: hidden, or a type that is hidden_type ("" is none) *)
+fun _hidden_by {l:agz}{n:pos}{size:nat}{m:nat} .<size>.
+  (data: !$A.borrow(byte, l, n), attrs: !$X.xml_attr_list(n, size), hidden_type: string m, m: int m): bool =
+  case+ attrs of
+  | $X.xml_attrs_nil() => false
+  | $X.xml_attrs_cons(name_offset, name_len, value_offset, value_len, rest) =>
+    if _local_name_is(data, name_offset, name_len, "hidden") then true
+    else if m <= 0 then _hidden_by(data, rest, hidden_type, m)
+    else if value_len <> m then _hidden_by(data, rest, hidden_type, m)
+    else if ~_local_name_is(data, name_offset, name_len, "type") then _hidden_by(data, rest, hidden_type, m)
+    else if _letters_are(data, value_offset, hidden_type, m, 0) then true
+    else _hidden_by(data, rest, hidden_type, m)
+
+(* Whether crengine hides an element: by its name, by the attribute hidden, or as a span that is a page break or an input of type
+   hidden (html5.css) *)
+fn _is_hidden {l:agz}{n:pos}{offset,name_len:nat | offset + name_len <= n}{size:nat}
+  (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len, attrs: !$X.xml_attr_list(n, size)): bool =
+  if _name_among(data, offset, name_len, HIDDEN_ELEMENTS) then true
+  else if _name_is(data, offset, name_len, "span") then _hidden_by(data, attrs, "pagebreak", 9)
+  else if _name_is(data, offset, name_len, "input") then _hidden_by(data, attrs, "hidden", 6)
+  else _hidden_by(data, attrs, "", 0)
 
 fun _only_space {l:agz}{n:pos}{stop:nat | stop <= n}{from:nat | from <= stop} .<stop - from>.
   (data: !$A.borrow(byte, l, n), stop: int stop, from: int from): bool =
@@ -1195,24 +1243,42 @@ fun _pointer_child {l:agz}{n:pos}{size:nat} .<size>.
        if index <= 0 then CfiElement(name_offset)
        else _pointer_child(data, rest, self, index - 1, _is_block(data, name_offset, name_len), pre, false))
 
-(* Whether a child among nodes is a block (block), or is inline (~block), white space alone aside but in a pre *)
-fun _child_is {l:agz}{n:pos}{size:nat} .<size>. (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), block: bool, pre: bool): bool =
+(* What a child is to crengine, white space alone aside but in a pre. An element hidden by an attribute is also what its name says *)
+datatype child_kind = ChildBlock | ChildInline | ChildHidden
+
+(* Whether a child among nodes is of a kind *)
+fun _child_is {l:agz}{n:pos}{size:nat} .<size>. (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), kind: child_kind, pre: bool): bool =
   case+ nodes of
   | $X.xml_nodes_nil() => false
   | $X.xml_nodes_cons(node, rest) => let
       val found = (case+ node of
         | $X.xml_text(offset, text_len) =>
-          if block then false else if pre then true else ~_only_space(data, offset + text_len, offset)
-        | $X.xml_element(name_offset, name_len, _, _) => _is_block(data, name_offset, name_len) = block): bool
-    in if found then true else _child_is(data, rest, block, pre) end
+          (case+ kind of
+           | ChildBlock() => false
+           | ChildInline() => if pre then true else ~_only_space(data, offset + text_len, offset)
+           | ChildHidden() => false)
+        | $X.xml_element(name_offset, name_len, attrs, _) =>
+          (case+ kind of
+           | ChildBlock() => _is_block(data, name_offset, name_len)
+           | ChildInline() => ~_is_block(data, name_offset, name_len)
+           | ChildHidden() => _is_hidden(data, name_offset, name_len, attrs))): bool
+    in if found then true else _child_is(data, rest, kind, pre) end
 
-(* Child number index of the element self, as _pointer_child, and no place when crengine's number is not known here: beside a block it
-   boxes each run of inline children into one child (autoBoxing), so only the first child of both kinds together is sure *)
+(* Whether how crengine counted nodes, all the children of an element, is not known here. Beside a block it drops the white space next to
+   a hidden child, which it keeps beside inline children only (removeStandaloneWhitespaceTextChildrenInMixedContent, lvtinydom.cpp), and
+   it boxes each run of inline children into one child (autoBoxing), which changes the children's numbers and not the texts' (texts_only) *)
+fn _count_unknown {l:agz}{n:pos}{size:nat} (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), pre: bool, texts_only: bool): bool =
+  if ~_child_is(data, nodes, ChildBlock(), pre) then false
+  else if _child_is(data, nodes, ChildHidden(), pre) then true
+  else if texts_only then false
+  else _child_is(data, nodes, ChildInline(), pre)
+
+(* Child number index of the element self, as _pointer_child, and no place when crengine's number is not known here: only the first
+   child is then sure *)
 fn _pointer_child_sure {l:agz}{n:pos}{size:nat}
   (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), self: Int, index: Nat, at_edge: bool, pre: bool, opening: bool): cfi_place =
   if index <= 0 then _pointer_child(data, nodes, self, index, at_edge, pre, opening)
-  else if ~_child_is(data, nodes, true, pre) then _pointer_child(data, nodes, self, index, at_edge, pre, opening)
-  else if _child_is(data, nodes, false, pre) then CfiNoPlace()
+  else if _count_unknown(data, nodes, pre, false) then CfiNoPlace()
   else _pointer_child(data, nodes, self, index, at_edge, pre, opening)
 
 (* The place in the text data[offset, offset + text_len) that the end of the pointer, pointer[after, until), says: ".offset",
@@ -1243,6 +1309,13 @@ fun _pointer_text {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= 
      | $X.xml_element(name_offset, name_len, _, _) =>
        _pointer_text(data, rest, index, _is_block(data, name_offset, name_len), pre, false, pointer, until, after))
 
+(* Text number index of nodes, as _pointer_text, and no place when crengine's number is not known here *)
+fn _pointer_text_sure {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{after:nat | after <= until}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), index: Nat, at_edge: bool, pre: bool, opening: bool,
+   pointer: !$A.borrow(byte, cl, cn), until: int until, after: int after): cfi_place =
+  if _count_unknown(data, nodes, pre, true) then CfiNoPlace()
+  else _pointer_text(data, nodes, index, at_edge, pre, opening, pointer, until, after)
+
 (* The steps pointer[at, until) from the element self, whose children are nodes. pre: it is in a pre, or one; opening: it is one *)
 fun _pointer_in {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{at:nat | at <= until} .<until - at, 1, size>.
   (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), self: Int, block: bool, pre: bool, opening: bool,
@@ -1256,7 +1329,7 @@ fun _pointer_in {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn
       val @(name_end, index, after) = _pointer_step(pointer, until, at)
     in
       if index <= 0 then CfiNoPlace()
-      else if _name_is(pointer, at + 1, name_end - at - 1, "text()") then _pointer_text(data, nodes, index - 1, block, pre, opening, pointer, until, after)
+      else if _name_is(pointer, at + 1, name_end - at - 1, "text()") then _pointer_text_sure(data, nodes, index - 1, block, pre, opening, pointer, until, after)
       else _pointer_element(data, nodes, index, pre, pointer, until, at, name_end, after)
     end
     else CfiNoPlace()
