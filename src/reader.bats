@@ -7593,7 +7593,9 @@ fn _chapter_whole (): void = let
       val thousandth = !_part_wanted
       val () = !_part_wanted := ~1
     in (case+ reading_get() of
-      | @(_, page_count, _, _) => _show_target(thousandth * page_count / 1000, ~1)) end
+      (* a book opening, laid out as when its place was kept: that very page, as _recount_as has it (keyword: relayout-sliced) *)
+      | @(_, page_count, _, _) => if _opening_pages(page_count) then _show_kept(!_dated_page, _opening_anchor())
+        else _show_target(thousandth * page_count / 1000, ~1)) end
     else ())
 in () end
 
@@ -7655,17 +7657,6 @@ in
   end
 end
 
-(* Every slice that is left, without the browser's task between them: what needs the whole chapter first (a turn back to the last page of the
-   chapter before) *)
-fun _slice_all {fuel:nat} .<fuel>. (fuel: int fuel): void =
-  if fuel <= 0 then ()
-  else if _slice_run() > 0 then _slice_all(fuel - 1)
-  else ()
-
-(* The chapter all in the page now, for what needs all its pages, never a turn on, an End or a layout of what is in the page (keyword: render-slice,
-   quire#1604) *)
-fn _complete_now (): void = if !_count_pending then _slice_all(100000000) else ()
-
 (* Slices, one after another with no task between them, until the chapter in the page holds the node (content node number) *)
 fun _slice_to_node {fuel:nat} .<fuel>. (fuel: int fuel, node: Int): void =
   if fuel <= 0 then ()
@@ -7678,12 +7669,12 @@ fun _slice_to_page {fuel:nat} .<fuel>. (fuel: int fuel, page: Int): void =
   else if !_count_pending && _pages_now() <= page then (if _slice_run() > 0 then _slice_to_page(fuel - 1, page) else ())
   else ()
 
-(* A jump's target is in the page before it is shown: its node, its page, the end (page < 0) the whole chapter; the rest
-   of the chapter follows in slices after it (keyword: render-slice) *)
+(* A jump's target is in the page before it is shown: its node or its page; the chapter's end (page < 0) is shown as far as it is made
+   (_end_so_far). The rest of the chapter follows in slices after it (keyword: render-slice, quire#1604) *)
 fn _slice_to_target (page: Int, anchor: Int): void =
   if !_count_pending then let
     val () = (if anchor >= 0 then _slice_to_node(100000000, anchor)
-      else if page < 0 then _complete_now()
+      else if page < 0 then ()
       else _slice_to_page(100000000, page))
   in _measure_pagination() end
   else ()
@@ -7712,8 +7703,8 @@ fn _pages_reach (page: Int): void =
       val () = _slice_to_page(100000000, page)
     in if !_count_pending then _count_so_far() else () end
 
-(* An End while slices are still to come: the last page so far now, and the chapter's last once it is whole, as a scrub to its end
-   (_part_wanted; keyword: render-slice, quire#1604) *)
+(* The chapter's end (an End, a turn back into the chapter) while slices are still to come: the last page so far now, and the chapter's last once
+   it is whole, as a scrub to its end (_part_wanted; keyword: render-slice, quire#1604) *)
 fn _end_so_far (): void = let
   val () = _count_so_far()
   val () = _show_target(~1, ~1)
@@ -7898,9 +7889,19 @@ in
       val kept = _opening_anchor()
       (* settling from the first page shown, which records its position *)
       val () = !_settling := true
-      (* an End asked for in the meantime (a Home is page 0) does not wait for the rest *)
-      val ending = (if !_count_pending then wish > 0 && delta = 0 else false): bool
-      val () = (if ending then _end_so_far() else let
+      (* the chapter's end, which a turn back is for (page < 0) or an End asked for in the meantime (a Home is page 0), does not wait for the
+         rest (keyword: render-slice, quire#1604) *)
+      val ending = (if !_count_pending then (if wish >= 0 then wish > 0 else page < 0 && anchor < 0) else false): bool
+      val () = (if ending then let
+          val () = _end_so_far()
+        in
+          (* a move back from it in the meantime cancels it, as one made after it is shown does; a move on is past the end *)
+          if delta < 0 then let
+            val () = !_part_wanted := ~1
+          in _land_delta(delta) end
+          else ()
+        end
+        else let
           (* the page a pages-on move lands on is laid out too *)
           val () = _slice_to_target((if delta > 0 && _land_page(wish, page) >= 0 then _land_page(wish, page) + delta else _land_page(wish, page)), _land_anchor(wish, anchor))
           val () = _show_target(_land_page(wish, page), _land_anchor(wish, anchor))
@@ -8224,7 +8225,11 @@ fn _relaid_in_place (page: Int, anchor: Int, whole: bool): void = let
   val kept = _opening_anchor()
   val () = !_settling := true
   val () = _tcy_refit()
-  val () = _slice_to_target(page, anchor)
+  (* the end of a chapter all in the page: nothing is made for it, so it is counted now (keyword: render-slice, quire#1604) *)
+  val () = (if whole && page < 0 && anchor < 0 then let
+      val () = _rest_show()
+    in _measure_pagination() end
+    else _slice_to_target(page, anchor))
   val () = _layout_measured(true)
   val counted = (if whole then true else ~(!_count_pending)): bool
   val opening = (if counted then (case+ reading_get() of @(_, page_count, _, _) => _opening_pages(page_count)) else false): bool

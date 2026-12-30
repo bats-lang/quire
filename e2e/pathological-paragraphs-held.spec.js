@@ -16,6 +16,8 @@ test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screensh
 
 // a short first chapter and then the chapter of the held tests' size: a jump from the first to a place in the second loads it
 const secondChapterBook = () => book('Short Second', [{ body: '<h1>First</h1><p>A first chapter.</p>' }, heldParagraphsChapter()]);
+// the other way round: a chapter of the held tests' size, with one after it to turn into and back from
+const heldThenSecondBook = () => book('Short First', [heldParagraphsChapter(), { body: '<h1>Second</h1><p>A second chapter.</p>' }]);
 
 test.describe('short paragraphs in one chapter, more than its first slice', () => {
   // quire#1318: the window narrowed, its relayout not yet made (the page's clock is paused to hold it), and a move made: the
@@ -406,7 +408,7 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     test.setTimeout(300000);
     const slow = expect.configure({ timeout: 200000 });
     const errors = await start(page);
-    await reopenHeld(page, book('Short First', [heldParagraphsChapter(), { body: '<h1>Second</h1><p>A second chapter.</p>' }]), 'scrolled', slow);
+    await reopenHeld(page, heldThenSecondBook(), 'scrolled', slow);
     const offer = page.getByRole('button', { name: 'Next chapter →', exact: true });
     await endSoFar(page);
     await expect(offer, 'the last screen so far is not the chapter\'s end').toBeHidden();
@@ -452,6 +454,30 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     await letSlicesGo(page, slow);
     await expect(indicator(page), 'the chapter is in two columns').toHaveText(/ pages \d+–\d+ of \d+ in chapter$/);
     await expect.poll(async () => (await where(page)).end, { message: 'the reader is at the end the End was for' }).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1604: a turn back into the chapter before is for its last page: the last so far now, and the chapter's once it is whole, as an End
+  test('a turn back into the chapter before does not finish it while the rest of it is held, and lands on its last page when it is whole (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openTimed(page, heldThenSecondBook(), slow);
+    await arrange(page, 'pages', slow);
+    await settled(page);
+    await page.keyboard.press('End');
+    await expect.poll(async () => (await where(page)).end, { message: 'the last page of the first chapter' }).toBe(true);
+    await page.keyboard.press('ArrowRight');
+    await slow(bookPage(page)).toContainText('A second chapter.');
+    await settled(page);
+    await holdSlices(page);
+    await page.keyboard.press('ArrowLeft');
+    // the chapter before is shown past its first page: the turn has landed (the second chapter has one paragraph, number 0)
+    await slow.poll(() => paragraphShown(page), { message: 'the turn back shows the last page so far' }).toBeGreaterThan(0);
+    expect(await paragraphsInPage(page), 'the turn back did not put all of the chapter in the page in its own task').toBeLessThan(HELD_PARAGRAPHS / 2);
+    await expect(indicator(page), 'the place alone, no total').toHaveText(/ pages? [\d–]+ in chapter$/);
+    await letSlicesGo(page, slow);
+    await expect.poll(async () => (await where(page)).end, { message: 'the reader is at the end the turn back was for' }).toBe(true);
     expect(errors).toEqual([]);
   });
 
