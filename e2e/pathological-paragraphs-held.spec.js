@@ -322,6 +322,8 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     await toLibrary(page);
     await holdSlices(page);
     await openBook(page, opts.title);
+    // the page keeps the whole chapter it had until the opening shows its own first slice: the count goes then
+    await expect(indicator(page)).toHaveText(/ pages? [\d–]+ in chapter$| opening chapter$/);
     await expect(bookPage(page)).toContainText('Short 0');
     expect(await paragraphsInPage(page), 'the rest of the chapter is held').toBeLessThan(HELD_PARAGRAPHS / 2);
   };
@@ -363,7 +365,8 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
       await openBook(page, opts.title);
       await slow(indicator(page)).toHaveText(/ of \d+ in chapter$|% of chapter$/);
       await page.keyboard.press('End');
-      await expect.poll(async () => (await where(page)).end).toBe(true);
+      // the End can come before the opening shows its chapter, which says no count until it is whole (where reads one that is there)
+      await slow(indicator(page)).toHaveText(/ (\d+) of \1 in chapter$| 100% of chapter$/);
       await toLibrary(page);
       await expect(card(page, opts.title)).toContainText('Finished');
       expect(errors).toEqual([]);
