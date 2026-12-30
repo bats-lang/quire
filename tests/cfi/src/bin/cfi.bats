@@ -981,6 +981,108 @@ fn check_all_names (): void = let
   val inline_blocks = check_names(CRENGINE_INLINE_BLOCKS, 20, 0, true, 0)
 in println! ("crengine's names: ", counted_fb2_dashed, " blocks and ", inline_blocks, " inline blocks") end
 
+(* Every name crengine hides (display: none), by html5.css and by its element table (keyword cfi-import, #1487), at the commit above:
+   written here again, so that a name lost from src/cfi.bats fails *)
+#define CRENGINE_HIDDEN "area base basefont datalist head link meta noembed param script style template title bgsound binary description genre stylesheet"
+
+(* A line end and the empty element whose name is names[from, stop), with attributes *)
+fn _emit_element {l:agz}{m:nat}{from,stop:nat | from <= stop; stop <= m}{attributes_len:nat}
+  (doc: !$A.arr(byte, l, 4096), names: string m, m: int m, stop: int stop, from: int from, attributes: string attributes_len, attributes_len: int attributes_len): void = let
+  val () = emit_text(doc, "\n<", 2, 0)
+  val () = _emit_name(doc, names, m, stop, from)
+  val () = _emit_name(doc, attributes, attributes_len, attributes_len, 0)
+  val () = emit_text(doc, "></", 3, 0)
+  val () = _emit_name(doc, names, m, stop, from)
+in emit_text(doc, ">", 1, 0) end
+
+(* The second div's texts and children: its line end before the hidden element, and its tail after it *)
+fn _check_beside_inline {l:agz}{n:pos}{size:nat}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), block: bool, line_end: Int, tail: Int): void =
+  if block then
+    check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/text()[2].1", 44, NoPlaceKind(), 0, "xpointers: a text beside a hidden element with a block's name is no place")
+  else let
+    val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/text().0", 41, TextKind(), line_end, "xpointers: beside a hidden element and inline children only, white space is a text")
+    val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/text()[2].1", 44, TextKind(), tail + 1, "xpointers: and the text after the hidden element is the next")
+  in check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2].3", 34, TextKind(), tail, "xpointers: and a child of its own") end
+
+(* The element name with attributes, which crengine hides, in two divs. In the first, beside a block and inline children, no text and no
+   child but the first is a place. In the second, beside inline children only, the white space next to it is a text, unless its name is
+   a block's (block), which is no place either *)
+fn check_hidden {m:nat}{from,stop:nat | from <= stop; stop <= m}{attributes_len:nat}
+  (names: string m, m: int m, stop: int stop, from: int from, attributes: string attributes_len, attributes_len: int attributes_len, block: bool): void = let
+  val failures_before = !_failures
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html><body><div><p>a</p><b>x</b>", 33, 0)
+  val () = _emit_element(doc, names, m, stop, from, attributes, attributes_len)
+  val () = emit_text(doc, "tail <i>y</i> more</div><div><b>x</b>", 37, 0)
+  val line_end = !_doc_len
+  val () = _emit_element(doc, names, m, stop, from, attributes, attributes_len)
+  val tail = !_doc_len
+  val () = emit_text(doc, "tail <i>y</i> more</div></body></html>", 38, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val first_child = find_text(data, 4096, "p>a", 3, 0)
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text().0", 38, NoPlaceKind(), 0, "xpointers: a text beside a block and a hidden element is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()[2].3", 41, NoPlaceKind(), 0, "xpointers: nor is a later text there")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div.2", 31, NoPlaceKind(), 0, "xpointers: nor is a child there")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div.0", 31, ElementKind(), first_child, "xpointers: the first child there is a place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/p/text().1", 40, TextKind(), first_child + 3, "xpointers: so is a text of an element there")
+  val () = _check_beside_inline(data, nodes, block, line_end, tail)
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in
+  if !_failures > failures_before then let
+    val () = print! ("  the name at ", from, " of: ", names, attributes)
+  in print_newline() end else ()
+end
+
+fun check_hidden_names {m:nat}{from:nat | from <= m} .<m - from>. (names: string m, m: int m, from: int from, counted: Nat): Nat =
+  if from >= m then counted
+  else let
+    val stop = _name_stop(names, m, from)
+    val () = check_hidden(names, m, stop, from, "", 0, false)
+  in
+    if stop >= m then counted + 1
+    else check_hidden_names(names, m, stop + 1, counted + 1)
+  end
+
+(* What crengine hides by its name, then what it hides by an attribute *)
+fn check_all_hidden (): void = let
+  val hidden = check_hidden_names(CRENGINE_HIDDEN, 128, 0, 0)
+  val () = check_hidden("b", 1, 1, 0, " hidden=\"\"", 10, false)
+  val () = check_hidden("p", 1, 1, 0, " hidden=\"hidden\"", 16, true)
+  val () = check_hidden("span", 4, 4, 0, " epub:type=\"pagebreak\"", 22, false)
+  val () = check_hidden("span", 4, 4, 0, " type=\"pagebreak\"", 17, false)
+  val () = check_hidden("input", 5, 5, 0, " id=\"x\" type=\"Hidden\"", 21, false)
+in println! ("crengine's hidden names: ", hidden) end
+
+(* White space beside an element crengine hides (keyword cfi-import, #1487). In the body, whose other children are a block and inline ones,
+   crengine's first text is "tail ", and not the line end before the script. In the sections, no element is hidden; in the last div, one is,
+   among blocks *)
+fn check_beside_hidden (): void = let
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html><body><p>a</p><b>x</b>\n<script></script>tail <i>y</i> more", 64, 0)
+  val () = emit_text(doc, "<section><p>a</p><b>x</b>", 25, 0)
+  val beside_span = !_doc_len
+  val () = emit_text(doc, "\n<span epub:type=\"noteref\">n</span><i>y</i></section>", 53, 0)
+  val () = emit_text(doc, "<section><p>a</p><b>x</b>", 25, 0)
+  val beside_link = !_doc_len
+  val () = emit_text(doc, "\n<a type=\"pagebreak\">n</a><i>y</i></section>", 44, 0)
+  val () = emit_text(doc, "<div><p>a</p>\n<p hidden=\"\">b</p>\n<p>c</p></div></body></html>", 61, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/text().1", 34, NoPlaceKind(), 0, "xpointers: a text of a body with a block and a script is no place")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/section/text().0", 42, TextKind(), beside_span, "xpointers: a span of another type is not hidden")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/section[2]/text().0", 45, TextKind(), beside_link, "xpointers: a page break that is no span is not hidden")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div.2", 31, NoPlaceKind(), 0, "xpointers: a child of blocks one of which is hidden is no place")
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in end
+
 (* An element's child by its number (keyword cfi-import, #1487). In the first div, blocks beside inline children, which crengine boxes: only
    the first child is sure. In the second, inline children only: the white space beside an inline block is a child, and none where one
    starts. In the third, elements crengine keeps as a pre, whose inside is no place here *)
@@ -1224,6 +1326,8 @@ implement main0 () = let
   val () = check_koreader()
   val () = check_pointers()
   val () = check_all_names()
+  val () = check_all_hidden()
+  val () = check_beside_hidden()
   val () = check_children()
   val () = check_soft_hyphens()
   val () = check_pre_texts()
