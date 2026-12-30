@@ -26,6 +26,18 @@
   {lb:agz}{n:pos}
   (data: !$A.borrow(byte, lb, n), len: int n): [sz:nat] $X.xml_node_list(n, sz)
 
+(* What lies right inside an element and has no node here: nothing but comments, a processing instruction, or a CDATA section or another
+   declaration (keyword cfi-import, #1487: crengine has a node for the last two) *)
+#pub datatype xhtml_unread = NothingUnread | InstructionUnread | SectionUnread
+
+(* That of the element whose name is at data[name_start], in the chapter data[0, len) *)
+#pub fn xhtml_unread_in {lb:agz}{n:pos}{name_start:nat | name_start <= n}
+  (data: !$A.borrow(byte, lb, n), len: int n, name_start: int name_start): xhtml_unread
+
+(* Whether each tag and processing instruction of the chapter data[0, len) is a name and attributes in quotes, as crengine reads them: one
+   that is not moves every element after it in crengine's tree (Parse and ReadIdent, lvxml.cpp; keyword cfi-import, #1487) *)
+#pub fn xhtml_read_alike {lb:agz}{n:pos} (data: !$A.borrow(byte, lb, n), len: int n): bool
+
 fn _at {lb:agz}{n:pos}{p:nat | p < n}
   (data: !$A.borrow(byte, lb, n), p: int p): int =
   byte2int0($A.read<byte>(data, p))
@@ -246,3 +258,167 @@ end
 implement xhtml_parse {lb}{n} (data, len) = let
   val (nodes, _) = _parse_nodes(data, len, 0, $X.xml_nodes_nil())
 in nodes end
+
+(* The rest of an element from p, depth elements deep in it, read as _parse_nodes reads it; found is what was found before p *)
+fun _unread_from {lb:agz}{n:pos}{p:nat | p <= n} .<n - p>.
+  (data: !$A.borrow(byte, lb, n), len: int n, p: int p, depth: Nat, found: xhtml_unread): xhtml_unread =
+  if p >= len then found
+  else if _at(data, p) <> 60 then _unread_from(data, len, _scan_text(data, len, p + 1), depth, found)
+  else if p + 1 >= len then found
+  else let val c = _at(data, p + 1) in
+    if c = 33 then
+      (if p + 3 >= len then found
+       else if _at(data, p + 2) = 45 && _at(data, p + 3) = 45 then _unread_from(data, len, _skip_comment(data, len, p + 4), depth, found)
+       else if depth <= 0 then SectionUnread()
+       else _unread_from(data, len, _skip_doctype(data, len, p + 2, 1), depth, found))
+    else if c = 63 then _unread_from(data, len, _skip_pi(data, len, p + 2), depth, (if depth <= 0 then InstructionUnread() else found))
+    else if c = 47 then
+      (if depth <= 0 then found else _unread_from(data, len, _skip_closing(data, len, p + 2), depth - 1, found))
+    else
+      (case+ _find_tag_end(data, len, p + 1) of
+       | ~tag_open(t) => _unread_from(data, len, t + 1, depth + 1, found)
+       | ~tag_self(t) => _unread_from(data, len, t + 2, depth, found)
+       | ~tag_eof() => found)
+  end
+
+implement xhtml_unread_in (data, len, name_start) =
+  case+ _find_tag_end(data, len, name_start) of
+  | ~tag_open(t) => _unread_from(data, len, t + 1, 0, NothingUnread())
+  | ~tag_self(_) => NothingUnread()
+  | ~tag_eof() => NothingUnread()
+
+(* Past a tag or an instruction that was read, or that it is not one crengine reads as it is written *)
+datavtype read_end(n:int, lo:int) =
+  | {q:int | lo < q; q <= n} ReadTo(n, lo) of int q
+  | NotRead(n, lo)
+
+fn _is_letter (c: int): bool = if c >= 97 then c < 123 else if c >= 65 then c < 91 else false
+
+(* The rest of a name with at most one prefix *)
+fun _name_rest {lb:agz}{n:pos}{p:nat | p <= n} .<n - p>.
+  (data: !$A.borrow(byte, lb, n), len: int n, p: int p, prefixed: bool): [q:int | p <= q; q <= n] int q =
+  if p >= len then p
+  else let val c = _at(data, p) in
+    if ~_is_name_char(c) then p
+    else if c <> 58 then _name_rest(data, len, p + 1, prefixed)
+    else if prefixed then p
+    else _name_rest(data, len, p + 1, true)
+  end
+
+(* The end of the name at p, or p when crengine reads none there: it starts with a letter, and what follows it is no tab *)
+fn _read_name {lb:agz}{n:pos}{p:nat | p <= n}
+  (data: !$A.borrow(byte, lb, n), len: int n, p: int p): [q:int | p <= q; q <= n] int q =
+  if p >= len then p
+  else if ~_is_letter(_at(data, p)) then p
+  else let
+    val name_end = _name_rest(data, len, p + 1, false)
+  in
+    if name_end >= len then p
+    else if _at(data, name_end - 1) = 58 then p
+    else let val c = _at(data, name_end) in
+      if c = 32 || c = 10 || c = 13 || c = 47 || c = 61 || c = 62 || c = 63 then name_end else p
+    end
+  end
+
+(* The attributes from p to the end of their tag, or of their processing instruction (instruction), whose first "?>" ends it *)
+fun _read_attributes {lb:agz}{n:pos}{p:nat | p <= n} .<n - p>.
+  (data: !$A.borrow(byte, lb, n), len: int n, p: int p, instruction: bool): [lo:int | p <= lo] read_end(n, lo) = let
+  val at = _skip_ws(data, len, p)
+in
+  if at >= len then (NotRead(): read_end(n, p))
+  else let
+    val c = _at(data, at)
+    val closed = (if at + 1 >= len then false else _at(data, at + 1) = 62): bool
+    val name_end = _read_name(data, len, at)
+  in
+    if (if instruction then false else c = 62) then (ReadTo(at + 1): read_end(n, p))
+    else if (if closed then c = (if instruction then 63 else 47): bool else false) then
+      (if at + 2 <= len then (ReadTo(at + 2): read_end(n, p)) else (NotRead(): read_end(n, p)))
+    else if name_end <= at then (NotRead(): read_end(n, p))
+    else let
+      val equals = _skip_ws(data, len, name_end)
+    in
+      if equals >= len then (NotRead(): read_end(n, p))
+      else if _at(data, equals) <> 61 then (NotRead(): read_end(n, p))
+      else let
+        val opening = _skip_ws(data, len, equals + 1)
+      in
+        if opening >= len then (NotRead(): read_end(n, p))
+        else let val quote = _at(data, opening) in
+          if ~(quote = 34 || quote = 39) then (NotRead(): read_end(n, p))
+          else let
+            val closing = _scan_quote(data, opening + 1, len, quote)
+          in
+            if closing >= len then (NotRead(): read_end(n, p))
+            else if (if instruction then _skip_pi(data, len, opening + 1) <= closing else false) then (NotRead(): read_end(n, p))
+            else _read_attributes(data, len, closing + 1, instruction)
+          end
+        end
+      end
+    end
+  end
+end
+
+(* The tag or processing instruction whose name is at p *)
+fn _read_tag {lb:agz}{n:pos}{p:nat | p <= n}
+  (data: !$A.borrow(byte, lb, n), len: int n, p: int p, instruction: bool): [lo:int | p <= lo] read_end(n, lo) = let
+  val name_end = _read_name(data, len, p)
+in if name_end <= p then (NotRead(): read_end(n, p)) else _read_attributes(data, len, name_end, instruction) end
+
+(* The closing tag whose name is at p *)
+fn _read_closing {lb:agz}{n:pos}{p:nat | p <= n}
+  (data: !$A.borrow(byte, lb, n), len: int n, p: int p): [lo:int | p <= lo] read_end(n, lo) = let
+  val name_end = _read_name(data, len, p)
+  val at = _skip_ws(data, len, name_end)
+in
+  if name_end <= p then (NotRead(): read_end(n, p))
+  else if at >= len then (NotRead(): read_end(n, p))
+  else if _at(data, at) = 62 then (ReadTo(at + 1): read_end(n, p))
+  else (NotRead(): read_end(n, p))
+end
+
+(* Whether "[CDATA[" is at p *)
+fn _is_section {lb:agz}{n:pos}{p:nat | p <= n} (data: !$A.borrow(byte, lb, n), len: int n, p: int p): bool =
+  if p + 6 >= len then false
+  else if _at(data, p) <> 91 then false
+  else if _at(data, p + 1) <> 67 then false
+  else if _at(data, p + 2) <> 68 then false
+  else if _at(data, p + 3) <> 65 then false
+  else if _at(data, p + 4) <> 84 then false
+  else if _at(data, p + 5) <> 65 then false
+  else _at(data, p + 6) = 91
+
+(* Just past the "]]>" that ends a CDATA section, or the end *)
+fun _skip_section {lb:agz}{n:pos}{p:nat | p <= n} .<n - p>.
+  (data: !$A.borrow(byte, lb, n), len: int n, p: int p): [q:int | p <= q; q <= n] int q =
+  if p + 2 >= len then len
+  else if _at(data, p) = 93 && _at(data, p + 1) = 93 && _at(data, p + 2) = 62 then p + 3
+  else _skip_section(data, len, p + 1)
+
+(* That of data[p, len). A CDATA section is read alike when _parse_nodes, which counts its brackets, stops in it or at its end, with no '<'
+   of it after that; another declaration ends at its first '>' to crengine, so the instructions in one are looked at too *)
+fun _read_alike_from {lb:agz}{n:pos}{p:nat | p <= n} .<n - p>. (data: !$A.borrow(byte, lb, n), len: int n, p: int p): bool =
+  if p >= len then true
+  else if _at(data, p) <> 60 then _read_alike_from(data, len, _scan_text(data, len, p + 1))
+  else if p + 1 >= len then false
+  else let val c = _at(data, p + 1) in
+    if c = 33 then
+      (if p + 3 >= len then false
+       else if _at(data, p + 2) = 45 && _at(data, p + 3) = 45 then _read_alike_from(data, len, _skip_comment(data, len, p + 4))
+       else if ~_is_section(data, len, p + 2) then _read_alike_from(data, len, p + 2)
+       else let
+         val section_end = _skip_section(data, len, p + 2)
+         val passed = _skip_doctype(data, len, p + 2, 1)
+       in
+         if passed > section_end then false
+         else if _scan_text(data, len, passed) < section_end then false
+         else _read_alike_from(data, len, section_end)
+       end)
+    else
+      (case+ (if c = 63 then _read_tag(data, len, p + 2, true) else if c = 47 then _read_closing(data, len, p + 2)
+         else _read_tag(data, len, p + 1, false)): [lo:int | p <= lo] read_end(n, lo) of
+       | ~ReadTo(q) => _read_alike_from(data, len, q)
+       | ~NotRead() => false)
+  end
+
+implement xhtml_read_alike (data, len) = _read_alike_from(data, len, 0)
