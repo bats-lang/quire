@@ -5,7 +5,7 @@ import { solidPng } from './create-epub.js';
 import { mediaBooks } from './media-books.js';
 import { start, bookPage, cards, card, control, dialog, epubFile, importFiles, indicator, openBook, rawMouse, readBook, showChrome, pauseClock, openReadingSettings, readingSettings, toLibrary, framesPassed } from './helpers.js';
 import { held } from './budget-wait.js';
-import { holdSlices, holdStored } from './quiet.js';
+import { holdSlices, holdStored, holdTexts, markedSheet, timersDrained } from './quiet.js';
 import { whileHeld } from './event-order.js';
 import { book, manyParagraphsChapter, plainChapter, heldParagraphsBook, heldParagraphsChapter, HELD_PARAGRAPHS, HELD_PLACE } from './pathological-books.js';
 import { arrange, closeSearch, expectTurns, goToResult, heldTools, motion, ms, openHeld, openTimed, screens, searchFor, settled, turnTimes, where } from './pathological-steps.js';
@@ -566,6 +566,241 @@ test.describe('short paragraphs in one chapter, more than its first slice', () =
     await letSlicesGo(page, slow);
     expect(await paragraphShown(page), 'the page turned to, once the chapter is whole').toBe(turned);
     expect((await where(page)).end, 'the page turned to is not the chapter\'s end').toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  // quire#1604: a chapter loaded or made again lands where the reader was going, one rule for every way there (keyword: landing). The publisher's
+  // sizes are given to the page as a chapter is loaded, so with them respected each text size loads the chapter again. The chapter is held where
+  // the order matters: its text before it is in the page, its style sheet after, its slices after it is shown
+  const heldSheet = markedSheet('held.css', 'Slow held');
+  const styledChapter = () => ({ ...heldParagraphsChapter(), head: heldSheet.head });
+  const styledBook = (title, chapters) => ({ ...book(title, chapters), extraFiles: [heldSheet.file] });
+  // a place 800 paragraphs into the second chapter, which the Contents lead to; the third cannot be read
+  const farBook = () => {
+    const styled = styledChapter();
+    const chapters = [{ body: '<h1>First</h1><p>A first chapter.</p>' }, { ...styled, body: styled.body.replace('<p>Short 800</p>', '<p id="far">Short 800</p>') },
+      { body: '<h1>Third</h1><p>A paragraph never closed.' }];
+    const opts = styledBook('Short Far', chapters);
+    return { ...opts, toc: [...opts.toc, { label: 'Far section', href: 'chapter2.xhtml#far' }] };
+  };
+  const inLook = async (page, set) => {
+    await openReadingSettings(page, 'Look');
+    await set(readingSettings(page));
+    await page.keyboard.press('Escape');
+    await expect(readingSettings(page)).toBeHidden();
+  };
+  const respectSizes = async (page) => {
+    await inLook(page, sheet => sheet.getByRole('button', { name: 'Respect the publisher\'s sizes', exact: true }).click());
+    await timersDrained(page);
+  };
+  const textSize = (page, size) => inLook(page, sheet => sheet.getByRole('slider', { name: 'Size' }).fill(String(size)));
+  // a text size, until the chapter is made again for it: the paragraphs it had are gone
+  const sizeMadeAgain = async (page, size, slow) => {
+    await bookPage(page).evaluate((doc) => { window.paragraphBefore = doc.querySelector('p'); });
+    await textSize(page, size);
+    await slow.poll(() => page.evaluate(() => window.paragraphBefore.isConnected), { message: `the chapter is made again for the size ${size}` }).toBe(false);
+  };
+  const scrubToMiddle = async (page) => {
+    await showChrome(page);
+    const box = await page.getByRole('slider', { name: 'Place in book' }).boundingBox();
+    await rawMouse(page, 'move', box.x + box.width * 0.5, box.y + box.height / 2);
+    await rawMouse(page, 'down');
+    await rawMouse(page, 'up');
+  };
+  const toContents = async (page, label) => {
+    await showChrome(page);
+    await control(page, 'Contents').click();
+    await dialog(page, 'Contents').getByRole('button', { name: label, exact: true }).click();
+  };
+  const expectMiddle = async (page) => {
+    await settled(page);
+    await expect(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+    expect(await paragraphsInPage(page), 'the long chapter is in the page').toBeGreaterThanOrEqual(HELD_PARAGRAPHS);
+    const at = (await where(page)).fraction;
+    expect(at, 'the place is the middle of the chapter').toBeGreaterThan(0.35);
+    expect(at, 'the place is the middle of the chapter').toBeLessThan(0.65);
+  };
+  const wordsShown = (page, words) => bookPage(page).evaluate((doc, words) => {
+    const { left, right, top, bottom } = doc.getBoundingClientRect();
+    const paragraph = [...doc.querySelectorAll('p')].find(candidate => candidate.textContent === words);
+    return paragraph !== undefined && [...paragraph.getClientRects()].some(box => box.left >= left - 2 && box.right <= right + 2 && box.top < bottom && box.bottom > top);
+  }, words);
+
+  // the first size's chapter is in the page and not yet shown (its style sheet is held) when the second is chosen
+  for (const back of [false, true]) {
+    test(`End, ${back ? 'a text size, a turn back' : 'a text size'} and another size before the chapter is shown again, ${back ? 'land a page before the last so far, and stay' : 'land on the last page when it is whole'} (#1604)`, async ({ page }) => {
+      test.setTimeout(300000);
+      const slow = expect.configure({ timeout: 200000 });
+      const errors = await start(page);
+      await reopenHeld(page, styledBook('Short Styled', [styledChapter()]), 'pages', slow);
+      await respectSizes(page);
+      await endSoFar(page);
+      const sheets = await holdTexts(page, ['Slow held']);
+      await sizeMadeAgain(page, 26, slow);
+      await sheets.held('Slow held');
+      if (back) await page.keyboard.press('ArrowLeft');
+      await sizeMadeAgain(page, 28, slow);
+      await sheets.letGo('Slow held');
+      await expect.poll(() => paragraphShown(page), { message: 'the chapter is shown again past its first page' }).toBeGreaterThan(0);
+      const landed = await paragraphShown(page);
+      // which page of those so far is shown, counted from the last
+      const fromLast = await bookPage(page).evaluate(doc => Math.floor((doc.scrollWidth + doc.clientWidth - 8) / doc.clientWidth) - 1 - Math.round(doc.scrollLeft / doc.clientWidth));
+      expect(fromLast, 'the pages from the one shown to the last so far').toBe(back ? 1 : 0);
+      expect(await paragraphsInPage(page), 'the rest of the chapter is held').toBeLessThan(HELD_PARAGRAPHS / 2);
+      await letSlicesGo(page, slow);
+      if (back) expect(await paragraphShown(page), 'the reader stays on the page turned back to').toBe(landed);
+      await expect.poll(async () => (await where(page)).end, { message: 'whether the reader is at the chapter\'s end' }).toBe(!back);
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test('a place deep in the chapter is kept when a second text size is chosen before the chapter is shown again for the first (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openTimed(page, styledBook('Short Styled', [styledChapter()]), slow);
+    await arrange(page, 'pages', slow);
+    await respectSizes(page);
+    await settled(page);
+    await scrubToMiddle(page);
+    await expectMiddle(page);
+    const sheets = await holdTexts(page, ['Slow held']);
+    await sizeMadeAgain(page, 26, slow);
+    await sheets.held('Slow held');
+    await sizeMadeAgain(page, 28, slow);
+    await sheets.letGo('Slow held');
+    await expectMiddle(page);
+    expect(errors).toEqual([]);
+  });
+
+  test('an End and a turn back, made while the chapter a scrub goes to is read, land a page before its last so far (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openTimed(page, secondChapterBook(), slow);
+    await arrange(page, 'pages', slow);
+    await settled(page);
+    await holdSlices(page);
+    const texts = await holdTexts(page, ['Short 0']);
+    await scrubToMiddle(page);
+    await texts.held('Short 0');
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowLeft');
+    await texts.letGo('Short 0');
+    await slow(bookPage(page)).toContainText('Short 0');
+    await expect.poll(() => paragraphShown(page), { message: 'the page before the last so far, not the chapter\'s first' }).toBeGreaterThan(0);
+    const landed = await paragraphShown(page);
+    expect(await paragraphsInPage(page), 'the rest of the chapter is held').toBeLessThan(HELD_PARAGRAPHS / 2);
+    await letSlicesGo(page, slow);
+    expect(await paragraphShown(page), 'the reader stays on the page turned back to').toBe(landed);
+    expect((await where(page)).end, 'the End does not hold after the turn').toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('a scrub to the middle of the chapter, then a text size, both before the chapter is whole, land on its middle (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openTimed(page, secondChapterBook(), slow);
+    await arrange(page, 'pages', slow);
+    await respectSizes(page);
+    await settled(page);
+    await holdSlices(page);
+    await scrubToMiddle(page);
+    await slow(bookPage(page)).toContainText('Short 0');
+    await timersDrained(page);
+    await sizeMadeAgain(page, 26, slow);
+    expect(await paragraphsInPage(page), 'the rest of the chapter is held').toBeLessThan(HELD_PARAGRAPHS / 2);
+    await timersDrained(page);
+    await letSlicesGo(page, slow);
+    await expectMiddle(page);
+    expect(errors).toEqual([]);
+  });
+
+  test('a text size chosen while the chapter a scrub goes to is read does not call the scrub back (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openTimed(page, secondChapterBook(), slow);
+    await arrange(page, 'pages', slow);
+    await respectSizes(page);
+    await settled(page);
+    const texts = await holdTexts(page, ['Short 0']);
+    await scrubToMiddle(page);
+    await texts.held('Short 0');
+    await textSize(page, 26);
+    await texts.letGo('Short 0');
+    await expect(bookPage(page)).toContainText('Short 0');
+    await expectMiddle(page);
+    expect(errors).toEqual([]);
+  });
+
+  test('a text size chosen while the chapter of a Contents entry is read does not call the jump back (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openTimed(page, farBook(), slow);
+    await arrange(page, 'pages', slow);
+    await respectSizes(page);
+    await settled(page);
+    const texts = await holdTexts(page, ['Short 0']);
+    await toContents(page, 'Far section');
+    await texts.held('Short 0');
+    await textSize(page, 26);
+    await texts.letGo('Short 0');
+    await expect(bookPage(page)).toContainText('Short 0');
+    await settled(page);
+    expect(await wordsShown(page, 'Short 800'), 'the place of the entry is on the page').toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  // the jump to the chapter that cannot be read hands the jump under way back to the one before (keyword: jump-handed-back)
+  test('a text size chosen after a jump that failed, while the style sheet of the chapter jumped to before it is read, keeps the place jumped to (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    await openTimed(page, farBook(), slow);
+    await arrange(page, 'pages', slow);
+    await respectSizes(page);
+    await settled(page);
+    const sheets = await holdTexts(page, ['Slow held']);
+    await toContents(page, 'Far section');
+    await sheets.held('Slow held');
+    await toContents(page, 'Chapter 3');
+    await slow(page.getByRole('alert')).toContainText('Chapter 3 of this book could not be read');
+    await sizeMadeAgain(page, 26, slow);
+    await sheets.letGo('Slow held');
+    await settled(page);
+    expect(await wordsShown(page, 'Short 800'), 'the place of the entry is on the page').toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  // a jump whose chapter is still read when the book is closed is not under way in the book opened again: the move loads the part's chapter itself
+  test('a turn on from the last page of a part, made while its book is being opened again with a jump of the reading before still being read, goes on into the chapter (#1604)', async ({ page }) => {
+    test.setTimeout(300000);
+    const slow = expect.configure({ timeout: 200000 });
+    const errors = await start(page);
+    const opts = heldThenSecondBook();
+    await reopenHeld(page, opts, 'pages', slow);
+    await turnToLastSoFar(page);
+    const left = await paragraphShown(page);
+    const texts = await holdTexts(page, ['A second chapter.']);
+    await toContents(page, 'Chapter 2');
+    await texts.held('A second chapter.');
+    await toLibrary(page);
+    const read = await holdStored(page, 'annotations');
+    await card(page, opts.title).click();
+    await read.held();
+    expect(await paragraphsInPage(page), 'the part alone is in the page').toBeLessThan(HELD_PARAGRAPHS / 2);
+    await page.keyboard.press('ArrowRight');
+    await read.letGo();
+    await page.evaluate(() => window.letSlicesGo());
+    await expect.poll(() => paragraphsInPage(page), { message: 'the whole chapter is in the page' }).toBeGreaterThanOrEqual(HELD_PARAGRAPHS);
+    await texts.letGo('A second chapter.');
+    await settled(page);
+    await expect(indicator(page)).toHaveText(/ of \d+ in chapter$/);
+    expect(await paragraphShown(page), 'the page on from the one left').toBeGreaterThan(left);
+    expect((await where(page)).end, 'the place is not the chapter\'s end').toBe(false);
     expect(errors).toEqual([]);
   });
 
