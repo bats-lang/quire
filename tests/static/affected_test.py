@@ -630,6 +630,61 @@ class MutationArguments(Repository):
         self.assertNotIn('--diff', self.words('mutation/seq'))
 
 
+class MutationMember(unittest.TestCase):
+    """tests/static/run.sh with one mutation member and a stand-in for bats (quire#1351): the record a lost runner
+    leaves names the check it was in (quire#1361), and a check bats stopped at its bound (bats#818) fails the member."""
+
+    #: answers `bats mutate --list` and `bats check`, and keeps the member's own `bats mutate` and what mutation.log held in it
+    BATS = '''#!/usr/bin/env python3
+import json, os, shutil, sys
+here = os.path.dirname(os.path.abspath(__file__))
+if sys.argv[1:3] == ['mutate', '--list']:
+    print('control src/bookrec.bats lemma control: P(a)')
+elif sys.argv[1] == 'mutate':
+    with open(os.path.join(here, 'asked.json'), 'w') as asked:
+        json.dump(sys.argv[1:], asked)
+    print('check src/bookrec.bats: started', file=sys.stderr, flush=True)
+    shutil.copy(os.path.join(os.environ['QUIRE_STATIC_WORK'], 'mutation.log'), os.path.join(here, 'during.log'))
+    with open(os.path.join(here, 'answer.json')) as answer:
+        text, status = json.load(answer)
+    print(text)
+    sys.exit(status)
+'''
+
+    def run_member(self, text, status):
+        """(the finished run.sh, the words of `bats mutate`, mutation.log as it was while the check ran)."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        here = Path(directory.name)
+        (here / 'bats').write_text(self.BATS)
+        (here / 'bats').chmod(0o755)
+        (here / 'answer.json').write_text(json.dumps([text, status]))
+        environment = {name: value for name, value in os.environ.items() if not name.startswith('QUIRE_') and name != 'GIT_DIR'}
+        environment.update(PATH=f'{here}:{environment["PATH"]}', QUIRE_STATIC_WORK=str(here / 'work'))
+        done = subprocess.run([str(ROOT / 'tests' / 'static' / 'run.sh'), '/packages', 'mutation/bookrec'],
+                              env=environment, capture_output=True, text=True)
+        self.assertTrue((here / 'asked.json').exists(), f'bats mutate was not asked: {done.stdout}{done.stderr}')
+        return done, json.loads((here / 'asked.json').read_text()), (here / 'during.log').read_text()
+
+    def test_a_member_is_one_bats_mutate_and_its_record_names_the_check_while_it_runs(self):
+        done, asked, during = self.run_member('9 mutant(s) rejected, 0 accepted', 0)
+        self.assertEqual(asked[:3], ['mutate', '--repository', '/packages'])
+        self.assertEqual(asked[-3:], ['--shard', '1/1', 'src/bookrec.bats'])
+        self.assertIn('--memo', asked)
+        self.assertEqual(asked[asked.index('--known') + 1], str(ROOT / 'tests' / 'static' / 'mutation_known.txt'))
+        self.assertEqual(during, 'check src/bookrec.bats: started\n')
+        self.assertEqual((done.returncode, done.stdout), (0, 'ok   mutation/bookrec: 9 mutant(s) rejected, 0 accepted\n'))
+
+    def test_a_check_stopped_at_its_bound_fails_the_member_with_its_verdict(self):
+        for verdict in ('TIMEOUT   src/bookrec.bats: a check ran past 1800 s; its last line: no output',
+                        'FLOOD     src/bookrec.bats: a check wrote more than 16777216 bytes; its last line: x'):
+            with self.subTest(verdict):
+                done, _, _ = self.run_member(verdict, 1)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn('FAIL mutation/bookrec:\n', done.stdout)
+                self.assertIn(verdict, done.stdout)
+
+
 class Cases(unittest.TestCase):
     """tests/static/affected/cases.json, on the real groups and specs."""
 
