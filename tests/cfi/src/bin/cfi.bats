@@ -725,12 +725,12 @@ fn check_made {l:agz}{n:pos}{size:nat}{m:pos | m <= 255}
 in end
 
 (* The xpointer text leads to kind and position, in the spine item its DocFragment names (the fifth) *)
-fn check_pointer {l:agz}{n:pos}{size:nat}{m:pos | m <= 255}
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), text: string m, m: int m, kind: place_kind, position: Int, what: string): void = let
+fn check_pointer_of {l:agz}{n:pos}{size:nat}{m:pos | m <= 255}
+  (data: !$A.borrow(byte, l, n), data_len: int n, nodes: !$X.xml_node_list(n, size), text: string m, m: int m, kind: place_kind, position: Int, what: string): void = let
   val pointer = $A.alloc<byte>(256)
   val () = fill_bytes(pointer, text, m, 0)
   val @(pointer_frozen, pointer_bytes) = $A.freeze<byte>(pointer)
-  val @(found_kind, found_position) = place_parts(xpointer_resolve(data, nodes, pointer_bytes, m, 0))
+  val @(found_kind, found_position) = place_parts(xpointer_resolve(data, data_len, nodes, pointer_bytes, m, 0))
   val () = expect(same_kind(found_kind, kind), what)
   val () = (if is_no_place(kind) then () else expect(found_position = position, what))
   val @(spine, _) = xpointer_spine(pointer_bytes, 0, m)
@@ -739,6 +739,11 @@ fn check_pointer {l:agz}{n:pos}{size:nat}{m:pos | m <= 255}
   val () = $A.drop<byte>(pointer_frozen, pointer_bytes)
   val () = $A.free<byte>($A.thaw<byte>(pointer_frozen))
 in end
+
+(* The same in a chapter of 4096 bytes, as most here are *)
+fn check_pointer {l:agz}{size:nat}{m:pos | m <= 255}
+  (data: !$A.borrow(byte, l, 4096), nodes: !$X.xml_node_list(4096, size), text: string m, m: int m, kind: place_kind, position: Int, what: string): void =
+  check_pointer_of(data, 4096, nodes, text, m, kind, position, what)
 
 (* The quote text, which begins at from, ends at kind and position *)
 fn check_quote {l:agz}{n:pos}{size:nat}{m:pos | m <= 255}
@@ -932,8 +937,8 @@ fun _emit_name {l:agz}{m:nat}{stop:nat | stop <= m}{at:nat | at <= stop} .<stop 
 
 (* The white space at before the element is the div's first text, or no text; a later text beside it is no place, since how crengine counts
    there is not shown the same for every such element *)
-fn _check_beside {l:agz}{n:pos}{size:nat}
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), inline_block: bool, before: Int): void =
+fn _check_beside {l:agz}{size:nat}
+  (data: !$A.borrow(byte, l, 4096), nodes: !$X.xml_node_list(4096, size), inline_block: bool, before: Int): void =
   if inline_block then let
     val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()", 36, TextKind(), before, "xpointers: the white space before an inline block is a text")
   in check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()[2]", 39, NoPlaceKind(), 0, "xpointers: a later text beside an inline block is no place") end
@@ -996,8 +1001,8 @@ fn _emit_element {l:agz}{m:nat}{from,stop:nat | from <= stop; stop <= m}{attribu
 in emit_text(doc, ">", 1, 0) end
 
 (* The second div's texts: its line end before the hidden element is the first, and what comes after that element is no place *)
-fn _check_beside_inline {l:agz}{n:pos}{size:nat}
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), block: bool, line_end: Int): void = let
+fn _check_beside_inline {l:agz}{size:nat}
+  (data: !$A.borrow(byte, l, 4096), nodes: !$X.xml_node_list(4096, size), block: bool, line_end: Int): void = let
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2]/text()[2].1", 44, NoPlaceKind(), 0, "xpointers: a later text beside a hidden element is no place")
   val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div[2].3", 34, NoPlaceKind(), 0, "xpointers: nor is a later child")
 in
@@ -1176,8 +1181,8 @@ in end
 #define CRENGINE_TEXTLESS "table colgroup col thead tbody tfoot tr applet track input keygen audio source FictionBook annotation author coverpage epigraph part poem stanza document-info empty-line publish-info src-title-info title-info img image embed"
 
 (* The third child of the div and its third text, at second and at tail, are places when plain, and none is otherwise *)
-fn _check_later {l:agz}{n:pos}{size:nat}
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), plain: bool, second: Int, tail: Int): void =
+fn _check_later {l:agz}{size:nat}
+  (data: !$A.borrow(byte, l, 4096), nodes: !$X.xml_node_list(4096, size), plain: bool, second: Int, tail: Int): void =
   if plain then let
       val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/div.3", 31, ElementKind(), second, "xpointers: a later child among plainly inline elements")
     in check_pointer(data, nodes, "/body/DocFragment[5]/body/div/text()[3].1", 41, TextKind(), tail + 1, "xpointers: a later text among plainly inline elements") end
@@ -1218,11 +1223,11 @@ in
 end
 
 (* The pointer steps[0, len), to a text, is no place *)
-fn _check_no_text {l:agz}{n:pos}{size:nat}{cl:agz}
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), steps: !$A.borrow(byte, cl, 4096), len: Nat): void =
+fn _check_no_text {l:agz}{size:nat}{cl:agz}
+  (data: !$A.borrow(byte, l, 4096), nodes: !$X.xml_node_list(4096, size), steps: !$A.borrow(byte, cl, 4096), len: Nat): void =
   if len > 4096 then fail("xpointers: a pointer too long")
   else let
-    val @(kind, _) = place_parts(xpointer_resolve(data, nodes, steps, len, 0))
+    val @(kind, _) = place_parts(xpointer_resolve(data, 4096, nodes, steps, len, 0))
   in expect(is_no_place(kind), "xpointers: a text of an element crengine gives none is no place") end
 
 (* A first text of white space alone inside an element of the name names[from, stop), which has another element and no other text *)
@@ -1257,8 +1262,8 @@ in
 end
 
 (* The div's second child is the element at beside, or, beside a part of a table, no place *)
-fn _check_block_child {l:agz}{n:pos}{size:nat}
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), in_table: bool, beside: Int): void =
+fn _check_block_child {l:agz}{size:nat}
+  (data: !$A.borrow(byte, l, 4096), nodes: !$X.xml_node_list(4096, size), in_table: bool, beside: Int): void =
   if in_table then check_pointer(data, nodes, "/body/DocFragment[5]/body/div.1", 31, NoPlaceKind(), 0, "xpointers: a child beside a part of a table with no table is no place")
     else check_pointer(data, nodes, "/body/DocFragment[5]/body/div.1", 31, ElementKind(), beside, "xpointers: a child among blocks only")
 
@@ -1677,12 +1682,12 @@ fn check_long_texts (): void = let
   val () = fill_text_at(doc, 16616, "</p></body></html>", 18, 0)
   val @(doc_frozen, data) = $A.freeze<byte>(doc)
   val nodes = xhtml_parse(data, 16640)
-  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text().5", 36, TextKind(), 20, "xpointers: the first of a long text's pieces")
-  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text()[2].3", 39, TextKind(), 8019, "xpointers: a long text goes on in a second one after its last space")
-  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p.1", 29, TextKind(), 8016, "xpointers: the second piece of a long text is a child")
-  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text().8002", 39, NoPlaceKind(), 0, "xpointers: past the end of a long text's first piece")
-  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p/text()[3].0", 39, NoPlaceKind(), 0, "xpointers: a piece a long text has not")
-  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/p[2]/text()[2].1", 42, TextKind(), 16616, "xpointers: a long text with no space is cut at 8192 characters")
+  val () = check_pointer_of(data, 16640, nodes, "/body/DocFragment[5]/body/p/text().5", 36, TextKind(), 20, "xpointers: the first of a long text's pieces")
+  val () = check_pointer_of(data, 16640, nodes, "/body/DocFragment[5]/body/p/text()[2].3", 39, TextKind(), 8019, "xpointers: a long text goes on in a second one after its last space")
+  val () = check_pointer_of(data, 16640, nodes, "/body/DocFragment[5]/body/p.1", 29, TextKind(), 8016, "xpointers: the second piece of a long text is a child")
+  val () = check_pointer_of(data, 16640, nodes, "/body/DocFragment[5]/body/p/text().8002", 39, NoPlaceKind(), 0, "xpointers: past the end of a long text's first piece")
+  val () = check_pointer_of(data, 16640, nodes, "/body/DocFragment[5]/body/p/text()[3].0", 39, NoPlaceKind(), 0, "xpointers: a piece a long text has not")
+  val () = check_pointer_of(data, 16640, nodes, "/body/DocFragment[5]/body/p[2]/text()[2].1", 42, TextKind(), 16616, "xpointers: a long text with no space is cut at 8192 characters")
   val () = $X.free_nodes(nodes)
   val () = $A.drop<byte>(doc_frozen, data)
   val () = $A.free<byte>($A.thaw<byte>(doc_frozen))

@@ -17,6 +17,7 @@
 #use xml-tree as X
 
 staload "entity.sats"
+staload "xhtml_parse.sats"
 
 (* ============================================================
    What the readers answer (keyword cfi, #901)
@@ -1298,15 +1299,16 @@ fun _blank_text {l:agz}{n:pos}{limit:nat | limit <= n}{at:nat | at <= limit} .<l
   end
 
 (* What a child is to crengine: ChildSpace is a text of white space alone, ChildSpaceReference one with a reference in it, ChildInline an
-   element plainly inline with all it holds, ChildAside an image or an inline block, ChildOther what is not shown to be one of them *)
+   image or an element plainly inline with all it holds, ChildAside an inline block, ChildOther what is not shown to be one of them *)
 datatype child_kind = ChildText | ChildSpace | ChildSpaceReference | ChildInline | ChildAside | ChildBlock | ChildHidden | ChildOther
 
 (* The children crengine does not box in an element that has no text or holds blocks only *)
 datatype parts_kind = BlockParts | TableParts | ColumnParts | RowParts | CellParts | NoParts
 
-(* What the element whose children are counted is to crengine: with text, a block or plainly inline; without text; in a math or an svg,
-   where it changes the texts (mathml.cpp, lvtinydom.cpp); or what is not shown to be one of them *)
-datatype content_kind = BlockContent | InlineContent | TextlessContent | ForeignContent | OtherContent
+(* What the element whose children are counted is to crengine: with text, a block or plainly inline; without text; one where no later child
+   and no text is counted here, in a math or an svg, whose texts it changes (mathml.cpp, lvtinydom.cpp), or under a style attribute that
+   names white-space; or what is not shown to be one of them *)
+datatype content_kind = BlockContent | InlineContent | TextlessContent | UncountedContent | OtherContent
 
 (* That, the children it does not box when it has no text, and whether white space where it starts is no text *)
 typedef parent_kind = @(content_kind, parts_kind, bool)
@@ -1335,6 +1337,15 @@ fun _moved_by {l:agz}{n:pos}{size:nat} .<size>. (data: !$A.borrow(byte, l, n), a
     else if _has_letters(data, value_offset + value_len, value_offset, "right", 5) then true
     else _moved_by(data, rest, aligned)
 
+(* Whether a style among attrs names white-space, which says what crengine keeps of it in the element and in all it holds *)
+fun _spaced_by {l:agz}{n:pos}{size:nat} .<size>. (data: !$A.borrow(byte, l, n), attrs: !$X.xml_attr_list(n, size)): bool =
+  case+ attrs of
+  | $X.xml_attrs_nil() => false
+  | $X.xml_attrs_cons(name_offset, name_len, value_offset, value_len, rest) =>
+    if ~_name_is(data, name_offset, name_len, "style") then _spaced_by(data, rest)
+    else if _has_letters(data, value_offset + value_len, value_offset, "white-space", 11) then true
+    else _spaced_by(data, rest)
+
 (* What the child node is, and whether nodes are only texts and plainly inline elements, and, for a first text (first), hidden ones and
    those beside which white space stays *)
 fun _child_kind {l:agz}{n:pos}{size:pos} .<size, 0>. (data: !$A.borrow(byte, l, n), node: !$X.xml_node(n, size)): child_kind =
@@ -1348,7 +1359,10 @@ fun _child_kind {l:agz}{n:pos}{size:pos} .<size, 0>. (data: !$A.borrow(byte, l, 
     else if _moved_by(data, attrs, _name_among(data, name_offset, name_len, "table iframe input img")) then ChildOther()
     else if _is_block(data, name_offset, name_len) then ChildBlock()
     else if _name_among(data, name_offset, name_len, INLINE_BLOCKS) then ChildAside()
-    else if _name_is(data, name_offset, name_len, "img") then ChildAside()
+    else if _name_is(data, name_offset, name_len, "img") then
+      (case+ children of
+       | $X.xml_nodes_nil() => ChildInline()
+       | $X.xml_nodes_cons(_, _) => ChildOther())
     else if ~_name_among(data, name_offset, name_len, PLAIN_INLINES) then ChildOther()
     else if _only_inline(data, children, false) then ChildInline()
     else ChildOther()
@@ -1477,23 +1491,42 @@ in
      | ChildOther() => _first_text_known(data, rest, BeforeOther(), in_block, pre))
 end
 
+(* Whether an element holds what crengine has a node for and nodes have not *)
+fn _is_unread (unread: xhtml_unread): bool =
+  case+ unread of
+  | NothingUnread() => false
+  | InstructionUnread() => true
+  | SectionUnread() => true
+
+(* Whether the first text of nodes is more than white space: the first to crengine too, whatever instruction is beside it *)
+fun _first_text_solid {l:agz}{n:pos}{size:nat} .<size>. (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size)): bool =
+  case+ nodes of
+  | $X.xml_nodes_nil() => false
+  | $X.xml_nodes_cons(node, rest) =>
+    (case+ node of
+     | $X.xml_text(offset, text_len) => ~_blank_text(data, offset + text_len, offset)
+     | $X.xml_element(_, _, _, _) => _first_text_solid(data, rest))
+
 (* Whether crengine's child number N of nodes, N over 0, is theirs here: only where all of them are texts and plainly inline elements,
    none of which it drops or boxes, or all are blocks it does not box, the white space between which it drops (keyword cfi-import, #1487;
-   initNodeRendMethod, initTableRendMethods and OnText, lvtinydom.cpp) *)
-fn _child_counted {l:agz}{n:pos}{size:nat} (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), content: content_kind, parts: parts_kind, pre: bool): bool =
-  case+ content of
+   initNodeRendMethod, initTableRendMethods and OnText, lvtinydom.cpp). None is beside a processing instruction, which is a child to it, or a
+   CDATA section, which is a text (Parse, lvxml.cpp) *)
+fn _child_counted {l:agz}{n:pos}{size:nat}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), content: content_kind, parts: parts_kind, pre: bool, unread: xhtml_unread): bool =
+  if _is_unread(unread) then false
+  else case+ content of
   | BlockContent() =>
     if ~_only_inline(data, nodes, false) then _only_parts(data, nodes, BlockParts(), pre)
     else if pre then true
     else ~_opens_with_reference(data, nodes)
   | InlineContent() => _only_inline(data, nodes, false)
   | TextlessContent() => _only_parts(data, nodes, parts, pre)
-  | ForeignContent() => false
+  | UncountedContent() => false
   | OtherContent() => false
 
-(* Whether crengine's text number index (from 0) of nodes is theirs here: a later one only where all of them are texts and plainly inline
-   elements, the first also where what is before it is known *)
-fn _text_counted {l:agz}{n:pos}{size:nat}
+(* Whether crengine's text number index (from 0) of nodes, nothing unread among them, is theirs here: a later one only where all of them are
+   texts and plainly inline elements, the first also where what is before it is known *)
+fn _read_text_counted {l:agz}{n:pos}{size:nat}
   (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), content: content_kind, pre: bool, index: Nat): bool =
   case+ content of
   | BlockContent() =>
@@ -1505,17 +1538,39 @@ fn _text_counted {l:agz}{n:pos}{size:nat}
     else if index > 0 then false
     else _first_text_known(data, nodes, BeforeStart(), false, pre)
   | TextlessContent() => false
-  | ForeignContent() => false
+  | UncountedContent() => false
   | OtherContent() => if index > 0 then false else _first_text_known(data, nodes, BeforeOther(), false, pre)
 
-(* What an element is to crengine when its children are counted. foreign: it is in a math or an svg *)
+fn _has_text (content: content_kind): bool =
+  case+ content of
+  | BlockContent() => true
+  | InlineContent() => true
+  | TextlessContent() => false
+  | UncountedContent() => false
+  | OtherContent() => true
+
+(* That, with what is unread among nodes: beside a processing instruction only a first text that is more than white space is theirs, and
+   not in a pre, where the instruction may be what the first line end comes after; beside a CDATA section none is *)
+fn _text_counted {l:agz}{n:pos}{size:nat}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), content: content_kind, pre: bool, index: Nat, unread: xhtml_unread): bool =
+  case+ unread of
+  | NothingUnread() => _read_text_counted(data, nodes, content, pre, index)
+  | InstructionUnread() =>
+    if index > 0 then false
+    else if pre then false
+    else if _has_text(content) then _first_text_solid(data, nodes)
+    else false
+  | SectionUnread() => false
+
+(* What an element is to crengine when its children are counted. uncounted: it is in one where no later child and no text is *)
 fn _parent_kind {l:agz}{n:pos}{offset,name_len:nat | offset + name_len <= n}{size:nat}
-  (data: !$A.borrow(byte, l, n), foreign: bool, offset: int offset, name_len: int name_len, attrs: !$X.xml_attr_list(n, size)): parent_kind = let
+  (data: !$A.borrow(byte, l, n), uncounted: bool, offset: int offset, name_len: int name_len, attrs: !$X.xml_attr_list(n, size)): parent_kind = let
   val moved = _moved_by(data, attrs, false)
   fn textless (moved: bool, parts: parts_kind): parent_kind = if moved then @(TextlessContent(), NoParts(), true) else @(TextlessContent(), parts, true)
 in
-  if foreign then @(ForeignContent(), NoParts(), true)
-  else if _name_among(data, offset, name_len, "math svg") then @(ForeignContent(), NoParts(), true)
+  if uncounted then @(UncountedContent(), NoParts(), true)
+  else if _name_among(data, offset, name_len, "math svg") then @(UncountedContent(), NoParts(), true)
+  else if _spaced_by(data, attrs) then @(UncountedContent(), NoParts(), _opens_block(data, offset, name_len))
   else if _name_is(data, offset, name_len, "table") then textless(moved, TableParts())
   else if _name_is(data, offset, name_len, "colgroup") then textless(moved, ColumnParts())
   else if _name_among(data, offset, name_len, ROW_GROUPS) then textless(moved, RowParts())
@@ -1530,21 +1585,21 @@ in
   else @(OtherContent(), NoParts(), false)
 end
 
-fn _is_foreign (content: content_kind): bool =
+fn _is_uncounted (content: content_kind): bool =
   case+ content of
   | BlockContent() => false
   | InlineContent() => false
   | TextlessContent() => false
-  | ForeignContent() => true
+  | UncountedContent() => true
   | OtherContent() => false
 
 (* Child number index of the element self, as _pointer_child: the first always, another only when it is shown to be crengine's *)
-fn _pointer_child_sure {l:agz}{n:pos}{size:nat}
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), self: Int, index: Nat, parent: parent_kind, pre: bool, opening: bool): cfi_place = let
+fn _pointer_child_sure {l:agz}{n:pos}{size:nat}{self:nat | self <= n}
+  (data: !$A.borrow(byte, l, n), data_len: int n, nodes: !$X.xml_node_list(n, size), self: int self, index: Nat, parent: parent_kind, pre: bool, opening: bool): cfi_place = let
   val @(content, parts, at_edge) = parent
 in
   if index <= 0 then _pointer_child(data, nodes, self, index, at_edge, pre, opening)
-  else if _child_counted(data, nodes, content, parts, pre) then _pointer_child(data, nodes, self, index, at_edge, pre, opening)
+  else if _child_counted(data, nodes, content, parts, pre, xhtml_unread_in(data, data_len, self)) then _pointer_child(data, nodes, self, index, at_edge, pre, opening)
   else CfiNoPlace()
 end
 
@@ -1576,58 +1631,58 @@ fun _pointer_text {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= 
      | $X.xml_element(name_offset, name_len, _, _) =>
        _pointer_text(data, rest, index, _is_block(data, name_offset, name_len), pre, false, pointer, until, after))
 
-(* Text number index of nodes, as _pointer_text, and no place when it is not shown to be crengine's *)
-fn _pointer_text_sure {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{after:nat | after <= until}
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), index: Nat, parent: parent_kind, pre: bool, opening: bool,
+(* Text number index of nodes, the children of the element self, as _pointer_text, and no place when it is not shown to be crengine's *)
+fn _pointer_text_sure {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{self:nat | self <= n}{until:nat | until <= cn}{after:nat | after <= until}
+  (data: !$A.borrow(byte, l, n), data_len: int n, nodes: !$X.xml_node_list(n, size), self: int self, index: Nat, parent: parent_kind, pre: bool, opening: bool,
    pointer: !$A.borrow(byte, cl, cn), until: int until, after: int after): cfi_place = let
   val @(content, _, at_edge) = parent
 in
-  if _text_counted(data, nodes, content, pre, index) then _pointer_text(data, nodes, index, at_edge, pre, opening, pointer, until, after)
+  if _text_counted(data, nodes, content, pre, index, xhtml_unread_in(data, data_len, self)) then _pointer_text(data, nodes, index, at_edge, pre, opening, pointer, until, after)
   else CfiNoPlace()
 end
 
 (* The steps pointer[at, until) from the element self, whose children are nodes. pre: it is in a pre, or one; opening: it is one *)
-fun _pointer_in {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{at:nat | at <= until} .<until - at, 1, size>.
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), self: Int, parent: parent_kind, pre: bool, opening: bool,
+fun _pointer_in {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{self:nat | self <= n}{until:nat | until <= cn}{at:nat | at <= until} .<until - at, 1, size>.
+  (data: !$A.borrow(byte, l, n), data_len: int n, nodes: !$X.xml_node_list(n, size), self: int self, parent: parent_kind, pre: bool, opening: bool,
    pointer: !$A.borrow(byte, cl, cn), until: int until, at: int at): cfi_place =
   if at >= until then CfiElement(self)
   else let val c = _byte(pointer, at) in
     if c = 46 then let
       val @(index, stop) = _number(pointer, until, at + 1, 0)
-    in if stop < until then CfiNoPlace() else _pointer_child_sure(data, nodes, self, index, parent, pre, opening) end
+    in if stop < until then CfiNoPlace() else _pointer_child_sure(data, data_len, nodes, self, index, parent, pre, opening) end
     else if c = 47 then let
       val @(name_end, index, after) = _pointer_step(pointer, until, at)
     in
       if index <= 0 then CfiNoPlace()
-      else if _name_is(pointer, at + 1, name_end - at - 1, "text()") then _pointer_text_sure(data, nodes, index - 1, parent, pre, opening, pointer, until, after)
-      else _pointer_element(data, nodes, index, _is_foreign(parent.0), pre, pointer, until, at, name_end, after)
+      else if _name_is(pointer, at + 1, name_end - at - 1, "text()") then _pointer_text_sure(data, data_len, nodes, self, index - 1, parent, pre, opening, pointer, until, after)
+      else _pointer_element(data, data_len, nodes, index, _is_uncounted(parent.0), pre, pointer, until, at, name_end, after)
     end
     else CfiNoPlace()
   end
 
 (* The element number index (from 1) of the name pointer[at + 1, name_end) of nodes, and the rest of the steps from it. body
    itself is no place a reader can be at: a pointer that ends there is its first child. Nor is the inside of an element crengine keeps as
-   a pre by another name: how it counts there is not known here. foreign: nodes are in a math or an svg *)
+   a pre by another name: how it counts there is not known here. uncounted: nodes are in an element of UncountedContent *)
 and _pointer_element {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{at:nat | at < until}{name_end,after:int | at < name_end; name_end <= after; after <= until} .<until - at, 0, size>.
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), index: Nat, foreign: bool, pre: bool,
+  (data: !$A.borrow(byte, l, n), data_len: int n, nodes: !$X.xml_node_list(n, size), index: Nat, uncounted: bool, pre: bool,
    pointer: !$A.borrow(byte, cl, cn), until: int until, at: int at, name_end: int name_end, after: int after): cfi_place =
   case+ nodes of
   | $X.xml_nodes_nil() => CfiNoPlace()
   | $X.xml_nodes_cons(node, rest) =>
     (case+ node of
-     | $X.xml_text(_, _) => _pointer_element(data, rest, index, foreign, pre, pointer, until, at, name_end, after)
+     | $X.xml_text(_, _) => _pointer_element(data, data_len, rest, index, uncounted, pre, pointer, until, at, name_end, after)
      | $X.xml_element(name_offset, name_len, attrs, children) => let
          val named = (if name_len = name_end - at - 1 then _same_name(data, name_offset, pointer, at + 1, name_len, 0) else false): bool
        in
-         if ~named then _pointer_element(data, rest, index, foreign, pre, pointer, until, at, name_end, after)
-         else if index > 1 then _pointer_element(data, rest, index - 1, foreign, pre, pointer, until, at, name_end, after)
+         if ~named then _pointer_element(data, data_len, rest, index, uncounted, pre, pointer, until, at, name_end, after)
+         else if index > 1 then _pointer_element(data, data_len, rest, index - 1, uncounted, pre, pointer, until, at, name_end, after)
          else let
-           val parent = _parent_kind(data, foreign, name_offset, name_len, attrs)
+           val parent = _parent_kind(data, uncounted, name_offset, name_len, attrs)
            val opening = _name_is(data, name_offset, name_len, "pre")
            val inside_pre = (if pre then true else opening): bool
          in
            if (if after < until then _name_among(data, name_offset, name_len, PRE_LIKE_BLOCKS) else false) then CfiNoPlace()
-           else if after < until then _pointer_in(data, children, name_offset, parent, inside_pre, opening, pointer, until, after)
+           else if after < until then _pointer_in(data, data_len, children, name_offset, parent, inside_pre, opening, pointer, until, after)
            else if _name_is(data, name_offset, name_len, "body") then _pointer_child(data, children, name_offset, 0, true, inside_pre, false)
            else CfiElement(name_offset)
          end
@@ -1646,15 +1701,15 @@ fun _pointer_body {l:agz}{n:pos}{size:nat} .<size>. (data: !$A.borrow(byte, l, n
 
 (* The steps pointer[after, until) past the DocFragment, from the document element, which it stands for *)
 fun _pointer_root {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{after:nat | after <= until} .<size>.
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), pointer: !$A.borrow(byte, cl, cn), until: int until, after: int after): cfi_place =
+  (data: !$A.borrow(byte, l, n), data_len: int n, nodes: !$X.xml_node_list(n, size), pointer: !$A.borrow(byte, cl, cn), until: int until, after: int after): cfi_place =
   case+ nodes of
   | $X.xml_nodes_nil() => CfiNoPlace()
   | $X.xml_nodes_cons(node, rest) =>
     (case+ node of
-     | $X.xml_text(_, _) => _pointer_root(data, rest, pointer, until, after)
-     | $X.xml_element(name_offset, _, _, children) =>
+     | $X.xml_text(_, _) => _pointer_root(data, data_len, rest, pointer, until, after)
+     | $X.xml_element(name_offset, _, attrs, children) =>
        if after >= until then _pointer_body(data, children)
-       else if _byte(pointer, after) = 47 then _pointer_in(data, children, name_offset, @(TextlessContent(), NoParts(), true), false, false, pointer, until, after)
+       else if _byte(pointer, after) = 47 then _pointer_in(data, data_len, children, name_offset, @((if _spaced_by(data, attrs) then UncountedContent() else TextlessContent()), NoParts(), true), false, false, pointer, until, after)
        else _pointer_body(data, children))
 
 (* The spine item the xpointer pointer[start, stop) names, as the step a CFI has for it ("/body/DocFragment[N]" is "/6/2N"), and
@@ -1681,16 +1736,16 @@ implement xpointer_spine (pointer, start, stop) =
   end
 
 (* The place of the xpointer pointer[from, until) in the chapter its DocFragment names (the caller found it by xpointer_spine):
-   cfi_resolve's answers, CfiNoPlace when it names no element or text of this chapter or an offset past its text *)
+   data[0, data_len); cfi_resolve's answers, CfiNoPlace when it names no element or text of this chapter or an offset past its text *)
 #pub fn xpointer_resolve {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{from:nat | from <= until}
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), pointer: !$A.borrow(byte, cl, cn), until: int until, from: int from): cfi_place
+  (data: !$A.borrow(byte, l, n), data_len: int n, nodes: !$X.xml_node_list(n, size), pointer: !$A.borrow(byte, cl, cn), until: int until, from: int from): cfi_place
 
-implement xpointer_resolve (data, nodes, pointer, until, from) = let
+implement xpointer_resolve (data, data_len, nodes, pointer, until, from) = let
   val @(spine, after) = xpointer_spine(pointer, from, until)
 in
   case+ spine of
   | ~CfiNotSpine() => CfiNoPlace()
-  | ~CfiSpineItem(_) => _pointer_root(data, nodes, pointer, until, after)
+  | ~CfiSpineItem(_) => _pointer_root(data, data_len, nodes, pointer, until, after)
 end
 
 (* ---------------- where a quote ends ----------------

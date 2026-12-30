@@ -4352,13 +4352,13 @@ fn _place_free (place: cfi_place): void =
 (* The two ends of a pending import's place place[0, place_len) in its chapter (the second is not looked at when it is not a
    range): a highlight whose end is in another chapter, or whose text is not the chapter's, has none *)
 fn _import_places {l:agz}{n:pos}{tree_size:nat}{place_loc:agz}{place_len:pos | place_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= place_len}
-  (form: !import_form(place_len, first_len), chapter: Int, data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, tree_size),
+  (form: !import_form(place_len, first_len), chapter: Int, data: !$A.borrow(byte, l, n), size: int n, nodes: !$X.xml_node_list(n, tree_size),
    place: !$A.borrow(byte, place_loc, place_len), place_len: int place_len, first_len: int first_len): @(cfi_place, cfi_place) =
   case+ form of
   | CfiForm() => cfi_resolve_range(data, nodes, place, place_len)
   | XpointerRangeForm(second_end) => let
-      val start = xpointer_resolve(data, nodes, place, first_len, 0)
-      val second = (if _xpointer_chapter(place, first_len, second_end) = chapter then xpointer_resolve(data, nodes, place, second_end, first_len)
+      val start = xpointer_resolve(data, size, nodes, place, first_len, 0)
+      val second = (if _xpointer_chapter(place, first_len, second_end) = chapter then xpointer_resolve(data, size, nodes, place, second_end, first_len)
         else CfiNoPlace()): cfi_place
       val from = _place_position(start)
       val until = _place_position(second)
@@ -4367,11 +4367,11 @@ fn _import_places {l:agz}{n:pos}{tree_size:nat}{place_loc:agz}{place_len:pos | p
         else quote_range_end(data, nodes, from, until, place, place_len, second_end)): cfi_place
     in @(start, finish) end
   | XpointerQuoteForm() => let
-      val start = xpointer_resolve(data, nodes, place, first_len, 0)
+      val start = xpointer_resolve(data, size, nodes, place, first_len, 0)
       val from = _place_position(start)
       val finish = (if from >= 0 then quote_end_from(data, nodes, from, place, place_len, first_len) else CfiNoPlace()): cfi_place
     in @(start, finish) end
-  | XpointerPlaceForm() => let val start = xpointer_resolve(data, nodes, place, first_len, 0) in @(start, CfiNoPlace()) end
+  | XpointerPlaceForm() => let val start = xpointer_resolve(data, size, nodes, place, first_len, 0) in @(start, CfiNoPlace()) end
   | CutForm() => @(CfiNoPlace(), CfiNoPlace())
 
 (* The text of data[from, until), its markup left out and each run of white space one space, into out[at, most): its length,
@@ -4495,7 +4495,7 @@ fn _import_resolve_one {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{cfi_loc,text_l
   val copy = $A.alloc<byte>(cfi_len)
   val () = _copy_bytes(cfi, copy, cfi_len, 0)
   val @(copy_frozen, copy_bytes) = $A.freeze<byte>(copy)
-  val @(start_place, finish_place) = _import_places(form, chapter, data, nodes, copy_bytes, cfi_len, first_len)
+  val @(start_place, finish_place) = _import_places(form, chapter, data, size, nodes, copy_bytes, cfi_len, first_len)
   val () = release_bytes(copy_frozen, copy_bytes)
   val start_position = _place_position(start_place)
   val start_in_tag = _place_in_tag(start_place)

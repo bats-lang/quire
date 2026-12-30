@@ -26,6 +26,14 @@
   {lb:agz}{n:pos}
   (data: !$A.borrow(byte, lb, n), len: int n): [sz:nat] $X.xml_node_list(n, sz)
 
+(* What lies right inside an element and has no node here: nothing but comments, a processing instruction, or a CDATA section or another
+   declaration (keyword cfi-import, #1487: crengine has a node for the last two) *)
+#pub datatype xhtml_unread = NothingUnread | InstructionUnread | SectionUnread
+
+(* That of the element whose name is at data[name_start], in the chapter data[0, len) *)
+#pub fn xhtml_unread_in {lb:agz}{n:pos}{name_start:nat | name_start <= n}
+  (data: !$A.borrow(byte, lb, n), len: int n, name_start: int name_start): xhtml_unread
+
 fn _at {lb:agz}{n:pos}{p:nat | p < n}
   (data: !$A.borrow(byte, lb, n), p: int p): int =
   byte2int0($A.read<byte>(data, p))
@@ -246,3 +254,31 @@ end
 implement xhtml_parse {lb}{n} (data, len) = let
   val (nodes, _) = _parse_nodes(data, len, 0, $X.xml_nodes_nil())
 in nodes end
+
+(* The rest of an element from p, depth elements deep in it, read as _parse_nodes reads it; found is what was found before p *)
+fun _unread_from {lb:agz}{n:pos}{p:nat | p <= n} .<n - p>.
+  (data: !$A.borrow(byte, lb, n), len: int n, p: int p, depth: Nat, found: xhtml_unread): xhtml_unread =
+  if p >= len then found
+  else if _at(data, p) <> 60 then _unread_from(data, len, _scan_text(data, len, p + 1), depth, found)
+  else if p + 1 >= len then found
+  else let val c = _at(data, p + 1) in
+    if c = 33 then
+      (if p + 3 >= len then found
+       else if _at(data, p + 2) = 45 && _at(data, p + 3) = 45 then _unread_from(data, len, _skip_comment(data, len, p + 4), depth, found)
+       else if depth <= 0 then SectionUnread()
+       else _unread_from(data, len, _skip_doctype(data, len, p + 2, 1), depth, found))
+    else if c = 63 then _unread_from(data, len, _skip_pi(data, len, p + 2), depth, (if depth <= 0 then InstructionUnread() else found))
+    else if c = 47 then
+      (if depth <= 0 then found else _unread_from(data, len, _skip_closing(data, len, p + 2), depth - 1, found))
+    else
+      (case+ _find_tag_end(data, len, p + 1) of
+       | ~tag_open(t) => _unread_from(data, len, t + 1, depth + 1, found)
+       | ~tag_self(t) => _unread_from(data, len, t + 2, depth, found)
+       | ~tag_eof() => found)
+  end
+
+implement xhtml_unread_in (data, len, name_start) =
+  case+ _find_tag_end(data, len, name_start) of
+  | ~tag_open(t) => _unread_from(data, len, t + 1, 0, NothingUnread())
+  | ~tag_self(_) => NothingUnread()
+  | ~tag_eof() => NothingUnread()
