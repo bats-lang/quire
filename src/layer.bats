@@ -8,6 +8,7 @@
 staload "ui.sats"
 staload "back.sats"
 staload "reading_ruler.sats"
+staload "look_structure.sats"
 
 (* The overlays. Each is one element, whose id only this module knows,
    so an overlay is shown or hidden only here, and the stack below is
@@ -171,21 +172,29 @@ fun _screen_open {count:nat} .<count>. (overlays: !layers(count)): bool =
      | LWords() => true | LReview() => true
      | _ => _screen_open(rest))
 
+(* Whether the Undo toast goes under the overlay first. The sort and view
+   menu and the collection menu are action sheets in Apple's look, whose
+   Cancel is at the window's foot, where the toast is (keyword: look
+   structure) *)
+fn _over_toast (first: layer, standing: structure): bool =
+  case+ first of
+  | LBookMenu() => true | LLibraryMenu() => true | LCollections() => true
+  | LSortMenu() => (case+ standing of HigStructure() => true | MaterialStructure() => false)
+  | LCollectionMenu() => (case+ standing of HigStructure() => true | MaterialStructure() => false)
+  | _ => false
+
 (* Whether a menu opened from the library is among the open overlays *)
-fun _menu_open {count:nat} .<count>. (overlays: !layers(count)): bool =
+fun _menu_open {count:nat} .<count>. (overlays: !layers(count), standing: structure): bool =
   case+ overlays of
   | LNil() => false
-  | LCons(first, _, rest) =>
-    (case+ first of
-     | LBookMenu() => true | LLibraryMenu() => true | LCollections() => true
-     | _ => _menu_open(rest))
+  | LCons(first, _, rest) => if _over_toast(first, standing) then true else _menu_open(rest, standing)
 
 (* The open overlays changed: the scrim and the reader follow, and what
    Back has to go back from (back.bats) *)
 fn _open_set {count:nat} (overlays: layers(count)): void = let
   val () = _modality_show(overlays)
   val () = ui_banner_below_bar(_screen_open(overlays))
-  val menu = _menu_open(overlays)
+  val menu = _menu_open(overlays, structure_standing())
   val () = ui_banner_under_menu(menu)
   val () = ui_undo_under_menu(menu)
   val any = (case+ overlays of LNil() => NotShown() | LCons(_, _, _) => Shown()): shown

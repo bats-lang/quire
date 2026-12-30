@@ -96,6 +96,93 @@ implement hig_motion_rules (sheet) = let
   val sheet = close(sheet)
 in media_end(sheet) end
 
+(* Apple's structure (quire#1336, keyword: look structure; look_structure.bats
+   puts the controls, and says which page of the HIG asks for what). In
+   every look a slot and a sheet's head make no box, so what is in them is
+   laid out by the dialog, the sheet or the foot they are in, and keeps its
+   height there as that box's own children do.
+
+   Apple's: a pushed screen's bar, a sheet's head and the reading settings'
+   head are a grid of three, the title in the middle one and the sides
+   alike, so the title is in the middle of the bar as long as it fits;
+   Done is a capsule at the end of the third; a sheet's head stays at its
+   top as the rest scrolls, as Material's foot does not. A menu's Cancel
+   stands apart from its actions by a band, held at the menu's foot as the
+   actions scroll. In a compact window (Material's name for one under
+   600 px) the menu rises from the window's foot, its actions in the middle
+   of their lines (choices keep their check marks' column); a wider one
+   keeps it in the middle, as the HIG asks of an iPad's sheets.
+
+   No colour but in a proven pair: the head and Cancel are the card's. At
+   most 2000 bytes *)
+#pub fn structure_rules {left:nat | left >= 2000} (sheet: sheet(left, false, false)): [after:nat | after >= left - 2000] sheet(after, false, false)
+
+implement structure_rules (sheet) = let
+  val sheet = rule(sheet, ".slot,.mhd")
+  val sheet = lay(sheet, Display(), "contents")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, ".slot>*,.mhd>*")
+  val sheet = lay(sheet, Flex(), "none")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] :is(.mhd,.shead,.tbar)")
+  val sheet = lay(sheet, Display(), "grid")
+  val sheet = lay(sheet, GridTemplate(), "auto/minmax(min-content,1fr) minmax(0,auto) minmax(min-content,1fr)")
+  val sheet = lay(sheet, AlignItems(), "center")
+  val sheet = spaced(sheet, Gap(), SpaceSmall())
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] .mhd")
+  val sheet = lay(sheet, Position(), "sticky")
+  val sheet = lay(sheet, Top(), "0")
+  val sheet = lay(sheet, ZIndex(), "1")
+  val sheet = surf(S_fg_card | sheet, RoleText(), RoleCard())
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] :is(.mhd>.mtitle,.shead>.grow,.tbar-title)")
+  val sheet = lay(sheet, GridArea(), "1/2")
+  val sheet = lay(sheet, TextAlign(), "center")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] .shead .tabs")
+  val sheet = lay(sheet, GridArea(), "2/1/auto/4")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] .tbar>.ibtn")
+  val sheet = auto_margin(sheet, MarginRight())
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] #book-info-back::before")
+  val () = raw(sheet, "content:\"\\2039\" / \"\";margin-right:8px;")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] .done")
+  val sheet = lay(sheet, GridArea(), "1/3")
+  val sheet = auto_margin(sheet, MarginLeft())
+  val sheet = lay(sheet, BorderRadius(), "9999px")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] :is(#shelf-title,#catalogue-title)")
+  val sheet = lay(sheet, TextAlign(), "center")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] .menu>.slot>.mi")
+  val sheet = lay(sheet, Position(), "sticky")
+  val sheet = lay(sheet, Bottom(), "0")
+  val sheet = spaced(sheet, MarginTop(), SpaceSmall())
+  val sheet = pulled(sheet, MarginRight(), SpaceSmall())
+  val sheet = pulled(sheet, MarginBottom(), SpaceSmall())
+  val sheet = pulled(sheet, MarginLeft(), SpaceSmall())
+  val sheet = line(sheet, TopSide(), 8, RoleLine())
+  val sheet = lay(sheet, BorderRadius(), "0")
+  val sheet = lay(sheet, FontWeight(), "600")
+  val sheet = lay(sheet, TextAlign(), "center")
+  val sheet = close(sheet)
+  val sheet = media(sheet, "(max-width:600px)")
+  val sheet = rule(sheet, "[data-look=hig] .menu[role=menu]")
+  val sheet = lay(sheet, AlignSelf(), "flex-end")
+  val sheet = lay(sheet, Flex(), "1")
+  val sheet = lay(sheet, MaxWidth(), "none")
+  val sheet = spaced_pair(sheet, Margin(), SpaceNone(), SpaceSmall())
+  val sheet = lay(sheet, BorderRadius(), "12px 12px 0 0")
+  val sheet = close(sheet)
+  val sheet = rule(sheet, "[data-look=hig] .menu .mi:not([role=menuitemradio])")
+  val sheet = lay(sheet, JustifyContent(), "center")
+  val sheet = lay(sheet, TextAlign(), "center")
+  val sheet = close(sheet)
+in media_end(sheet) end
+
 (* What a page in Adwaita's look draws otherwise, each value as libadwaita's
    stylesheet gives it (src/stylesheet at d1067cc2, read for quire#1434):
 

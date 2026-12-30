@@ -185,6 +185,7 @@ implement adaptive_style () = let
   val sheet = lay(sheet, TouchAction(), $GT.touch_action(page_turn_axes(), false))
   val sheet = close(sheet)
   val sheet = hig_rules(E_edge_card, E_accent_card | sheet)
+  val sheet = structure_rules(sheet)
   val sheet = theme_rule(PAL5_bg(), PAL5_fg(), PAL5_muted(), PAL5_card(), PAL5_line(), PAL5_edge(),
     PAL5_bar(), PAL5_barfg(), PAL5_accent(), PAL5_accentfg(), PAL5_hl(), PAL5_barhi(),
     PAL5_banner(), PAL5_bannerfg(), PAL5_mark(), PAL5_markfg(), PAL5_danger(), PAL5_hl2(), PAL5_ruler(), H_adwaita_light |
