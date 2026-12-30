@@ -1063,7 +1063,7 @@ test('a ring lock is never read empty while its holder lives: not as it is made,
 // lock's inode or one is above it (another process took it). No step has a clock limit: each loop ends on what the filesystem answers; `late` (the first lock was no longer there to
 // replace) cannot come in the tests, where no waiter reads while the re-creation runs. The probes are removed at the end.
 const recreateSource = `
-function recreate(path, gap, at) {
+function recreate(path, gap, at, freed) {
   const before = statSync(path).ino; // the inode ext4 gives again once it is the lowest free one (tmpfs never does: it numbers new inodes in order)
   const text = readFileSync(path, 'utf8'); // the same content, so the content alone does not tell the two locks apart
   const first = () => { try { return statSync(path).ino === before && readFileSync(path, 'utf8') === text; } catch (gone) { return false; } };
@@ -1077,6 +1077,7 @@ function recreate(path, gap, at) {
   let misses = 0;
   if (first()) {
     writeFileSync(path + '.next', text); gap(); renameSync(path + '.next', path); // the first lock's inode is free from here, and the lowest free one
+    freed(before);
     outcome = 'lost';
     for (let found = 0; found < before;) {
       const name = path + '.probe' + probes.length;
@@ -1090,7 +1091,18 @@ function recreate(path, gap, at) {
 }
 `;
 const recreateWithin = new Function('require', `const { writeFileSync, unlinkSync, renameSync, statSync, readFileSync } = require('node:fs'); ${recreateSource} return recreate;`)(createRequire(import.meta.url));
-const productionRecreate = (path, gap) => recreateWithin(path, gap, Date.now());
+const productionRecreate = (path, gap, freed = () => {}) => recreateWithin(path, gap, Date.now(), freed);
+// Another process of the machine that makes files as the first lock's inode is freed, until it has been given that inode or one above it, and keeps them: on ext4 it
+// takes the freed inode every time (ring lock, #1613; CI's run 52727213653 had such a process by chance).
+const takeInode = (path) => (inode) => {
+  const taker = spawnSync(process.execPath, ['-e', `
+    const { writeFileSync, statSync } = require('node:fs');
+    const [path, inode] = process.argv.slice(1);
+    let made = 0;
+    do { writeFileSync(path + '.taken' + made, ''); made += 1; } while (statSync(path + '.taken' + (made - 1)).ino < Number(inode));
+  `, path, String(inode)], { encoding: 'utf8' });
+  if (taker.status !== 0) throw new Error(`the process that takes the inode ended with ${taker.status}: ${taker.stderr}`);
+};
 // The step the holder had before (ring lock): the lock removed, then made again with an exclusive create, so the path is free between the two.
 const unlinkThenCreate = (path, gap) => {
   const text = readFileSync(path, 'utf8');
@@ -1127,7 +1139,7 @@ const playAgainstWaiter = (dir, steps, limits) => {
       const [, action, content] = steps.shift();
       if (action === 'write') writeFileSync(path, content.replace('NOW', `${new Date(clock).toISOString()} ${process.pid}\n`), content.startsWith('NEW') ? { flag: 'wx' } : {});
       else if (action === 'swap') { writeFileSync(path + '.next', content); renameSync(path + '.next', path); }
-      else if (action === 'recreate') { const made = productionRecreate(path, () => {}); played.reused = made.outcome; played.probes = `${made.probes} probes kept, ${made.misses} of them after the lock was replaced`; }
+      else if (action === 'recreate') { const made = productionRecreate(path, () => {}, takeInode(path)); played.reused = made.outcome; played.probes = `${made.probes} probes kept, ${made.misses} of them after the lock was replaced`; }
       else unlinkSync(path);
     }
   };
@@ -1180,7 +1192,7 @@ test('a ring lock re-created with the same inode and still unreadable when the f
   const dir = testInfo.outputPath('recreated');
   mkdirSync(dir, { recursive: true });
   // the first holder's lock is unreadable and stays so; another holder removes it and makes its own at once (the same inode and content), which is unreadable
-  // until its write: past the first lock's window, within its own
+  // until its write: past the first lock's window, within its own. Another process takes the first lock's inode as it is freed (#1613)
   const ran = playAgainstWaiter(dir, [
     [0, 'write', 'NEW'], [RECREATED_AT_MS, 'recreate'],
     [RECREATED_AT_MS + RECREATED_VALID_AFTER_MS, 'write', 'NOW'], [RECREATED_GIVEN_BACK_AT_MS, 'unlink'],
