@@ -94,7 +94,7 @@ export const LOCK_UNREADABLE_MS = 500;
 // Which lock a read was of: its inode, the nanosecond its file was born and its content. An inode number is reused at once by ext4 (not by tmpfs),
 // so a lock re-created in a removed lock's place has the same inode and, while it is still empty, the same content; its birth is new.
 // The birth is only compared for equality, never against the clock (ring lock, unreadable lock; #870).
-const lockIdentity = (path) => { const found = statSync(path, { bigint: true }); return `${found.ino}:${found.birthtimeNs}:${readFileSync(path, 'utf8')}`; };
+const lockIdentity = (path, stat) => { const found = stat(path, { bigint: true }); return `${found.ino}:${found.birthtimeNs}:${readFileSync(path, 'utf8')}`; };
 // clock: the pause of the lock's retry, a few ms: a thread of the capture runs as root outside any test
 const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
@@ -109,19 +109,19 @@ const lockText = () => `${new Date().toISOString()} ${process.pid}\n`;
  * directory is gone: nothing to take turns over). `state` is the waiter's memory across tries: the text of the lock it saw last (`holder`) and
  * the unreadable lock whose window is running.
  */
-function tryLock(path, state, stale, now, write) {
+function tryLock(path, state, stale, now, write, stat) {
   const mine = privateLock(path);
   try { write(mine, lockText()); linkSync(mine, path); return 'taken'; } catch (error) {
     if (!error || error.code !== 'EEXIST') return 'gone';
     let at = Number.NaN;
     let seen = null; // which lock this read was of (lockIdentity); null when the lock is gone
-    try { seen = lockIdentity(path); state.holder = readFileSync(path, 'utf8').trim(); at = Date.parse(state.holder.split(/\s/)[0]); } catch (gone) { /* it was given back meanwhile */ }
+    try { seen = lockIdentity(path, stat); state.holder = readFileSync(path, 'utf8').trim(); at = Date.parse(state.holder.split(/\s/)[0]); } catch (gone) { /* it was given back meanwhile */ }
     // ring lock: unreadable lock. The timer belongs to one observed lock: a lock that is gone, valid, or another file or content restarts it
     if (seen === null || !Number.isNaN(at)) { state.unreadableSince = 0; state.unreadableSeen = null; } else if (seen !== state.unreadableSeen) { state.unreadableSince = now(); state.unreadableSeen = seen; }
     const unreadable = seen !== null && Number.isNaN(at);
     let dead = unreadable ? now() - state.unreadableSince >= LOCK_UNREADABLE_MS : seen !== null && now() - at > stale;
     // looked at once more just before it is taken down, so a lock replaced since the read is not the one unlinked
-    if (dead) { try { dead = lockIdentity(path) === seen; } catch (gone) { dead = false; } }
+    if (dead) { try { dead = lockIdentity(path, stat) === seen; } catch (gone) { dead = false; } }
     if (dead) { attempt('unlock', () => unlinkSync(path)); return 'again'; }
     return 'wait';
   } finally { attempt('private', () => unlinkSync(mine)); }
@@ -136,14 +136,15 @@ const freshState = () => ({ holder: '', unreadableSince: 0, unreadableSeen: null
  * `now` is the clock the limits and the unreadable lock's window are read on, and `pause(ms)` the wait between two tries: a test gives both, so
  * another holder's steps run between the waiter's reads at the times it names, whenever its process is scheduled (ring lock, #1373).
  * `write` puts a lock's text into a file (`writeFileSync`); a test's stand-in stops half way, where a stalled disk holds the real one (#1386).
+ * `stat` is what a lock's identity is read with (`statSync`); a test's stand-in gives two locks one inode, which only the file system could (#1613).
  */
-export function withRingLock(dir, action, { stale = LOCK_STALE_MS, now = Date.now, pause = nap, write = writeFileSync } = {}) {
+export function withRingLock(dir, action, { stale = LOCK_STALE_MS, now = Date.now, pause = nap, write = writeFileSync, stat = statSync } = {}) {
   if (!dir) return action();
   const path = `${dir}/${LOCK_NAME}`;
   const state = freshState();
   let locked = false;
   while (!locked) {
-    const step = tryLock(path, state, stale, now, write);
+    const step = tryLock(path, state, stale, now, write, stat);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
     else if (step === 'wait') pause(2);
@@ -162,7 +163,7 @@ export async function withRingLockAsync(dir, action, { stale = LOCK_STALE_MS, wr
   const state = freshState();
   let locked = false;
   while (!locked) {
-    const step = tryLock(path, state, stale, Date.now, write);
+    const step = tryLock(path, state, stale, Date.now, write, statSync);
     if (step === 'taken') locked = true;
     else if (step === 'gone') break;
     // clock: the 2 ms pause between two tries of the ring lock (the import above)
