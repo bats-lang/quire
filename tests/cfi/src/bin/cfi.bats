@@ -916,10 +916,56 @@ fn check_soft_hyphens (): void = let
   val () = emit(doc, 173)
   val () = emit_text(doc, "op&#173;er", 10, 0)
   val stop = !_doc_len
-  val () = emit_text(doc, " x</p></body></html>", 20, 0)
+  val () = emit_text(doc, "&#32;x</p></body></html>", 24, 0)
   val @(doc_frozen, data) = $A.freeze<byte>(doc)
   val nodes = xhtml_parse(data, 4096)
   val () = check_quote(data, nodes, start, "cooper", 6, TextKind(), stop, "quotes: soft hyphens are passed")
+  val () = check_quote_range(data, nodes, start, start + 4, "co", 2, TextKind(), start + 2, "quotes: a soft hyphen before the second end is no other text")
+  val () = check_quote_range(data, nodes, start, start + 12, "coop", 4, TextKind(), start + 6, "quotes: a soft hyphen written as a reference before the second end is none either")
+  val () = check_quote_range(data, nodes, start, stop + 5, "cooper", 6, TextKind(), stop, "quotes: nor is white space written as a reference")
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in end
+
+(* A pre's texts as crengine keeps them (keyword cfi-import, #1487): the line end right after its tag is dropped, a tab is spaces to
+   the next multiple of 8 columns, a line starts in column 1 and a carriage return before a line feed is none. The first pre is a
+   line feed, a tab, "ab", a tab, "c", a line feed, a tab and "d": 7 spaces, "ab", 6 spaces, "c", a line feed, 7 spaces and "d" *)
+fn check_pre_texts (): void = let
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, "<html><body><pre>\n", 18, 0)
+  val tabbed = !_doc_len
+  val () = emit(doc, 9)
+  val () = emit_text(doc, "ab", 2, 0)
+  val () = emit(doc, 9)
+  val () = emit_text(doc, "c\n", 2, 0)
+  val () = emit(doc, 9)
+  val () = emit_text(doc, "d</pre><pre>", 12, 0)
+  val () = emit(doc, 13)
+  val () = emit_text(doc, "\na", 2, 0)
+  val () = emit(doc, 13)
+  val () = emit_text(doc, "\n", 1, 0)
+  val returned = !_doc_len
+  val () = emit_text(doc, "b</pre><pre><b>\n", 16, 0)
+  val inner = !_doc_len
+  val () = emit_text(doc, "x</b>\n", 6, 0)
+  val later = !_doc_len
+  val () = emit_text(doc, "y</pre><pre>&#10;", 17, 0)
+  val referred = !_doc_len
+  val () = emit_text(doc, "z</pre></body></html>", 21, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre/text().0", 38, TextKind(), tabbed, "xpointers: the line feed right after a pre's tag is dropped")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre.0", 31, TextKind(), tabbed, "xpointers: a pre's first child starts after that line feed")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre/text().7", 38, TextKind(), tabbed + 1, "xpointers: a tab where a line starts is 7 spaces")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre/text().15", 39, TextKind(), tabbed + 4, "xpointers: a tab is spaces to the next multiple of 8 columns")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre/text().24", 39, TextKind(), tabbed + 7, "xpointers: a line end starts the columns again")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre/text().26", 39, NoPlaceKind(), 0, "xpointers: past the end of a text with tabs")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre[2]/text().2", 41, TextKind(), returned, "xpointers: a carriage return and a line feed are one character, and none right after a pre's tag")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre[3]/b/text().1", 43, TextKind(), inner, "xpointers: the line feed of an element inside a pre counts")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre[3]/text().1", 41, TextKind(), later, "xpointers: so does the line feed of a pre's later text")
+  val () = check_pointer(data, nodes, "/body/DocFragment[5]/body/pre[4]/text().0", 41, TextKind(), referred, "xpointers: a line feed written as a reference is dropped too")
   val () = $X.free_nodes(nodes)
   val () = $A.drop<byte>(doc_frozen, data)
   val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
@@ -1068,6 +1114,7 @@ implement main0 () = let
   val () = check_koreader()
   val () = check_pointers()
   val () = check_soft_hyphens()
+  val () = check_pre_texts()
   val () = check_long_texts()
   val () = check_astral()
   val () = check_escapes()

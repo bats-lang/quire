@@ -992,15 +992,35 @@ fn _piece_end {l:agz}{n:pos}{limit:nat | limit <= n}{from:nat | from < limit}
   | ~WindowFull(stop) => _last_break(data, from, stop, stop)
   | ~WindowEnds() => limit
 
-(* Which of crengine's texts of one text of the source was looked for: data[start, stop), or none of them, how many more to pass
-   and whether what follows is at the start of a block *)
+(* The characters crengine drops at the start of the text data[from, limit), the first child of a pre when opening: its line end,
+   written as it is or as a reference to a line feed (lvtinydom.cpp's _stripLeadingNewlineChar, as HTML has it) *)
+fn _dropped_at_opening {l:agz}{n:pos}{limit:nat | limit <= n}{from:nat | from < limit}
+  (data: !$A.borrow(byte, l, n), limit: int limit, from: int from, opening: bool): Nat =
+  if ~opening then 0
+  else let
+    val c = _byte(data, from)
+  in
+    if c = 10 || c = 13 then 1
+    else if c = 38 then let
+      val stop = _reference_end(data, limit, from, 0)
+      val out = $A.alloc<byte>(34)
+      val decoded_len = decode_text(data, from, stop - from, out)
+      val first = byte2int0($A.get<byte>(out, 0))
+      val () = $A.free<byte>(out)
+    in if decoded_len <> 1 then 0 else if first = 10 then 1 else 0 end
+    else 0
+  end
+
+(* Which of crengine's texts of one text of the source was looked for: data[start, stop) and how many characters crengine drops
+   at its start, or none of them, how many more to pass and whether what follows is at the start of a block *)
 datavtype piece_found(n:int) =
-  | {start,stop:nat | start <= stop; stop <= n} PieceAt(n) of (int start, int stop)
+  | {start,stop:nat | start <= stop; stop <= n} PieceAt(n) of (int start, int stop, Nat)
   | PiecesPassed(n) of (Nat, bool)
 
-(* Text number index (from 0) of those crengine makes of data[from, limit), a text of the source followed by rest, and keeps *)
+(* Text number index (from 0) of those crengine makes of data[from, limit), a text of the source followed by rest, and keeps.
+   opening: it is the first child of a pre *)
 fun _piece_of {l:agz}{n:pos}{size:nat}{limit:nat | limit <= n}{from:nat | from <= limit} .<limit - from>.
-  (data: !$A.borrow(byte, l, n), rest: !$X.xml_node_list(n, size), limit: int limit, from: int from, index: Nat, at_edge: bool, pre: bool): piece_found(n) =
+  (data: !$A.borrow(byte, l, n), rest: !$X.xml_node_list(n, size), limit: int limit, from: int from, index: Nat, at_edge: bool, pre: bool, opening: bool): piece_found(n) =
   if from >= limit then PiecesPassed(index, at_edge)
   else let
     val stop = _piece_end(data, limit, from)
@@ -1009,9 +1029,9 @@ fun _piece_of {l:agz}{n:pos}{size:nat}{limit:nat | limit <= n}{from:nat | from <
       else if at_edge then ~_only_space(data, stop, from)
       else true): bool
   in
-    if ~kept then _piece_of(data, rest, limit, stop, index, at_edge, pre)
-    else if index <= 0 then PieceAt(from, stop)
-    else _piece_of(data, rest, limit, stop, index - 1, false, pre)
+    if ~kept then _piece_of(data, rest, limit, stop, index, at_edge, pre, false)
+    else if index <= 0 then PieceAt(from, stop, _dropped_at_opening(data, stop, from, opening))
+    else _piece_of(data, rest, limit, stop, index - 1, false, pre, false)
   end
 
 (* The code points of the UTF-8 bytes out[at, until) *)
@@ -1042,21 +1062,70 @@ in
   in @(stop, 1) end
 end
 
-(* The byte position in data[from, limit] after target code points, points so far, a run of white space being one (in a pre,
-   each its own), or UnitsEnded when the text ends first. in_space: the byte before from was white space, so more of the run is
-   passed *)
+(* The byte position in data[from, limit] after target code points, points so far, a run of white space being one, or UnitsEnded
+   when the text ends first. in_space: the byte before from was white space, so more of the run is passed *)
 fun _position_of_points {l:agz}{n:pos}{limit:nat | limit <= n}{from:nat | from <= limit} .<limit - from>.
-  (data: !$A.borrow(byte, l, n), limit: int limit, from: int from, points: Nat, target: Nat, pre: bool, in_space: bool): units_position(limit) =
+  (data: !$A.borrow(byte, l, n), limit: int limit, from: int from, points: Nat, target: Nat, in_space: bool): units_position(limit) =
   if from >= limit then (if points >= target then UnitsAt(from) else UnitsEnded())
   else let
-    val space = (if pre then false else _is_space(_byte(data, from))): bool
+    val space = _is_space(_byte(data, from))
   in
-    if (if space then in_space else false) then _position_of_points(data, limit, from + 1, points, target, pre, true)
+    if (if space then in_space else false) then _position_of_points(data, limit, from + 1, points, target, true)
     else if points >= target then UnitsAt(from)
     else let
       val @(stop, step_points) = _point_step(data, limit, from)
-    in _position_of_points(data, limit, stop, points + step_points, target, pre, space) end
+    in _position_of_points(data, limit, stop, points + step_points, target, space) end
   end
+
+(* The column (modulo 8) count characters on from column *)
+fun _columns_on {count:nat}{column:nat | column < 8} .<count>. (column: int column, count: int count): [after:nat | after < 8] int after =
+  if count <= 0 then column
+  else if column >= 7 then _columns_on(0, count - 1)
+  else _columns_on(column + 1, count - 1)
+
+(* One step of a pre's text data[from, limit), as _point_step, counted as crengine keeps it, and the column (modulo 8) after it:
+   a tab is spaces to the next multiple of 8 columns, and the character after a line end is in column 1, not 0 (ExpandTabs,
+   crengine/src/lvxml.cpp); of a carriage return and a line feed only the line feed is kept (PreProcessXmlString). after_line_end:
+   the character before from was a line end written as it is *)
+fn _pre_step {l:agz}{n:pos}{limit:nat | limit <= n}{from:nat | from < limit}{column:nat | column < 8}
+  (data: !$A.borrow(byte, l, n), limit: int limit, from: int from, column: int column, after_line_end: bool)
+  : [stop,after:int | from < stop; stop <= limit; 0 <= after; after < 8] @(int stop, Nat, int after) = let
+  val lead = _byte(data, from)
+in
+  if lead = 9 then @(from + 1, 8 - column, 0)
+  else if lead = 10 then @(from + 1, 1, 1)
+  else if lead = 13 then
+    (if after_line_end then @(from + 1, 0, column)
+     else if from + 1 >= limit then @(from + 1, 1, 1)
+     else if _byte(data, from + 1) = 10 then @(from + 1, 0, column)
+     else @(from + 1, 1, 1))
+  else if lead = 38 then let
+    val stop = _reference_end(data, limit, from, 0)
+    val out = $A.alloc<byte>(34)
+    val decoded_len = decode_text(data, from, stop - from, out)
+    val points = _points_of_decoded(out, decoded_len, 0, 0)
+    val first = (if decoded_len = 1 then byte2int0($A.get<byte>(out, 0)) else 0): int
+    val () = $A.free<byte>(out)
+  in
+    if first = 9 then @(stop, 8 - column, 0)
+    else if first = 10 || first = 13 then @(stop, 1, 1)
+    else @(stop, points, _columns_on(column, points))
+  end
+  else let
+    val width = _char_width(lead)
+    val stop = (if from + width <= limit then from + width else limit): [s:int | from < s; s <= limit] int s
+  in @(stop, 1, _columns_on(column, 1)) end
+end
+
+(* _position_of_points in a pre, where each white space counts (a target inside a tab's spaces is the tab's end) *)
+fun _position_in_pre {l:agz}{n:pos}{limit:nat | limit <= n}{from:nat | from <= limit}{column:nat | column < 8} .<limit - from>.
+  (data: !$A.borrow(byte, l, n), limit: int limit, from: int from, points: Nat, target: Nat, column: int column, after_line_end: bool): units_position(limit) =
+  if points >= target then UnitsAt(from)
+  else if from >= limit then UnitsEnded()
+  else let
+    val lead = _byte(data, from)
+    val @(stop, step_points, after) = _pre_step(data, limit, from, column, after_line_end)
+  in _position_in_pre(data, limit, stop, points + step_points, target, after, lead = 10 || lead = 13) end
 
 (* The end of the name at pointer[at, until): its first '[', '/' or '.' *)
 fun _pointer_name_end {cl:agz}{cn:pos}{until:nat | until <= cn}{at:nat | at <= until} .<until - at>.
@@ -1084,67 +1153,77 @@ in
   else @(name_end, 1, name_end)
 end
 
+(* The place after points characters of the text data[offset, offset + text_len) as crengine keeps it, without the dropped ones at
+   its start *)
+fn _piece_place {l:agz}{n:pos}{offset,text_len:nat | offset + text_len <= n}
+  (data: !$A.borrow(byte, l, n), offset: int offset, text_len: int text_len, dropped: Nat, points: Nat, pre: bool): cfi_place = let
+  val found = (if pre then _position_in_pre(data, offset + text_len, offset, 0, points + dropped, 0, false)
+    else _position_of_points(data, offset + text_len, offset, 0, points, false)): units_position(offset + text_len)
+in
+  case+ found of
+  | ~UnitsAt(position) => CfiText(position)
+  | ~UnitsEnded() => CfiNoPlace()
+end
+
 (* Child number index (from 0) of the element self, whose children are nodes, as crengine keeps them: a text's start or an
-   element; the element itself when it has no such child (as crengine's own CFI of that place) *)
+   element; the element itself when it has no such child (as crengine's own CFI of that place).
+   opening: nodes are all the children of a pre *)
 fun _pointer_child {l:agz}{n:pos}{size:nat} .<size>.
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), self: Int, index: Nat, at_edge: bool, pre: bool): cfi_place =
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), self: Int, index: Nat, at_edge: bool, pre: bool, opening: bool): cfi_place =
   case+ nodes of
   | $X.xml_nodes_nil() => CfiElement(self)
   | $X.xml_nodes_cons(node, rest) =>
     (case+ node of
      | $X.xml_text(offset, text_len) =>
-       (case+ _piece_of(data, rest, offset + text_len, offset, index, at_edge, pre) of
-        | ~PieceAt(start, _) => CfiText(start)
-        | ~PiecesPassed(left, edge) => _pointer_child(data, rest, self, left, edge, pre))
+       (case+ _piece_of(data, rest, offset + text_len, offset, index, at_edge, pre, opening) of
+        | ~PieceAt(start, stop, dropped) => _piece_place(data, start, stop - start, dropped, 0, pre)
+        | ~PiecesPassed(left, edge) => _pointer_child(data, rest, self, left, edge, pre, false))
      | $X.xml_element(name_offset, name_len, _, _) =>
        if index <= 0 then CfiElement(name_offset)
-       else _pointer_child(data, rest, self, index - 1, _is_block(data, name_offset, name_len), pre))
+       else _pointer_child(data, rest, self, index - 1, _is_block(data, name_offset, name_len), pre, false))
 
 (* The place in the text data[offset, offset + text_len) that the end of the pointer, pointer[after, until), says: ".offset",
    or nothing, its start *)
 fn _pointer_point {l:agz}{n:pos}{cl:agz}{cn:pos}{offset,text_len:nat | offset + text_len <= n}{until:nat | until <= cn}{after:nat | after <= until}
-  (data: !$A.borrow(byte, l, n), offset: int offset, text_len: int text_len, pre: bool, pointer: !$A.borrow(byte, cl, cn), until: int until, after: int after): cfi_place =
-  if after >= until then CfiText(offset)
+  (data: !$A.borrow(byte, l, n), offset: int offset, text_len: int text_len, dropped: Nat, pre: bool, pointer: !$A.borrow(byte, cl, cn), until: int until, after: int after): cfi_place =
+  if after >= until then _piece_place(data, offset, text_len, dropped, 0, pre)
   else if _byte(pointer, after) <> 46 then CfiNoPlace()
   else let
     val @(points, stop) = _number(pointer, until, after + 1, 0)
   in
     if stop < until then CfiNoPlace()
-    else
-      (case+ _position_of_points(data, offset + text_len, offset, 0, points, pre, false) of
-       | ~UnitsAt(position) => CfiText(position)
-       | ~UnitsEnded() => CfiNoPlace())
+    else _piece_place(data, offset, text_len, dropped, points, pre)
   end
 
-(* Text number index (from 0) of nodes, as crengine keeps them, and the place in it *)
+(* Text number index (from 0) of nodes, as crengine keeps them, and the place in it. opening: nodes are all the children of a pre *)
 fun _pointer_text {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{after:nat | after <= until} .<size>.
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), index: Nat, at_edge: bool, pre: bool,
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), index: Nat, at_edge: bool, pre: bool, opening: bool,
    pointer: !$A.borrow(byte, cl, cn), until: int until, after: int after): cfi_place =
   case+ nodes of
   | $X.xml_nodes_nil() => CfiNoPlace()
   | $X.xml_nodes_cons(node, rest) =>
     (case+ node of
      | $X.xml_text(offset, text_len) =>
-       (case+ _piece_of(data, rest, offset + text_len, offset, index, at_edge, pre) of
-        | ~PieceAt(start, stop) => _pointer_point(data, start, stop - start, pre, pointer, until, after)
-        | ~PiecesPassed(left, edge) => _pointer_text(data, rest, left, edge, pre, pointer, until, after))
+       (case+ _piece_of(data, rest, offset + text_len, offset, index, at_edge, pre, opening) of
+        | ~PieceAt(start, stop, dropped) => _pointer_point(data, start, stop - start, dropped, pre, pointer, until, after)
+        | ~PiecesPassed(left, edge) => _pointer_text(data, rest, left, edge, pre, false, pointer, until, after))
      | $X.xml_element(name_offset, name_len, _, _) =>
-       _pointer_text(data, rest, index, _is_block(data, name_offset, name_len), pre, pointer, until, after))
+       _pointer_text(data, rest, index, _is_block(data, name_offset, name_len), pre, false, pointer, until, after))
 
-(* The steps pointer[at, until) from the element self, whose children are nodes *)
+(* The steps pointer[at, until) from the element self, whose children are nodes. pre: it is in a pre, or one; opening: it is one *)
 fun _pointer_in {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{at:nat | at <= until} .<until - at, 1, size>.
-  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), self: Int, block: bool, pre: bool,
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), self: Int, block: bool, pre: bool, opening: bool,
    pointer: !$A.borrow(byte, cl, cn), until: int until, at: int at): cfi_place =
   if at >= until then CfiElement(self)
   else let val c = _byte(pointer, at) in
     if c = 46 then let
       val @(index, stop) = _number(pointer, until, at + 1, 0)
-    in if stop < until then CfiNoPlace() else _pointer_child(data, nodes, self, index, block, pre) end
+    in if stop < until then CfiNoPlace() else _pointer_child(data, nodes, self, index, block, pre, opening) end
     else if c = 47 then let
       val @(name_end, index, after) = _pointer_step(pointer, until, at)
     in
       if index <= 0 then CfiNoPlace()
-      else if _name_is(pointer, at + 1, name_end - at - 1, "text()") then _pointer_text(data, nodes, index - 1, block, pre, pointer, until, after)
+      else if _name_is(pointer, at + 1, name_end - at - 1, "text()") then _pointer_text(data, nodes, index - 1, block, pre, opening, pointer, until, after)
       else _pointer_element(data, nodes, index, pre, pointer, until, at, name_end, after)
     end
     else CfiNoPlace()
@@ -1167,10 +1246,11 @@ and _pointer_element {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until 
          else if index > 1 then _pointer_element(data, rest, index - 1, pre, pointer, until, at, name_end, after)
          else let
            val block = _is_block(data, name_offset, name_len)
-           val inside_pre = (if pre then true else _name_is(data, name_offset, name_len, "pre")): bool
+           val opening = _name_is(data, name_offset, name_len, "pre")
+           val inside_pre = (if pre then true else opening): bool
          in
-           if after < until then _pointer_in(data, children, name_offset, block, inside_pre, pointer, until, after)
-           else if _name_is(data, name_offset, name_len, "body") then _pointer_child(data, children, name_offset, 0, block, inside_pre)
+           if after < until then _pointer_in(data, children, name_offset, block, inside_pre, opening, pointer, until, after)
+           else if _name_is(data, name_offset, name_len, "body") then _pointer_child(data, children, name_offset, 0, block, inside_pre, false)
            else CfiElement(name_offset)
          end
        end)
@@ -1183,7 +1263,7 @@ fun _pointer_body {l:agz}{n:pos}{size:nat} .<size>. (data: !$A.borrow(byte, l, n
     (case+ node of
      | $X.xml_text(_, _) => _pointer_body(data, rest)
      | $X.xml_element(name_offset, name_len, _, children) =>
-       if _name_is(data, name_offset, name_len, "body") then _pointer_child(data, children, name_offset, 0, true, false)
+       if _name_is(data, name_offset, name_len, "body") then _pointer_child(data, children, name_offset, 0, true, false, false)
        else _pointer_body(data, rest))
 
 (* The steps pointer[after, until) past the DocFragment, from the document element, which it stands for *)
@@ -1196,7 +1276,7 @@ fun _pointer_root {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= 
      | $X.xml_text(_, _) => _pointer_root(data, rest, pointer, until, after)
      | $X.xml_element(name_offset, _, _, children) =>
        if after >= until then _pointer_body(data, children)
-       else if _byte(pointer, after) = 47 then _pointer_in(data, children, name_offset, true, false, pointer, until, after)
+       else if _byte(pointer, after) = 47 then _pointer_in(data, children, name_offset, true, false, false, pointer, until, after)
        else _pointer_body(data, children))
 
 (* The spine item the xpointer pointer[start, stop) names, as the step a CFI has for it ("/body/DocFragment[N]" is "/6/2N"), and
@@ -1345,7 +1425,33 @@ in
      | ~QuoteDiffers() => CfiNoPlace())
 end
 
-(* Whether the texts of nodes hold nothing but white space between the positions from and finish *)
+(* Whether the reference's text out[i, len) is white space alone *)
+fun _decoded_space {l:agz}{size:pos}{len:nat | len <= size}{i:nat | i <= len} .<len - i>. (out: !$A.arr(byte, l, size), len: int len, i: int i): bool =
+  if i >= len then true
+  else if _is_space(byte2int0($A.get<byte>(out, i))) then _decoded_space(out, len, i + 1)
+  else false
+
+(* Whether data[at, limit) holds nothing but what _quote_text passes: white space and soft hyphens, as they are or as references *)
+fun _blank_text {l:agz}{n:pos}{limit:nat | limit <= n}{at:nat | at <= limit} .<limit - at>.
+  (data: !$A.borrow(byte, l, n), limit: int limit, at: int at): bool =
+  if at >= limit then true
+  else let
+    val c = _byte(data, at)
+    val past_hyphen = _past_soft_hyphen(data, limit, at)
+  in
+    if _is_space(c) then _blank_text(data, limit, at + 1)
+    else if past_hyphen > at then _blank_text(data, limit, past_hyphen)
+    else if c = 38 then let
+      val stop = _reference_end(data, limit, at, 0)
+      val out = $A.alloc<byte>(34)
+      val decoded_len = decode_text(data, at, stop - at, out)
+      val blank = (if _soft_hyphen_decoded(out, decoded_len) then true else _decoded_space(out, decoded_len, 0)): bool
+      val () = $A.free<byte>(out)
+    in if blank then _blank_text(data, limit, stop) else false end
+    else false
+  end
+
+(* Whether the texts of nodes hold nothing but white space and soft hyphens between the positions from and finish *)
 fun _blank_nodes {l:agz}{n:pos}{size:nat}{from,finish:nat} .<size, 1>.
   (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), from: int from, finish: int finish): bool =
   case+ nodes of
@@ -1358,12 +1464,12 @@ and _blank_node {l:agz}{n:pos}{size:pos}{from,finish:nat} .<size, 0>.
   | $X.xml_text(offset, text_len) => let
       val stop = (if finish < offset + text_len then finish else offset + text_len): [s:nat | s <= n] int s
       val start = (if from > offset then from else offset): Nat
-    in if start >= stop then true else _only_space(data, stop, start) end
+    in if start >= stop then true else _blank_text(data, stop, start) end
   | $X.xml_element(_, _, _, children) => _blank_nodes(data, children, from, finish)
 
 (* The end of a highlight whose ends its file gives, the positions from and finish of the chapter, and whose text is
-   quote[start, until): CfiText of the text's end when the text between them is the quote, white space aside, or CfiNoPlace when
-   it is another (the places were counted otherwise, or the text was edited), or there is no quote *)
+   quote[start, until): CfiText of the text's end when the text between them is the quote, white space and soft hyphens
+   aside, or CfiNoPlace when it is another (the places were counted otherwise, or the text was edited), or there is no quote *)
 #pub fn quote_range_end {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{from,finish:nat}{until:nat | until <= cn}{start:nat | start <= until}
   (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), from: int from, finish: int finish, quote: !$A.borrow(byte, cl, cn), until: int until, start: int start): cfi_place
 
