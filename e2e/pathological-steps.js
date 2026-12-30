@@ -136,14 +136,15 @@ export const screens = async (page) => {
 /** Waits for the page's layout to hold still: the app has no short timer left
     (a chapter's pages are counted again as it is shown, by a chain of timers,
     for 3 s, and each count is made once the one before has ended), and the
-    place and count are the same a frame later */
+    place and count are the same a frame later. Each wait ends by that event,
+    the test's timeout its only bound (quire#1518) */
 export async function settled(page) {
-  await timersDrained(page, { timeout: 30000 });
+  await timersDrained(page, { timeout: 0 });
   await expect.poll(async () => {
     const first = (await indicator(page).textContent()).trim();
     await framesPassed(page);
     return first === (await indicator(page).textContent()).trim();
-  }, { timeout: 30000 }).toBe(true);
+  }, { timeout: 0 }).toBe(true);
 }
 
 export const searchPanel = page => dialog(page, 'Search in book');
