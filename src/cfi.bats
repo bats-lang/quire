@@ -890,68 +890,59 @@ fun _same_name {l:agz}{n:pos}{cl:agz}{cn:pos}{offset,at,len:nat | offset + len <
 
 fn _is_space (c: int): bool = c = 32 || c = 9 || c = 10 || c = 13
 
-(* Whether an element is a block, by its name, as crengine's own table has it (include/fb2def.h): white space at its start is no text *)
+(* The names of the elements crengine makes blocks, and of those it makes inline blocks: every element of its table (include/fb2def.h,
+   the defaults of include/dtddef.h) as the rules of cr3gui/data/html5.css and epub.css for a bare name change it, at koreader/crengine
+   1243d3359bcacb99f8ed1d57e86b67a1d3ff98c3; not here: its own boxes, and the elements it hides or keeps inline *)
+#define FLOW_BLOCKS "html body hr form pre blockquote div h1 h2 h3 h4 h5 h6 p output section ol ul li dl dt dd"
+#define TABLE_BLOCKS "table caption colgroup col thead tbody tfoot tr th td"
+#define PAGE_BLOCKS "address article aside canvas fieldset figcaption figure footer header hgroup legend main nav noscript video center dir menu multicol noframes search listing textarea plaintext xmp"
+#define WIDGET_BLOCKS "details dialog summary frame frameset iframe select applet optgroup map track keygen audio source"
+#define FB2_BLOCKS "FictionBook annotation author coverpage epigraph part poem stanza city date email history id isbn keywords lang nickname publisher sequence subtitle v version year"
+#define FB2_DASHED_BLOCKS "document-info empty-line publish-info src-title-info title-info book-name book-title custom-info home-page program-used src-lang src-ocr src-url text-author"
+#define INLINE_BLOCKS "button marquee input"
+(* Those of the blocks whose white space crengine keeps, as a pre's *)
+#define PRE_LIKE_BLOCKS "listing textarea plaintext xmp"
+
+(* Past the first space of names[at, m), or m when it has none *)
+fun _next_name {m:nat}{at:nat | at < m} .<m - at>. (names: string m, m: int m, at: int at): [next:int | at < next; next <= m] int next =
+  if $AR.byte_of_char(string_get_at(names, at)) = 32 then at + 1
+  else if at + 1 >= m then m
+  else _next_name(names, m, at + 1)
+
+(* Whether names[at + i, at + name_len) is data[offset + i, offset + name_len), and a space or the end of names follows it *)
+fun _name_at {l:agz}{n:pos}{m:nat}{offset,name_len:nat | offset + name_len <= n}{at:nat | at + name_len <= m}{i:nat | i <= name_len} .<name_len - i>.
+  (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len, names: string m, m: int m, at: int at, i: int i): bool =
+  if i >= name_len then
+    (if at + name_len >= m then true else $AR.byte_of_char(string_get_at(names, at + name_len)) = 32)
+  else if _byte(data, offset + i) <> $AR.byte_of_char(string_get_at(names, at + i)) then false
+  else _name_at(data, offset, name_len, names, m, at, i + 1)
+
+fun _name_from {l:agz}{n:pos}{m:nat}{offset,name_len:nat | offset + name_len <= n}{at:nat | at <= m} .<m - at>.
+  (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len, names: string m, m: int m, at: int at): bool =
+  if at + name_len > m then false
+  else if _name_at(data, offset, name_len, names, m, at, 0) then true
+  else if at >= m then false
+  else _name_from(data, offset, name_len, names, m, _next_name(names, m, at))
+
+(* Whether the name data[offset, offset + name_len) is one of names, which a space parts *)
+fn _name_among {l:agz}{n:pos}{m:nat}{offset,name_len:nat | offset + name_len <= n}
+  (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len, names: string m): bool =
+  _name_from(data, offset, name_len, names, g1u2i(string1_length(names)), 0)
+
+(* Whether an element is a block, by its name: white space beside it is no text *)
 fn _is_block {l:agz}{n:pos}{offset,name_len:nat | offset + name_len <= n}
   (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len): bool =
-  if _name_is(data, offset, name_len, "p") then true
-  else if _name_is(data, offset, name_len, "div") then true
-  else if _name_is(data, offset, name_len, "h1") then true
-  else if _name_is(data, offset, name_len, "h2") then true
-  else if _name_is(data, offset, name_len, "h3") then true
-  else if _name_is(data, offset, name_len, "h4") then true
-  else if _name_is(data, offset, name_len, "h5") then true
-  else if _name_is(data, offset, name_len, "h6") then true
-  else if _name_is(data, offset, name_len, "blockquote") then true
-  else if _name_is(data, offset, name_len, "section") then true
-  else if _name_is(data, offset, name_len, "article") then true
-  else if _name_is(data, offset, name_len, "aside") then true
-  else if _name_is(data, offset, name_len, "header") then true
-  else if _name_is(data, offset, name_len, "footer") then true
-  else if _name_is(data, offset, name_len, "main") then true
-  else if _name_is(data, offset, name_len, "nav") then true
-  else if _name_is(data, offset, name_len, "ul") then true
-  else if _name_is(data, offset, name_len, "ol") then true
-  else if _name_is(data, offset, name_len, "li") then true
-  else if _name_is(data, offset, name_len, "dl") then true
-  else if _name_is(data, offset, name_len, "dt") then true
-  else if _name_is(data, offset, name_len, "dd") then true
-  else if _name_is(data, offset, name_len, "figure") then true
-  else if _name_is(data, offset, name_len, "figcaption") then true
-  else if _name_is(data, offset, name_len, "pre") then true
-  else if _name_is(data, offset, name_len, "hr") then true
-  else if _name_is(data, offset, name_len, "address") then true
-  else if _name_is(data, offset, name_len, "center") then true
-  else if _name_is(data, offset, name_len, "details") then true
-  else if _name_is(data, offset, name_len, "summary") then true
-  else if _name_is(data, offset, name_len, "table") then true
-  else if _name_is(data, offset, name_len, "caption") then true
-  else if _name_is(data, offset, name_len, "thead") then true
-  else if _name_is(data, offset, name_len, "tbody") then true
-  else if _name_is(data, offset, name_len, "tfoot") then true
-  else if _name_is(data, offset, name_len, "tr") then true
-  else if _name_is(data, offset, name_len, "td") then true
-  else if _name_is(data, offset, name_len, "th") then true
-  else if _name_is(data, offset, name_len, "colgroup") then true
-  else if _name_is(data, offset, name_len, "col") then true
-  else if _name_is(data, offset, name_len, "hgroup") then true
-  else if _name_is(data, offset, name_len, "form") then true
-  else if _name_is(data, offset, name_len, "fieldset") then true
-  else if _name_is(data, offset, name_len, "legend") then true
-  else if _name_is(data, offset, name_len, "menu") then true
-  else if _name_is(data, offset, name_len, "dir") then true
-  else if _name_is(data, offset, name_len, "dialog") then true
-  else if _name_is(data, offset, name_len, "search") then true
-  else if _name_is(data, offset, name_len, "noscript") then true
-  else if _name_is(data, offset, name_len, "output") then true
-  else if _name_is(data, offset, name_len, "canvas") then true
-  else if _name_is(data, offset, name_len, "video") then true
-  else if _name_is(data, offset, name_len, "audio") then true
-  else if _name_is(data, offset, name_len, "iframe") then true
-  else if _name_is(data, offset, name_len, "button") then true
-  else if _name_is(data, offset, name_len, "select") then true
-  else if _name_is(data, offset, name_len, "input") then true
-  else if _name_is(data, offset, name_len, "body") then true
-  else _name_is(data, offset, name_len, "html")
+  if _name_among(data, offset, name_len, FLOW_BLOCKS) then true
+  else if _name_among(data, offset, name_len, TABLE_BLOCKS) then true
+  else if _name_among(data, offset, name_len, PAGE_BLOCKS) then true
+  else if _name_among(data, offset, name_len, WIDGET_BLOCKS) then true
+  else if _name_among(data, offset, name_len, FB2_BLOCKS) then true
+  else _name_among(data, offset, name_len, FB2_DASHED_BLOCKS)
+
+(* Whether white space at the start of an element is no text, by its name: a block or an inline block *)
+fn _opens_block {l:agz}{n:pos}{offset,name_len:nat | offset + name_len <= n}
+  (data: !$A.borrow(byte, l, n), offset: int offset, name_len: int name_len): bool =
+  if _is_block(data, offset, name_len) then true else _name_among(data, offset, name_len, INLINE_BLOCKS)
 
 fun _only_space {l:agz}{n:pos}{stop:nat | stop <= n}{from:nat | from <= stop} .<stop - from>.
   (data: !$A.borrow(byte, l, n), stop: int stop, from: int from): bool =
@@ -1204,6 +1195,26 @@ fun _pointer_child {l:agz}{n:pos}{size:nat} .<size>.
        if index <= 0 then CfiElement(name_offset)
        else _pointer_child(data, rest, self, index - 1, _is_block(data, name_offset, name_len), pre, false))
 
+(* Whether a child among nodes is a block (block), or is inline (~block), white space alone aside but in a pre *)
+fun _child_is {l:agz}{n:pos}{size:nat} .<size>. (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), block: bool, pre: bool): bool =
+  case+ nodes of
+  | $X.xml_nodes_nil() => false
+  | $X.xml_nodes_cons(node, rest) => let
+      val found = (case+ node of
+        | $X.xml_text(offset, text_len) =>
+          if block then false else if pre then true else ~_only_space(data, offset + text_len, offset)
+        | $X.xml_element(name_offset, name_len, _, _) => _is_block(data, name_offset, name_len) = block): bool
+    in if found then true else _child_is(data, rest, block, pre) end
+
+(* Child number index of the element self, as _pointer_child, and no place when crengine's number is not known here: beside a block it
+   boxes each run of inline children into one child (autoBoxing), so only the first child of both kinds together is sure *)
+fn _pointer_child_sure {l:agz}{n:pos}{size:nat}
+  (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), self: Int, index: Nat, at_edge: bool, pre: bool, opening: bool): cfi_place =
+  if index <= 0 then _pointer_child(data, nodes, self, index, at_edge, pre, opening)
+  else if ~_child_is(data, nodes, true, pre) then _pointer_child(data, nodes, self, index, at_edge, pre, opening)
+  else if _child_is(data, nodes, false, pre) then CfiNoPlace()
+  else _pointer_child(data, nodes, self, index, at_edge, pre, opening)
+
 (* The place in the text data[offset, offset + text_len) that the end of the pointer, pointer[after, until), says: ".offset",
    or nothing, its start *)
 fn _pointer_point {l:agz}{n:pos}{cl:agz}{cn:pos}{offset,text_len:nat | offset + text_len <= n}{until:nat | until <= cn}{after:nat | after <= until}
@@ -1240,7 +1251,7 @@ fun _pointer_in {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn
   else let val c = _byte(pointer, at) in
     if c = 46 then let
       val @(index, stop) = _number(pointer, until, at + 1, 0)
-    in if stop < until then CfiNoPlace() else _pointer_child(data, nodes, self, index, block, pre, opening) end
+    in if stop < until then CfiNoPlace() else _pointer_child_sure(data, nodes, self, index, block, pre, opening) end
     else if c = 47 then let
       val @(name_end, index, after) = _pointer_step(pointer, until, at)
     in
@@ -1252,7 +1263,8 @@ fun _pointer_in {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn
   end
 
 (* The element number index (from 1) of the name pointer[at + 1, name_end) of nodes, and the rest of the steps from it. body
-   itself is no place a reader can be at: a pointer that ends there is its first child *)
+   itself is no place a reader can be at: a pointer that ends there is its first child. Nor is the inside of an element crengine keeps as
+   a pre by another name: how it counts there is not known here *)
 and _pointer_element {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until <= cn}{at:nat | at < until}{name_end,after:int | at < name_end; name_end <= after; after <= until} .<until - at, 0, size>.
   (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), index: Nat, pre: bool,
    pointer: !$A.borrow(byte, cl, cn), until: int until, at: int at, name_end: int name_end, after: int after): cfi_place =
@@ -1267,11 +1279,12 @@ and _pointer_element {l:agz}{n:pos}{cl:agz}{cn:pos}{size:nat}{until:nat | until 
          if ~named then _pointer_element(data, rest, index, pre, pointer, until, at, name_end, after)
          else if index > 1 then _pointer_element(data, rest, index - 1, pre, pointer, until, at, name_end, after)
          else let
-           val block = _is_block(data, name_offset, name_len)
+           val block = _opens_block(data, name_offset, name_len)
            val opening = _name_is(data, name_offset, name_len, "pre")
            val inside_pre = (if pre then true else opening): bool
          in
-           if after < until then _pointer_in(data, children, name_offset, block, inside_pre, opening, pointer, until, after)
+           if (if after < until then _name_among(data, name_offset, name_len, PRE_LIKE_BLOCKS) else false) then CfiNoPlace()
+           else if after < until then _pointer_in(data, children, name_offset, block, inside_pre, opening, pointer, until, after)
            else if _name_is(data, name_offset, name_len, "body") then _pointer_child(data, children, name_offset, 0, block, inside_pre, false)
            else CfiElement(name_offset)
          end
