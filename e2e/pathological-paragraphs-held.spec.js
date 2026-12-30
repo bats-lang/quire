@@ -701,23 +701,36 @@ test.describe('a jump to a place far on in the chapter shown', () => {
   }
 });
 
-// quire#1518: settled() ends by its events and by no limit of its own. The page's work is held open by the test, and while settled() waits
-// the clock of Playwright's limits is past 30 s: a limit is a timer of this process (not of the page, whose clock page.clock moves), so
-// each timer set for 20 s to 30 s is over at once (its delay is what is left of a limit of 30 s, a little under it), and every other timer,
-// the test's own limit and the stall watch's among them, is as it was. No time is waited, so no machine's speed is in it
+// quire#1518: settled() ends by its events and by no limit of its own. The page's work is held open by the test, and once settled() is in the
+// wait that work holds, the test calls over(): the limits of 30 s are over, those open then and any set later, and none before, so a test ends
+// the limit of its own wait and not of the one before it. A limit is a timer of this process (not of the page, whose clock page.clock moves) set
+// for what is left of its 30 s, so one of more than 20 s and up to 30 s is taken for a limit; every other timer, the test's own limit and the
+// stall watch's among them, is as it was. No time is waited, so no machine's speed is in it
 const limitOf30 = (delay) => delay > 20000 && delay <= 30000;
-async function limitsOver(step) {
-  const real = globalThis.setTimeout;
-  globalThis.setTimeout = new Proxy(real, { apply: (target, self, [callback, delay, ...rest]) => target(callback, limitOf30(delay) ? 0 : delay, ...rest) });
-  try { return await step(); } finally { globalThis.setTimeout = real; }
+async function limitsAtHand(step) {
+  const { setTimeout: set, clearTimeout: clear } = globalThis;
+  const open = new Map();
+  let ended = false;
+  globalThis.setTimeout = new Proxy(set, { apply: (target, self, [callback, delay, ...rest]) => {
+    const timer = target(callback, ended && limitOf30(delay) ? 0 : delay, ...rest);
+    if (!ended && limitOf30(delay)) open.set(timer, () => callback(...rest));
+    return timer;
+  } });
+  globalThis.clearTimeout = new Proxy(clear, { apply: (target, self, [timer]) => { open.delete(timer); return target(timer); } });
+  const over = () => {
+    ended = true;
+    for (const [timer, end] of [...open]) { clear(timer); open.delete(timer); end(); }
+  };
+  try { return await step(over); } finally { globalThis.setTimeout = set; globalThis.clearTimeout = clear; }
 }
 
-// What each of settled()'s two waits is for, held open in the page: hold and release run there, waitedOn is over with the work still open
+// What each of settled()'s two waits is for, held open in the page: hold and release run there, waitedOn
+// ends the limits (over) once settled() is in that wait, and is done with the work still open
 const OPEN_WORK = [
   {
     name: 'a chain of short timers',
     hold: () => { const again = () => { window.openTimer = window.setTimeout(again, 100); }; again(); },
-    waitedOn: (page) => framesPassed(page, 10),
+    waitedOn: (page, over) => { over(); return framesPassed(page, 10); },
     release: () => { window.clearTimeout(window.openTimer); },
   },
   {
@@ -727,7 +740,10 @@ const OPEN_WORK = [
       window.drawnFrame = window.requestAnimationFrame;
       window.requestAnimationFrame = (callback) => window.heldFrames.push(callback);
     },
-    waitedOn: (page) => page.waitForFunction(() => window.heldFrames.length > 0, null, { timeout: 0, polling: 'raf' }),
+    waitedOn: async (page, over) => {
+      await page.waitForFunction(() => window.heldFrames.length > 0, null, { timeout: 0, polling: 'raf' });
+      over();
+    },
     release: () => {
       window.requestAnimationFrame = window.drawnFrame;
       for (const callback of window.heldFrames) window.requestAnimationFrame(callback);
@@ -737,19 +753,19 @@ const OPEN_WORK = [
 
 test.describe('the wait for the layout to hold still', () => {
   for (const { name, hold, waitedOn, release } of OPEN_WORK) test(`${name}, open for longer than 30 s, is waited for until it ends`, async ({ page }) => {
-    // the test's own limit is far from the 20 s to 30 s that limitsOver ends
+    // the test's own limit is far from the 20 s to 30 s that limitsAtHand ends
     test.setTimeout(240000);
     const errors = await start(page);
     await openTimed(page, book('Held Still', [plainChapter(60)]), expect.configure({ timeout: 240000 }));
     await settled(page);
     await page.evaluate(hold);
     const order = [];
-    await limitsOver(async () => {
+    await limitsAtHand(async (over) => {
       const waiting = settled(page).then(() => { order.push('settled'); });
       // a wait that gives up while the work is open is thrown by the await below, after the release
       waiting.catch(() => {});
       try {
-        await waitedOn(page);
+        await waitedOn(page, over);
         order.push('released');
       } finally { await page.evaluate(release); }
       await waiting;
