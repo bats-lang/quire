@@ -1587,6 +1587,114 @@ fn check_styled_root (): void = let
 in end
 
 
+(* The chapter, m bytes, has the pointer, k bytes, at kind and position *)
+fn check_in {m,k:pos | k <= 255} (chapter: string m, m: int m, pointer: string k, k: int k, kind: place_kind, position: Int, what: string): void = let
+  val doc = $A.alloc<byte>(4096)
+  val () = !_doc_len := 0
+  val () = emit_text(doc, chapter, m, 0)
+  val @(doc_frozen, data) = $A.freeze<byte>(doc)
+  val nodes = xhtml_parse(data, 4096)
+  val () = check_pointer(data, nodes, pointer, k, kind, position, what)
+  val () = $X.free_nodes(nodes)
+  val () = $A.drop<byte>(doc_frozen, data)
+  val () = $A.free<byte>($A.thaw<byte>(doc_frozen))
+in end
+
+(* crengine does not close the element it makes of a processing instruction whose data are not attributes, and loses the start of the tag
+   after it (Parse, lvxml.cpp), so every later closing tag closes another element (keyword cfi-import, #1487): no pointer of such a chapter
+   is a place *)
+fn check_malformed_instructions (): void = let
+  val () = check_in("<html><body><div><?page 5?><div>one</div><div>two</div></div><div>three</div></body></html>", 91,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: a text after an instruction that is not attributes is no place")
+  val () = check_in("<html><body><div><?page 5?><div>one</div><div>two</div></div><div>three</div></body></html>", 91,
+    "/body/DocFragment[5]/body/div/div[2]/text().1", 45, NoPlaceKind(), 0, "xpointers: nor is one beside it")
+  val () = check_in("<html><body><div><?page 5?><div>one</div><div>two</div></div><div>three</div></body></html>", 91,
+    "/body/DocFragment[5]/body/div[2]", 32, NoPlaceKind(), 0, "xpointers: nor is an element by its name")
+  val () = check_in("<html><body><div><?page 5?><div>one</div><div>two</div></div><div>three</div></body></html>", 91,
+    "/body/DocFragment[5]/body/div.0", 31, NoPlaceKind(), 0, "xpointers: nor is a first child")
+  val () = check_in("<html><body><div><?page 5?><div>one</div><div>two</div></div><div>three</div></body></html>", 91,
+    "/body/DocFragment[5]", 20, NoPlaceKind(), 0, "xpointers: nor is the chapter itself")
+  val () = check_in("<html><body><p>a</p><p>b</p><?page 5?></body></html>", 52,
+    "/body/DocFragment[5]/body/p/text().1", 36, NoPlaceKind(), 0, "xpointers: nor is a text before it")
+  val () = check_in("<?page 5?><html><body><p>a</p></body></html>", 44,
+    "/body/DocFragment[5]/body/p/text().1", 36, NoPlaceKind(), 0, "xpointers: nor is a text of a chapter that starts with one")
+  val () = check_in("<html><body><div><?page n=5?><div>one</div><div>two</div></div><div>three</div></body></html>", 93,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: an instruction with a value that is not quoted")
+  val () = check_in("<html><body><div><?page break?><div>one</div><div>two</div></div><div>three</div></body></html>", 95,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: one with a name and no value")
+  val () = check_in("<html><body><div><?page n=\"5\" 6?><div>one</div><div>two</div></div><div>three</div></body></html>", 97,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: one with more after an attribute")
+  val () = check_in("<html><body><div><?page n=\"a?>b\"?><div>one</div><div>two</div></div><div>three</div></body></html>", 98,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: one that ends inside a quote")
+  val () = check_in("<html><body><div><?_page n=\"5\"?><div>one</div><div>two</div></div><div>three</div></body></html>", 96,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: one with a name crengine does not read")
+  val () = check_in("<html><body><p>a</p><?page n=\"5\"", 32,
+    "/body/DocFragment[5]/body/p/text().1", 36, NoPlaceKind(), 0, "xpointers: one with no end")
+  val () = check_in("<html><body><div><?page n=\"5\"?><div>one</div><div>two</div></div><div>three</div></body></html>", 95,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, TextKind(), 71, "xpointers: an instruction of attributes changes no element after it")
+  val () = check_in("<html><body><div><?page n=\"5\" of='a>b' ?><div>one</div><div>two</div></div><div>three</div></body></html>", 105,
+    "/body/DocFragment[5]/body/div/div[2]/text().1", 45, TextKind(), 61, "xpointers: nor does one of two attributes")
+  val () = check_in("<html><body><div><?page?><div>one</div><div>two</div></div><div>three</div></body></html>", 89,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, TextKind(), 65, "xpointers: nor does one of none")
+  val () = check_in("<html><body><div><div>one</div><div>two</div></div><div>three</div></body></html>", 81,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, TextKind(), 57, "xpointers: a chapter with no instruction")
+  val () = check_in("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<?xml-stylesheet href=\"a.css\" type=\"text/css\"?>\n<html><body><p>a</p></body></html>", 121,
+    "/body/DocFragment[5]/body/p/text().1", 36, TextKind(), 103, "xpointers: a chapter with the declaration and a style sheet's instruction")
+  val () = check_in("<html><body><!-- <?page 5?> --><p>a</p></body></html>", 53,
+    "/body/DocFragment[5]/body/p/text().1", 36, TextKind(), 35, "xpointers: what is in a comment is no instruction")
+  val () = check_in("<html><body><p><![CDATA[<?page 5?>]]></p><p>b</p></body></html>", 63,
+    "/body/DocFragment[5]/body/p[2]/text().1", 39, TextKind(), 45, "xpointers: nor is what is in a CDATA section")
+in end
+
+(* The same of a tag crengine reads otherwise than it is written (ReadIdent, lvxml.cpp, ends a name at no tab), and of a CDATA section
+   xhtml_parse ends elsewhere *)
+fn check_malformed_tags (): void = let
+  val () = check_in("<html><body><div><div\tclass=\"a\">one</div><div>two</div></div><div>three</div></body></html>", 91,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: a chapter with a tab after an element's name is no place, since crengine skips that tag")
+  val () = check_in("<html><body><div><div class\t=\"a\">one</div><div>two</div></div><div>three</div></body></html>", 92,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: nor is one with a tab after an attribute's name")
+  val () = check_in("<html><body><div><div>one</div\t><div>two</div></div><div>three</div></body></html>", 82,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: nor is one with a tab in a closing tag")
+  val () = check_in("<html><body><div><div 5>one</div><div>two</div></div><div>three</div></body></html>", 83,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: nor is one with a tag that is not attributes")
+  val () = check_in("<html><body><div><div hidden>one</div><div>two</div></div><div>three</div></body></html>", 88,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: nor is one with an attribute with no value, which Quire does not see")
+  val () = check_in("<html><body><div><div _a=\"b\">one</div><div>two</div></div><div>three</div></body></html>", 88,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, NoPlaceKind(), 0, "xpointers: nor is one with an attribute whose name crengine does not read")
+  val () = check_in("<html><body><div><div\n class=\"a\"\t\tepub:type='b' >one</div ><div>two</div></div><div>three</div></body></html>", 109,
+    "/body/DocFragment[5]/body/div[2]/text().1", 41, TextKind(), 85, "xpointers: line ends, a tab between attributes and a prefix are read")
+  val () = check_in("<html><body><div><div><![CDATA[x<y]]>q</div><div>s</div>></div><div>two</div></body></html>", 91,
+    "/body/DocFragment[5]/body/div/div[2]/text().1", 45, NoPlaceKind(), 0, "xpointers: nor is one with a CDATA section that has an open bracket")
+  val () = check_in("<html><body><p><![CDATA[x>y]]>a</p><p>b</p></body></html>", 57,
+    "/body/DocFragment[5]/body/p[2]/text().1", 39, TextKind(), 39, "xpointers: a closing bracket in a CDATA section changes no element after it")
+in end
+
+(* crengine makes the names of a book's tags and attributes lower case (m_citags of LVHTMLParser, lvxml.cpp) *)
+fn check_upper_case (): void = let
+  val () = check_in("<html><body><p>a <span STYLE=\"float:left\">x</span> b<i>c</i>end</p></body></html>", 81,
+    "/body/DocFragment[5]/body/p/text()[2].1", 39, NoPlaceKind(), 0, "xpointers: a text past an element a STYLE floats is no place")
+  val () = check_in("<html><body><p Style=\"white-space:pre\">a <b>x</b> b<i>c</i>end</p></body></html>", 80,
+    "/body/DocFragment[5]/body/p/text().1", 36, NoPlaceKind(), 0, "xpointers: nor is one of an element whose Style names white-space")
+  val () = check_in("<html><body><p>a <img ALIGN=\"left\"/> b<i>c</i>end</p></body></html>", 67,
+    "/body/DocFragment[5]/body/p/text()[2].1", 39, NoPlaceKind(), 0, "xpointers: nor is one past an image with an ALIGN to a side")
+  val () = check_in("<html><body><p>a <span HIDDEN=\"\">x</span> b<i>c</i>end</p></body></html>", 72,
+    "/body/DocFragment[5]/body/p/text()[2].1", 39, NoPlaceKind(), 0, "xpointers: nor is one past an element with HIDDEN")
+  val () = check_in("<html><body><p>a <span epub:TYPE=\"pagebreak\">x</span> b<i>c</i>end</p></body></html>", 84,
+    "/body/DocFragment[5]/body/p/text()[2].1", 39, NoPlaceKind(), 0, "xpointers: nor is one past a page break whose TYPE says so")
+  val () = check_in("<html><body><p>a <span CLASS=\"x\">x</span> b<i>c</i>end</p></body></html>", 72,
+    "/body/DocFragment[5]/body/p/text()[2].1", 39, TextKind(), 42, "xpointers: another attribute in upper case changes no count")
+  val () = check_in("<html><body><p>a <B>x</B> b<i>c</i>end</p></body></html>", 56,
+    "/body/DocFragment[5]/body/p/text()[2].1", 39, NoPlaceKind(), 0, "xpointers: an element with an upper case letter is not known, so a later text beside it is no place")
+  val () = check_in("<html><body><p>a <B>x</B> b<i>c</i>end</p></body></html>", 56,
+    "/body/DocFragment[5]/body/p.2", 29, NoPlaceKind(), 0, "xpointers: nor is a later child")
+  val () = check_in("<html><body><P>a</P><p>b</p><p>c</p></body></html>", 50,
+    "/body/DocFragment[5]/body/p[2]/text().1", 39, NoPlaceKind(), 0, "xpointers: nor is an element after one of its name in upper case, which crengine counts")
+  val () = check_in("<html><body><P>a</P><p>b</p></body></html>", 42,
+    "/body/DocFragment[5]/body/p/text().1", 36, NoPlaceKind(), 0, "xpointers: nor is that one itself")
+  val () = check_in("<html><body><DIV>a</DIV><p>b</p><p>c</p></body></html>", 54,
+    "/body/DocFragment[5]/body/p[2]/text().1", 39, TextKind(), 36, "xpointers: one of another name changes no count")
+in end
+
 (* A chapter's soft hyphens, written as they are and as a reference: KOReader's text has none (keyword cfi-import, #1487) *)
 fn check_soft_hyphens (): void = let
   val doc = $A.alloc<byte>(4096)
@@ -1809,6 +1917,9 @@ implement main0 () = let
   val () = check_white_space_styles()
   val () = check_plain_paragraphs()
   val () = check_styled_root()
+  val () = check_malformed_instructions()
+  val () = check_malformed_tags()
+  val () = check_upper_case()
   val () = check_soft_hyphens()
   val () = check_pre_texts()
   val () = check_long_texts()
