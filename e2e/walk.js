@@ -164,11 +164,12 @@ export async function walkEveryScreen(page, { look, back, design, minuteTurns })
   await libraryMenu(page);
   await menuItem(page, 'Catalogues').click();
   await dialog(page, 'Catalogues').getByRole('group', { name: 'Project Gutenberg' }).getByRole('button', { name: 'Project Gutenberg' }).click();
-  const browsed = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Close catalogue' }) });
+  // its close by its id: its words are the look's (Close catalogue, or Done in Apple's; keyword: look structure)
+  const browsed = page.getByRole('dialog').filter({ has: page.locator('#catalogue-close') });
   await expect(browsed.getByRole('group', { name: 'A Book With A Rather Long Title' })).toBeVisible();
   await expect(browsed.getByRole('button', { name: 'Next', exact: true })).toBeVisible();
   await check('a catalogue\'s page');
-  await browsed.getByRole('button', { name: 'Close catalogue' }).click();
+  await browsed.locator('#catalogue-close').click();
   await expect(browsed).toBeHidden();
   await librarySettings(page);
   await check('Settings');

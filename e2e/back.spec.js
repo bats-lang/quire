@@ -11,7 +11,7 @@ import { test, expect, onAndroid } from './fixtures.js';
 import {
   start, epubFile, importFiles, readBook, chapters, bookPage, libraryMenu, menuItem, dialog,
   librarySettings, settingsScreen, settingsButton, bookMenu, librarySearch, openReadingSettings,
-  readingSettings, card, libraryShown, askEmptyTrash, emptyTrashDialog,
+  readingSettings, card, libraryShown, askEmptyTrash, emptyTrashDialog, appleDevice,
 } from './helpers.js';
 import { walkEveryScreen, appPlayed } from './walk.js';
 import { toastClear } from './controls-shown.js';
@@ -69,20 +69,36 @@ async function backAtRoot(page, testInfo) {
   }
 }
 
+// Each test is made in Material's look and in Apple's, whose dismissals stand elsewhere (keyword: look structure): Back
+// is the same steps in both
+const LOOKS = ['Material', 'Apple'];
+const inLook = look => (look === 'Material' ? '' : `, in ${look}'s look`);
+
+/** The page about to open wears look: Apple's by the device it is played on */
+async function lookPlayed(page, look, testInfo) {
+  test.skip(look === 'Apple' && onAndroid(testInfo), 'an app shell is Material by itself; the walk chooses Apple\'s look there, in Settings');
+  if (look === 'Apple') await page.addInitScript(appleDevice);
+}
+
+/** The look the page wears, on screen */
+const wears = (page, look, screen) => expect(page.locator('#bats-root'), `the look on ${screen}`)
+  .toHaveAttribute('data-look', look === 'Apple' ? 'hig' : 'material');
+
 // Every screen, sheet, menu and dialog the layout's walk opens (so one
 // added there is covered here), each left by Back, one step at a time;
 // then the book, and the library
-test('Back goes exactly one step back from every screen, sheet, menu and dialog, then leaves at the library', async ({ page }, testInfo) => {
+for (const [look, design] of [['Material', undefined], ['Apple', 'Apple']]) test(`Back goes exactly one step back from every screen, sheet, menu and dialog, then leaves at the library${inLook(look)}`, async ({ page }, testInfo) => {
   test.setTimeout(240000);
   // the app's own screen rows, as the layout's walk shows them (the
   // android project has the app's Capacitor already)
   if (!onAndroid(testInfo)) await page.addInitScript(appPlayed);
-  await walkEveryScreen(page, { look: async () => {}, back: within => stepBack(page, testInfo, within) });
+  await walkEveryScreen(page, { design, look: async screen => { await wears(page, look, screen); }, back: within => stepBack(page, testInfo, within) });
   await stepBack(page, testInfo);
   await backAtRoot(page, testInfo);
 });
 
-test('Back from About goes back to the library, and from there leaves', async ({ page }, testInfo) => {
+for (const look of LOOKS) test(`Back from About goes back to the library, and from there leaves${inLook(look)}`, async ({ page }, testInfo) => {
+  await lookPlayed(page, look, testInfo);
   const errors = await start(page);
   await libraryMenu(page);
   await menuItem(page, 'About Quire').click();
@@ -94,7 +110,8 @@ test('Back from About goes back to the library, and from there leaves', async ({
   await backAtRoot(page, testInfo);
 });
 
-test('Back from a shelf\'s screen goes back to the library, and from there leaves', async ({ page }, testInfo) => {
+for (const look of LOOKS) test(`Back from a shelf's screen goes back to the library, and from there leaves${inLook(look)}`, async ({ page }, testInfo) => {
+  await lookPlayed(page, look, testInfo);
   const errors = await start(page);
   await importFiles(page, [epubFile({ title: 'Shelved', author: 'A' })], 1);
   await libraryMenu(page);
@@ -107,7 +124,8 @@ test('Back from a shelf\'s screen goes back to the library, and from there leave
   await backAtRoot(page, testInfo);
 });
 
-test('Back from Settings › Sync goes back to Settings, then to the library', async ({ page }, testInfo) => {
+for (const look of LOOKS) test(`Back from Settings › Sync goes back to Settings, then to the library${inLook(look)}`, async ({ page }, testInfo) => {
+  await lookPlayed(page, look, testInfo);
   const errors = await start(page);
   await librarySettings(page);
   await settingsButton(page, 'Sync').click();
@@ -122,7 +140,8 @@ test('Back from Settings › Sync goes back to Settings, then to the library', a
   expect(errors).toEqual([]);
 });
 
-test('Back closes a sheet over the book, then leaves the book for the library', async ({ page }, testInfo) => {
+for (const look of LOOKS) test(`Back closes a sheet over the book, then leaves the book for the library${inLook(look)}`, async ({ page }, testInfo) => {
+  await lookPlayed(page, look, testInfo);
   const errors = await start(page);
   await readBook(page, { title: 'Sheets', author: 'B', rawChapters: chapters(2) });
   await openReadingSettings(page, 'Look');
@@ -136,7 +155,8 @@ test('Back closes a sheet over the book, then leaves the book for the library', 
   expect(errors).toEqual([]);
 });
 
-test('Back answers a dialog No: the Trash is not emptied', async ({ page }, testInfo) => {
+for (const look of LOOKS) test(`Back answers a dialog No: the Trash is not emptied${inLook(look)}`, async ({ page }, testInfo) => {
+  await lookPlayed(page, look, testInfo);
   const errors = await start(page);
   await importFiles(page, [epubFile({ title: 'Kept From The Trash', author: 'B' })], 1);
   await bookMenu(page, 'Kept From The Trash');
@@ -159,7 +179,8 @@ test('Back answers a dialog No: the Trash is not emptied', async ({ page }, test
 
 // A screen closed by its own button leaves nothing for Back to take: at
 // the library the next Back leaves at once
-test('after a screen is closed by its own button, Back at the library leaves at once', async ({ page }, testInfo) => {
+for (const look of LOOKS) test(`after a screen is closed by its own button, Back at the library leaves at once${inLook(look)}`, async ({ page }, testInfo) => {
+  await lookPlayed(page, look, testInfo);
   const errors = await start(page);
   await librarySettings(page);
   await settingsButton(page, 'Back').click();
