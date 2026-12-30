@@ -223,6 +223,23 @@ export const markedSheet = (name, mark) => ({
   file: { name, mediaType: 'text/css', data: Buffer.from(`/* ${mark} */ p { color: #123456; }\n`.repeat(5)) },
 });
 
+/** Holds the slices of a chapter that follow the one shown: each waits for a timer of no delay (_slice_step of src/reader.bats). The page's
+    other timers run, so the book can be left and opened again meanwhile; `window.letSlicesGo()` ends the hold */
+export async function holdSlices(page) {
+  await page.evaluate(() => {
+    const set = window.setTimeout;
+    window.heldSlices = [];
+    window.setTimeout = function (callback, delay, ...given) {
+      if (delay === 0) { window.heldSlices.push(() => callback(...given)); return 0; }
+      return set.call(window, callback, delay, ...given);
+    };
+    window.letSlicesGo = () => {
+      window.setTimeout = set;
+      for (const slice of window.heldSlices.splice(0)) slice();
+    };
+  });
+}
+
 /** Holds the answer of the page's first read, from now on, of a stored book's record, until it is let go (quire#1541, keyword:
     load-superseded): 'file' its EPUB, 'outside' the copy its styles are read from, 'annotations' its highlights. In the app the read is
     the device's file, in a browser IndexedDB's. held waits until the read is asked for; letGo answers it, as if no such file were kept
