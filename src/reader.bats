@@ -22,6 +22,7 @@ staload "content_numbers.sats"
 staload "text_proved.sats"
 staload "book.sats"
 staload "outside_chain.sats"
+staload "book_tags.sats"
 staload CB = "css/src/book.sats"
 staload DB = "wasm.bats-packages.dev/dom/src/book.sats"
 staload "pages.sats"
@@ -4538,16 +4539,61 @@ fun _sheets_collect {l:agz}{n:pos}{sz:nat} .<sz>.
 
 (* ============================================================
    A chapter rendered in slices (keyword: render-slice, quire#1422): the reader shows the chapter's first page when its first
-   body children are in the page, and the rest is put in after it, a slice at a time with the browser's task between them, so
+   elements are in the page, and the rest is put in after it, a slice at a time with the browser's task between them, so
    that a long chapter never holds the main thread for its whole build and the page count is not waited for
    ============================================================ *)
 
-(* What the slices made, where they stopped (-1: all rendered) and whether this is a later one (keyword: render-slice) *)
-val _slice_made = ref<int>(0)
+(* The content count this slice began at, the book of the slices and whether this is a later one (keyword: render-slice) *)
+val _slice_began = ref<int>(0)
 val _slice_serial = ref<int>(0)
-val _slice_skip = ref<int>(0)
-val _slice_next = ref<int>(~1)
 val _slice_resuming = ref<bool>(false)
+
+(* Where a slice stopped, from the body down: before a child, by its index, or inside a child made already as a content node, whose own children
+   go on there (keyword: render-slice, quire#1610) *)
+datavtype slice_path(int) =
+  | slice_before(0) of (int)
+  | {depth,node:nat} slice_inside(depth + 1) of (int, int node, slice_path(depth))
+
+fun _slice_path_free {depth:nat} .<depth>. (path: slice_path(depth)): void =
+  case+ path of
+  | ~slice_before(_) => ()
+  | ~slice_inside(_, _, deeper) => _slice_path_free(deeper)
+
+(* None when the walk made all of the chapter *)
+datavtype slice_stop =
+  | SliceStopNone of ()
+  | {depth:nat} SliceStopAt of slice_path(depth)
+
+val _slice_stop = ref<slice_stop>(SliceStopNone())
+
+fn _slice_stop_take (): slice_stop = let
+  var cell: slice_stop = SliceStopNone()
+  val () = ref_exch_elt<slice_stop>(_slice_stop, cell)
+in cell end
+
+fn _slice_stop_put (stop: slice_stop): void = let
+  var cell: slice_stop = stop
+  val () = ref_exch_elt<slice_stop>(_slice_stop, cell)
+in case+ cell of
+  | ~SliceStopNone() => ()
+  | ~SliceStopAt(path) => _slice_path_free(path)
+end
+
+(* Whether children of the chapter are left for the next slice *)
+fn _slice_stopped (): bool = let
+  val stop = _slice_stop_take()
+  val stopped = (case+ stop of SliceStopNone() => false | SliceStopAt(_) => true): bool
+in let val () = _slice_stop_put(stop) in stopped end end
+
+(* The same, asked after the child at index, which content node node is, was made: a stop in it is inside that child *)
+fn _slice_stopped_in {node:nat} (index: int, node: int node): bool =
+  case+ _slice_stop_take() of
+  | ~SliceStopNone() => false
+  | ~SliceStopAt(path) => let val () = _slice_stop_put(SliceStopAt(slice_inside(index, node, path))) in true end
+
+(* Whose children a walk is at: the chapter's outside its body, those of the body or of an element in it that slices may stop in, or any other's
+   (keyword: render-slice, quire#1610) *)
+datatype walk_place = WalkOutside | WalkSliced | WalkWhole
 (* the content count where a slice stopped: the next one's walk numbers the white space before the body again, so the body's children go on from here
    (keyword: render-slice, the numbers of a search hit and of a mark are the unsliced ones) *)
 val _slice_resume_count = ref<[count:nat] int count>(0)
@@ -4576,20 +4622,44 @@ fn _slice_nodes (): int = let
   val half = !_content_count / 2
 in if half > SLICE_NEXT_NODES then half else SLICE_NEXT_NODES end
 
+(* Whether the slice has made its nodes; it stops after a child whose text held pieces back too: those are the next slices' (keyword: pieces-held) *)
+fn _slice_full (): bool =
+  if !_slice_budget < 0 then false
+  else !_content_count - !_slice_began >= !_slice_budget || content_held_from() >= 0
+
+(* Whether slices may stop among the children of an element: one that holds blocks, whose children's layout does not wait for those to come, as a
+   table's columns and a line's words do (keyword: render-slice, quire#1610) *)
+fn _slice_enters {l:agz}{n:pos}{cs:$A.cells}{name_offset,name_len:nat | name_offset + name_len <= n}
+  (bytes: !$A.cborrow(l, n, cs), name_offset: int name_offset, name_len: int name_len): bool =
+  if !_slice_budget < 0 then false
+  else case+ book_tag_of(bytes, name_offset, name_len) of
+  | ~TagNone() => false
+  | ~TagFound(tag) => (case+ tag of
+    | $DB.BookTagArticle() => true
+    | $DB.BookTagAside() => true
+    | $DB.BookTagBlockquote() => true
+    | $DB.BookTagDiv() => true
+    | $DB.BookTagDl() => true
+    | $DB.BookTagMain() => true
+    | $DB.BookTagOl() => true
+    | $DB.BookTagSection() => true
+    | $DB.BookTagUl() => true
+    | _ => false)
+
 fun _render_nodes
   {doc_location,l:agz}{n:pos}{cs:$A.cells}{b:bool}{tree_size:nat}{parent:int | parent >= ~1}{found_count:nat} .<tree_size, 1>.
   (taken: TEXT_TAKEN(cs, n), own: OUTSIDE_OPT(cs, b) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n,
-   as_book: bool b, parent: int parent, nodes: !$X.xml_node_list(n, tree_size), found: images(n, found_count), fragment: !fragment): [new_count:nat] images(n, new_count) =
+   as_book: bool b, parent: int parent, nodes: !$X.xml_node_list(n, tree_size), found: images(n, found_count), fragment: !fragment, place: walk_place): [new_count:nat] images(n, new_count) =
   case+ nodes of
   | $X.xml_nodes_cons(node, rest) => let
-      val found = _render_node(taken, own | doc, data, bytes, data_len, as_book, parent, node, found, fragment)
-    in _render_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment) end
+      val found = _render_node(taken, own | doc, data, bytes, data_len, as_book, parent, node, found, fragment, place)
+    in _render_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, place) end
   | $X.xml_nodes_nil() => found
 
 and _render_node
   {doc_location,l:agz}{n:pos}{cs:$A.cells}{b:bool}{tree_size:pos}{parent:int | parent >= ~1}{found_count:nat} .<tree_size, 0>.
   (taken: TEXT_TAKEN(cs, n), own: OUTSIDE_OPT(cs, b) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n,
-   as_book: bool b, parent: int parent, node: !$X.xml_node(n, tree_size), found: images(n, found_count), fragment: !fragment): [new_count:nat] images(n, new_count) =
+   as_book: bool b, parent: int parent, node: !$X.xml_node(n, tree_size), found: images(n, found_count), fragment: !fragment, place: walk_place): [new_count:nat] images(n, new_count) =
   case+ node of
   | $X.xml_text(offset, text_len) => let
       (* white space between the page's blocks takes its numbers but
@@ -4624,16 +4694,25 @@ and _render_node
     | ContentHtml() => let
       val () = (if !_slice_resuming then () else _root_lang(doc, data, attrs))
       val () = (if !_slice_resuming then () else _root_direction(data, attrs))
-    in _render_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment) end
+    in _render_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment, (case+ place of WalkOutside() => WalkOutside() | _ => WalkWhole())) end
     | ContentBody() => let
       val () = (if !_slice_resuming then () else _root_lang(doc, data, attrs))
       val () = (if !_slice_resuming then () else _root_direction(data, attrs))
       val () = (if !_slice_resuming then () else _body_make(own | doc, bytes, as_book, name_offset, name_len))
-      val () = (if !_slice_resuming then !_content_count := !_slice_resume_count else ())
-      val found = _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment, 0)
-      (* the next slice goes on from here: what follows the body (its white space) takes numbers in each walk, and in none of them before the body's children *)
-      val () = !_slice_resume_count := !_content_count
-    in found end
+    in
+      case+ place of
+      | WalkOutside() => let
+          val () = (if !_slice_resuming then !_content_count := !_slice_resume_count else ())
+          val () = !_slice_began := !_content_count
+          val found = (case+ _slice_stop_take() of
+            | ~SliceStopNone() => _render_sliced(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment, 0, 0)
+            | ~SliceStopAt(path) => _render_from(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment, path)): [new_count:nat] images(n, new_count)
+          (* the next slice goes on from here: what follows the body (its white space) takes numbers in each walk, and in none of them before the body's children *)
+          val () = !_slice_resume_count := !_content_count
+        in found end
+      (* a body in the body is as any element that takes no number *)
+      | _ => _render_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, children, found, fragment, WalkWhole())
+    end
     (* Void: br, hr, img *)
     | ContentBreak() => let
       val content_node = _next_content_node()
@@ -4691,7 +4770,7 @@ and _render_node
       val saved = !_math_inside
       val () = !_math_inside := (if made then (if _math_token(data, name_offset, name_len) then 2 else 1) else 1)
       val child_parent = (if made then content_node else parent): [child:int | child >= ~1] int child
-      val found = _render_nodes(taken, own | doc, data, bytes, data_len, as_book, child_parent, children, found, fragment)
+      val found = _render_nodes(taken, own | doc, data, bytes, data_len, as_book, child_parent, children, found, fragment, WalkWhole())
       val () = !_math_inside := saved
     in found end
     else let
@@ -4757,14 +4836,17 @@ and _render_node
       val () = (if _render_shown() then _break_check(data, attrs, content_node) else ())
       var _tag_ruby = @[char][4]('r', 'u', 'b', 'y')
       val () = (if xml_name_eq(data, name_offset, name_len, _tag_ruby, 4) then _ruby_mark() else ())
+      (* what is drawn as a picture of its bytes is no element whose children are shown *)
+      val sliced = (case+ place of WalkSliced() => if svg_end > 0 then false else _slice_enters(bytes, name_offset, name_len) | _ => false): bool
       var _tag_a = @[char][1]('a')
       val found = (if xml_name_eq(data, name_offset, name_len, _tag_a, 1) then let
-          val found = _render_nodes(taken, own | doc, data, bytes, data_len, as_book, content_node, children, found, fragment)
+          val found = _render_nodes(taken, own | doc, data, bytes, data_len, as_book, content_node, children, found, fragment, WalkWhole())
         in _link(doc, data, attrs, content_node, !_content_count, found) end
-        else _render_nodes(taken, own | doc, data, bytes, data_len, as_book, content_node, children, found, fragment)): [new_count:nat] images(n, new_count)
+        else if sliced then _render_sliced(taken, own | doc, data, bytes, data_len, as_book, content_node, children, found, fragment, 0, 0)
+        else _render_nodes(taken, own | doc, data, bytes, data_len, as_book, content_node, children, found, fragment, WalkWhole())): [new_count:nat] images(n, new_count)
       (* the clip of the chapter's overlay that reads this element, by its
-         id: its content nodes, this one's and its children's *)
-      val () = _clip_match(data, attrs, content_node, !_content_count)
+         id: its content nodes, this one's and its children's; the slice that makes the last of them does it (_render_inside) *)
+      val () = (if (if sliced then _slice_stopped() else false) then () else _clip_match(data, attrs, content_node, !_content_count))
       val () = (if svg_end > 0 then !_svg_inside := !_svg_inside - 1 else ())
       var _attr_xmlns = @[char][5]('x', 'm', 'l', 'n', 's')
       var _attr_xmlns_xlink = @[char][11]('x', 'm', 'l', 'n', 's', ':', 'x', 'l', 'i', 'n', 'k')
@@ -4786,30 +4868,59 @@ and _elements_made {l:agz}{n:pos}{tree_size:pos} .<tree_size, 0>. (data: !$A.bor
     | ContentBody() => made
     | _ => if made > 0 then 1 else 0)
 
-(* The body's children, from the one a slice before it stopped at: made while the slice's budget lasts, then the index to go on from is
-   left in _slice_next (-1 when the children are all made) *)
-and _render_body_nodes
+(* The children of the body, or of an element in it that slices may stop in, from child skip on: made while the slice's budget lasts, then
+   where to go on from is left in _slice_stop (keyword: render-slice) *)
+and _render_sliced
   {doc_location,l:agz}{n:pos}{cs:$A.cells}{b:bool}{tree_size:nat}{parent:int | parent >= ~1}{found_count:nat} .<tree_size, 1>.
   (taken: TEXT_TAKEN(cs, n), own: OUTSIDE_OPT(cs, b) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n,
-   as_book: bool b, parent: int parent, nodes: !$X.xml_node_list(n, tree_size), found: images(n, found_count), fragment: !fragment, index: int): [new_count:nat] images(n, new_count) =
+   as_book: bool b, parent: int parent, nodes: !$X.xml_node_list(n, tree_size), found: images(n, found_count), fragment: !fragment, index: int, skip: int): [new_count:nat] images(n, new_count) =
   case+ nodes of
   | $X.xml_nodes_cons(node, rest) =>
-    if index < !_slice_skip then _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1)
-    (* a slice stops after the body child whose text held pieces back: those are the next slices' (keyword: pieces-held) *)
-    else if (if !_slice_budget >= 0 then (!_slice_made >= !_slice_budget || content_held_from() >= 0) else false) then let
-      val () = !_slice_next := index
+    if index < skip then _render_sliced(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1, skip)
+    else if _slice_full() then let
+      val () = _slice_stop_put(SliceStopAt(slice_before(index)))
     in found end
     else let
       val before = !_content_count
-      val () = _child_mark(before)
-      val found = _render_node(taken, own | doc, data, bytes, data_len, as_book, parent, node, found, fragment)
-      val made = !_content_count - before
-      val () = !_child_count := !_child_count + _elements_made(data, node, made)
-      val () = !_slice_made := !_slice_made + made
-    in _render_body_nodes(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1) end
-  | $X.xml_nodes_nil() => let
-      val () = !_slice_next := ~1
-    in found end
+      (* the children held back by their number are the body's (keyword: rest-held) *)
+      val () = (if parent < 0 then _child_mark(before) else ())
+      val found = _render_node(taken, own | doc, data, bytes, data_len, as_book, parent, node, found, fragment, WalkSliced())
+      val () = (if parent < 0 then !_child_count := !_child_count + _elements_made(data, node, !_content_count - before) else ())
+    in
+      if _slice_stopped_in(index, before) then found
+      else _render_sliced(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1, skip)
+    end
+  | $X.xml_nodes_nil() => found
+
+(* The same children from where the slice before stopped, path *)
+and _render_from
+  {doc_location,l:agz}{n:pos}{cs:$A.cells}{b:bool}{tree_size:nat}{parent:int | parent >= ~1}{found_count:nat}{depth:nat} .<tree_size, 2>.
+  (taken: TEXT_TAKEN(cs, n), own: OUTSIDE_OPT(cs, b) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n,
+   as_book: bool b, parent: int parent, nodes: !$X.xml_node_list(n, tree_size), found: images(n, found_count), fragment: !fragment, path: slice_path(depth)): [new_count:nat] images(n, new_count) =
+  case+ path of
+  | ~slice_before(skip) => _render_sliced(taken, own | doc, data, bytes, data_len, as_book, parent, nodes, found, fragment, 0, skip)
+  | ~slice_inside(inside, made, deeper) => _render_inside(taken, own | doc, data, bytes, data_len, as_book, parent, nodes, found, fragment, 0, inside, made, deeper)
+
+(* The same children from inside the child inside, which is content node made: its own from where path says, then those after it *)
+and _render_inside
+  {doc_location,l:agz}{n:pos}{cs:$A.cells}{b:bool}{tree_size:nat}{parent:int | parent >= ~1}{found_count:nat}{made,depth:nat} .<tree_size, 1>.
+  (taken: TEXT_TAKEN(cs, n), own: OUTSIDE_OPT(cs, b) | doc: !$D.document(doc_location), data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), data_len: int n,
+   as_book: bool b, parent: int parent, nodes: !$X.xml_node_list(n, tree_size), found: images(n, found_count), fragment: !fragment, index: int, inside: int, made: int made, path: slice_path(depth)): [new_count:nat] images(n, new_count) =
+  case+ nodes of
+  | $X.xml_nodes_cons(node, rest) =>
+    if index < inside then _render_inside(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1, inside, made, path)
+    else let
+      val found = (case+ node of
+        | $X.xml_element(_, _, attrs, children) => let
+            val found = _render_from(taken, own | doc, data, bytes, data_len, as_book, made, children, found, fragment, path)
+            val () = (if _slice_stopped() then () else _clip_match(data, attrs, made, !_content_count))
+          in found end
+        | $X.xml_text(_, _) => let val () = _slice_path_free(path) in found end): [new_count:nat] images(n, new_count)
+    in
+      if _slice_stopped_in(index, made) then found
+      else _render_sliced(taken, own | doc, data, bytes, data_len, as_book, parent, rest, found, fragment, index + 1, 0)
+    end
+  | $X.xml_nodes_nil() => let val () = _slice_path_free(path) in found end
 
 (* The length of the directory part of the name [name_offset, name_offset + name_len) of the
    file: up to and including its last '/', 0 when it has none *)
@@ -6775,7 +6886,7 @@ in
                val () = !_render_into := IntoFacingBox()
                val no_fragment = FragmentNone()
                val () = _svg_style_put(SvgStyleNone())
-               val found = _render_nodes(taken, OUTSIDE_OPT_no() | doc, xhtml_bytes, xhtml_cells, xhtml_size, false, ~1, nodes, images_nil(), no_fragment)
+               val found = _render_nodes(taken, OUTSIDE_OPT_no() | doc, xhtml_bytes, xhtml_cells, xhtml_size, false, ~1, nodes, images_nil(), no_fragment, WalkOutside())
                val () = _fragment_free(no_fragment)
                val () = !_render_into := IntoPage()
                val () = $D.destroy(doc)
@@ -6998,7 +7109,7 @@ fn _render_pending_free (pending: render_pending): void =
       val () = outside_sink_close()
       val () = !_rest_given_up := true
       val () = !_count_pending := false
-      val () = !_slice_next := ~1
+      val () = _slice_stop_put(SliceStopNone())
       val () = content_held_set(~1)
       val () = $X.free_nodes(nodes)
       val () = $A.cborrow_view_drop(frozen, bytes)
@@ -7272,13 +7383,11 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                   val sliced = (case+ layout of PrePaginated() => false | Reflowable() => !_slice_wanted): bool
                   val () = !_slice_wanted := false
                   val () = !_slice_budget := (if sliced then SLICE_FIRST_NODES else ~1)
-                  val () = !_slice_made := 0
-                  val () = !_slice_skip := 0
-                  val () = !_slice_next := ~1
+                  val () = _slice_stop_put(SliceStopNone())
                   val () = content_held_set(~1)
                   val () = !_slice_resuming := false
-                  val found = _render_nodes(taken, outside_own | doc, xhtml_bytes, xhtml_cells, xhtml_size, as_outside, ~1, nodes, images_nil(), fragment)
-                  val stopped = (!_slice_next >= 0 || content_held_from() >= 0): bool
+                  val found = _render_nodes(taken, outside_own | doc, xhtml_bytes, xhtml_cells, xhtml_size, as_outside, ~1, nodes, images_nil(), fragment, WalkOutside())
+                  val stopped = (_slice_stopped() || content_held_from() >= 0): bool
                   val () = !_render_into := IntoPage()
                   val () = _fragment_put(fragment)
                   val () = $D.destroy(doc)
@@ -7295,7 +7404,6 @@ fn _chapter_render {chapter_index:nat} (serial: int, chapter_index: int chapter_
                       val () = !_slice_serial := serial
                       (* the container is kept for the sheets, and is the sink again in the next slice *)
                       val () = outside_sink_close()
-                      val () = !_slice_skip := !_slice_next
                       val () = !_slice_resuming := true
                     in _render_pending_put(RenderPending(taken, outside_own | text_array_owner, xhtml_frozen, xhtml_cells, xhtml_bytes, xhtml_size, nodes, as_outside,
                          file_size, chapter_name_offset, dir_len, chapter_index)) end
@@ -7623,16 +7731,14 @@ in
           (* the fragment asked for, if any, is a jump's to another chapter: one in this chapter renders it whole (_goto_fragment) *)
           val no_fragment = FragmentNone()
           val () = !_slice_budget := _slice_nodes()
-          val () = !_slice_made := 0
-          val found = _render_nodes(taken, own | doc, bytes, cells, size, as_book, ~1, nodes, images_nil(), no_fragment)
+          val found = _render_nodes(taken, own | doc, bytes, cells, size, as_book, ~1, nodes, images_nil(), no_fragment, WalkOutside())
           val () = _fragment_free(no_fragment)
           val () = $D.destroy(doc)
         in _load_images(serial, file_size, name_offset, dir_len, bytes, size, found, generation, chapter_index) end
         else _held_show())
     in
-      if (!_slice_next >= 0 || content_held_from() >= 0) then let
+      if (_slice_stopped() || content_held_from() >= 0) then let
         val () = (if walked then outside_sink_close() else ())
-        val () = (if !_slice_next >= 0 then !_slice_skip := !_slice_next else ())
       in
         _render_pending_put(RenderPending(taken, own | owner, frozen, cells, bytes, size, nodes, as_book, file_size, name_offset, dir_len, chapter_index));
         1
@@ -7648,8 +7754,7 @@ in
         val () = $A.cborrow_drop(frozen, cells)
         val () = text_give_back(owner, $A.barr_thaw(frozen))
         val () = !_slice_resuming := false
-        (* a walk of another chapter (a facing box) counts every node: no skip and no budget are left over (keyword: render-slice) *)
-        val () = !_slice_skip := 0
+        (* a walk of another chapter (a facing box) counts every node: no budget is left over (keyword: render-slice) *)
         val () = !_slice_budget := ~1
       in let val () = _chapter_whole() in 0 end end
   end
