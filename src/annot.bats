@@ -3358,12 +3358,20 @@ end
    xpointers, a highlight's start and end (which ends at second_end), and the highlight's whole text, which must be the text
    between them; an xpointer and the highlight's whole text, whose end is where that text ends; an xpointer alone, a bookmark's;
    or one of these not whole (too long, or a highlight with no text to compare), which could mark other words: kept as not found *)
-datatype import_form(place_len:int, first_len:int) =
+datavtype import_form(place_len:int, first_len:int) =
   | CfiForm(place_len, first_len)
   | {second_end:int | first_len < second_end; second_end <= place_len} XpointerRangeForm(place_len, first_len) of (int second_end)
   | XpointerQuoteForm(place_len, first_len)
   | XpointerPlaceForm(place_len, first_len)
   | CutForm(place_len, first_len)
+
+fn _import_form_free {place_len,first_len:int} (form: import_form(place_len, first_len)): void =
+  case+ form of
+  | ~CfiForm() => ()
+  | ~XpointerRangeForm(_) => ()
+  | ~XpointerQuoteForm() => ()
+  | ~XpointerPlaceForm() => ()
+  | ~CutForm() => ()
 
 (* Each pending import: its chapter (-1 when none is known yet or none matched), its number in the file, the highlight style its
    body names, its place's form, its place (as its form says), its length and its start's, its target's source (none: 0 bytes),
@@ -3389,7 +3397,8 @@ val _import_read = ref<import_read>(ImportNotRead())
 fun _imports_free {count:nat} .<count>. (list: imports(count)): void =
   case+ list of
   | ~imports_nil() => ()
-  | ~imports_cons(_, _, _, _, cfi, _, _, href, _, text, _, note, _, rest) => let
+  | ~imports_cons(_, _, _, form, cfi, _, _, href, _, text, _, note, _, rest) => let
+      val () = _import_form_free(form)
       val () = $A.free<byte>(cfi)
       val () = $A.free<byte>(href)
       val () = $A.free<byte>(text)
@@ -4161,7 +4170,7 @@ in _chapter_of_spine(spine) end
 
 (* The chapter a pending import's place names: a whole CFI's spine step's, or its first xpointer's; -1 for none *)
 fn _import_spine_chapter {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= cfi_len}
-  (form: import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, first_len: int first_len): Int = let
+  (form: !import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, first_len: int first_len): Int = let
   val copy = $A.alloc<byte>(cfi_len)
   val () = _copy_bytes(cfi, copy, cfi_len, 0)
   val @(copy_frozen, copy_bytes) = $A.freeze<byte>(copy)
@@ -4258,7 +4267,7 @@ end
 (* ---------------- resolving in a chapter ---------------- *)
 
 (* Whether a pending import's place is a range, a highlight's (a CFI's is read from a copy: a pending import keeps its own) *)
-fn _import_is_range {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:int} (form: import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len): bool =
+fn _import_is_range {cfi_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:int} (form: !import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len): bool =
   case+ form of
   | CfiForm() => let
       val copy = $A.alloc<byte>(cfi_len)
@@ -4341,7 +4350,7 @@ fn _place_free (place: cfi_place): void =
 (* The two ends of a pending import's place place[0, place_len) in its chapter (the second is not looked at when it is not a
    range): a highlight whose end is in another chapter, or whose text is not the chapter's, has none *)
 fn _import_places {l:agz}{n:pos}{tree_size:nat}{place_loc:agz}{place_len:pos | place_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= place_len}
-  (form: import_form(place_len, first_len), chapter: Int, data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, tree_size),
+  (form: !import_form(place_len, first_len), chapter: Int, data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, tree_size),
    place: !$A.borrow(byte, place_loc, place_len), place_len: int place_len, first_len: int first_len): @(cfi_place, cfi_place) =
   case+ form of
   | CfiForm() => cfi_resolve_range(data, nodes, place, place_len)
@@ -4478,7 +4487,7 @@ end
 fn _import_resolve_one {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{cfi_loc,text_loc,note_loc:agz}{cfi_len:pos | cfi_len <= IMPORT_PLACE_MAX}{first_len:pos | first_len <= cfi_len}
   {text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
   (data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n,
-   chapter: Int, number: Int, style: annotation_kind, form: import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, first_len: int first_len,
+   chapter: Int, number: Int, style: annotation_kind, form: !import_form(cfi_len, first_len), cfi: !$A.arr(byte, cfi_loc, cfi_len), cfi_len: int cfi_len, first_len: int first_len,
    text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
   val is_range = _import_is_range(form, cfi, cfi_len)
   val copy = $A.alloc<byte>(cfi_len)
@@ -4532,6 +4541,7 @@ fun _import_resolve_walk {count:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat} .
   | ~imports_cons(chapter, number, style, form, cfi, cfi_len, first_len, href, href_len, text, text_len, note, note_len, rest) =>
     if chapter = shown_chapter then let
       val () = _import_resolve_one(data, bytes, nodes, size, chapter, number, style, form, cfi, cfi_len, first_len, text, text_len, note, note_len)
+      val () = _import_form_free(form)
       val () = $A.free<byte>(cfi)
       val () = $A.free<byte>(href)
     in _import_resolve_walk(rest, shown_chapter, data, bytes, nodes, size) end
@@ -4557,6 +4567,7 @@ fun _import_lost_all {count:nat} .<count>. (list: imports(count)): void =
   | ~imports_nil() => ()
   | ~imports_cons(chapter, number, style, form, cfi, cfi_len, first_len, href, _, text, text_len, note, note_len, rest) => let
       val is_range = _import_is_range(form, cfi, cfi_len)
+      val () = _import_form_free(form)
       val () = _import_lost(chapter, number, (if is_range then style else Bookmark()), cfi, first_len, text, text_len, note, note_len)
       val () = $A.free<byte>(cfi)
       val () = $A.free<byte>(href)

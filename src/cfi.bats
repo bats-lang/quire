@@ -1104,8 +1104,9 @@ in
     val out = $A.alloc<byte>(34)
     val decoded_len = decode_text(data, from, stop - from, out)
     val points = _points_of_decoded(out, decoded_len, 0, 0)
-    val first = (if decoded_len = 1 then byte2int0($A.get<byte>(out, 0)) else 0): int
+    val first_byte = byte2int0($A.get<byte>(out, 0))
     val () = $A.free<byte>(out)
+    val first = (if decoded_len = 1 then first_byte else 0): int
   in
     if first = 9 then @(stop, 8 - column, 0)
     else if first = 10 || first = 13 then @(stop, 1, 1)
@@ -1376,8 +1377,10 @@ fun _quote_text {l:agz}{n:pos}{cl:agz}{cn:pos}{limit:nat | limit <= n}{at:nat | 
       val stop = _reference_end(data, limit, at, 0)
       val out = $A.alloc<byte>(34)
       val decoded_len = decode_text(data, at, stop - at, out)
-      val decoded = (if _soft_hyphen_decoded(out, decoded_len) then QuoteGoesOn(next)
-        else _quote_decoded(out, decoded_len, 0, quote, until, next)): quote_walk(until)
+      (* a soft hyphen is passed whole: none of its bytes is looked for *)
+      val soft_hyphen = _soft_hyphen_decoded(out, decoded_len)
+      val passed = (if soft_hyphen then decoded_len else 0): [i:nat | i <= decoded_len] int i
+      val decoded = _quote_decoded(out, decoded_len, passed, quote, until, next)
       val () = $A.free<byte>(out)
     in
       case+ decoded of
@@ -1445,9 +1448,10 @@ fun _blank_text {l:agz}{n:pos}{limit:nat | limit <= n}{at:nat | at <= limit} .<l
       val stop = _reference_end(data, limit, at, 0)
       val out = $A.alloc<byte>(34)
       val decoded_len = decode_text(data, at, stop - at, out)
-      val blank = (if _soft_hyphen_decoded(out, decoded_len) then true else _decoded_space(out, decoded_len, 0)): bool
+      val soft_hyphen = _soft_hyphen_decoded(out, decoded_len)
+      val space = _decoded_space(out, decoded_len, 0)
       val () = $A.free<byte>(out)
-    in if blank then _blank_text(data, limit, stop) else false end
+    in if soft_hyphen || space then _blank_text(data, limit, stop) else false end
     else false
   end
 
