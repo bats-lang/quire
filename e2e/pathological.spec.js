@@ -355,6 +355,8 @@ test.describe('a single-file book of 5 MB', () => {
       const bigOpen = await opened(page, 'Single File', 'Novel chapter');
       await settled(page);
       const bigCounts = await countsAtFirstPage(page);
+      // printed here, before the steps that follow, and judged by nothing (quire#1604)
+      console.log(`${mode}: first page to count: ${Math.round(bigCounts.countedAt - bigCounts.firstPageAt)} ms`);
       const big = await operations(page, slow);
       // the same turns with the error banner up (#538): a selector that asks
       // :has() of the root re-evaluates over the chapter at each change of
