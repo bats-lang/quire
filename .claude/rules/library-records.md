@@ -232,16 +232,6 @@ proof's arithmetic:
   variables, or two equations over the same variables with scales. A proof that only the
   infinite-precision solver can answer in time is split. `tests/static/lints/src/bin/proofs_audit.bats`
   lists the places that may not.
-* **A false variant of every lemma is rejected.** `tests/static/mutation_check.py` makes
-  them (a numeric index plus one, a guard's `==` shifted by one, a bound tightened by one,
-  a byte string consed with a byte, an argument of another sort replaced by a fresh
-  variable, each part of a tuple result, `[1 == 2] void` in place of a guard) and the
-  compiler must reject each (`--root DIR --run WORK file.bats` for another package,
-  `--ats-home DIR`, `--inplace` for a recursive `#pub` lemma). An accepted mutant is a
-  vacuous proof (or a mutation that is true: `tests/static/mutation_known.txt`) and is filed
-  as its own p1 issue with the minimal case. A lemma no operator reaches (a `FALSEP`,
-  `EQFD` result) gets its false variant as a fixture in `tests/static/solver/reject/`. The
-  checker is tested by `tests/static/mutation_test.py` (a step of `checkers`).
 * **No `[a | prop]` as the result of a `prfn`**: it silently drops the proposition; return a
   dataprop (an `EQI`, a `LEN`) or state it with a `prfun`.
 

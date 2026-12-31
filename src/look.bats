@@ -195,10 +195,14 @@ fn _look_read (choice: look_choice): look =
 (* The look shown: the root says it (data-look), and the rules of a look are
    written against it. A data attribute and not a class: the root's class is
    the theme's, written whole at each change of the theme (settings.bats,
-   _apply_theme), and the look is not the theme's to know *)
-#pub fn look_show (choice: look_choice): void
+   _apply_theme), and the look is not the theme's to know. The look shown is
+   answered, for the structure it stands the controls in (look_structure.bats) *)
+#pub fn look_show (choice: look_choice): look
 
-implement look_show (choice) = ui_attr("bats-root", ALook, look_name(_look_read(choice)))
+implement look_show (choice) = let
+  val worn = _look_read(choice)
+  val () = ui_attr("bats-root", ALook, look_name(worn))
+in worn end
 
 (* fixture: look-of *)
 

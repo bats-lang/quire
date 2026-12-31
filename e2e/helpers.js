@@ -891,6 +891,18 @@ export async function oneColumn(page) {
   await expect(readingSettings(page)).toBeHidden();
 }
 
+/** An Apple device's browser, played for an init script (`page.addInitScript(appleDevice)`): what bridge reads of the
+    platform is Safari's on a Mac, so the app wears Apple's look by itself, before it has a book to choose the look in
+    (keyword: platform look). An app shell is Material whatever this says, so it is no use in the android project */
+export function appleDevice() {
+  const facts = {
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+    platform: 'MacIntel',
+    userAgentData: undefined,
+  };
+  for (const [name, value] of Object.entries(facts)) Object.defineProperty(navigator, name, { get: () => value });
+}
+
 /** The visible buttons within root whose text has a contrast ratio
     under 3 against the background behind it, by their names */
 export async function illegible(root) {

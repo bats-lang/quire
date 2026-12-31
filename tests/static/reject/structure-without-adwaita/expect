@@ -1,0 +1,4 @@
+function _static_structure_without_adwaita
+line 3
+pattern match is nonexhaustive:
+among Adwaita()

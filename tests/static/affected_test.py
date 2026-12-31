@@ -410,7 +410,7 @@ class Workflow(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         with patch.object(module.selection, 'git_changes', side_effect=AssertionError('the diff was read')), \
-                patch.dict(sys.modules, {'mutation_check': None}):
+                patch.object(module, 'mutation_arguments', side_effect=AssertionError('bats was asked')):
             result = module.plan(GROUPS, 'abc', full=True)
         self.assertEqual(set(result['e2e'].values()), {True})
         self.assertEqual(running(result)[1], non_mutation_members())
@@ -429,7 +429,7 @@ class Workflow(unittest.TestCase):
     def test_jobs_of_in_a_merge_group_has_no_mutation_group(self):
         module = self.ci_groups('ci_groups_jobs_merge')
         with patch.object(module.selection, 'git_changes', side_effect=AssertionError('the diff was read')), \
-                patch.dict(sys.modules, {'mutation_check': None}):
+                patch.object(module, 'mutation_arguments', side_effect=AssertionError('bats was asked')):
             result = module.plan(GROUPS, 'abc', full=True)
         e2e_jobs, static_jobs = module.jobs_of(GROUPS, result, 'merge_group')
         self.assertEqual(e2e_jobs, sorted(GROUPS['e2e']))
@@ -572,6 +572,119 @@ class Diff(Repository):
             af.git_changes('no-such-revision', self.directory.name)
 
 
+class MutationArguments(Repository):
+    """What `bats mutate` is asked for a mutation member (quire#1351), with a stand-in for bats: which lemmas
+    `--diff` and `--shard` take is bats's own, which change runs a module whole is quire's."""
+
+    PIN = 'uses: bats-lang/bats/.github/actions/setup@'
+
+    def setUp(self):
+        super().setUp()
+        self.module = Workflow.ci_groups('ci_groups_mutation_arguments')
+        self.write(self.module.MUTATION_MODULES, '# c\nsrc/crc.bats 3\nsrc/seq.bats\nsrc/small.bats 1 smoke\n')
+        self.write('.github/workflows/check.yml', f'{self.PIN}{"a" * 40}\nname: one\n')
+        self.write('tests/static/solver/reject/a.dats', 'x\n')
+        self.git('add', '.')
+        self.git('commit', '-q', '-m', 'one')
+        self.asked = []
+
+    def words(self, member, base='HEAD', status=0, out='control src/seq.bats lemma control: P(a)\n'):
+        def bats(command, **options):
+            self.assertEqual(options['cwd'], self.directory.name)
+            self.asked.append(command)
+            return subprocess.CompletedProcess(command, status, out, 'no such base')
+        return self.module.mutation_arguments(member, base, root=self.directory.name, run=bats)
+
+    def test_a_member_names_its_module_and_part(self):
+        parts = self.module.mutation_parts(self.directory.name)
+        self.assertEqual(list(parts), ['mutation/crc-part1of3', 'mutation/crc-part2of3', 'mutation/crc-part3of3',
+                                       'mutation/seq', 'mutation/small'])
+        self.assertEqual(parts['mutation/crc-part2of3'], ('src/crc.bats', 2, 3, False))
+        self.assertEqual(parts['mutation/small'], ('src/small.bats', 1, 1, True))
+
+    def test_a_change_goes_by_its_diff_and_no_base_runs_the_part_whole(self):
+        self.assertEqual(self.words('mutation/crc-part2of3'), ['--diff', 'HEAD', '--shard', '2/3', 'src/crc.bats'])
+        self.assertEqual(self.words('mutation/seq', 'none'), ['--shard', '1/1', 'src/seq.bats'])
+        self.assertEqual(self.asked[1], ['bats', 'mutate', '--list', '--shard', '1/1', 'src/seq.bats'])
+
+    def test_no_control_listed_is_nothing_to_run(self):
+        self.assertEqual(self.words('mutation/seq', out='UNCHANGED src/seq.bats: no lemma to mutate\n'), [])
+
+    def test_a_bats_that_fails_is_an_error_not_an_empty_selection(self):
+        with self.assertRaisesRegex(RuntimeError, 'status 1.*no such base'):
+            self.words('mutation/seq', status=1, out='')
+
+    def test_the_check_s_data_alone_runs_the_smoke_modules_whole(self):
+        self.write(self.module.MUTATION_MODULES, 'src/seq.bats\nsrc/small.bats 1 smoke\n')
+        self.assertNotIn('--diff', self.words('mutation/small'))
+        self.assertIn('--diff', self.words('mutation/seq'))
+
+    def test_the_solver_fixtures_run_every_module_whole(self):
+        self.write('tests/static/solver/reject/a.dats', 'y\n')
+        self.assertNotIn('--diff', self.words('mutation/seq'))
+
+    def test_the_solver_s_pin_runs_every_module_whole_and_another_line_of_its_workflow_does_not(self):
+        self.write('.github/workflows/check.yml', f'{self.PIN}{"a" * 40}\nname: two\n')
+        self.assertIn('--diff', self.words('mutation/seq'))
+        self.write('.github/workflows/check.yml', f'{self.PIN}{"b" * 40}\nname: one\n')
+        self.assertNotIn('--diff', self.words('mutation/seq'))
+
+
+class MutationMember(unittest.TestCase):
+    """tests/static/run.sh with one mutation member and a stand-in for bats (quire#1351): the record a lost runner
+    leaves names the check it was in (quire#1361), and a check bats stopped at its bound (bats#818) fails the member."""
+
+    #: answers `bats mutate --list` and `bats check`, and keeps the member's own `bats mutate` and what mutation.log held in it
+    BATS = '''#!/usr/bin/env python3
+import json, os, shutil, sys
+here = os.path.dirname(os.path.abspath(__file__))
+if sys.argv[1:3] == ['mutate', '--list']:
+    print('control src/bookrec.bats lemma control: P(a)')
+elif sys.argv[1] == 'mutate':
+    with open(os.path.join(here, 'asked.json'), 'w') as asked:
+        json.dump(sys.argv[1:], asked)
+    print('check src/bookrec.bats: started', file=sys.stderr, flush=True)
+    shutil.copy(os.path.join(os.environ['QUIRE_STATIC_WORK'], 'mutation.log'), os.path.join(here, 'during.log'))
+    with open(os.path.join(here, 'answer.json')) as answer:
+        text, status = json.load(answer)
+    print(text)
+    sys.exit(status)
+'''
+
+    def run_member(self, text, status):
+        """(the finished run.sh, the words of `bats mutate`, mutation.log as it was while the check ran)."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        here = Path(directory.name)
+        (here / 'bats').write_text(self.BATS)
+        (here / 'bats').chmod(0o755)
+        (here / 'answer.json').write_text(json.dumps([text, status]))
+        environment = {name: value for name, value in os.environ.items() if not name.startswith('QUIRE_') and name != 'GIT_DIR'}
+        environment.update(PATH=f'{here}:{environment["PATH"]}', QUIRE_STATIC_WORK=str(here / 'work'))
+        done = subprocess.run([str(ROOT / 'tests' / 'static' / 'run.sh'), '/packages', 'mutation/bookrec'],
+                              env=environment, capture_output=True, text=True)
+        self.assertTrue((here / 'asked.json').exists(), f'bats mutate was not asked: {done.stdout}{done.stderr}')
+        return done, json.loads((here / 'asked.json').read_text()), (here / 'during.log').read_text()
+
+    def test_a_member_is_one_bats_mutate_and_its_record_names_the_check_while_it_runs(self):
+        done, asked, during = self.run_member('9 mutant(s) rejected, 0 accepted', 0)
+        self.assertEqual(asked[:3], ['mutate', '--repository', '/packages'])
+        self.assertEqual(asked[-3:], ['--shard', '1/1', 'src/bookrec.bats'])
+        self.assertIn('--memo', asked)
+        self.assertEqual(asked[asked.index('--known') + 1], str(ROOT / 'tests' / 'static' / 'mutation_known.txt'))
+        self.assertEqual(during, 'check src/bookrec.bats: started\n')
+        self.assertEqual((done.returncode, done.stdout), (0, 'ok   mutation/bookrec: 9 mutant(s) rejected, 0 accepted\n'))
+
+    def test_a_check_stopped_at_its_bound_fails_the_member_with_its_verdict(self):
+        for verdict in ('TIMEOUT   src/bookrec.bats: a check ran past 1800 s; its last line: no output',
+                        'FLOOD     src/bookrec.bats: a check wrote more than 16777216 bytes; its last line: x'):
+            with self.subTest(verdict):
+                done, _, _ = self.run_member(verdict, 1)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn('FAIL mutation/bookrec:\n', done.stdout)
+                self.assertIn(verdict, done.stdout)
+
+
 class Cases(unittest.TestCase):
     """tests/static/affected/cases.json, on the real groups and specs."""
 
@@ -690,7 +803,7 @@ class Table(unittest.TestCase):
                 self.assertEqual((picked.e2e, picked.static), (af.ALL, af.ALL))
 
     def test_the_mutation_files_are_not_a_fixture(self):
-        for path in ('tests/static/mutation_check.py', 'tests/static/mutation_known.txt'):
+        for path in ('tests/static/mutation_modules.txt', 'tests/static/mutation_known.txt'):
             with self.subTest(path):
                 name, picked = af.classify(path, 'M', af.Tree(str(ROOT)))
                 self.assertEqual(picked.static, frozenset(['checkers']))
@@ -743,13 +856,8 @@ class Readers(unittest.TestCase):
         fixtures' own files being snippets of the app and the app's staloads."""
         texts = {}
         for path in tracked_files():
-            # mutation_check.py reads the workflows that pin the setup action to say
-            # which mutation groups a change selects: that is the mutation groups' own
-            # rule, which this table leaves as it is, and the member that runs the
-            # checker (mutation_test.py) reads a temporary tree, not these files
             if path.startswith('tests/static/') and path.endswith(('.py', '.sh')) \
-                    and not path.startswith(('tests/static/accept/', 'tests/static/reject/', 'tests/static/affected_test')) \
-                    and path != 'tests/static/mutation_check.py':
+                    and not path.startswith(('tests/static/accept/', 'tests/static/reject/', 'tests/static/affected_test')):
                 text = (ROOT / path).read_text(errors='replace')
                 texts[path] = af.strip_comments(text) if path.endswith('.js') else strip_hash_comments(text)
             if path.startswith('src/') and path.endswith('.bats'):

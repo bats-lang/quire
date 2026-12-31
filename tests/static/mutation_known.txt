@@ -1,5 +1,5 @@
-# file | lemma | operator | reason: accepted mutants that are explained (mutation_check.py --known).
-# Anything accepted that is not here fails the check. Found by the audit of 2026-10-15 (quire#594).
+# file | lemma | operator | reason: accepted mutants that are explained (bats mutate --known).
+# Anything accepted that is not here fails the check: a mutant that is not true is a vacuous lemma, a p1 issue with the minimal case. Found by the audit of 2026-10-15 (quire#594).
 #
 # A lemma proved from FALSEP(), which has no constructor: its premise is never met, so every
 # statement is true and every mutant is equivalent. These are as sound as FALSEP being uninhabited.

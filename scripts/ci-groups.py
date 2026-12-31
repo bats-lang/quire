@@ -72,6 +72,10 @@ usage:
                                        members run only the lemmas the change can have made
                                        vacuous (#594), the others what scripts/affected.py
                                        selects
+  scripts/ci-groups.py mutation-arguments <member> <base>
+                                       print the words of `bats mutate` that run a mutation member
+                                       for the change since <base> (`none`: the member whole), and
+                                       nothing when it has no lemma to mutate; bats must be on PATH
   scripts/ci-groups.py local <base> [--sample N] [--seed S] [--specs N] [--run <repository>]
                                        a worker's local run for the change since <base> (the
                                        merge base with origin/main, tracked files of the
@@ -210,13 +214,57 @@ def specs():
                   if name.endswith('.spec.js'))
 
 
-def mutation_members():
-    """The mutation members: mutation/<module>, or mutation/<module>-part<i>of<n> for a module
-    split in n parts (tests/static/mutation_modules.txt)."""
-    sys.path.insert(0, os.path.join(ROOT, 'tests', 'static'))
-    import mutation_check
-    return [mutation_check.member_name(file, shards, index)
-            for file, shards, _ in mutation_check.read_modules(ROOT) for index in range(1, shards + 1)]
+MUTATION_MODULES = 'tests/static/mutation_modules.txt'
+#: A change of these alone runs the modules marked `smoke` whole: the nightly run has the rest
+MUTATION_DATA = (MUTATION_MODULES, 'tests/static/mutation_known.txt')
+SOLVER_FIXTURES = 'tests/static/solver/'
+#: The action installs the solver, so a changed line that names it is a move of the solver's pin
+SETUP_ACTION = 'bats-lang/bats/.github/actions/setup@'
+SETUP_ACTION_WORKFLOWS = [f'.github/workflows/{name}.yml' for name in ('check', 'mutation', 'deploy')]
+
+
+def mutation_modules(root=ROOT):
+    """[(file, parts, smoke)] of tests/static/mutation_modules.txt: `src/crc.bats 5 smoke`."""
+    with open(os.path.join(root, MUTATION_MODULES)) as modules_file:
+        lines = [line.split() for line in modules_file if line.strip() and not line.startswith('#')]
+    return [(fields[0], int(fields[1]) if len(fields) > 1 else 1, 'smoke' in fields[2:]) for fields in lines]
+
+
+def mutation_parts(root=ROOT):
+    """{member: (file, index, parts, smoke)}: mutation/<module>, or mutation/<module>-part<i>of<n>
+    for a module split in n parts."""
+    found = {}
+    for file, parts, smoke in mutation_modules(root):
+        name = f'mutation/{os.path.splitext(os.path.basename(file))[0]}'
+        for index in range(1, parts + 1):
+            found[name if parts == 1 else f'{name}-part{index}of{parts}'] = (file, index, parts, smoke)
+    return found
+
+
+def mutation_whole(root, base, smoke):
+    """Whether a module runs whole for the change since `base`, not by its diff: the solver changed (its
+    fixtures, or its pin, the setup action), or the module is a smoke one and the check's data changed."""
+    def git_diff(*arguments):
+        return subprocess.run(['git', 'diff', *arguments], cwd=root, capture_output=True, text=True, check=True).stdout
+    changed = git_diff('--name-only', base).split()
+    if any(path.startswith(SOLVER_FIXTURES) for path in changed):
+        return True
+    if any(line[:1] in ('+', '-') and SETUP_ACTION in line
+           for line in git_diff('-U0', '--no-color', base, '--', *SETUP_ACTION_WORKFLOWS).splitlines()):
+        return True
+    return smoke and any(path in MUTATION_DATA for path in changed)
+
+
+def mutation_arguments(member, base, root=ROOT, run=subprocess.run):
+    """The words of `bats mutate` that run a mutation member for the change since `base` (`none`: whole),
+    or [] when bats lists no lemma for them. A bats that fails or is not on PATH is an error, never []."""
+    file, index, parts, smoke = mutation_parts(root)[member]
+    diff = [] if base == 'none' or mutation_whole(root, base, smoke) else ['--diff', base]
+    words = diff + ['--shard', f'{index}/{parts}', file]
+    done = run(['bats', 'mutate', '--list'] + words, cwd=root, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f'bats mutate --list {" ".join(words)} failed (status {done.returncode}): {done.stderr.strip()}')
+    return words if any(line.startswith('control') for line in done.stdout.splitlines()) else []
 
 
 def mutation_groups(groups):
@@ -227,7 +275,7 @@ def mutation_groups(groups):
 def static_members():
     """Everything the static tests run: the app's check, the checkers,
     and each fixture."""
-    found = ['check', 'checkers', 'solver'] + mutation_members()
+    found = ['check', 'checkers', 'solver'] + list(mutation_parts())
     for verdict in ('accept', 'reject'):
         directory = os.path.join(ROOT, 'tests', 'static', verdict)
         found += sorted(f'{verdict}/{name}' for name in os.listdir(directory)
@@ -338,14 +386,7 @@ def affected(members, base):
         return 'yes'
     if base == 'none':
         return 'no'  # a push, a dispatch: the scheduled run (.github/workflows/mutation.yml) has them
-    sys.path.insert(0, os.path.join(ROOT, 'tests', 'static'))
-    import mutation_check
-    for member in members:
-        file, index, count = mutation_check.parse_member(ROOT, member)
-        original = open(os.path.join(ROOT, file)).read().split('\n')
-        if mutation_check.selected_names(ROOT, file, original, set(), base, (index, count)):
-            return 'yes'
-    return 'no'
+    return 'yes' if any(mutation_arguments(member, base) for member in members) else 'no'
 
 
 def event_base(event, parent=None):
@@ -596,6 +637,9 @@ def main(arguments):
     if len(arguments) == 3 and arguments[0] == 'affected' \
             and (arguments[1] in groups['static'] or arguments[1] in groups['e2e']):
         print(group_affected(groups, arguments[1], arguments[2]))
+        return 0
+    if len(arguments) == 3 and arguments[0] == 'mutation-arguments' and arguments[1] in mutation_parts():
+        print(' '.join(mutation_arguments(arguments[1], arguments[2])))
         return 0
     if len(arguments) == 3 and arguments[0] == 'members' and arguments[1] in groups \
             and arguments[2] in groups[arguments[1]]:

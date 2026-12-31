@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import {
   start, epubFile, importFiles, cards, card, openBook, readBook, toLibrary, chapters, dialog, menuItem, libraryMenu,
   openSettings, colours, showChrome, librarySearch, bookPage, topBar, openReadingSettings, readingSettings,
-  settingsScreen, settingsButton, librarySettings, restoreInput, exportedBackup, libraryShown,
+  settingsScreen, settingsButton, librarySettings, restoreInput, exportedBackup, libraryShown, appleDevice,
 } from './helpers.js';
 
 const bg = async page => (await colours(page)).bg.join(',');
@@ -123,8 +123,10 @@ test('Sync is two taps from the library and the backup three, and an empty libra
 
 // quire#502: a pushed screen has a top bar with a Back arrow and its
 // title, kept at the top as the screen scrolls, and no Done at its foot;
-// Back does what Escape does
-test('Settings, Sync, Dictionaries and About each have a top bar with Back, and no Done', async ({ page }) => {
+// Back does what Escape does. In Apple's look the bar is its navigation bar (keyword: look structure)
+for (const look of ['Material', 'Apple']) test(`Settings, Sync, Dictionaries and About each have a top bar with Back, and no Done${look === 'Apple' ? ', in Apple\'s look' : ''}`, async ({ page }, testInfo) => {
+  test.skip(look === 'Apple' && onAndroid(testInfo), 'an app shell is Material by itself');
+  if (look === 'Apple') await page.addInitScript(appleDevice);
   const errors = await start(page);
   await librarySettings(page);
   const bar = screen => screen.locator('.tbar');
@@ -147,6 +149,8 @@ test('Settings, Sync, Dictionaries and About each have a top bar with Back, and 
     // the bar: Back first, then the title, at the top of the screen
     await expect(bar(screen).getByRole('button', { name: 'Back', exact: true })).toBeVisible();
     await expect(bar(screen)).toContainText(title);
+    // the arrow of Material, the chevron of Apple's back item
+    await expect(bar(screen).getByRole('button', { name: 'Back', exact: true })).toHaveText(look === 'Apple' ? '\ue5cb' : '\ue5c4');
     await expect(screen.getByRole('button', { name: 'Done' })).toHaveCount(0);
     const back = await bar(screen).getByRole('button', { name: 'Back', exact: true }).boundingBox();
     expect(back.width).toBeGreaterThanOrEqual(48);
