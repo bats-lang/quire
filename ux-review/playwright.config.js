@@ -10,6 +10,7 @@ const base = { browserName: 'chromium', launchOptions: { args, ...browserPath } 
 
 export default defineConfig({
   testDir: '.',
+  globalSetup: '../e2e/make-books.js',
   timeout: 300000,
   workers: 1,
   expect: { timeout: 15000 },

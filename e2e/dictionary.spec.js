@@ -6,36 +6,15 @@ import { test, expect } from './fixtures.js';
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import {
-  importFiles, epubFile, start, readBook, toLibrary, openBook, selectText, dialog, libraryMenu, menuItem, reload, rawFile, bookPage,
+  importFiles, epubFile, start, readBook, toLibrary, openBook, selectText, dialog, libraryMenu, menuItem, reload, madeDictionary, bookPage,
   librarySettings, settingsButton, settingsScreen, exportedBackup, askEmptyTrash, emptyTrashDialog,
 } from './helpers.js';
-import { createStardict } from './create-stardict.js';
 import { storeKeys, refuseWrites } from './legacy-library.js';
 
-const english = {
-  name: 'Pocket English',
-  entries: [
-    { word: 'ephemeral', article: 'lasting a very short time' },
-    { word: 'Ephemeral', article: 'the capitalised headword: a brand of tea' },
-    { word: 'serendipity', article: 'a happy accident\nfound by chance' },
-    { word: 'color', article: 'the property of reflecting light of a certain wavelength' },
-    { word: 'apple', article: 'a fruit' },
-    { word: 'zebra', article: 'a striped animal' },
-  ],
-  synonyms: [{ word: 'colour', target: 'color' }],
-};
-
-// HTML articles, as dictzip: chunks of 64 bytes, so an article spans
-// several of them
-const french = {
-  name: 'Petit Larousse',
-  type: 'h',
-  dz: true,
-  entries: [
-    { word: 'maison', article: '<p><b>maison</b> <i>n.f.</i></p><p>Une demeure &amp; un foyer, ' + 'où l\'on habite '.repeat(8) + '</p><div>Voir aussi&nbsp;: logis</div>' },
-    { word: 'chat', article: '<b>chat</b><br>un animal' },
-  ],
-};
+// The dictionaries tools/test-books makes (tools/test-books/dictionaries.json); the French one's articles are HTML, as
+// dictzip: chunks of 64 bytes, so an article spans several of them
+const english = { name: 'Pocket English', directory: 'pocket-english', parts: ['ifo', 'idx', 'dict', 'syn'] };
+const french = { name: 'Petit Larousse', directory: 'petit-larousse', parts: ['ifo', 'idx', 'dict.dz'] };
 
 // The first paragraph's words, at these offsets: a word is selected
 // from its offset to the next
@@ -44,16 +23,8 @@ const at = word => [text.indexOf(word), text.indexOf(word) + word.length];
 const book = (title, language) => ({ title, author: 'Dictionary Tests', language,
   rawChapters: [{ body: `<p>${text}</p>` + '<p>lorem ipsum dolor sit amet</p>'.repeat(10) }] });
 
-/** The dictionary's files, written: the .ifo, .idx, articles and .syn */
-function files(dict, { without = [] } = {}) {
-  const made = createStardict(dict);
-  const paths = [];
-  if (!without.includes('ifo')) paths.push(rawFile('test.ifo', made.ifo));
-  if (!without.includes('idx')) paths.push(rawFile('test.idx', made.idx));
-  if (!without.includes('dict')) paths.push(rawFile(made.dz ? 'test.dict.dz' : 'test.dict', made.dict));
-  if (made.syn && !without.includes('syn')) paths.push(rawFile('test.syn', made.syn));
-  return paths;
-}
+/** The dictionary's files: the .ifo, .idx, articles and .syn it has, but those of `without` */
+const files = (dict, { without = [] } = {}) => madeDictionary(dict.directory, dict.parts.filter(part => !without.includes(part)));
 
 const dictionaries = page => dialog(page, 'Dictionaries');
 const entry = page => dialog(page, 'Dictionary');
@@ -316,13 +287,13 @@ test('a dictionary without its .idx, or whose .idx is not the size its .ifo give
   await expect(dictionaries(page).getByText('No dictionaries yet')).toBeVisible();
   await page.keyboard.press('Escape');
 
-  await importDictionary(page, { ...english, idxFileSize: 12345 }, 'en', { refused: true });
+  await importDictionary(page, { ...english, directory: 'pocket-english-wrong-index-size' }, 'en', { refused: true });
   await expect(refusal).toBeVisible();
   await expect(refusal).toContainText('not the size its .ifo gives');
   await refusal.getByRole('button', { name: 'Done' }).click();
   await page.keyboard.press('Escape');
 
-  await importDictionary(page, { ...english, offsetBits: 64 }, 'en', { refused: true });
+  await importDictionary(page, { ...english, directory: 'pocket-english-wide-offsets' }, 'en', { refused: true });
   await expect(refusal).toContainText('64-bit offsets');
   await refusal.getByRole('button', { name: 'Done' }).click();
   await page.keyboard.press('Escape');

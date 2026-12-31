@@ -7,10 +7,9 @@ import { test, expect, onAndroid } from './fixtures.js';
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import {
-  importFiles, epubFile, start, readBook, toLibrary, openBook, selectText, dialog, reload, rawFile, bookPage, card,
+  importFiles, epubFile, start, readBook, toLibrary, openBook, selectText, dialog, reload, rawFile, madeDictionary, bookPage, card,
   librarySettings, settingsButton, settingsScreen, exportedBackup, restoreInput, place, indicator, clickControl, libraryShown,
 } from './helpers.js';
-import { createStardict } from './create-stardict.js';
 import { book as sharedBook, NOON, minutesLater, stores, sync, clockFixed, unexpected, closeSync } from './sync-devices.js';
 import { holdTexts, markedSheet } from './quiet.js';
 import { refuseWrites } from './legacy-library.js';
@@ -18,14 +17,9 @@ import {
   wordsScreen, reviewScreen, openWords, closeWords, wordsBackup, restoreWords, wordsHeld, wordsDue, WORDS_DRAWN, holdSteps, letOneStepGo, readingRests,
 } from './words-kept.js';
 
-const english = {
-  name: 'Pocket English',
-  entries: [
-    { word: 'ephemeral', article: 'lasting a very short time' },
-    { word: 'serendipity', article: 'a happy accident found by chance' },
-    { word: 'perspicacious', article: 'having keen insight' },
-  ],
-};
+// The dictionaries tools/test-books makes, by their directory (tools/test-books/dictionaries.json)
+const THREE_WORDS = 'three-words';
+const PERSPICACIOUS = 'perspicacious-alone';
 
 const FIRST = 'Ephemeral things end.';
 const SECOND = 'Serendipity found me today.';
@@ -49,13 +43,11 @@ const row = (page, word) => wordsScreen(page).getByRole('group', { name: word, e
 const keepSwitch = page => settingsScreen(page).getByRole('button', { name: 'Keep the words I look up', exact: true });
 
 /** Imports the dictionary for language through Settings' Dictionaries, and returns to the library */
-async function importDictionary(page, dict, language) {
+async function importDictionary(page, directory, language) {
   await librarySettings(page);
   await settingsButton(page, 'Dictionaries').click();
   await dialog(page, 'Dictionaries').getByRole('combobox', { name: 'Dictionary language' }).selectOption(language);
-  const made = createStardict(dict);
-  await page.getByLabel('Import dictionary').setInputFiles([
-    rawFile('test.ifo', made.ifo), rawFile('test.idx', made.idx), rawFile('test.dict', made.dict)]);
+  await page.getByLabel('Import dictionary').setInputFiles(madeDictionary(directory));
   await expect(dialog(page, 'Dictionaries').getByRole('status')).toHaveText('Dictionary added.', { timeout: 30000 });
   await dialog(page, 'Dictionaries').getByRole('button', { name: 'Back' }).click();
   await page.keyboard.press('Escape');
@@ -80,7 +72,7 @@ const audit = async page => {
 
 test('a lookup adds a row with its sentence, the word marked, its book and its state; a second lookup counts and adds none', async ({ page }) => {
   const errors = await start(page);
-  await importDictionary(page, english, 'en');
+  await importDictionary(page, THREE_WORDS, 'en');
   await readBook(page, novel('Vocabulary One'));
   await lookUp(page, 'Ephemeral');
   await lookUp(page, 'Serendipity');
@@ -144,7 +136,7 @@ test('Look up online keeps the word and its sentence, and a word with no diction
 
 test('with the setting off nothing is kept; the setting is a switch beside Dictionaries, kept across a reload and by the backup', async ({ page }) => {
   await start(page);
-  await importDictionary(page, english, 'en');
+  await importDictionary(page, THREE_WORDS, 'en');
   await librarySettings(page);
   const keep = keepSwitch(page);
   await expect(keep).toHaveAttribute('aria-pressed', 'true');
@@ -176,7 +168,7 @@ test('with the setting off nothing is kept; the setting is a switch beside Dicti
 
 test('Go to opens the book at the place of the lookup', async ({ page }) => {
   await start(page);
-  await importDictionary(page, { name: 'Pocket English', entries: [{ word: 'perspicacious', article: 'having keen insight' }] }, 'en');
+  await importDictionary(page, PERSPICACIOUS, 'en');
   await readBook(page, novel('Vocabulary Four'));
   // on to the second chapter, where the word is the first of its paragraph
   for (let turn = 0; turn < 40 && (await place(page)).ch !== 2; turn++) await page.keyboard.press('ArrowRight');
@@ -201,7 +193,7 @@ test('Go to opens the book at the place of the lookup', async ({ page }) => {
 // is the later opening's own, so the earlier one's end does not take it away
 test('Go to opens the book at the place of the lookup, a book left before it was shown still being read', async ({ page }) => {
   const errors = await start(page);
-  await importDictionary(page, { name: 'Pocket English', entries: [{ word: 'perspicacious', article: 'having keen insight' }] }, 'en');
+  await importDictionary(page, PERSPICACIOUS, 'en');
   await readBook(page, novel('Vocabulary Goal', { storeChapters: false }));
   for (let turn = 0; turn < 40 && (await place(page)).ch !== 2; turn++) await page.keyboard.press('ArrowRight');
   await selectText(page, 0, 'Perspicacious'.length);
@@ -229,7 +221,7 @@ test('Go to opens the book at the place of the lookup, a book left before it was
 // the same with both books gone to by their words, the first one's text in the page and its style sheet being read
 test('Go to opens the book at the place of the lookup, the style sheet of a book gone to before still being read', async ({ page }) => {
   const errors = await start(page);
-  await importDictionary(page, english, 'en');
+  await importDictionary(page, THREE_WORDS, 'en');
   const fill = '<p>lorem ipsum dolor sit amet</p>'.repeat(10);
   const sheet = markedSheet('first.css', 'Slow first');
   const goToChapter = async (ch, texts) => {
@@ -272,7 +264,7 @@ async function openWordsFromReader(page) {
 
 test('a word is marked mastered, learned again, and deleted with Undo; the tabs and the book filter list the right words', async ({ page }) => {
   const errors = await start(page);
-  await importDictionary(page, english, 'en');
+  await importDictionary(page, THREE_WORDS, 'en');
   await readBook(page, novel('Vocabulary Five'));
   await lookUp(page, 'Ephemeral');
   await lookUp(page, 'Serendipity');
@@ -330,7 +322,7 @@ test('a word is marked mastered, learned again, and deleted with Undo; the tabs 
 test('Review shows the words due one at a time, the definition after Show definition; Got it three times is a day, Forgot five minutes', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-06-01T12:00:00Z') });
   const errors = await start(page);
-  await importDictionary(page, english, 'en');
+  await importDictionary(page, THREE_WORDS, 'en');
   await readBook(page, novel('Vocabulary Six'));
   await lookUp(page, 'Ephemeral');
   await lookUp(page, 'Serendipity');
@@ -372,7 +364,7 @@ test('Review shows the words due one at a time, the definition after Show defini
 test('the intervals after Got it and Forgot are KOReader\'s, read from the Words screen', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-06-01T12:00:00Z') });
   await start(page);
-  await importDictionary(page, english, 'en');
+  await importDictionary(page, THREE_WORDS, 'en');
   await readBook(page, novel('Vocabulary Seven'));
   await lookUp(page, 'Ephemeral');
   await toLibrary(page);
@@ -404,7 +396,7 @@ test('the intervals after Got it and Forgot are KOReader\'s, read from the Words
 
 test('the backup carries the list, and restoring it brings the words back', async ({ page, browser }) => {
   await start(page);
-  await importDictionary(page, english, 'en');
+  await importDictionary(page, THREE_WORDS, 'en');
   const eight = epubFile(novel('Vocabulary Eight'));
   await importFiles(page, [eight], 1);
   await openBook(page, 'Vocabulary Eight');
@@ -451,7 +443,7 @@ test('sync carries the list: a word, its state and its deletion, by the latest c
   const b = await store.device(browser, server, minutesLater(NOON, 1));
   for (const d of [a, b]) {
     await importFiles(d.page, [epubFile(novel('Vocabulary Nine'))], 1);
-    await importDictionary(d.page, english, 'en');
+    await importDictionary(d.page, THREE_WORDS, 'en');
     await store.join(d, server);
   }
   await openBook(a.page, 'Vocabulary Nine');
@@ -531,7 +523,7 @@ async function sharedCsv(page, testInfo) {
 test('the list is shared as a CSV file: word, sentence, book and language, quoted', async ({ page }, testInfo) => {
   await keepShares(page, testInfo);
   await start(page);
-  await importDictionary(page, english, 'en');
+  await importDictionary(page, THREE_WORDS, 'en');
   await readBook(page, novel('Vocabulary "Ten"'));
   await lookUp(page, 'Ephemeral');
   await lookUp(page, 'Serendipity');
@@ -569,7 +561,7 @@ const ALERT_TIMEOUT = { timeout: 30000 };
 
 test('a sentence longer than the list keeps is cut at a character: the word is in it, no character is broken', async ({ page }) => {
   const errors = await start(page);
-  await importDictionary(page, english, 'en');
+  await importDictionary(page, THREE_WORDS, 'en');
   const long = `${'😀'.repeat(200)}Ephemeral${'😀'.repeat(200)}`;
   await readBook(page, {
     title: 'Vocabulary Long', author: 'Vocabulary Tests', language: 'en',
@@ -623,7 +615,7 @@ test('500 words or fewer are all drawn, with no line about words not shown', asy
 test('when 10000 words are kept a new word is not kept, and the reader is told what to do', async ({ page }) => {
   test.setTimeout(600000);
   await start(page);
-  await importDictionary(page, english, 'en');
+  await importDictionary(page, THREE_WORDS, 'en');
   await importFiles(page, [epubFile(novel('Vocabulary Full'))], 1);
   const slow = expect.configure({ timeout: 200000 });
   await restoreWords(page, wordsBackup(10000, 'full'), slow);
@@ -786,7 +778,7 @@ test('the page answers while the words of a restored backup are being put into t
 
 test('a lookup that cannot be written is said, and the word is not listed', async ({ page }) => {
   await start(page);
-  await importDictionary(page, english, 'en');
+  await importDictionary(page, THREE_WORDS, 'en');
   await readBook(page, novel('Vocabulary Unwritten'));
   // only a word's record is refused: a write of the reader's own (the place, after the book opens) that is
   // aborted too says "could not save your changes" over the selection toolbar, at a time that depends on the load
