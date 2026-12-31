@@ -725,6 +725,7 @@ end
 
 implement jr_member (buf, n, position, key, name) = _member(buf, n, position, key, name)
 
+(* fixture: json-key-members *)
 (* Where an object's members start: past the brace of the value at at;
    -1 when it is not an object (or at is -1) *)
 #pub fn jr_object {l:agz}{owner:addr}{n:nat}{at:int | ~1 <= at; at < n}
