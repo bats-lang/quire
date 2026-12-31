@@ -18,6 +18,7 @@
   {"name": "a deleted spec", "changes": [["D", "e2e/folders.spec.js"]], "e2e": "all", "static": ["checkers"]},
   {"name": "a test book two specs read by name", "changes": [["M", "test/fixtures/strikerville-he.epub"]], "e2e": ["reading-tools-2"], "static": "none"},
   {"name": "the wasm smoke test, run by the build job", "changes": [["M", "test/wasm-smoke.test.js"]], "e2e": "none", "static": "none"},
+  {"name": "the books made for every spec's run", "changes": [["M", "tools/test-books/dictionaries.json"]], "e2e": "all", "static": ["checkers"]},
   {"name": "the home page", "changes": [["M", "homepage/privacy.html"]], "e2e": "all", "static": "none"},
   {"name": "a reject fixture only", "changes": [["M", "tests/static/reject/clip-past-end/snippet.bats"]], "e2e": "none", "static": ["reject/clip-past-end"]},
   {"name": "an accept fixture only", "changes": [["A", "tests/static/accept/clip-last/expect"]], "e2e": "none", "static": ["accept/clip-last"]},

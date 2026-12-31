@@ -1116,8 +1116,8 @@ implement backup_claim_take (book_index, id_high, id_low, claim) =
    Restore
    ============================================================ *)
 
-(* A member's key's most bytes: the longest a book's numbers have is
-   "collectionsModified" *)
+(* The bytes of a member's key: a name longer than this does not type-check
+   in jr_key_is, and a file's key longer than this is KeyLonger *)
 #define KEY_BYTES 24
 
 (* The number a book member's key names, its slot in numbers; -1 for
@@ -1311,10 +1311,12 @@ in
   else if jr_is(buf, n, next, 125) then @(true, annotations, deleted, next + 1)
   else if jr_is(buf, n, next, 44) then _book_members(buf, n, next + 1, key, numbers, annotations, deleted)
   else let
-    val @(found, key_len, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
-  in
-    if ~found then @(false, annotations, deleted, value_start)
-    else if value_start >= n then @(false, annotations, deleted, value_start)
+    val @(read, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in case+ read of
+    | ~KeyNone() => @(false, annotations, deleted, value_start)
+    | ~KeyLonger() => _book_members(buf, n, jr_skip(buf, n, value_start), key, numbers, annotations, deleted)
+    | ~KeyWhole(key_len) =>
+      if value_start >= n then @(false, annotations, deleted, value_start)
     else if jr_key_is(key, key_len, "id") then
       _book_members(buf, n, _id_at(buf, n, value_start, numbers), key, numbers, annotations, deleted)
     else if jr_key_is(key, key_len, "annotations") then
@@ -1368,10 +1370,12 @@ in
   else if jr_is(buf, n, next, 125) then 0
   else if jr_is(buf, n, next, 44) then _place_cfi_members(buf, n, next + 1, key, out)
   else let
-    val @(found, key_len, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
-  in
-    if ~found then 0
-    else if value_start >= n then 0
+    val @(read, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in case+ read of
+    | ~KeyNone() => 0
+    | ~KeyLonger() => _place_cfi_members(buf, n, jr_skip(buf, n, value_start), key, out)
+    | ~KeyWhole(key_len) =>
+      if value_start >= n then 0
     else if jr_key_is(key, key_len, "placeCfi") then let
       val @(read, _) = jr_str_whole(buf, n, value_start, out, 255)
     in case+ read of ~StrWhole(cfi_len) => cfi_len | ~StrCut() => 0 | ~StrNone() => 0 end
@@ -1522,7 +1526,7 @@ end
    each language's code (1 to 3 letters) and its voice's name (1 to 255
    bytes), kept; any other member is passed over *)
 fun _voices_members {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16))
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES))
   : [stop:int | position <= stop; stop <= n] @(bool, int stop) = let
   val next = jr_ws(buf, n, position)
 in
@@ -1530,10 +1534,12 @@ in
   else if jr_is(buf, n, next, 125) then @(true, next + 1)
   else if jr_is(buf, n, next, 44) then _voices_members(buf, n, next + 1, key)
   else let
-    val @(found, key_len, value_start) = jr_key(buf, n, next, key, 16)
-  in
-    if ~found then @(false, value_start)
-    else if value_start >= n then @(false, n)
+    val @(read, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in case+ read of
+    | ~KeyNone() => @(false, value_start)
+    | ~KeyLonger() => _voices_members(buf, n, jr_skip(buf, n, value_start), key)
+    | ~KeyWhole(key_len) =>
+      if value_start >= n then @(false, n)
     else let
       val name = $A.alloc<byte>(255)
       val @(is_string, name_len, stop) = jr_str(buf, n, value_start, name, 255)
@@ -1564,7 +1570,7 @@ end
 (* The settings object's members from position, to its closing brace,
    each applied when it is in range; the library's sort order *)
 fun _settings_members {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16), sort: sort_order)
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES), sort: sort_order)
   : [stop:int | position <= stop; stop <= n] @(bool, sort_order, int stop) = let
   val next = jr_ws(buf, n, position)
 in
@@ -1572,10 +1578,11 @@ in
   else if jr_is(buf, n, next, 125) then @(true, sort, next + 1)
   else if jr_is(buf, n, next, 44) then _settings_members(buf, n, next + 1, key, sort)
   else let
-    val @(found, key_len, value_start) = jr_key(buf, n, next, key, 16)
-  in
-    if ~found then @(false, sort, value_start)
-    else let
+    val @(read, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in case+ read of
+    | ~KeyNone() => @(false, sort, value_start)
+    | ~KeyLonger() => _settings_members(buf, n, jr_skip(buf, n, value_start), key, sort)
+    | ~KeyWhole(key_len) => let
       val @(is_int, value, stop) = jr_int(buf, n, value_start)
     in
       (* the members that are not numbers: the brightness the system's
@@ -1745,7 +1752,7 @@ end
 (* The backup's members from position: whether it is one (its "quire"
    is 1), the books put back, and the sort order *)
 fun _top_members {l,key_loc,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16),
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES),
    numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), map: !$A.arr(Int, map_loc, MAP_SIZE), quire: bool, books: int, sort: sort_order)
   : @(bool, int, sort_order) = let
   val next = jr_ws(buf, n, position)
@@ -1754,10 +1761,12 @@ in
   else if jr_is(buf, n, next, 125) then @(quire, books, sort)
   else if jr_is(buf, n, next, 44) then _top_members(buf, n, next + 1, key, numbers, map, quire, books, sort)
   else let
-    val @(found, key_len, value_start) = jr_key(buf, n, next, key, 16)
-  in
-    if ~found then @(false, books, sort)
-    else if value_start >= n then @(false, books, sort)
+    val @(read, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in case+ read of
+    | ~KeyNone() => @(false, books, sort)
+    | ~KeyLonger() => _top_members(buf, n, jr_skip(buf, n, value_start), key, numbers, map, quire, books, sort)
+    | ~KeyWhole(key_len) =>
+      if value_start >= n then @(false, books, sort)
     else if jr_key_is(key, key_len, "quire") then let
       val @(is_int, version, stop) = jr_int(buf, n, value_start)
     in
@@ -1878,7 +1887,7 @@ in
   else let
     val () = !_report := _report_none()
     val () = !_mode := mode
-    val key = $A.alloc<byte>(16)
+    val key = $A.alloc<byte>(KEY_BYTES)
     val numbers = backup_numbers_new()
     val map = backup_map_new()
     val @(complete, restored, sort) = _top_members(buf, n, start + 1, key, numbers, map, false, 0, lib_sort_get())

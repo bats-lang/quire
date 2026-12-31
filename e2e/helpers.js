@@ -12,6 +12,7 @@ import { timersDrained, writesDone } from './quiet.js';
 import { writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const dir = mkdtempSync(join(tmpdir(), 'quire-e2e-'));
 let count = 0;
@@ -29,6 +30,12 @@ export function rawFile(name, data) {
   writeFileSync(path, data);
   return path;
 }
+
+const madeBooks = fileURLToPath(new URL('../dist/made-books/', import.meta.url));
+
+/** The files of a dictionary that tools/test-books made before the run (make-books.js): its directory in
+    tools/test-books/dictionaries.json, and which of its files */
+export const madeDictionary = (directory, parts = ['ifo', 'idx', 'dict']) => parts.map(part => join(madeBooks, directory, `test.${part}`));
 
 /** Chapter i's body: a heading and n paragraphs long enough to fill
     several pages, each starting with a findable tag */

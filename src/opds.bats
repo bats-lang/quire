@@ -565,7 +565,7 @@ fn _json_text {l:agz}{owner:addr}{n:nat}{position:nat | position < n}{most:pos |
 
 (* Where the value of the member named name of the object whose members
    start at position is; -1 when it has none *)
-fun _member {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n}{name_len:nat} .<n - position>.
+fun _member {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n}{name_len:nat | name_len <= 32} .<n - position>.
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 32), name: string name_len)
   : [found:int | ~1 <= found; found < n] int found = let
   val next = jr_ws(buf, n, position)
@@ -574,17 +574,19 @@ in
   else if jr_is(buf, n, next, 125) then ~1
   else if jr_is(buf, n, next, 44) then _member(buf, n, next + 1, key, name)
   else let
-    val @(found, key_len, value_start) = jr_key(buf, n, next, key, 32)
-  in
-    if ~found then ~1
-    else if value_start >= n then ~1
+    val @(read, value_start) = jr_key(buf, n, next, key, 32)
+  in case+ read of
+    | ~KeyNone() => ~1
+    | ~KeyLonger() => _member(buf, n, jr_skip(buf, n, value_start), key, name)
+    | ~KeyWhole(key_len) =>
+      if value_start >= n then ~1
     else if jr_key_is(key, key_len, name) then value_start
     else _member(buf, n, jr_skip(buf, n, value_start), key, name)
   end
 end
 
 (* The member name of the object at position, as text *)
-fn _member_text {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position < n}{name_len:nat}{most:pos | most <= 4096}
+fn _member_text {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position < n}{name_len:nat | name_len <= 32}{most:pos | most <= 4096}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 32), name: string name_len, most: int most): kept =
   if ~jr_is(buf, n, position, 123) then kept_none()
   else let

@@ -32,7 +32,7 @@ import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, scriptOf, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
 import { ended, eventOf, gate, held, untilEvent, whenEnded } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
-import { arm, capture, lasting, cgroupEvidence, summary, CANNOT_ATTACH, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, busyRenderers, KERNEL_LOG_LINES, MAIN_THREAD_READS, mainThreadSleeps, mainThreadState, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, threadTicks, whichExecutable } from './stall-capture.js';
+import { arm, capture, lasting, CANNOT_ATTACH, cannotAttach, cgroupEvidence, summary, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, busyRenderers, KERNEL_LOG_LINES, MAIN_THREAD_READS, mainThreadSleeps, mainThreadState, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, threadTicks, whichExecutable } from './stall-capture.js';
 
 /**
  * What a reading of the renderers' CPU (`rendererCpu`) or a kept trace's script reading (`scriptOf`) recorded, judged from the record
@@ -198,7 +198,7 @@ function expectNativeStacks(capture, pids) {
   const renderer = capture.native.renderers.find((each) => pids.includes(each.pid));
   expect(renderer, 'the frozen renderer has native stacks').toBeTruthy();
   const stacks = renderer.gdbStacks;
-  if (!stacks.ok && CANNOT_ATTACH.test(`${stacks.stderr}\n${stacks.text}\n${stacks.error}`)) {
+  if (cannotAttach(stacks)) {
     unavailable(`gdb cannot attach on this machine (ptrace_scope ${capture.native.ptraceScope}, root ${capture.native.root}): ${stacks.stderr}`);
   }
   // what resolves addresses offline: the binary, its build id, where it is loaded
@@ -224,8 +224,8 @@ function expectNativeStacks(capture, pids) {
   expect(main.state).toMatch(/^[RSDtT]$/);
   for (const task of renderer.kernel.tasks) expect(task.syscall, `the syscall of ${task.comm}`).not.toBe('');
   // gdb's backtrace of every thread
-  expect(stacks.ok, `${stacks.error} ${stacks.stderr}`).toBe(true);
-  expect(stacks.threadCount).toBe(renderer.kernel.tasks.length);
+  expect(stacks.ok, `${stacks.error} ${stacks.text} ${stacks.stderr}`).toBe(true);
+  expect(stacks.threadCount, `gdb: ${stacks.text} ${stacks.stderr}`).toBe(renderer.kernel.tasks.length);
   expect(stacks.threads.length, 'the thread list of a hung page is not empty').toBeGreaterThan(0);
   expect(stacks.mainThread, 'gdb listed the main thread (LWP = pid)').toBeTruthy();
   const frames = stacks.mainThread.frames;
@@ -913,13 +913,99 @@ test('a hung stand-in process is read through the same path: its library frames 
     const found = await nativeStacks([{ pid: hung.pid }], nativeScope());
     if (found.unavailable) unavailable(found.unavailable);
     const stacks = found.renderers[0].gdbStacks;
-    if (!stacks.ok && CANNOT_ATTACH.test(`${stacks.stderr}\n${stacks.text}\n${stacks.error}`)) unavailable(`gdb cannot attach on this machine: ${stacks.stderr}`);
+    if (cannotAttach(stacks)) unavailable(`gdb cannot attach on this machine: ${stacks.stderr}`);
     expect(stacks.ok, `${stacks.error} ${stacks.stderr}`).toBe(true);
     expectLibraryFramesNamed(stacks.mainThread.frames);
     expect(stacks.mainThread.frames[0].text, 'the first frame is the sleep').toMatch(/nanosleep/);
   } finally {
     hung.kill('SIGKILL');
   }
+});
+
+// quire#1637, keyword: one tracer. gen-pwa test's own hang evidence attaches a gdb to the renderer this capture attaches to, and the kernel lets one tracer
+// in: the second gdb is refused, exits 0 and lists no thread. The holder here stays attached until the capture's gdb has ended once (the stand-in lets it go), so
+// the refusal always happens, and only a capture that attaches again has the stacks.
+test('a process another gdb is attached to has its stacks taken once that gdb lets go (quire#1637)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const real = whichExecutable('gdb');
+  if (!real) unavailable('gdb is not installed');
+  const directory = mkdtempSync(join(tmpdir(), 'gdb-held-'));
+  const hold = join(directory, 'hold');
+  const refusal = join(directory, 'refusal');
+  const stand = join(directory, 'gdb');
+  await ended(testInfo, 'mkfifo', [hold]);
+  writeFileSync(stand, `#!/bin/sh\ncase " $* " in *" -p "*) ;; *) exec ${real} "$@" ;; esac\n[ -e ${refusal} ] && exec ${real} "$@"\n${real} "$@" 2> ${refusal}\ncat ${refusal} >&2\necho > ${hold}\n`);
+  chmodSync(stand, 0o755);
+  const kept = process.env.QUIRE_STALL_GDB;
+  process.env.QUIRE_STALL_GDB = stand;
+  const target = spawn('sleep', ['300'], { stdio: 'ignore' });
+  try {
+    await started(testInfo, target);
+    process.kill(target.pid, 'SIGSTOP');   // the group stop of the frozen renderer
+    const attach = [real, '-batch', '-nx', '-q', '-iex', 'set debuginfod enabled off', '-p', String(target.pid), '-ex', 'echo held\\n', '-ex', `shell cat ${hold}`];
+    const holder = process.getuid() === 0 ? spawn(attach[0], attach.slice(1)) : spawn('sudo', ['-n', ...attach]);
+    let said = '';
+    let over = false;
+    holder.stderr.on('data', (chunk) => { said += chunk; });
+    const heard = untilEvent(testInfo, {
+      ready: () => (said.includes('held\n') || over ? true : undefined),
+      subscribe: (wake) => { const note = (chunk) => { said += chunk; wake(); }; holder.stdout.on('data', note); whenEnded(holder, () => { over = true; wake(); }); return () => holder.stdout.off('data', note); },
+      what: 'the other gdb is attached',
+      describe: () => said,
+    });
+    await heard;
+    if (cannotAttach({ stderr: said })) unavailable(`gdb cannot attach on this machine: ${said}`);
+    expect(over, `the other gdb holds the process: ${said}`).toBe(false);
+    const found = await nativeStacks([{ pid: target.pid }], nativeScope());
+    expect(readFileSync(refusal, 'utf8'), 'the first attach was refused').toContain('is already traced by process');
+    const stacks = found.renderers[0].gdbStacks;
+    expect(stacks.threadCount, `gdb: ${stacks.text} ${stacks.stderr}`).toBe(1);
+    expect(stacks.ok).toBe(true);
+    expect(found.renderers[0].userSpaceStacks).toBe('gdb');
+  } finally {
+    if (kept === undefined) delete process.env.QUIRE_STALL_GDB; else process.env.QUIRE_STALL_GDB = kept;
+    target.kill('SIGKILL');
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+/** The native stacks of a sleeping process, and its pid, taken with a gdb that only runs these lines of shell. */
+async function stacksBy(testInfo, lines) {
+  const directory = mkdtempSync(join(tmpdir(), 'gdb-printed-'));
+  const stand = join(directory, 'gdb');
+  writeFileSync(stand, `#!/bin/sh\n${lines}\n`);
+  chmodSync(stand, 0o755);
+  const kept = process.env.QUIRE_STALL_GDB;
+  process.env.QUIRE_STALL_GDB = stand;
+  const target = spawn('sleep', ['300'], { stdio: 'ignore' });
+  try {
+    await started(testInfo, target);
+    return { native: await nativeStacks([{ pid: target.pid }], nativeScope()), pid: target.pid };
+  } finally {
+    if (kept === undefined) delete process.env.QUIRE_STALL_GDB; else process.env.QUIRE_STALL_GDB = kept;
+    target.kill('SIGKILL');
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('a gdb that lists no thread is a failure whose text holds what gdb printed (quire#1637)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  const { native } = await stacksBy(testInfo, 'echo "No threads."\necho "warning: said on stderr" >&2');
+  expect(native.renderers[0].gdbStacks.ok).toBe(false);
+  const text = summary({ reason: 'frozen', url: 'about:blank', native });
+  expect(text).toContain('gdb failed (gdb listed no thread), 0 threads');
+  expect(text).toContain('gdb stdout: No threads.');
+  expect(text).toContain('gdb stderr: warning: said on stderr');
+});
+
+test('the main thread of a process that has not loaded its threads library is read (quire#1637)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  // the last argument of the capture's gdb is the pid
+  const { native, pid } = await stacksBy(testInfo, 'for pid; do :; done\necho "Thread 1 (process $pid \\"sleep\\"):"\necho "#0  0x0000000000000001 in _start () from /lib64/ld-linux-x86-64.so.2"');
+  const stacks = native.renderers[0].gdbStacks;
+  expect(stacks.mainThread, stacks.text).toMatchObject({ lwp: pid, name: 'sleep' });
+  expect(stacks.mainThread.frames.length).toBe(1);
+  expect(stacks.ok).toBe(true);
 });
 
 // quire#1424: a signal that reaches a process while gdb runs a call in it (here a SIGCONT, which a stack tool's detach or a resume sends)
@@ -957,7 +1043,7 @@ test('a signal that reaches a process in gdb\'s call leaves it as it was, and th
     const found = await nativeStacks([{ pid: target.pid }], nativeScope(), (pid) => join(directory, `core-${pid}`));
     if (found.unavailable) unavailable(found.unavailable);
     const stacks = found.renderers[0].gdbStacks;
-    if (!stacks.ok && CANNOT_ATTACH.test(`${stacks.stderr}\n${stacks.text}\n${stacks.error}`)) unavailable(`gdb cannot attach on this machine: ${stacks.stderr}`);
+    if (cannotAttach(stacks)) unavailable(`gdb cannot attach on this machine: ${stacks.stderr}`);
     expect(stacks.ok, `${stacks.error} ${stacks.stderr}`).toBe(true);
     expect(stacks.coreCallsFailed, `the call the signal stopped is counted: ${stacks.stderr}`).toBe(1);
     expect(found.renderers[0].core.kept, 'a core made with the call failed is not kept').toBe(false);
@@ -988,7 +1074,7 @@ test('the core of a really hung renderer is bounded, kept compressed and opens i
   if (capture.native.unavailable) unavailable(capture.native.unavailable);
   const renderer = capture.native.renderers.find((each) => each.gdbStacks && each.core);
   expect(renderer, 'a renderer has native stacks and a core to say').toBeTruthy();
-  if (!renderer.gdbStacks.ok && CANNOT_ATTACH.test(`${renderer.gdbStacks.stderr}\n${renderer.gdbStacks.text}\n${renderer.gdbStacks.error}`)) unavailable(`gdb cannot attach on this machine: ${renderer.gdbStacks.stderr}`);
+  if (cannotAttach(renderer.gdbStacks)) unavailable(`gdb cannot attach on this machine: ${renderer.gdbStacks.stderr}`);
   expect(renderer.gdbStacks.ok).toBe(true);
   // a core not kept (no prlimit, a call that could not run, a cap, the disk) is the machine's, not the
   // code's: the test says so and skips

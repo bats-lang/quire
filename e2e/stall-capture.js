@@ -120,13 +120,13 @@ export const CRASH_RECORD_MOST_MS = SNAPSHOT_ALLOWANCE_MS + TRACE_END_MS + TRACE
 /**
  * The room a test's budget is given for what the native stacks of a frozen page add; not a bound of the capture (quire#1445). The steps that keep a limit: an
  * evaluate of the page (1 command); the renderers' CPU time awaited (the browser session, two reads and CPU_WINDOW_MS); the kernel ring's snapshot and Chrome's
- * trace (FLIGHT_MOST_MS); `sudo tail` for the kernel stacks (HELPER_MS); gdb on the stopped renderer (GDB_MS); the two fallback stack tools when gdb gave none
+ * trace (FLIGHT_MOST_MS); `sudo tail` for the kernel stacks (HELPER_MS); gdb on the stopped renderer (GDB_MS), after another tracer of it has ended (GDB_MS); the two fallback stack tools when gdb gave none
  * (FALLBACK_MS), again for the browser and GPU processes. The steps that end by themselves have none and are in the room only as what a test is given: gdb's
  * version, readelf (the binary's notes, sections and version, the system libraries' notes), dpkg, dmesg and gzip of the core (GZIP_MS). The test waits for the
  * capture's end, and the test's budget is its only limit.
  */
 export const FLIGHT_MOST_MS = SNAPSHOT_ALLOWANCE_MS + TRACE_END_MS + TRACE_COMPLETE_MS; // the kernel's ring written, Chrome's trace ended and its completion awaited
-export const NATIVE_MOST_MS = FLIGHT_MOST_MS + COMMAND_MS + (3 * COMMAND_MS + CPU_WINDOW_MS) + HELPER_MS + 8 * HELPER_MS + GDB_MS + GZIP_MS + 2 * FALLBACK_MS
+export const NATIVE_MOST_MS = FLIGHT_MOST_MS + COMMAND_MS + (3 * COMMAND_MS + CPU_WINDOW_MS) + HELPER_MS + 8 * HELPER_MS + 2 * GDB_MS + GZIP_MS + 2 * FALLBACK_MS
   + 2 * FALLBACK_MS; // the browser's and the GPU's fallback tools
 
 
@@ -639,6 +639,8 @@ async function findGdb(scope) {
 // let it attach (Yama's ptrace_scope or a missing privilege), or sudo's when it wants a password
 // or a terminal. The capture then says `unavailable` and goes on without them
 export const CANNOT_ATTACH = /ptrace: (Operation not permitted|Permission denied)|Could not attach to process|yama\/ptrace_scope|sudo: (a password is required|a terminal is required|sorry, you are not allowed)|spawn sudo ENOENT|sudo: (command )?not found/;
+/** This machine does not let gdb attach; a process another tracer holds is not that (keyword: one tracer). */
+export const cannotAttach = (stacks) => !stacks.ok && !stacks.tracedBy && CANNOT_ATTACH.test(`${stacks.stderr}\n${stacks.text}\n${stacks.error}`);
 
 // The tools that give a process's user-space stacks when gdb does not (not installed, or not
 // allowed to attach), tried in this order and the first that answers is kept. eu-stack is
@@ -792,7 +794,8 @@ function parseGdb(text, pid, maps) {
   for (const line of text.split('\n')) {
     const head = /^Thread (\d+) \((.*)\):\s*$/.exec(line);
     if (head) {
-      const lwp = /LWP (\d+)/.exec(head[2]);
+      // a process that has not loaded its threads library yet is headed `process <pid>`, not `LWP <tid>`
+      const lwp = /(?:LWP|process) (\d+)/.exec(head[2]);
       const name = /"([^"]*)"/.exec(head[2]);
       current = { number: +head[1], lwp: lwp ? +lwp[1] : null, name: name ? name[1] : null, frames: [] };
       threads.push(current);
@@ -852,6 +855,9 @@ function quietRanges(pid) {
   return ranges.slice(0, CORE_QUIET_MOST);
 }
 
+/** The process gdb names as the one already attached to its target (gdb then exits 0 and lists no thread), or null. */
+const tracerOf = (out) => (/is already traced by process (\d+)/.exec(out.stderr) || [])[1] || null;
+
 /** gdb attached to one process, to its end or GDB_MS, then let go. */
 async function backtrace(pid, maps, scope, gdbPath, corePath) {
   // The core is asked only where `prlimit` can bound the file gdb writes (CORE_MAX_BYTES):
@@ -881,7 +887,14 @@ async function backtrace(pid, maps, scope, gdbPath, corePath) {
     ...(core ? ['-ex', `generate-core-file ${core}`] : []),
     '-p', String(pid)];
   if (scope) scope.attached.add(pid);
-  const out = await runPrivileged(core ? [prlimit, `--fsize=${CORE_MAX_BYTES}`, '--', ...args] : args, GDB_MS, { DEBUGINFOD_URLS: '' }, scope);
+  const attach = () => runPrivileged(core ? [prlimit, `--fsize=${CORE_MAX_BYTES}`, '--', ...args] : args, GDB_MS, { DEBUGINFOD_URLS: '' }, scope);
+  let out = await attach();
+  // the kernel lets one tracer in, and gen-pwa test's own hang evidence attaches a gdb to the same renderer: when that one has ended, attach again (keyword: one tracer)
+  let tracer = tracerOf(out);
+  while (tracer && (await run('tail', [`--pid=${tracer}`, '-f', '/dev/null'], GDB_MS, undefined, scope)).ok) {
+    out = await attach();
+    tracer = tracerOf(out);
+  }
   if (scope) scope.attached.delete(pid);
   // a gdb that did not finish (the limit, the size cap, an abort) can leave the renderer stopped: let it run
   if (!out.ok) await resume(pid);
@@ -889,9 +902,12 @@ async function backtrace(pid, maps, scope, gdbPath, corePath) {
   const timedOut = out.timedOut || out.code === 124 || out.code === 137;
   // the backtraces come first: a gdb that ended while it wrote the core (the time limit, the size
   // limit) still gave the stacks, and the core's failure is the core's (`keepCore` says it), never the stacks'
-  const stacksBeforeEnd = !!(core && !out.ok && parsed.mainThread && parsed.mainThread.frames.length > 0);
+  const listed = !!parsed.mainThread && parsed.mainThread.frames.length > 0;
+  const stacksBeforeEnd = !!core && !out.ok && listed;
   return {
-    ok: out.ok || stacksBeforeEnd,
+    // gdb exits 0 when it could not attach too, so its exit alone does not say it gave the stacks
+    ok: (out.ok && listed) || stacksBeforeEnd,
+    tracedBy: tracer,
     coreEndedEarly: stacksBeforeEnd,
     coreSaved: !!core && out.stdout.includes('Saved corefile'),
     // a call into the process that could not run (a process in a group stop cannot run one): the reservations stay in the dump
@@ -900,7 +916,7 @@ async function backtrace(pid, maps, scope, gdbPath, corePath) {
     exitCode: out.code,
     timedOut,
     ms: out.ms,
-    error: out.error,
+    error: out.error || (listed ? undefined : 'gdb listed no thread'),
     stderr: cap(out.stderr, 4000),
     // the whole text too, in case the parts miss a form of gdb's output
     text: cap(out.stdout, 200000),
@@ -983,7 +999,7 @@ export async function nativeStacks(renderers, scope, corePathFor, others = [], b
   }));
   // no gdb, or none that may attach: the capture carries on without the stacks, and says so
   if (!gdb.available) result.unavailable = `native capture unavailable: ${gdb.error}`;
-  else if (result.renderers.length && result.renderers.every((renderer) => !renderer.gdbStacks.ok && CANNOT_ATTACH.test(`${renderer.gdbStacks.stderr}\n${renderer.gdbStacks.text}\n${renderer.gdbStacks.error}`))) {
+  else if (result.renderers.length && result.renderers.every((renderer) => cannotAttach(renderer.gdbStacks))) {
     result.unavailable = `native capture unavailable: gdb cannot attach (ptrace_scope ${result.ptraceScope}, root ${isRoot}): ${result.renderers[0].gdbStacks.stderr.trim().slice(0, 200)}`;
   }
   return result;
@@ -1124,6 +1140,8 @@ export function summary(result) {
       for (const renderer of result.native.renderers) {
         const stacks = renderer.gdbStacks;
         lines.push(`  renderer ${renderer.pid}: ${renderer.exe}, build id ${renderer.buildId}, loaded at ${renderer.exeBase}; gdb ${stacks.ok ? 'ok' : `failed (${stacks.error})`}, ${stacks.threadCount || 0} threads`);
+        // why gdb listed nothing is only in what it printed
+        if (!stacks.threadCount) for (const [name, printed] of [['stdout', stacks.text], ['stderr', stacks.stderr]]) if (printed) lines.push(...cap(printed.trim(), 4000).split('\n').map((line) => `    gdb ${name}: ${line}`));
         if (renderer.binary) lines.push(`    binary: ${renderer.binary.version}, ${renderer.binary.bytes} bytes, symbols ${renderer.binary.hasSymtab ? 'in .symtab' : 'none (stripped)'}${renderer.binary.hasDebugLink ? ', .gnu_debuglink' : ''}`);
         if (renderer.core) lines.push(`    core: ${renderer.core.kept ? `kept ${renderer.core.file} (${renderer.core.bytes} bytes, ${renderer.core.gzBytes} gzipped)` : `not kept: ${renderer.core.reason}`}`);
         lines.push(`    user-space stacks: ${renderer.userSpaceStacks}`);

@@ -8,6 +8,7 @@
     "android-smoke-probes.spec.js": {"tests": 18, "parallel": 47, "serial": 0},
     "annotations.spec.js": {"tests": 87, "parallel": 341, "serial": 0},
     "back.spec.js": {"tests": 21, "parallel": 80, "serial": 0},
+    "backup-restore-keys.spec.js": {"tests": 9, "parallel": 46, "serial": 0},
     "backup.spec.js": {"tests": 30, "parallel": 192, "serial": 0},
     "book-css-body.spec.js": {"tests": 3, "parallel": 9, "serial": 0},
     "book-css-first-letter.spec.js": {"tests": 6, "parallel": 23, "serial": 0},

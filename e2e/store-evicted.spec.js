@@ -10,9 +10,8 @@
 import { test, expect, onAndroid } from './fixtures.js';
 import {
   start, readBook, chapters, card, pageShown, place, placeChanged, toLibrary, oneColumn, bookMenu, menuItem, dialog, libraryMenu,
-  librarySettings, settingsButton, settingsScreen, rawFile, bookPage,
+  librarySettings, settingsButton, settingsScreen, madeDictionary, bookPage,
 } from './helpers.js';
-import { createStardict } from './create-stardict.js';
 import { writesDone } from './quiet.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
@@ -132,8 +131,7 @@ test('the WebView evicts IndexedDB in the app: a dictionary and a catalogue adde
   await settingsButton(page, 'Dictionaries').click();
   await expect(dictionaries(page)).toBeVisible();
   await dictionaries(page).getByRole('combobox', { name: 'Dictionary language' }).selectOption('en');
-  const made = createStardict({ name: 'Pocket English', entries: [{ word: 'ephemeral', article: 'lasting a very short time' }] });
-  await page.getByLabel('Import dictionary').setInputFiles([rawFile('test.ifo', made.ifo), rawFile('test.idx', made.idx), rawFile('test.dict', made.dict)]);
+  await page.getByLabel('Import dictionary').setInputFiles(madeDictionary('ephemeral-alone'));
   await expect(dictionaries(page).getByRole('group', { name: 'Pocket English · English' })).toBeVisible({ timeout: 30000 });
   await expect(dictionaries(page).getByRole('status')).toHaveText('Dictionary added.');
   await page.keyboard.press('Escape');

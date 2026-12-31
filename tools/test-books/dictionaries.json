@@ -1,0 +1,125 @@
+{
+  "about": "The StarDict dictionaries the e2e specs import: tools/test-books writes each to dist/made-books/<directory>/. form is the .ifo's sametypesequence; articles is plain (.dict) or dictzip (.dict.dz); index_size, when not empty, is written for the .idx's true size; offset_bits, when not empty, as idxoffsetbits. An entry is [word, article], a synonym [word, the entry's word]. The keys come in this order.",
+  "dictionaries": [
+  {
+    "directory": "pocket-english",
+    "name": "Pocket English",
+    "form": "m",
+    "articles": "plain",
+    "index_size": "",
+    "offset_bits": "",
+    "entries": [
+      ["ephemeral","lasting a very short time"],
+      ["Ephemeral","the capitalised headword: a brand of tea"],
+      ["serendipity","a happy accident\nfound by chance"],
+      ["color","the property of reflecting light of a certain wavelength"],
+      ["apple","a fruit"],
+      ["zebra","a striped animal"]
+    ],
+    "synonyms": [
+      ["colour","color"]
+    ]
+  },
+  {
+    "directory": "pocket-english-wrong-index-size",
+    "name": "Pocket English",
+    "form": "m",
+    "articles": "plain",
+    "index_size": "12345",
+    "offset_bits": "",
+    "entries": [
+      ["ephemeral","lasting a very short time"],
+      ["Ephemeral","the capitalised headword: a brand of tea"],
+      ["serendipity","a happy accident\nfound by chance"],
+      ["color","the property of reflecting light of a certain wavelength"],
+      ["apple","a fruit"],
+      ["zebra","a striped animal"]
+    ],
+    "synonyms": [
+      ["colour","color"]
+    ]
+  },
+  {
+    "directory": "pocket-english-wide-offsets",
+    "name": "Pocket English",
+    "form": "m",
+    "articles": "plain",
+    "index_size": "",
+    "offset_bits": "64",
+    "entries": [
+      ["ephemeral","lasting a very short time"],
+      ["Ephemeral","the capitalised headword: a brand of tea"],
+      ["serendipity","a happy accident\nfound by chance"],
+      ["color","the property of reflecting light of a certain wavelength"],
+      ["apple","a fruit"],
+      ["zebra","a striped animal"]
+    ],
+    "synonyms": [
+      ["colour","color"]
+    ]
+  },
+  {
+    "directory": "petit-larousse",
+    "name": "Petit Larousse",
+    "form": "h",
+    "articles": "dictzip",
+    "index_size": "",
+    "offset_bits": "",
+    "entries": [
+      ["maison","<p><b>maison</b> <i>n.f.</i></p><p>Une demeure &amp; un foyer, où l'on habite où l'on habite où l'on habite où l'on habite où l'on habite où l'on habite où l'on habite où l'on habite </p><div>Voir aussi&nbsp;: logis</div>"],
+      ["chat","<b>chat</b><br>un animal"]
+    ],
+    "synonyms": []
+  },
+  {
+    "directory": "three-words",
+    "name": "Pocket English",
+    "form": "m",
+    "articles": "plain",
+    "index_size": "",
+    "offset_bits": "",
+    "entries": [
+      ["ephemeral","lasting a very short time"],
+      ["serendipity","a happy accident found by chance"],
+      ["perspicacious","having keen insight"]
+    ],
+    "synonyms": []
+  },
+  {
+    "directory": "perspicacious-alone",
+    "name": "Pocket English",
+    "form": "m",
+    "articles": "plain",
+    "index_size": "",
+    "offset_bits": "",
+    "entries": [
+      ["perspicacious","having keen insight"]
+    ],
+    "synonyms": []
+  },
+  {
+    "directory": "ephemeral-alone",
+    "name": "Pocket English",
+    "form": "m",
+    "articles": "plain",
+    "index_size": "",
+    "offset_bits": "",
+    "entries": [
+      ["ephemeral","lasting a very short time"]
+    ],
+    "synonyms": []
+  },
+  {
+    "directory": "lorem-alone",
+    "name": "Pocket English",
+    "form": "m",
+    "articles": "plain",
+    "index_size": "",
+    "offset_bits": "",
+    "entries": [
+      ["lorem","placeholder text"]
+    ],
+    "synonyms": []
+  }
+  ]
+}

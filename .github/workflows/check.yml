@@ -275,6 +275,10 @@ jobs:
         working-directory: tools/record-gen
         run: bats test --repository $BATS_REPOSITORY
 
+      - name: Test books tests
+        working-directory: tools/test-books
+        run: bats test --repository $BATS_REPOSITORY
+
       - name: Save the compiler cache
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         uses: ./.github/actions/build-cache
@@ -470,6 +474,12 @@ jobs:
       - name: Build the evidence check
         if: env.GROUP_RUN == 'yes'
         working-directory: tools/evidence-check
+        run: bats build
+
+      # the specs open books this bats program makes as the run starts (e2e/make-books.js, quire#1342)
+      - name: Build the test books command
+        if: env.GROUP_RUN == 'yes'
+        working-directory: tools/test-books
         run: bats build
 
       # the runner the tests ran on (quire#1451): its CPU model and core count, and its load average, before and after

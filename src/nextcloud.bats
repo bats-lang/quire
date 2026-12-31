@@ -185,9 +185,18 @@ fn _reply (got: $FE.fetched): reply =
    Reading the replies' JSON
    ============================================================ *)
 
+(* Whether there was a key, and whether it is key. A function of its own:
+   the buffer is its universal, whose agz a case's branches keep *)
+fn _key_named {name_loc:agz}{key_len:nat | key_len <= 64}
+  (read: key_read(64), name: !$A.arr(byte, name_loc, 64), key: string key_len): @(bool, bool) =
+  case+ read of
+  | ~KeyNone() => @(false, false)
+  | ~KeyLonger() => @(true, false)
+  | ~KeyWhole(name_len) => let val matches = jr_key_is(name, name_len, key) in @(true, matches) end
+
 (* Where the value of the member key of the object at position starts,
    or none *)
-fun _member_from {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{key_len:nat} .<n - position>.
+fun _member_from {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{key_len:nat | key_len <= 64} .<n - position>.
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: string key_len): $R.option([value:nat | value <= n] int value) = let
   val at = jr_ws(buf, n, position)
 in
@@ -195,9 +204,8 @@ in
   else if jr_is(buf, n, at, 125) then $R.none()
   else let
     val name = $A.alloc<byte>(64)
-    val @(found, name_len, value_start) = jr_key(buf, n, at, name, 64)
-    val named = jr_key_is(name, name_len, key)
-    val matches = (if found then named else false): bool
+    val @(read, value_start) = jr_key(buf, n, at, name, 64)
+    val @(found, matches) = _key_named(read, name, key)
     val () = $A.free<byte>(name)
   in
     if ~found then $R.none()
@@ -213,7 +221,7 @@ in
 end
 
 (* Where the value of the member key of the object at position starts *)
-fn _member {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{key_len:nat}
+fn _member {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{key_len:nat | key_len <= 64}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: string key_len): $R.option([value:nat | value <= n] int value) = let
   val at = jr_ws(buf, n, position)
 in
@@ -240,7 +248,7 @@ fn _string_at {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}
   end
 
 (* The string member key of the object at position *)
-fn _string_member {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{key_len:nat}
+fn _string_member {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{key_len:nat | key_len <= 64}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: string key_len): text =
   case+ _member(buf, n, position, key) of
   | ~$R.some(value) => _string_at(buf, n, value)
