@@ -608,8 +608,32 @@ const namedKeys = async page => Object.keys(await store(page)).filter(key => NAM
 /** The reader is told that a newer Quire's record is kept, and the store has these keys as they were given (undefined: none) */
 async function keptForNewer(page, keys) {
   await expect(alert(page)).toContainText(KEPT);
+  await storedAsGiven(page, keys);
+}
+
+async function storedAsGiven(page, keys) {
   const now = await store(page);
   for (const [key, bytes] of Object.entries(keys)) expect(now[key], key).toEqual(bytes);
+}
+
+/** The notice dismissed: over a screen it covers the first rows, and one seen after this is another */
+async function dismissAlert(page) {
+  await alert(page).getByRole('button', { name: 'Dismiss' }).click();
+  await expect(alert(page)).toBeHidden();
+}
+
+/** The app started with the old library and these keys, its first sync ended with nothing merged: the sync file is of a version not
+    read. The Android app syncs as it opens, and a merge saves each book's annotations, so the notice, said once for each kind of
+    record, would be of that save and not of the test's own */
+async function startUnmerged(page, keys) {
+  const server = webdav();
+  server.body = JSON.stringify({ quire: 3, books: [] });
+  await page.route('**/dav/books/quire-sync.json', server.handle);
+  await start(page);
+  await startWith(page, { ...syncing(page, [...letters('QS2\n'), 1]), ...keys });
+  await syncOver(page);
+  expect(server.puts).toBe(0);
+  await expect(alert(page)).toBeHidden();
 }
 
 test('the settings are read from their record of names, and a save leaves both records alone and says so', async ({ page }) => {
@@ -621,8 +645,9 @@ test('the settings are read from their record of names, and a save leaves both r
   expect([kept.settings, kept.set], 'reading writes neither').toEqual([settingsByName, otherSettings]);
   await restore(page, settingsOnly({ size: 13 }));
   await keptForNewer(page, both);
+  await dismissAlert(page);
   expect((await backup(page)).settings.size, 'the change is made here').toBe(13);
-  await keptForNewer(page, both);
+  await storedAsGiven(page, both);
   // and the next start reads the newer Quire's
   await reloadSettled(page);
   expect((await backup(page)).settings).toEqual(old.backup.settings);
@@ -677,7 +702,7 @@ test('a book\'s annotations are read from their record of names, and a save leav
   const byNames = annotationsByName(old.store[annotationsKey], number => KINDS[number]);
   const cfis = 'f' + idOf('On Shelf');
   const both = { [annotationsKey]: otherAnnotations, [annotationsNamedKey]: byNames };
-  await startWith(page, { ...old.store, ...both });
+  await startUnmerged(page, both);
   const annotations = books => books.flatMap(book => book.annotations);
   expect(annotations((await backup(page)).books)).toEqual(annotations(old.backup.books));
   const kept = await store(page);
@@ -685,17 +710,20 @@ test('a book\'s annotations are read from their record of names, and a save leav
   // one more, from a backup: the annotations' CFIs, which have a record of their own, are not written either
   const book = old.backup.books.find(one => one.title === 'On Shelf');
   const more = { ...book.annotations[0], offset: 2 };
+  await expect(alert(page), 'nothing is said before the restore').toBeHidden();
   await restore(page, { quire: 1, books: [{ ...book, annotations: [more] }] });
   await keptForNewer(page, { ...both, [cfis]: old.store[cfis] });
+  await dismissAlert(page);
   expect(annotations((await backup(page)).books)).toHaveLength(4);
 });
 
 test('a bookmark added beside a record of names is said not to be saved, and neither record is written', async ({ page }) => {
   const both = { [annotationsKey]: otherAnnotations, [annotationsNamedKey]: annotationsByName(old.store[annotationsKey], number => KINDS[number]) };
-  await startWith(page, { ...old.store, ...both });
+  await startUnmerged(page, both);
   await openBook(page, 'On Shelf');
   await showChrome(page);
   const star = page.getByRole('button', { name: 'Bookmark this page' });
+  await expect(alert(page), 'nothing is said before the bookmark').toBeHidden();
   const pressed = await star.getAttribute('aria-pressed');
   await star.click();
   await expect(star).not.toHaveAttribute('aria-pressed', pressed);
@@ -723,7 +751,7 @@ test('a book deleted takes its annotations with it, and no other book\'s', async
 test('a book deleted whose annotations have a record of names leaves both their records, and says so', async ({ page }) => {
   const id = idOf('In Trash');
   const both = { ['a' + id]: old.store[annotationsKey], ['annotations/' + id]: annotationsByName(old.store[annotationsKey], number => KINDS[number]) };
-  await startWith(page, { ...old.store, ...both });
+  await startUnmerged(page, both);
   await emptyTrash(page);
   await keptForNewer(page, both);
   await expect.poll(async () => Object.keys(await store(page)).filter(key => key.endsWith(id)).sort()).toEqual(Object.keys(both).sort());
@@ -750,13 +778,16 @@ test('the store sync was set to and how the last sync ended are read from their 
   for (const [key, bytes] of Object.entries({ ...both, 'sync-state': null })) await put(page, key, bytes);
   await reload(page);
   await expect.poll(() => server.puts).toBeGreaterThan(0);
+  // said as the sync ended, of how it ended; dismissed, for it is over Settings' Sync
   await keptForNewer(page, { ...both, 'sync-state': undefined });
+  await dismissAlert(page);
   await librarySettings(page);
   await settingsButton(page, 'Sync').click();
   await dialog(page, 'Sync').getByRole('button', { name: 'Turn off' }).click();
   await page.getByRole('status').filter({ hasText: 'Sync turned off' }).getByRole('button', { name: 'Dismiss' }).click();
   // what the reader asked to forget is forgotten all the same
   await expect.poll(async () => 'sync-webdav' in await store(page)).toBe(false);
+  // said again, of the store sync was set to: each kind of record is said once
   await keptForNewer(page, both);
 });
 
@@ -842,8 +873,8 @@ test('a backup of version 3 is refused, and nothing of it is taken', async ({ pa
   await librarySettings(page);
   await restoreInput(page).setInputFiles([rawFile('quire-backup.json', JSON.stringify({ quire: 3, settings: { size: 13 } }))]);
   await expect(dialog(page, 'Backup')).toContainText('not a Quire backup');
+  // Settings closed as the file was chosen
   await dialog(page, 'Backup').getByRole('button', { name: 'Done' }).click();
-  await settingsButton(page, 'Back').click();
   expect((await backup(page)).settings).toEqual(old.backup.settings);
 });
 
