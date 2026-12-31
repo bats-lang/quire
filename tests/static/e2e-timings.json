@@ -104,7 +104,7 @@
     "store-evicted.spec.js": {"tests": 6, "parallel": 12, "serial": 0},
     "store-files.spec.js": {"tests": 42, "parallel": 74, "serial": 0},
     "store-lost.spec.js": {"tests": 3, "parallel": 9, "serial": 0},
-    "stored-choices.spec.js": {"tests": 84, "parallel": 115, "serial": 0},
+    "stored-choices.spec.js": {"tests": 192, "parallel": 344, "serial": 0},
     "sync-android-hang.spec.js": {"tests": 15, "parallel": 58, "serial": 0},
     "sync-android-outcomes.spec.js": {"tests": 9, "parallel": 204, "serial": 0},
     "sync-android.spec.js": {"tests": 42, "parallel": 335, "serial": 0},

@@ -28,7 +28,7 @@ const SHAPES = [
   { name: 'the table with prog, tdir and snum (6002bcf)', groups: ['prog', 'tdir', 'snum'] },
   { name: 'the table with prog, tdir, snum and want (quire#1275, 9d0da5e)', groups: ['prog', 'tdir', 'snum', 'want'] },
   { name: 'the table with prog, tdir, snum, want and cfip (quire#903, d506f83)', groups: ['prog', 'tdir', 'snum', 'want', 'cfip'] },
-  { name: 'the table with prog, tdir, snum, want, cfip and name (this build)', groups: ['prog', 'tdir', 'snum', 'want', 'cfip', 'name'] },
+  { name: 'the table with prog, tdir, snum, want, cfip and name (quire#1632, 8a086f29)', groups: ['prog', 'tdir', 'snum', 'want', 'cfip', 'name'] },
 ];
 const ADDED = ['cfip', 'name', 'prog', 'snum', 'tdir', 'want'];
 
