@@ -387,9 +387,7 @@ test.describe('a single-file book of 5 MB', () => {
 
 // ---- deep nesting ----
 
-/** Waits for Read aloud to be pressed or not. The bars hide 5 s after they
-    came up, whatever the click made (keyword: chrome timer, `_chrome_set` in
-    quire.bats), and a hidden bar (display none) has no button for a role
+/** Waits for Read aloud to be pressed or not. A hidden bar (display none) has no button for a role
     query, so the state is read from the button by its id whether the bars
     are up or not; a tap to bring them up would also turn a page or end the reading
     (#932, e2e/pathological.spec.js) */

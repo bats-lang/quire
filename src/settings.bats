@@ -13,6 +13,7 @@ staload "ui.sats"
 staload "notice.sats"
 staload "undo.sats"
 staload "book.sats"
+staload "book_rules.sats"
 staload "mem.sats"
 staload "local_time.sats"
 staload "jsonio.sats"
@@ -932,6 +933,14 @@ fn _put_font {l:agz}{position:nat | position + 34 <= 1280}
   | Atkinson() => _put_text(buf, position, "'Atkinson Hyperlegible',sans-serif")
   | BookFont() => _put_text(buf, position, "var(--bookfont,Georgia),serif")
 
+(* The typography's font, as its rule names it *)
+fn _put_font_rule {l:agz}{position:nat | position + 48 <= 1280}
+  (buf: !$A.arr(byte, l, 1280), position: int position, font: set_font)
+  : [stop:nat | stop <= position + 48] int stop = let
+  val next = _put_text(buf, position, "font-family:")
+  val next = _put_font(buf, next, font)
+in _put_text(buf, next, ";") end
+
 (* tenths as a decimal at buf[position, stop): 16 -> "1.6" *)
 fn _put_tenths {l:agz}{n:pos}{position:nat | position + 23 <= n}{tenths:nat}
   (buf: !$A.arr(byte, l, n), position: int position, n: int n, tenths: int tenths)
@@ -1058,9 +1067,9 @@ fn _apply_type (): void = let
   val next = $S.int_to_str(buf, next, 1280, current.size)
   val next = _put_text(buf, next, "px;line-height:")
   val next = _put_tenths(buf, next, 1280, current.line_height)
-  val next = _put_text(buf, next, ";font-family:")
-  val next = _put_font(buf, next, current.font)
-  val next = _put_text(buf, next, ";letter-spacing:")
+  val next = _put_text(buf, next, ";")
+  val next = _put_font_rule(buf, next, current.font)
+  val next = _put_text(buf, next, "letter-spacing:")
   val next = _put_hundredths(buf, next, 1280, current.letter_spacing)
   val next = _put_text(buf, next, "em;word-spacing:")
   val next = _put_hundredths(buf, next, 1280, current.word_spacing)
@@ -1086,6 +1095,35 @@ fn _apply_type (): void = let
   val next = _put_ruby(buf, next, ruby)
   val () = _apply_book_vars(current, ruby)
 in ui_text_buf("style-type", buf, next) end
+
+(* The rule that names the book's own face: what the "Book" font's var(--bookfont) is (keyword: late-font) *)
+#pub fn book_font_rule (): string(20)
+
+implement book_font_rule () = "--bookfont:QuireBook"
+
+(* The book's own face's rule, for the "Book" font alone *)
+fn _put_own_face {l:agz}{position:nat | position + 21 <= 1280}
+  (buf: !$A.arr(byte, l, 1280), position: int position, font: set_font)
+  : [stop:nat | stop <= position + 21] int stop =
+  case+ font of
+  | BookFont() => let val next = _put_text(buf, position, book_font_rule()) in _put_text(buf, next, ";") end
+  | Literata() => position
+  | Inter() => position
+  | Atkinson() => position
+
+(* Whether the reading font's rule, or for the "Book" font the rule of the book's own face, names the family (keyword: late-font) *)
+#pub fn set_font_names {l:agz}{from:nat}{len:pos | from + len <= 64}
+  (family: !$A.borrow(byte, l, 64), from: int from, len: int len): bool
+
+implement set_font_names (family, from, len) = let
+  val font = set_font_get()
+  val buf = $A.alloc<byte>(1280)
+  val next = _put_font_rule(buf, 0, font)
+  val next = _put_own_face(buf, next, font)
+  val @(frozen, style) = $A.freeze<byte>(buf)
+  val named = style_names(style, next, family, from, len)
+  val () = release_bytes(frozen, style)
+in named end
 
 (* Whether it is night by the local clock (22:00 to 07:00, iOS Night
    Shift's default schedule), from the host's clock and time zone *)

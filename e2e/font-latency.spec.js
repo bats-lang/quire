@@ -46,8 +46,9 @@ for (const [name, paragraphs] of [['small', 5], ['large', 4000]]) {
   });
 }
 
+// Georgia is a family the reading font's rule names after Literata, so a face of it can change the layout: what the styles name is read from them (quire#1520).
 // made: the test makes the face, so a family with a space reaches the app in quotes, as a FontFace gives it (keyword: late-font)
-for (const [family, reading, counts, made] of [['Literata', 'Inter', false, false], ['Atkinson Hyperlegible', 'Inter', false, false], ['Quire Unused Face', 'Inter', false, false], ['QuireUnused', 'Inter', false, false], ['Atkinson Hyperlegible', 'Atkinson', true, true], ['Inter', 'Inter', true, false]]) {
+for (const [family, reading, counts, made] of [['Literata', 'Inter', false, false], ['Atkinson Hyperlegible', 'Inter', false, false], ['Quire Unused Face', 'Inter', false, false], ['QuireUnused', 'Inter', false, false], ['Atkinson Hyperlegible', 'Atkinson', true, true], ['Inter', 'Inter', true, false], ['Quire Math Default', 'Inter', true, true], ['Georgia', 'Literata', true, true]]) {
   test(`a ${family} face that arrives while ${reading} is the reading font ${counts ? 'counts' : 'does not count'} the chapter again (quire#1450)`, async ({ page }) => {
     await start(page);
     await readBook(page, { title: 'Late face', author: 'Font Tests', rawChapters: chapters(1, 5) });

@@ -6067,7 +6067,9 @@ fn _font_style {url_len:pos | url_len < 2000}{l:agz}{url_size:pos | url_len <= u
   val style = $A.alloc<byte>(style_len)
   val offset = _put(style, 0, "@font-face{font-family:QuireBook;src:url(")
   val () = _copy_at(url, style, offset, url_len, 0)
-  val offset = _put(style, offset + url_len, ")}.caf,.seg{--bookfont:QuireBook}")
+  val offset = _put(style, offset + url_len, ")}.caf,.seg{")
+  val offset = _put(style, offset, book_font_rule())
+  val offset = _put(style, offset, "}")
 in ui_text_buf("style-fonts", style, offset) end
 
 (* How the font is unmasked, once it is read: not at all (a plain font), by a key

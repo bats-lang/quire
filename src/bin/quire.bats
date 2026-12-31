@@ -24,6 +24,7 @@ staload "stored_key.sats"
 staload "stored_file.sats"
 staload "paths.sats"
 staload "settings.sats"
+staload "book_rules.sats"
 staload "import.sats"
 staload "reader.sats"
 staload "toc.sats"
@@ -1253,22 +1254,13 @@ fun _family_at {l:agz}{n:pos | n <= 64}{from:nat | from + n <= 64}{i:nat | i <= 
   else if byte2int0($A.read<byte>(family, from + i)) != byte2int0($A.text_get(name, i)) then false
   else _family_at(family, from, name, count, i + 1)
 
-(* Whether bytes [from, from + len) of a face's family are the name, whole (keyword: late-font) *)
-fn _family_eq {l:agz}{n:pos | n <= 64}{from,len:nat | from + len <= 64}
-  (family: !$A.borrow(byte, l, 64), from: int from, len: int len, name: $A.text(n), count: int n): bool =
-  if len = count then _family_at(family, from, name, count, 0) else false
-
-(* Whether a family is one the chapter's styles name: the reading font's, the book's own faces (book-, css) or its math (keyword: late-font) *)
-fn _family_named {l:agz}{from,len:nat | from + len <= 64}
-  (family: !$A.borrow(byte, l, 64), from: int from, len: int len, font: set_font): bool =
-  if (case+ font of
-      | Literata() => _family_eq(family, from, len, $A.text_lit("Literata"), 8)
-      | Inter() => _family_eq(family, from, len, $A.text_lit("Inter"), 5)
-      | Atkinson() => _family_eq(family, from, len, $A.text_lit("Atkinson Hyperlegible"), 21)
-      | BookFont() => _family_eq(family, from, len, $A.text_lit("QuireBook"), 9)) then true
-  else if _family_eq(family, from, len, $A.text_lit("Quire Math Default"), 18) then true
-  else if len >= 5 then _family_at(family, from, $A.text_lit("book-"), 5, 0)
-  else false
+(* Whether a style the app writes for the chapter names the family: the reading font's rule, the reader's sheet over a book, or a book's own faces (book-, css) (keyword: late-font) *)
+fn _family_in_styles {l:agz}{from,len:nat | from + len <= 64}
+  (family: !$A.borrow(byte, l, 64), from: int from, len: int len): bool =
+  if len < 1 then false
+  else if set_font_names(family, from, len) then true
+  else if (if len >= 5 then _family_at(family, from, $A.text_lit("book-"), 5, 0) else false): bool then true
+  else book_style_names(family, from, len)
 
 (* Whether a loaded face's family, its quotes taken off (a FontFace made with a space in its family has them), is one the chapter uses (keyword: late-font) *)
 fn _family_used {n:pos}{k:pos | k + 1 <= n; k <= 64} (blob: !$BD.dblob(n), len: int k): bool = let
@@ -1277,9 +1269,9 @@ fn _family_used {n:pos}{k:pos | k + 1 <= n; k <= 64} (blob: !$BD.dblob(n), len: 
   val @(frozen, bytes) = $A.freeze<byte>(family)
   val first = byte2int0($A.read<byte>(bytes, 0))
   val used = (if len >= 2 then
-      (if (first = 34 || first = 39) && first = byte2int0($A.read<byte>(bytes, len - 1)) then _family_named(bytes, 1, len - 2, set_font_get())
-       else _family_named(bytes, 0, len, set_font_get()))
-    else _family_named(bytes, 0, len, set_font_get())): bool
+      (if (first = 34 || first = 39) && first = byte2int0($A.read<byte>(bytes, len - 1)) then _family_in_styles(bytes, 1, len - 2)
+       else _family_in_styles(bytes, 0, len))
+    else _family_in_styles(bytes, 0, len)): bool
   val () = release_bytes(frozen, bytes)
 in used end
 
