@@ -1592,8 +1592,8 @@ fn _matches (answer: $MEDIA.media_match): bool =
    read by its name, or by its frozen number (as before names)
    ============================================================ *)
 
-(* The most bytes of a member's name read: longer than any there is, so a cut one is never taken for one *)
-stadef SETTING_KEY_BYTES = 24
+(* The bytes of a member's name read: every name read here fits by type (jr_key_is), and a longer one is KeyLonger *)
+#define KEY_BYTES 24
 
 (* The library's view, kept with the settings *)
 #pub typedef library_view = @{ order = sort_order, grid = layout, filter = book_filter }
@@ -1609,7 +1609,7 @@ datatype member_read = MemberSet | MemberNotKnown | NotAChoice
    each language's code (1 to 3 letters) and its voice's name (1 to 255
    bytes), kept; any other member is passed over *)
 fun _voices_members {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, SETTING_KEY_BYTES))
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES))
   : [stop:int | position <= stop; stop <= n] @(bool, int stop) = let
   val next = jr_ws(buf, n, position)
 in
@@ -1617,10 +1617,12 @@ in
   else if jr_is(buf, n, next, 125) then @(true, next + 1)
   else if jr_is(buf, n, next, 44) then _voices_members(buf, n, next + 1, key)
   else let
-    val @(found, key_len, value_start) = jr_key(buf, n, next, key, 24)
-  in
-    if ~found then @(false, value_start)
-    else if value_start >= n then @(false, n)
+    val @(read, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in case+ read of
+    | ~KeyNone() => @(false, value_start)
+    | ~KeyLonger() => _voices_members(buf, n, jr_skip(buf, n, value_start), key)
+    | ~KeyWhole(key_len) =>
+      if value_start >= n then @(false, n)
     else let
       val name = $A.alloc<byte>(255)
       val @(is_string, name_len, stop) = jr_str(buf, n, value_start, name, 255)
@@ -1649,8 +1651,8 @@ in
 end
 
 (* The choice named by the key, as it was written, and the library's view after it *)
-fn _choice_member {key_loc:agz}{key_len:nat | key_len <= SETTING_KEY_BYTES}
-  (key: !$A.arr(byte, key_loc, SETTING_KEY_BYTES), key_len: int key_len, written: written_choice, view: library_view): @(member_read, library_view) =
+fn _choice_member {key_loc:agz}{key_len:nat | key_len <= KEY_BYTES}
+  (key: !$A.arr(byte, key_loc, KEY_BYTES), key_len: int key_len, written: written_choice, view: library_view): @(member_read, library_view) =
   if jr_key_is(key, key_len, "font") then (case+ font_read(written) of
     | ~Chosen(number) => let val () = set_font_set(font_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
   else if jr_key_is(key, key_len, "theme") then (case+ stored_theme_read(written) of
@@ -1694,8 +1696,8 @@ fn _choice_member {key_loc:agz}{key_len:nat | key_len <= SETTING_KEY_BYTES}
   else let val () = written_choice_free(written) in @(NotAChoice(), view) end
 
 (* The quantity named by the key, set when it is in its range *)
-fn _quantity_member {key_loc:agz}{key_len:nat | key_len <= SETTING_KEY_BYTES}
-  (key: !$A.arr(byte, key_loc, SETTING_KEY_BYTES), key_len: int key_len, value: Int): void =
+fn _quantity_member {key_loc:agz}{key_len:nat | key_len <= KEY_BYTES}
+  (key: !$A.arr(byte, key_loc, KEY_BYTES), key_len: int key_len, value: Int): void =
   if jr_key_is(key, key_len, "narrationSpeed") then let
     val quarters = value / 25
   in
@@ -1710,8 +1712,8 @@ fn _quantity_member {key_loc:agz}{key_len:nat | key_len <= SETTING_KEY_BYTES}
   else ()
 
 (* Whether the key names a choice that is written true or false, set when truth is one *)
-fn _switch_member {key_loc:agz}{key_len:nat | key_len <= SETTING_KEY_BYTES}
-  (key: !$A.arr(byte, key_loc, SETTING_KEY_BYTES), key_len: int key_len, is_bool: bool, truth: bool): bool =
+fn _switch_member {key_loc:agz}{key_len:nat | key_len <= KEY_BYTES}
+  (key: !$A.arr(byte, key_loc, KEY_BYTES), key_len: int key_len, is_bool: bool, truth: bool): bool =
   if jr_key_is(key, key_len, "narrationReadsNotes") then let
     val () = (if is_bool then set_narration_notes_set(if truth then NotesRead() else NotesSkipped()) else ()) in true end
   else if jr_key_is(key, key_len, "wordsKept") then let
@@ -1728,7 +1730,7 @@ fn _word_is_system {l,word_loc:agz}{owner:addr}{n:nat}{value_start:nat | value_s
   val @(read, _) = jr_str_whole(buf, n, value_start, word, 16)
 in
   case+ read of
-  | ~StrWhole(word_len) => jr_key_is(word, word_len, "system")
+  | ~StrWhole(word_len) => jr_text_is(word, word_len, "system")
   | ~StrCut() => false
   | ~StrNone() => false
 end
@@ -1757,7 +1759,7 @@ fn _counted (so_far: settings_read, known: bool): settings_read =
 
 (* The members from position, to their closing brace *)
 fun _members {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, SETTING_KEY_BYTES), so_far: settings_read)
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES), so_far: settings_read)
   : [stop:int | position <= stop; stop <= n] @(settings_read, int stop) = let
   val next = jr_ws(buf, n, position)
 in
@@ -1766,10 +1768,12 @@ in
     @(@{ closed = true, view = so_far.view, not_known = so_far.not_known, goal = so_far.goal }, next + 1)
   else if jr_is(buf, n, next, 44) then _members(buf, n, next + 1, key, so_far)
   else let
-    val @(found, key_len, value_start) = jr_key(buf, n, next, key, 24)
-  in
-    if ~found then @(so_far, value_start)
-    else if jr_key_is(key, key_len, "brightness") then let
+    val @(read, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in case+ read of
+    | ~KeyNone() => @(so_far, value_start)
+    | ~KeyLonger() => _members(buf, n, jr_skip(buf, n, value_start), key, so_far)
+    | ~KeyWhole(key_len) =>
+      if jr_key_is(key, key_len, "brightness") then let
       val known = _brightness_member(buf, n, value_start)
     in _members(buf, n, jr_skip(buf, n, value_start), key, _counted(so_far, known)) end
     else if jr_key_is(key, key_len, "readingSpeed") then let
@@ -1811,7 +1815,7 @@ end
   : [stop:int | position <= stop; stop <= n] @(settings_read, int stop)
 
 implement set_members (buf, n, position, view) = let
-  val key = $A.alloc<byte>(24)
+  val key = $A.alloc<byte>(KEY_BYTES)
   val read = _members(buf, n, position, key, @{ closed = false, view = view, not_known = 0, goal = ~1 })
   val () = $A.free<byte>(key)
 in read end

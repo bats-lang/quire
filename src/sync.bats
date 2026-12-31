@@ -2581,10 +2581,12 @@ in
   else if jr_is(file, n, next, 125) then @(false, 0, 0)
   else if jr_is(file, n, next, 44) then _object_id(file, n, next + 1, key, which_id)
   else let
-    val @(found, key_len, value_at) = jr_key(file, n, next, key, 16)
-  in
-    if ~found then @(false, 0, 0)
-    else if (if which_id then jr_key_is(key, key_len, "id") else false) then let
+    val @(read, value_at) = jr_key(file, n, next, key, 16)
+  in case+ read of
+    | ~KeyNone() => @(false, 0, 0)
+    | ~KeyLonger() => _object_id(file, n, jr_skip(file, n, value_at), key, which_id)
+    | ~KeyWhole(key_len) =>
+      if (if which_id then jr_key_is(key, key_len, "id") else false) then let
       val @(id_found, id_high, id_low, _) = jr_id(file, n, value_at)
     in @(id_found, id_high, id_low) end
     else if (if which_id then false else jr_key_is(key, key_len, "device")) then let
@@ -2631,10 +2633,12 @@ in
   else if jr_is(file, n, next, 125) then @(quire, names_at, books, devices)
   else if jr_is(file, n, next, 44) then _top(file, n, next + 1, key, quire, names_at, books, devices)
   else let
-    val @(found, key_len, value_at) = jr_key(file, n, next, key, 16)
-  in
-    if ~found then @(false, names_at, books, devices)
-    else if value_at >= n then @(false, names_at, books, devices)
+    val @(read, value_at) = jr_key(file, n, next, key, 16)
+  in case+ read of
+    | ~KeyNone() => @(false, names_at, books, devices)
+    | ~KeyLonger() => _top(file, n, jr_skip(file, n, value_at), key, quire, names_at, books, devices)
+    | ~KeyWhole(key_len) =>
+      if value_at >= n then @(false, names_at, books, devices)
     else if jr_key_is(key, key_len, "quire") then let
       val @(is_int, version, stop) = jr_int(file, n, value_at)
     in _top(file, n, stop, key, (if is_int then version = 1 else false), names_at, books, devices) end
@@ -2988,10 +2992,12 @@ in
   else if jr_is(file, n, next, 125) then @(found, id_high, id_low, minutes, pages, next + 1)
   else if jr_is(file, n, next, 44) then _reading_members(file, n, next + 1, key, found, id_high, id_low, minutes, pages)
   else let
-    val @(key_found, key_len, value_at) = jr_key(file, n, next, key, 16)
-  in
-    if ~key_found then @(false, id_high, id_low, minutes, pages, value_at)
-    else if jr_key_is(key, key_len, "id") then let
+    val @(read, value_at) = jr_key(file, n, next, key, 16)
+  in case+ read of
+    | ~KeyNone() => @(false, id_high, id_low, minutes, pages, value_at)
+    | ~KeyLonger() => _reading_members(file, n, jr_skip(file, n, value_at), key, found, id_high, id_low, minutes, pages)
+    | ~KeyWhole(key_len) =>
+      if jr_key_is(key, key_len, "id") then let
       val @(id_found, high, low, after) = jr_id(file, n, value_at)
     in _reading_members(file, n, after, key, id_found, high, low, minutes, pages) end
     else if jr_key_is(key, key_len, "readMinutes") then let
@@ -3037,10 +3043,12 @@ in
   else if jr_is(file, n, next, 125) then ()
   else if jr_is(file, n, next, 44) then _device_members(file, n, next + 1, key)
   else let
-    val @(found, key_len, value_at) = jr_key(file, n, next, key, 16)
-  in
-    if ~found then ()
-    else if value_at >= n then ()
+    val @(read, value_at) = jr_key(file, n, next, key, 16)
+  in case+ read of
+    | ~KeyNone() => ()
+    | ~KeyLonger() => _device_members(file, n, jr_skip(file, n, value_at), key)
+    | ~KeyWhole(key_len) =>
+      if value_at >= n then ()
     else let
       val () = (if jr_key_is(key, key_len, "readingLog") then (if jr_is(file, n, value_at, 91) then _days_at(file, n, value_at + 1) else ())
         else if jr_key_is(key, key_len, "books") then (if jr_is(file, n, value_at, 91) then _reading_at(file, n, value_at + 1, key) else ())
