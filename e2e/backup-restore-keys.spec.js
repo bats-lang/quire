@@ -91,6 +91,10 @@ const NOT_RESTORED = ['id', 'title', 'author', 'size', 'placeDevice'];
 
 test('every book key a backup writes is restored, with the collections and the reading log', async ({ page }) => {
   const errors = await start(page);
+  // the page's time held, and moved exactly one minute between the first import and the second (quire#1643): the time the
+  // import stamps is the same whatever the machine takes
+  const firstImport = Date.UTC(2026, 5, 1, 12, 0, 30);
+  await page.clock.setFixedTime(firstImport);
   const file = epubFile({ title: 'Book Keys Kept', author: 'A', rawChapters: chapters(2) });
   await importFiles(page, [file], 1);
   await openBook(page, 'Book Keys Kept');
@@ -103,9 +107,12 @@ test('every book key a backup writes is restored, with the collections and the r
   const [book] = written.books;
   // every number of the book is one the library does not have: one more, and a time where a change was never made (a
   // stamp is kept to its minute)
-  const later = Math.floor(Date.now() / 60000) * 60000;
+  const later = Math.floor(firstImport / 60000) * 60000;
+  // `added` is a minute since the epoch that the import stamps at its own time: one more than the first import's would be the time of
+  // an import a minute later, so it is planted a day earlier
+  const STAMPED_BY_IMPORT = ['added'];
   const changed = Object.fromEntries(Object.entries(book).filter(([key, value]) => typeof value === 'number' && !NOT_RESTORED.includes(key))
-    .map(([key, value]) => [key, key.endsWith('Modified') ? later : value + 1]));
+    .map(([key, value]) => [key, key.endsWith('Modified') ? later : STAMPED_BY_IMPORT.includes(key) ? value - 1440 : value + 1]));
   const day = Math.floor(later / 86400000) - 3;
   const backup = { ...written, readingLog: [[day, 7]], collections: ['Poetry'], books: [{ ...book, ...changed, collections: [0] }] };
 
@@ -114,11 +121,12 @@ test('every book key a backup writes is restored, with the collections and the r
   await settingsButton(page, 'Remove all books').click();
   await expect(cards(page)).toHaveCount(0);
   await emptyTrash(page);
+  await page.clock.setFixedTime(firstImport + 60000);
   await importFiles(page, [file], 1);
   const [anew] = (await exportBackup(page)).books;
   const restorable = Object.keys(book).filter(key => !NOT_RESTORED.includes(key));
   const same = restorable.filter(key => JSON.stringify(anew[key]) === JSON.stringify(backup.books[0][key]));
-  expect(same, 'keys whose restore this test could not see').toEqual([]);
+  expect(same, 'keys whose planted value the import itself gives, so a restore of them could not be seen').toEqual([]);
 
   await restoreBackup(page, backup);
   const back = await exportBackup(page);

@@ -380,15 +380,10 @@ overrides. A failure prints `pre-push: check <n> (<name>) failed:` with what is 
 * **Its variables:** the hook reads `BATS_REPOSITORY` and `BATS_PATSOPT_MEM_MB` and the `bats` on PATH from the pushing
   process. `qsweep push` sources the env file for the push (tested: `qsweep push passes the env file` in `tests/static/lints/src/bin/pre_push_test.bats`); a
   plain `git push` gets them from `uvx --from 'python-dotenv[cli]==1.2.3' dotenv -f ~/quire.env run -- git push` or the shell's profile.
-* **Every compiler a worker already has** needs its `bats.pin` written once (the recipe below), or check 3 refuses.
 * **Install:** workers make their checkouts with `git worktree add` (a pitboss brief, not a quire script), so
   `qsweep` sets `core.hooksPath .githooks` in the repository's own config (`git config --local`), which every
   worktree inherits. The sweep prints `HOOKS-NOT-INSTALLED` for a checkout whose effective `core.hooksPath` differs, and
   `NO-VERIFY` for a transcript with `git push --no-verify` (tested: `sweep_case` in `tests/static/lints/src/bin/pre_push_test.bats`). `qsweep push` keeps the pressure hold only.
-* **Check 3's record:** a binary does not carry its commit, so the compiler's directory holds `bats.pin`,
-  `<commit> <sha256 of the binary>`, written when it is built from the bats checkout at the pin:
-  `printf '%s %s\n' "$(git rev-parse HEAD)" "$(sha256sum release/bats | cut -d' ' -f1)" > release/bats.pin`.
-  A binary replaced after the record, or built from another commit, or with no record, fails the check.
 * **A stopgap for bats-lang/bats#575 (keyword: pre-push):** checks 2 to 4 are bats code of quire (`pre_push.bats`, written in bats by quire#1213; the Python it replaced is gone); check 1 is the existing `scripts/ci-groups.py`. Waiting costs more than the move
   (quire#973: seven of fifty runs of a week were rejected by these classes, each a second full run of 1.5 to 12.6
   hours; the bats route is `bats check-push`, a src-touching bats PR behind bats#573 and #574 and then the
