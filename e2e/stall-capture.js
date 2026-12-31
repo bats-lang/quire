@@ -45,9 +45,11 @@ import { keepHistory } from './page-history.js';
 import { keepBoth, keepBothStaged, readMemory, startBrowserTrace, traceReady, wanted, TRACE_COMPLETE_MS, TRACE_END_MS } from './flight-recorder.js';
 import { callOfThread, diskEvidence, futexEvidence, futexWordMemory, missingEvidence, pageProbes, sanitizerReports, symbolEvidence } from './evidence.js';
 import { runnerLoad, sampleRunner } from './runner-load.js';
-import { waitedCall } from './flight-watchdog.js';
+import { exited, mainThreadSleeps, waitedCall } from './flight-watchdog.js';
 import { pressRecord } from './press-record.js';
 import { held, untilEvent } from './budget-wait.js';
+
+export { mainThreadSleeps };
 
 // the duration of an instrument (the CPU window, the probe's cadence) is `lasting` of preflight.js, the one span helper (quire#976, keyword: window)
 export { lasting };
@@ -77,15 +79,6 @@ const TIMEOUT_MARGIN_MS = 15000;
 // readelf, dpkg, the version calls, gzip) has none: its exit is the event (quire#1445)
 // the renderers' main threads and CPU time are read over this long; main-thread-sleeps.js measures the same window (keyword: main thread sleeps)
 export const CPU_WINDOW_MS = 1000;
-// What a frozen renderer's CPU is under over CPU_WINDOW_MS; the capture does not decide by it (a starved busy renderer is under it too): it decides by
-// the sleeps of the main thread (quire#1493, keyword: main thread sleeps). Its one use is the spec's bound on a SIGSTOPped renderer's CPU. Measured when the constant was set, before quire#1493 (a 2 s window, Chrome headless shell): a
-// renderer in a synchronous loop used 0.98 s of CPU per second, an idle
-// one and a SIGSTOPped one 0 s, and the frozen renderers of #575 and #591
-// 0 s and 0.02 s. Whether a page that is only slow (heavy layout:
-// pathological.spec.js, #522's 15 s layout) is attached to is busyRenderers'
-// (a page that sleeps often, collecting garbage while it lays out, can be
-// judged frozen: its limits).
-export const FROZEN_CPU_SECONDS = 0.1;
 const GDB_SECONDS = 15;                 // the backtraces: `timeout` ends gdb after this plus CORE_SECONDS (and kills it 1 s later)
 // A core file of each frozen renderer is written by the same gdb, after the
 // backtraces (stack first, then core), so the renderer is stopped once. The
@@ -380,9 +373,6 @@ const PROFILER_THREAD = /^v8:Prof/;
 // How many times a reading reads the state of each renderer's main thread over its window (keyword: main thread sleeps)
 export const MAIN_THREAD_READS = 10;
 
-// A read of /proc that failed because the process exited: its directory is gone (ENOENT) or it went while read (ESRCH) (keyword: main thread sleeps)
-const exited = (error) => error.code === 'ENOENT' || error.code === 'ESRCH';
-
 /** The state letter of a process's main thread (the leader, /proc/<pid>/stat: R runnable, S or D waiting, T stopped), or ? when the process exited. `root` is /proc. */
 export function mainThreadState(pid, root = '/proc') {
   try {
@@ -390,20 +380,6 @@ export function mainThreadState(pid, root = '/proc') {
     return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3);
   } catch (error) {
     if (exited(error)) return '?';
-    throw error;
-  }
-}
-
-/**
- * How many times a process's main thread has gone to sleep (voluntary_ctxt_switches of /proc/<pid>/task/<pid>/status: the kernel counts one each time
- * the thread blocks, and none for a run of it that is preempted or waits for a CPU), or null when the process exited (a status with no count throws). `root` is /proc (keyword: main thread sleeps)
- */
-export function mainThreadSleeps(pid, root = '/proc') {
-  try {
-    const found = /^voluntary_ctxt_switches:\s*(\d+)$/m.exec(readFileSync(`${root}/${pid}/task/${pid}/status`, 'utf8'));
-    return Number(found[1]);
-  } catch (error) {
-    if (exited(error)) return null;
     throw error;
   }
 }
@@ -424,7 +400,7 @@ export const BUSY_SLEEPS_MOST = 500;
  * can) is judged frozen; a frozen thread that the scheduler gives so little CPU that it handles fewer than BUSY_SLEEPS_MOST of the profiler's signals
  * in the window, and that is runnable at the last read, is judged busy; and every renderer is judged, not only the page's own, so an idle neighbour
  * whose main thread is runnable at the one last read (a timer it runs at that instant) is busy, and the page that does not answer is presumed busy and
- * not attached to: one read decides, where main's rule (a renderer that used FROZEN_CPU_SECONDS or more) counted an idle one busy only when it used that
+ * not attached to: one read decides, where a rule on the CPU it used would count an idle one busy only when it used that
  * much. main-thread-sleeps.js counts how many reads found its idle page runnable (the pull request that set the rule holds its runs)
  */
 export function busyRenderers(renderers) {

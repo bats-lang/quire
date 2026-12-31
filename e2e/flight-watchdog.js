@@ -103,21 +103,42 @@ export function mainThreadTicks(pid, proc = '/proc') {
   return Number.isFinite(ticks) ? ticks : null;
 }
 
-/** Whether `ticks` of CPU over `ms` is more than a thread that waits uses (WAIT_CPU_SECONDS a second), with `slack` ticks for a count read in whole ticks. */
-export function ranOverWait(ticks, ms, slack = 0) { return (ticks - slack) / TICKS_PER_SECOND > WAIT_CPU_SECONDS * (ms / 1000); }
+// A read of /proc that failed because the process exited: its directory is gone (ENOENT) or it went while read (ESRCH) (keyword: main thread sleeps)
+export const exited = (error) => error.code === 'ENOENT' || error.code === 'ESRCH';
+
+/**
+ * How many times a process's main thread has gone to sleep (voluntary_ctxt_switches of /proc/<pid>/task/<pid>/status: the kernel counts one each time
+ * the thread blocks, and none for a run of it that is preempted or waits for a CPU), or null when the process exited (a status with no count throws). `root` is /proc (keyword: main thread sleeps)
+ */
+export function mainThreadSleeps(pid, root = '/proc') {
+  try {
+    const found = /^voluntary_ctxt_switches:\s*(\d+)$/m.exec(readFileSync(`${root}/${pid}/task/${pid}/status`, 'utf8'));
+    return Number(found[1]);
+  } catch (error) {
+    if (exited(error)) return null;
+    throw error;
+  }
+}
+
+/** Whether `ticks` of CPU over `ms` is more than a thread that waits uses (WAIT_CPU_SECONDS a second). */
+export function ranOverWait(ticks, ms) { return ticks / TICKS_PER_SECOND > WAIT_CPU_SECONDS * (ms / 1000); }
 
 /**
  * The call the main thread of `pid` waits in: its syscall file, read again while it says `running`. V8's CPU profiler (the recorder's category) signals the thread
- * it samples, so a thread that waits is read `running` while it runs a handler, or waits for a CPU to run one on, for as long as the scheduler keeps it so; the
- * file says `running` at the end only for a thread that used more CPU than a wait since the first read, one tick over allowed (keyword: flight recorder, quire#1427).
+ * it samples, so a thread that waits is read `running` while it runs a handler, or waits for a CPU to run one on, for as long as the scheduler keeps it so. Two
+ * events end the reading: the file names the call, or the thread ran a whole tick of CPU and began no sleep in it, which a handler never does: then the line is
+ * `running` (keyword: flight recorder, quire#1427).
  */
-export function waitedCall(pid, { proc = '/proc', read = text, ticks = (each) => mainThreadTicks(each, proc), now = () => performance.now() } = {}) {
+export function waitedCall(pid, { proc = '/proc', read = text, ticks = (each) => mainThreadTicks(each, proc), sleeps = (each) => mainThreadSleeps(each, proc) } = {}) {
   const path = `${proc}/${pid}/task/${pid}/syscall`;
-  const from = { ticks: ticks(pid), at: now() };
+  // the sleeps are read first here and last below, so a sleep between the two reads of the ticks is always seen
+  const begin = () => ({ sleeps: sleeps(pid), ticks: ticks(pid) });
+  let from = begin();
   let line = read(path);
   while (line.trim() === 'running') {
     const used = ticks(pid);
-    if (from.ticks === null || used === null || ranOverWait(used - from.ticks, now() - from.at, 1)) return line;
+    if (sleeps(pid) !== from.sleeps) from = begin();
+    else if (used - from.ticks > 1) return line; // the count is in whole ticks, so one more can be any part of a tick
     line = read(path);
   }
   return line;

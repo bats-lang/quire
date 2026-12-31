@@ -673,18 +673,9 @@ export async function answered(page, step, attempt) {
     replacing the stale one, and stops it: a trial hover on the document is
     that action: it moves the pointer to the centre of the viewport, which
     the click, double click or move after it sets anyway (see rawMouse). */
-export async function releaseClick(page, timeout = 2000) {
-  // a trial hover that times out in a task of seconds can leave its own
-  // interceptor behind in the same way, so it is made again until one
-  // completes (the one that completes puts its own in place and stops it)
-  for (let tries = 1; ; tries++) {
-    try {
-      await attempted(page, 'releaseClick', tries, () => page.locator('html').hover({ trial: true, timeout }), { timeoutMs: timeout });
-      return;
-    } catch (failure) {
-      if (tries >= 5) throw failure;
-    }
-  }
+export async function releaseClick(page) {
+  // a trial hover that times out leaves an interceptor of its own behind, so it has no limit: it completes when the page answers (keyword: event-wait)
+  await attempted(page, 'releaseClick', 1, () => page.locator('html').hover({ trial: true, timeout: 0 }));
 }
 
 /** Every raw pointer event a spec makes (Playwright's mouse: a click, a double
@@ -716,9 +707,10 @@ export async function rawMouse(page, action, ...args) {
 }
 
 /** Opens the reader's bars when they are hidden */
-export async function showChrome(page, { again = true } = {}) {
+export async function showChrome(page) {
   const prev = control(page, 'Previous page');
-  const wasUp = await prev.isVisible();
+  // the bars go only by a reader's act (keyword: reader acts), so once the page has answered the acts before this, bars that are up stay up
+  await answered(page, 'showChrome', 'before');
   // a tap while text is selected only ends the selection (quire#428), so
   // the tap is made again when the bars did not come up; each tap is noted (#600)
   // The note of a tap that did not bring the bars up is made from the read the
@@ -729,7 +721,7 @@ export async function showChrome(page, { again = true } = {}) {
     if (tap > 0) noted(page, 'showChrome', tap, { why: 'the bars were not up after the tap' });
     await attempted(page, 'showChrome', tap + 1, async (note) => {
       await answered(page, 'showChrome', tap + 1);
-      const box = await bookPage(page).boundingBox({ timeout: 2000 });
+      const box = await bookPage(page).boundingBox({ timeout: 0 });
       await rawMouse(page, 'click', box.x + box.width / 2, box.y + box.height / 2);
       await framesPassed(page);
       // a tap between the zones on a highlight selects it, with its toolbar
@@ -743,16 +735,10 @@ export async function showChrome(page, { again = true } = {}) {
       }
     });
   }
-  try {
-    await attempted(page, 'showChrome', 'wait', async () => {
-      await answered(page, 'showChrome', 'wait');
-      await expect(prev).toBeVisible(wasUp && again ? { timeout: 1000 } : {});
-    });
-  } catch (error) {
-    if (!(wasUp && again)) throw error;
-    noted(page, 'showChrome', 'hidden', { why: 'the bars were up and hid while this waited: tapped again' });
-    await showChrome(page, { again: false });
-  }
+  await attempted(page, 'showChrome', 'wait', async () => {
+    await answered(page, 'showChrome', 'wait');
+    await expect(prev).toBeVisible();
+  });
 }
 
 // ---- the app's own timers, run on the fake clock (#657) ----

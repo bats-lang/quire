@@ -7,6 +7,7 @@
 #use builder as B
 
 staload "sheet.sats"
+staload "mem.sats"
 
 (* the overrides, a rule for each row of the design (keyword: book css) *)
 fn _overrides {left:nat | left >= 4400} (sheet: sheet(left, false, false)): [after:nat | after >= left - 4400] sheet(after, false, false) = let
@@ -63,5 +64,46 @@ implement book_style () = let
   val+ ~Sheet(builder) = sheet
   val @(bytes, length) = $B.to_arr(builder)
 in @(bytes, length) end
+
+(* ============================================================
+   The families a style names (keyword: late-font)
+   ============================================================ *)
+
+(* Whether family[from + i, from + len) is style[at + i, at + len) *)
+fun _same_name {style_at,family_at:agz}{n:pos}{at,from,len:nat | at + len <= n; from + len <= 64}{i:nat | i <= len} .<len - i>.
+  (style: !$A.borrow(byte, style_at, n), at: int at, family: !$A.borrow(byte, family_at, 64), from: int from, len: int len, i: int i): bool =
+  if i >= len then true
+  else if byte2int0($A.read<byte>(style, at + i)) <> byte2int0($A.read<byte>(family, from + i)) then false
+  else _same_name(style, at, family, from, len, i + 1)
+
+(* Whether a byte of a style is what a family's name begins after or ends before: a quote, a comma, a colon, a semicolon or a brace *)
+fn _name_edge (character: int): bool =
+  character = 39 || character = 44 || character = 58 || character = 59 || character = 125
+
+(* style_names from at on *)
+fun _named_from {style_at,family_at:agz}{n:pos}{k:nat | k <= n}{at:pos | at <= n}{from:nat}{len:pos | from + len <= 64} .<n - at>.
+  (style: !$A.borrow(byte, style_at, n), k: int k, at: int at, family: !$A.borrow(byte, family_at, 64), from: int from, len: int len): bool =
+  if at + len >= k then false
+  else if ~(_name_edge(byte2int0($A.read<byte>(style, at - 1)))) then _named_from(style, k, at + 1, family, from, len)
+  else if ~(_name_edge(byte2int0($A.read<byte>(style, at + len)))) then _named_from(style, k, at + 1, family, from, len)
+  else if _same_name(style, at, family, from, len, 0) then true
+  else _named_from(style, k, at + 1, family, from, len)
+
+(* Whether the style's first k bytes name the family family[from, from + len), whole (keyword: late-font) *)
+#pub fn style_names {style_at,family_at:agz}{n:pos}{k:nat | k <= n}{from:nat}{len:pos | from + len <= 64}
+  (style: !$A.borrow(byte, style_at, n), k: int k, family: !$A.borrow(byte, family_at, 64), from: int from, len: int len): bool
+
+implement style_names (style, k, family, from, len) = _named_from(style, k, 1, family, from, len)
+
+(* Whether the style sheet of the overrides names the family: it is read, so a face written into it is found with no list to add it to (keyword: late-font) *)
+#pub fn book_style_names {l:agz}{from:nat}{len:pos | from + len <= 64}
+  (family: !$A.borrow(byte, l, 64), from: int from, len: int len): bool
+
+implement book_style_names (family, from, len) = let
+  val @(bytes, length) = book_style()
+  val @(frozen, style) = $A.freeze<byte>(bytes)
+  val named = style_names(style, length, family, from, len)
+  val () = release_bytes(frozen, style)
+in named end
 
 end
