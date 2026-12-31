@@ -10,6 +10,7 @@
 #use str as S
 
 staload "ui.sats"
+staload "choices.sats"
 staload "app.sats"
 staload "notice.sats"
 staload "book.sats"
@@ -42,10 +43,6 @@ implement $P.dispose<reply>(_) = ()
    Records
    ============================================================ *)
 
-(* Where a book is kept: on the shelf, hidden, archived, or in the
-   Trash *)
-#pub datatype shelf = OnShelf | Hidden | Archived | Trash
-
 (* Whether two shelves are the same *)
 #pub fn same_shelf (a: shelf, b: shelf): bool
 
@@ -55,19 +52,18 @@ implement same_shelf (a, b) =
   | (Archived(), Archived()) => true | (Trash(), Trash()) => true
   | (_, _) => false
 
-(* A shelf as the library and backups store it: 0 the shelf, 1 hidden,
-   2 archived, 3 the Trash *)
-#pub fn shelf_code (s: shelf): [code:nat | code <= 3] int code
+(* A shelf as the library and backups store it (keyword: stored choice) *)
+#pub fn shelf_code (s: shelf): [code:nat | code < SHELF_COUNT] int code
 
-implement shelf_code (s) =
-  case+ s of OnShelf() => 0 | Hidden() => 1 | Archived() => 2 | Trash() => 3
+implement shelf_code (s) = shelf_number(s)
 
 (* The shelf a stored code stands for (shelf_code); the shelf for any
    other *)
 #pub fn shelf_of_code (code: int): shelf
 
-implement shelf_of_code (code) =
-  if code = 1 then Hidden() else if code = 2 then Archived() else if code = 3 then Trash() else OnShelf()
+implement shelf_of_code (code) = let
+  val code = g1ofg0(code)
+in if code < 0 then OnShelf() else if code < 4 then shelf_of_number(code) else OnShelf() end
 
 (* A book's numbers. Its id is the first 14 hex digits of its file's
    SHA-256, as two 28-bit halves (id_high the first 7 digits, id_low
@@ -163,24 +159,18 @@ datavtype lib_cell =
 val _lib = ref<lib_cell>(LibCell(books_nil(), 0))
 val _next_key = ref<Int>(1)
 
-(* The orders the library sorts its books in *)
-#pub datatype sort_order = LastOpened | ByTitle | ByAuthor | DateAdded | BySeries
+(* An order as backups and the settings keep it (keyword: stored choice) *)
+#pub fn sort_code (order: sort_order): [code:nat | code < SORT_ORDER_COUNT] int code
 
-(* An order as backups and the settings keep it: 0 last opened, 1 title,
-   2 author, 3 date added, 4 series *)
-#pub fn sort_code (order: sort_order): [code:nat | code <= 4] int code
-
-implement sort_code (order) =
-  case+ order of
-  | LastOpened() => 0 | ByTitle() => 1 | ByAuthor() => 2 | DateAdded() => 3 | BySeries() => 4
+implement sort_code (order) = sort_order_number(order)
 
 (* The order a kept code stands for (sort_code); last opened for any
    other *)
 #pub fn sort_of_code (code: int): sort_order
 
-implement sort_of_code (code) =
-  if code = 1 then ByTitle() else if code = 2 then ByAuthor() else if code = 3 then DateAdded()
-  else if code = 4 then BySeries() else LastOpened()
+implement sort_of_code (code) = let
+  val code = g1ofg0(code)
+in if code < 0 then LastOpened() else if code < 5 then sort_order_of_number(code) else LastOpened() end
 
 val _sort_order = ref<sort_order>(LastOpened())
 val _shelf = ref<shelf>(OnShelf())
@@ -3697,12 +3687,6 @@ in
   in ui_text_n_buf(percent_id, percent_id_len, percent_text, percent_len) end
 end
 
-(* How the library's cards are laid out: a list, or a grid of covers *)
-#pub datatype layout = ListLayout | GridLayout
-
-(* Which books the library shows *)
-#pub datatype book_filter = AllBooks | Unread | BeingRead | Finished
-
 val _grid = ref<layout>(ListLayout())
 val _filter = ref<book_filter>(AllBooks())
 
@@ -3772,27 +3756,27 @@ fn _view_show (): void = let
   val () = _pressed("filter-reading", (case+ filter of BeingRead() => true | _ => false))
 in _pressed("filter-finished", (case+ filter of Finished() => true | _ => false)) end
 
-(* A layout as backups and the settings keep it: 0 a list, 1 a grid *)
-#pub fn layout_code (l: layout): [code:nat | code <= 1] int code
-implement layout_code (l) = case+ l of ListLayout() => 0 | GridLayout() => 1
+(* A layout as backups and the settings keep it (keyword: stored choice) *)
+#pub fn layout_code (l: layout): [code:nat | code < LAYOUT_COUNT] int code
+implement layout_code (l) = layout_number(l)
 
 #pub fn layout_of_code (code: int): layout
 implement layout_of_code (code) = if code = 1 then GridLayout() else ListLayout()
 
-(* A filter as backups and the settings keep it: 0 all, 1 unread, 2
-   being read, 3 finished *)
-#pub fn filter_code (f: book_filter): [code:nat | code <= 3] int code
-implement filter_code (f) = case+ f of AllBooks() => 0 | Unread() => 1 | BeingRead() => 2 | Finished() => 3
+(* A filter as backups and the settings keep it (keyword: stored choice) *)
+#pub fn filter_code (f: book_filter): [code:nat | code < BOOK_FILTER_COUNT] int code
+implement filter_code (f) = book_filter_number(f)
 
 #pub fn filter_of_code (code: int): book_filter
-implement filter_of_code (code) =
-  if code = 1 then Unread() else if code = 2 then BeingRead() else if code = 3 then Finished() else AllBooks()
+implement filter_of_code (code) = let
+  val code = g1ofg0(code)
+in if code < 0 then AllBooks() else if code < 4 then book_filter_of_number(code) else AllBooks() end
 
 (* The library's view as the settings keep it: its sort order (below
    8), plus 8 for a grid, plus 16 times the filter; packed only to be
    saved *)
 #pub fn lib_state_get (): int
-implement lib_state_get () = sort_code(!_sort_order) + 8 * layout_code(!_grid) + 16 * filter_code(!_filter)
+implement lib_state_get () = library_view_state(!_sort_order, !_grid, !_filter)
 
 (* The sort order a kept state holds *)
 #pub fn lib_state_sort (state: int): sort_order

@@ -10,6 +10,7 @@
 
 staload "book.sats"
 staload "clock.sats"
+staload "choices.sats"
 
 (* ============================================================
    Writing
@@ -530,6 +531,27 @@ implement jr_str_whole (buf, n, position, out, capacity) =
     else @(StrWhole(length), stop)
   end
   else @(StrNone(), position + 1)
+
+(* The stored choice at position, as it was written: a name, a whole number (as before names), or neither, and
+   where its value ends (keyword: stored choice) *)
+#pub fn jr_choice {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position)
+  : [stop:int | position <= stop; stop <= n] @(written_choice, int stop)
+
+implement jr_choice (buf, n, position) =
+  if position >= n then @(WrittenOther(), position)
+  else if _byte_at(buf, position) = 34 then let
+    val name = $A.alloc<byte>(32)
+    val @(read, stop) = jr_str_whole(buf, n, position, name, 32)
+  in
+    case+ read of
+    | ~StrWhole(name_len) => @(WrittenName(name, name_len), stop)
+    | ~StrCut() => let val () = $A.free<byte>(name) in @(WrittenNameTooLong(), stop) end
+    | ~StrNone() => let val () = $A.free<byte>(name) in @(WrittenOther(), stop) end
+  end
+  else let
+    val @(is_int, value, stop) = jr_int(buf, n, position)
+  in if is_int then @(WrittenNumber(value), stop) else let val stop = jr_skip(buf, n, position) in @(WrittenOther(), stop) end end
 
 (* Whether the literal text is at position *)
 fun _literal_at {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{text_len:nat}{i:nat | i <= text_len}

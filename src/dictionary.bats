@@ -52,6 +52,8 @@ staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "stored_file.sats"
 staload "unreadable.sats"
+staload "choices.sats"
+staload "record_choices.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
@@ -196,29 +198,23 @@ end
    and whether it has a .syn *)
 typedef dict_form = @{ compressed = bool, synonyms = bool }
 
-(* Where a dictionary is: in Look up, or in the Trash. Stored with its
-   form, in the bit 4 of the form's byte (an earlier record's entries
-   have it clear: installed) *)
-datatype dict_state = Installed | InTrash
-
-fn _state_code (state: dict_state): [code:nat | code <= 4] int code =
-  case+ state of Installed() => 0 | InTrash() => 4
-
-fn _state_of_code (code: int): dict_state =
-  if $AR.band_int_int(code, 4) <> 0 then InTrash() else Installed()
-
+(* Whether a dictionary's state is the other's: in Look up, or in the Trash (record_choices.bats's dict_state) *)
 fn _same_state (first: dict_state, second: dict_state): bool =
   case+ first of
   | Installed() => (case+ second of Installed() => true | InTrash() => false)
   | InTrash() => (case+ second of Installed() => false | InTrash() => true)
 
-(* A form as "dicts" stores it, a byte, and back: 1 for a .dict.dz, 2
-   for a .syn *)
-fn _form_code (form: dict_form): [code:nat | code <= 3] int code =
-  if form.compressed then (if form.synonyms then 3 else 1) else (if form.synonyms then 2 else 0)
+(* A form as "dicts" stores it, and back *)
+fn _files_of (form: dict_form): dict_files =
+  if form.compressed then (if form.synonyms then CompressedDictSynonyms() else CompressedDict())
+  else (if form.synonyms then PlainDictSynonyms() else PlainDict())
 
-fn _form_of_code (code: int): dict_form =
-  @{ compressed = $AR.band_int_int(code, 1) <> 0, synonyms = $AR.band_int_int(code, 2) <> 0 }
+fn _form_of (files: dict_files): dict_form =
+  case+ files of
+  | PlainDict() => @{ compressed = false, synonyms = false }
+  | CompressedDict() => @{ compressed = true, synonyms = false }
+  | PlainDictSynonyms() => @{ compressed = false, synonyms = true }
+  | CompressedDictSynonyms() => @{ compressed = true, synonyms = true }
 
 (* Each dictionary: its number (its files' keys), language, form, name
    (name_len bytes, the .ifo's bookname) and types (types_len bytes, its
@@ -284,7 +280,7 @@ fun _dicts_take_id {count:nat} .<count>. (list: dicts(count), id: int)
 (* The number of the first dictionary of language, and its form; -1 when none serves it *)
 fun _dicts_for {count:nat} .<count>. (list: !dicts(count), language: int): @(int, dict_form) =
   case+ list of
-  | DictsNil() => @(~1, _form_of_code(0))
+  | DictsNil() => @(~1, _form_of(PlainDict()))
   | @DictsCons(id, entry_language, form, _, _, _, _, rest) =>
     if entry_language = language then let
       val found = @(id, form)
@@ -386,7 +382,7 @@ fun _write_entries {l:agz}{n:nat}{count:nat}{at:nat | at + ENTRY_MOST * count <=
   | @DictsCons(id, language, form, name, name_len, types, types_len, rest) => let
       val () = u32_put(out, at, id)
       val () = u32_put(out, at + 4, language)
-      val () = $A.write_byte(out, at + 8, _form_code(form) + _state_code(state))
+      val () = $A.write_byte(out, at + 8, dict_files_number(_files_of(form)) + 4 * dict_state_number(state))
       val () = $A.write_byte(out, at + 9, name_len)
       val () = _copy_bytes(name, 0, out, at + 10, name_len, 0)
       val () = $A.write_byte(out, at + 10 + name_len, types_len)
@@ -426,38 +422,104 @@ in
   in release_bytes(out_frozen, out_bytes) end
 end
 
-(* The entries stored at data[at, n), remaining of them, after list *)
+(* A "dicts" record's version: "QDC1", an entry's form and state in one byte of numbers (the files', plus 4 times the
+   state's), or "QDC2", read and not yet written, the state's name and the files' (each a u8 length and its bytes) in
+   that byte's place (keyword: stored choice) *)
+datatype dicts_version = DictsByNumber | DictsByName
+
+(* An entry's state and files *)
+datavtype entry_choices =
+  | EntryChoices of (dict_state, dict_files)
+  | EntryNotKnown of ()
+
+(* The state and files stored at data[at], and where they end *)
+fn _choices_at {l:agz}{n:pos}{at:nat | at < n}
+  (data: !$A.arr(byte, l, n), n: int n, at: int at, version: dicts_version): [stop:nat | at < stop; stop <= n] @(entry_choices, int stop) = let
+  fn read (state: written_choice, files: written_choice): entry_choices = let
+    val state = dict_state_read(state)
+    val files = dict_files_read(files)
+  in
+    case+ state of
+    | ~NotKnown(_) => let val () = (case+ files of ~Chosen(_) => () | ~NotKnown(_) => ()) in EntryNotKnown() end
+    | ~Chosen(state) => (case+ files of
+      | ~Chosen(files) => EntryChoices(dict_state_of_number(state), dict_files_of_number(files))
+      | ~NotKnown(_) => EntryNotKnown())
+  end
+in
+  case+ version of
+  | DictsByNumber() => let
+      val code = _byte_at(data, at)
+      val files = $AR.band_int_int(code, 3)
+    in @(read(WrittenNumber((code - files) / 4), WrittenNumber(files)), at + 1) end
+  | DictsByName() => let
+      val @(state, files_at) = stored_name_at(data, n, at)
+      val @(files, stop) = stored_name_at(data, n, files_at)
+      val read_choices = read(state, files)
+    in @(read_choices, stop) end
+end
+
+(* The entries stored at data[at, n), remaining of them, in the state want, after list, and how many have a state or
+   files not known, which are left out *)
 fun _parse_entries {l:agz}{n:pos}{at:nat | at <= n}{remaining:nat}{count:nat} .<remaining>.
-  (data: !$A.arr(byte, l, n), n: int n, at: int at, remaining: int remaining, list: dicts(count), want: dict_state): [total:nat] dicts(total) =
-  if remaining <= 0 then list
-  else if at + 11 > n then list
+  (data: !$A.arr(byte, l, n), n: int n, version: dicts_version, at: int at, remaining: int remaining, list: dicts(count), want: dict_state, not_known: int): [total:nat] @(dicts(total), int) =
+  if remaining <= 0 then @(list, not_known)
+  else if at + 11 > n then @(list, not_known)
   else let
     val id = u32_at(data, at)
     val language = u32_at(data, at + 4)
-    val form = _form_of_code(_byte_at(data, at + 8))
-    val state = _state_of_code(_byte_at(data, at + 8))
-    val name_len = _byte_at(data, at + 9)
+    val @(choices, name_at) = _choices_at(data, n, at + 8, version)
   in
-    if name_len <= 0 then list
-    else if at + 11 + name_len > n then list
+    if name_at + 2 > n then let val () = (case+ choices of ~EntryChoices(_, _) => () | ~EntryNotKnown() => ()) in @(list, not_known) end
     else let
-      val types_len = _byte_at(data, at + 10 + name_len)
+      val name_len = _byte_at(data, name_at)
+      val types_at = name_at + 1 + name_len
     in
-      if types_len > 16 then list
-      else if at + 11 + name_len + types_len > n then list
-      else if id <= 0 then list
-      else if ~_language_valid(language) then list
-      (* the entries of the other state are read by the other pass *)
-      else if ~_same_state(state, want) then _parse_entries(data, n, at + 11 + name_len + types_len, remaining - 1, list, want)
+      if types_at + 1 > n then let val () = (case+ choices of ~EntryChoices(_, _) => () | ~EntryNotKnown() => ()) in @(list, not_known) end
       else let
-        val name = $A.alloc<byte>(256)
-        val () = _copy_bytes(data, at + 10, name, 0, name_len, 0)
-        val types = $A.alloc<byte>(16)
-        val () = _copy_bytes(data, at + 11 + name_len, types, 0, types_len, 0)
-        val list = _dicts_join(list, DictsCons(id, language, form, name, name_len, types, types_len, DictsNil()))
-      in _parse_entries(data, n, at + 11 + name_len + types_len, remaining - 1, list, want) end
+        val types_len = _byte_at(data, types_at)
+        val next = types_at + 1 + types_len
+      in
+        case+ choices of
+        | ~EntryNotKnown() =>
+          if next > n then @(list, not_known + 1)
+          else _parse_entries(data, n, version, next, remaining - 1, list, want, not_known + 1)
+        | ~EntryChoices(state, files) =>
+          if name_len <= 0 then @(list, not_known)
+          else if types_len > 16 then @(list, not_known)
+          else if next > n then @(list, not_known)
+          else if id <= 0 then @(list, not_known)
+          else if ~_language_valid(language) then @(list, not_known)
+          (* the entries of the other state are read by the other pass *)
+          else if ~_same_state(state, want) then _parse_entries(data, n, version, next, remaining - 1, list, want, not_known)
+          else let
+            val name = $A.alloc<byte>(256)
+            val () = _copy_bytes(data, name_at + 1, name, 0, name_len, 0)
+            val types = $A.alloc<byte>(16)
+            val () = _copy_bytes(data, types_at + 1, types, 0, types_len, 0)
+            val list = _dicts_join(list, DictsCons(id, language, _form_of(files), name, name_len, types, types_len, DictsNil()))
+          in _parse_entries(data, n, version, next, remaining - 1, list, want, not_known) end
+      end
     end
   end
+
+(* The record data[0, n) of version version read: with a state or files not known in it, one that could not be read,
+   and not saved over *)
+fn _dicts_read {l:agz}{n:int | n >= 12} (data: $A.arr(byte, l, n), n: int n, version: dicts_version): void = let
+  val next_id = u32_at(data, 4)
+  val total = u32_at(data, 8)
+  val total = (if total < 0 then 0 else if total > 1000 then 1000 else total): [total:nat | total <= 1000] int total
+  val @(list, not_known) = _parse_entries(data, n, version, 12, total, DictsNil(), Installed(), 0)
+  val @(removed, _) = _parse_entries(data, n, version, 12, total, DictsNil(), InTrash(), 0)
+  val () = $A.free<byte>(data)
+in
+  if not_known > 0 then let
+    val () = _dicts_free(list)
+    val () = _dicts_free(removed)
+  in storage_unreadable(DictionariesRecord()) end
+  else let
+    val () = _dicts_put(DictCell(list, (if next_id > 0 then next_id else 1000)))
+  in _trash_put(TrashCell(removed)) end
+end
 
 (* Reads the dictionaries stored under "dicts" *)
 #pub fn dict_load (): $P.promise(int, $P.Chained)
@@ -476,15 +538,12 @@ in
       if n < 12 then let val () = $A.free<byte>(data) in $P.ret<int>(0) end
       else if _byte_at(data, 0) <> 81 then let val () = $A.free<byte>(data) in $P.ret<int>(0) end
       else if _byte_at(data, 1) <> 68 then let val () = $A.free<byte>(data) in $P.ret<int>(0) end
+      else if _byte_at(data, 3) = 49 then let val () = _dicts_read(data, n, DictsByNumber()) in $P.ret<int>(0) end
+      else if _byte_at(data, 3) = 50 then let val () = _dicts_read(data, n, DictsByName()) in $P.ret<int>(0) end
+      (* a record of a version after this one is not read as another's *)
       else let
-        val next_id = u32_at(data, 4)
-        val total = u32_at(data, 8)
-        val total = (if total < 0 then 0 else if total > 1000 then 1000 else total): [total:nat | total <= 1000] int total
-        val list = _parse_entries(data, n, 12, total, DictsNil(), Installed())
-        val removed = _parse_entries(data, n, 12, total, DictsNil(), InTrash())
         val () = $A.free<byte>(data)
-        val () = _dicts_put(DictCell(list, (if next_id > 0 then next_id else 1000)))
-        val () = _trash_put(TrashCell(removed))
+        val () = storage_unreadable(DictionariesRecord())
       in $P.ret<int>(0) end)
 end
 

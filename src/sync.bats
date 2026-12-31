@@ -36,6 +36,8 @@ staload "mem.sats"
 staload "clock.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 staload "unreadable.sats"
+staload "choices.sats"
+staload "record_choices.sats"
 staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "storage.sats"
 staload FE = "wasm.bats-packages.dev/bridge/src/fetch.sats"
@@ -161,126 +163,42 @@ val _last_status = ref<Int>(0)
    Google answered with no token (GoogleNoToken), its script did not load
    (GoogleScriptNotLoaded), the request threw (GoogleRequestThrew), its answer
    could not be read (GoogleAnswerUnread), each said with the text bridge kept *)
-datatype sync_result =
-  | NotSyncedYet | Synced | Unreachable | WrongCredentials | FolderNotFound | KeptChanging | ServerError
-  | BackupUnavailable | BackupRejected | BackupThrown | BackupUnexpected
-  | TooLarge | Damaged | NoMemory | Blocked | Syncing | NoAddress
-  | SignInAgain | NoGoogleAccount | NotSetUp | GoogleNotRegistered | SignInCanceled
-  | DropboxSignInAgain | DropboxNotSetUp | DropboxSignInRefused | DropboxSignInCanceled
-  | FastmailRefused
-  | GoogleSignInFailed | GoogleAccountNeeded | GoogleUnreachable | GoogleConsentShowing | GoogleUnexpected
-  | GoogleNoAnswer | GoogleAsking
-  | GoogleNoToken | GoogleScriptNotLoaded | GoogleRequestThrew | GoogleAnswerUnread
-  | BackupReadUnavailable | BackupReadRejected | BackupReadThrown | BackupReadUnexpected
+(* its type, sync_result, with each one's name and number: record_choices.bats *)
 
 (* fixture: a-result-as-sync-state-stores *)
-(* A result as "sync-state" stores it, and back: decoded once, as it is
-   read (an unknown number is not synced yet) *)
-fn _result_code (result: sync_result): [code:nat | code <= 41] int code =
-  case+ result of
-  | NotSyncedYet() => 0
-  | Synced() => 1
-  | Unreachable() => 2
-  | WrongCredentials() => 3
-  | FolderNotFound() => 4
-  | KeptChanging() => 5
-  | ServerError() => 6
-  | TooLarge() => 7
-  | Damaged() => 8
-  | NoMemory() => 9
-  | BackupUnavailable() => 34
-  | BackupRejected() => 35
-  | BackupThrown() => 36
-  | BackupUnexpected() => 37
-  | Blocked() => 10
-  | Syncing() => 11
-  | NoAddress() => 12
-  | SignInAgain() => 13
-  | NoGoogleAccount() => 14
-  | NotSetUp() => 15
-  | GoogleNotRegistered() => 16
-  | SignInCanceled() => 17
-  | DropboxSignInAgain() => 18
-  | DropboxNotSetUp() => 19
-  | DropboxSignInRefused() => 20
-  | DropboxSignInCanceled() => 21
-  | FastmailRefused() => 22
-  | GoogleSignInFailed() => 23
-  | GoogleAccountNeeded() => 24
-  | GoogleUnreachable() => 25
-  | GoogleConsentShowing() => 26
-  | GoogleUnexpected() => 27
-  | GoogleNoAnswer() => 28
-  | GoogleAsking() => 29
-  | BackupReadUnavailable() => 38
-  | BackupReadRejected() => 39
-  | BackupReadThrown() => 40
-  | BackupReadUnexpected() => 41
-  | GoogleNoToken() => 30
-  | GoogleScriptNotLoaded() => 31
-  | GoogleRequestThrew() => 32
-  | GoogleAnswerUnread() => 33
-
-fn _result_of_code (code: int): sync_result =
-  if code = 1 then Synced()
-  else if code = 2 then Unreachable()
-  else if code = 3 then WrongCredentials()
-  else if code = 4 then FolderNotFound()
-  else if code = 5 then KeptChanging()
-  else if code = 6 then ServerError()
-  else if code = 7 then TooLarge()
-  else if code = 8 then Damaged()
-  else if code = 9 then NoMemory()
-  else if code = 34 then BackupUnavailable()
-  else if code = 35 then BackupRejected()
-  else if code = 36 then BackupThrown()
-  else if code = 37 then BackupUnexpected()
-  else if code = 10 then Blocked()
-  else if code = 11 then Syncing()
-  else if code = 12 then NoAddress()
-  else if code = 13 then SignInAgain()
-  else if code = 14 then NoGoogleAccount()
-  else if code = 15 then NotSetUp()
-  else if code = 16 then GoogleNotRegistered()
-  else if code = 17 then SignInCanceled()
-  else if code = 18 then DropboxSignInAgain()
-  else if code = 19 then DropboxNotSetUp()
-  else if code = 20 then DropboxSignInRefused()
-  else if code = 21 then DropboxSignInCanceled()
-  else if code = 22 then FastmailRefused()
-  else if code = 23 then GoogleSignInFailed()
-  else if code = 24 then GoogleAccountNeeded()
-  else if code = 25 then GoogleUnreachable()
-  else if code = 26 then GoogleConsentShowing()
-  else if code = 27 then GoogleUnexpected()
-  else if code = 28 then GoogleNoAnswer()
-  else if code = 29 then GoogleAsking()
-  else if code = 38 then BackupReadUnavailable()
-  else if code = 39 then BackupReadRejected()
-  else if code = 40 then BackupReadThrown()
-  else if code = 41 then BackupReadUnexpected()
-  else if code = 30 then GoogleNoToken()
-  else if code = 31 then GoogleScriptNotLoaded()
-  else if code = 32 then GoogleRequestThrew()
-  else if code = 33 then GoogleAnswerUnread()
-  else NotSyncedYet()
-
 (* How the last sync ended *)
 val _last_result = ref<sync_result>(NotSyncedYet())
 
 (* The store chosen, under "sync": "QS2\n" and its kind's byte
-   (_kind_code); each kind's credentials under a key of its own,
+   (its number); each kind's credentials under a key of its own,
    "sync-webdav", "sync-android", "sync-dropbox", "sync-fastmail". With none chosen, the app keeps the
    file for Android's Auto Backup (BackupKind): the merge is written
    to a backed-up file, and the file a reinstall restored is merged *)
-datatype store_kind = WebDavKind | AndroidKind | BackupKind | DropboxKind | FastmailKind | NoStoreKind
+(* A record "QS3\n" has the kind's name (u8 length, bytes) for its byte: read, not yet written (keyword: stored
+   choice). store_kind: record_choices.bats *)
+datavtype store_choice = StoreChosen of (store_kind) | StoreNotKnown of ()
 
-fn _kind_code (kind: store_kind): [code:nat | code <= 5] int code =
-  case+ kind of WebDavKind() => 1 | AndroidKind() => 2 | BackupKind() => 3 | DropboxKind() => 4 | FastmailKind() => 5 | NoStoreKind() => 0
+(* The store chosen is one this version does not know: sync is off this session, to the app's backed-up file too, until
+   one is chosen *)
+val _store_not_known = ref<bool>(false)
 
-fn _kind_of_code (code: int): store_kind =
-  if code = 1 then WebDavKind() else if code = 2 then AndroidKind() else if code = 3 then BackupKind()
-  else if code = 4 then DropboxKind() else if code = 5 then FastmailKind() else NoStoreKind()
+(* The name record holds at position *)
+fn _stored_name {l:agz}{n:nat}{position:nat | position <= n} (record: !$A.arr(byte, l, n), n: int n, position: int position): written_choice = let
+  val @(name, _) = stored_name_at(record, n, position)
+in name end
+
+(* The choice record[0, n) holds: by its kind's name, or by the number of before names *)
+fn _choice_of_record {l:agz}{n:pos} (record: !$A.arr(byte, l, n), n: int n): store_choice =
+  if n < 5 then StoreChosen(NoStoreKind())
+  else if byte2int0($A.get<byte>(record, 1)) <> 83 then StoreChosen(NoStoreKind())
+  else let
+    val written = (if byte2int0($A.get<byte>(record, 2)) = 51 then _stored_name(record, n, 4)
+      else WrittenNumber(byte2int0($A.get<byte>(record, 4)))): written_choice
+  in
+    case+ store_kind_read(written) of
+    | ~Chosen(kind) => StoreChosen(store_kind_of_number(kind))
+    | ~NotKnown(_) => StoreNotKnown()
+  end
 
 fn _choice_key (): [l:agz] $A.arr(byte, l, 4) = let
   val key = $A.alloc<byte>(4)
@@ -330,7 +248,7 @@ fn _store_kind (): store_kind = let
   val () = _store_free(_store_swap(_store, held))
 in
   case+ kind of
-  | NoStoreKind() => if $BACKUP.backup_file_available() then BackupKind() else NoStoreKind()
+  | NoStoreKind() => if !_store_not_known then NoStoreKind() else if $BACKUP.backup_file_available() then BackupKind() else NoStoreKind()
   | WebDavKind() => kind
   | AndroidKind() => kind
   | DropboxKind() => kind
@@ -368,7 +286,8 @@ fn _choice_save (kind: store_kind): void = let
   val choice = $A.alloc<byte>(5)
   val () = $A.write_text(choice, 0, $A.text_lit("QS2"), 3)
   val () = $A.write_byte(choice, 3, 10)
-  val () = $A.write_byte(choice, 4, _kind_code(kind))
+  val () = $A.write_byte(choice, 4, store_kind_number(kind))
+  val () = !_store_not_known := false
   val @(choice_frozen, choice_bytes) = $A.freeze<byte>(choice)
   val @(choice_key_frozen, choice_key_bytes) = $A.freeze<byte>(_choice_key())
   val () = kv_save_checked($KV.kv_put(choice_key_bytes, 4, choice_bytes, 5))
@@ -478,14 +397,15 @@ fn _store_forget (): void = let
 in release_bytes(google_frozen, google_bytes) end
 
 (* "QS1\n", this device's number, the last sync's minute, result and
-   status (4 x i32), under "sync-state" *)
+   status (4 x i32), under "sync-state". "QS2\n", read and not yet written, has the number, the minute and the status,
+   then the result's name (u8 length, bytes) (keyword: stored choice) *)
 fn _state_save (): void = let
   val record = $A.alloc<byte>(20)
   val () = $A.write_text(record, 0, $A.text_lit("QS1"), 3)
   val () = $A.write_byte(record, 3, 10)
   val () = $A.write_i32(record, 4, !_device)
   val () = $A.write_i32(record, 8, !_last_minutes)
-  val () = $A.write_i32(record, 12, _result_code(!_last_result))
+  val () = $A.write_i32(record, 12, sync_result_number(!_last_result))
   val () = $A.write_i32(record, 16, !_last_status)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(_state_key())
@@ -4762,13 +4682,19 @@ fn _stores_load (): $P.promise(int, $P.Chained) = let
     $P.and_then<$KV.kv_lookup><int>(choice_pending, llam(found) => let
       (* the store chosen: its kind (none, and sync off, when it could
          not be read) *)
-      val kind = (case+ kv_lookup_bytes(found) of
-        | ~NothingStored() => NoStoreKind()
-        | ~StoredUnreadable() => NoStoreKind()
+      val choice = (case+ kv_lookup_bytes(found) of
+        | ~NothingStored() => StoreChosen(NoStoreKind())
+        | ~StoredUnreadable() => StoreChosen(NoStoreKind())
         | ~StoredBytes(record, n) => let
-            val kind = (if n >= 5 then (if byte2int0($A.get<byte>(record, 1)) = 83 then _kind_of_code(byte2int0($A.get<byte>(record, 4))) else NoStoreKind()) else NoStoreKind()): store_kind
+            val choice = _choice_of_record(record, n)
             val () = $A.free<byte>(record)
-          in kind end): store_kind
+          in choice end): store_choice
+      val kind = (case+ choice of
+        | ~StoreChosen(kind) => kind
+        | ~StoreNotKnown() => let
+            val () = !_store_not_known := true
+            val () = notice_say(SyncStoreNotKnown())
+          in NoStoreKind() end): store_kind
     in
       case+ kind of
       | AndroidKind() => let
@@ -5347,6 +5273,20 @@ in
   end
 end
 
+(* How the last sync ended, as its record says: one the last run left under way did not end, and one whose end is not
+   known is one not seen here, till the next one's is *)
+fn _last_result_of (written: written_choice): sync_result =
+  case+ sync_result_read(written) of
+  | ~NotKnown(_) => NotSyncedYet()
+  | ~Chosen(number) => let
+      val result = sync_result_of_number(number)
+    in
+      case+ result of
+      | Syncing() => NotSyncedYet()
+      | GoogleAsking() => NotSyncedYet()
+      | _ => result
+    end
+
 implement sync_start () = let
   (* a return from Dropbox's sign-in page, taken from the address *)
   val () = _dropbox_return_take()
@@ -5360,14 +5300,11 @@ implement sync_start () = let
       | ~StoredBytes(record, n) =>
         if n < 20 then let val () = $A.free<byte>(record) in true end
         else let
+          val by_name = (byte2int0($A.get<byte>(record, 2)) = 50): bool
           val () = !_device := _i32_at(record, 4)
           val () = !_last_minutes := _i32_at(record, 8)
-          (* a sync the last run left under way did not end *)
-          val () = !_last_result := (case+ _result_of_code(g0ofg1(_i32_at(record, 12))) of
-            | Syncing() => NotSyncedYet()
-            | GoogleAsking() => NotSyncedYet()
-            | result => result)
-          val () = !_last_status := _i32_at(record, 16)
+          val () = !_last_result := _last_result_of((if by_name then _stored_name(record, n, 16) else WrittenNumber(_i32_at(record, 12))): written_choice)
+          val () = !_last_status := (if by_name then _i32_at(record, 12) else _i32_at(record, 16))
           val () = $A.free<byte>(record)
         in true end): bool
   in $P.ret<bool>(readable) end)

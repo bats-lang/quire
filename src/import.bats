@@ -12,6 +12,7 @@
 #use xml-tree as X
 #use zip as Z
 
+staload "choices.sats"
 staload "ui.sats"
 staload "notice.sats"
 staload "modal.sats"

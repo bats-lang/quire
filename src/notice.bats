@@ -567,6 +567,7 @@ fn _host (): host = if $BAPP.is_native_platform() then InApp() else InBrowser()
   | SettingsNotRead
   | CataloguesNotRead
   | DictionariesNotRead
+  | SyncStoreNotKnown
   | AnnotationsNotRead
   | BookStorageFailed
   | BookReplacedElsewhere
@@ -645,6 +646,7 @@ fn remedy_of (failed: failure): remedy =
   | SettingsNotRead() => ReopenQuire()
   | CataloguesNotRead() => ReopenQuire()
   | DictionariesNotRead() => ReopenQuire()
+  | SyncStoreNotKnown() => UpdateQuire()
   | AnnotationsNotRead() => ReopenQuire()
   | BookStorageFailed() => OpenAgain()
   | BookReplacedElsewhere() => ReopenForNewFile()
@@ -712,6 +714,7 @@ fn detail_source_of (failed: failure): detail_source =
   | SettingsNotRead() => FromFailureAlone()
   | CataloguesNotRead() => FromFailureAlone()
   | DictionariesNotRead() => FromFailureAlone()
+  | SyncStoreNotKnown() => FromFailureAlone()
   | AnnotationsNotRead() => FromFailureAlone()
   | BookStorageFailed() => FromFailureAlone()
   | BookReplacedElsewhere() => FromFailureAlone()
@@ -748,6 +751,7 @@ fn _failure_name (failed: failure): [n:pos | n < 64] string n =
   | SettingsNotRead() => "SettingsNotRead"
   | CataloguesNotRead() => "CataloguesNotRead"
   | DictionariesNotRead() => "DictionariesNotRead"
+  | SyncStoreNotKnown() => "SyncStoreNotKnown"
   | AnnotationsNotRead() => "AnnotationsNotRead"
   | BookStorageFailed() => "BookStorageFailed"
   | BookReplacedElsewhere() => "BookReplacedElsewhere"
@@ -829,6 +833,7 @@ fn _what_put {l:agz}{at:nat | at <= 512}
   | SettingsNotRead() => _put_text(out, 512, at, "Quire could not read your settings, so it is using the defaults and changes will not be saved")
   | CataloguesNotRead() => _put_text(out, 512, at, "Quire could not read your catalogues, so changes to them will not be saved")
   | DictionariesNotRead() => _put_text(out, 512, at, "Quire could not read your dictionaries, so changes to them will not be saved")
+  | SyncStoreNotKnown() => _put_text(out, 512, at, "A newer Quire chose where this device syncs to, so sync is off here")
   | AnnotationsNotRead() => _put_text(out, 512, at, "This book's highlights and notes could not be read, so new ones cannot be made and the old ones are kept")
   | BookStorageFailed() => _put_text(out, 512, at, "This book could not be read from storage")
   | BookReplacedElsewhere() => _put_text(out, 512, at, "This book was replaced with another file in another tab, so Quire stopped reading the old one and went back to the library")

@@ -20,6 +20,7 @@ staload "book.sats"
 staload "library.sats"
 staload "stored_key.sats"
 staload "settings.sats"
+staload "choices.sats"
 staload "annot.sats"
 staload "jsonio.sats"
 staload "mem.sats"
@@ -454,7 +455,8 @@ implement backup_numbers_merge (numbers, other, keep_place) = let
     else if $A.get<Int>(other, SLOT_PLACE_DEVICE) < 0 then ()
     else $A.set<Int>(numbers, SLOT_PLACE_DEVICE, $A.get<Int>(other, SLOT_PLACE_DEVICE)))
   val () = (if keep_place then () else if backup_numbers_place_later(numbers, other) then _take_place(numbers, other) else ())
-  val () = (if _later(numbers, other, SLOT_SHELF, SLOT_SHELF_MODIFIED) then let
+  (* a shelf this version does not know is never taken (keyword: stored choice) *)
+  val () = (if $A.get<Int>(other, SLOT_SHELF) < 0 then () else if _later(numbers, other, SLOT_SHELF, SLOT_SHELF_MODIFIED) then let
       val () = $A.set<Int>(numbers, SLOT_SHELF, $A.get<Int>(other, SLOT_SHELF))
     in $A.set<Int>(numbers, SLOT_SHELF_MODIFIED, $A.get<Int>(other, SLOT_SHELF_MODIFIED)) end else ())
   val () = (if _later(numbers, other, SLOT_COLLECTIONS, SLOT_COLLECTIONS_MODIFIED) then let
@@ -744,12 +746,19 @@ fun _export_books {book_index,count:nat | book_index <= count} .<count - book_in
               val () = annot_cfi_book(book_high, book_low)
               val annotations = annot_json(content, content_len)
               val () = piece_free(content_owner, content)
-              val () = (case+ annotations of
-                | ~JNone() => _push(_text_chunk("[]"))
-                | ~JChunk(annotations_owner, annotations_bytes, annotations_len) =>
-                  _push(JChunk(annotations_owner, annotations_bytes, annotations_len)))
               val () = annot_cfi_forget(book_high, book_low)
-            in _export_books(book_index + 1, count, false, sink) end)
+            in
+              case+ annotations of
+              | ~AnnotationsNotKnown() => let
+                  val () = _file_put(jfile_new{BACKUP_MAX_BYTES}())
+                in _export_ended(sink, ExportNotesUnread()) end
+              | ~AnnotationsJson(annotations) => let
+                  val () = (case+ annotations of
+                    | ~JNone() => _push(_text_chunk("[]"))
+                    | ~JChunk(annotations_owner, annotations_bytes, annotations_len) =>
+                      _push(JChunk(annotations_owner, annotations_bytes, annotations_len)))
+                in _export_books(book_index + 1, count, false, sink) end
+            end)
         end)
       end)
 
@@ -1049,7 +1058,10 @@ fn _in_range (value: Int, low: Int, high: Int, fallback: Int): Int =
 #pub fn backup_apply_numbers {book_index:int}{numbers_loc:agz}
   (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), to_trash: bool): void
 implement backup_apply_numbers (book_index, numbers, to_trash) = let
-  val shelf = shelf_of_code($A.get<Int>(numbers, SLOT_SHELF))
+  val shelf_number = $A.get<Int>(numbers, SLOT_SHELF)
+  (* one not known leaves the book where it is, as of when it was put there (keyword: stored choice) *)
+  val shelf_known = shelf_number >= 0
+  val shelf = shelf_of_code(shelf_number)
   val shelf = (if to_trash then shelf else (case+ shelf of Trash() => OnShelf() | _ => shelf)): shelf
   val added = $A.get<Int>(numbers, SLOT_ADDED)
   val opened = _in_range($A.get<Int>(numbers, SLOT_OPENED), 0, 2147483647, 0) (* wide *)
@@ -1076,7 +1088,7 @@ implement backup_apply_numbers (book_index, numbers, to_trash) = let
   val progress_weighted = _in_range($A.get<Int>(numbers, SLOT_PROGRESS_WEIGHTED), 0, 1001, 0)
 in
   (case+ lib_nums(book_index) of ~$R.none() => () | ~$R.some(before) => lib_nums_set(book_index, @{
-    key = before.key, id_high = before.id_high, id_low = before.id_low, shelf = shelf,
+    key = before.key, id_high = before.id_high, id_low = before.id_low, shelf = (if shelf_known then shelf else before.shelf): shelf,
     added = (if added > 0 then added else before.added), opened = opened,
     chapter = chapter, chapters = chapters, page = page, pages = pages, anchor = anchor,
     file_size = before.file_size, cover = before.cover, done = done, series_position = before.series_position,
@@ -1084,7 +1096,7 @@ in
     minutes_read = (if minutes >= 0 then minutes else before.minutes_read),
     pages_read = (if pages_turned >= 0 then pages_turned else before.pages_read),
     finished_at = (if finished >= 0 then finished else before.finished_at),
-    shelf_modified = (if shelf_modified >= 0 then shelf_modified else before.shelf_modified),
+    shelf_modified = (if shelf_known && shelf_modified >= 0 then shelf_modified else before.shelf_modified),
     collections_modified = (if collections_modified >= 0 then collections_modified else before.collections_modified),
     finished_modified = (if finished_modified >= 0 then finished_modified else before.finished_modified),
     minutes_elsewhere = before.minutes_elsewhere, pages_elsewhere = before.pages_elsewhere,
@@ -1124,8 +1136,7 @@ implement backup_claim_take (book_index, id_high, id_low, claim) =
    any other *)
 fn _number_slot {key_loc:agz}{key_len:nat | key_len <= KEY_BYTES} (key: !$A.arr(byte, key_loc, KEY_BYTES), key_len: int key_len)
   : [slot:int | ~1 <= slot; slot < BOOK_NUMBERS; slot <> SLOT_COLLECTIONS] int slot =
-  if jr_key_is(key, key_len, "shelf") then SLOT_SHELF
-  else if jr_key_is(key, key_len, "added") then SLOT_ADDED
+  if jr_key_is(key, key_len, "added") then SLOT_ADDED
   else if jr_key_is(key, key_len, "opened") then SLOT_OPENED
   else if jr_key_is(key, key_len, "chapter") then SLOT_CHAPTER
   else if jr_key_is(key, key_len, "chapters") then SLOT_CHAPTERS
@@ -1166,6 +1177,16 @@ in
     else jr_skip(buf, n, value_start)
   end
 end
+
+(* The shelf at value_start, by its name or its number, kept in numbers as its number; -1 for one not known (keyword: stored choice) *)
+fn _shelf_at {l,numbers_loc:agz}{owner:addr}{n:nat}{value_start:nat | value_start <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, value_start: int value_start, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS))
+  : [stop:int | value_start <= stop; stop <= n] int stop = let
+  val @(written, stop) = jr_choice(buf, n, value_start)
+  val () = (case+ shelf_read(written) of
+    | ~Chosen(number) => $A.set<Int>(numbers, SLOT_SHELF, number)
+    | ~NotKnown(_) => $A.set<Int>(numbers, SLOT_SHELF, ~1))
+in stop end
 
 (* A stamp at value_start, kept in numbers[slot] *)
 fn _stamp_at {l,numbers_loc:agz}{owner:addr}{n:nat}{value_start:nat | value_start <= n}{slot:nat | slot < BOOK_NUMBERS}
@@ -1317,6 +1338,8 @@ in
     else if value_start >= n then @(false, annotations, deleted, value_start)
     else if jr_key_is(key, key_len, "id") then
       _book_members(buf, n, _id_at(buf, n, value_start, numbers), key, numbers, annotations, deleted)
+    else if jr_key_is(key, key_len, "shelf") then
+      _book_members(buf, n, _shelf_at(buf, n, value_start, numbers), key, numbers, annotations, deleted)
     else if jr_key_is(key, key_len, "annotations") then
       _book_members(buf, n, jr_skip(buf, n, value_start), key, numbers, value_start, deleted)
     else if jr_key_is(key, key_len, "deleted") then
@@ -1418,9 +1441,9 @@ fn _place_restored {book_index:int}{numbers_loc:agz} (book_index: int book_index
     in taken end
 
 (* What a restore did, for the dialog that says so *)
-typedef restore_report = @{ books = int, files_missing = int, notes = int, settings = bool, days = int }
+typedef restore_report = @{ books = int, files_missing = int, notes = int, settings = bool, days = int, not_known = int }
 
-fn _report_none (): restore_report = @{ books = 0, files_missing = 0, notes = 0, settings = false, days = 0 }
+fn _report_none (): restore_report = @{ books = 0, files_missing = 0, notes = 0, settings = false, days = 0, not_known = 0 }
 
 val _report = ref<restore_report>(_report_none())
 
@@ -1439,23 +1462,30 @@ fn _report_book (in_library: bool): void = let
 in !_report := @{
   books = (if in_library then before.books + 1 else before.books),
   files_missing = (if in_library then before.files_missing else before.files_missing + 1),
-  notes = before.notes, settings = before.settings, days = before.days } end
+  notes = before.notes, settings = before.settings, days = before.days, not_known = before.not_known } end
 
 fn _report_notes (count: int): void = let
   val before = !_report
 in !_report := @{
   books = before.books, files_missing = before.files_missing,
-  notes = (if count > 0 then before.notes + count else before.notes), settings = before.settings, days = before.days } end
+  notes = (if count > 0 then before.notes + count else before.notes), settings = before.settings, days = before.days, not_known = before.not_known } end
 
 fn _report_settings (): void = let
   val before = !_report
 in !_report := @{
-  books = before.books, files_missing = before.files_missing, notes = before.notes, settings = true, days = before.days } end
+  books = before.books, files_missing = before.files_missing, notes = before.notes, settings = true, days = before.days, not_known = before.not_known } end
 
 fn _report_day (): void = let
   val before = !_report
 in !_report := @{
-  books = before.books, files_missing = before.files_missing, notes = before.notes, settings = before.settings, days = before.days + 1 } end
+  books = before.books, files_missing = before.files_missing, notes = before.notes, settings = before.settings, days = before.days + 1, not_known = before.not_known } end
+
+(* count more choices whose names or numbers this version does not know, each left out (keyword: stored choice) *)
+fn _report_not_known (count: int): void = let
+  val before = !_report
+in !_report := @{
+  books = before.books, files_missing = before.files_missing, notes = before.notes, settings = before.settings, days = before.days,
+  not_known = before.not_known + count } end
 
 (* The CFI of a restored book's place set (book_index >= 0, when its place is taken) or kept with its numbers under its
    "o" key. A function of its own: the buffer is its universal, whose agz an if's branches keep (keyword: place-cfi) *)
@@ -1493,8 +1523,10 @@ fn _restore_book {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | star
     val () = $A.free<byte>(place_cfi)
     val () = _report_book(book_index >= 0)
     val () = (if annotations >= 0 then let
-        val count = annot_json_store(buf, n, annotations, id_high, id_low)
+        val @(count, not_known) = annot_json_store(buf, n, annotations, id_high, id_low)
+        val () = _report_not_known(not_known)
       in _report_notes(count) end else ())
+    val () = (if $A.get<Int>(numbers, SLOT_SHELF) < 0 then _report_not_known(1) else ())
   in true end
 
 (* The books of the array's items from position, to its closing
@@ -1516,197 +1548,6 @@ in
     else _book_items(buf, n, stop, numbers, map, restored)
   end
   else @(false, restored, next)
-end
-
-(* The voices object's members from position, to its closing brace:
-   each language's code (1 to 3 letters) and its voice's name (1 to 255
-   bytes), kept; any other member is passed over *)
-fun _voices_members {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16))
-  : [stop:int | position <= stop; stop <= n] @(bool, int stop) = let
-  val next = jr_ws(buf, n, position)
-in
-  if next >= n then @(false, n)
-  else if jr_is(buf, n, next, 125) then @(true, next + 1)
-  else if jr_is(buf, n, next, 44) then _voices_members(buf, n, next + 1, key)
-  else let
-    val @(found, key_len, value_start) = jr_key(buf, n, next, key, 16)
-  in
-    if ~found then @(false, value_start)
-    else if value_start >= n then @(false, n)
-    else let
-      val name = $A.alloc<byte>(255)
-      val @(is_string, name_len, stop) = jr_str(buf, n, value_start, name, 255)
-    in
-      if ~is_string then let
-        val () = $A.free<byte>(name)
-      in _voices_members(buf, n, jr_skip(buf, n, value_start), key) end
-      else if key_len < 1 then let val () = $A.free<byte>(name) in _voices_members(buf, n, stop, key) end
-      else if key_len > 3 then let val () = $A.free<byte>(name) in _voices_members(buf, n, stop, key) end
-      else if name_len < 1 then let val () = $A.free<byte>(name) in _voices_members(buf, n, stop, key) end
-      else let
-        val code = $A.alloc<byte>(3)
-        fun copy {source_loc,target_loc:agz}{source_size,target_size:nat}{count:nat | count <= source_size; count <= target_size}{i:nat | i <= count} .<count - i>.
-          (source: !$A.arr(byte, source_loc, source_size), target: !$A.arr(byte, target_loc, target_size), count: int count, i: int i): void =
-          if i >= count then ()
-          else let val () = $A.set<byte>(target, i, $A.get<byte>(source, i)) in copy(source, target, count, i + 1) end
-        val () = copy(key, code, key_len, 0)
-        val kept = $A.alloc<byte>(name_len)
-        val () = copy(name, kept, name_len, 0)
-        val () = $A.free<byte>(name)
-        val () = set_voice_set(code, key_len, KeptVoice(kept, name_len))
-        val () = $A.free<byte>(code)
-      in _voices_members(buf, n, stop, key) end
-    end
-  end
-end
-
-(* The settings object's members from position, to its closing brace,
-   each applied when it is in range; the library's sort order *)
-fun _settings_members {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16), sort: sort_order)
-  : [stop:int | position <= stop; stop <= n] @(bool, sort_order, int stop) = let
-  val next = jr_ws(buf, n, position)
-in
-  if next >= n then @(false, sort, n)
-  else if jr_is(buf, n, next, 125) then @(true, sort, next + 1)
-  else if jr_is(buf, n, next, 44) then _settings_members(buf, n, next + 1, key, sort)
-  else let
-    val @(found, key_len, value_start) = jr_key(buf, n, next, key, 16)
-  in
-    if ~found then @(false, sort, value_start)
-    else let
-      val @(is_int, value, stop) = jr_int(buf, n, value_start)
-    in
-      (* the members that are not numbers: the brightness the system's
-         own, the rotation lock, full screen, the voices *)
-      if ~is_int then
-        (if jr_key_is(key, key_len, "brightness") then let
-           val () = set_brightness_set(BrightnessSystem())
-         in _settings_members(buf, n, jr_skip(buf, n, value_start), key, sort) end
-         else if jr_key_is(key, key_len, "narrationReadsNotes") then let
-           val @(is_bool, reads, after) = jr_bool(buf, n, value_start)
-           val () = (if is_bool then set_narration_notes_set(if reads then NotesRead() else NotesSkipped()) else ())
-           val next = (if is_bool then after else jr_skip(buf, n, value_start)): [next:int | position < next; next <= n] int next
-         in _settings_members(buf, n, next, key, sort) end
-         else if jr_key_is(key, key_len, "wordsKept") then let
-           val @(is_bool, kept, after) = jr_bool(buf, n, value_start)
-           val () = (if is_bool then set_words_set(if kept then WordsKept() else WordsNotKept()) else ())
-           val next = (if is_bool then after else jr_skip(buf, n, value_start)): [next:int | position < next; next <= n] int next
-         in _settings_members(buf, n, next, key, sort) end
-         else if jr_key_is(key, key_len, "fullScreen") then let
-           val @(is_bool, full, after) = jr_bool(buf, n, value_start)
-           val () = (if is_bool then set_fullscreen_set(if full then FullscreenOn() else FullscreenOff()) else ())
-           val next = (if is_bool then after else jr_skip(buf, n, value_start)): [next:int | position < next; next <= n] int next
-         in _settings_members(buf, n, next, key, sort) end
-         else if jr_key_is(key, key_len, "rotationLocked") then let
-           val @(is_bool, locked, after) = jr_bool(buf, n, value_start)
-           val () = (if is_bool then set_rotation_set(if locked then RotationLocked() else RotationFree()) else ())
-           val next = (if is_bool then after else jr_skip(buf, n, value_start)): [next:int | position < next; next <= n] int next
-         in _settings_members(buf, n, next, key, sort) end
-         else if (if jr_key_is(key, key_len, "voices") then jr_is(buf, n, value_start, 123) else false) then let
-           val () = set_voices_clear()
-           val after = (if value_start < n then let
-               val @(_, voices_end) = _voices_members(buf, n, value_start + 1, key)
-             in voices_end end else n): [after:int | position < after; after <= n] int after
-         in _settings_members(buf, n, after, key, sort) end
-         else _settings_members(buf, n, jr_skip(buf, n, value_start), key, sort))
-        : [stop:int | position <= stop; stop <= n] @(bool, sort_order, int stop)
-      else if jr_key_is(key, key_len, "readingSpeed") then let
-        val () = set_speech_rate_set(speech_rate_of_hundredths(value))
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "brightness") then let
-        val () = (if value >= 10 then (if value <= 100 then let
-            val () = set_brightness_level_set(value)
-          in set_brightness_set(BrightnessOwn()) end
-          else set_brightness_set(BrightnessSystem()) ) else set_brightness_set(BrightnessSystem()))
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "size") then let
-        val () = (if value >= 12 then (if value <= 32 then set_size_set(value) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "lineHeight") then let
-        val () = (if value >= 12 then (if value <= 24 then set_lh_set(value) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "margins") then let
-        val () = (if value >= 0 then (if value <= 4 then set_margin_set(value) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "font") then let
-        val () = (if value >= 0 then (if value <= 3 then set_font_set(font_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "theme") then let
-        val () = (if value >= 0 then (if value <= 5 then set_theme_set(theme_choice_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "align") then let
-        val () = (if value >= 0 then (if value <= 1 then set_align_set(align_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "hyphens") then let
-        val () = (if value >= 0 then (if value <= 1 then set_hyph_set(hyph_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "paragraphSpacing") then let
-        val () = (if value >= 0 then (if value <= 20 then set_ps_set(value) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "letterSpacing") then let
-        val () = (if value >= 0 then (if value <= 12 then set_ls_set(value) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "libraryGrid") then let
-        val () = (if value >= 0 then (if value <= 1 then
-          lib_view_set(layout_of_code(value), lib_filter_get()) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "libraryFilter") then let
-        val () = (if value >= 0 then (if value <= 3 then
-          lib_view_set(lib_grid_get(), filter_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "dailyGoal") then let
-        val () = (if value >= 0 then (if value <= 600 then stats_goal_set(value) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "narrationSpeed") then let
-        val quarters = value / 25
-        val () = (if quarters * 25 = value then (if quarters >= 2 then (if quarters <= 8 then set_narration_speed_set(quarters) else ()) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "publisherSizes") then let
-        val () = (if value >= 0 then (if value <= 1 then set_sizes_set(sizes_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "bookStyles") then let
-        val () = (if value >= 0 then (if value <= 1 then set_book_styles_set(book_styles_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "look") then let
-        val () = (if value >= 0 then (if value <= 4 then set_look_set(look_choice_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "readingRuler") then let
-        val () = (if value >= 0 then (if value <= 4 then set_ruler_set(ruler_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "readingRulerLines") then let
-        val () = (if value >= 0 then (if value <= 2 then set_ruler_lines_set(ruler_lines_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "ruby") then let
-        val () = (if value >= 0 then (if value <= 1 then set_ruby_set(ruby_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "columns") then let
-        val () = (if value >= 0 then (if value <= 2 then set_cols_set(cols_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "scrolled") then let
-        val () = (if value >= 0 then (if value <= 2 then set_flow_set(flow_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "footerReadout") then let
-        val () = (if value >= 0 then (if value <= 4 then set_rd_set(rd_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "volumeKeys") then let
-        val () = (if value >= 0 then (if value <= 1 then set_vol_set(vol_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "tapZones") then let
-        val () = (if value >= 0 then (if value <= 2 then set_taps_set(taps_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "dimImages") then let
-        val () = (if value >= 0 then (if value <= 1 then set_dim_set(dim_of_code(value)) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "wordSpacing") then let
-        val () = (if value >= 0 then (if value <= 16 then set_ws_set(value) else ()) else ())
-      in _settings_members(buf, n, stop, key, sort) end
-      else if jr_key_is(key, key_len, "sort") then
-        _settings_members(buf, n, stop, key, (if value >= 0 then (if value <= 4 then sort_of_code(value) else sort) else sort))
-      else _settings_members(buf, n, stop, key, sort)
-    end
-  end
 end
 
 (* The reading log's [day, minutes] pairs from position, to its array's
@@ -1767,10 +1608,14 @@ in
     else if ~quire then @(false, books, sort)
     else if jr_key_is(key, key_len, "settings") then
       (if jr_is(buf, n, value_start, 123) then let
-         val @(closed, new_sort, stop) = _settings_members(buf, n, value_start + 1, key, sort)
-         val () = (if closed then _report_settings() else ())
+         val @(read, stop) = set_members(buf, n, value_start + 1, @{ order = sort, grid = lib_grid_get(), filter = lib_filter_get() })
+         val view = read.view
+         val () = lib_view_set(view.grid, view.filter)
+         val () = (if read.goal < 0 then () else if read.goal > 600 then () else stats_goal_set(read.goal))
+         val () = _report_not_known(read.not_known)
+         val () = (if read.closed then _report_settings() else ())
        in
-         if closed then _top_members(buf, n, stop, key, numbers, map, quire, books, new_sort)
+         if read.closed then _top_members(buf, n, stop, key, numbers, map, quire, books, view.order)
          else @(false, books, sort)
        end
        else _top_members(buf, n, jr_skip(buf, n, value_start), key, numbers, map, quire, books, sort))
@@ -1851,7 +1696,12 @@ fn _report_text {l:agz}{at:nat | at <= 512}
   val at = (if has_days then _count_at(out, _comma_at(out, at, has_books || has_notes || has_settings), report.days, "day of reading", "days of reading") else at): [s:nat | s <= 512] int s
   val at = _text_at(out, at, ".")
   val at = (if report.files_missing > 0 then _count_at(out, _text_at(out, at, " "), report.files_missing, "book in the backup is", "books in the backup are") else at): [s:nat | s <= 512] int s
-in (if report.files_missing > 0 then _text_at(out, at, " not in your library: import its file and it takes its place and shelf.") else at): [s:nat | s <= 512] int s end
+  val at = (if report.files_missing > 0 then _text_at(out, at, " not in your library: import its file and it takes its place and shelf.") else at): [s:nat | s <= 512] int s
+in
+  if report.not_known <= 0 then at
+  else _text_at(out, _count_at(out, _text_at(out, at, " "), report.not_known, "choice in the backup is", "choices in the backup are"),
+    " not known to this version of Quire, and left out.")
+end
 
 (* Says what a restore did *)
 fn _restored (report: restore_report): void = let

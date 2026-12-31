@@ -34,6 +34,8 @@ staload "chapter_hrefs.sats"
 staload "cfi.sats"
 staload "anchor_cfi.sats"
 staload "content_numbers.sats"
+staload "choices.sats"
+staload "record_choices.sats"
 staload "app.sats"
 staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
@@ -60,17 +62,8 @@ staload SP = "wasm.bats-packages.dev/bridge/src/speech.sats"
    marked on no page and leads nowhere, and two such annotations are two *)
 #define LOST_CHAPTER 65536
 
-(* What an annotation is: a bookmark, or a highlight in its style *)
-datatype annotation_kind = Bookmark | YellowHighlight | OrangeHighlight | UnderlinedHighlight
-
 fn _highlight_of (style: highlight_style): annotation_kind =
   case+ style of Yellow() => YellowHighlight() | Orange() => OrangeHighlight() | Underlined() => UnderlinedHighlight()
-
-(* A kind as the "QA" record stores it, and back: 0 a bookmark; a
-   highlight, 1 yellow, 2 orange, 3 underlined (a highlight's kind this
-   version does not know is shown yellow) *)
-fn _kind_code (kind: annotation_kind): [code:nat | code <= 3] int code =
-  case+ kind of Bookmark() => 0 | YellowHighlight() => 1 | OrangeHighlight() => 2 | UnderlinedHighlight() => 3
 
 (* fixture: whether-an-annotation-of-kind-kind *)
 (* Whether an annotation of kind kind is a highlight *)
@@ -82,10 +75,6 @@ fn _is_bookmark (kind: annotation_kind): bool = ~_is_highlight(kind)
 (* Whether two kinds are both highlights or both bookmarks *)
 fn _same_mark (kind: annotation_kind, other: annotation_kind): bool =
   if _is_highlight(kind) then _is_highlight(other) else _is_bookmark(other)
-
-fn _kind_of_code (code: int): annotation_kind =
-  if code <= 0 then Bookmark() else if code = 2 then OrangeHighlight() else if code = 3 then UnderlinedHighlight()
-  else YellowHighlight()
 
 (* Whether an annotation's chapter is one a corrected file lost, and the
    group of the list it is under: the chapter, or LOST_CHAPTER for all of
@@ -436,7 +425,9 @@ fun _insert {count:nat}{text_loc,note_loc,label_loc:agz}{text_len:nat | text_len
    bytes. "QA2" (written before annotations were dated and deletions
    kept) has no deletions and eight numbers, without when it last
    changed (it changed when it was made); "QA1" (before print pages
-   were kept) is QA2 without the label *)
+   were kept) is QA2 without the label. "QA4" is QA3 with each kind's
+   name (u8 length, bytes) for its number: read, not yet written
+   (keyword: stored choice) *)
 
 fun _put_bytes {source_loc,out_loc:agz}{arena:addr}{source_size:pos}{count:nat | count <= source_size}{out_size:nat}{position:nat | position + count <= out_size}{j:nat | j <= count} .<count - j>.
   (source: !$A.arr(byte, source_loc, source_size), count: int count, out: !$A.arrx(byte, out_loc, out_size, arena), position: int position, j: int j): void =
@@ -450,7 +441,7 @@ fun _serialize {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | position + S
   case+ annotations of
   | annotations_nil() => position
   | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) => let
-      val () = $A.write_i32(out, position, _kind_code(kind))
+      val () = $A.write_i32(out, position, annotation_kind_number(kind))
       val () = $A.write_i32(out, position + 4, chapter)
       val () = $A.write_i32(out, position + 8, start_node)
       val () = $A.write_i32(out, position + 12, start_offset)
@@ -722,9 +713,9 @@ fun _bytes_of {stored_loc:agz}{arena:addr}{stored_size:nat}{position,count:nat |
     val () = $A.set<byte>(out, j, $A.get<byte>(stored, position + j))
   in _bytes_of(stored, position, count, out, j + 1) end
 
-(* A record's version: "QA3" (dated, with deletions), "QA2" (with print
-   pages), "QA1" (without), or none of them *)
-datatype record_version = QA1 | QA2 | QA3 | NotARecord
+(* A record's version: "QA4" (its kinds by name), "QA3" (dated, with
+   deletions), "QA2" (with print pages), "QA1" (without), or none of them *)
+datatype record_version = QA1 | QA2 | QA3 | QA4 | NotARecord
 
 (* The version of the record stored[0, n), read once *)
 fn _version {l:agz}{arena:addr}{n:nat} (stored: !$A.arrx(byte, l, n, arena), n: int n): record_version =
@@ -733,10 +724,10 @@ fn _version {l:agz}{arena:addr}{n:nat} (stored: !$A.arrx(byte, l, n, arena), n: 
   else if byte2int0($A.get<byte>(stored, 1)) <> 65 then NotARecord()
   else let
     val digit = byte2int0($A.get<byte>(stored, 2))
-  in if digit = 51 then QA3() else if digit = 50 then QA2() else if digit = 49 then QA1() else NotARecord() end
+  in if digit = 52 then QA4() else if digit = 51 then QA3() else if digit = 50 then QA2() else if digit = 49 then QA1() else NotARecord() end
 
 fn _is_record (version: record_version): bool =
-  case+ version of NotARecord() => false | QA1() => true | QA2() => true | QA3() => true
+  case+ version of NotARecord() => false | QA1() => true | QA2() => true | QA3() => true | QA4() => true
 
 (* The print page's label stored at stored[position]: whether it is
    there whole, where its bytes start and its length *)
@@ -764,46 +755,75 @@ fn _stored_label {l:agz}{arena:addr}{n:nat}{position:nat | position <= n}
   | NotARecord() => @(true, position, 0)
   | QA2() => _label_at(stored, n, position)
   | QA3() => _label_at(stored, n, position)
+  | QA4() => _label_at(stored, n, position)
+
+(* The kind of the annotation stored at stored[position] (its number in annotation_kind, -1 for one not known), by its
+   name or its number as the record's version has it, and where its other numbers start *)
+fn _stored_kind {l:agz}{arena:addr}{n:nat}{position:nat | position <= n}
+  (stored: !$A.arrx(byte, l, n, arena), n: int n, position: int position, version: record_version)
+  : [kind:int | ~1 <= kind; kind < ANNOTATION_KIND_COUNT][numbers_at:nat | position <= numbers_at; numbers_at <= n] @(int kind, int numbers_at) = let
+  fn numbered {l:agz}{arena:addr}{n:nat}{position:nat | position <= n}
+    (stored: !$A.arrx(byte, l, n, arena), n: int n, position: int position): [numbers_at:nat | position <= numbers_at; numbers_at <= n] @(written_choice, int numbers_at) =
+    if position + 4 > n then @(WrittenOther(), n) else @(WrittenNumber(_read_i32(stored, position)), position + 4)
+  val @(written, numbers_at) = (case+ version of
+    | QA4() => stored_name_at(stored, n, position)
+    | QA3() => numbered(stored, n, position)
+    | QA2() => numbered(stored, n, position)
+    | QA1() => numbered(stored, n, position)
+    | NotARecord() => @(WrittenOther(), n)): [numbers_at:nat | position <= numbers_at; numbers_at <= n] @(written_choice, int numbers_at)
+in
+  case+ annotation_kind_read(written) of
+  | ~Chosen(kind) => @(kind, numbers_at)
+  | ~NotKnown(_) => @(~1, numbers_at)
+end
 
 (* The annotations stored in stored[position, n), a record of version
-   version whose annotations' numbers take head bytes (32, or 36 when
-   they are dated), onto annotations: read as they were stored (the
-   book's data, checked here once) *)
-fun _parse {l:agz}{arena:addr}{n:nat}{position:nat | position <= n}{head:int | head == 32 || head == 36}{count:nat | count <= ANNOTATIONS_MAX} .<n - position>.
-  (stored: !$A.arrx(byte, l, n, arena), n: int n, position: int position, head: int head, version: record_version, annotations: annotations(count), count: int count)
-  : [total:nat | total <= ANNOTATIONS_MAX] @(annotations(total), int total) =
-  if count >= ANNOTATIONS_MAX then @(annotations, count)
-  else if position + head + 4 > n then @(annotations, count)
+   version whose annotations' numbers after the kind take head bytes (28,
+   or 32 when they are dated), onto annotations: read as they were stored
+   (the book's data, checked here once), and how many are of a kind not
+   known, which are left out *)
+fun _parse {l:agz}{arena:addr}{n:nat}{position:nat | position <= n}{head:int | head == 28 || head == 32}{count:nat | count <= ANNOTATIONS_MAX} .<n - position>.
+  (stored: !$A.arrx(byte, l, n, arena), n: int n, position: int position, head: int head, version: record_version, annotations: annotations(count), count: int count, not_known: int)
+  : [total:nat | total <= ANNOTATIONS_MAX] @(annotations(total), int total, int) =
+  if count >= ANNOTATIONS_MAX then @(annotations, count, not_known)
   else let
-    val text_len = _read_u16(stored, position + head)
+    val @(kind, numbers_at) = _stored_kind(stored, n, position, version)
+    val text_at = numbers_at + head + 2
   in
-    if text_len > TEXT_MAX then @(annotations, count)
-    else if position + head + 4 + text_len > n then @(annotations, count)
+    if text_at + 2 > n then @(annotations, count, not_known)
     else let
-      val note_len = _read_u16(stored, position + head + 2 + text_len)
+      val text_len = _read_u16(stored, numbers_at + head)
+      val note_at = text_at + text_len + 2
     in
-      if note_len > NOTE_MAX then @(annotations, count)
-      else if position + head + 4 + text_len + note_len > n then @(annotations, count)
+      if text_len > TEXT_MAX then @(annotations, count, not_known)
+      else if note_at > n then @(annotations, count, not_known)
       else let
-        val label_at = position + head + 4 + text_len + note_len
-        val @(whole, label_bytes_at, label_len) = _stored_label(stored, n, label_at, version)
+        val note_len = _read_u16(stored, text_at + text_len)
+        val label_at = note_at + note_len
       in
-        if ~whole then @(annotations, count)
+        if note_len > NOTE_MAX then @(annotations, count, not_known)
+        else if label_at > n then @(annotations, count, not_known)
         else let
-          val text = $A.alloc<byte>(text_len + 1)
-          val () = _bytes_of(stored, position + head + 2, text_len, text, 0)
-          val note = $A.alloc<byte>(note_len + 1)
-          val () = _bytes_of(stored, position + head + 4 + text_len, note_len, note, 0)
-          val label = $A.alloc<byte>(label_len + 1)
-          val () = _bytes_of(stored, label_bytes_at, label_len, label, 0)
-          val made_at = _read_i32(stored, position + 28)
-          (* an annotation stored before they were dated changed when
-             it was made *)
-          val modified = (if head = 36 then _read_i32(stored, position + 32) else stamp_of_minutes(made_at)): Int
-          val added = _insert(_kind_of_code(_read_i32(stored, position)), _read_i32(stored, position + 4), _read_i32(stored, position + 8), _read_i32(stored, position + 12),
-                        _read_i32(stored, position + 16), _read_i32(stored, position + 20), _read_i32(stored, position + 24), made_at, modified,
-                        text, text_len, note, note_len, label, label_len, annotations)
-        in _parse(stored, n, label_bytes_at + label_len, head, version, added, count + 1) end
+          val @(whole, label_bytes_at, label_len) = _stored_label(stored, n, label_at, version)
+        in
+          if ~whole then @(annotations, count, not_known)
+          else if kind < 0 then _parse(stored, n, label_bytes_at + label_len, head, version, annotations, count, not_known + 1)
+          else let
+            val text = $A.alloc<byte>(text_len + 1)
+            val () = _bytes_of(stored, text_at, text_len, text, 0)
+            val note = $A.alloc<byte>(note_len + 1)
+            val () = _bytes_of(stored, note_at, note_len, note, 0)
+            val label = $A.alloc<byte>(label_len + 1)
+            val () = _bytes_of(stored, label_bytes_at, label_len, label, 0)
+            val made_at = _read_i32(stored, numbers_at + 24)
+            (* an annotation stored before they were dated changed when
+               it was made *)
+            val modified = (if head = 32 then _read_i32(stored, numbers_at + 28) else stamp_of_minutes(made_at)): Int
+            val added = _insert(annotation_kind_of_number(kind), _read_i32(stored, numbers_at), _read_i32(stored, numbers_at + 4), _read_i32(stored, numbers_at + 8),
+                          _read_i32(stored, numbers_at + 12), _read_i32(stored, numbers_at + 16), _read_i32(stored, numbers_at + 20), made_at, modified,
+                          text, text_len, note, note_len, label, label_len, annotations)
+          in _parse(stored, n, label_bytes_at + label_len, head, version, added, count + 1, not_known) end
+        end
       end
     end
   end
@@ -822,26 +842,35 @@ fun _parse_tombs {l:agz}{arena:addr}{n:nat}{position:nat | position <= n}{count:
    deletions *)
 fn _parse_undated {l:agz}{arena:addr}{n:nat}
   (stored: !$A.arrx(byte, l, n, arena), n: int n, version: record_version)
-  : [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count)) =
-  if n < 4 then @(annotations_nil(), 0, TombsNil())
+  : [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) =
+  if n < 4 then @(annotations_nil(), 0, TombsNil(), 0)
   else let
-    val @(annotations, count) = _parse(stored, n, 4, 32, version, annotations_nil(), 0)
-  in @(annotations, count, TombsNil()) end
+    val @(annotations, count, not_known) = _parse(stored, n, 4, 28, version, annotations_nil(), 0, 0)
+  in @(annotations, count, TombsNil(), not_known) end
 
-(* The annotations and deletions of a stored record stored[0, n) *)
+(* And of a dated one ("QA3", "QA4") *)
+fn _parse_dated {l:agz}{arena:addr}{n:nat}
+  (stored: !$A.arrx(byte, l, n, arena), n: int n, version: record_version)
+  : [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) =
+  if n < 8 then @(annotations_nil(), 0, TombsNil(), 0)
+  else let
+    val @(annotations_at, tombs) = _parse_tombs(stored, n, 8, _read_i32(stored, 4), TombsNil())
+    val @(annotations, count, not_known) = _parse(stored, n, annotations_at, 32, version, annotations_nil(), 0, 0)
+  in @(annotations, count, tombs, not_known) end
+
+(* The annotations and deletions of a stored record stored[0, n), and
+   how many annotations are of a kind not known: with any, the record is
+   one that could not be read, and is not saved over (keyword: stored
+   choice) *)
 fn _parse_record {l:agz}{arena:addr}{n:nat}
   (stored: !$A.arrx(byte, l, n, arena), n: int n)
-  : [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count)) = let
+  : [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) = let
   val version = _version(stored, n)
 in
   case+ version of
-  | NotARecord() => @(annotations_nil(), 0, TombsNil())
-  | QA3() =>
-    if n < 8 then @(annotations_nil(), 0, TombsNil())
-    else let
-      val @(annotations_at, tombs) = _parse_tombs(stored, n, 8, _read_i32(stored, 4), TombsNil())
-      val @(annotations, count) = _parse(stored, n, annotations_at, 36, version, annotations_nil(), 0)
-    in @(annotations, count, tombs) end
+  | NotARecord() => @(annotations_nil(), 0, TombsNil(), 0)
+  | QA4() => _parse_dated(stored, n, version)
+  | QA3() => _parse_dated(stored, n, version)
   | QA2() => _parse_undated(stored, n, version)
   | QA1() => _parse_undated(stored, n, version)
 end
@@ -935,11 +964,16 @@ implement annot_load (id_high, id_low) = let
         val () = storage_annotations_unreadable(id_high, id_low)
       in $P.ret<int>(0) end
     | ~StoredContent(owner, stored, stored_size) => let
-        val @(annotations, count, tombs) = _parse_record(stored, stored_size)
+        val @(annotations, count, tombs, not_known) = _parse_record(stored, stored_size)
         val () = piece_free(owner, stored)
-        (* only while the same book is open *)
       in
-        if !_book_id_high = id_high then (if !_book_id_low = id_low then let
+        if not_known > 0 then let
+          val () = annotations_free(annotations)
+          val () = _tombs_free(tombs)
+          val () = storage_annotations_unreadable(id_high, id_low)
+        in $P.ret<int>(0) end
+        (* only while the same book is open *)
+        else if !_book_id_high = id_high then (if !_book_id_low = id_low then let
             val () = _put(AnnotationsCell(annotations, count))
             val () = _tombs_put(tombs)
             val () = !_book_open := true
@@ -1075,11 +1109,13 @@ in
         val () = chapter_map_free(map)
       in $P.ret<int>(0) end
     | ~StoredContent(owner, stored, stored_size) => let
-        val @(annotations, count, tombs) = _parse_record(stored, stored_size)
+        val @(annotations, count, tombs, not_known) = _parse_record(stored, stored_size)
         val () = piece_free(owner, stored)
         val rule = RelocateByMap(map)
         val @(relocated, relocated_count, relocated_tombs, moved) = _relocate(annotations, rule, annotations_nil(), 0, tombs, 0)
         val () = _relocation_free(rule)
+        (* notes of a kind not known are kept as they are too *)
+        val moved = (if not_known > 0 then 0 else moved): int
         val () = (if moved > 0 then _store(id_high, id_low, relocated, relocated_count, relocated_tombs) else ())
         val () = annotations_free(relocated)
         val () = _tombs_free(relocated_tombs)
@@ -2812,22 +2848,30 @@ fun _json_tombs {l:agz}{arena:addr}{n:int}{count:nat}{left:nat}{position:nat | p
     in _json_tombs(out, closed, rest, left - 1, false) end
 
 (* The annotations stored in stored[0, n) (a book's "a" record) as a
-   JSON array; none when they cannot be read or the memory cannot be had *)
-#pub fn annot_json {l:agz}{arena:addr}{n:nat} (stored: !$A.arrx(byte, l, n, arena), n: int n): jchunk
+   JSON array; none when the memory cannot be had or this is no record,
+   and none said apart when one of them is of a kind not known (a backup
+   without it would look whole) *)
+#pub datavtype annotations_json =
+  | AnnotationsJson of (jchunk)
+  | AnnotationsNotKnown of ()
+
+#pub fn annot_json {l:agz}{arena:addr}{n:nat} (stored: !$A.arrx(byte, l, n, arena), n: int n): annotations_json
 
 implement annot_json (stored, n) =
-  if ~_is_record(_version(stored, n)) then JNone()
+  if ~_is_record(_version(stored, n)) then AnnotationsJson(JNone())
   else let
-    val @(annotations, count, _) = _parse_record(stored, n)
+    val @(annotations, count, tombs, not_known) = _parse_record(stored, n)
+    val () = _tombs_free(tombs)
   in
-    case+ piece_new(2 + JSON_MAX * count) of
-    | ~NoPiece() => let val () = annotations_free(annotations) in JNone() end
+    if not_known > 0 then let val () = annotations_free(annotations) in AnnotationsNotKnown() end
+    else case+ piece_new(2 + JSON_MAX * count) of
+    | ~NoPiece() => let val () = annotations_free(annotations) in AnnotationsJson(JNone()) end
     | ~Piece(owner, out) => let
         val () = $A.write_byte(out, 0, 91)
         val array_end = _json_annotations(out, 1, annotations, true)
         val () = $A.write_byte(out, array_end, 93)
         val () = annotations_free(annotations)
-      in JChunk(owner, out, array_end + 1) end
+      in AnnotationsJson(JChunk(owner, out, array_end + 1)) end
   end
 
 (* A copy of source[0, source_len), in source_len + 1 bytes *)
@@ -2880,29 +2924,30 @@ in
   else jr_skip(json, json_size, value_at)
 end
 
-(* The kind member's value at value_at ("highlight" or 1 for a
-   highlight) *)
+(* The kind member's value at value_at, kept in values[0]: 1 for a highlight ("highlight" or 1), 0 for a bookmark
+   ("bookmark" or 0), -1 for a kind this version does not know (keyword: stored choice) *)
 fn _kind_member_at {json_loc,key_loc,values_loc:agz}{arena:addr}{json_size:nat}{value_at:nat | value_at < json_size}
   (json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, value_at: int value_at, key: !$A.arr(byte, key_loc, 16), values: !$A.arr(Int, values_loc, VALUES)): [next:int | value_at < next; next <= json_size] int next =
   if jr_is(json, json_size, value_at, 34) then let
     val @(ok, kind_len, next) = jr_str(json, json_size, value_at, key, 16)
-    val () = $A.set<Int>(values, 0, (if ok then (if jr_key_is(key, kind_len, "highlight") then 1 else 0) else 0))
+    val () = $A.set<Int>(values, 0, (if ~ok then ~1 else if jr_key_is(key, kind_len, "highlight") then 1
+      else if jr_key_is(key, kind_len, "bookmark") then 0 else ~1))
   in next end
   else let
     val @(ok, kind_number, next) = jr_int(json, json_size, value_at)
-    val () = $A.set<Int>(values, 0, (if ok then (if kind_number = 1 then 1 else 0) else 0))
+    val () = $A.set<Int>(values, 0, (if ~ok then ~1 else if kind_number = 1 then 1 else if kind_number = 0 then 0 else ~1))
   in if next > value_at then next else jr_skip(json, json_size, value_at + 1) end
 
-(* A highlight's style member's value at value_at, kept in values[8]: 0
-   yellow (and any other), 1 orange, 2 underline *)
+(* A highlight's style member's value at value_at, kept in values[8]: 0 yellow, 1 orange, 2 underline, -1 for a
+   style this version does not know (keyword: stored choice) *)
 fn _style_member_at {json_loc,key_loc,values_loc:agz}{arena:addr}{json_size:nat}{value_at:nat | value_at < json_size}
   (json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, value_at: int value_at, key: !$A.arr(byte, key_loc, 16), values: !$A.arr(Int, values_loc, VALUES)): [next:int | value_at <= next; next <= json_size] int next =
   if jr_is(json, json_size, value_at, 34) then let
     val @(ok, style_len, next) = jr_str(json, json_size, value_at, key, 16)
-    val () = $A.set<Int>(values, 8, (if ok then (if jr_key_is(key, style_len, "orange") then 1
-      else if jr_key_is(key, style_len, "underline") then 2 else 0) else 0))
+    val () = $A.set<Int>(values, 8, (if ~ok then ~1 else if jr_key_is(key, style_len, "yellow") then 0
+      else if jr_key_is(key, style_len, "orange") then 1 else if jr_key_is(key, style_len, "underline") then 2 else ~1))
   in next end
-  else jr_skip(json, json_size, value_at)
+  else let val () = $A.set<Int>(values, 8, ~1) in jr_skip(json, json_size, value_at) end
 
 (* The members of an annotation's object from position, to its closing
    brace: its numbers (and a highlight's style) into values, its text
@@ -2969,28 +3014,32 @@ fun _zero_values {values_loc:agz}{i:nat | i <= VALUES} .<VALUES - i>. (values: !
   if i >= VALUES then () else let val () = $A.set<Int>(values, i, 0) in _zero_values(values, i + 1) end
 
 (* The annotations of a JSON array's items from position, to its closing
-   bracket, onto annotations (at most ANNOTATIONS_MAX) *)
+   bracket, onto annotations (at most ANNOTATIONS_MAX); one whose kind or style
+   this version does not know is none of them, and is counted (keyword: stored choice) *)
 fun _items {json_loc,key_loc,text_loc,note_loc,label_loc,cfi_loc,finish_loc,values_loc:agz}{arena:addr}{json_size:nat}{position:nat | position <= json_size}{count:nat | count <= ANNOTATIONS_MAX} .<json_size - position>.
   (json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, position: int position, key: !$A.arr(byte, key_loc, 16),
-   text_buffer: !$A.arr(byte, text_loc, TEXT_MAX), note_buffer: !$A.arr(byte, note_loc, NOTE_MAX), label_buffer: !$A.arr(byte, label_loc, LABEL_MAX + 1), cfi_buffer: !$A.arr(byte, cfi_loc, 255), finish_buffer: !$A.arr(byte, finish_loc, 255), values: !$A.arr(Int, values_loc, VALUES), annotations: annotations(count), count: int count)
-  : [total:nat | total <= ANNOTATIONS_MAX] @(bool, annotations(total), int total) = let
+   text_buffer: !$A.arr(byte, text_loc, TEXT_MAX), note_buffer: !$A.arr(byte, note_loc, NOTE_MAX), label_buffer: !$A.arr(byte, label_loc, LABEL_MAX + 1), cfi_buffer: !$A.arr(byte, cfi_loc, 255), finish_buffer: !$A.arr(byte, finish_loc, 255), values: !$A.arr(Int, values_loc, VALUES), annotations: annotations(count), count: int count, not_known: int)
+  : [total:nat | total <= ANNOTATIONS_MAX] @(bool, annotations(total), int total, int) = let
   val item_at = jr_ws(json, json_size, position)
 in
-  if item_at >= json_size then @(false, annotations, count)
-  else if jr_is(json, json_size, item_at, 93) then @(true, annotations, count)
-  else if jr_is(json, json_size, item_at, 44) then _items(json, json_size, item_at + 1, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations, count)
+  if item_at >= json_size then @(false, annotations, count, not_known)
+  else if jr_is(json, json_size, item_at, 93) then @(true, annotations, count, not_known)
+  else if jr_is(json, json_size, item_at, 44) then _items(json, json_size, item_at + 1, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations, count, not_known)
   else if jr_is(json, json_size, item_at, 123) then let
     val () = _zero_values(values, 0)
     val @(ok, text_len, note_len, label_len, cfi_len, finish_len, after) = _members(json, json_size, item_at + 1, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, 0, 0, 0, 0, 0)
   in
-    if ~ok then @(false, annotations, count)
-    else if count >= ANNOTATIONS_MAX then _items(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations, count)
+    if ~ok then @(false, annotations, count, not_known)
+    else if count >= ANNOTATIONS_MAX then _items(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations, count, not_known)
+    else if $A.get<Int>(values, 0) < 0 || $A.get<Int>(values, 8) < 0 then
+      _items(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations, count, not_known + 1)
     else let
       val text = _copy_prefix_or_whole(text_buffer, text_len)
       val note = _copy_prefix_or_whole(note_buffer, note_len)
       val label = _copy_prefix_or_whole(label_buffer, label_len)
       (* a highlight's kind is its style's *)
-      val kind = (if $A.get<Int>(values, 0) = 1 then _kind_of_code(1 + $A.get<Int>(values, 8)) else Bookmark()): annotation_kind
+      val kind = (if $A.get<Int>(values, 0) = 0 then Bookmark() else if $A.get<Int>(values, 8) = 1 then OrangeHighlight()
+        else if $A.get<Int>(values, 8) = 2 then UnderlinedHighlight() else YellowHighlight()): annotation_kind
       val made_at = $A.get<Int>(values, 7)
       val modified = $A.get<Int>(values, 9)
       val modified = (if modified > 0 then modified else stamp_of_minutes(made_at)): Int
@@ -3002,18 +3051,18 @@ in
           val @(cfi_id_high, cfi_id_low) = _id_of(kind, $A.get<Int>(values, 1), $A.get<Int>(values, 2), $A.get<Int>(values, 3), $A.get<Int>(values, 4), $A.get<Int>(values, 5), made_at)
         in _cfi_set(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, cfi_buffer, cfi_len, finish_buffer, finish_len) end
         else ())
-    in _items(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, added, count + 1) end
+    in _items(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, added, count + 1, not_known) end
   end
-  else @(false, annotations, count)
+  else @(false, annotations, count, not_known)
 end
 
 (* The annotations of the JSON array at position (in a file the user
    picked, or sync's, checked here as it is read): whether it was read
-   whole, and the annotations *)
+   whole, the annotations, and how many are of a kind or style not known *)
 fn _array {json_loc:agz}{arena:addr}{json_size:nat}{position:nat | position < json_size}
   (json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, position: int position)
-  : [count:nat | count <= ANNOTATIONS_MAX] @(bool, annotations(count), int count) =
-  if ~jr_is(json, json_size, position, 91) then @(false, annotations_nil(), 0)
+  : [count:nat | count <= ANNOTATIONS_MAX] @(bool, annotations(count), int count, int) =
+  if ~jr_is(json, json_size, position, 91) then @(false, annotations_nil(), 0, 0)
   else let
     val key = $A.alloc<byte>(16)
     val text_buffer = $A.alloc<byte>(TEXT_MAX)
@@ -3022,7 +3071,7 @@ fn _array {json_loc:agz}{arena:addr}{json_size:nat}{position:nat | position < js
     val cfi_buffer = $A.alloc<byte>(255)
     val finish_buffer = $A.alloc<byte>(255)
     val values = $A.alloc<Int>(VALUES)
-    val @(ok, annotations, count) = _items(json, json_size, position + 1, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations_nil(), 0)
+    val @(ok, annotations, count, not_known) = _items(json, json_size, position + 1, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations_nil(), 0, 0)
     val () = $A.free<byte>(key)
     val () = $A.free<byte>(text_buffer)
     val () = $A.free<byte>(note_buffer)
@@ -3030,20 +3079,21 @@ fn _array {json_loc:agz}{arena:addr}{json_size:nat}{position:nat | position < js
     val () = $A.free<byte>(cfi_buffer)
     val () = $A.free<byte>(finish_buffer)
     val () = $A.free<Int>(values)
-  in @(ok, annotations, count) end
+  in @(ok, annotations, count, not_known) end
 
 (* Stores the annotations of the JSON array at position (in a backup the
    user picked, checked here as it is read) as book id_high, id_low's;
-   how many, or -1 when the array cannot be read *)
+   how many, or -1 when the array cannot be read, and how many were left
+   out, their kind or style not known *)
 #pub fn annot_json_store {json_loc:agz}{arena:addr}{json_size:nat}{position:nat | position <= json_size}
-  (json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, position: int position, id_high: int, id_low: int): int
+  (json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, position: int position, id_high: int, id_low: int): @(int, int)
 
 implement annot_json_store (json, json_size, position, id_high, id_low) =
-  if position >= json_size then ~1
+  if position >= json_size then @(~1, 0)
   else let
     val () = annot_cfi_book(id_high, id_low)
     val () = _cfi_forget_book(id_high, id_low)
-    val @(ok, annotations, count) = _array(json, json_size, position)
+    val @(ok, annotations, count, not_known) = _array(json, json_size, position)
   in
     if ok then let
       val none = TombsNil()
@@ -3051,8 +3101,8 @@ implement annot_json_store (json, json_size, position, id_high, id_low) =
       val () = _tombs_free(none)
       val () = annotations_free(annotations)
       val () = _cfi_forget_book(id_high, id_low)
-    in count end
-    else let val () = annotations_free(annotations) in ~1 end
+    in @(count, not_known) end
+    else let val () = annotations_free(annotations) in @(~1, not_known) end
   end
 
 (* ============================================================
@@ -3231,7 +3281,7 @@ fn _merged {count,tomb_count:nat | count <= ANNOTATIONS_MAX}{json_loc:agz}{arena
   : [total:nat | total <= ANNOTATIONS_MAX][left:nat | left <= TOMBSTONES_MAX] @(annotations(total), int total, tombs(left)) = let
   val @(others, _) = (if annotations_at < 0 then @(annotations_nil(), 0)
     else if annotations_at >= json_size then @(annotations_nil(), 0)
-    else let val @(_, read, read_count) = _array(json, json_size, annotations_at) in @(read, read_count) end)
+    else let val @(_, read, read_count, _) = _array(json, json_size, annotations_at) in @(read, read_count) end)
     : [other_count:nat] @(annotations(other_count), int other_count)
   val @(merged, merged_count) = _merge_lists(own, count, others)
   val tombs = _tombs_union(own_tombs, _tomb_array(json, json_size, deleted_at))
@@ -3240,10 +3290,10 @@ fn _merged {count,tomb_count:nat | count <= ANNOTATIONS_MAX}{json_loc:agz}{arena
   val () = _tombs_free(left)
 in @(kept, kept_count, kept_tombs) end
 
-(* A book's stored record (its "a" key's content), read *)
-fn _stored_record (own: content_bytes): [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count)) =
+(* A book's stored record (its "a" key's content), read, and how many of its annotations are of a kind not known *)
+fn _stored_record (own: content_bytes): [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) =
   case+ own of
-  | ~NoContentBytes() => @(annotations_nil(), 0, TombsNil())
+  | ~NoContentBytes() => @(annotations_nil(), 0, TombsNil(), 0)
   | ~ContentBytes(owner, stored, stored_size) => let
       val read = _parse_record(stored, stored_size)
       val () = piece_free(owner, stored)
@@ -3260,7 +3310,8 @@ fn _stored_record (own: content_bytes): [count:nat | count <= ANNOTATIONS_MAX][t
    annotations_at: int annotations_at, deleted_at: int deleted_at): jchunk
 
 implement annot_sync_json (own, json, json_size, annotations_at, deleted_at) = let
-  val @(annotations, count, tombs) = _stored_record(own)
+  (* one of a kind not known is not written: it stays in this device's record *)
+  val @(annotations, count, tombs, _) = _stored_record(own)
   val @(merged, merged_count, kept) = _merged(annotations, count, tombs, json, json_size, annotations_at, deleted_at)
   val kept_count = _tombs_count(kept)
 in
@@ -3322,7 +3373,8 @@ in
     val () = annot_star()
   in _lists_render() end
   else let
-    val @(annotations, count, tombs) = _stored_record(own)
+    val @(annotations, count, tombs, not_known) = _stored_record(own)
+    val () = (if not_known > 0 then storage_annotations_unreadable(id_high, id_low) else ())
     val @(merged, merged_count, kept) = _merged(annotations, count, tombs, json, json_size, annotations_at, deleted_at)
     val () = _stamps_seen(merged)
     val () = _tomb_stamps_seen(kept)
