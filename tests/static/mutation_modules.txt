@@ -1,7 +1,7 @@
 # module, parts, smoke: the proof modules the mutation check covers (bats mutate, quire#594).
 # `parts` is how many members, run side by side, a module is split in (--shard I/N), so that no job is
 # over about 25 minutes on an idle pool (11 for the app's check, the rest the mutants; keyword: mutation groups).
-# `smoke` marks the modules a change to the checker alone runs, whole.
+# `smoke` marks the modules a change of the check's data alone (this file, mutation_known.txt) runs, whole.
 src/bytes.bats 2
 src/bytesarr.bats
 src/chunk.bats
