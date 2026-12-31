@@ -36,6 +36,7 @@
       "review.spec.js",
       "w3c-epub-tests.spec.js",
       "backup.spec.js",
+      "backup-restore-keys.spec.js",
       "narration.spec.js",
       "book-id.spec.js",
       "media.spec.js",
