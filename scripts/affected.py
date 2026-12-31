@@ -244,6 +244,8 @@ RULES = [
     ], NONE, NONE),
     # The record generator (quire#920): its tests are the build job's; its tables are read by groups.py
     Rule('the record generator', ['tools/record-gen/**'], NONE, only_checkers),
+    # The books made for the specs (quire#1342): e2e/make-books.js runs the program, every spec's run starts with it; its tests are the build job's
+    Rule('the made books', ['tools/test-books/**'], ALL, only_checkers),
     Rule('test books', ['test/fixtures/**'], e2e_by_name, NONE),
     Rule('home page', ['homepage/**'], ALL, NONE),
     # The e2e suite: the specs it reaches; the static checkers that read e2e/

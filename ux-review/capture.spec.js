@@ -7,12 +7,11 @@ import { test, expect } from '../e2e/fixtures.js';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  start, importFiles, epubFile, rawFile, readBook, openBook, toLibrary, showChrome, clickControl, chapters,
+  start, importFiles, epubFile, rawFile, madeDictionary, readBook, openBook, toLibrary, showChrome, clickControl, chapters,
   japaneseChapters, libraryMenu, menuItem, dialog, librarySettings, settingsScreen, settingsButton, bookMenu,
   openReadingSettings, readingSettings, selectText, selectionButton, bookPage, card, cards, control, topBar,
   fixedLayoutBook, readFixed, importInput, cjkFontInstalled,
 } from '../e2e/helpers.js';
-import { createStardict } from '../e2e/create-stardict.js';
 import { solidPng } from '../e2e/create-epub.js';
 import { syncSteps } from '../e2e/walk.js';
 
@@ -107,12 +106,11 @@ test('first-run-library', async ({ page }, info) => {
 
 test('reading', async ({ page }, info) => {
   const shot = shooter(page, 'reading', info.project.name);
-  const made = createStardict({ name: 'Pocket English', entries: [{ word: 'lorem', article: 'placeholder text' }] });
   await start(page);
   await attempt(page, async () => {
     await librarySettings(page);
     await settingsButton(page, 'Dictionaries ›').click();
-    await page.getByLabel('Import dictionary').setInputFiles([rawFile('p.ifo', made.ifo), rawFile('p.idx', made.idx), rawFile('p.dict', made.dict)]);
+    await page.getByLabel('Import dictionary').setInputFiles(madeDictionary('lorem-alone'));
     await expect(dialog(page, 'Dictionaries').getByRole('status')).toHaveText('Dictionary added.', { timeout: 30000 });
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await expect(settingsScreen(page)).toBeHidden();

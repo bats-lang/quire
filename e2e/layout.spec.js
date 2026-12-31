@@ -18,7 +18,6 @@ import { coveredByBanner, textContrastShort, cardMoreBoxes, switchNotesShown, sw
 import { fits } from './fits.js';
 import { timersDrained } from './quiet.js';
 import { solidPng } from './create-epub.js';
-import { createStardict } from './create-stardict.js';
 import { walkEveryScreen, appPlayed, syncSteps } from './walk.js';
 
 /** The names of the visible controls among locators that reach out of
