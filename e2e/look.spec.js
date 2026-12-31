@@ -17,8 +17,12 @@
 import { test, expect, androidApp, deviceFilesPlayed } from './fixtures.js';
 import {
   start, libraryShown, bookPage, readBook, openBook, chapters, openReadingSettings, readingSettings, reload, toLibrary, dialog, rawFile,
-  librarySettings, exportedBackup, restoreInput,
+  librarySettings, exportedBackup, restoreInput, appleDevice, epubFile, importFiles, menuItem, bookMenu, libraryMenu, openSortMenu,
+  collectionButton, rawMouse,
 } from './helpers.js';
+import { walkEveryScreen, appPlayed } from './walk.js';
+import { toastClear } from './controls-shown.js';
+import { noteBooks } from './note-books.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -255,3 +259,270 @@ for (const [design, worn, stored] of [['Adwaita', 'adwaita', 3], ['Fluent', 'flu
     expect(errors).toEqual([]);
   });
 }
+
+// Apple's structure (quire#1336, keyword: look structure), as the HIG has it: a pushed screen's bar goes back by a chevron
+// and centres its title (Toolbars), a sheet is dismissed by Done at its head's trailing end (Sheets), a menu of actions is
+// an action sheet whose last button is Cancel (Action sheets). Material's stands as it did. Each control keeps its id in
+// both looks, so each screen of the walk is named here with the ids it is told by, and what each look gives it
+const CHEVRON = '\ue5cb', ARROW = '\ue5c4', CROSS = '\ue5cd';
+// screen: [the back item, the title, whether Apple's look centres the title in the bar]
+const BARS = {
+  'the Hidden screen': ['shelf-back', 'shelf-title', true],
+  'the Archived screen': ['shelf-back', 'shelf-title', true],
+  'the Trash screen': ['shelf-back', 'shelf-title', true],
+  'a catalogue\'s page': ['catalogue-back', 'catalogue-title', true],
+  Settings: ['settings-back', 'settings-title', true],
+  Sync: ['sync-back', 'sync-title', true],
+  Dictionaries: ['dictionaries-back', 'dictionaries-title', true],
+  'About Quire': ['about-back', 'about-title', true],
+  Words: ['words-back', 'words-title', true],
+  Review: ['review-back', 'review-title', true],
+  'the reader with its bars': ['back-to-library', 'chapter-title', false],
+};
+// screen: [the dismissal, the title it stands beside (none: tabs or a field do), its words in Material, where it stands there]
+const SHEETS = {
+  'the collections panel': ['collections-done', 'collections-title', 'Done', 'foot'],
+  'Reading statistics': ['stats-done', 'stats-title', 'Done', 'foot'],
+  Catalogues: ['catalogues-done', 'catalogues-title', 'Done', 'foot'],
+  Bookshelf: ['bookshelf-done', 'bookshelf-title', 'Done', 'foot'],
+  'a catalogue\'s page': ['catalogue-close', null, CROSS, 'head'],
+  Contents: ['contents-close', null, CROSS, 'head'],
+  Annotations: ['annotations-close', null, CROSS, 'head'],
+  'Search in book': ['search-close', null, CROSS, 'head'],
+  'Reading settings, Look': ['typography-close', 'typography-title', 'Close', 'head'],
+  'a footnote': ['footnote-close', 'footnote-title', 'Close', 'foot'],
+  'a word looked up': ['dictionary-close', 'dictionary-word', 'Close', 'foot'],
+};
+// screen: [the menu, its last item in Material]
+const MENUS = {
+  'the sort and view menu': ['sort-menu-box', 'Close'],
+  'the book menu': ['card-menu-box', 'Move to Trash'],
+  'the library menu': ['library-menu-box', 'Close'],
+};
+
+/** Where the text of the element id is, against the box of its bar or sheet: how far its middle is from the box's */
+const offCentre = (page, id, within) => page.evaluate(([id, within]) => {
+  const range = document.createRange();
+  range.selectNodeContents(document.getElementById(id));
+  const text = range.getBoundingClientRect(), box = document.getElementById(id).closest(within).getBoundingClientRect();
+  return Math.abs((text.left + text.right) / 2 - (box.left + box.right) / 2);
+}, [id, within]);
+
+/** Where the dismissal id stands in its dialog: at its head or its foot, and how far its end is from the dialog's */
+const dismissalPlace = (page, id) => page.evaluate(id => {
+  const button = document.getElementById(id), dialog = button.closest('[role=dialog]');
+  const at = button.getBoundingClientRect(), box = dialog.getBoundingClientRect();
+  return { place: at.top - box.top < 48 ? 'head' : 'foot', trailing: box.right - at.right < 32 };
+}, id);
+
+/** The screen shown has the structure of the look worn (hig, or Material's) */
+async function structured(page, screen, hig) {
+  if (BARS[screen]) {
+    const [back, title, centred] = BARS[screen];
+    await expect(page.locator(`#${back}`), `the back item of ${screen}`).toHaveText(hig ? CHEVRON : ARROW);
+    if (hig && centred) expect(await offCentre(page, title, '#shelf-header,#catalogue-header,.tbar'), `the title of ${screen} is off the middle by`).toBeLessThan(16);
+  }
+  if (screen === 'book info') {
+    const back = page.locator('#book-info-back');
+    await expect(back, 'the back item of book info').toHaveText(hig ? 'Library' : '\u2190 Library');
+    expect(await back.evaluate(e => getComputedStyle(e, '::before').content), 'the chevron of book info').toMatch(hig ? /^"\u2039"/ : /^none$/);
+  }
+  if (SHEETS[screen]) {
+    const [dismissal, title, words, place] = SHEETS[screen];
+    const button = page.locator(`#${dismissal}`);
+    await expect(button, `the dismissal of ${screen}`).toHaveCount(1);
+    await expect(button, `the dismissal of ${screen}`).toHaveText(hig ? 'Done' : words);
+    expect(await dismissalPlace(page, dismissal), `the dismissal of ${screen}`).toEqual({ place: hig ? 'head' : place, trailing: hig || expect.any(Boolean) });
+    if (hig && title) expect(await offCentre(page, title, '[role=dialog]'), `the title of ${screen} is off the middle by`).toBeLessThan(16);
+  }
+  if (MENUS[screen]) {
+    const [menu, last] = MENUS[screen];
+    const items = page.locator(`#${menu}`).getByRole('menuitem');
+    await expect(items.last(), `the last item of ${screen}`).toHaveText(hig ? 'Cancel' : last);
+    await expect(items.filter({ hasText: /^(Close|Cancel)$/ }), `the ways to leave ${screen}`).toHaveCount(hig || last === 'Close' ? 1 : 0);
+  }
+}
+
+for (const design of ['Apple', 'Material']) {
+  test(`in ${design}'s look every bar, sheet and menu has ${design}'s structure`, async ({ page }, testInfo) => {
+    desktopOnly(testInfo);
+    test.setTimeout(240000);
+    await page.addInitScript(appPlayed);
+    const walked = [];
+    await walkEveryScreen(page, {
+      design,
+      look: async screen => {
+        walked.push(screen);
+        await structured(page, screen, design === 'Apple');
+      },
+      back: () => page.keyboard.press('Escape'),
+    });
+    expect(Object.keys({ ...BARS, ...SHEETS, ...MENUS }).filter(screen => !walked.includes(screen)), 'screens named here the walk never showed').toEqual([]);
+  });
+}
+
+// On a phone an action sheet rises from the window's foot, the way out of it nearest the thumb; Cancel changes nothing, the
+// focus goes back to what opened it, and the Undo toast is not over it. A window with room for it keeps the menu in its middle
+test('in Apple\'s look each menu on a phone is an action sheet at the window\'s foot, and Cancel leaves it', async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(appleDevice);
+  const errors = await start(page);
+  await importFiles(page, [epubFile({ title: 'Shelved', author: 'A' }), epubFile({ title: 'Taken Away', author: 'B' })], 2);
+  await bookMenu(page, 'Shelved');
+  await menuItem(page, 'Collections').click();
+  const collections = dialog(page, 'Collections');
+  await collections.getByRole('button', { name: 'New collection' }).click();
+  const field = dialog(page, 'New collection').getByRole('textbox', { name: 'Name' });
+  await field.fill('Read soon');
+  await field.press('Enter');
+  await collections.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(collections).toBeHidden();
+  // the Undo offer stays up while the menus open
+  await bookMenu(page, 'Taken Away');
+  await menuItem(page, 'Move to Trash').click();
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+  const menus = [
+    ['Library menu', () => libraryMenu(page), page.getByRole('button', { name: 'More options' })],
+    ['Sort and view', () => openSortMenu(page), page.getByRole('button', { name: 'Sort and view', exact: true })],
+    ['Book menu', () => bookMenu(page, 'Shelved'), page.getByRole('button', { name: 'Book menu' })],
+    ['Collection', () => collectionButton(page).click(), collectionButton(page)],
+  ];
+  for (const [name, open, opener] of menus) {
+    await open();
+    const menu = page.getByRole('menu', { name, exact: true });
+    await expect(menu).toBeVisible();
+    const box = await menu.boundingBox();
+    expect(box.y + box.height, `${name} ends at the window's foot`).toBe(844);
+    expect([box.x, box.width], `${name} is as wide as the phone, less its margins`).toEqual([8, 374]);
+    const cancel = menu.getByRole('menuitem', { name: 'Cancel', exact: true });
+    await expect(cancel, `${name}'s Cancel`).toBeInViewport({ ratio: 1 });
+    expect(await toastClear(page), `items of ${name} under the toast`).toEqual([]);
+    await cancel.click();
+    await expect(menu).toBeHidden();
+    await expect(opener, `the focus after ${name}`).toBeFocused();
+  }
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await libraryMenu(page);
+  const box = await page.getByRole('menu', { name: 'Library menu' }).boundingBox();
+  expect(Math.abs(box.y + box.height / 2 - 384), 'in a tablet\'s window the menu is in the middle').toBeLessThan(2);
+  await menuItem(page, 'Cancel').click();
+  expect(errors).toEqual([]);
+});
+
+// A sheet's head stays at its top as the rest scrolls, and nothing of the rest shows above it: a head held under the box's
+// padding leaves a strip of it over the title and Done. A dialog and a sheet over the page pad their tops differently
+// (16 px and 12), so one of each is scrolled, end to end; and so is a menu, whose Cancel is held at its foot in the same way.
+// The window is an iPhone's turned sideways, its cutout and home bar over the page: a dialog too tall for it is as tall as the
+// room they leave, so Done is not under the window's edge
+test('in Apple\'s look nothing of a sheet shows above its head as it scrolls', async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  await page.addInitScript(appleDevice);
+  const INSETS = { top: 0, right: 59, bottom: 21, left: 59 }, SIDEWAYS = { width: 844, height: 390 };
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('Emulation.setSafeAreaInsetsOverride', { insets: INSETS });
+  /** What is in the middle of the box, 6 px below its top or 3 px above its foot, at each step of its scrolling, each thing
+      once; held is the id of what is held there */
+  const seenAt = (box, edge, held) => box.evaluate((box, [edge, held]) => {
+    const { left, width, top, bottom } = box.getBoundingClientRect(), range = box.scrollHeight - box.clientHeight, seen = new Set();
+    if (range < 80) return [`it scrolls ${range} px, too few for its rows to pass what is held`];
+    for (let scrolled = 0; scrolled <= range; scrolled += 8) {
+      box.scrollTop = scrolled;
+      const hit = document.elementFromPoint(left + width / 2, edge === 'top' ? top + 6 : bottom - 3);
+      seen.add(!hit ? 'outside the window' : hit.closest(`#${held}`) ? held : hit === box ? 'its padding' : `${hit.id}: ${hit.textContent.slice(0, 40)}`);
+    }
+    return [...seen];
+  }, [edge, held]);
+  const done = sheet => sheet.getByRole('button', { name: 'Done', exact: true });
+  /** How far the sheet's Done is outside the room the insets leave, over each edge (0: inside) */
+  const doneOutside = async sheet => {
+    const box = await done(sheet).boundingBox();
+    return {
+      top: Math.max(0, INSETS.top - box.y), right: Math.max(0, box.x + box.width - (SIDEWAYS.width - INSETS.right)),
+      bottom: Math.max(0, box.y + box.height - (SIDEWAYS.height - INSETS.bottom)), left: Math.max(0, INSETS.left - box.x),
+    };
+  };
+  const INSIDE = { top: 0, right: 0, bottom: 0, left: 0 };
+  const errors = await start(page);
+  await importFiles(page, [epubFile({ title: 'Shelved', author: 'A' })], 1);
+  await bookMenu(page, 'Shelved');
+  await menuItem(page, 'Collections').click();
+  const collections = dialog(page, 'Collections');
+  for (let n = 1; n <= 8; n++) {
+    await collections.getByRole('button', { name: 'New collection' }).click();
+    const field = dialog(page, 'New collection').getByRole('textbox', { name: 'Name' });
+    await field.fill(`Shelf ${n}`);
+    await field.press('Enter');
+    await expect(collections.getByRole('button', { name: `Shelf ${n}`, exact: true })).toBeVisible();
+  }
+  await page.setViewportSize(SIDEWAYS);
+  expect.soft(await doneOutside(collections), 'Done of Collections outside the window').toEqual(INSIDE);
+  expect.soft(await seenAt(collections, 'top', 'collections-head'), 'at the top of Collections').toEqual(['collections-head']);
+  await done(collections).click();
+  await expect(collections).toBeHidden();
+  await libraryMenu(page);
+  expect.soft(await seenAt(page.getByRole('menu', { name: 'Library menu' }), 'foot', 'menu-close'), 'at the foot of the library menu').toEqual(['menu-close']);
+  await menuItem(page, 'Bookshelf').click();
+  const bookshelf = dialog(page, 'Bookshelf');
+  await expect(bookshelf).toBeVisible();
+  expect.soft(await doneOutside(bookshelf), 'Done of Bookshelf outside the window').toEqual(INSIDE);
+  await done(bookshelf).click();
+  await expect(bookshelf).toBeHidden();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await readBook(page, noteBooks.notes.opts);
+  await bookPage(page).getByRole('link', { name: '5', exact: true }).click();
+  const note = dialog(page, 'Footnote');
+  await expect(note).toBeVisible();
+  expect.soft(await seenAt(note, 'top', 'footnote-head'), 'at the top of a footnote').toEqual(['footnote-head']);
+  expect(errors).toEqual([]);
+});
+
+// A menu gives the focus back to what opened it in every look and whichever way it is left (layer.bats, _gives_back): here
+// Material's, by Escape and by a press outside it
+test('in Material\'s look each menu left by Escape or by a press outside gives the focus back to what opened it', async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  const errors = await start(page);
+  await importFiles(page, [epubFile({ title: 'Shelved', author: 'A' })], 1);
+  const menus = [
+    ['Library menu', page.getByRole('button', { name: 'More options' })],
+    ['Sort and view', page.getByRole('button', { name: 'Sort and view', exact: true })],
+    ['Book menu', page.getByRole('button', { name: 'Book menu' })],
+  ];
+  const ways = [
+    ['Escape', () => page.keyboard.press('Escape')],
+    ['a press outside', () => rawMouse(page, 'click', 5, 5)],
+  ];
+  for (const [name, opener] of menus) for (const [way, leave] of ways) {
+    await opener.click();
+    const menu = page.getByRole('menu', { name, exact: true });
+    await expect(menu).toBeVisible();
+    await leave();
+    await expect(menu).toBeHidden();
+    await expect(opener, `the focus after ${name}, left by ${way}`).toBeFocused();
+  }
+  expect(errors).toEqual([]);
+});
+
+// The structure follows the setting at once, with the sheet it is chosen in open: the pressed choice keeps the focus, and
+// Material's structure comes back whole
+test('the structure changes with the Design setting, and the choice keeps the focus', async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  const errors = await start(page);
+  await readBook(page, { title: 'Designed', author: 'Chooser', rawChapters: chapters(1) });
+  await openReadingSettings(page, 'Look');
+  const close = page.locator('#typography-close');
+  const design = readingSettings(page).getByRole('group', { name: 'Design' });
+  for (const [choice, words, glyph] of [['Apple', 'Done', CHEVRON], ['Adwaita', 'Close', ARROW], ['Apple', 'Done', CHEVRON],
+    ['Fluent', 'Close', ARROW], ['Apple', 'Done', CHEVRON], ['Material', 'Close', ARROW]]) {
+    await designChosen(page, choice);
+    await expect(design.getByRole('button', { name: choice, exact: true })).toBeFocused();
+    await expect(close).toHaveText(words);
+    await expect(page.locator('#back-to-library')).toHaveText(glyph);
+    // a dismissal is one button, wherever it stands, and Cancel is Apple's alone
+    for (const id of ['collections-done', 'contents-close', 'search-close', 'menu-close']) await expect(page.locator(`#${id}`)).toHaveCount(1);
+    await expect(page.locator('#card-menu-cancel')).toHaveCount(choice === 'Apple' ? 1 : 0);
+  }
+  await close.click();
+  await expect(readingSettings(page)).toBeHidden();
+  expect(errors).toEqual([]);
+});

@@ -20,6 +20,7 @@ staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "storage.sats"
 staload "palette.sats"
 staload "look.sats"
+staload "look_structure.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload MEDIA = "wasm.bats-packages.dev/bridge/src/media.sats"
 
@@ -1349,7 +1350,7 @@ in _show_controls() end
 implement set_apply (sort) = let
   val () = _apply_type()
   val () = _apply_theme()
-  val () = look_show(!_look)
+  val () = structure_show(look_show(!_look))
   val () = _show_controls()
 in _save(sort) end
 
@@ -1364,7 +1365,7 @@ implement set_save (sort) = _save(sort)
 implement set_show () = let
   val () = _apply_type()
   val () = _apply_theme()
-  val () = look_show(!_look)
+  val () = structure_show(look_show(!_look))
   val () = (case+ !_words of
     | WordsKept() => ui_attr("settings-words-keep", APressed, "true")
     | WordsNotKept() => ui_attr("settings-words-keep", APressed, "false"))
