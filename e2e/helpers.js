@@ -623,6 +623,9 @@ export async function bareFrameMs(page) {
 const BACK_CLICK_MS = 2000;
 const BACK_TRIES_MS = 20000;
 export async function toLibrary(page) {
+  // where the library is shown already there is no book page to leave, and none to wait for (keyword: event-wait)
+  await answered(page, 'toLibrary', 'before');
+  if (await libraryShown(page).isVisible()) return;
   const started = Date.now();
   for (let attempt = 1; ; attempt++) {
     try {
