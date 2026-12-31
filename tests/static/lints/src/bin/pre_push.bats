@@ -33,9 +33,9 @@ staload "procs.sats"
    (the prelude's exit_void). `git push --no-verify` skips the hook; the sweep reports a transcript that has it.
 
    STOPGAP for bats-lang/bats#575 (keyword: pre-push, quire#646): checks 2 to 4 are what `bats check-push` does, and
-   this program is deleted when quire's compiler pin is one that has it and a compiler that knows its commit (it
-   needs a build with BATS_COMMIT, which the machines do not have yet); check 3 needs a `bats.pin` beside the binary
-   until then. Sizes: a command's output and the standard input are read up to 524288 bytes (a text of that many
+   this program is deleted when the hook calls it; the compiler of the recipe of check 3 (`bats build-named`,
+   quire#1236) passes both: it knows its commit, and has the `bats.pin` beside it that check 3 reads.
+   Sizes: a command's output and the standard input are read up to 524288 bytes (a text of that many
    is a cut one and is said so), a file read whole is at most 65536 bytes, a path at most 8191 bytes. *)
 
 #define CI_PATSOPT_MEM_MB "4096"
@@ -482,7 +482,7 @@ fn check_locks {l:agz}{m:pos}{n:nat | n <= m}{lc:agz}{mc:pos}{cn:nat | cn <= mc}
 
 fn recipe (): $B.builder_v = let
   var b : $B.builder_v = $B.create()
-  val () = put_s(b, "in a checkout of bats at the pin: make -C bootstrap/c release/bats, then write `printf \"%s %s\\n\" \"$(git rev-parse HEAD)\" \"$(sha256sum release/bats | cut -d\" \" -f1)\" > release/bats.pin` beside the binary, and put that directory first on PATH (once for each compiler a worker already has)")
+  val () = put_s(b, "in a checkout of bats at the commit of .github/bats-version: make -C bootstrap/c debug/bats, then bootstrap/c/debug/bats build-named --only debug --repository <dir>, which says the commit it built and writes dist/debug/bats.pin; put dist/debug first on PATH")
 in b end
 
 datavtype found =
