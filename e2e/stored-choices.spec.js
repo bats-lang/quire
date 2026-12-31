@@ -451,6 +451,18 @@ test('a book on a shelf not known is in a backup without a shelf, and the backup
   expect(storedChoices((await store(page))[key])).toEqual({ ...storedChoices(old.store[key]), shelf: i32(-1), names: [...named('lent'), 0, 0, 0] });
 });
 
+test('a backup\'s book that is not in the library, on a shelf not known, is kept as given no shelf, and no number stands for the shelf not known', async ({ page }) => {
+  await start(page);
+  const content = await withBook(page, book => ({ ...book, shelf: 'Chartreuse', shelfModified: LATER }));
+  await startWith(page, {});
+  expect(await restore(page, content)).toContain('1 choice in the backup is not known to this version of Quire, and left out.');
+  const kept = (await store(page))['o' + content.books[0].id];
+  expect(kept.slice(0, 4)).toEqual(letters('QO1\n'));
+  const numbers = Array.from({ length: 18 }, (_, at) => kept.slice(4 + 4 * at, 8 + 4 * at));
+  expect(numbers[0]).toEqual(i32(-1));
+  expect(numbers).not.toContainEqual(i32(-2));
+});
+
 // The record kept for a book that is not in the library ("o" and its id), taken as the book is imported
 
 const keptBook = epubFile({ title: 'Kept', author: 'A' });

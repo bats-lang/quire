@@ -874,7 +874,10 @@ fun _orphan_write {record_loc,numbers_loc:agz}{size:int | size >= 4 + 4 * RECORD
    numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), i: int i): void =
   if i >= RECORD_NUMBERS then ()
   else let
-    val () = $A.write_i32(record, 4 + 4 * i, $A.get<Int>(numbers, _record_slot(i)))
+    val slot = _record_slot(i)
+    val number = $A.get<Int>(numbers, slot)
+    (* a shelf not known is kept as the shelf not given: this record has no name to say it by, and no number stands for it (keyword: stored choice) *)
+    val () = $A.write_i32(record, 4 + 4 * i, (if slot = SLOT_SHELF then (if number = SHELF_NOT_KNOWN then SHELF_NOT_GIVEN else number) else number): Int)
   in _orphan_write(record, numbers, i + 1) end
 
 (* The numbers of the record's slots i to count - 1 := the numbers at
