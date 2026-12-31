@@ -80,7 +80,7 @@ Proved by types and termination metrics (no `praxi`, no `assume`, no `$UNSAFE`):
 chapter and of the CFI is at an index inside its array, every walk of the tree and of the steps ends,
 the writer never writes past its buffer (a full buffer is a result, `CfiNoRoom`, not a cut CFI), and a node's
 span is inside the chapter (xml-tree's constructors). The module has no lemma of its own, so there is no
-statement to make false for the mutation check (`bats mutate` finds "no lemma to mutate").
+statement to make false for the mutation check (`tests/static/mutation_check.py` finds "no lemma to mutate").
 
 Tested (`tests/cfi/run.sh`, native; a `build` step of `check.yml` beside the codec's): the specification's
 own examples, epub.js's fixture chapter (`tests/cfi/fixtures/epubjs-chapter1.xhtml`, with the CFIs its tests
