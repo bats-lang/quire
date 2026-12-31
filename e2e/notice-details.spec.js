@@ -125,6 +125,8 @@ test('a record that a newer Quire keeps under a key of its own is offered with i
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await start(page);
   await readBook(page, { title: 'Notice Details', author: 'Detail Tests', rawChapters: chapters(2) });
+  // from the library: a reload in the reader opens the book again, and no card is shown
+  await toLibrary(page);
   const newer = [...new TextEncoder().encode(JSON.stringify({ size: 20 }))];
   await put(page, 'settings', newer);
   await reload(page);
