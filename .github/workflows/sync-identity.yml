@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up bats
-        uses: bats-lang/bats/.github/actions/setup@f77fe1e167cfd7b95016e7f33237e3eae1038dec # bats main f77fe1e
+        uses: bats-lang/bats/.github/actions/setup@da346c23ceb227e9387f7494bfb39950cb9b4c2f # bats main da346c2
 
       - name: Build the sync clients command
         working-directory: tools/sync-clients
