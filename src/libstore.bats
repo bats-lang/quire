@@ -754,7 +754,7 @@ end
 #pub datavtype book_saved =
   | BookSaved of ()                   (* the record is stored with the groups put in *)
   | BookRefused of (unusable)         (* the stored record is not one this Quire can change: nothing was written *)
-  | BookLeftToNewer of ()             (* the stored record is of version 2, which is only read: nothing was written (keyword: newer form) *)
+  | BookLeftToNewer of ()             (* the stored record is of a later version than this Quire writes: nothing was written (keyword: newer form) *)
   | BookNotSaved of ()                (* it could not be read or written: nothing was kept *)
 
 #pub fun book_saved_free (saved: book_saved): void
@@ -804,6 +804,23 @@ in _put_bytes(out, at + 7 + key_len, value, value_len) end
 datavtype record_bytes =
   | {l:agz}{n:pos | n <= 65536} RecordBytes of ($A.arr(byte, l, n), int n)
   | NoRecordBytes of ()
+
+(* A book's record as it is stored: one that holds a choice by its name is of version 2, which a Quire of before names
+   refuses and leaves as it is (record_choices.bats, keyword: named key); one of numbers only keeps its versions *)
+fn _record_gated {contents:bookx}{format_version,least_version:int}{chunks:extras} (record: bookrecord(contents, format_version, least_version, chunks))
+  : [gated_format,gated_least:int] bookrecord(contents, gated_format, gated_least, chunks) = let
+  val image = book_record_image(record)
+  val @(names, names_len) = book_image_choice_names(image)
+  val () = $A.free<byte>(names)
+  val () = book_image_free(image)
+in
+  if names_len <= 0 then record
+  else let
+    val+ ~BookRecord(format_version, _, book, extras) = record
+  in
+    if format_version < 2 then BookRecord(2, 2, book, extras) else BookRecord(format_version, 2, book, extras)
+  end
+end
 
 fn _bytes_of_record {contents:bookx}{version,least_version:int}{chunks:extras} (record: !bookrecord(contents, version, least_version, chunks)): record_bytes = let
   val (_ | list) = book_record_write(record)
@@ -896,7 +913,7 @@ in $KU.KvWriteBatch(batch, batch_size) end
 fn _repaired {previous_l:agz}{size:pos | size <= 65536}{record_value,contents:bookx}{format_version,least_version:int}{kept_extras:extras}
   (record: bookrecord(record_value, format_version, least_version, kept_extras), previous: $A.arr(byte, previous_l, size), size: int size,
    id_high: Int, id_low: Int, image: book_image(contents), answer: $P.resolver(book_saved)): $KU.kv_writeback = let
-  val patched = book_record_patch(record, image, book_group_all())
+  val patched = _record_gated(book_record_patch(record, image, book_group_all()))
   val () = book_image_free(image)
 in
   case+ _bytes_of_record(patched) of
@@ -926,7 +943,7 @@ in
       val () = book_image_free(own)
     in
       if numbers.id_high = id_high && numbers.id_low = id_low then let
-        val patched = book_record_patch(record, image, mask)
+        val patched = _record_gated(book_record_patch(record, image, mask))
         val () = book_image_free(image)
         val now = _seconds_now()
         (* the version before is kept once in a minute at most, and only a record that was whole *)
@@ -966,7 +983,7 @@ in
   | ~BR_damaged() => let
       (* not whole, and nothing in it to read: the library's own image replaces it (a book read from its previous
          version, or imported again), the bytes it had kept *)
-      val record = book_record_new(image)
+      val record = _record_gated(book_record_new(image))
       val () = book_image_free(image)
     in
       case+ _bytes_of_record(record) of
@@ -995,7 +1012,7 @@ fn _decide_book {contents:bookx} (found: $KV.kv_lookup, id_high: Int, id_low: In
       val () = $P.resolve<book_saved>(answer, BookNotSaved())
     in $KU.KvKeep() end
   | ~$KV.KvAbsent() => let
-      val record = book_record_new(image)
+      val record = _record_gated(book_record_new(image))
       val () = book_image_free(image)
     in
       case+ _bytes_of_record(record) of
@@ -1075,7 +1092,7 @@ end
 (* What deleting a book's record came to *)
 #pub datatype book_deleted =
   | BookDeleted        (* its record is gone, or there was none *)
-  | BookKeptForNewer   (* its record is of version 2, which is only read: nothing was deleted (keyword: newer form) *)
+  | BookKeptForNewer   (* its record is of a later version than this Quire writes: nothing was deleted (keyword: newer form) *)
   | BookNotDeleted     (* it could not be read or deleted: nothing was kept *)
 
 implement $P.dispose<book_deleted>(_) = ()
@@ -1524,7 +1541,7 @@ in _aside_finished(updating, answer) end
   : [more:nat] batch(more)
 
 implement batch_add_book {count}{contents} (batch, id_high, id_low, image) = let
-  val record = book_record_new(image)
+  val record = _record_gated(book_record_new(image))
 in
   case+ _bytes_of_record(record) of
   | ~RecordBytes(bytes, size) => let

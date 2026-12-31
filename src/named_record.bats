@@ -1,13 +1,13 @@
 (* named_record -- the records that are stored under two keys: one of their own when their choices are written by name, and
    the one they had before names (record_choices.bats says which, and why; quire#1632, quire#1633, keyword: named key).
-   A read takes the record of names, and the other one only when there is none.
+   A read takes the record of names, and the other one only when there is none. A save writes the record of names alone; a
+   deletion takes both away.
 
-   What a newer Quire wrote is not written over (keyword: newer form). This version writes the form of before names, which has
-   no place for a name it does not know, so where the form with names is, a save or a delete leaves both records as they are,
-   and the reader is told once. A record's key of names is looked up in the transaction that would write, so one a newer Quire
-   in another tab wrote a moment ago counts too. Every change of a record of two keys is made here, by _change_unless_newer;
-   the forms with names that are under the key of before names (a book's record, the sync file) are told by newer_form_of_book
-   and newer_form_of_file *)
+   What a newer Quire wrote is not written over (keyword: newer form). This version writes the forms with names, so a later
+   one is one that does not begin as they do: where it is, a save or a delete leaves both records as they are, and the reader
+   is told once. A record's key of names is looked up in the transaction that would write, so one a newer Quire in another tab
+   wrote a moment ago counts too. Every change of a record of two keys is made here, by _change_unless_newer; a book's record
+   is told by newer_form_of_book *)
 
 #target wasm begin
 
@@ -147,13 +147,13 @@ fn _operation_put {l,key_l:agz}{owner:addr}{n:nat}{key_len:nat | key_len <= KEY_
   val () = $A.write_borrow(out, at + 3, key_bytes, key_len)
 in release_bytes(key_frozen, key_bytes) end
 
-(* Whether what is stored is in the form with names, which a newer Quire writes and this one only reads *)
+(* Whether what is stored is in a later form than this Quire writes *)
 #pub datatype newer_form =
   | NewerFormPresent
   | NewerFormAbsent
 
 (* The form of a book's record, by its header: "QREC", the kind, the format's version and the least version that reads it,
-   which is 2 with names (record_choices.bats). One of a later version is not read at all (UnusableNewer) *)
+   which is 1, or 2 with names (record_choices.bats) *)
 #pub fn newer_form_of_book {l:agz}{n:nat} (record: !$A.arr(byte, l, n), n: int n): newer_form
 
 implement newer_form_of_book (record, n) =
@@ -162,18 +162,13 @@ implement newer_form_of_book (record, n) =
   else if byte2int0($A.get<byte>(record, 1)) <> 82 then NewerFormAbsent()
   else if byte2int0($A.get<byte>(record, 2)) <> 69 then NewerFormAbsent()
   else if byte2int0($A.get<byte>(record, 3)) <> 67 then NewerFormAbsent()
-  else if byte2int0($A.get<byte>(record, 6)) = 2 then NewerFormPresent()
+  else if byte2int0($A.get<byte>(record, 6)) > 2 then NewerFormPresent()
   else NewerFormAbsent()
 
-(* The form of a sync file, by the number of its "quire" member *)
-#pub fn newer_form_of_file (number: int): newer_form
-
-implement newer_form_of_file (number) = if number = 2 then NewerFormPresent() else NewerFormAbsent()
-
-(* What is of the form with names, each said once a session: a save at each page turn is not a banner at each *)
+(* What is of a later form, each said once a session: a save at each page turn is not a banner at each *)
 #pub datatype newer_kind =
   | NewerSettings | NewerDictionaries | NewerSyncStore | NewerLastSync | NewerAnnotations | NewerUnimported
-  | NewerBook | NewerSyncFile
+  | NewerBook
 
 val _settings_said = ref<bool>(false)
 val _dictionaries_said = ref<bool>(false)
@@ -182,7 +177,6 @@ val _last_sync_said = ref<bool>(false)
 val _annotations_said = ref<bool>(false)
 val _unimported_said = ref<bool>(false)
 val _book_said = ref<bool>(false)
-val _sync_file_said = ref<bool>(false)
 
 fn _said_cell (kind: newer_kind): ref(bool) =
   case+ kind of
@@ -193,9 +187,8 @@ fn _said_cell (kind: newer_kind): ref(bool) =
   | NewerAnnotations() => _annotations_said
   | NewerUnimported() => _unimported_said
   | NewerBook() => _book_said
-  | NewerSyncFile() => _sync_file_said
 
-(* A change of what is of kind was not made, for the form with names is there *)
+(* A change of what is of kind was not made, for a later form is there *)
 #pub fn newer_form_said (kind: newer_kind): void
 
 implement newer_form_said (kind) = let
@@ -219,33 +212,68 @@ fn _kind_of (record: !stored_record): newer_kind =
 (* What a save or a delete of a record came to *)
 #pub datatype record_change =
   | RecordChanged      (* it is made *)
-  | RecordLeftToNewer  (* the form with names is there: nothing was written or deleted, and the reader is told *)
+  | RecordLeftToNewer  (* a later form is there: nothing was written or deleted, and the reader is told *)
   | RecordNotChanged   (* it could not be read or written: nothing was *)
 
 implement $P.dispose<record_change>(_) = ()
 
-(* What an update of a record writes, from what its key of names holds: the batch, or nothing *)
-fn _decide_change {l:agz}{size:pos} (named: $KV.kv_lookup, batch: $A.arr(byte, l, size), size: int size): $KU.kv_writeback =
+(* How the form with names that this Quire writes of a record begins (record_choices.bats) *)
+fn _head_of (record: !stored_record): [head_len:pos | head_len <= 4] string head_len =
+  case+ record of
+  | SettingsStored() => "{"
+  | DictionariesStored() => "QDC2"
+  | SyncStoreStored() => "QS3\n"
+  | LastSyncStored() => "QS2\n"
+  | AnnotationsStored(_, _) => "QA4\n"
+  | UnimportedStored(_, _) => "QO2\n"
+
+fun _begins_as {l:agz}{head_len:nat | head_len <= 4}{i:nat | i <= head_len} .<head_len - i>.
+  (bytes: !$A.arr(byte, l, 4), head: string head_len, head_len: int head_len, i: int i): bool =
+  if i >= head_len then true
+  else if byte2int0($A.get<byte>(bytes, i)) <> char2int0(string_get_at(head, i)) then false
+  else _begins_as(bytes, head, head_len, i + 1)
+
+(* The form of what a key of names holds, by how it begins *)
+fn _form_of_named {n:nat}{head_len:pos | head_len <= 4} (blob: !$BD.dblob(n), head: string head_len): newer_form = let
+  val head_len = g1u2i(string1_length(head))
+in
+  if $BD.blob_len(blob) < head_len then NewerFormPresent()
+  else let
+    val bytes = $A.alloc<byte>(4)
+    val () = $BD.blob_read(blob, 0, bytes, head_len)
+    val own = _begins_as(bytes, head, head_len, 0)
+    val () = $A.free<byte>(bytes)
+  in if own then NewerFormAbsent() else NewerFormPresent() end
+end
+
+(* What an update of a record writes, from what its key of names holds: the batch, or nothing over a later form *)
+fn _decide_change {l:agz}{size:pos}{head_len:pos | head_len <= 4}
+  (named: $KV.kv_lookup, head: string head_len, batch: $A.arr(byte, l, size), size: int size): $KU.kv_writeback =
   case+ named of
   | ~$KV.KvAbsent() => $KU.KvWriteBatch(batch, size)
   | ~$KV.KvFound(blob) => let
+      val form = _form_of_named(blob, head)
       val () = $BD.blob_free(blob)
-      val () = $A.free<byte>(batch)
-    in $KU.KvKeep() end
+    in
+      case+ form of
+      | NewerFormAbsent() => $KU.KvWriteBatch(batch, size)
+      | NewerFormPresent() => let val () = $A.free<byte>(batch) in $KU.KvKeep() end
+    end
   | ~$KV.KvUnreadable(cause) => let
       val () = $KV.kv_cause_free(cause)
       val () = $A.free<byte>(batch)
     in $KU.KvKeep() end
 
-(* The batch written in the transaction that finds nothing under record's key of names (keyword: kv-update). An update that
-   read the key and wrote nothing found the form with names there: _decide_change keeps nothing else *)
+(* The batch written in the transaction that finds no later form under record's key of names (keyword: kv-update). An update that
+   read the key and wrote nothing found a later form there: _decide_change keeps nothing else *)
 fn _change_unless_newer {l:agz}{size:pos}
   (record: stored_record, batch: $A.arr(byte, l, size), size: int size): $P.promise(record_change, $P.Chained) = let
   val kind = _kind_of(record)
+  val head = _head_of(record)
   val @(key, key_len) = _key_of(named_key_text(record), record)
   val () = stored_record_free(record)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val updating = $KU.kv_update(key_bytes, key_len, llam(named) => _decide_change(named, batch, size))
+  val updating = $KU.kv_update(key_bytes, key_len, llam(named) => _decide_change(named, head, batch, size))
   val () = release_bytes(key_frozen, key_bytes)
 in
   $P.and_then<$KU.kv_updated><record_change>(updating, llam(updated) =>
@@ -275,13 +303,14 @@ fn _put_batch {key_l,value_l:agz}{key_len:nat | key_len <= KEY_MOST}{value_len:p
   val () = $A.write_borrow(batch, 7 + key_len, value, value_len)
 in batch end
 
-(* value, the record in the form of before names, stored under its key of then, unless the form with names is there. A
-   batch is one allocation, so a value is under 1 MiB (the most annotations a book has are 996408 bytes) *)
+(* value, the record in the form with names, stored under its key of names, unless a later form is there; the record of before
+   names is left as it was, for an older Quire, in a tab still open or put back, to go on with (keyword: named key). A
+   batch is one allocation, so a value is under 1 MiB (the most annotations a book has are 1008008 bytes) *)
 #pub fn stored_record_save {value_l:agz}{value_len:pos | value_len <= 1048000}
   (record: stored_record, value: !$A.borrow(byte, value_l, value_len), value_len: int value_len): $P.promise(record_change, $P.Chained)
 
 implement stored_record_save (record, value, value_len) = let
-  val @(key, key_len) = _key_of(numbered_key_text(record), record)
+  val @(key, key_len) = _key_of(named_key_text(record), record)
   val batch = _put_batch(key, key_len, value, value_len)
 in _change_unless_newer(record, batch, 7 + key_len + value_len) end
 
@@ -291,8 +320,8 @@ in _change_unless_newer(record, batch, 7 + key_len + value_len) end
 
 implement stored_record_put (record, value, value_len) = record_change_end(stored_record_save(record, value, value_len))
 
-(* value under a key of its own (a letter and a book's 14 digits), of what record holds, put as record is: not while the
-   form with names is there, whose choices this version may not know, so that value would leave out what is of them *)
+(* value under a key of its own (a letter and a book's 14 digits), of what record holds, put as record is: not while a
+   later form is there, whose choices this version may not know, so that value would leave out what is of them *)
 #pub fn stored_beside_put {key_l,value_l:agz}{value_len:pos | value_len <= 1048000}
   (record: stored_record, key: $A.arr(byte, key_l, 15), value: !$A.borrow(byte, value_l, value_len), value_len: int value_len): void
 
@@ -300,13 +329,17 @@ implement stored_beside_put (record, key, value, value_len) = let
   val batch = _put_batch(key, 15, value, value_len)
 in record_change_end(_change_unless_newer(record, batch, 22 + value_len)) end
 
-(* The record deleted, unless the form with names is there, which is then left with the one of before names beside it *)
+(* The record deleted in both its forms, for one left would be read in place of the other, unless a later form is there,
+   which is then left with the one of before names beside it *)
 #pub fn stored_record_delete (record: stored_record): $P.promise(record_change, $P.Chained)
 
 implement stored_record_delete (record) = let
-  val @(key, key_len) = _key_of(numbered_key_text(record), record)
-  val batch = $A.alloc<byte>(3 + key_len)
-  val () = _operation_put(batch, 0, 2, key, key_len)
-in _change_unless_newer(record, batch, 3 + key_len) end
+  val @(numbered_key, numbered_len) = _key_of(numbered_key_text(record), record)
+  val @(named_key, named_len) = _key_of(named_key_text(record), record)
+  val size = 6 + numbered_len + named_len
+  val batch = $A.alloc<byte>(size)
+  val () = _operation_put(batch, 0, 2, numbered_key, numbered_len)
+  val () = _operation_put(batch, 3 + numbered_len, 2, named_key, named_len)
+in _change_unless_newer(record, batch, size) end
 
 end (* #target wasm *)

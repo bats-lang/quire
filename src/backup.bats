@@ -69,127 +69,22 @@ fn _say {text_len:pos | text_len < 256} (text: string text_len): void = let
   val () = modal_inform("Backup")
 in modal_text_lit(text) end
 
-(* The brightness: its level (10 to 100), or "system" for the system's own *)
-fn _brightness_json {l:agz}{owner:addr}{n:nat}{position:nat | position + 11 <= n}
-  (out: !$A.arrx(byte, l, n, owner), position: int position): [stop:nat | stop <= position + 11] int stop =
-  case+ set_brightness_get() of
-  | BrightnessSystem() => jw_lit(out, position, "\"system\"")
-  | BrightnessOwn() => jw_int(out, position, set_brightness_level_get())
-
-(* Whether the rotation is locked: true or false *)
-(* Whether a narration reads page numbers and notes, as JSON's true or
-   false *)
-fn _narration_notes_json {l:agz}{owner:addr}{n:nat}{position:nat | position + 5 <= n}
-  (out: !$A.arrx(byte, l, n, owner), position: int position): [stop:nat | stop <= position + 5] int stop =
-  case+ set_narration_notes_get() of
-  | NotesRead() => jw_lit(out, position, "true")
-  | NotesSkipped() => jw_lit(out, position, "false")
-
-(* Whether the app is kept in full screen: true or false *)
-fn _fullscreen_json {l:agz}{owner:addr}{n:nat}{position:nat | position + 5 <= n}
-  (out: !$A.arrx(byte, l, n, owner), position: int position): [stop:nat | stop <= position + 5] int stop =
-  case+ set_fullscreen_get() of
-  | FullscreenOn() => jw_lit(out, position, "true")
-  | FullscreenOff() => jw_lit(out, position, "false")
-
-(* Whether the words looked up are kept: true or false (keyword: vocabulary) *)
-fn _words_kept_json {l:agz}{owner:addr}{n:nat}{position:nat | position + 5 <= n}
-  (out: !$A.arrx(byte, l, n, owner), position: int position): [stop:nat | stop <= position + 5] int stop =
-  case+ set_words_get() of
-  | WordsKept() => jw_lit(out, position, "true")
-  | WordsNotKept() => jw_lit(out, position, "false")
-
-fn _rotation_json {l:agz}{owner:addr}{n:nat}{position:nat | position + 5 <= n}
-  (out: !$A.arrx(byte, l, n, owner), position: int position): [stop:nat | stop <= position + 5] int stop =
-  case+ set_rotation_get() of
-  | RotationLocked() => jw_lit(out, position, "true")
-  | RotationFree() => jw_lit(out, position, "false")
-
 (* The file's start: its settings (reading aloud's speed and the voice
    of each language, the brightness, the rotation lock and full screen
    among them), and
    the books' opening bracket *)
 fn _settings_chunk (): jchunk =
-  case+ piece_new(576 + 64 + 100 + 24866 + 96 + 24 + 32 + 24 + 48 + 24) of
+  case+ piece_new(26100 + 160) of
   | ~NoPiece() => JNone()
   | ~Piece(owner, out) => let
       (* the version of Quire that wrote it (#219) *)
-      val next = jw_lit(out, 0, "{\"quire\":1,\"appVersion\":\"")
+      val next = jw_lit(out, 0, "{\"quire\":2,\"appVersion\":\"")
       val next = jw_lit(out, next, quire_version())
       val next = jw_lit(out, next, " (")
       val next = jw_lit(out, next, quire_commit_short())
       val next = jw_lit(out, next, ")")
-      val next = jw_lit(out, next, "\",\"settings\":{\"size\":")
-      val next = jw_int(out, next, set_size_get())
-      val next = jw_lit(out, next, ",\"lineHeight\":")
-      val next = jw_int(out, next, set_lh_get())
-      val next = jw_lit(out, next, ",\"margins\":")
-      val next = jw_int(out, next, set_margin_get())
-      val next = jw_lit(out, next, ",\"font\":")
-      val next = jw_int(out, next, font_code(set_font_get()))
-      val next = jw_lit(out, next, ",\"theme\":")
-      val theme = set_theme_get()
-      val next = jw_int(out, next, theme_choice_code(theme))
-      val () = theme_choice_free(theme)
-      val next = jw_lit(out, next, ",\"align\":")
-      val next = jw_int(out, next, align_code(set_align_get()))
-      val next = jw_lit(out, next, ",\"hyphens\":")
-      val next = jw_int(out, next, hyph_code(set_hyph_get()))
-      val next = jw_lit(out, next, ",\"paragraphSpacing\":")
-      val next = jw_int(out, next, set_ps_get())
-      val next = jw_lit(out, next, ",\"letterSpacing\":")
-      val next = jw_int(out, next, set_ls_get())
-      val next = jw_lit(out, next, ",\"wordSpacing\":")
-      val next = jw_int(out, next, set_ws_get())
-      val next = jw_lit(out, next, ",\"dimImages\":")
-      val next = jw_int(out, next, dim_code(set_dim_get()))
-      val next = jw_lit(out, next, ",\"tapZones\":")
-      val next = jw_int(out, next, taps_code(set_taps_get()))
-      val next = jw_lit(out, next, ",\"volumeKeys\":")
-      val next = jw_int(out, next, vol_code(set_vol_get()))
-      val next = jw_lit(out, next, ",\"footerReadout\":")
-      val next = jw_int(out, next, rd_code(set_rd_get()))
-      val next = jw_lit(out, next, ",\"scrolled\":")
-      val next = jw_int(out, next, flow_code(set_flow_get()))
-      val next = jw_lit(out, next, ",\"columns\":")
-      val next = jw_int(out, next, cols_code(set_cols_get()))
-      val next = jw_lit(out, next, ",\"ruby\":")
-      val next = jw_int(out, next, ruby_code(set_ruby_get()))
-      val next = jw_lit(out, next, ",\"publisherSizes\":")
-      val next = jw_int(out, next, sizes_code(set_sizes_get()))
-      val next = jw_lit(out, next, ",\"bookStyles\":")
-      val next = jw_int(out, next, book_styles_code(set_book_styles_get()))
-      (* the look chosen: 0 the device's, 1 Material, 2 Apple's HIG, 3 Adwaita, 4 Fluent (keyword: platform look) *)
-      val next = jw_lit(out, next, ",\"look\":")
-      val next = jw_int(out, next, look_choice_code(set_look_get()))
-      val next = jw_lit(out, next, ",\"readingRuler\":")
-      val next = jw_int(out, next, ruler_code(set_ruler_get()))
-      val next = jw_lit(out, next, ",\"readingRulerLines\":")
-      val next = jw_int(out, next, ruler_lines_code(set_ruler_lines_get()))
-      val next = jw_lit(out, next, ",\"readingSpeed\":")
-      val next = jw_int(out, next, speech_rate_hundredths(set_speech_rate_get()))
-      (* a level in percent, or the system's own *)
-      val next = jw_lit(out, next, ",\"brightness\":")
-      val next = _brightness_json(out, next)
-      val next = jw_lit(out, next, ",\"rotationLocked\":")
-      val next = _rotation_json(out, next)
-      val next = jw_lit(out, next, ",\"fullScreen\":")
-      val next = _fullscreen_json(out, next)
-      val next = jw_lit(out, next, ",\"wordsKept\":")
-      val next = _words_kept_json(out, next)
-      val next = jw_lit(out, next, ",\"voices\":")
-      val next = set_voices_json(out, next)
-      (* the narration's speed, in hundredths (50 to 200) *)
-      val next = jw_lit(out, next, ",\"narrationSpeed\":")
-      val next = jw_int(out, next, 25 * set_narration_speed_get())
-      val next = jw_lit(out, next, ",\"narrationReadsNotes\":")
-      val next = _narration_notes_json(out, next)
-      val next = jw_lit(out, next, ",\"sort\":")
-      val next = jw_int(out, next, sort_code(lib_sort_get()))
-      val next = jw_lit(out, next, ",\"libraryGrid\":")
-      val next = jw_int(out, next, layout_code(lib_grid_get()))
-      val next = jw_lit(out, next, ",\"libraryFilter\":")
-      val next = jw_int(out, next, filter_code(lib_filter_get()))
+      val next = jw_lit(out, next, "\",\"settings\":{")
+      val next = set_members_json(out, next, @{ order = lib_sort_get(), grid = lib_grid_get(), filter = lib_filter_get() })
       val next = jw_lit(out, next, ",\"dailyGoal\":")
       val next = jw_int(out, next, stats_goal_get())
       val next = jw_lit(out, next, "}")
@@ -534,12 +429,16 @@ fn _given {numbers_loc:agz}{slot:nat | slot < BOOK_NUMBERS} (numbers: !$A.arr(In
   val value = $A.get<Int>(numbers, slot)
 in if value < 0 then 0 else value end
 
-(* ',"shelf":' and its number, when the shelf is known (keyword: stored choice) *)
-fn _shelf_json {l,numbers_loc:agz}{owner:addr}{n:nat}{position:nat | position + 32 <= n}
+(* ',"shelf":' and its name, when the shelf is known (keyword: stored choice). A Quire of before names does not get to it:
+   it refuses the file by its "quire" number (keyword: named key) *)
+fn _shelf_json {l,numbers_loc:agz}{owner:addr}{n:nat}{position:nat | position + 43 <= n}
   (out: !$A.arrx(byte, l, n, owner), position: int position, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS))
-  : [next:nat | next <= position + 32] int next = let
-  val shelf = $A.get<Int>(numbers, SLOT_SHELF)
-in if shelf < 0 then position else jw_int(out, jw_lit(out, position, ",\"shelf\":"), shelf) end
+  : [next:nat | next <= position + 43] int next =
+  case+ shelf_read(WrittenNumber($A.get<Int>(numbers, SLOT_SHELF))) of
+  | ~Chosen(number) => let
+      val name_at = jw_lit(out, position, ",\"shelf\":")
+    in jw_choice(out, name_at, shelf_name(shelf_of_number(number))) end
+  | ~NotKnown(_) => position
 
 (* ',"shelfModified":' and when it changed, when the shelf is known *)
 fn _shelf_modified_json {l,numbers_loc:agz}{owner:addr}{n:nat}{position:nat | position + 64 <= n}
@@ -850,12 +749,15 @@ in pending end
    chapters, page, pages, anchor, done, collections (as the library
    numbers them), minutes read, pages turned on them, finished, and when
    the shelf, the collections and being finished last changed, and when
-   the place did, and the place's weighing by the chapters' sizes. A record
-   kept by an earlier version has the first 9 (RECORD_NUMBERS_FIRST), 10, 13,
-   16 or 17 of them. After the numbers, the CFI of the place (keyword: place-cfi),
-   0 to 255 bytes, which an earlier version, reading the numbers only,
-   passes over. "QO2\n", read and not yet written, has all the numbers, the CFI after its length (u8), and then
-   the shelf's name (u8 length, bytes; keyword: stored choice). *)
+   the place did, and the place's weighing by the chapters' sizes. "QO2\n"
+   has them all, then the CFI of the place (u8 length, bytes; keyword:
+   place-cfi), and then the shelf's name (u8 length, bytes; keyword: stored
+   choice) as the file gave it, one this version does not know too: the
+   shelf's number beside it is -1, and with no name it is -1 for a shelf
+   not given and -2 for one not known that has no name to keep. "QO1\n", of
+   before names, has the shelf's number, and the CFI's 0 to 255 bytes with
+   no length to the record's end; one kept by an earlier version has the
+   first 9 (RECORD_NUMBERS_FIRST), 10, 13, 16 or 17 of the numbers. *)
 #define RECORD_NUMBERS 18
 #define RECORD_NUMBERS_FIRST 9
 
@@ -864,16 +766,16 @@ in pending end
 fn _record_slot {i:nat | i < RECORD_NUMBERS} (i: int i): [slot:nat | slot < BOOK_NUMBERS] int slot =
   if i < 16 then 3 + i else if i = 16 then SLOT_PLACE_MODIFIED else SLOT_PROGRESS_WEIGHTED
 
+(* The numbers of a kept record from the i-th on, its shelf's being shelf_beside, the one beside its name (keyword: stored
+   choice) *)
 fun _orphan_write {record_loc,numbers_loc:agz}{size:int | size >= 4 + 4 * RECORD_NUMBERS}{i:nat | i <= RECORD_NUMBERS} .<RECORD_NUMBERS - i>.
   (record: !$A.arr(byte, record_loc, size),
-   numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), i: int i): void =
+   numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), shelf_beside: Int, i: int i): void =
   if i >= RECORD_NUMBERS then ()
   else let
     val slot = _record_slot(i)
-    val number = $A.get<Int>(numbers, slot)
-    (* a shelf not known is kept as the shelf not given: this record has no name to say it by, and no number stands for it (keyword: stored choice) *)
-    val () = $A.write_i32(record, 4 + 4 * i, (if slot = SLOT_SHELF then (if number = SHELF_NOT_KNOWN then SHELF_NOT_GIVEN else number) else number): Int)
-  in _orphan_write(record, numbers, i + 1) end
+    val () = $A.write_i32(record, 4 + 4 * i, (if slot = SLOT_SHELF then shelf_beside else $A.get<Int>(numbers, slot)): Int)
+  in _orphan_write(record, numbers, shelf_beside, i + 1) end
 
 (* The numbers of the record's slots i to count - 1 := the numbers at
    record[4 + 4 * i, 4 + 4 * count) *)
@@ -903,13 +805,13 @@ fn _orphan_read {record_loc,numbers_loc:agz}{n:int | n >= 4 + 4 * RECORD_NUMBERS
   else if n >= 4 + 4 * 10 then _orphan_read_numbers(record, 10, numbers, 0)
   else _orphan_read_numbers(record, RECORD_NUMBERS_FIRST, numbers, 0)
 
-(* record[4 + 4 * RECORD_NUMBERS + i, ...) := the CFI's bytes from i (keyword: place-cfi) *)
-fun _orphan_cfi_write {record_loc,cfi_loc:agz}{cfi_size,cfi_len:nat | cfi_len <= cfi_size}{i:nat | i <= cfi_len} .<cfi_len - i>.
-  (record: !$A.arr(byte, record_loc, 4 + 4 * RECORD_NUMBERS + cfi_len), place_cfi: !$A.arr(byte, cfi_loc, cfi_size),
+(* record[5 + 4 * RECORD_NUMBERS + i, ...) := the CFI's bytes from i (keyword: place-cfi) *)
+fun _orphan_cfi_write {record_loc,cfi_loc:agz}{size,cfi_size,cfi_len:nat | cfi_len <= cfi_size; 5 + 4 * RECORD_NUMBERS + cfi_len <= size}{i:nat | i <= cfi_len} .<cfi_len - i>.
+  (record: !$A.arr(byte, record_loc, size), place_cfi: !$A.arr(byte, cfi_loc, cfi_size),
    place_cfi_len: int cfi_len, i: int i): void =
   if i >= place_cfi_len then ()
   else let
-    val () = $A.set<byte>(record, 4 + 4 * RECORD_NUMBERS + i, $A.get<byte>(place_cfi, i))
+    val () = $A.set<byte>(record, 5 + 4 * RECORD_NUMBERS + i, $A.get<byte>(place_cfi, i))
   in _orphan_cfi_write(record, place_cfi, place_cfi_len, i + 1) end
 
 (* out[i, len) := the kept record's CFI's bytes from i, the CFI being at record[cfi_at, cfi_at + len) *)
@@ -1113,22 +1015,69 @@ in
   end)
 end
 
+(* record[position + i, position + name_len) := the name's bytes from i (keyword: stored choice) *)
+fun _shelf_bytes_put {record_loc,name_loc:agz}{size:nat}{name_len:nat | name_len <= CHOICE_NAME_MAX}{position:nat | position + name_len <= size}{i:nat | i <= name_len} .<name_len - i>.
+  (record: !$A.arr(byte, record_loc, size), position: int position, name: !$A.arr(byte, name_loc, CHOICE_NAME_MAX), name_len: int name_len, i: int i): void =
+  if i >= name_len then ()
+  else let
+    val () = $A.set<byte>(record, position + i, $A.get<byte>(name, i))
+  in _shelf_bytes_put(record, position, name, name_len, i + 1) end
+
+(* The shelf a file gave a book, as written there, at record[position]: its name, a known number's too, and one no table
+   here has as it is; where it ends, and the number beside it: -1, or -2 for a shelf not known that has no name to keep
+   (keyword: stored choice) *)
+fn _orphan_shelf_put {record_loc:agz}{size:nat}{position:nat | position + CHOICE_NAME_MAX < size}
+  (record: !$A.arr(byte, record_loc, size), position: int position, shelf_written: written_choice)
+  : [stop:nat | position < stop; stop <= position + 1 + CHOICE_NAME_MAX] @(int stop, Int) = let
+  fn none {size:nat}{position:nat | position < size} (record: !$A.arr(byte, record_loc, size), position: int position): @(int(position + 1), Int) = let
+    val () = $A.write_byte(record, position, 0)
+  in @(position + 1, SHELF_NOT_KNOWN) end
+in
+  case+ shelf_written of
+  | ~WrittenName(name, name_len) =>
+    if name_len <= 0 then let
+      val () = $A.free<byte>(name)
+    in none(record, position) end
+    else let
+      val () = $A.write_byte(record, position, name_len)
+      val () = _shelf_bytes_put(record, position + 1, name, name_len, 0)
+      val () = $A.free<byte>(name)
+    in @(position + 1 + name_len, SHELF_NOT_GIVEN) end
+  | ~WrittenNumber(number) => (case+ shelf_read(WrittenNumber(number)) of
+    | ~Chosen(number) => let
+        val stop = choice_name_put(record, position, shelf_name(shelf_of_number(number)))
+      in @(stop, SHELF_NOT_GIVEN) end
+    | ~NotKnown(_) => none(record, position))
+  | ~WrittenNameTooLong() => none(record, position)
+  | ~WrittenOther() => none(record, position)
+end
+
 (* Keeps numbers[3, 19), when the place changed and the place's CFI (a
    book's numbers from a backup or from sync, its collections as the
-   library numbers them) under its "o" key, for when the book is imported *)
+   library numbers them) under its key (UnimportedStored), for when the book is imported.
+   shelf_written is its shelf as the file has it (backup_book_shelf) *)
 #pub fn backup_orphan_put {numbers_loc,cfi_loc:agz}{cfi_size,cfi_len:nat | cfi_len < 256; cfi_len <= cfi_size}
-  (id_high: int, id_low: int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
+  (id_high: int, id_low: int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), shelf_written: written_choice,
    place_cfi: !$A.arr(byte, cfi_loc, cfi_size), place_cfi_len: int cfi_len): void
-implement backup_orphan_put (id_high, id_low, numbers, place_cfi, place_cfi_len) = let
-  val record = $A.alloc<byte>(4 + 4 * RECORD_NUMBERS + place_cfi_len)
-  val () = $A.write_text(record, 0, $A.text_lit("QO1"), 3)
+implement backup_orphan_put {numbers_loc,cfi_loc}{cfi_size,cfi_len} (id_high, id_low, numbers, shelf_written, place_cfi, place_cfi_len) = let
+  val shelf_at = 5 + 4 * RECORD_NUMBERS + place_cfi_len
+  val record = $A.alloc<byte>(shelf_at + 33)
+  val () = $A.write_text(record, 0, $A.text_lit("QO2"), 3)
   val () = $A.write_byte(record, 3, 10)
-  val () = _orphan_write(record, numbers, 0)
+  val @(record_len, shelf_beside) = (if $A.get<Int>(numbers, SLOT_SHELF) = SHELF_NOT_GIVEN then let
+      val () = written_choice_free(shelf_written)
+      val () = $A.write_byte(record, shelf_at, 0)
+    in @(shelf_at + 1, SHELF_NOT_GIVEN) end
+    else _orphan_shelf_put(record, shelf_at, shelf_written)): [stop:nat | 77 + cfi_len < stop; stop <= 77 + cfi_len + 33] @(int stop, Int)
+  val () = _orphan_write(record, numbers, shelf_beside, 0)
+  val () = $A.write_byte(record, 4 + 4 * RECORD_NUMBERS, place_cfi_len)
   val () = _orphan_cfi_write(record, place_cfi, place_cfi_len, 0)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-  val () = stored_record_put(UnimportedStored(id_high, id_low), record_bytes, 4 + 4 * RECORD_NUMBERS + place_cfi_len)
+  val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, record_len)
+  val () = stored_record_put(UnimportedStored(id_high, id_low), used, record_len)
   (* a read of it already pending does not see it: given to that read (keyword: claim-before-add) *)
   val () = _claims_set(_claims_written(_claims_swap(ClaimsNil()), id_high, id_low, numbers, place_cfi, place_cfi_len))
+  val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
 in release_bytes(record_frozen, record_bytes) end
 
 (* value in [low, high], or fallback *)
@@ -1505,6 +1454,38 @@ implement backup_book_place_cfi (buf, n, position, out) = let
   val () = $A.free<byte>(key)
 in len end
 
+(* The shelf member of a book object's members from position, to its closing brace, as it is written; neither a name nor
+   a number when it has none (keyword: stored choice) *)
+fun _shelf_member {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES)): written_choice = let
+  val next = jr_ws(buf, n, position)
+in
+  if next >= n then WrittenOther()
+  else if jr_is(buf, n, next, 125) then WrittenOther()
+  else if jr_is(buf, n, next, 44) then _shelf_member(buf, n, next + 1, key)
+  else let
+    val @(read, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in case+ read of
+    | ~KeyNone() => WrittenOther()
+    | ~KeyLonger() => _shelf_member(buf, n, jr_skip(buf, n, value_start), key)
+    | ~KeyWhole(key_len) =>
+      if jr_key_is(key, key_len, "shelf") then let
+        val @(written, _) = jr_choice(buf, n, value_start)
+      in written end
+      else _shelf_member(buf, n, jr_skip(buf, n, value_start), key)
+  end
+end
+
+(* The shelf of the book object whose opening brace is at position, as the file has it: what backup_orphan_put keeps,
+   as its number among the book's numbers says only that it is not known (keyword: stored choice) *)
+#pub fn backup_book_shelf {l:agz}{owner:addr}{n:nat}{position:nat | position < n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position): written_choice
+implement backup_book_shelf (buf, n, position) = let
+  val key = $A.alloc<byte>(KEY_BYTES)
+  val written = _shelf_member(buf, n, position + 1, key)
+  val () = $A.free<byte>(key)
+in written end
+
 (* The changes a backup's book does not date, dated now: a restore is
    a change of the user's, which sync passes on *)
 fn _dated {numbers_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void = let
@@ -1579,16 +1560,18 @@ in !_report := @{
   books = before.books, files_missing = before.files_missing, notes = before.notes, settings = before.settings, days = before.days,
   not_known = before.not_known + count } end
 
-(* The CFI of a restored book's place set (book_index >= 0, when its place is taken) or kept with its numbers under its
-   "o" key. A function of its own: the buffer is its universal, whose agz an if's branches keep (keyword: place-cfi) *)
+(* The CFI of a restored book's place set (book_index >= 0, when its place is taken) or kept with its numbers, and its
+   shelf as the file has it, under its key. A function of its own: the buffer is its universal, whose agz an if's branches keep (keyword: place-cfi) *)
 fn _place_cfi_restored {book_index:int}{numbers_loc,cfi_loc:agz}{cfi_len:nat | cfi_len < 256}
   (book_index: int book_index, place_taken: bool, id_high: int, id_low: int, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS),
-   place_cfi: !$A.arr(byte, cfi_loc, 256), place_cfi_len: int cfi_len): void =
-  if book_index >= 0 then (if place_taken then lib_place_cfi_set(book_index, place_cfi, place_cfi_len) else ())
-  else backup_orphan_put(id_high, id_low, numbers, place_cfi, place_cfi_len)
+   shelf_written: written_choice, place_cfi: !$A.arr(byte, cfi_loc, 256), place_cfi_len: int cfi_len): void =
+  if book_index >= 0 then let
+    val () = written_choice_free(shelf_written)
+  in if place_taken then lib_place_cfi_set(book_index, place_cfi, place_cfi_len) else () end
+  else backup_orphan_put(id_high, id_low, numbers, shelf_written, place_cfi, place_cfi_len)
 
 (* Puts a book's state back from numbers (the book object at start): into
-   the library when the book is there, else kept under its "o" key, with
+   the library when the book is there, else kept under its key, with
    its place's CFI when its place is taken; its annotations from the
    array at annotations *)
 fn _restore_book {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | start < n}{annotations_start:int | ~1 <= annotations_start; annotations_start <= n}
@@ -1611,7 +1594,8 @@ fn _restore_book {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | star
     val place_cfi_len = backup_book_place_cfi(buf, n, start, place_cfi)
     val () = (if book_index >= 0
       then backup_apply_numbers(book_index, numbers, (case+ mode of FromFile() => false | PutBack() => true)) else ())
-    val () = _place_cfi_restored(book_index, place_taken, id_high, id_low, numbers, place_cfi, place_cfi_len)
+    val shelf_written = backup_book_shelf(buf, n, start)
+    val () = _place_cfi_restored(book_index, place_taken, id_high, id_low, numbers, shelf_written, place_cfi, place_cfi_len)
     val () = $A.free<byte>(place_cfi)
     val () = _report_book(book_index >= 0)
     val () = (if annotations >= 0 then let

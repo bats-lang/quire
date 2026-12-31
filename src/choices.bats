@@ -108,6 +108,25 @@ implement stored_name_at (stored, n, position) =
     in @(WrittenName(name, name_len), stop) end
   end
 
+fun _name_onto {l:agz}{owner:addr}{n:nat}{name_len:nat}{position:nat | position + name_len <= n}{i:nat | i <= name_len} .<name_len - i>.
+  (out: !$A.arrx(byte, l, n, owner), position: int position, name: string name_len, name_len: int name_len, i: int i): void =
+  if i >= name_len then ()
+  else let
+    val () = $A.write_byte(out, position + i, $AR.byte_of_char(string_get_at(name, i)))
+  in _name_onto(out, position, name, name_len, i + 1) end
+
+(* A choice's name in a record of bytes at position, as stored_name_at reads it: its length (a byte) and its bytes; where
+   it ends (keyword: stored choice) *)
+#pub fn choice_name_put {l:agz}{owner:addr}{n:nat}{position:nat | position + CHOICE_NAME_MAX < n}
+  (out: !$A.arrx(byte, l, n, owner), position: int position, name: choice_name)
+  : [stop:nat | position < stop; stop <= position + 1 + CHOICE_NAME_MAX] int stop
+
+implement choice_name_put (out, position, name) = let
+  val name_len = g1u2i(string1_length(name))
+  val () = $A.write_byte(out, position, name_len)
+  val () = _name_onto(out, position + 1, name, name_len, 0)
+in position + 1 + name_len end
+
 (* The choice read by its name where its number is stored beside it: a number of another choice was written since, by a
    Quire that changes the number and keeps a name it does not know, so it is the later (keyword: stored choice). A
    writer of the name writes that choice's own number beside it, or -1, which is none *)
@@ -868,8 +887,8 @@ fn _text_direction_name_at {number:nat | number < TEXT_DIRECTION_COUNT} (number:
 
 implement text_direction_read (written) = choice_read{TEXT_DIRECTION_COUNT}(written, 4, _text_direction_name_at)
 
-(* The library's view as the settings keep it: its sort order (below 8), plus 8 for a grid, plus 16 times the
-   filter; packed only to be saved *)
+(* The library's view as one number, handed to the settings to save: its sort order (below 8), plus 8 for a grid,
+   plus 16 times the filter. The byte a record of before names has; the record has the names *)
 #pub fn library_view_state (order: sort_order, grid: layout, filter: book_filter): int
 
 implement library_view_state (order, grid, filter) = sort_order_number(order) + 8 * layout_number(grid) + 16 * book_filter_number(filter)
@@ -1221,5 +1240,16 @@ fn test_a_name_not_known_is_not_known_beside_a_number (): bool = _is_not_known(c
 (* a name is the whole word, as it is written: not its start, nor another case *)
 fn test_a_part_of_a_name_is_not_known (): bool =
   _is_not_known(font_read(_written("lit"))) && _is_not_known(font_read(_written("literatas"))) && _is_not_known(font_read(_written("Literata")))
+
+(* What choice_name_put writes at position is what stored_name_at reads there, and both end at the same byte *)
+fn _put_and_read {position:nat | position < 7} (position: int position, name: choice_name, wanted: int): bool = let
+  val out = $A.alloc<byte>(40)
+  val put_end = choice_name_put(out, position, name)
+  val @(written, read_end) = stored_name_at(out, 40, position)
+  val () = $A.free<byte>(out)
+in if put_end <> read_end then let val () = written_choice_free(written) in false end else _is(readout_read(written), wanted) end
+
+fn test_a_name_put_is_the_name_read (): bool =
+  _put_and_read(0, readout_name(TimeLeftInChapter()), 3) && _put_and_read(6, readout_name(PagesLeft()), 0)
 
 end

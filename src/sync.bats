@@ -178,13 +178,13 @@ fn _last_set (result: sync_result): void = let
   val () = !_last_not_known := false
 in !_last_result := result end
 
-(* The store chosen, under "sync": "QS2\n" and its kind's byte
-   (its number); each kind's credentials under a key of its own,
+(* The store chosen, under "sync-store": "QS3\n" and its kind's name (u8 length,
+   bytes; keyword: stored choice; store_kind: record_choices.bats), or "QS2\n"
+   and its kind's byte (its number), of before names; each kind's credentials
+   under a key of its own,
    "sync-webdav", "sync-android", "sync-dropbox", "sync-fastmail". With none chosen, the app keeps the
    file for Android's Auto Backup (BackupKind): the merge is written
    to a backed-up file, and the file a reinstall restored is merged *)
-(* A record "QS3\n" has the kind's name (u8 length, bytes) for its byte: read, not yet written (keyword: stored
-   choice). store_kind: record_choices.bats *)
 datavtype store_choice = StoreChosen of (store_kind) | StoreNotKnown of ()
 
 (* The store chosen is one this version does not know: sync is off this session, to the app's backed-up file too, until
@@ -280,22 +280,24 @@ fun _put_bytes {source_loc,out_loc:agz}{owner:addr}{source_size:nat}{count:nat |
     val () = $A.write_byte(out, position + j, $AR.low_byte(byte2int0($A.get<byte>(source, j))))
   in _put_bytes(source, count, out, position, j + 1) end
 
-(* The choice of the store of kind, under "sync" *)
+(* The choice of the store of kind, under "sync-store" *)
 fn _choice_save (kind: store_kind): void = let
-  val choice = $A.alloc<byte>(5)
-  val () = $A.write_text(choice, 0, $A.text_lit("QS2"), 3)
+  val choice = $A.alloc<byte>(37)
+  val () = $A.write_text(choice, 0, $A.text_lit("QS3"), 3)
   val () = $A.write_byte(choice, 3, 10)
-  val () = $A.write_byte(choice, 4, store_kind_number(kind))
+  val choice_len = choice_name_put(choice, 4, store_kind_name(kind))
   val () = !_store_not_known := false
   val @(choice_frozen, choice_bytes) = $A.freeze<byte>(choice)
-  val () = stored_record_put(SyncStoreStored(), choice_bytes, 5)
+  val @(used, rest) = $A.borrow_split<byte>(choice_frozen, choice_bytes, choice_len)
+  val () = stored_record_put(SyncStoreStored(), used, choice_len)
+  val choice_bytes = $A.borrow_join<byte>(choice_frozen, used, rest)
 in release_bytes(choice_frozen, choice_bytes) end
 
 (* The WebDAV store's credentials: "QS1\n", then the folder's URL, the
    user name and the password (each a u16 length and its bytes), under
    "sync-webdav"; the Android store's: "QS1\n", then the account's
    address (a u16 length and its bytes), under "sync-android"; and the
-   choice of it, under "sync" *)
+   choice of it, under "sync-store" *)
 fn _store_save (): void =
   case+ _store_swap(_store, NoStore()) of
   | ~NoStore() => ()
@@ -391,20 +393,22 @@ fn _store_forget (): void = let
   val () = kv_save_checked($KV.kv_delete(google_bytes, 17))
 in release_bytes(google_frozen, google_bytes) end
 
-(* "QS1\n", this device's number, the last sync's minute, result and
-   status (4 x i32), under "sync-state". "QS2\n", read and not yet written, has the number, the minute and the status,
-   then the result's name (u8 length, bytes) (keyword: stored choice) *)
+(* "QS2\n", this device's number, the last sync's minute and status (3 x i32), then its result's name (u8 length,
+   bytes; keyword: stored choice), under "sync-last". "QS1\n", of before names, has the number, the minute, the
+   result's number and the status (4 x i32) *)
 fn _state_save (): void = let
-  val record = $A.alloc<byte>(20)
-  val () = $A.write_text(record, 0, $A.text_lit("QS1"), 3)
+  val record = $A.alloc<byte>(49)
+  val () = $A.write_text(record, 0, $A.text_lit("QS2"), 3)
   val () = $A.write_byte(record, 3, 10)
   val () = $A.write_i32(record, 4, !_device)
   val () = $A.write_i32(record, 8, !_last_minutes)
-  val () = $A.write_i32(record, 12, sync_result_number(!_last_result))
-  val () = $A.write_i32(record, 16, !_last_status)
+  val () = $A.write_i32(record, 12, !_last_status)
+  val record_len = choice_name_put(record, 16, sync_result_name(!_last_result))
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
+  val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, record_len)
   (* never over a state that could not be read (#174) *)
-  val () = (if storage_savable(SyncStateRecord()) then stored_record_put(LastSyncStored(), record_bytes, 20) else ())
+  val () = (if storage_savable(SyncStateRecord()) then stored_record_put(LastSyncStored(), used, record_len) else ())
+  val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
 in release_bytes(record_frozen, record_bytes) end
 
 (* The little-endian int at bytes[position, position + 4) *)
@@ -2617,11 +2621,6 @@ in
   else @(false, spans, next)
 end
 
-(* The form of the sync file last held, by its "quire" member, and of the one read, which is kept while the merge is made
-   and held: a file of names is merged here and not written over (keyword: newer form) *)
-val _held_form = ref<newer_form>(NewerFormAbsent())
-val _remote_form = ref<newer_form>(NewerFormAbsent())
-
 (* The members of a sync file's object from position, to its closing
    brace: whether it is one ("quire" 1 or 2), where its collections are, its
    books and devices *)
@@ -2643,8 +2642,6 @@ in
       if value_at >= n then @(false, names_at, books, devices)
     else if jr_key_is(key, key_len, "quire") then let
       val @(is_int, version, stop) = jr_int(file, n, value_at)
-      val form = (if is_int then newer_form_of_file(version) else NewerFormAbsent()): newer_form
-      val () = !_held_form := form
     in _top(file, n, stop, key, (if is_int then file_format_known(version) else false), names_at, books, devices) end
     else if jr_key_is(key, key_len, "collections") then
       (if jr_is(file, n, value_at, 91) then _top(file, n, jr_skip(file, n, value_at), key, quire, value_at, books, devices)
@@ -2671,7 +2668,6 @@ in
   if start >= n then let val () = piece_free(owner, file) in NoHeld() end
   else if ~jr_is(file, n, start, 123) then let val () = piece_free(owner, file) in NoHeld() end
   else let
-    val () = !_held_form := NewerFormAbsent()
     val key = $A.alloc<byte>(16)
     val @(whole, names_at, books, devices) = _top(file, n, start + 1, key, false, ~1, SpansNil(), SpansNil())
     val () = $A.free<byte>(key)
@@ -2931,12 +2927,8 @@ in _round_settle(RoundEnded()) end
 fn _fail (result: sync_result, status: Int): void = _end(result, status)
 
 fn _done (): void = let
-  val () = (case+ !_remote_form of
-    (* the file was not written, so it does not have this device's number: none is taken; and it is said last, over what the
-       merge had to say (keyword: newer form) *)
-    | NewerFormPresent() => newer_form_said(NewerSyncFile())
-    (* this device's number is its own once the file has it *)
-    | NewerFormAbsent() => (if !_device <= 0 then !_device := !_device_now else ()))
+  (* this device's number is its own once the file has it *)
+  val () = (if !_device <= 0 then !_device := !_device_now else ())
 in _end(Synced(), 0) end
 
 (* ============================================================
@@ -3089,14 +3081,15 @@ fn _offer_other {own_loc,numbers_loc:agz}
    change (#302), unless the reader declined it here; for the open book
    it is offered instead, and only when another device read it: this
    device's own place, written to the file, is never offered back. The
-   file's place's CFI (place_cfi) goes with its place (keyword: place-cfi) *)
+   file's place's CFI (place_cfi) goes with its place (keyword: place-cfi).
+   shelf_written is the shelf as the file has it (keyword: stored choice) *)
 fn _book_take {numbers_loc,cfi_loc:agz}{cfi_len:nat | cfi_len < 256}
-  (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int,
+  (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int, shelf_written: written_choice,
    place_cfi: !$A.arr(byte, cfi_loc, 256), place_cfi_len: int cfi_len): void = let
   val book_index = lib_find(id_high, id_low)
 in
-  if book_index < 0 then backup_orphan_put(id_high, id_low, numbers, place_cfi, place_cfi_len)
-  else (case+ lib_nums(book_index) of
+  if book_index < 0 then backup_orphan_put(id_high, id_low, numbers, shelf_written, place_cfi, place_cfi_len)
+  else let val () = written_choice_free(shelf_written) in (case+ lib_nums(book_index) of
     | ~$R.none() => ()
     | ~$R.some(nums) => let
         val own = backup_numbers_new()
@@ -3112,18 +3105,18 @@ in
         val () = backup_numbers_reading(own, ~1, ~1)
         val () = backup_apply_numbers(book_index, own, true)
         val () = (if place_taken then lib_place_cfi_set(book_index, place_cfi, place_cfi_len) else ())
-      in $A.free<Int>(own) end)
+      in $A.free<Int>(own) end) end
 end
 
 (* The book read taken when its object closed, with the CFI of its place. A function of its own: the buffer is its
    universal, whose agz an if's branches keep (keyword: place-cfi) *)
 fn _book_take_closed {numbers_loc,cfi_loc:agz}{cfi_len:nat | cfi_len < 256}
-  (closed: bool, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int,
+  (closed: bool, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), id_high: Int, id_low: Int, shelf_written: written_choice,
    place_cfi: !$A.arr(byte, cfi_loc, 256), place_cfi_len: int cfi_len): void =
   if closed then let
     val () = backup_numbers_seen(numbers)
-  in _book_take(numbers, id_high, id_low, place_cfi, place_cfi_len) end
-  else ()
+  in _book_take(numbers, id_high, id_low, shelf_written, place_cfi, place_cfi_len) end
+  else written_choice_free(shelf_written)
 
 (* The book at file[start] read into numbers and taken *)
 fn _book_read_take {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | start < n}
@@ -3135,7 +3128,8 @@ fn _book_read_take {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | st
   val () = backup_numbers_reading(numbers, ~1, ~1)
   val place_cfi = $A.alloc<byte>(256)
   val place_cfi_len = backup_book_place_cfi(file, n, start, place_cfi)
-  val () = _book_take_closed(closed, numbers, id_high, id_low, place_cfi, place_cfi_len)
+  val shelf_written = backup_book_shelf(file, n, start)
+  val () = _book_take_closed(closed, numbers, id_high, id_low, shelf_written, place_cfi, place_cfi_len)
 in $A.free<byte>(place_cfi) end
 
 (* The file's books' numbers, taken: a library book's merged with its
@@ -3261,7 +3255,7 @@ fn _take (): void =
 (* Writes the file made (held in _written) to the store: taken here
    once it is written; on a conflict (another device wrote it since it
    was read), read and merged again, up to TRIES times *)
-fn _write_file (): void =
+fn _write (): void =
   case+ _held_swap(_written, NoHeld()) of
   | ~NoHeld() => _fail(NoMemory(), 0)
   | ~Held(owner, file, n, names_at, books, devices) => let
@@ -3277,13 +3271,6 @@ fn _write_file (): void =
       val () = $A.drop<byte>(file_frozen, file_bytes)
       val file = $A.thaw<byte>(file_frozen)
     in _held_free(_held_swap(_written, Held(owner, file, n, names_at, books, devices))) end
-
-(* The merge written, or only taken here: the file made has numbers and none of the names it does not know, so one that a
-   newer Quire wrote stays as it is, whatever this device has that it lacks (keyword: newer form) *)
-fn _write (): void =
-  case+ !_remote_form of
-  | NewerFormPresent() => _take()
-  | NewerFormAbsent() => _write_file()
 
 (* This device's number when it has none: the minute, or the next one
    free in the file *)
@@ -3377,7 +3364,7 @@ fn _names_push {l:agz}{owner:addr}{n:nat}{names_at:int | ~1 <= names_at; names_a
    this device's it does not have), its devices (this one's entry, then
    the others'), and the books' opening bracket *)
 fn _head (): void = let
-  val () = _push(_text_chunk("{\"quire\":1,\"sync\":1,\"collections\":["))
+  val () = _push(_text_chunk("{\"quire\":2,\"sync\":1,\"collections\":["))
 in
   case+ _held_swap(_remote, NoHeld()) of
   | ~NoHeld() => _push(JNone())
@@ -3588,24 +3575,17 @@ fn _merge_held (file: held): void =
       val () = _held_free(_held_swap(_remote, Held(owner, bytes, n, names_at, books, devices)))
     in _merge() end
 
-(* No file is there yet: this device's is merged with an empty one *)
-fn _merge_empty (): void = let
-  val () = !_remote_form := NewerFormAbsent()
-in _merge_held(_empty()) end
-
 (* Reads the file from the store, and merges it *)
 fn _read (): void = $P.finish<read_answer>(store_read(), llam(answer) =>
   case+ answer of
-  | ~ReadNothing() => _merge_empty()
-  | ~ReadBackupNone() => _merge_empty()
-  | ~ReadBackupEmpty() => _merge_empty()
+  | ~ReadNothing() => _merge_held(_empty())
+  | ~ReadBackupNone() => _merge_held(_empty())
+  | ~ReadBackupEmpty() => _merge_held(_empty())
   | ~ReadFailed(kind, status) => _fail(kind, status)
   | ~ReadFile(owner, file, size) =>
     (case+ _hold(owner, file, size) of
      | ~NoHeld() => _fail(Damaged(), 0)
-     | ~Held(file_owner, bytes, n, names_at, books, devices) => let
-         val () = !_remote_form := !_held_form
-       in _merge_held(Held(file_owner, bytes, n, names_at, books, devices)) end))
+     | ~Held(file_owner, bytes, n, names_at, books, devices) => _merge_held(Held(file_owner, bytes, n, names_at, books, devices))))
 
 (* A sync begun: under way, with no try made yet *)
 fn _run_begin (): void = let
