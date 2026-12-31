@@ -883,23 +883,37 @@ implement lib_trash (index) =
         | Final() => ())
     end
 
-(* The book at index and everything stored for it, deleted *)
+(* What is stored for book id_high, id_low beside its record, deleted *)
+fn _delete_content (id_high: Int, id_low: Int): void = let
+  val () = _stored_delete(98, id_high, id_low)
+  val () = _stored_delete(99, id_high, id_low)
+  (* the annotations, and their CFIs (keyword: annotation-cfi), which stay with them where a newer Quire's record of them is
+     kept (keyword: newer form). A delete that fails is ignored, as _stored_delete's: it leaves bytes nothing reads *)
+  val () = $P.finish<record_change>(stored_record_delete(AnnotationsStored(id_high, id_low)), llam(change) =>
+    case+ change of
+    | RecordChanged() => _stored_delete(102, id_high, id_low)
+    | RecordLeftToNewer() => ()
+    | RecordNotChanged() => _stored_delete(102, id_high, id_low))
+  val () = _stored_delete(121, id_high, id_low)
+  val () = _stored_delete(104, id_high, id_low)
+  val () = _stored_delete(118, id_high, id_low)
+  (* the book's file is in both stores (keyword: outside-copy) *)
+in _delete_outside(98, id_high, id_low) end
+
+(* The book at index and everything stored for it, deleted: its record first, and the rest once the record is gone. One whose
+   record stays (a newer Quire's, or one that could not be read or deleted, which the save of the library then says) keeps
+   its file, its cover and its annotations too, and is in the Trash again at the next start (keyword: newer form) *)
 fn _delete_book {index:int} (index: int index): void =
   case+ lib_nums(index) of
   | ~$R.none() => ()
   | ~$R.some(nums) => let
-      val () = _stored_delete(98, nums.id_high, nums.id_low)
-      val () = _stored_delete(99, nums.id_high, nums.id_low)
-      (* the annotations, under both their keys (keyword: named key). Ignored, as _stored_delete's: a delete that fails
-         leaves bytes nothing reads *)
-      val () = $P.finish<$KV.kv_stored>(stored_record_delete(AnnotationsStored(nums.id_high, nums.id_low)), llam(stored) => kv_stored_free(stored))
-      (* the annotations' CFIs (keyword: annotation-cfi) *)
-      val () = _stored_delete(102, nums.id_high, nums.id_low)
-      val () = _stored_delete(121, nums.id_high, nums.id_low)
-      val () = _stored_delete(104, nums.id_high, nums.id_low)
-      val () = _stored_delete(118, nums.id_high, nums.id_low)
-      (* the book's file is in both stores (keyword: outside-copy) *)
-      val () = _delete_outside(98, nums.id_high, nums.id_low)
+      val id_high = nums.id_high
+      val id_low = nums.id_low
+      val () = $P.finish<book_deleted>(libstore_delete_book(id_high, id_low), llam(deleted) =>
+        case+ deleted of
+        | BookDeleted() => _delete_content(id_high, id_low)
+        | BookKeptForNewer() => newer_form_said(NewerBook())
+        | BookNotDeleted() => ())
     in _remove(index) end
 
 (* The index of the first book in the Trash from i on, or -1 *)
@@ -1059,12 +1073,21 @@ implement lib_ask_harm (harm) =
       | Accepted() => let
           val () = undo_close()
           val () = _empty_trash(lib_count())
-          (* and the files of the dictionaries in it: this is the one place
-             that deletes them (quire#628) *)
-          val () = _dictionary_files_delete(dict_trash_take())
           (* the records of the books gone are deleted *)
           val () = lib_save()
-        in $P.ret<reply>(Accepted()) end
+          val @(keys, saving) = dict_trash_take()
+        in
+          $P.and_then<record_change><reply>(saving, llam(change) => let
+            (* and the files of the dictionaries in it: this is the one place
+               that deletes them (quire#628), once no list stored has them
+               (keyword: newer form) *)
+            val () = (case+ change of
+              | RecordChanged() => _dictionary_files_delete(keys)
+              | RecordLeftToNewer() => dict_file_keys_free(keys)
+              | RecordNotChanged() => let
+                  val () = dict_file_keys_free(keys)
+                in save_failed() end)
+          in $P.ret<reply>(Accepted()) end) end
       | Declined() => $P.ret<reply>(Declined())) end
 
 (* Each book's key and the shelf it was on *)
@@ -2498,6 +2521,9 @@ fn _book_saved {x:bookx} (id_high: Int, id_low: Int, sent: book_image(x), previo
   | ~BookRefused(why) => let
       val () = _shadow_unsend(id_high, id_low, sent, previous)
     in _record_refused(why) end
+  | ~BookLeftToNewer() => let
+      val () = _shadow_unsend(id_high, id_low, sent, previous)
+    in newer_form_said(NewerBook()) end
   | ~BookNotSaved() => let
       val () = _shadow_unsend(id_high, id_low, sent, previous)
     in _save_failed() end
@@ -2519,6 +2545,7 @@ fun _delete_all {count:nat} .<count>. (gone: ids(count)): void =
       val () = $P.finish<book_deleted>(deleting, llam(deleted) =>
         case+ deleted of
         | BookDeleted() => let val () = _place_cfi_forget(id_high, id_low) in _shadow_forget(id_high, id_low) end
+        | BookKeptForNewer() => newer_form_said(NewerBook())
         | BookNotDeleted() => _save_failed())
     in _delete_all(rest) end
 

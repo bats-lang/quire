@@ -576,6 +576,8 @@ fn _host (): host = if $BAPP.is_native_platform() then InApp() else InBrowser()
   | PartNotRead
   | StorageFull
   | RecordFromNewerQuire
+  (* what a newer Quire wrote is read, and what this one would write of it is not (keyword: newer form, quire#1632) *)
+  | KeptForNewerQuire
   | RecordDamaged
   | RecordNotQuires
   | BooksNotRead
@@ -626,6 +628,7 @@ fn _host (): host = if $BAPP.is_native_platform() then InApp() else InBrowser()
   | OtherChapterOrReplace
   | ChooseAnotherFile
   | UpdateQuire
+  | ReopenOrUpdate
   | FreeSpace
   | OpenAgain
   | ReopenForNewFile
@@ -657,6 +660,7 @@ fn remedy_of (failed: failure): remedy =
   | PartNotRead() => OtherChapterOrReplace()
   | StorageFull() => FreeSpace()
   | RecordFromNewerQuire() => UpdateQuire()
+  | KeptForNewerQuire() => ReopenOrUpdate()
   | RecordDamaged() => RestoreBackup()
   | RecordNotQuires() => RestoreBackup()
   | BooksNotRead() => RestoreBackup()
@@ -727,6 +731,7 @@ fn detail_source_of (failed: failure): detail_source =
   | PartNotRead() => FromFailureAlone()
   | StorageFull() => FromFailureAlone()
   | RecordFromNewerQuire() => FromRecordNotes()
+  | KeptForNewerQuire() => FromFailureAlone()
   | RecordDamaged() => FromRecordNotes()
   | RecordNotQuires() => FromRecordNotes()
   | BooksNotRead() => FromRecordNotes()
@@ -766,6 +771,7 @@ fn _failure_name (failed: failure): [n:pos | n < 64] string n =
   | PartNotRead() => "PartNotRead"
   | StorageFull() => "StorageFull"
   | RecordFromNewerQuire() => "RecordFromNewerQuire"
+  | KeptForNewerQuire() => "KeptForNewerQuire"
   | RecordDamaged() => "RecordDamaged"
   | RecordNotQuires() => "RecordNotQuires"
   | BooksNotRead() => "BooksNotRead"
@@ -858,6 +864,7 @@ fn _what_put {l:agz}{at:nat | at <= 512}
     | InBrowser() => _put_text(out, 512, at, "Quire could not save your changes: the browser's storage may be full")
     | InApp() => _put_text(out, 512, at, "Quire could not save your changes: the device's storage may be full"))
   | RecordFromNewerQuire() => _put_text(out, 512, at, "A book's stored record was written by a newer Quire, so changes to it are not saved")
+  | KeptForNewerQuire() => _put_text(out, 512, at, "A newer Quire wrote some of what is stored here, so this one reads it and does not change it: what you change of it here is not saved")
   | RecordDamaged() => _put_text(out, 512, at, "A book's stored record is damaged, so changes to it are not saved and your other books are saved")
   | RecordNotQuires() => _put_text(out, 512, at, "A book's stored record is not one Quire wrote, so changes to it are not saved")
   | BooksNotRead() => _put_text(out, 512, at, "Some books in your library could not be read, so they are left as they are and not shown")
@@ -918,6 +925,7 @@ fn _remedy_put {l:agz}{at:nat | at <= 512}
   | OtherChapterOrReplace() => _put_text(out, 512, at, ". Choose another chapter in the contents, or import the book again and choose Replace.")
   | ChooseAnotherFile() => _put_text(out, 512, at, ". Choose another file, or get the book again from where you had it.")
   | UpdateQuire() => _put_text(out, 512, at, ". Update Quire.")
+  | ReopenOrUpdate() => _put_text(out, 512, at, ". Reopen Quire to get the newer one, or update it.")
   | FreeSpace() =>
     (case+ where_ of
     | InBrowser() => _put_text(out, 512, at, ". Free some space in the browser and try again.")
@@ -945,6 +953,7 @@ fn _reopens (next: remedy): bool =
   | OtherChapterOrReplace() => false
   | ChooseAnotherFile() => false
   | UpdateQuire() => false
+  | ReopenOrUpdate() => true
   | FreeSpace() => false
   | OpenAgain() => false
   | ReopenForNewFile() => true

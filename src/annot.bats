@@ -616,7 +616,8 @@ fun _cfi_serialize {l:agz}{arena:addr}{n:int}{entry_count,count:nat}{position:na
 fn _cfi_key (letter_book_high: int, letter_book_low: int): [l:agz] $A.arr(byte, l, 15) = lib_key(102, letter_book_high, letter_book_low)
 
 (* The CFIs of the book's annotations written under its "f" key (none are written while none are held); an entry of an
-   annotation that is not among them is not written *)
+   annotation that is not among them is not written, so none is written while a newer Quire's record of the annotations is
+   kept, of which some may not be known here (keyword: newer form) *)
 fn _cfi_store {count:nat | count <= ANNOTATIONS_MAX} (id_high: int, id_low: int, annotations: !annotations(count), count: int count): void = let
   val cell = _cfi_take()
   val+ @CfiCell(list) = cell
@@ -637,9 +638,7 @@ in
         val () = _cfi_put(cell)
         val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
         val @(used, rest) = $A.borrow_split<byte>(out_frozen, out_bytes, used_len)
-        val @(key_frozen, key_bytes) = $A.freeze<byte>(_cfi_key(id_high, id_low))
-        val () = kv_save_checked($KV.kv_put(key_bytes, 15, used, used_len))
-        val () = release_bytes(key_frozen, key_bytes)
+        val () = stored_beside_put(AnnotationsStored(id_high, id_low), _cfi_key(id_high, id_low), used, used_len)
         val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
         val () = $A.drop<byte>(out_frozen, out_bytes)
       in piece_free(owner, $A.thaw<byte>(out_frozen)) end)

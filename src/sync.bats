@@ -374,7 +374,7 @@ fn _store_save (): void =
 fn _store_forget (): void = let
   (* checked as a save: a delete that failed would bring the store
      back next run, with the credentials the reader asked to forget *)
-  val () = kv_save_checked(stored_record_delete(SyncStoreStored()))
+  val () = record_change_end(stored_record_delete(SyncStoreStored()))
   val @(webdav_frozen, webdav_bytes) = $A.freeze<byte>(_webdav_key())
   val () = kv_save_checked($KV.kv_delete(webdav_bytes, 11))
   val () = release_bytes(webdav_frozen, webdav_bytes)
@@ -2617,6 +2617,11 @@ in
   else @(false, spans, next)
 end
 
+(* The form of the sync file last held, by its "quire" member, and of the one read, which is kept while the merge is made
+   and held: a file of names is merged here and not written over (keyword: newer form) *)
+val _held_form = ref<newer_form>(NewerFormAbsent())
+val _remote_form = ref<newer_form>(NewerFormAbsent())
+
 (* The members of a sync file's object from position, to its closing
    brace: whether it is one ("quire" 1 or 2), where its collections are, its
    books and devices *)
@@ -2638,6 +2643,8 @@ in
       if value_at >= n then @(false, names_at, books, devices)
     else if jr_key_is(key, key_len, "quire") then let
       val @(is_int, version, stop) = jr_int(file, n, value_at)
+      val form = (if is_int then newer_form_of_file(version) else NewerFormAbsent()): newer_form
+      val () = !_held_form := form
     in _top(file, n, stop, key, (if is_int then file_format_known(version) else false), names_at, books, devices) end
     else if jr_key_is(key, key_len, "collections") then
       (if jr_is(file, n, value_at, 91) then _top(file, n, jr_skip(file, n, value_at), key, quire, value_at, books, devices)
@@ -2664,6 +2671,7 @@ in
   if start >= n then let val () = piece_free(owner, file) in NoHeld() end
   else if ~jr_is(file, n, start, 123) then let val () = piece_free(owner, file) in NoHeld() end
   else let
+    val () = !_held_form := NewerFormAbsent()
     val key = $A.alloc<byte>(16)
     val @(whole, names_at, books, devices) = _top(file, n, start + 1, key, false, ~1, SpansNil(), SpansNil())
     val () = $A.free<byte>(key)
@@ -2923,8 +2931,12 @@ in _round_settle(RoundEnded()) end
 fn _fail (result: sync_result, status: Int): void = _end(result, status)
 
 fn _done (): void = let
-  (* this device's number is its own once the file has it *)
-  val () = (if !_device <= 0 then !_device := !_device_now else ())
+  val () = (case+ !_remote_form of
+    (* the file was not written, so it does not have this device's number: none is taken; and it is said last, over what the
+       merge had to say (keyword: newer form) *)
+    | NewerFormPresent() => newer_form_said(NewerSyncFile())
+    (* this device's number is its own once the file has it *)
+    | NewerFormAbsent() => (if !_device <= 0 then !_device := !_device_now else ()))
 in _end(Synced(), 0) end
 
 (* ============================================================
@@ -3249,7 +3261,7 @@ fn _take (): void =
 (* Writes the file made (held in _written) to the store: taken here
    once it is written; on a conflict (another device wrote it since it
    was read), read and merged again, up to TRIES times *)
-fn _write (): void =
+fn _write_file (): void =
   case+ _held_swap(_written, NoHeld()) of
   | ~NoHeld() => _fail(NoMemory(), 0)
   | ~Held(owner, file, n, names_at, books, devices) => let
@@ -3265,6 +3277,13 @@ fn _write (): void =
       val () = $A.drop<byte>(file_frozen, file_bytes)
       val file = $A.thaw<byte>(file_frozen)
     in _held_free(_held_swap(_written, Held(owner, file, n, names_at, books, devices))) end
+
+(* The merge written, or only taken here: the file made has numbers and none of the names it does not know, so one that a
+   newer Quire wrote stays as it is, whatever this device has that it lacks (keyword: newer form) *)
+fn _write (): void =
+  case+ !_remote_form of
+  | NewerFormPresent() => _take()
+  | NewerFormAbsent() => _write_file()
 
 (* This device's number when it has none: the minute, or the next one
    free in the file *)
@@ -3569,17 +3588,24 @@ fn _merge_held (file: held): void =
       val () = _held_free(_held_swap(_remote, Held(owner, bytes, n, names_at, books, devices)))
     in _merge() end
 
+(* No file is there yet: this device's is merged with an empty one *)
+fn _merge_empty (): void = let
+  val () = !_remote_form := NewerFormAbsent()
+in _merge_held(_empty()) end
+
 (* Reads the file from the store, and merges it *)
 fn _read (): void = $P.finish<read_answer>(store_read(), llam(answer) =>
   case+ answer of
-  | ~ReadNothing() => _merge_held(_empty())
-  | ~ReadBackupNone() => _merge_held(_empty())
-  | ~ReadBackupEmpty() => _merge_held(_empty())
+  | ~ReadNothing() => _merge_empty()
+  | ~ReadBackupNone() => _merge_empty()
+  | ~ReadBackupEmpty() => _merge_empty()
   | ~ReadFailed(kind, status) => _fail(kind, status)
   | ~ReadFile(owner, file, size) =>
     (case+ _hold(owner, file, size) of
      | ~NoHeld() => _fail(Damaged(), 0)
-     | ~Held(file_owner, bytes, n, names_at, books, devices) => _merge_held(Held(file_owner, bytes, n, names_at, books, devices))))
+     | ~Held(file_owner, bytes, n, names_at, books, devices) => let
+         val () = !_remote_form := !_held_form
+       in _merge_held(Held(file_owner, bytes, n, names_at, books, devices)) end))
 
 (* A sync begun: under way, with no try made yet *)
 fn _run_begin (): void = let

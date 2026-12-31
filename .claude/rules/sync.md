@@ -34,6 +34,9 @@ backup.
   sync changes nothing here. It runs when the app opens, when a book is opened,
   when the page is hidden, and from Sync now (`LSync`, `sync-screen`; Turn off
   goes through Undo).
+* **A file of version 2 is merged in and not uploaded** (keyword: newer form, quire#1632): it is written by names, some
+  of which this version does not know, so a write in version 1 would lose them. This device takes the merge, uploads
+  nothing and says it once (`KeptForNewerQuire`); the file keeps its bytes until every device has a newer Quire.
 * The Settings row says sync's state in short (`sync_summary_show`: "Off",
   "WebDAV · synced 2 min ago", or how the last sync failed). The screen (#331)
   is a status card, then "Sync with": a row per service (`sync_service`) with a

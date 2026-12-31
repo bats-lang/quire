@@ -61,6 +61,7 @@ staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 
 (* How a removal ended, for the caller that waits on it *)
 implement $P.dispose<settled>(_) = ()
+implement $P.dispose<record_change>(_) = ()
 
 (* The most dictionaries kept *)
 #define MOST_DICTIONARIES 64
@@ -393,16 +394,19 @@ fun _write_entries {l:agz}{n:nat}{count:nat}{at:nat | at + ENTRY_MOST * count <=
     in stop end
 
 (* Stores the list (with the dictionaries whose removal can still be
-   undone) under "dicts" *)
-fn _save (): void = let
+   undone) under "dicts". A list that is not to be stored (one that could
+   not be read is said when it is) is answered as one that is *)
+fn _save_answered (): $P.promise(record_change, $P.Chained) = let
   val+ ~DictCell(list, next_id) = _dicts_take()
   val+ ~TrashCell(pending) = _trash_take()
   val total = _dicts_count(list) + _dicts_count(pending)
   val size = 12 + ENTRY_MOST * total
 in
-  if size > 1048576 then let
+  (* the most a stored record is (stored_record_save) *)
+  if size > 1048000 then let
     val () = _trash_put(TrashCell(pending))
-  in _dicts_put(DictCell(list, next_id)) end
+    val () = _dicts_put(DictCell(list, next_id))
+  in $P.ret<record_change>(RecordChanged()) end
   else let
     val out = $A.alloc<byte>(size)
     val () = $A.write_text(out, 0, $A.text_lit("QDC1"), 4)
@@ -415,10 +419,15 @@ in
     val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
     val @(used, rest) = $A.borrow_split<byte>(out_frozen, out_bytes, stop)
     (* never over a list that could not be read *)
-    val () = (if storage_savable(DictionariesRecord()) then stored_record_put(DictionariesStored(), used, stop) else ())
+    val saving = (if storage_savable(DictionariesRecord()) then stored_record_save(DictionariesStored(), used, stop)
+      else $P.ret<record_change>(RecordChanged())): $P.promise(record_change, $P.Chained)
     val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
-  in release_bytes(out_frozen, out_bytes) end
+    val () = release_bytes(out_frozen, out_bytes)
+  in saving end
 end
+
+(* The same, for a save nothing waits for *)
+fn _save (): void = record_change_end(_save_answered())
 
 (* A "dicts" record's version: "QDC1", an entry's form and state in one byte of numbers (the files', plus 4 times the
    state's), or "QDC2", read and not yet written, the state's name and the files' (each a u8 length and its bytes) in
@@ -1468,18 +1477,30 @@ fun _file_keys_of {count:nat}{keys:nat} .<count>. (list: !dicts(count), found: d
       prval () = fold@(list)
     in all end
 
+fun _file_keys_free {count:nat} .<count>. (keys: dict_file_keys(count)): void =
+  case+ keys of
+  | ~DictFileKeysNil() => ()
+  | ~DictFileKeysCons(key, rest) => let
+      val () = $A.free<byte>(key)
+    in _file_keys_free(rest) end
+
+#pub fn dict_file_keys_free {count:nat} (keys: dict_file_keys(count)): void
+
+implement dict_file_keys_free (keys) = _file_keys_free(keys)
+
 (* The Trash's dictionaries taken out of it, and stored so: the keys of
-   their files are what is handed over, for the caller to delete. This
-   deletes no file itself *)
-#pub fn dict_trash_take (): [count:nat] dict_file_keys(count)
+   their files are what is handed over, for the caller to delete once the
+   list is stored without them (a newer Quire's list, which is kept, still
+   has them, keyword: newer form). This deletes no file itself *)
+#pub fn dict_trash_take (): [count:nat] @(dict_file_keys(count), $P.promise(record_change, $P.Chained))
 
 implement dict_trash_take () = let
   val+ ~TrashCell(removed) = _trash_take()
   val keys = _file_keys_of(removed, DictFileKeysNil())
   val () = _dicts_free(removed)
   val () = _trash_put(TrashCell(DictsNil()))
-  val () = _save()
-in keys end
+  val saving = _save_answered()
+in @(keys, saving) end
 
 (* Dictionary id put back at index *)
 fn _restore (id: int, index: int): void = let

@@ -359,8 +359,9 @@ implement book_names_kept {l}{n} (names, n, unchanged) =
      what is kept of a book not here     "unimported/<id>"    "QO2\n"           "o<id>"
 
    A save that writes the form with names writes the key of names alone, and leaves the other as it was: the older app goes on
-   with what it last knew. A save of the form of before names (this version's) takes the key of names away in the same step,
-   and a record deleted is deleted under both. These keys and numbers never change *)
+   with what it last knew. This version, which writes the form of before names, writes and deletes neither where the form with
+   names is, nor a book's record or a sync file of 2, and says so (named_record.bats, keyword: newer form). These keys and
+   numbers never change *)
 #pub datavtype stored_record =
   | SettingsStored of () | DictionariesStored of () | SyncStoreStored of () | LastSyncStored of ()
   | AnnotationsStored of (int, int)  (* the book's id *)
