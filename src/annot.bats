@@ -25,6 +25,7 @@ staload "modal.sats"
 staload "undo.sats"
 staload "library.sats"
 staload "stored_key.sats"
+staload "named_record.sats"
 staload "toc.sats"
 staload "locator.sats"
 staload "jsonio.sats"
@@ -644,9 +645,7 @@ in
       in piece_free(owner, $A.thaw<byte>(out_frozen)) end)
 end
 
-fn _key (): [l:agz] $A.arr(byte, l, 15) = lib_key(97, !_book_id_high, !_book_id_low)
-
-(* Stores annotations and deletions under the key of book id_high,
+(* Stores annotations and deletions as the record of book id_high,
    id_low *)
 fn _store {count:nat | count <= ANNOTATIONS_MAX}{tomb_count:nat} (id_high: int, id_low: int, annotations: !annotations(count), count: int count, tombs: !tombs(tomb_count)): void =
   (* never over annotations that could not be read *)
@@ -667,9 +666,7 @@ in
       val used_len = _serialize(out, 8 + 12 * kept_count, annotations)
       val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
       val @(used, rest) = $A.borrow_split<byte>(out_frozen, out_bytes, used_len)
-      val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-      val () = kv_save_checked($KV.kv_put(key_bytes, 15, used, used_len))
-      val () = release_bytes(key_frozen, key_bytes)
+      val () = stored_record_put(AnnotationsStored(id_high, id_low), used, used_len)
       val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
       val () = $A.drop<byte>(out_frozen, out_bytes)
       val () = piece_free(owner, $A.thaw<byte>(out_frozen))
@@ -950,11 +947,8 @@ implement annot_load (id_high, id_low) = let
   val () = !_book_open := false
   val () = _put(AnnotationsCell(annotations_nil(), 0))
   val () = _tombs_put(TombsNil())
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(_key())
-  val loaded = $KV.kv_get(key_bytes, 15)
-  val () = release_bytes(key_frozen, key_bytes)
-  val first = $P.and_then<$KV.kv_lookup><int>(loaded, llam(found) =>
-    case+ kv_lookup_content(found) of
+  val first = $P.and_then<stored_content><int>(stored_record_content(AnnotationsStored(id_high, id_low)), llam(found) =>
+    case+ found of
     | ~NoStoredContent() => let
         val () = (if !_book_id_high = id_high then (if !_book_id_low = id_low then !_book_open := true else ()) else ())
       in $P.ret<int>(0) end
@@ -1094,13 +1088,9 @@ fun _relocate {count:nat}{built_count:nat}{tomb_count:nat | built_count + count 
    record has none or could not be read, which is kept as it is) *)
 #pub fn annot_reanchor (id_high: Int, id_low: Int, map: chapter_map): $P.promise(int, $P.Chained)
 
-implement annot_reanchor (id_high, id_low, map) = let
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-  val loaded = $KV.kv_get(key_bytes, 15)
-  val () = release_bytes(key_frozen, key_bytes)
-in
-  $P.and_then<$KV.kv_lookup><int>(loaded, llam(found) =>
-    case+ kv_lookup_content(found) of
+implement annot_reanchor (id_high, id_low, map) =
+  $P.and_then<stored_content><int>(stored_record_content(AnnotationsStored(id_high, id_low)), llam(found) =>
+    case+ found of
     | ~NoStoredContent() => let
         val () = chapter_map_free(map)
       in $P.ret<int>(0) end
@@ -1120,7 +1110,6 @@ in
         val () = annotations_free(relocated)
         val () = _tombs_free(relocated_tombs)
       in $P.ret<int>(moved) end)
-end
 
 (* The chapter the reader is in (from 0) *)
 fn _chapter (): [chapter:nat] int chapter =

@@ -39,7 +39,7 @@ datasort absent =
 datasort rx =
   | rx_mk of (int, int, gvals, extras, absent)
 
-stadef READER = 1
+stadef READER = 2
 
 datasort pchunks =
   | pnil of ()

@@ -336,6 +336,65 @@ implement book_names_kept {l}{n} (names, n, unchanged) =
     val () = $A.free<byte>(out)
   in @(copy, kept) end
 
+(* Where the forms with names are stored, and what keeps an older Quire off them (quire#1632, quire#1633, keyword: named
+   key). This version reads a name and does not write one yet. An app of before that knows no names: it would take a name's
+   bytes for numbers, or for nothing stored, and save over them. So a form with names is where that app refuses it, or where
+   it does not look.
+
+   Refused, by a gate that app has. Each gate's value with names is 2, where it was 1, and this version reads both:
+   - a book's record ("library/book/<id>") with a name in it: its format version and its least version (its bytes 5 and 6;
+     READER, record.bats). That app says a newer Quire wrote it, and leaves it as it is;
+   - the sync file and the backup: their "quire" member, which stays their first (file_format_known). That app says it cannot
+     read the file, and neither merges it, restores of it, nor writes over it.
+
+   Not seen, under a key of its own, for a record that has no gate. This version reads the key of names first, and the one of
+   before names only when there is nothing under it (named_record.bats). <id> is the book's 14 digits, as lib_key has them:
+
+     the record                          with names           its first bytes   before names
+     the settings                        "settings"           a JSON object     "set"
+     the dictionaries                    "dictionaries"       "QDC2"            "dicts"
+     the store sync was set to           "sync-store"         "QS3\n"           "sync"
+     how the last sync ended             "sync-last"          "QS2\n"           "sync-state"
+     a book's annotations                "annotations/<id>"   "QA4\n"           "a<id>"
+     what is kept of a book not here     "unimported/<id>"    "QO2\n"           "o<id>"
+
+   A save that writes the form with names writes the key of names alone, and leaves the other as it was: the older app goes on
+   with what it last knew. A save of the form of before names (this version's) takes the key of names away in the same step,
+   and a record deleted is deleted under both. These keys and numbers never change *)
+#pub datavtype stored_record =
+  | SettingsStored of () | DictionariesStored of () | SyncStoreStored of () | LastSyncStored of ()
+  | AnnotationsStored of (int, int)  (* the book's id *)
+  | UnimportedStored of (int, int)
+
+#pub fn stored_record_free (record: stored_record): void
+
+implement stored_record_free (record) =
+  case+ record of
+  | ~SettingsStored() => () | ~DictionariesStored() => () | ~SyncStoreStored() => () | ~LastSyncStored() => ()
+  | ~AnnotationsStored(_, _) => () | ~UnimportedStored(_, _) => ()
+
+(* A key, or what a book's key begins with *)
+#pub typedef key_text = [text_len:pos | text_len <= 16] string text_len
+
+#pub fn named_key_text (record: !stored_record): key_text
+
+implement named_key_text (record) =
+  case+ record of
+  | SettingsStored() => "settings" | DictionariesStored() => "dictionaries" | SyncStoreStored() => "sync-store"
+  | LastSyncStored() => "sync-last" | AnnotationsStored(_, _) => "annotations/" | UnimportedStored(_, _) => "unimported/"
+
+#pub fn numbered_key_text (record: !stored_record): key_text
+
+implement numbered_key_text (record) =
+  case+ record of
+  | SettingsStored() => "set" | DictionariesStored() => "dicts" | SyncStoreStored() => "sync"
+  | LastSyncStored() => "sync-state" | AnnotationsStored(_, _) => "a" | UnimportedStored(_, _) => "o"
+
+(* Whether this version reads a sync file or a backup whose "quire" member is this number: 1, before names, or 2, with them *)
+#pub fn file_format_known (number: int): bool
+
+implement file_format_known (number) = if number = 1 then true else number = 2
+
 $UNITTEST.run begin
 
 fun _copy_name {l:agz}{name_len:nat | name_len <= CHOICE_NAME_MAX}{i:nat | i <= name_len} .<name_len - i>.
@@ -552,5 +611,34 @@ fn test_no_name_is_left_when_every_choice_changed (): bool = let
   val @(kept, kept_len) = book_names_kept(exact, n, @{ shelf = false, cover = false, title = false, author = false })
   val () = $A.free<byte>(kept)
 in kept_len = 0 end
+
+(* The keys and the files' numbers, written out here a second time so that none changes unseen *)
+
+fun _same_from {text_len:nat}{i:nat | i <= text_len} .<text_len - i>. (text: string text_len, wanted: string text_len, text_len: int text_len, i: int i): bool =
+  if i >= text_len then true
+  else if char2int0(string_get_at(text, i)) <> char2int0(string_get_at(wanted, i)) then false
+  else _same_from(text, wanted, text_len, i + 1)
+
+fn _same_text (text: key_text, wanted: key_text): bool = let
+  val text_len = g1u2i(string1_length(text))
+  val wanted_len = g1u2i(string1_length(wanted))
+in if text_len <> wanted_len then false else _same_from(text, wanted, text_len, 0) end
+
+fn _keys_are (record: stored_record, named: key_text, numbered: key_text): bool = let
+  val same = (if _same_text(named_key_text(record), named) then _same_text(numbered_key_text(record), numbered) else false): bool
+  val () = stored_record_free(record)
+in same end
+
+fn test_record_keys (): bool =
+  _keys_are(SettingsStored(), "settings", "set")
+  && _keys_are(DictionariesStored(), "dictionaries", "dicts")
+  && _keys_are(SyncStoreStored(), "sync-store", "sync")
+  && _keys_are(LastSyncStored(), "sync-last", "sync-state")
+  && _keys_are(AnnotationsStored(1, 2), "annotations/", "a")
+  && _keys_are(UnimportedStored(1, 2), "unimported/", "o")
+  && ~_keys_are(SettingsStored(), "settingz", "set")
+
+fn test_file_formats_known (): bool =
+  file_format_known(1) && file_format_known(2) && ~file_format_known(0) && ~file_format_known(3)
 
 end

@@ -44,6 +44,7 @@ staload "undo.sats"
 staload "book.sats"
 staload "mem.sats"
 staload "stored_key.sats"
+staload "named_record.sats"
 staload "jsonio.sats"
 staload "app.sats"
 staload "stardict.sats"
@@ -413,11 +414,8 @@ in
     val () = _dicts_put(DictCell(list, next_id))
     val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
     val @(used, rest) = $A.borrow_split<byte>(out_frozen, out_bytes, stop)
-    val @(key, key_len) = _id_bytes("dicts")
-    val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
     (* never over a list that could not be read *)
-    val () = (if storage_savable(DictionariesRecord()) then kv_save_checked($KV.kv_put(key_bytes, key_len, used, stop)) else ())
-    val () = release_bytes(key_frozen, key_bytes)
+    val () = (if storage_savable(DictionariesRecord()) then stored_record_put(DictionariesStored(), used, stop) else ())
     val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
   in release_bytes(out_frozen, out_bytes) end
 end
@@ -521,17 +519,12 @@ in
   in _trash_put(TrashCell(removed)) end
 end
 
-(* Reads the dictionaries stored under "dicts" *)
+(* Reads the dictionaries stored *)
 #pub fn dict_load (): $P.promise(int, $P.Chained)
 
-implement dict_load () = let
-  val @(key, key_len) = _id_bytes("dicts")
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val stored = $KV.kv_get(key_bytes, key_len)
-  val () = release_bytes(key_frozen, key_bytes)
-in
-  $P.and_then<$KV.kv_lookup><int>(stored, llam(found) =>
-    case+ kv_lookup_bytes(found) of
+implement dict_load () =
+  $P.and_then<stored_bytes><int>(stored_record_bytes(DictionariesStored()), llam(found) =>
+    case+ found of
     | ~NothingStored() => $P.ret<int>(0)
     | ~StoredUnreadable() => let val () = storage_unreadable(DictionariesRecord()) in $P.ret<int>(0) end
     | ~StoredBytes(data, n) =>
@@ -545,7 +538,6 @@ in
         val () = $A.free<byte>(data)
         val () = storage_unreadable(DictionariesRecord())
       in $P.ret<int>(0) end)
-end
 
 (* ============================================================
    The open dictionary: its files, as the JS side holds them

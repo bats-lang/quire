@@ -40,7 +40,7 @@ so a change to one book writes one book's bytes and a record damaged in one plac
 costs that record's damaged part and nothing else.
 
 **The format** is `QREC`, a kind (book, index), the version of the format that wrote
-it (1) and the least version that can read it (1, the reader's `READER`), then chunks
+it (1) and the least version that can read it (1; the reader's `READER` is 2, keyword: named key), then chunks
 as PNG has them: a u32le length under 2 to the 20, a 4-byte tag, the data and a CRC-32
 (IEEE, 0xEDB88320) as its low 16 bits and then its high 16 bits, little endian, over
 the tag and the data; the last chunk is `IEND`. A record is a set of groups, one chunk

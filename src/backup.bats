@@ -18,7 +18,7 @@ staload "modal.sats"
 staload "version.sats"
 staload "book.sats"
 staload "library.sats"
-staload "stored_key.sats"
+staload "named_record.sats"
 staload "settings.sats"
 staload "choices.sats"
 staload "record_choices.sats"
@@ -755,13 +755,9 @@ fun _export_books {book_index,count:nat | book_index <= count} .<count - book_in
         val book_low = numbers.id_low
       in
         (* the book's CFIs are read first: its annotations carry them (keyword: annotation-cfi) *)
-        $P.finish<int>(annot_cfi_load(book_high, book_low), llam(_) => let
-          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, book_high, book_low))
-          val pending = $KV.kv_get(key_bytes, 15)
-          val () = release_bytes(key_frozen, key_bytes)
-        in
-        $P.finish<$KV.kv_lookup>(pending, llam(found) =>
-          case+ kv_lookup_content(found) of
+        $P.finish<int>(annot_cfi_load(book_high, book_low), llam(_) =>
+        $P.finish<stored_content>(stored_record_content(AnnotationsStored(book_high, book_low)), llam(found) =>
+          case+ found of
           | ~NoStoredContent() => let
               val () = _push(_text_chunk("[]"))
               val () = annot_cfi_forget(book_high, book_low)
@@ -788,8 +784,7 @@ fun _export_books {book_index,count:nat | book_index <= count} .<count - book_in
                     | ~JChunk(annotations_owner, annotations_bytes, annotations_len) =>
                       _push(JChunk(annotations_owner, annotations_bytes, annotations_len)))
                 in _export_books(book_index + 1, count, false, sink) end
-            end)
-        end)
+            end))
       end)
 
 (* Starts making the backup, into sink *)
@@ -1095,14 +1090,11 @@ end
 
 implement backup_claim_read (id_high, id_low) = let
   val () = _claims_set(ClaimsCons(id_high, id_low, ClaimNone(), _claims_swap(ClaimsNil())))
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-  val pending = $KV.kv_get(key_bytes, 15)
-  val () = release_bytes(key_frozen, key_bytes)
 in
-  $P.and_then<$KV.kv_lookup><backup_claim>(pending, llam(found) => let
+  $P.and_then<stored_bytes><backup_claim>(stored_record_bytes(UnimportedStored(id_high, id_low)), llam(found) => let
     val @(out, rest) = _claims_out(_claims_swap(ClaimsNil()), id_high, id_low)
     val () = _claims_set(rest)
-    val read = (case+ kv_lookup_bytes(found) of
+    val read = (case+ found of
       | ~NothingStored() => ClaimNone()
       (* kept, claimed on a later import: nothing is lost by waiting *)
       | ~StoredUnreadable() => ClaimNone()
@@ -1134,9 +1126,7 @@ implement backup_orphan_put (id_high, id_low, numbers, place_cfi, place_cfi_len)
   val () = _orphan_write(record, numbers, 0)
   val () = _orphan_cfi_write(record, place_cfi, place_cfi_len, 0)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
-  val () = kv_save_checked($KV.kv_put(key_bytes, 15, record_bytes, 4 + 4 * RECORD_NUMBERS + place_cfi_len))
-  val () = release_bytes(key_frozen, key_bytes)
+  val () = stored_record_put(UnimportedStored(id_high, id_low), record_bytes, 4 + 4 * RECORD_NUMBERS + place_cfi_len)
   (* a read of it already pending does not see it: given to that read (keyword: claim-before-add) *)
   val () = _claims_set(_claims_written(_claims_swap(ClaimsNil()), id_high, id_low, numbers, place_cfi, place_cfi_len))
 in release_bytes(record_frozen, record_bytes) end
@@ -1216,12 +1206,10 @@ implement backup_claim_take (book_index, id_high, id_low, claim) =
       val () = lib_save()
     in
       (* a record whose shelf is not known stays, for the Quire that knows it (keyword: stored choice) *)
-      if shelf_not_known then notice_say(BookChoiceNotKnown()) else let
-      val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
+      if shelf_not_known then notice_say(BookChoiceNotKnown())
       (* ignored: a record not deleted is applied again only if the
          book is imported again, which is harmless *)
-      val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
-      in release_bytes(key_frozen, key_bytes) end
+      else $P.finish<$KV.kv_stored>(stored_record_delete(UnimportedStored(id_high, id_low)), llam(stored) => kv_stored_free(stored))
     end
 
 (* ============================================================
@@ -1688,7 +1676,7 @@ in
 end
 
 (* The backup's members from position: whether it is one (its "quire"
-   is 1), the books put back, and the sort order *)
+   is 1 or 2), the books put back, and the sort order *)
 fun _top_members {l,key_loc,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES),
    numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), map: !$A.arr(Int, map_loc, MAP_SIZE), quire: bool, books: int, sort: sort_order)
@@ -1708,7 +1696,7 @@ in
     else if jr_key_is(key, key_len, "quire") then let
       val @(is_int, version, stop) = jr_int(buf, n, value_start)
     in
-      if is_int then _top_members(buf, n, stop, key, numbers, map, version = 1, books, sort)
+      if is_int then _top_members(buf, n, stop, key, numbers, map, file_format_known(version), books, sort)
       else _top_members(buf, n, jr_skip(buf, n, value_start), key, numbers, map, false, books, sort)
     end
     else if ~quire then @(false, books, sort)

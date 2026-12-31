@@ -25,6 +25,7 @@ staload "undo.sats"
 staload "book.sats"
 staload "library.sats"
 staload "stored_key.sats"
+staload "named_record.sats"
 staload "annot.sats"
 staload "wordsjson.sats"
 staload "wordstore.sats"
@@ -208,11 +209,6 @@ fn _choice_of_record {l:agz}{n:pos} (record: !$A.arr(byte, l, n), n: int n): sto
     | ~NotKnown(_) => StoreNotKnown()
   end
 
-fn _choice_key (): [l:agz] $A.arr(byte, l, 4) = let
-  val key = $A.alloc<byte>(4)
-  val () = $A.write_text(key, 0, $A.text_lit("sync"), 4)
-in key end
-
 fn _webdav_key (): [l:agz] $A.arr(byte, l, 11) = let
   val key = $A.alloc<byte>(11)
   val () = $A.write_text(key, 0, $A.text_lit("sync-webdav"), 11)
@@ -276,11 +272,6 @@ fn _store_kind_is_dropbox (): bool = case+ _store_kind() of DropboxKind() => tru
 (* Whether the store is the Fastmail one *)
 fn _store_kind_is_fastmail (): bool = case+ _store_kind() of FastmailKind() => true | DropboxKind() => false | AndroidKind() => false | WebDavKind() => false | BackupKind() => false | NoStoreKind() => false
 
-fn _state_key (): [l:agz] $A.arr(byte, l, 10) = let
-  val key = $A.alloc<byte>(10)
-  val () = $A.write_text(key, 0, $A.text_lit("sync-state"), 10)
-in key end
-
 (* source[0, count) at out[position, position + count) *)
 fun _put_bytes {source_loc,out_loc:agz}{owner:addr}{source_size:nat}{count:nat | count <= source_size}{out_size:nat}{position:nat | position + count <= out_size}{j:nat | j <= count} .<count - j>.
   (source: !$A.arr(byte, source_loc, source_size), count: int count, out: !$A.arrx(byte, out_loc, out_size, owner), position: int position, j: int j): void =
@@ -297,9 +288,7 @@ fn _choice_save (kind: store_kind): void = let
   val () = $A.write_byte(choice, 4, store_kind_number(kind))
   val () = !_store_not_known := false
   val @(choice_frozen, choice_bytes) = $A.freeze<byte>(choice)
-  val @(choice_key_frozen, choice_key_bytes) = $A.freeze<byte>(_choice_key())
-  val () = kv_save_checked($KV.kv_put(choice_key_bytes, 4, choice_bytes, 5))
-  val () = release_bytes(choice_key_frozen, choice_key_bytes)
+  val () = stored_record_put(SyncStoreStored(), choice_bytes, 5)
 in release_bytes(choice_frozen, choice_bytes) end
 
 (* The WebDAV store's credentials: "QS1\n", then the folder's URL, the
@@ -383,11 +372,9 @@ fn _store_save (): void =
 
 (* No store chosen, and every store's credentials forgotten *)
 fn _store_forget (): void = let
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(_choice_key())
   (* checked as a save: a delete that failed would bring the store
      back next run, with the credentials the reader asked to forget *)
-  val () = kv_save_checked($KV.kv_delete(key_bytes, 4))
-  val () = release_bytes(key_frozen, key_bytes)
+  val () = kv_save_checked(stored_record_delete(SyncStoreStored()))
   val @(webdav_frozen, webdav_bytes) = $A.freeze<byte>(_webdav_key())
   val () = kv_save_checked($KV.kv_delete(webdav_bytes, 11))
   val () = release_bytes(webdav_frozen, webdav_bytes)
@@ -416,10 +403,8 @@ fn _state_save (): void = let
   val () = $A.write_i32(record, 12, sync_result_number(!_last_result))
   val () = $A.write_i32(record, 16, !_last_status)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(_state_key())
   (* never over a state that could not be read (#174) *)
-  val () = (if storage_savable(SyncStateRecord()) then kv_save_checked($KV.kv_put(key_bytes, 10, record_bytes, 20)) else ())
-  val () = release_bytes(key_frozen, key_bytes)
+  val () = (if storage_savable(SyncStateRecord()) then stored_record_put(LastSyncStored(), record_bytes, 20) else ())
 in release_bytes(record_frozen, record_bytes) end
 
 (* The little-endian int at bytes[position, position + 4) *)
@@ -2633,7 +2618,7 @@ in
 end
 
 (* The members of a sync file's object from position, to its closing
-   brace: whether it is one ("quire" 1), where its collections are, its
+   brace: whether it is one ("quire" 1 or 2), where its collections are, its
    books and devices *)
 fun _top {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n}{names_at:int | ~1 <= names_at; names_at <= n}{books_count,devices_count:nat} .<n - position>.
   (file: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16),
@@ -2653,7 +2638,7 @@ in
       if value_at >= n then @(false, names_at, books, devices)
     else if jr_key_is(key, key_len, "quire") then let
       val @(is_int, version, stop) = jr_int(file, n, value_at)
-    in _top(file, n, stop, key, (if is_int then version = 1 else false), names_at, books, devices) end
+    in _top(file, n, stop, key, (if is_int then file_format_known(version) else false), names_at, books, devices) end
     else if jr_key_is(key, key_len, "collections") then
       (if jr_is(file, n, value_at, 91) then _top(file, n, jr_skip(file, n, value_at), key, quire, value_at, books, devices)
        else _top(file, n, jr_skip(file, n, value_at), key, quire, ~1, books, devices))
@@ -3204,13 +3189,9 @@ fun _annotations_take {left:nat} .<left>. (k: int, left: int left): void =
       else let
       in
         (* the book's CFIs are read first, so that what is stored with them keeps them (keyword: annotation-cfi) *)
-        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) => let
-          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-          val pending = $KV.kv_get(key_bytes, 15)
-          val () = release_bytes(key_frozen, key_bytes)
-        in
-        $P.finish<$KV.kv_lookup>(pending, llam(found) => let
-          val stored = kv_lookup_content(found)
+        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) =>
+        $P.finish<stored_content>(stored_record_content(AnnotationsStored(id_high, id_low)), llam(found) => let
+          val stored = found
           val readable = (case+ stored of ContentUnreadable() => false | _ => true): bool
           val own = _content_of(stored)
           (* a record that could not be read is left as it is *)
@@ -3226,8 +3207,7 @@ fun _annotations_take {left:nat} .<left>. (k: int, left: int left): void =
                     in annot_sync_store(own, bytes, size, annotations_at, deleted_at, id_high, id_low) end
                     else _content_free(own))
                 in _held_free(_held_swap(_written, Held(file_owner, bytes, size, names_at, books, devices))) end))
-        in _annotations_take(k + 1, left - 1) end)
-        end)
+        in _annotations_take(k + 1, left - 1) end))
       end
     end
 
@@ -3558,20 +3538,15 @@ fun _books {book_index,count:nat | book_index <= count} .<count - book_index>. (
         val () = $A.free<Int>(numbers)
       in
         (* the book's CFIs are read first: its annotations carry them (keyword: annotation-cfi) *)
-        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) => let
-          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-          val pending = $KV.kv_get(key_bytes, 15)
-          val () = release_bytes(key_frozen, key_bytes)
-        in
-        $P.finish<$KV.kv_lookup>(pending, llam(found) => let
+        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) =>
+        $P.finish<stored_content>(stored_record_content(AnnotationsStored(id_high, id_low)), llam(found) => let
           (* a record that could not be read is not taken for none: the
              file's annotations go back as they are *)
-          val own = _content_of(kv_lookup_content(found))
+          val own = _content_of(found)
           val () = annot_cfi_book(id_high, id_low)
           val () = _push(_annotations_chunk(own, id_high, id_low))
           val () = annot_cfi_forget(id_high, id_low)
-        in _books(book_index + 1, count) end)
-        end)
+        in _books(book_index + 1, count) end))
       end)
 
 (* The merge of the file read (held in _remote) and this device's,
@@ -4706,14 +4681,12 @@ end
 
 (* The store chosen, read with its credentials, then a sync *)
 fn _stores_load (): $P.promise(int, $P.Chained) = let
-    val @(choice_frozen, choice_bytes) = $A.freeze<byte>(_choice_key())
-    val choice_pending = $KV.kv_get(choice_bytes, 4)
-    val () = release_bytes(choice_frozen, choice_bytes)
+    val choice_pending = stored_record_bytes(SyncStoreStored())
   in
-    $P.and_then<$KV.kv_lookup><int>(choice_pending, llam(found) => let
+    $P.and_then<stored_bytes><int>(choice_pending, llam(found) => let
       (* the store chosen: its kind (none, and sync off, when it could
          not be read) *)
-      val choice = (case+ kv_lookup_bytes(found) of
+      val choice = (case+ found of
         | ~NothingStored() => StoreChosen(NoStoreKind())
         | ~StoredUnreadable() => StoreChosen(NoStoreKind())
         | ~StoredBytes(record, n) => let
@@ -5323,11 +5296,8 @@ fn _last_read (written: written_choice): void =
 implement sync_start () = let
   (* a return from Dropbox's sign-in page, taken from the address *)
   val () = _dropbox_return_take()
-  val @(state_frozen, state_bytes) = $A.freeze<byte>(_state_key())
-  val state_pending = $KV.kv_get(state_bytes, 10)
-  val () = release_bytes(state_frozen, state_bytes)
-  val state_read = $P.and_then<$KV.kv_lookup><bool>(state_pending, llam(found) => let
-    val readable = (case+ kv_lookup_bytes(found) of
+  val state_read = $P.and_then<stored_bytes><bool>(stored_record_bytes(LastSyncStored()), llam(found) => let
+    val readable = (case+ found of
       | ~NothingStored() => true
       | ~StoredUnreadable() => let val () = storage_unreadable(SyncStateRecord()) in false end
       | ~StoredBytes(record, n) =>

@@ -31,8 +31,8 @@ staload "schema.sats"
 #pub dataprop EQRR(recres, recres) =
   | {outcome:recres} EQRR_refl(outcome, outcome)
 
-(* the version of the format this Quire reads and writes *)
-#pub stadef READER = 1
+(* the newest least version this Quire reads: 1, and 2, which a book's record with a name in it has (keyword: named key) *)
+#pub stadef READER = 2
 
 (* ENCODES(spec_list, kind, record_value, octets): octets is the record record_value of the groups spec_list, of this
    kind: "QREC", the kind, the version and the least version, then the
@@ -339,7 +339,7 @@ implement record_read {spec_list}{kind}{spec_count}{octets}{byte_count} (specs, 
           | ~TakeOk(header_take | header, body) =>
             (case+ header of
              | ~blist_cons(kind_byte, ~blist_cons(format_version, ~blist_cons(least_version, ~blist_nil()))) =>
-               if least_version > 1 then let
+               if least_version > 2 then let
                  val () = blist_free(body)
                in (DECODES_newer(magic_take, header_take) | RR_newer()) end
                else if kind_byte <> kind then let

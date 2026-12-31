@@ -34,6 +34,7 @@ staload "libstore.sats"
 staload "unreadable.sats"
 staload "paths.sats"
 staload "stored_key.sats"
+staload "named_record.sats"
 staload "dictionary.sats"
 staload BDOM = "wasm.bats-packages.dev/bridge/src/dom.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
@@ -889,7 +890,9 @@ fn _delete_book {index:int} (index: int index): void =
   | ~$R.some(nums) => let
       val () = _stored_delete(98, nums.id_high, nums.id_low)
       val () = _stored_delete(99, nums.id_high, nums.id_low)
-      val () = _stored_delete(97, nums.id_high, nums.id_low)
+      (* the annotations, under both their keys (keyword: named key). Ignored, as _stored_delete's: a delete that fails
+         leaves bytes nothing reads *)
+      val () = $P.finish<$KV.kv_stored>(stored_record_delete(AnnotationsStored(nums.id_high, nums.id_low)), llam(stored) => kv_stored_free(stored))
       (* the annotations' CFIs (keyword: annotation-cfi) *)
       val () = _stored_delete(102, nums.id_high, nums.id_low)
       val () = _stored_delete(121, nums.id_high, nums.id_low)

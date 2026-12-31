@@ -17,7 +17,8 @@ staload "mem.sats"
 staload "local_time.sats"
 staload "jsonio.sats"
 staload "choices.sats"
-staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
+staload RC = "record_choices.sats"
+staload "named_record.sats"
 staload "storage.sats"
 staload "palette.sats"
 staload "look.sats"
@@ -1238,12 +1239,8 @@ fn _save (sort: int): void = let
   val () = $A.write_byte(record, 18, cols_code(current.columns))
   val () = $A.write_byte(record, 19, ruby_code(set_ruby_get()))
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-  val key = $A.alloc<byte>(3)
-  val () = $A.write_text(key, 0, $A.text_lit("set"), 3)
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
   (* never over settings that could not be read (#174) *)
-  val () = (if storage_savable(SettingsRecord()) then kv_save_checked($KV.kv_put(key_bytes, 3, record_bytes, record_size)) else ())
-  val () = release_bytes(key_frozen, key_bytes)
+  val () = (if storage_savable(SettingsRecord()) then stored_record_put($RC.SettingsStored(), record_bytes, record_size) else ())
 in release_bytes(record_frozen, record_bytes) end
 
 (* The panel's sliders, made again at the settings' values (after they
@@ -1814,13 +1811,7 @@ in library_view_state(order, grid, filter) end
 #pub fn set_load (): $P.promise(int, $P.Chained)
 
 implement set_load () = let
-  val key = $A.alloc<byte>(3)
-  val () = $A.write_byte(key, 0, 115)
-  val () = $A.write_byte(key, 1, 101)
-  val () = $A.write_byte(key, 2, 116)
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val pending = $KV.kv_get(key_bytes, 3)
-  val () = release_bytes(key_frozen, key_bytes)
+  val pending = stored_record_bytes($RC.SettingsStored())
   (* The system's dark mode, for the auto theme, and its changes *)
   val media_query = $A.alloc<byte>(30)
   val () = $A.write_text(media_query, 0, $A.text_lit("(prefers-color-scheme: dark)"), 28)
@@ -1834,8 +1825,8 @@ implement set_load () = let
   val query_bytes = $A.borrow_join<byte>(query_frozen, query_text, query_rest)
   val () = release_bytes(query_frozen, query_bytes)
 in
-  $P.and_then<$KV.kv_lookup><int>(pending, llam(found) =>
-    case+ kv_lookup_bytes(found) of
+  $P.and_then<stored_bytes><int>(pending, llam(found) =>
+    case+ found of
     | ~NothingStored() => let
         val () = notice_settings_found(StoreEmpty())
         val () = set_show()
