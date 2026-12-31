@@ -4,9 +4,9 @@
 // closes it, the focus stays inside it and goes back to the button that
 // opened it, and Escape closes it.
 
-import { test, expect } from './fixtures.js';
+import { test, expect, onAndroid } from './fixtures.js';
 import { attemptsOf } from './attempt-log.js';
-import { start, readBook, chapters, bookPage, dialog, place, clickControl, control, showChrome, rawMouse, framesPassed, touchPath, straight } from './helpers.js';
+import { start, readBook, chapters, bookPage, dialog, place, clickControl, control, showChrome, rawMouse, framesPassed, touchPath, straight, appleDevice } from './helpers.js';
 
 // Each panel the bars open: its button (the bottom bar's, or the top
 // bar's Search) and its dialog's name
@@ -55,6 +55,16 @@ async function outside(page, sheet) {
 // stops it is the reader's own check)
 const touchDrag = (page, x0, x1, y) => touchPath(bookPage(page), straight(x0, x1, y), 16, { id: 41 });
 
+// The panels are modal, and their focus goes round, in Material's look and in Apple's (keyword: look structure)
+const LOOKS = ['Material', 'Apple'];
+const inLook = look => (look === 'Material' ? '' : `, in ${look}'s look`);
+
+/** The page about to open wears look: Apple's by the device it is played on */
+async function lookPlayed(page, look, testInfo) {
+  test.skip(look === 'Apple' && onAndroid(testInfo), 'an app shell is Material by itself');
+  if (look === 'Apple') await page.addInitScript(appleDevice);
+}
+
 async function reading(page, title) {
   const errors = await start(page);
   await readBook(page, { title, author: 'Modal Tests', rawChapters: chapters(2, 40) });
@@ -64,8 +74,9 @@ async function reading(page, title) {
   return errors;
 }
 
-for (const panel of panels) {
-  test(`${panel.button}: the page does not turn behind the panel, the scrim closes it and the focus goes back`, async ({ page }) => {
+for (const panel of panels) for (const look of LOOKS) {
+  test(`${panel.button}: the page does not turn behind the panel, the scrim closes it and the focus goes back${inLook(look)}`, async ({ page }, testInfo) => {
+    await lookPlayed(page, look, testInfo);
     const errors = await reading(page, `Modal ${panel.button}`);
     const before = await place(page);
     let sheet = await open(page, panel);
@@ -232,17 +243,19 @@ test('a click on a control that is not there fails naming the control (quire#138
   expect(errors).toEqual([]);
 });
 
-test('Tab keeps to an open panel, round from its last element to its first and back', async ({ page }) => {
+for (const look of LOOKS) test(`Tab keeps to an open panel, round from its last element to its first and back${inLook(look)}`, async ({ page }, testInfo) => {
+  await lookPlayed(page, look, testInfo);
   const errors = await reading(page, 'Modal Tab');
   const sheet = await open(page, panels[0]);
   const focusedId = () => page.evaluate(() => document.activeElement && document.activeElement.id);
   const inside = () => sheet.evaluate(el => el.contains(document.activeElement));
   // forward, past the panel's last element (Reset reading settings): round
-  // to its first, Close in its head
+  // to its first, Close (Done in Apple's look) in its head
   await sheet.getByRole('button', { name: 'Reset reading settings', exact: true }).focus();
   await page.keyboard.press('Tab');
   expect(await inside()).toBe(true);
   expect(await focusedId()).toBe('typography-close');
+  await expect(page.locator('#typography-close')).toHaveText(look === 'Apple' ? 'Done' : 'Close');
   // back from the first: round to the last
   await page.keyboard.press('Shift+Tab');
   expect(await focusedId()).toBe('typography-reset');

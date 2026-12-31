@@ -12,6 +12,7 @@ staload "book_rules.sats"
 staload "ruler_rules.sats"
 staload "bookshelf_rules.sats"
 staload "look_rules.sats"
+staload "look_structure.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 staload "version.sats"
 
@@ -37,6 +38,14 @@ fn hint_class (band: hint_band): [class_len:pos | class_len < 256] string class_
   | BottomBand() => "hint hint-bottom"
 
 fn _hide {id_len:pos | id_len < 256} (id: string id_len): void = ui_show(id, false)
+
+(* Where the way out of a screen, a sheet or a menu stands is the look's
+   (look_structure.bats, keyword: look structure): _slot is an empty place
+   it can be made in, and _head a sheet's title and the slot beside it, which
+   is a bar in Apple's look alone. Neither makes a box in Material's *)
+fn _slot {parent_len,id_len:pos | parent_len < 256; id_len < 256} (parent: string parent_len, id: string id_len): void = ui_el(parent, id, TSpan, "slot")
+
+fn _head {parent_len,id_len:pos | parent_len < 256; id_len < 256} (parent: string parent_len, id: string id_len): void = ui_el(parent, id, TDiv, "mhd")
 
 (* Whether the line that describes a switch is drawn (quire#592, keyword
    switch-note): a row is the label alone and its description is read out
@@ -107,7 +116,8 @@ in _hide("library-search-clear") end
 implement app_book_search () = let
   val () = ui_clear("search-header")
   val () = ui_field("search-header", "search-field", FSearch, "search", "Search in book")
-in ui_icon_btn("search-header", "search-close", "ibtn", IcClose, "Close search") end
+  val () = _slot("search-header", "search-close-slot")
+in structure_search_close() end
 
 (* The library view: toolbar, import progress, the list of books and the
    empty-library message *)
@@ -236,6 +246,7 @@ fn _context_menu (): void = let
   val () = ui_menuitem("card-menu-box", "card-menu-hide", "Hide")
   val () = ui_menuitem("card-menu-box", "card-menu-archive", "Archive")
   val () = ui_removal_item("card-menu-box", "card-menu-trash", RemoveToTrash())
+  val () = _slot("card-menu-box", "card-menu-end")
 in _hide("card-menu") end
 
 (* A book's collections: a toggle for each, and a new one *)
@@ -243,13 +254,15 @@ fn _collections (): void = let
   val () = ui_el("bats-root", "collections-menu", TDiv, "ovl")
   val () = ui_el("collections-menu", "collections-box", TDiv, "menu")
   val () = ui_labelled("collections-box", NDialog, "collections-title")
-  val () = ui_el("collections-box", "collections-title", TDiv, "mtitle")
+  val () = _head("collections-box", "collections-head")
+  val () = ui_el("collections-head", "collections-title", TDiv, "mtitle")
   val () = ui_text("collections-title", "Collections")
+  val () = _slot("collections-head", "collections-head-slot")
   val () = ui_el("collections-box", "collections-none", TDiv, "cnone")
   val () = ui_text("collections-none", "No collections yet")
   val () = ui_el("collections-box", "collections-list", TDiv, "seg cseg")
   val () = ui_text_btn("collections-box", "collections-new", "btn", "New collection")
-  val () = ui_text_btn("collections-box", "collections-done", "btn btn-p", dismiss_label(DismissScreen()))
+  val () = _slot("collections-box", "collections-foot-slot")
 in _hide("collections-menu") end
 
 (* A labelled number of the reading statistics *)
@@ -266,8 +279,10 @@ fn _stats (): void = let
   val () = ui_el("bats-root", "stats-panel", TDiv, "ovl")
   val () = ui_el("stats-panel", "stats-box", TDiv, "menu")
   val () = ui_labelled("stats-box", NDialog, "stats-title")
-  val () = ui_el("stats-box", "stats-title", TDiv, "mtitle")
+  val () = _head("stats-box", "stats-head")
+  val () = ui_el("stats-head", "stats-title", TDiv, "mtitle")
   val () = ui_text("stats-title", "Reading statistics")
+  val () = _slot("stats-head", "stats-head-slot")
   val () = _stat("stats-today-row", "stats-today-label", "stats-today", "Today")
   val () = _stat("stats-week-row", "stats-week-label", "stats-week", "Last 7 days")
   val () = _stat("stats-streak-row", "stats-streak-label", "stats-streak", "Days in a row")
@@ -281,7 +296,7 @@ fn _stats (): void = let
   val () = ui_text_btn("stats-goal", "stats-goal-20", "sbtn", "20 min")
   val () = ui_text_btn("stats-goal", "stats-goal-30", "sbtn", "30 min")
   val () = ui_text_btn("stats-goal", "stats-goal-60", "sbtn", "1 h")
-  val () = ui_text_btn("stats-box", "stats-done", "btn btn-p", dismiss_label(DismissScreen()))
+  val () = _slot("stats-box", "stats-foot-slot")
 in _hide("stats-panel") end
 
 (* The bookshelf (keyword: bookshelf): a shelf of the spines of the books
@@ -291,8 +306,10 @@ fn _bookshelf (): void = let
   val () = ui_el("bats-root", "bookshelf-panel", TDiv, "ovl")
   val () = ui_el("bookshelf-panel", "bookshelf-box", TDiv, "menu shelfbox look-dark")
   val () = ui_labelled("bookshelf-box", NDialog, "bookshelf-title")
-  val () = ui_el("bookshelf-box", "bookshelf-title", TDiv, "mtitle")
+  val () = _head("bookshelf-box", "bookshelf-head")
+  val () = ui_el("bookshelf-head", "bookshelf-title", TDiv, "mtitle")
   val () = ui_text("bookshelf-title", "Bookshelf")
+  val () = _slot("bookshelf-head", "bookshelf-head-slot")
   val () = ui_el("bookshelf-box", "bookshelf-read-title", TDiv, "a11yg")
   val () = ui_text("bookshelf-read-title", "Read")
   val () = ui_list("bookshelf-box", "bookshelf-read", "shelfrow")
@@ -306,7 +323,7 @@ fn _bookshelf (): void = let
   val () = ui_text_btn("bookshelf-look", "bookshelf-look-dark", "sbtn", "Dark wood")
   val () = ui_text_btn("bookshelf-look", "bookshelf-look-pale", "sbtn", "Pale wood")
   val () = ui_text_btn("bookshelf-look", "bookshelf-look-painted", "sbtn", "Painted")
-  val () = ui_text_btn("bookshelf-box", "bookshelf-done", "btn btn-p", dismiss_label(DismissScreen()))
+  val () = _slot("bookshelf-box", "bookshelf-foot-slot")
 in _hide("bookshelf-panel") end
 
 (* The dictionaries Look up reads without a connection: each one's
@@ -384,13 +401,15 @@ in _hide("review-screen") end
 fn _dictionary (): void = let
   val () = ui_el("bats-root", "dictionary-panel", TDiv, "sheet")
   val () = ui_named("dictionary-panel", NModal, "Dictionary")
-  val () = ui_el("dictionary-panel", "dictionary-word", TDiv, "mtitle")
+  val () = _head("dictionary-panel", "dictionary-head")
+  val () = ui_el("dictionary-head", "dictionary-word", TDiv, "mtitle")
+  val () = _slot("dictionary-head", "dictionary-head-slot")
   val () = ui_el("dictionary-panel", "dictionary-article", TDiv, "fntext dart")
   val () = ui_el("dictionary-panel", "dictionary-source", TDiv, "hstyle")
   val () = ui_el("dictionary-panel", "dictionary-bar", TDiv, "srow sfoot")
   val () = ui_link_out("dictionary-bar", "dictionary-online", "btn linkout", "Look up online")
   val () = ui_el("dictionary-bar", "dictionary-spacer", TSpan, "grow")
-  val () = ui_text_btn("dictionary-bar", "dictionary-close", "btn", dismiss_label(DismissSheet()))
+  val () = _slot("dictionary-bar", "dictionary-foot-slot")
 in _hide("dictionary-panel") end
 
 (* The OPDS catalogues books are got from: each one's name, opening
@@ -399,8 +418,10 @@ fn _catalogues (): void = let
   val () = ui_el("bats-root", "catalogues-panel", TDiv, "ovl")
   val () = ui_el("catalogues-panel", "catalogues-box", TDiv, "menu")
   val () = ui_labelled("catalogues-box", NDialog, "catalogues-title")
-  val () = ui_el("catalogues-box", "catalogues-title", TDiv, "mtitle")
+  val () = _head("catalogues-box", "catalogues-head")
+  val () = ui_el("catalogues-head", "catalogues-title", TDiv, "mtitle")
   val () = ui_text("catalogues-title", "Catalogues")
+  val () = _slot("catalogues-head", "catalogues-head-slot")
   val () = ui_el("catalogues-box", "catalogues-none", TDiv, "cnone")
   val () = ui_text("catalogues-none", "No catalogues yet")
   val () = ui_add("catalogues-box", "catalogues-list", TDiv)
@@ -410,7 +431,7 @@ fn _catalogues (): void = let
   val () = ui_text_btn("catalogues-box", "catalogue-add", "btn", "Add catalogue")
   val () = ui_el("catalogues-box", "catalogues-status", TDiv, "cnone")
   val () = ui_role("catalogues-status", RStatus)
-  val () = ui_text_btn("catalogues-box", "catalogues-done", "btn btn-p", dismiss_label(DismissScreen()))
+  val () = _slot("catalogues-box", "catalogues-foot-slot")
 in _hide("catalogues-panel") end
 
 (* A catalogue, browsed: Back to the page before, the page's title and
@@ -422,7 +443,7 @@ fn _catalogue (): void = let
   val () = ui_el("catalogue-panel", "catalogue-header", TDiv, "ph")
   val () = ui_icon_btn("catalogue-header", "catalogue-back", "ibtn", IcBack, "Back")
   val () = ui_el("catalogue-header", "catalogue-title", TSpan, "grow")
-  val () = ui_icon_btn("catalogue-header", "catalogue-close", "ibtn", IcClose, "Close catalogue")
+  val () = _slot("catalogue-header", "catalogue-close-slot")
   val () = ui_el("catalogue-panel", "catalogue-search-bar", TDiv, "sbar")
   val () = app_catalogue_search()
   val () = ui_el("catalogue-panel", "catalogue-status", TDiv, "snav")
@@ -461,7 +482,7 @@ fn _library_menu (): void = let
      offer a click asks for (platform.bats) *)
   val () = ui_menuitem("library-menu-box", "menu-install", "Install Quire")
   val () = _hide("menu-install")
-  val () = ui_menuitem("library-menu-box", "menu-close", "Close")
+  val () = _slot("library-menu-box", "library-menu-end")
 in _hide("library-menu") end
 
 (* The sort and view menu (the bar's Sort and view, quire#377, #404):
@@ -486,7 +507,7 @@ fn _sort_menu (): void = let
   val () = ui_text("view-as-title", "View as")
   val () = ui_menu_choice("view-as-group", "view-list", "List")
   val () = ui_menu_choice("view-as-group", "view-grid", "Grid")
-  val () = ui_menuitem("sort-menu-box", "sort-menu-done", "Close")
+  val () = _slot("sort-menu-box", "sort-menu-end")
 in _hide("sort-menu") end
 
 (* A switch, a row of its own (in parent): a button named by its label
@@ -525,7 +546,7 @@ fn _collection_menu (): void = let
   val () = ui_role("collection-menu-divider", RSeparator)
   val () = ui_menuitem("collection-menu-actions", "collection-rename", "Rename collection")
   val () = ui_menuitem("collection-menu-actions", "collection-delete", "Delete collection")
-  val () = ui_menuitem("collection-menu-box", "collection-menu-done", "Close")
+  val () = _slot("collection-menu-box", "collection-menu-end")
 in _hide("collection-menu") end
 
 (* fixture: the-settings-screen-opened-from-the *)
@@ -943,7 +964,7 @@ fn _toc (): void = let
   val () = ui_tab("contents-tabs", "pages-tab", "Pages", "pages-list", false)
   val () = _hide("pages-tab")
   val () = ui_el("contents-header", "contents-spacer", TSpan, "grow")
-  val () = ui_icon_btn("contents-header", "contents-close", "ibtn", IcClose, "Close")
+  val () = _slot("contents-header", "contents-close-slot")
   (* the way back from a jump, kept past the button's 10 s while there is
      a position to go back to (reader_back_row) *)
   val () = ui_text_btn("contents-panel", "contents-back", "pi", "Back to where you were")
@@ -1252,7 +1273,7 @@ fn _annotations (): void = let
   (* annotations another reading system made, imported into the book (keyword: cfi-import) *)
   val () = ui_el("annotations-header", "annotations-import", TDiv, "btn")
   val () = app_annotations_input()
-  val () = ui_icon_btn("annotations-header", "annotations-close", "ibtn", IcClose, "Close")
+  val () = _slot("annotations-header", "annotations-close-slot")
   (* which highlights are listed: every one, or one style's *)
   val () = ui_el("annotations-panel", "annotations-filter", TDiv, "seg afilter")
   val () = ui_named("annotations-filter", NGroup, "Show")
@@ -1273,13 +1294,16 @@ in _hide("annotations-panel") end
 fn _note (): void = let
   val () = ui_el("bats-root", "footnote", TDiv, "sheet")
   val () = ui_named("footnote", NModal, "Footnote")
+  val () = _head("footnote", "footnote-head")
+  val () = ui_el("footnote-head", "footnote-title", TDiv, "mtitle")
+  val () = _slot("footnote-head", "footnote-head-slot")
   val () = ui_el("footnote", "footnote-text", TDiv, "fntext")
   val () = ui_el("footnote", "footnote-bar", TDiv, "srow sfoot")
   val () = ui_text_btn("footnote-bar", "footnote-go", "btn", "Go to note")
   (* a link out of the book asks first: this opens it, in another tab *)
   val () = ui_link_out("footnote-bar", "footnote-open", "btn linkout", "Open link")
   val () = ui_el("footnote-bar", "footnote-spacer", TSpan, "grow")
-  val () = ui_text_btn("footnote-bar", "footnote-close", "btn", dismiss_label(DismissSheet()))
+  val () = _slot("footnote-bar", "footnote-foot-slot")
 in _hide("footnote") end
 
 (* A book's image, full screen: fitted, zoomed with the fingers or the
@@ -1387,6 +1411,7 @@ implement app_build () = let
   val () = _catalogues()
   val () = _catalogue()
   val () = _undo_toast()
-in _modal() end
+  val () = _modal()
+in structure_build() end
 
 end (* #target wasm *)

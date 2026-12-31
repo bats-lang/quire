@@ -100,8 +100,7 @@ named() { # member -> 0 when it is to run
 selected="$*"
 for member in $selected; do
   case $member in
-    check|checkers|solver) ;;
-    mutation/*) python3 "$ROOT/tests/static/mutation_check.py" --list --root "$ROOT" --member "$member" >/dev/null 2>&1 || { echo "no proof module $member"; exit 2; } ;;
+    check|checkers|solver|mutation/*) ;;
     accept/*|reject/*) [ -d "$ROOT/tests/static/$member" ] || { echo "no fixture $member"; exit 2; } ;;
     *) echo "not a member: $member"; exit 2 ;;
   esac
@@ -116,13 +115,12 @@ for member in $selected; do
   case $member in mutation/*) mutation_members="$mutation_members $member" ;; esac
 done
 # With QUIRE_MUTATION_BASE (a git revision: CI's pull requests), only the lemmas
-# the change since it can have made vacuous (mutation_check.py --diff); a member
+# the change since it can have made vacuous (bats mutate --diff); a member
 # with none needs no compiled app
-mutation_diff=""
-[ -z "${QUIRE_MUTATION_BASE:-}" ] || mutation_diff="--diff $QUIRE_MUTATION_BASE"
 mutation_run=""
 for member in $mutation_members; do
-  if python3 "$ROOT/tests/static/mutation_check.py" --list --root "$ROOT" $mutation_diff --member "$member" | grep -q '^control'; then
+  words=$("$ROOT/scripts/ci-groups.py" mutation-arguments "$member" "${QUIRE_MUTATION_BASE:-none}") || { echo "FAIL $member: $words"; exit 2; }
+  if [ -n "$words" ]; then
     mutation_run="$mutation_run $member"
   else
     echo "ok   $member: no lemma to mutate (the change since ${QUIRE_MUTATION_BASE:-the start} touches none, or the part has none)"
@@ -174,12 +172,6 @@ for d in "$ROOT"/tests/static/ids/reject/*/; do
   elif grep -qF -- "$(cat "$d/expect")" "$TMP/ids-$n.log"; then echo "ok   ids/reject/$n"
   else echo "FAIL ids/reject/$n: rejected, but not with: $(cat "$d/expect")"; cat "$TMP/ids-$n.log"; fail=1; fi
 done
-
-# The mutation checker, on lemmas whose verdict is known (mutation_test.py,
-# quire#594): the operators, the edit of a recursive lemma, the choice of
-# lemmas by a diff, and that a vacuous lemma is flagged
-if python3 "$ROOT/tests/static/mutation_test.py" > "$TMP/mutation_test.log" 2>&1; then echo "ok   mutation_test: $(tail -1 "$TMP/mutation_test.log")"
-else echo "FAIL mutation_test:"; cat "$TMP/mutation_test.log"; fail=1; fi
 
 # Which groups a change can affect (scripts/affected.py, quire#619): the
 # rule's cases, the e2e import graph, and the claim of each rule that selects
@@ -350,14 +342,13 @@ if [ -n "$fixtures" ]; then
   else fail=1; fi
 fi
 # Every lemma of the proof modules has its false variant rejected
-# (mutation_check.py, quire#594): a mutant the compiler accepts is a lemma
+# (bats mutate, quire#594): a mutant the compiler accepts is a lemma
 # whose context is contradictory. Runs in the checked copy after the
 # fixtures (it leaves its build changed) and puts each module back.
 for member in $mutation_run; do
+  words=$("$ROOT/scripts/ci-groups.py" mutation-arguments "$member" "${QUIRE_MUTATION_BASE:-none}") || { echo "FAIL $member: $words"; fail=1; continue; }
   # the compiler's answers are kept in the group's memo (#1113, keyword: mutation memo)
-  if (cd "$app" && QUIRE_MUTATION_MEMO="$memo" BATS_CHECK="bats check --repository $repository" python3 "$ROOT/tests/static/mutation_check.py" \
-        --run "$app" --root "$ROOT" $mutation_diff --known "$ROOT/tests/static/mutation_known.txt" \
-        --member "$member") > "$TMP/mutation.log" 2>&1; then echo "ok   $member: $(tail -1 "$TMP/mutation.log")"
+  if (cd "$app" && bats mutate --repository "$repository" --memo "$memo" --known "$ROOT/tests/static/mutation_known.txt" $words) > "$TMP/mutation.log" 2>&1; then echo "ok   $member: $(tail -1 "$TMP/mutation.log")"
   else echo "FAIL $member:"; cat "$TMP/mutation.log"; fail=1; fi
 done
 exit $fail

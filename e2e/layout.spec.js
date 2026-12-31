@@ -511,6 +511,19 @@ for (const [held, room, found] of [
   });
 }
 
+// fits asks the page once for all its checks (keyword: fits-together): a round trip to the page costs the same whatever it asks,
+// and the walk of the app's screens makes one for each screen. Fewer of them is how a walk is shorter on a busy runner
+test('fits makes one round trip to the page for all its checks, and each check still finds its fault', async ({ page }) => {
+  await page.setContent('<!DOCTYPE html><html style="--space-inset: 8px"><body style="margin: 0; padding: 24px"><button style="width: 20px; height: 20px">x</button>');
+  let roundTrips = 0;
+  const counted = { evaluate: (...asked) => { roundTrips++; return page.evaluate(...asked); } };
+  await expect(fits(counted, 'the small button')).rejects.toThrow(/touch targets under 48 px on the small button/);
+  expect(roundTrips, 'round trips to the page for one screen').toBe(1);
+  await page.setContent('<!DOCTYPE html><html style="--space-inset: 8px"><body style="margin: 0; padding: 24px"><button style="width: 48px; height: 48px">Fine</button>');
+  await fits(counted, 'the large button');
+  expect(roundTrips, 'round trips to the page for two screens').toBe(2);
+});
+
 /** The book's text lines as far as they show: each line box of the
     page's paragraphs, cut to the box the page scrolls in (scrolled, a
     line half out of it shows only its part in it) */

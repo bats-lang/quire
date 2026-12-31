@@ -1,7 +1,7 @@
 (* luminance: a reject fixture for each luminance constant of src/palette_proofs.bats, solver_fixtures luminance of quire#837.
 
    `prval L_<rrggbb> = $CT.LUMc(...)` states nothing in its own text: its type, LUM(colour, low, high), is what css's
-   constructor LUMc gives for the three channels' LIN witnesses, and `mutation_check.py` reads lemmas, not these constants.
+   constructor LUMc gives for the three channels' LIN witnesses, and `bats mutate` reads lemmas, not these constants.
    The false variants of a constant state the bound it has plus one, the low and the high one, over the same LUMc term,
    copied with css's LIN and LUM from the locked css package; the solver must reject both
    (reject/luminance-<rrggbb>-low-bound-plus-one.dats and -high-, with their .expect: patsopt reports the first unsolved

@@ -21,7 +21,7 @@ members. A selected set is a set of names, or ALL.
 * static: a fixture's directory selects that fixture, a checker's file and
   fixtures select `checkers`, and the rest of the table says everything or
   nothing. The proof modules' mutation members (`mutation/...`) keep their
-  own rule (tests/static/mutation_check.py): they are not in this table.
+  own rule (scripts/ci-groups.py): they are not in this table.
 
 This is tested, not proved: tests/static/affected_test.py lists cases, checks
 the rules that select nothing against the text of everything that could read
