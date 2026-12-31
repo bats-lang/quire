@@ -1022,6 +1022,27 @@ fn check_words (): void = let
   val () = check_word_at(2147483647)
 in check_word_at(~2147483647) end
 
+(* a record whose least version is 2, as one with a name in it has, is read, and written as it was read; one of 3 is a newer
+   Quire's *)
+fn check_versions (): void =
+  case+ image_of(31337, 9, 7, 5) of
+  | ~NoTested() => ()
+  | ~Tested(image) => let
+      val @(bytes, n) = encode(image)
+      val () = (if n > 6 then let
+          val named = with_byte(bytes, n, 6, 2)
+          val @(code, written) = classify(named, n, image)
+          val () = expect(code = 0, "a record whose least version is 2 is read")
+          val () = expect(written, "a record whose least version is 2 is written as it was read")
+          val () = $A.free<byte>(named)
+          val newer = with_byte(bytes, n, 6, 3)
+          val @(newer_code, _) = classify(newer, n, image)
+          val () = expect(newer_code = 4, "a record whose least version is 3 is a newer Quire's")
+        in $A.free<byte>(newer) end
+        else fail("a record is longer than its header"))
+      val () = $A.free<byte>(bytes)
+    in book_image_free(image) end
+
 implement main0 () = let
   val () = check_crc()
   val () = check_crc_arrays()
@@ -1032,6 +1053,7 @@ implement main0 () = let
   val () = check_absent()
   val () = check_cfi()
   val () = check_cfi_older()
+  val () = check_versions()
   val () = check_any_order()
   val () = check_needed_lost()
   val () = check_words()

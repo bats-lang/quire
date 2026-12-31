@@ -72,7 +72,7 @@ export const chunk = (tag, data) => {
 
 /** The keys the app's sync copy describes (the library's records, the settings and the annotations): a change to one
     behind the app's back drops that copy (put, below) */
-const inSyncCopy = key => key.startsWith('library/') || key === 'set' || /^a[0-9a-f]{14}$/.test(key);
+const inSyncCopy = key => key.startsWith('library/') || key === 'set' || key === 'settings' || /^(a|annotations\/)[0-9a-f]{14}$/.test(key);
 
 /** Whether the page is the app (a native Capacitor with a Filesystem, whichever project or spec plays it): there bridge's
     kv keeps every key in a file of store/ (quire#1458, and quire#1474's stored_file for the rest); in a browser IndexedDB */
