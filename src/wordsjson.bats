@@ -228,10 +228,12 @@ in
   else if jr_is(buf, n, member_at, 125) then @(true, word_len, language_len, sentence_len, member_at + 1)
   else if jr_is(buf, n, member_at, 44) then _members(buf, n, member_at + 1, key, word_buffer, language_buffer, sentence_buffer, values, word_len, language_len, sentence_len)
   else let
-    val @(ok, key_len, value_at) = jr_key(buf, n, member_at, key, 16)
-  in
-    if ~ok then @(false, word_len, language_len, sentence_len, value_at)
-    else if value_at >= n then @(false, word_len, language_len, sentence_len, value_at)
+    val @(read, value_at) = jr_key(buf, n, member_at, key, 16)
+  in case+ read of
+    | ~KeyNone() => @(false, word_len, language_len, sentence_len, value_at)
+    | ~KeyLonger() => _members(buf, n, jr_skip(buf, n, value_at), key, word_buffer, language_buffer, sentence_buffer, values, word_len, language_len, sentence_len)
+    | ~KeyWhole(key_len) =>
+      if value_at >= n then @(false, word_len, language_len, sentence_len, value_at)
     else if jr_key_is(key, key_len, "id") then let
       val @(id_ok, high, low, after) = jr_id(buf, n, value_at)
       val () = (if id_ok then let

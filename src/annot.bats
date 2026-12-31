@@ -2922,10 +2922,12 @@ in
   else if jr_is(json, json_size, member_at, 125) then @(true, text_len, note_len, label_len, cfi_len, finish_len, member_at + 1)
   else if jr_is(json, json_size, member_at, 44) then _members(json, json_size, member_at + 1, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, label_len, cfi_len, finish_len)
   else let
-    val @(ok, key_len, value_at) = jr_key(json, json_size, member_at, key, 16)
-  in
-    if ~ok then @(false, text_len, note_len, label_len, cfi_len, finish_len, value_at)
-    else if value_at >= json_size then @(false, text_len, note_len, label_len, cfi_len, finish_len, value_at)
+    val @(read, value_at) = jr_key(json, json_size, member_at, key, 16)
+  in case+ read of
+    | ~KeyNone() => @(false, text_len, note_len, label_len, cfi_len, finish_len, value_at)
+    | ~KeyLonger() => _members(json, json_size, jr_skip(json, json_size, value_at), key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, text_len, note_len, label_len, cfi_len, finish_len)
+    | ~KeyWhole(key_len) =>
+      if value_at >= json_size then @(false, text_len, note_len, label_len, cfi_len, finish_len, value_at)
     else if jr_key_is(key, key_len, "text") then let
       val @(read_ok, read_text_len, after) = jr_str(json, json_size, value_at, text_buffer, TEXT_MAX)
     in if read_ok then _members(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, read_text_len, note_len, label_len, cfi_len, finish_len) else @(false, text_len, note_len, label_len, cfi_len, finish_len, after) end
@@ -3071,10 +3073,12 @@ in
   else if jr_is(json, json_size, member_at, 125) then @(true, found, id_high, id_low, stamp, member_at + 1)
   else if jr_is(json, json_size, member_at, 44) then _tomb_members(json, json_size, member_at + 1, key, found, id_high, id_low, stamp)
   else let
-    val @(ok, key_len, value_at) = jr_key(json, json_size, member_at, key, 16)
-  in
-    if ~ok then @(false, found, id_high, id_low, stamp, value_at)
-    else if jr_key_is(key, key_len, "id") then let
+    val @(read, value_at) = jr_key(json, json_size, member_at, key, 16)
+  in case+ read of
+    | ~KeyNone() => @(false, found, id_high, id_low, stamp, value_at)
+    | ~KeyLonger() => _tomb_members(json, json_size, jr_skip(json, json_size, value_at), key, found, id_high, id_low, stamp)
+    | ~KeyWhole(key_len) =>
+      if jr_key_is(key, key_len, "id") then let
       val @(id_ok, high, low, after) = jr_id(json, json_size, value_at)
     in _tomb_members(json, json_size, after, key, id_ok, high, low, stamp) end
     else if jr_key_is(key, key_len, "modified") then let
@@ -3438,8 +3442,8 @@ fn _import_string {l:agz}{owner:addr}{n:nat}{at:int | ~1 <= at; at < n}{most:pos
 fn _import_selector_type {l,key_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16)): int = let
   val @(kind, kind_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "type"), 32)
-  val code = (if jr_key_is(kind, kind_len, "EPUBCFISelector") then 1 else if jr_key_is(kind, kind_len, "FragmentSelector") then 2
-    else if jr_key_is(kind, kind_len, "TextQuoteSelector") then 3 else 0): int
+  val code = (if jr_text_is(kind, kind_len, "EPUBCFISelector") then 1 else if jr_text_is(kind, kind_len, "FragmentSelector") then 2
+    else if jr_text_is(kind, kind_len, "TextQuoteSelector") then 3 else 0): int
   val () = $A.free<byte>(kind)
 in code end
 
@@ -3524,10 +3528,10 @@ fn _import_style {l,key_loc:agz}{owner:addr}{n:nat}{inside:int | ~1 <= inside; i
   if inside < 0 then YellowHighlight()
   else let
     val @(look, look_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "highlight"), 16)
-    val underlined = jr_key_is(look, look_len, "underline")
+    val underlined = jr_text_is(look, look_len, "underline")
     val () = $A.free<byte>(look)
     val @(colour, colour_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "color"), 16)
-    val orange = jr_key_is(colour, colour_len, "orange")
+    val orange = jr_text_is(colour, colour_len, "orange")
     val () = $A.free<byte>(colour)
   in if underlined then UnderlinedHighlight() else if orange then OrangeHighlight() else YellowHighlight() end
 
@@ -3624,15 +3628,15 @@ fn _import_epubjs_item {l,key_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <=
   val cfi_at = (if range_at >= 0 then range_at else jr_member(buf, n, inside, key, "anchor")): [at:int | ~1 <= at; at < n] int at
   val @(note, note_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "body"), NOTE_MAX)
   val @(kind, kind_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "type"), 16)
-  val style = (if jr_key_is(kind, kind_len, "underline") then UnderlinedHighlight() else YellowHighlight()): annotation_kind
+  val style = (if jr_text_is(kind, kind_len, "underline") then UnderlinedHighlight() else YellowHighlight()): annotation_kind
   val () = $A.free<byte>(kind)
 in _import_cfi_string(buf, n, cfi_at, number, style, note, note_len) end
 
 (* The highlight style KOReader's "drawer" and "color" name; both freed *)
 fn _koreader_style {drawer_loc,colour_loc:agz}{drawer_size,colour_size:pos}{drawer_len:nat | drawer_len <= drawer_size}{colour_len:nat | colour_len <= colour_size}
   (drawer: $A.arr(byte, drawer_loc, drawer_size), drawer_len: int drawer_len, colour: $A.arr(byte, colour_loc, colour_size), colour_len: int colour_len): annotation_kind = let
-  val style = (if jr_key_is(drawer, drawer_len, "underscore") then UnderlinedHighlight()
-    else if jr_key_is(colour, colour_len, "orange") then OrangeHighlight() else YellowHighlight()): annotation_kind
+  val style = (if jr_text_is(drawer, drawer_len, "underscore") then UnderlinedHighlight()
+    else if jr_text_is(colour, colour_len, "orange") then OrangeHighlight() else YellowHighlight()): annotation_kind
   val () = $A.free<byte>(drawer)
   val () = $A.free<byte>(colour)
 in style end
