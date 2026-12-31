@@ -38,10 +38,10 @@ test('a setting written in a run is read back after a restart, from files in the
   await expect.poll(() => rootClass(page)).toContain('th-sepia');
   if (onAndroid(testInfo)) {
     // the settings record and the book's records are files of store/, and IndexedDB holds none of them
-    await expect.poll(() => storedNames(page)).toContain('set');
-    expect(await idbKeys(page)).not.toContain('set');
+    await expect.poll(() => storedNames(page)).toContain('settings');
+    expect(await idbKeys(page)).not.toContain('settings');
   } else {
-    await expect.poll(() => idbKeys(page)).toContain('set');
+    await expect.poll(() => idbKeys(page)).toContain('settings');
   }
   await page.keyboard.press('Escape');
   await toLibrary(page);
@@ -210,8 +210,8 @@ for (const how of ['quit', 'killed']) {
 
 // a read of IndexedDB comes after the writes asked before it, and a change stops the app: each in the app only when no call of its is open (quire#1523)
 for (const [what, asked] of [
-  ['a read of the store', page => storeRecords(page, { pattern: '^set$', bytes: false })],
-  ['a change of the store behind the app', page => put(page, 'sync-state', null)],
+  ['a read of the store', page => storeRecords(page, { pattern: '^settings$', bytes: false })],
+  ['a change of the store behind the app', page => put(page, 'sync-last', null)],
 ]) {
   test(`${what} waits for the device calls of a chain, and every file of it is there after`, async ({ page }, testInfo) => {
     test.skip(!onAndroid(testInfo), 'only the app keeps its store in files');
@@ -291,7 +291,7 @@ test('records an app of before kept in IndexedDB are moved to files at start, it
   await toLibrary(page);
   if (!onAndroid(testInfo)) {
     // a browser: IndexedDB is the store, and nothing is moved (no file of store/, the marker included)
-    await expect.poll(() => idbKeys(page)).toContain('set');
+    await expect.poll(() => idbKeys(page)).toContain('settings');
     expect(await page.evaluate(() => [...window.__deviceFiles.keys()].filter(path => path.startsWith('store/')))).toEqual([]);
     await reload(page);
     await expect.poll(() => rootClass(page)).toContain('th-sepia');
@@ -301,9 +301,9 @@ test('records an app of before kept in IndexedDB are moved to files at start, it
   await syncEnded(page);
   const kept = await keyFiles(page);
   const names = Object.keys(kept);
-  expect(names).toContain('set');
+  expect(names).toContain('settings');
   expect(names.some(name => name.startsWith('library%2F'))).toBe(true);
-  expect(names.some(name => /^a[0-9a-f]{14}$/.test(name))).toBe(true);
+  expect(names.some(name => /^annotations%2F[0-9a-f]{14}$/.test(name))).toBe(true);
   // an app of before: the same records in IndexedDB, and no file of store/
   await page.evaluate(records => new Promise((resolve, reject) => {
     const opened = indexedDB.open('bats');
@@ -418,10 +418,10 @@ async function restartLost(page, testInfo, { backupKept }) {
   });
   // no save the app comes to after this is kept, so the records named here are all there are
   await stopStore(page);
-  const deleted = await storeKeys(page, /^(library\/|set$|a[0-9a-f]{14}$)/);
+  const deleted = await storeKeys(page, /^(library\/|settings$|annotations\/[0-9a-f]{14}$)/);
   for (const key of deleted) await put(page, key, null);
   expect(deleted, 'the library\'s records and the settings were in IndexedDB').toContain('library/index');
-  expect(deleted).toContain('set');
+  expect(deleted).toContain('settings');
   await page.close();
   const next = await context.newPage();
   await next.goto('/');
@@ -437,8 +437,8 @@ test('the library\'s records gone with no backup to restore: the failure says so
   await expect.poll(() => rootClass(page)).toContain('th-sepia');
   await page.keyboard.press('Escape');
   // the settings are stored, and the view kept for the next start is the book
-  if (onAndroid(testInfo)) await expect.poll(() => storedNames(page)).toContain('set');
-  else await expect.poll(() => idbKeys(page)).toContain('set');
+  if (onAndroid(testInfo)) await expect.poll(() => storedNames(page)).toContain('settings');
+  else await expect.poll(() => idbKeys(page)).toContain('settings');
   await expect.poll(() => viewNamesBook(page)).toBe(true);
   const next = await restartLost(page, testInfo, { backupKept: false });
   const alert = next.getByRole('alert');
@@ -472,7 +472,7 @@ test('a save of the library the app comes to after its records are taken away is
   await readBook(page, { title: 'Gone Late', author: 'Store Tests', rawChapters: chapters(2) });
   await openSettings(page);
   await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
-  await expect.poll(() => idbKeys(page)).toContain('set');
+  await expect.poll(() => idbKeys(page)).toContain('settings');
   await expect.poll(() => viewNamesBook(page)).toBe(true);
   await expect.poll(() => page.evaluate(() => window.heldSaves.length), { message: 'a save waits for the reader to rest' }).toBeGreaterThan(0);
   const close = page.close.bind(page);

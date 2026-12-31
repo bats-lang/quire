@@ -35,7 +35,7 @@ export const unexpectedFailure = testInfo => libraryFailures(testInfo).find(f =>
 
 /** From the next load on, every IndexedDB read of a key that which
     names fails, as a read does when storage is failing: its request
-    fires error. which is 'lib', 'set', or 'annotations' (a book's "a"
+    fires error. which is 'lib', 'settings', or 'annotations' (a book's
     record). The keys are kept in localStorage, so a reload keeps them
     failing until healReads */
 export async function failReads(page, which) {
@@ -74,7 +74,7 @@ export async function stubReads(page) {
     const failing = key => {
       const which = localStorage.getItem('failReads');
       if (!which || typeof key !== 'string') return false;
-      if (which === 'annotations') return key.length === 15 && key[0] === 'a';
+      if (which === 'annotations') return /^annotations\/[0-9a-f]{14}$/.test(key);
       // a book's file ("b" record): fails as many times as failTimes
       // says (negative: always), then reads (#360)
       if (which === 'bookfile') {
@@ -139,7 +139,7 @@ export async function stubReads(page) {
           return Promise.reject(new Error(name));
         }
         // a file that holds nothing (FileEmpty)
-        if (key === 'set' && localStorage.getItem('failReads') === 'set-empty') return Promise.resolve({ data: '' });
+        if (key === 'settings' && localStorage.getItem('failReads') === 'settings-empty') return Promise.resolve({ data: '' });
         if (failing(key)) return Promise.reject(new Error('read failed'));
       }
       return readFile.call(files, options);
@@ -167,7 +167,7 @@ export async function holdLibraryRead(page, { settings = false } = {}) {
     const { get, getAll } = IDBObjectStore.prototype;
     IDBObjectStore.prototype.get = function (key) {
       const request = get.call(this, key);
-      if (settings && key === 'set') holdAnswer(request, IDBRequest.prototype, 'onsuccess');
+      if (settings && key === 'settings') holdAnswer(request, IDBRequest.prototype, 'onsuccess');
       return request;
     };
     IDBObjectStore.prototype.getAll = function (range, ...rest) {

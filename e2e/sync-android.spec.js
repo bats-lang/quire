@@ -390,7 +390,7 @@ test('with no store chosen, the app keeps the file for Auto Backup, and a reinst
   await a.context.close();
   // reinstalled: Auto Backup gave the file back; the book, imported
   // again, opens at its place
-  const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
+  const kept = path => /^store\/unimported%2F[0-9a-f]{14}$/.test(path);
   const held = readHeld(kept);
   const b = await device(browser, null, { files, held });
   // declined, the sync's merge alone brings the place back: the start's
@@ -449,7 +449,7 @@ test('the numbers a sync keeps for a book while its import asks about it are the
   // while the reader is asked, the sync keeps the book's numbers for its
   // import; the book added then is added with them (quire#1474)
   synced.release();
-  const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
+  const kept = path => /^store\/unimported%2F[0-9a-f]{14}$/.test(path);
   await expect.poll(() => [...b.files.keys()].some(kept)).toBe(true);
   await ask.getByRole('button', { name: 'Add as new book', exact: true }).click();
   await expect(ask).toBeHidden();
@@ -487,13 +487,13 @@ test('numbers a sync keeps for a book while its import reads the kept ones are t
   // reinstalled with the earlier file: the start's sync keeps the
   // book's numbers (chapter 3) for its import, and ends (the one place a
   // sync keeps its state)
-  const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
+  const kept = path => /^store\/unimported%2F[0-9a-f]{14}$/.test(path);
   const held = readHeld(kept);
   const writing = readHeld(path => path === 'backup/quire-sync.json');
   const b = await device(browser, null, { files, held, writing });
   await restoreOfferDeclined(b.page);
   await expect.poll(() => [...b.files.keys()].some(kept)).toBe(true);
-  await expect.poll(() => b.files.has('store/sync-state')).toBe(true);
+  await expect.poll(() => b.files.has('store/sync-last')).toBe(true);
   // the later file given back, and a sync run: held as it writes its
   // merge, before it keeps the newer numbers (chapter 4)
   b.files.set('backup/quire-sync.json', later);
@@ -528,7 +528,7 @@ test('a book whose cell another import takes while its kept numbers are read was
   await expect.poll(() => a.files.has('backup/quire-sync.json')).toBe(true);
   const files = [...a.files.entries()];
   await a.context.close();
-  const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
+  const kept = path => /^store\/unimported%2F[0-9a-f]{14}$/.test(path);
   const held = readHeld(kept);
   const b = await device(browser, null, { files, held });
   await restoreOfferDeclined(b.page);

@@ -139,7 +139,7 @@ for (const kind of kinds) {
       // the file holds what the reader made
       const before = filed(kept, server, d);
       expect(before).toMatchObject({ chapter: 3, done: 1 });
-      expect(before.shelf, 'moved to Hidden').toBeGreaterThan(0);
+      expect(before.shelf, 'moved to Hidden').toBe('hidden');
       const records = await store(d.page);
       const key = Object.keys(records).find(one => one.startsWith('library/book/'));
       const id = key.slice('library/book/'.length);

@@ -233,7 +233,7 @@ test('settings that cannot be read are said, the defaults used, and not saved ov
   await expect.poll(fontSize).toBe('28px');
   await sheet.getByRole('button', { name: 'Close', exact: true }).click();
   await toLibrary(page);
-  await failReads(page, 'set');
+  await failReads(page, 'settings');
   await reload(page);
   await expect(alert(page)).toContainText('Quire could not read your settings, so it is using the defaults and changes will not be saved. Reopen Quire to try again.');
   await alert(page).getByRole('button', { name: 'Dismiss' }).click();
@@ -290,7 +290,7 @@ test('reading aloud\'s speed is not saved over settings that cannot be read', as
   await speed.selectOption('1.5');
   await page.keyboard.press('Escape');
   await toLibrary(page);
-  await failReads(page, 'set');
+  await failReads(page, 'settings');
   await reload(page);
   await expect(alert(page)).toContainText('Quire could not read your settings');
   await alert(page).getByRole('button', { name: 'Dismiss' }).click();
