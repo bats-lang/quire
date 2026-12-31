@@ -342,7 +342,7 @@ implement book_names_kept {l}{n} (names, n, unchanged) =
    it does not look.
 
    Refused, by a gate that app has. Each gate's value with names is 2, where it was 1, and this version reads both:
-   - a book's record ("library/book/<id>") with a name in it: its format version and its least version (its bytes 5 and 6;
+   - a book's record in the library with a name in it: its format version and its least version (its bytes 5 and 6;
      READER, record.bats). That app says a newer Quire wrote it, and leaves it as it is;
    - the sync file and the backup: their "quire" member, which stays their first (file_format_known). That app says it cannot
      read the file, and neither merges it, restores of it, nor writes over it.
