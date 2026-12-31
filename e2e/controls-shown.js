@@ -834,3 +834,26 @@ export async function switchNotesMissing(page) {
     return bad;
   });
 }
+
+/**
+ * The answers of several checks above from one round trip to the page (keyword: fits-together):
+ * each of them is one `page.evaluate`, and a round trip to the page costs the same whatever it asks
+ * (5 ms measured with the runner idle, about 760 of them in one walk of the app's screens, and more
+ * where the runner is busy), so the checks are first run against a page that only records the
+ * function and argument each hands to `evaluate`, the recorded functions are run one after another
+ * by one real `evaluate`, and each check is run again against a page that answers from that.
+ * Each check sees the page as the one before it left it, as it did when the calls were separate.
+ * Gives the answers in the order of `checks`.
+ */
+export async function evaluatedTogether(page, checks) {
+  const recorded = [];
+  const recorder = { evaluate: (fn, arg) => { recorded.push([fn, arg]); return Promise.resolve(undefined); } };
+  for (const check of checks) await check(recorder);
+  const calls = recorded.map(([fn, arg]) => `out.push(await (${fn})(${JSON.stringify(arg)}));`).join('\n');
+  const answers = await page.evaluate(`(async () => { const out = [];\n${calls}\nreturn out; })()`);
+  let next = 0;
+  const replayer = { evaluate: () => Promise.resolve(answers[next++]) };
+  const results = [];
+  for (const check of checks) results.push(await check(replayer));
+  return results;
+}

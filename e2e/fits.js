@@ -3,32 +3,36 @@
 // (layout.spec.js, display-size.spec.js)
 
 import { expect } from './fixtures.js';
-import { strayGrounds, cutOff, statesUnseen, insetsShort, peekAbove, sheetReach, offScale, rowIsTarget, looksActionable, toastClear, coveredByBanner, onOffPairs, textContrastShort, stateCueShort, labelsShown, labelInName, targetsShort, switchNotesShown, switchNotesMissing } from './controls-shown.js';
+import { strayGrounds, cutOff, statesUnseen, insetsShort, peekAbove, sheetReach, offScale, rowIsTarget, looksActionable, toastClear, coveredByBanner, onOffPairs, textContrastShort, stateCueShort, labelsShown, labelInName, targetsShort, switchNotesShown, switchNotesMissing, evaluatedTogether } from './controls-shown.js';
 
 /** Expects nothing cut off on the screen shown (controls-shown.js), no
     toggle whose state shows only in aria-pressed, no control nearer its
     container's edge than the spacing scale allows (#331), and nothing
     wider than the window, naming the screen when something is */
 export async function fits(page, screen) {
-  expect(await cutOff(page), `cut off on ${screen}`).toEqual([]);
-  expect(await statesUnseen(page), `toggles on ${screen} that look the same on and off`).toEqual([]);
-  expect(await coveredByBanner(page), `controls under the error banner on ${screen}`).toEqual([]);
-  expect(await textContrastShort(page), `placeholders under 4.5:1 on ${screen}`).toEqual([]);
-  expect(await stateCueShort(page), `a chosen tab told apart by a tint alone on ${screen}`).toEqual([]);
-  expect(await onOffPairs(page), `two-state settings on ${screen} that are not switches`).toEqual([]);
-  expect(await labelsShown(page), `fields without a visible label on ${screen}`).toEqual([]);
-  expect(await labelInName(page), `buttons whose name is not their words on ${screen}`).toEqual([]);
-  expect(await switchNotesShown(page), `switches on ${screen} with a description line drawn under them`).toEqual([]);
-  expect(await switchNotesMissing(page), `switches on ${screen} whose description is missing`).toEqual([]);
-  expect(await strayGrounds(page), `text on a ground other than the one behind it on ${screen}`).toEqual([]);
-  expect(await targetsShort(page), `touch targets under 48 px on ${screen}`).toEqual([]);
-  expect(await looksActionable(page), `chevron rows not drawn as controls on ${screen}`).toEqual([]);
-  expect(await rowIsTarget(page), `rows that open a screen whose button is not the whole row on ${screen}`).toEqual([]);
-  expect(await toastClear(page), `controls under a toast on ${screen}`).toEqual([]);
-  expect(await peekAbove(page), `sheets covering more than 60% of the window on ${screen}`).toEqual([]);
-  expect(await sheetReach(page), `controls of a sheet that cannot be scrolled into reach on ${screen}`).toEqual([]);
-  expect(await offScale(page), `gaps and tab paddings off the spacing scale on ${screen}`).toEqual([]);
-  expect(await insetsShort(page), `controls nearer their container's edge than the spacing scale's least inset on ${screen}`).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${screen} is wider than the window`).toBe(true);
+  const wide = pageIn => pageIn.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  // one round trip to the page for all of them (controls-shown.js, keyword: fits-together)
+  const [cut, states, banner, contrast, cue, pairs, labels, names, notesShown, notesMissing, grounds, targets, actionable, rows, toast, peek, reach, scale, insets, narrow] =
+    await evaluatedTogether(page, [cutOff, statesUnseen, coveredByBanner, textContrastShort, stateCueShort, onOffPairs, labelsShown, labelInName,
+      switchNotesShown, switchNotesMissing, strayGrounds, targetsShort, looksActionable, rowIsTarget, toastClear, peekAbove, sheetReach, offScale, insetsShort, wide]);
+  expect(cut, `cut off on ${screen}`).toEqual([]);
+  expect(states, `toggles on ${screen} that look the same on and off`).toEqual([]);
+  expect(banner, `controls under the error banner on ${screen}`).toEqual([]);
+  expect(contrast, `placeholders under 4.5:1 on ${screen}`).toEqual([]);
+  expect(cue, `a chosen tab told apart by a tint alone on ${screen}`).toEqual([]);
+  expect(pairs, `two-state settings on ${screen} that are not switches`).toEqual([]);
+  expect(labels, `fields without a visible label on ${screen}`).toEqual([]);
+  expect(names, `buttons whose name is not their words on ${screen}`).toEqual([]);
+  expect(notesShown, `switches on ${screen} with a description line drawn under them`).toEqual([]);
+  expect(notesMissing, `switches on ${screen} whose description is missing`).toEqual([]);
+  expect(grounds, `text on a ground other than the one behind it on ${screen}`).toEqual([]);
+  expect(targets, `touch targets under 48 px on ${screen}`).toEqual([]);
+  expect(actionable, `chevron rows not drawn as controls on ${screen}`).toEqual([]);
+  expect(rows, `rows that open a screen whose button is not the whole row on ${screen}`).toEqual([]);
+  expect(toast, `controls under a toast on ${screen}`).toEqual([]);
+  expect(peek, `sheets covering more than 60% of the window on ${screen}`).toEqual([]);
+  expect(reach, `controls of a sheet that cannot be scrolled into reach on ${screen}`).toEqual([]);
+  expect(scale, `gaps and tab paddings off the spacing scale on ${screen}`).toEqual([]);
+  expect(insets, `controls nearer their container's edge than the spacing scale's least inset on ${screen}`).toEqual([]);
+  expect(narrow, `${screen} is wider than the window`).toBe(true);
 }
-
