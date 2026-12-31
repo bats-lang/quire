@@ -445,12 +445,12 @@ for (const [minute, minuteTurns] of [['the same minute', false], ['the next minu
     });
   });
 
-  // quire#1335 and quire#1434 (keyword: platform look): the same walk in Apple's look and in Adwaita's, as the walk
+  // quire#1335, quire#1434 and quire#1433 (keyword: platform look): the same walk in Apple's look, Adwaita's and Fluent's, as the walk
   // above is made, the Android app's own rows shown, and in every project, the android one too: the reader's Design
-  // (Settings of a book, Look) makes any shell HIG or Adwaita (src/look.bats, LookAlwaysHig and LookAlwaysAdwaita).
+  // (Settings of a book, Look) makes any shell HIG, Adwaita or Fluent (src/look.bats, look_choice).
   // Every screen wears it and keeps every check of fits: no text cut, 48 px targets, the placeholders' contrast, a
   // chosen tab's cue that is not a tint alone
-  for (const [design, worn] of [['Apple', 'hig'], ['Adwaita', 'adwaita']]) {
+  for (const [design, worn] of [['Apple', 'hig'], ['Adwaita', 'adwaita'], ['Fluent', 'fluent']]) {
     test(`in the app, in ${design}'s look, every screen shows each control's whole text and each toggle's state, and none is left unwalked, the second book added in ${minute}`, async ({ page }) => {
       await page.addInitScript(appPlayed);
       await walkEveryScreen(page, {
@@ -466,7 +466,7 @@ for (const [minute, minuteTurns] of [['the same minute', false], ['the next minu
   }
 }
 
-// The Design row has four choices since Adwaita (quire#1434, keyword: platform look): on a narrow phone they take a
+// The Design row has five choices since Fluent (quire#1434, quire#1433, keyword: platform look): on a narrow phone they take a
 // second line, each whole, in the window and pressable, in every look
 test('on a phone 320 or 360 px wide the Design choices are each shown whole and can be pressed, in every look', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'the test sets its own window sizes: once, in desktop, is enough');
@@ -474,10 +474,10 @@ test('on a phone 320 or 360 px wide the Design choices are each shown whole and 
   await readBook(page, { title: 'Designed', author: 'Chooser', rawChapters: chapters(1) });
   await openReadingSettings(page, 'Look');
   const choices = readingSettings(page).getByRole('group', { name: 'Design' }).getByRole('button');
-  await expect(choices).toHaveText(['Device', 'Material', 'Apple', 'Adwaita']);
+  await expect(choices).toHaveText(['Device', 'Material', 'Apple', 'Adwaita', 'Fluent']);
   for (const width of [360, 320]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const [design, worn] of [['Device', 'material'], ['Material', 'material'], ['Apple', 'hig'], ['Adwaita', 'adwaita']]) {
+    for (const [design, worn] of [['Device', 'material'], ['Material', 'material'], ['Apple', 'hig'], ['Adwaita', 'adwaita'], ['Fluent', 'fluent']]) {
       const choice = choices.filter({ hasText: design });
       await choice.click();
       await expect(choice).toHaveAttribute('aria-pressed', 'true');
