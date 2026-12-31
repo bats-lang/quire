@@ -1796,6 +1796,12 @@ fn _focus_bytes {l:agz}{n:pos | n < 256} (id: $A.arr(byte, l, n), id_len: int n)
   val () = $BDOM.focus_node(id_bytes, id_len)
 in release_bytes(id_frozen, id_bytes) end
 
+(* Focus to the element number of the row ids that start with id_prefix (nid_make) *)
+#pub fn ui_focus_row {prefix_len:pos | prefix_len <= 16}{number:nat} (id_prefix: string prefix_len, number: int number): void
+implement ui_focus_row (id_prefix, number) = let
+  val @(id, id_len) = nid_make(id_prefix, number)
+in _focus_bytes(id, id_len) end
+
 (* The focus back where back says, when that element is still shown;
    else to element fallback *)
 #pub fn ui_focus_back {fallback_len:pos | fallback_len < 256} (back: focus_return, fallback: string fallback_len): void

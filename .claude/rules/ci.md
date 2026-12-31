@@ -272,21 +272,11 @@ commit; `npm ci`, retried on a dropped connection, Playwright checked against
 The fourteen proof modules in `tests/static/mutation_modules.txt` are hours of
 mutants, too long for the required `check` and for a merge queue window. So:
 
-* **No mutation job over about 25 minutes on an idle pool.** A module is split
-  into parts (`mutation/crc-part2of5`, listed in `mutation_modules.txt`, read
-  by `scripts/ci-groups.py` and `run.sh`): `mutation_check.py --shard I/N`
-  takes the I-th of N parts of the selected lemmas, balanced by mutant count
-  and the same on every machine.
 * **A PR selects by its diff** (`scripts/ci-groups.py affected <group> <base>`;
   a job with nothing ends after its first step). `QUIRE_MUTATION_BASE` makes
   `run.sh` pass `--diff`: only the lemmas the diff touches, those that mention
   a name a changed line declares, and every lemma of a module whose diff is
   outside all its lemmas. A push to main and a dispatch run none of it.
-* **A change to the solver, its pin (bats's setup action) or its fixtures
-  selects everything**, sharded. **A change to the checker alone**
-  (`mutation_check.py`, `mutation_test.py`, `mutation_modules.txt`,
-  `mutation_known.txt`, `proof_sources.py`) selects the modules marked `smoke`,
-  whole. Groups, workflows and notes select nothing.
 * **Nightly, in full** (`.github/workflows/mutation.yml`, on main, from
   nothing, an issue opened when a group fails): it has what a diff cannot see
   (a relocked package whose lemmas a proof calls, a compiler move). A vacuous
