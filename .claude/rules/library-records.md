@@ -40,21 +40,13 @@ so a change to one book writes one book's bytes and a record damaged in one plac
 costs that record's damaged part and nothing else.
 
 **The format** is `QREC`, a kind (book, index), the version of the format that wrote
-it (1) and the least version that can read it (1; the reader's `READER` is 2, keyword: named key), then chunks
+it (1) and the least version that can read it (1, the reader's `READER`), then chunks
 as PNG has them: a u32le length under 2 to the 20, a 4-byte tag, the data and a CRC-32
 (IEEE, 0xEDB88320) as its low 16 bits and then its high 16 bits, little endian, over
 the tag and the data; the last chunk is `IEND`. A record is a set of groups, one chunk
 each, written in ascending tag order (a book's: `AUTH BOOK COLL ELSE FNSH ORDR PLCE
 SERI SHLF SIZE TIME TITL`, the index's `LEGA NAMS`) and read by tag, in any order.
 
-* **A record of version 2 is read and not written** (keyword: newer form, quire#1632). Its least version is 2 because it
-  has names, which this version reads and does not write: a save of it answers `BookLeftToNewer`, a delete
-  `BookKeptForNewer` (`newer_form_of_book`, `src/named_record.bats`, asked in the update's own transaction), its bytes, its
-  previous version and its stamp stay, and the reader is told once (`KeptForNewerQuire`). Empty Trash deletes a book's
-  record first and the rest of it only once the record is gone, so such a book keeps its file and is in the Trash again at
-  the next start. The records of two keys go through one function the same way (`_change_unless_newer`: `settings`,
-  `dictionaries`, `sync-store`, `sync-last`, `annotations/<id>` with the CFIs of `f<id>`, `unimported/<id>`): the update
-  reads the key of names, and what it finds there it leaves, the older key with it.
 * A chunk of a tag this version does not know is kept as it is, at the end, when its
   first letter is lower case (ancillary, as in PNG), so a newer Quire's addition
   survives this one's save; a capital one (critical), or a least version over

@@ -35,9 +35,7 @@ deleting), and the function that deletes them, `_dictionary_files_delete`, has
 no `#pub` and is called from that one branch
 (`tests/static/reject/dictionary-files-deleted-elsewhere`). Not reached by the
 types: `dict_trash_take` may be called anywhere and drops the dictionaries from
-the Trash's list, leaving their files. It answers the keys with the promise of the
-list's save, and the files are deleted only once a list without them is stored: a
-newer Quire's list (`dictionaries`, keyword: newer form) is kept, and so are they.
+the Trash's list, leaving their files.
 
 `library.bats` stands above `dictionary.bats` (a staload cycle is an ATS
 error, so `lib_key` is in `src/stored_key.bats`), so `dictionary.bats` cannot
