@@ -417,34 +417,34 @@ test('a renderer that is frozen (no CPU, no answer) has its native stacks captur
 // renderer hands over nothing: Chrome gives up on it by its own 5 s timeout (measured: 5.1 s with one stopped renderer in an idle browser, 6.3 s with
 // fifteen, 9.7 s with fifteen whose pages had just made traffic; the passing frozen captures of run 48717870072 took 5.7 s, 5.9 s and 7.1 s), and the
 // export of the ring comes after it, so how long `Tracing.tracingComplete` takes is Chrome's and the runner's, not a number the recorder may fix at 15 s.
-// The browser here is a stand-in whose trace completes after the test has seen the recorder wait, and the time is virtual (node:test's mock timers):
+// The browser here is a stand-in whose trace the test completes after the test has seen the recorder wait, and the time is virtual (node:test's mock timers):
 // 20 s pass at once, so nothing depends on a runner's speed and nothing sleeps.
 /**
- * A stand-in browser on the virtual clock, and `waiting`, the event the tests move the clock at: the recorder began its wait for the trace's completion. Asked to
- * end its trace, the browser takes `takesMs` of that clock to complete it (keyword: trace end of a frozen renderer), or never completes it (null).
+ * A stand-in browser on the virtual clock, `waiting`, the event the tests move the clock at (the recorder began its wait for the trace's completion), and
+ * `complete`, by which the test ends the trace: one that is not called is a trace that never completes (keyword: trace end of a frozen renderer).
  */
-function standInTracer(testInfo, takesMs) {
+function standInTracer(testInfo) {
   const session = new EventEmitter();
   session.send = async (method) => {
-    if (method === 'Tracing.end' && takesMs !== null) setTimeout(() => session.emit('Tracing.tracingComplete', { stream: 'stream-1', dataLossOccurred: false }), takesMs);
     if (method === 'IO.read') return { data: '{"traceEvents":[]}', eof: true, base64Encoded: false };
     return {};
   };
   const waiting = gate(testInfo, 'the recorder waits for the trace to complete');
   const virtual = globalThis.setTimeout;
   globalThis.setTimeout = (callback, ms, ...rest) => { if (ms === TRACE_COMPLETE_MS) waiting.open(); return virtual(callback, ms, ...rest); };
-  return { browser: { newBrowserCDPSession: async () => session, isConnected: () => true }, waiting };
+  return { browser: { newBrowserCDPSession: async () => session, isConnected: () => true }, waiting, complete: () => session.emit('Tracing.tracingComplete', { stream: 'stream-1', dataLossOccurred: false }) };
 }
 
 test('the wait for Chrome\'s trace to complete is not given up after 15 s, the time a frozen renderer and a loaded runner can take', async ({}, testInfo) => {
   desktopOnly(testInfo);
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
-    const { browser, waiting } = standInTracer(testInfo, 20000);
+    const { browser, waiting, complete } = standInTracer(testInfo);
     await startBrowserTrace(browser, { CI: 'true' });
     const kept = keepBrowserTrace(browser, testInfo.outputPath('virtual-trace.json.gz'));
     await waiting.wait();
     mock.timers.tick(20000);
+    complete();
     const result = await kept;
     expect(result.unavailable, 'the browser finished the trace 20 s after it was asked to end it').toBeUndefined();
     expect(result.file, JSON.stringify(result)).toBeTruthy();
@@ -457,7 +457,7 @@ test('a browser that never completes its trace is given up on at TRACE_COMPLETE_
   desktopOnly(testInfo);
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
-    const { browser, waiting } = standInTracer(testInfo, null);
+    const { browser, waiting } = standInTracer(testInfo);
     await startBrowserTrace(browser, { CI: 'true' });
     const kept = keepBrowserTrace(browser, testInfo.outputPath('never-trace.json.gz'));
     await waiting.wait();
