@@ -132,7 +132,12 @@ implement structure_rules (sheet) = let
   val sheet = close(sheet)
   val sheet = rule(sheet, "[data-look=hig] .mhd")
   val sheet = lay(sheet, Position(), "sticky")
-  val sheet = lay(sheet, Top(), "0")
+  (* over its box's top padding, or rows show in it (keyword: sheet-head-room): a dialog's is SpaceLarge, a sheet's SpaceMedium,
+     or the safe area where that is more. The head is pulled up by the most of them and pads itself by as much, so its
+     title stays where the padding puts it, and what is past the box's edge is clipped *)
+  val () = raw(sheet, "--head-room:max(")
+  val () = raw(sheet, space_length(SpaceLarge()))
+  val () = raw(sheet, ",var(--safe-top));top:calc(-1*var(--head-room));margin-top:calc(-1*var(--head-room));padding-top:var(--head-room);")
   val sheet = lay(sheet, ZIndex(), "1")
   val sheet = surf(S_fg_card | sheet, RoleText(), RoleCard())
   val sheet = close(sheet)
