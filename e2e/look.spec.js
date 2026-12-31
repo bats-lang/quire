@@ -22,6 +22,7 @@ import {
 } from './helpers.js';
 import { walkEveryScreen, appPlayed } from './walk.js';
 import { toastClear } from './controls-shown.js';
+import { noteBooks } from './note-books.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -406,6 +407,51 @@ test('in Apple\'s look each menu on a phone is an action sheet at the window\'s 
   const box = await page.getByRole('menu', { name: 'Library menu' }).boundingBox();
   expect(Math.abs(box.y + box.height / 2 - 384), 'in a tablet\'s window the menu is in the middle').toBeLessThan(2);
   await menuItem(page, 'Cancel').click();
+  expect(errors).toEqual([]);
+});
+
+// A sheet's head stays at its top as the rest scrolls, and nothing of the rest shows above it: a head held under the box's
+// padding leaves a strip of it over the title and Done. A dialog and a sheet over the page pad their tops differently
+// (16 px and 12), so one of each is scrolled, end to end, on a phone with a status bar over the page: with no inset a
+// dialog this tall has that strip outside the window
+test('in Apple\'s look nothing of a sheet shows above its head as it scrolls', async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  await page.addInitScript(appleDevice);
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, left: 0, right: 0, bottom: 34 } });
+  /** What is 6 px below the top of the sheet, in its middle, at each step of its scrolling, each thing once */
+  const atTheTop = (sheet, head) => sheet.evaluate((box, head) => {
+    const { left, width, top } = box.getBoundingClientRect(), range = box.scrollHeight - box.clientHeight, seen = new Set();
+    if (range < 80) return [`the sheet scrolls ${range} px, too few for its rows to pass its head`];
+    for (let scrolled = 0; scrolled <= range; scrolled += 8) {
+      box.scrollTop = scrolled;
+      const hit = document.elementFromPoint(left + width / 2, top + 6);
+      seen.add(!hit ? 'outside the window' : hit.closest(`#${head}`) ? 'its head' : hit === box ? 'its padding' : `${hit.id}: ${hit.textContent.slice(0, 40)}`);
+    }
+    return [...seen];
+  }, head);
+  const errors = await start(page);
+  await importFiles(page, [epubFile({ title: 'Shelved', author: 'A' })], 1);
+  await bookMenu(page, 'Shelved');
+  await menuItem(page, 'Collections').click();
+  const collections = dialog(page, 'Collections');
+  for (let n = 1; n <= 8; n++) {
+    await collections.getByRole('button', { name: 'New collection' }).click();
+    const field = dialog(page, 'New collection').getByRole('textbox', { name: 'Name' });
+    await field.fill(`Shelf ${n}`);
+    await field.press('Enter');
+    await expect(collections.getByRole('button', { name: `Shelf ${n}`, exact: true })).toBeVisible();
+  }
+  await page.setViewportSize({ width: 844, height: 390 });
+  expect.soft(await atTheTop(collections, 'collections-head'), 'at the top of Collections').toEqual(['its head']);
+  await collections.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(collections).toBeHidden();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await readBook(page, noteBooks.notes.opts);
+  await bookPage(page).getByRole('link', { name: '5', exact: true }).click();
+  const note = dialog(page, 'Footnote');
+  await expect(note).toBeVisible();
+  expect.soft(await atTheTop(note, 'footnote-head'), 'at the top of a footnote').toEqual(['its head']);
   expect(errors).toEqual([]);
 });
 
