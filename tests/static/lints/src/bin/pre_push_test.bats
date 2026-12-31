@@ -456,13 +456,13 @@ fn judge {lr:agz}{mr:pos | mr <= 524288}{rn:nat | rn <= mr}
   else if mode = 7 then refused(label, r, remote, rn, "pre-push: check 2 (locks)", "zip 2099.1.1.1 is not in the package repository", "bats lock --repository", "")
   else if mode = 8 then refused(label, r, remote, rn, "pre-push: check 2 (locks)", "does not have the commit", "fetch origin", "")
   else if mode = 9 then refused(label, r, remote, rn, "pre-push: check 2 (locks)", "BATS_REPOSITORY is not set", "clone bats-lang/repository-prototype", "")
-  else if mode = 10 then refused(label, r, remote, rn, "pre-push: check 3 (compiler)", "is built from dddddddddddd", "bats.pin", "")
-  else if mode = 11 then refused(label, r, remote, rn, "pre-push: check 3 (compiler)", "another binary", "bats.pin", "")
-  else if mode = 12 then refused(label, r, remote, rn, "pre-push: check 3 (compiler)", "has no bats.pin", "bats.pin", "")
-  else if mode = 13 then refused(label, r, remote, rn, "pre-push: check 3 (compiler)", "there is no bats on PATH", "bats.pin", "")
+  else if mode = 10 then refused(label, r, remote, rn, "pre-push: check 3 (compiler)", "is built from dddddddddddd", "build-named", "")
+  else if mode = 11 then refused(label, r, remote, rn, "pre-push: check 3 (compiler)", "another binary", "build-named", "")
+  else if mode = 12 then refused(label, r, remote, rn, "pre-push: check 3 (compiler)", "has no bats.pin", "build-named", "")
+  else if mode = 13 then refused(label, r, remote, rn, "pre-push: check 3 (compiler)", "there is no bats on PATH", "build-named", "")
   else if mode = 14 then refused(label, r, remote, rn, "pre-push: check 4 (memory)", "BATS_PATSOPT_MEM_MB is unset", "BATS_PATSOPT_MEM_MB=4096 to ~/quire.env", "")
   else if mode = 15 then refused(label, r, remote, rn, "pre-push: check 4 (memory)", "BATS_PATSOPT_MEM_MB is '8192'", "BATS_PATSOPT_MEM_MB=4096 to ~/quire.env", "")
-  else refused(label, r, remote, rn, "pre-push: check 3 (compiler)", "is built from dddddddddddd", "bats.pin", "check 4")
+  else refused(label, r, remote, rn, "pre-push: check 3 (compiler)", "is built from dddddddddddd", "build-named", "check 4")
 
 (* One case, as the hook runs it: a copy of the root's HEAD as the repository `name` with the injection of `mode`, pushed with the compiler
    directory `bin` and the memory `mem` (and the package repository `which`) *)
@@ -613,7 +613,7 @@ in
   | ~ran_not_started(_) => expect("the hook with no bats on PATH says check 3", false)
   | ~ran_end(status, ea, en) => let
       val ok = status <> 0 && has_text_from(ea, en, 0, "pre-push: check 3 (compiler) failed") && has_text_from(ea, en, 0, "there is no bats on PATH")
-        && has_text_from(ea, en, 0, "fix:")
+        && has_text_from(ea, en, 0, "fix:") && has_text_from(ea, en, 0, "build-named")
       val () = $A.free<byte>(ea)
     in expect("the hook with no bats on PATH says check 3", ok) end
 end
