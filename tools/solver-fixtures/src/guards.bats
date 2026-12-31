@@ -2,7 +2,7 @@
 
    A dataprop is a statement the compiler trusts as it is written: the guard of a constructor
    (`{octet:int | 0 <= octet; octet < 256}`) is what the solver must prove wherever the constructor is used.
-   `mutation_check.py` mutates lemmas, so a guard that someone loosened, or dropped, would change what every proof built
+   `bats mutate` mutates lemmas, so a guard that someone loosened, or dropped, would change what every proof built
    on it says and nothing would fail. For each atom of each guard (`octet < 256`) the fixture is the dataprop, with what
    it uses, copied from the module, and a probe
 
