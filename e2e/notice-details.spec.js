@@ -120,3 +120,20 @@ test('annotations and settings that cannot be read are offered with their detail
   await reload(page);
   await expectDetails(page, ['Failure: SettingsNotRead']);
 });
+
+test('a record that a newer Quire keeps under a key of its own is offered with its details as a save leaves it', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await start(page);
+  await readBook(page, { title: 'Notice Details', author: 'Detail Tests', rawChapters: chapters(2) });
+  const newer = [...new TextEncoder().encode(JSON.stringify({ size: 20 }))];
+  await put(page, 'settings', newer);
+  await reload(page);
+  await openBook(page, 'Notice Details');
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
+  await expect(alert(page)).toContainText('Reopen Quire to get the newer one, or update it.');
+  await expect(alert(page).getByRole('button', { name: 'Reopen Quire' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expectDetails(page, ['Failure: KeptForNewerQuire'], true);
+  expect((await store(page)).settings).toEqual(newer);
+});

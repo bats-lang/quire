@@ -7,13 +7,15 @@ import { test, expect } from './fixtures.js';
 import { readFileSync } from 'node:fs';
 import {
   start, rawFile, epubFile, importFiles, importInput, card, cards, openShelf, openBook, dialog, librarySettings, settingsButton, restoreInput, exportedBackup,
-  libraryMenu, menuItem, reload, bookMenu, emptyTrash,
+  libraryMenu, menuItem, reload, bookMenu, emptyTrash, showChrome, openSettings,
 } from './helpers.js';
 import { store, put, syncEnded, reloadSettled, chunk, chunksOf } from './legacy-library.js';
 import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
 
 // the app's words for a book's choice it does not know
 const BOOK_CHOICE = "A newer Quire kept a book's shelf, cover or text direction that this one does not know";
+// and for a record a newer Quire wrote, which it reads and does not write (keyword: newer form)
+const KEPT = 'A newer Quire wrote some of what is stored here, so this one reads it and does not change it';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -543,10 +545,12 @@ async function syncedAgain(page, keys, changed, version = 1) {
   const file = server.json();
   server.body = JSON.stringify({ ...file, quire: version, books: file.books.map(book => (book.title === 'On Shelf' ? changed(book) : book)) });
   server.version++;
-  const before = server.puts;
+  const { puts, gets, body } = server;
   await reload(page);
-  await expect.poll(() => server.puts).toBeGreaterThan(before);
-  return server;
+  // a file of names is read and not written over
+  if (version === 1) await expect.poll(() => server.puts).toBeGreaterThan(puts);
+  else await expect.poll(() => server.gets).toBeGreaterThan(gets);
+  return Object.assign(server, { before: { puts, body } });
 }
 
 /** The sync under way has ended: its state is stored with its last step */
@@ -589,7 +593,7 @@ test('a shelf of the sync file not known, chosen later than the one here, is sai
 
 // The forms with names, where the Quire that writes them puts them (src/record_choices.bats, keyword: named key): a record under a
 // key of its own, read before the one of numbers that an older Quire goes on with, and a book's record, a backup and a sync file
-// whose version is 2. Each record of numbers beside one of names says something else, so that the one read is seen
+// whose version is 2. What is of names is read and used, and nothing of it is written or deleted (keyword: newer form). Each record of numbers beside one of names says something else, so that the one read is seen
 
 const idOf = title => old.backup.books.find(book => book.title === title).id;
 const annotationsNamedKey = 'annotations/' + idOf('On Shelf');
@@ -601,18 +605,36 @@ const otherDictionaries = dictionaryRecord('QDC1', (files, state) => [files + 4 
 const NAMED_KEYS = /^(settings|dictionaries|sync-store|sync-last|annotations\/.*|unimported\/.*)$/;
 const namedKeys = async page => Object.keys(await store(page)).filter(key => NAMED_KEYS.test(key));
 
-test('the settings are read from their record of names, and a save leaves the record of numbers alone', async ({ page }) => {
-  await startWith(page, { ...old.store, set: otherSettings, settings: settingsByName });
+/** The reader is told that a newer Quire's record is kept, and the store has these keys as they were given (undefined: none) */
+async function keptForNewer(page, keys) {
+  await expect(alert(page)).toContainText(KEPT);
+  const now = await store(page);
+  for (const [key, bytes] of Object.entries(keys)) expect(now[key], key).toEqual(bytes);
+}
+
+test('the settings are read from their record of names, and a save leaves both records alone and says so', async ({ page }) => {
+  const both = { set: otherSettings, settings: settingsByName };
+  await startWith(page, { ...old.store, ...both });
   await expect(alert(page)).toBeHidden();
   expect((await backup(page)).settings).toEqual(old.backup.settings);
   const kept = await store(page);
   expect([kept.settings, kept.set], 'reading writes neither').toEqual([settingsByName, otherSettings]);
-  await restore(page, settingsOnly({}));
-  await expect.poll(async () => (await store(page)).set).toEqual(old.store.set);
-  expect(await namedKeys(page)).toEqual([]);
-  // and the next start reads what was saved
+  await restore(page, settingsOnly({ size: 13 }));
+  await keptForNewer(page, both);
+  expect((await backup(page)).settings.size, 'the change is made here').toBe(13);
+  await keptForNewer(page, both);
+  // and the next start reads the newer Quire's
   await reloadSettled(page);
   expect((await backup(page)).settings).toEqual(old.backup.settings);
+});
+
+test('a setting changed in the reader beside a record of names is said not to be saved, and neither record is written', async ({ page }) => {
+  const both = { set: otherSettings, settings: settingsByName };
+  await startWith(page, { ...old.store, ...both });
+  await openBook(page, 'On Shelf');
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Dark theme', exact: true }).click();
+  await keptForNewer(page, both);
 });
 
 test('settings of names with one not known are said, and neither record is written over', async ({ page }) => {
@@ -625,14 +647,22 @@ test('settings of names with one not known are said, and neither record is writt
   expect([kept.settings, kept.set]).toEqual([newer, otherSettings]);
 });
 
-test('the dictionaries are read from their record of names, and a save leaves the record of numbers alone', async ({ page }) => {
-  await startWith(page, { ...old.store, dicts: otherDictionaries, dictionaries: dictionariesByName() });
+test('the dictionaries are read from their record of names, and a save leaves both records alone and says so', async ({ page }) => {
+  const both = { dicts: otherDictionaries, dictionaries: dictionariesByName() };
+  await startWith(page, { ...old.store, ...both });
   expect((await backup(page)).dictionaries.map(one => one.name)).toEqual(['Alpha', 'Beta']);
   await libraryMenu(page);
   await menuItem(page, 'Trash').click();
   await page.getByRole('group', { name: 'Gamma · English' }).getByRole('button', { name: 'Restore' }).click();
-  await expect.poll(async () => (await store(page)).dicts).toEqual(dictionaryRecord('QDC1', (files, state) => [files + (files === 2 ? 0 : 4 * state)]));
-  expect(await namedKeys(page)).toEqual([]);
+  await keptForNewer(page, both);
+});
+
+test('Empty Trash keeps the files of the dictionaries that a record of names still has', async ({ page }) => {
+  const gammaIndex = 'I' + (1003).toString(16).padStart(14, '0');
+  const kept = { dicts: otherDictionaries, dictionaries: dictionariesByName(), [gammaIndex]: [1, 2, 3] };
+  await startWith(page, { ...old.store, ...kept });
+  await emptyTrash(page);
+  await keptForNewer(page, kept);
 });
 
 test('dictionaries of names with one not known are said, and neither record is written over', async ({ page }) => {
@@ -643,20 +673,33 @@ test('dictionaries of names with one not known are said, and neither record is w
   expect([kept.dictionaries, kept.dicts]).toEqual([newer, otherDictionaries]);
 });
 
-test('a book\'s annotations are read from their record of names, and a save leaves the record of numbers alone', async ({ page }) => {
+test('a book\'s annotations are read from their record of names, and a save leaves both records alone and says so', async ({ page }) => {
   const byNames = annotationsByName(old.store[annotationsKey], number => KINDS[number]);
-  await startWith(page, { ...old.store, [annotationsKey]: otherAnnotations, [annotationsNamedKey]: byNames });
+  const cfis = 'f' + idOf('On Shelf');
+  const both = { [annotationsKey]: otherAnnotations, [annotationsNamedKey]: byNames };
+  await startWith(page, { ...old.store, ...both });
   const annotations = books => books.flatMap(book => book.annotations);
   expect(annotations((await backup(page)).books)).toEqual(annotations(old.backup.books));
   const kept = await store(page);
   expect([kept[annotationsNamedKey], kept[annotationsKey]], 'reading writes neither').toEqual([byNames, otherAnnotations]);
-  // one more, from a backup
+  // one more, from a backup: the annotations' CFIs, which have a record of their own, are not written either
   const book = old.backup.books.find(one => one.title === 'On Shelf');
   const more = { ...book.annotations[0], offset: 2 };
-  await restore(page, { quire: 1, books: [{ ...book, annotations: [...book.annotations, more] }] });
-  await expect.poll(() => namedKeys(page)).toEqual([]);
-  expect((await store(page))[annotationsKey].slice(0, 4)).toEqual(letters('QA3\n'));
-  expect(annotations((await backup(page)).books)).toHaveLength(5);
+  await restore(page, { quire: 1, books: [{ ...book, annotations: [more] }] });
+  await keptForNewer(page, { ...both, [cfis]: old.store[cfis] });
+  expect(annotations((await backup(page)).books)).toHaveLength(4);
+});
+
+test('a bookmark added beside a record of names is said not to be saved, and neither record is written', async ({ page }) => {
+  const both = { [annotationsKey]: otherAnnotations, [annotationsNamedKey]: annotationsByName(old.store[annotationsKey], number => KINDS[number]) };
+  await startWith(page, { ...old.store, ...both });
+  await openBook(page, 'On Shelf');
+  await showChrome(page);
+  const star = page.getByRole('button', { name: 'Bookmark this page' });
+  const pressed = await star.getAttribute('aria-pressed');
+  await star.click();
+  await expect(star).not.toHaveAttribute('aria-pressed', pressed);
+  await keptForNewer(page, both);
 });
 
 test('a book\'s annotations of names with a kind not known are said, and neither record is written over', async ({ page }) => {
@@ -668,29 +711,53 @@ test('a book\'s annotations of names with a kind not known are said, and neither
   expect([kept[annotationsNamedKey], kept[annotationsKey]]).toEqual([newer, otherAnnotations]);
 });
 
-test('a book deleted takes its annotations of names and of numbers with it, and no other book\'s', async ({ page }) => {
+test('a book deleted takes its annotations with it, and no other book\'s', async ({ page }) => {
   const id = idOf('In Trash');
   const byNames = annotationsByName(old.store[annotationsKey], number => KINDS[number]);
-  await startWith(page, { ...old.store, [annotationsNamedKey]: byNames, ['a' + id]: old.store[annotationsKey], ['annotations/' + id]: byNames });
+  await startWith(page, { ...old.store, [annotationsNamedKey]: byNames, ['a' + id]: old.store[annotationsKey] });
   await emptyTrash(page);
-  await expect.poll(async () => Object.keys(await store(page)).filter(key => key.endsWith(id) && /^a/.test(key))).toEqual([]);
+  await expect.poll(async () => Object.keys(await store(page)).filter(key => key.endsWith(id))).toEqual([]);
   expect(await namedKeys(page)).toEqual([annotationsNamedKey]);
 });
 
-test('the store sync was set to and how the last sync ended are read from their records of names, and forgotten with sync turned off', async ({ page }) => {
+test('a book deleted whose annotations have a record of names leaves both their records, and says so', async ({ page }) => {
+  const id = idOf('In Trash');
+  const both = { ['a' + id]: old.store[annotationsKey], ['annotations/' + id]: annotationsByName(old.store[annotationsKey], number => KINDS[number]) };
+  await startWith(page, { ...old.store, ...both });
+  await emptyTrash(page);
+  await keptForNewer(page, both);
+  await expect.poll(async () => Object.keys(await store(page)).filter(key => key.endsWith(id)).sort()).toEqual(Object.keys(both).sort());
+});
+
+test('a book in the Trash whose record is of version 2 is not deleted: its record and its file stay, and it is in the Trash at the next start', async ({ page }) => {
+  const id = idOf('In Trash');
+  const key = recordKey('In Trash');
+  const kept = { [key]: bookRecord(old.store[key], { shelf: 3, names: ['trash', null, null, null], version: 2 }), ['b' + id]: old.store['b' + id] };
+  await startWith(page, { ...old.store, ...kept });
+  await emptyTrash(page);
+  await keptForNewer(page, kept);
+  await reloadSettled(page);
+  await openShelf(page, 'Trash');
+  await expect(card(page, 'In Trash')).toBeVisible();
+});
+
+test('the store sync was set to and how the last sync ended are read from their records of names, which stay as sync ends and as it is turned off', async ({ page }) => {
   const server = webdav();
   await page.route('**/dav/books/quire-sync.json', server.handle);
   await start(page);
-  await startWith(page, { ...syncing(page, null), 'sync-store': [...letters('QS3\n'), ...named('webdav')], 'sync-last': byResultName('sign-in-canceled') });
+  await startWith(page, syncing(page, null));
+  const both = { 'sync-store': [...letters('QS3\n'), ...named('webdav')], 'sync-last': byResultName('sign-in-canceled') };
+  for (const [key, bytes] of Object.entries({ ...both, 'sync-state': null })) await put(page, key, bytes);
+  await reload(page);
   await expect.poll(() => server.puts).toBeGreaterThan(0);
-  // the sync's end is saved, in numbers; the store, which nothing changed, is as it was
-  await expect.poll(() => namedKeys(page)).toEqual(['sync-store']);
-  await syncOver(page);
+  await keptForNewer(page, { ...both, 'sync-state': undefined });
   await librarySettings(page);
   await settingsButton(page, 'Sync').click();
   await dialog(page, 'Sync').getByRole('button', { name: 'Turn off' }).click();
   await page.getByRole('status').filter({ hasText: 'Sync turned off' }).getByRole('button', { name: 'Dismiss' }).click();
-  await expect.poll(async () => Object.keys(await store(page)).filter(key => /^sync(-store|-webdav)?$/.test(key))).toEqual([]);
+  // what the reader asked to forget is forgotten all the same
+  await expect.poll(async () => 'sync-webdav' in await store(page)).toBe(false);
+  await keptForNewer(page, both);
 });
 
 test('a store sync was set to by a name not known is said, whatever the record of numbers has, and both are kept', async ({ page }) => {
@@ -716,12 +783,11 @@ test('how the last sync ended is said from its record of names, whatever the rec
     .toBe('Sync is off. How the last sync ended is not known to this version of Quire.');
 });
 
-test('a book imported again is on the shelf its kept record of names has, and both its kept records go', async ({ page }) => {
-  await importOverOrphan(page, orphanByNumber(1), orphanByName(-1, 'archived'));
+test('a book imported again is on the shelf its kept record of names has, and both its kept records stay, which is said', async ({ page }) => {
+  const key = await importOverOrphan(page, orphanByNumber(1), orphanByName(-1, 'archived'));
   await openShelf(page, 'Archived');
   await expect(card(page, 'Kept')).toBeVisible();
-  await expect(alert(page)).toBeHidden();
-  await expect.poll(async () => Object.keys(await store(page)).filter(key => /^(o|unimported\/)[0-9a-f]{14}$/.test(key))).toEqual([]);
+  await keptForNewer(page, { [key]: orphanByNumber(1), ['unimported/' + key.slice(1)]: orphanByName(-1, 'archived') });
 });
 
 test('a book imported again whose kept record of names is of a shelf not known is said, and both its kept records stay', async ({ page }) => {
@@ -733,27 +799,25 @@ test('a book imported again whose kept record of names is of a shelf not known i
   expect([kept['unimported/' + key.slice(1)], kept[key]]).toEqual([newer, orphanByNumber(1)]);
 });
 
-test('a backup\'s book that is not in the library replaces what was kept of it by name', async ({ page }) => {
+test('a backup\'s book that is not in the library leaves what a newer Quire kept of it by name, and says so', async ({ page }) => {
   await start(page);
   const content = await withBook(page, book => ({ ...book, shelf: 'hidden', shelfModified: LATER }));
   const { id } = content.books[0];
   await startWith(page, { ['unimported/' + id]: orphanByName(-1, 'archived') });
   await restore(page, content);
-  await expect.poll(async () => (await store(page))['o' + id]?.slice(4, 8)).toEqual(i32(1));
-  expect(await namedKeys(page)).toEqual([]);
+  await keptForNewer(page, { ['unimported/' + id]: orphanByName(-1, 'archived'), ['o' + id]: undefined });
 });
 
-test('a book\'s record of version 2 is read by its names, and stays of version 2 as it is saved', async ({ page }) => {
+test('a book\'s record of version 2 is read by its names, and a save of the book writes nothing and says so', async ({ page }) => {
   const key = await startWithBook(page, { shelf: -1, cover: -1, directions: -1, names: ['shelf', 'none', 'rtl', 'auto'], version: 2 });
   await expect(alert(page)).toBeHidden();
   await expect(titleOf(page)).toHaveAttribute('dir', 'rtl');
-  const before = (await store(page))[key];
+  const ofBook = ['book', 'previous', 'stamp'].map(kind => `library/${kind}/${idOf('On Shelf')}`);
+  const before = await store(page);
+  expect(before[key].slice(5, 7)).toEqual([2, 2]);
   await bookMenu(page, 'On Shelf');
   await menuItem(page, 'Add to Want to read').click();
-  await expect.poll(async () => (await store(page))[key]).not.toEqual(before);
-  const after = (await store(page))[key];
-  expect(after.slice(0, 7)).toEqual([...before.slice(0, 5), 2, 2]);
-  expect(storedChoices(after)).toEqual(storedChoices(before));
+  await keptForNewer(page, Object.fromEntries(ofBook.map(one => [one, before[one]])));
 });
 
 test('a book\'s record of version 3 is a newer Quire\'s: said, not shown, and kept as it is', async ({ page }) => {
@@ -783,12 +847,14 @@ test('a backup of version 3 is refused, and nothing of it is taken', async ({ pa
   expect((await backup(page)).settings).toEqual(old.backup.settings);
 });
 
-test('a sync file of version 2 is merged, and its book is on the shelf its name says', async ({ page }) => {
-  await syncedAgain(page, {}, book => ({ ...book, shelf: 'archived', shelfModified: LATER }), 2);
+test('a sync file of version 2, with names not known, is merged here, and is not written over, which is said', async ({ page }) => {
+  const server = await syncedAgain(page, {}, book => ({ ...book, shelf: 'archived', shelfModified: LATER, binding: 'chartreuse',
+    annotations: [...book.annotations, { ...book.annotations[1], style: 'chartreuse', offset: 2 }] }), 2);
+  await expect(alert(page)).toContainText(KEPT);
   await expect(cards(page)).toHaveCount(0);
-  await expect(alert(page)).toBeHidden();
   await openShelf(page, 'Archived');
   await expect(card(page, 'On Shelf')).toBeVisible();
+  expect({ puts: server.puts, body: server.body }).toEqual(server.before);
 });
 
 test('a sync file of version 3 is neither merged nor written over', async ({ page }) => {
