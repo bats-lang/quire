@@ -442,8 +442,9 @@ fn _image_keyed {contents:bookx} (image: !book_image(contents), id_high: Int, id
   val @(series, series_len) = book_image_series(image)
   val @(place_cfi, place_cfi_len) = book_image_place_cfi(image)
   val @(title, title_len) = book_image_title(image)
+  val @(choice_names, choice_names_len) = book_image_choice_names(image)
 in
-  case+ book_image_make(numbers, author, author_len, series, series_len, title, title_len, place_cfi, place_cfi_len) of
+  case+ book_image_make(numbers, author, author_len, series, series_len, title, title_len, place_cfi, place_cfi_len, choice_names, choice_names_len) of
   | ~BookImaged(made) => Keyed(made)
   | ~BookNotImaged() => NotKeyed()
 end

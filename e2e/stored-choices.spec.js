@@ -6,11 +6,14 @@
 import { test, expect } from './fixtures.js';
 import { readFileSync } from 'node:fs';
 import {
-  start, rawFile, epubFile, importFiles, card, cards, openShelf, openBook, dialog, librarySettings, settingsButton, restoreInput, exportedBackup,
-  libraryMenu, menuItem, reload,
+  start, rawFile, epubFile, importFiles, importInput, card, cards, openShelf, openBook, dialog, librarySettings, settingsButton, restoreInput, exportedBackup,
+  libraryMenu, menuItem, reload, bookMenu,
 } from './helpers.js';
-import { store, put, syncEnded, reloadSettled } from './legacy-library.js';
+import { store, put, syncEnded, reloadSettled, chunk, chunksOf } from './legacy-library.js';
 import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
+
+// the app's words for a book's choice it does not know
+const BOOK_CHOICE = "A newer Quire kept a book's shelf, cover or text direction that this one does not know";
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -337,5 +340,233 @@ test('how the last sync ended, by its name, is read as by its number', async ({ 
   const canceled = await syncStatus(page, numbered(17));
   expect(canceled).not.toBe('Sync is off.');
   expect(await syncStatus(page, byResultName('sign-in-canceled'))).toBe(canceled);
-  expect(await syncStatus(page, byResultName('chartreuse'))).toBe('Sync is off.');
+  const notKnown = 'Sync is off. How the last sync ended is not known to this version of Quire.';
+  expect(await syncStatus(page, byResultName('chartreuse'))).toBe(notKnown);
+  expect(await syncStatus(page, numbered(99))).toBe(notKnown);
+});
+
+// The library's records: a book's choices by name are in its "name" group, beside their numbers
+
+/** The key of a book of the old library, by its title */
+const recordKey = title => `library/book/${old.backup.books.find(book => book.title === title).id}`;
+
+/** A book's record with these choices: a number of its shelf, its cover and its directions where given, and its names (the
+    shelf's, the cover's, the title's direction's and the author's direction's, null where there is none) */
+function bookRecord(record, { shelf, cover, directions, names }) {
+  const changed = { SHLF: [0, shelf], SIZE: [4, cover], tdir: [0, directions] };
+  const chunks = chunksOf(record).filter(one => one.tag !== 'name').map(one => {
+    const [at, number] = changed[one.tag] ?? [0, undefined];
+    if (number === undefined) return one;
+    const data = one.bytes.slice(8, -4);
+    data.splice(at, 4, ...i32(number));
+    return { tag: one.tag, bytes: chunk(one.tag, data) };
+  });
+  if (names) {
+    const written = names.flatMap(name => (name === null ? [0] : named(name)));
+    chunks.push({ tag: 'name', bytes: chunk('name', [written.length, ...written]) });
+  }
+  const end = chunks.filter(one => one.tag === 'IEND');
+  const rest = chunks.filter(one => one.tag !== 'IEND').sort((a, b) => (a.tag < b.tag ? -1 : 1));
+  return [...record.slice(0, 7), ...[...rest, ...end].flatMap(one => one.bytes)];
+}
+
+/** A record's choices as they are stored: the numbers and the bytes of the names */
+function storedChoices(record) {
+  const data = tag => chunksOf(record).find(one => one.tag === tag)?.bytes.slice(8, -4) ?? [];
+  return { shelf: data('SHLF').slice(0, 4), cover: data('SIZE').slice(4, 8), directions: data('tdir'), names: data('name').slice(1) };
+}
+
+/** The old library with the book On Shelf's record so changed, opened */
+async function startWithBook(page, choices) {
+  const key = recordKey('On Shelf');
+  await startWith(page, { ...old.store, [key]: bookRecord(old.store[key], choices) });
+  return key;
+}
+const titleOf = page => card(page, 'On Shelf').getByText('On Shelf', { exact: true });
+const RTL = 2 + 4 * 3; // the title right to left, the author by its first strong character
+
+test('a book\'s shelf, cover and text direction are read by their names', async ({ page }) => {
+  await startWithBook(page, { shelf: -1, cover: -1, directions: -1, names: ['hidden', 'none', 'rtl', 'auto'] });
+  await expect(cards(page)).toHaveCount(0);
+  await expect(alert(page)).toBeHidden();
+  await openShelf(page, 'Hidden');
+  await expect(titleOf(page)).toHaveAttribute('dir', 'rtl');
+  expect((await backup(page)).books.find(book => book.title === 'On Shelf').shelf).toBe(1);
+});
+
+test('a book\'s shelf, cover and text direction are read by the numbers written before names', async ({ page }) => {
+  await startWithBook(page, { shelf: 2, cover: 0, directions: RTL });
+  await expect(cards(page)).toHaveCount(0);
+  await expect(alert(page)).toBeHidden();
+  await openShelf(page, 'Archived');
+  await expect(titleOf(page)).toHaveAttribute('dir', 'rtl');
+});
+
+test('a book\'s shelf whose number an older Quire changed beside the name is the number\'s', async ({ page }) => {
+  await startWithBook(page, { shelf: 2, names: ['hidden', null, null, null] });
+  await expect(alert(page)).toBeHidden();
+  await openShelf(page, 'Archived');
+  await expect(card(page, 'On Shelf')).toBeVisible();
+});
+
+for (const { what, choices } of [
+  { what: 'shelf by its name', choices: { shelf: -1, names: ['lent', null, null, null] } },
+  { what: 'shelf by its number', choices: { shelf: 9 } },
+  { what: 'cover by its name', choices: { cover: -1, names: [null, 'heif', null, null] } },
+  { what: 'cover by its number', choices: { cover: 9 } },
+  { what: 'text direction by its name', choices: { directions: -1, names: [null, null, 'vertical', 'ltr'] } },
+  { what: 'text direction by its number', choices: { directions: 64 } },
+]) {
+  test(`a book's ${what}, not known, is said, and a save of the book keeps it as it was`, async ({ page }) => {
+    const key = await startWithBook(page, choices);
+    await expect(alert(page)).toContainText(BOOK_CHOICE);
+    await expect(card(page, 'On Shelf')).toBeVisible();
+    const before = (await store(page))[key];
+    await bookMenu(page, 'On Shelf');
+    await menuItem(page, 'Add to Want to read').click();
+    await expect.poll(async () => (await store(page))[key]).not.toEqual(before);
+    const after = (await store(page))[key];
+    // a record without names is written with none
+    expect(storedChoices(after)).toEqual(storedChoices(before));
+  });
+}
+
+test('a book on a shelf not known, moved by the reader, is on the shelf the reader chose, and its other names stay', async ({ page }) => {
+  const key = await startWithBook(page, { shelf: -1, cover: -1, names: ['lent', 'heif', null, null] });
+  await expect(alert(page)).toContainText(BOOK_CHOICE);
+  await bookMenu(page, 'On Shelf');
+  await menuItem(page, 'Hide').click();
+  await expect.poll(async () => storedChoices((await store(page))[key]).shelf).toEqual(i32(1));
+  expect(storedChoices((await store(page))[key]).names).toEqual([0, ...named('heif'), 0, 0]);
+});
+
+test('a book on a shelf not known is in a backup without a shelf, and the backup leaves it there', async ({ page }) => {
+  const key = await startWithBook(page, { shelf: -1, names: ['lent', null, null, null] });
+  await expect(alert(page)).toContainText(BOOK_CHOICE);
+  const content = await backup(page);
+  const book = content.books.find(one => one.title === 'On Shelf');
+  expect(book).not.toHaveProperty('shelf');
+  expect(book).not.toHaveProperty('shelfModified');
+  await restore(page, content);
+  expect(storedChoices((await store(page))[key])).toEqual({ ...storedChoices(old.store[key]), shelf: i32(-1), names: [...named('lent'), 0, 0, 0] });
+});
+
+// The record kept for a book that is not in the library ("o" and its id), taken as the book is imported
+
+const keptBook = epubFile({ title: 'Kept', author: 'A' });
+const orphanNumbers = shelf => [shelf, 100, 0, 0, 0, 0, 0, -1, 0, -1, -1, -1, -1, 5, -1, -1, -1, 0].flatMap(i32);
+const orphanByName = (number, name) => [...letters('QO2\n'), ...orphanNumbers(number), 0, ...named(name)];
+const orphanByNumber = number => [...letters('QO1\n'), ...orphanNumbers(number)];
+
+/** The book imported where its record is already kept; the record's key */
+async function importOverOrphan(page, record) {
+  await start(page);
+  await importFiles(page, [keptBook], 1);
+  const key = 'o' + (await backup(page)).books[0].id;
+  await startWith(page, { [key]: record });
+  await importInput(page).setInputFiles([keptBook]);
+  await expect.poll(async () => Object.keys(await store(page)).some(one => one.startsWith('library/book/'))).toBe(true);
+  return key;
+}
+
+for (const [how, record, shelf] of [
+  ['its name', orphanByName(-1, 'hidden'), 'Hidden'], ['its number', orphanByNumber(2), 'Archived'], ['its number in a record of names', orphanByName(2, ''), 'Archived'],
+]) {
+  test(`a book imported again is on the shelf its kept record has by ${how}`, async ({ page }) => {
+    const key = await importOverOrphan(page, record);
+    await openShelf(page, shelf);
+    await expect(card(page, 'Kept')).toBeVisible();
+    await expect(alert(page)).toBeHidden();
+    await expect.poll(async () => Object.keys(await store(page))).not.toContain(key);
+  });
+}
+
+for (const { what, record, said } of [
+  { what: 'a shelf not known by its name', record: orphanByName(-1, 'lent'), said: BOOK_CHOICE },
+  { what: 'a shelf not known by its number', record: orphanByNumber(9), said: BOOK_CHOICE },
+  { what: 'a version not known', record: [...letters('QO9\n'), ...orphanNumbers(1)], said: 'was written by a newer Quire' },
+]) {
+  test(`a book imported again whose kept record is of ${what} is said, and the record stays`, async ({ page }) => {
+    const key = await importOverOrphan(page, record);
+    await expect(alert(page)).toContainText(said);
+    await expect(card(page, 'Kept')).toBeVisible();
+    expect((await store(page))[key]).toEqual(record);
+  });
+}
+
+// The settings' record of numbers: its bytes in order, the last of them after a letter for each
+
+const settingsBytes = old.store.set;
+const LAST = settingsBytes.length;
+for (const { what, at, byte } of [
+  { what: 'version', at: 1, byte: 57 }, { what: 'font', at: 5, byte: 9 }, { what: 'theme', at: 6, byte: 9 }, { what: 'sort order', at: 7, byte: 7 },
+  { what: 'filter', at: 7, byte: 64 }, { what: 'alignment', at: 8, byte: 9 }, { what: 'reading speed', at: 20, byte: 9 }, { what: 'brightness', at: 21, byte: 200 },
+  { what: 'rotation', at: 22, byte: 9 }, { what: 'ruler', at: LAST - 10, byte: 9 }, { what: 'ruler lines', at: LAST - 9, byte: 9 },
+  { what: 'text sizes', at: LAST - 12, byte: 9 }, { what: 'words', at: LAST - 7, byte: 9 }, { what: 'book styles', at: LAST - 5, byte: 9 }, { what: 'look', at: LAST - 3, byte: 9 }, { what: 'bookshelf look', at: LAST - 1, byte: 9 },
+]) {
+  test(`a settings record whose ${what} has a number not known is said, and is not written over`, async ({ page }) => {
+    const newer = settingsBytes.map((one, index) => (index === at ? byte : one));
+    await startWith(page, { ...old.store, set: newer });
+    await expect(alert(page)).toContainText('settings');
+    await restore(page, settingsOnly({ size: 13 }));
+    expect((await backup(page)).settings.size).toBe(13);
+    expect((await store(page)).set).toEqual(newer);
+  });
+}
+
+// Sync, with a file that a newer Quire wrote
+
+/** The device synced once to a new folder, and then again to what changed makes of the file */
+async function syncedAgain(page, keys, changed) {
+  const server = webdav();
+  await page.route('**/dav/books/quire-sync.json', server.handle);
+  await start(page);
+  await startWith(page, { ...syncing(page, [...letters('QS2\n'), 1]), ...keys });
+  await expect.poll(() => server.puts).toBeGreaterThan(0);
+  await syncOver(page);
+  const file = server.json();
+  server.body = JSON.stringify({ ...file, books: file.books.map(book => (book.title === 'On Shelf' ? changed(book) : book)) });
+  server.version++;
+  const before = server.puts;
+  await reload(page);
+  await expect.poll(() => server.puts).toBeGreaterThan(before);
+  return server;
+}
+
+/** The sync under way has ended: its state is stored with its last step */
+const syncOver = page => expect.poll(async () => (await store(page))['sync-state']?.length ?? 0).toBeGreaterThan(0);
+
+const SYNC_ANNOTATIONS = 'A newer Quire made highlights this one does not know, so sync leaves them out';
+
+test('an annotation of the sync file of a style not known is said as the file is written without it', async ({ page }) => {
+  const server = await syncedAgain(page, {}, book => ({ ...book, annotations: [...book.annotations, { ...book.annotations[1], style: 'Chartreuse', offset: 2 }] }));
+  await expect(alert(page)).toContainText(SYNC_ANNOTATIONS);
+  expect(server.json().books.find(book => book.title === 'On Shelf').annotations).toHaveLength(4);
+});
+
+test('an annotation of this device of a kind not known is said as the sync file is written without it, and is kept here', async ({ page }) => {
+  const record = annotationsByName(old.store[annotationsKey], number => (number === 2 ? 'chartreuse' : KINDS[number]));
+  const server = webdav();
+  await page.route('**/dav/books/quire-sync.json', server.handle);
+  await start(page);
+  // what is said first is of the file, then of this device's record: both, in the order they come
+  await page.evaluate(() => {
+    sessionStorage.setItem('said', '');
+  });
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      const banner = document.querySelector('[role=alert]');
+      if (banner && banner.textContent) sessionStorage.setItem('said', (sessionStorage.getItem('said') ?? '') + banner.textContent);
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  await startWith(page, { ...syncing(page, [...letters('QS2\n'), 1]), [annotationsKey]: record });
+  await expect.poll(() => server.puts).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('said'))).toContain(SYNC_ANNOTATIONS);
+  expect((await store(page))[annotationsKey]).toEqual(record);
+});
+
+test('a shelf of the sync file not known, chosen later than the one here, is said, and the book stays where it is', async ({ page }) => {
+  await syncedAgain(page, {}, book => ({ ...book, shelf: 'lent', shelfModified: LATER }));
+  await expect(alert(page)).toContainText(BOOK_CHOICE);
+  await expect(card(page, 'On Shelf')).toBeVisible();
 });

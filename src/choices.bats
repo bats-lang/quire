@@ -108,6 +108,18 @@ implement stored_name_at (stored, n, position) =
     in @(WrittenName(name, name_len), stop) end
   end
 
+(* The choice read by its name where its number is stored beside it: a number of another choice was written since, by a
+   Quire that changes the number and keeps a name it does not know, so it is the later (keyword: stored choice). A
+   writer of the name writes that choice's own number beside it, or -1, which is none *)
+#pub fn choice_beside_number {count:nat} (read: stored_choice(count), number: int, count: int count): stored_choice(count)
+
+implement choice_beside_number (read, number, count) =
+  case+ read of
+  | ~NotKnown(why) => NotKnown(why)
+  | ~Chosen(named) => let
+      val number = g1ofg0(number)
+    in if number < 0 then Chosen(named) else if number < count then Chosen(number) else Chosen(named) end
+
 (* The reader's font: Literata, Inter, the book's own, or Atkinson Hyperlegible *)
 #pub stadef FONT_COUNT = 4
 
@@ -791,6 +803,71 @@ fn _shelf_name_at {number:nat | number < SHELF_COUNT} (number: int number): choi
 
 implement shelf_read (written) = choice_read{SHELF_COUNT}(written, 4, _shelf_name_at)
 
+(* An image's type, as a book's cover is kept: NotAnImage for a name of no image
+   type (and so for a book with no cover) *)
+#pub stadef IMAGE_TYPE_COUNT = 7
+
+#pub datatype image_type_at(number:int) =
+  | NotAnImage(0) of () | PngImage(1) of () | JpegImage(2) of () | GifImage(3) of () | SvgImage(4) of () | WebpImage(5) of () | JxlImage(6) of ()
+
+#pub typedef image_type = [number:nat | number < IMAGE_TYPE_COUNT] image_type_at(number)
+
+#pub fn image_type_number {number:int} (choice: image_type_at(number)): int number
+
+implement image_type_number (choice) =
+  case+ choice of
+  | NotAnImage() => 0 | PngImage() => 1 | JpegImage() => 2 | GifImage() => 3 | SvgImage() => 4 | WebpImage() => 5 | JxlImage() => 6
+
+#pub fn image_type_of_number {number:nat | number < IMAGE_TYPE_COUNT} (number: int number): image_type_at(number)
+
+implement image_type_of_number (number) =
+  if number = 0 then NotAnImage() else if number = 1 then PngImage() else if number = 2 then JpegImage() else if number = 3 then GifImage() else if number = 4 then SvgImage() else if number = 5 then WebpImage() else JxlImage()
+
+#pub fn image_type_name {number:int} (choice: image_type_at(number)): choice_name
+
+implement image_type_name (choice) =
+  case+ choice of
+  | NotAnImage() => "none" | PngImage() => "png" | JpegImage() => "jpeg" | GifImage() => "gif" | SvgImage() => "svg" | WebpImage() => "webp" | JxlImage() => "jxl"
+
+fn _image_type_name_at {number:nat | number < IMAGE_TYPE_COUNT} (number: int number): choice_name = image_type_name(image_type_of_number(number))
+
+#pub fn image_type_read (written: written_choice): stored_choice(IMAGE_TYPE_COUNT)
+
+implement image_type_read (written) = choice_read{IMAGE_TYPE_COUNT}(written, 7, _image_type_name_at)
+
+(* The direction the package gives a title or an author (its dir attribute, or the
+   package's): none, left to right, right to left, or by the text's first strong
+   character (EPUB 3.3 §5.2.1.1) *)
+#pub stadef TEXT_DIRECTION_COUNT = 4
+
+#pub datatype text_direction_at(number:int) =
+  | DirUnset(0) of () | DirLtr(1) of () | DirRtl(2) of () | DirAuto(3) of ()
+
+#pub typedef text_direction = [number:nat | number < TEXT_DIRECTION_COUNT] text_direction_at(number)
+
+#pub fn text_direction_number {number:int} (choice: text_direction_at(number)): int number
+
+implement text_direction_number (choice) =
+  case+ choice of
+  | DirUnset() => 0 | DirLtr() => 1 | DirRtl() => 2 | DirAuto() => 3
+
+#pub fn text_direction_of_number {number:nat | number < TEXT_DIRECTION_COUNT} (number: int number): text_direction_at(number)
+
+implement text_direction_of_number (number) =
+  if number = 0 then DirUnset() else if number = 1 then DirLtr() else if number = 2 then DirRtl() else DirAuto()
+
+#pub fn text_direction_name {number:int} (choice: text_direction_at(number)): choice_name
+
+implement text_direction_name (choice) =
+  case+ choice of
+  | DirUnset() => "unset" | DirLtr() => "ltr" | DirRtl() => "rtl" | DirAuto() => "auto"
+
+fn _text_direction_name_at {number:nat | number < TEXT_DIRECTION_COUNT} (number: int number): choice_name = text_direction_name(text_direction_of_number(number))
+
+#pub fn text_direction_read (written: written_choice): stored_choice(TEXT_DIRECTION_COUNT)
+
+implement text_direction_read (written) = choice_read{TEXT_DIRECTION_COUNT}(written, 4, _text_direction_name_at)
+
 (* The library's view as the settings keep it: its sort order (below 8), plus 8 for a grid, plus 16 times the
    filter; packed only to be saved *)
 #pub fn library_view_state (order: sort_order, grid: layout, filter: book_filter): int
@@ -1101,9 +1178,46 @@ fn test_shelf_names_and_numbers (): bool =
   && _shelf_from(0)
   && _is_not_known(shelf_read(_written("chartreuse"))) && _is_not_known(shelf_read(WrittenNumber(4)))
 
+fun _image_type_from {number:nat | number <= IMAGE_TYPE_COUNT} .<IMAGE_TYPE_COUNT - number>. (number: int number): bool =
+  if number >= 7 then true
+  else if ~_is(image_type_read(_written(image_type_name(image_type_of_number(number)))), number) then false
+  else if ~_is(image_type_read(WrittenNumber(number)), number) then false
+  else _image_type_from(number + 1)
+
+fn test_image_type_names_and_numbers (): bool =
+  _is(image_type_read(_written("none")), 0)
+  && _is(image_type_read(_written("png")), 1)
+  && _is(image_type_read(_written("jpeg")), 2)
+  && _is(image_type_read(_written("gif")), 3)
+  && _is(image_type_read(_written("svg")), 4)
+  && _is(image_type_read(_written("webp")), 5)
+  && _is(image_type_read(_written("jxl")), 6)
+  && _image_type_from(0)
+  && _is_not_known(image_type_read(_written("chartreuse"))) && _is_not_known(image_type_read(WrittenNumber(7)))
+
+fun _text_direction_from {number:nat | number <= TEXT_DIRECTION_COUNT} .<TEXT_DIRECTION_COUNT - number>. (number: int number): bool =
+  if number >= 4 then true
+  else if ~_is(text_direction_read(_written(text_direction_name(text_direction_of_number(number)))), number) then false
+  else if ~_is(text_direction_read(WrittenNumber(number)), number) then false
+  else _text_direction_from(number + 1)
+
+fn test_text_direction_names_and_numbers (): bool =
+  _is(text_direction_read(_written("unset")), 0)
+  && _is(text_direction_read(_written("ltr")), 1)
+  && _is(text_direction_read(_written("rtl")), 2)
+  && _is(text_direction_read(_written("auto")), 3)
+  && _text_direction_from(0)
+  && _is_not_known(text_direction_read(_written("chartreuse"))) && _is_not_known(text_direction_read(WrittenNumber(4)))
+
 fn test_a_name_too_long_is_not_known (): bool = _is_not_known(font_read(WrittenNameTooLong()))
 fn test_neither_name_nor_number_is_not_known (): bool = _is_not_known(font_read(WrittenOther()))
 fn test_a_number_below_zero_is_not_known (): bool = _is_not_known(font_read(WrittenNumber(~1)))
+fn test_a_name_stands_where_its_number_is_none_or_not_known (): bool =
+  _is(choice_beside_number(shelf_read(_written("hidden")), ~1, 4), 1)
+  && _is(choice_beside_number(shelf_read(_written("hidden")), 4, 4), 1)
+  && _is(choice_beside_number(shelf_read(_written("hidden")), 1, 4), 1)
+fn test_a_number_written_since_the_name_is_the_choice (): bool = _is(choice_beside_number(shelf_read(_written("hidden")), 2, 4), 2)
+fn test_a_name_not_known_is_not_known_beside_a_number (): bool = _is_not_known(choice_beside_number(shelf_read(_written("chartreuse")), 0, 4))
 (* a name is the whole word, as it is written: not its start, nor another case *)
 fn test_a_part_of_a_name_is_not_known (): bool =
   _is_not_known(font_read(_written("lit"))) && _is_not_known(font_read(_written("literatas"))) && _is_not_known(font_read(_written("Literata")))

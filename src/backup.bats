@@ -21,6 +21,7 @@ staload "library.sats"
 staload "stored_key.sats"
 staload "settings.sats"
 staload "choices.sats"
+staload "record_choices.sats"
 staload "annot.sats"
 staload "jsonio.sats"
 staload "mem.sats"
@@ -262,10 +263,13 @@ fn _collections_chunk (): jchunk =
    size; numbers[20] when its place last changed (a stamp) and
    numbers[21] the device that made that change (its number in sync's
    file). A number a file does not give is -1 (0 for those before the
-   anchor, and for done) *)
+   anchor, and for done). The shelf is -1 when it is not given, and -2 when
+   it is one this version does not know (keyword: stored choice) *)
 #pub stadef BOOK_NUMBERS = 23
 
 #define SLOT_SHELF 3
+#define SHELF_NOT_GIVEN ~1
+#define SHELF_NOT_KNOWN ~2
 #define SLOT_ADDED 4
 #define SLOT_OPENED 5
 #define SLOT_CHAPTER 6
@@ -292,7 +296,7 @@ fun _clear_numbers {numbers_loc:agz}{i:nat | i <= BOOK_NUMBERS} .<BOOK_NUMBERS -
   (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), i: int i): void =
   if i >= 23 then ()
   else let
-    val () = $A.set<Int>(numbers, i, (if i = SLOT_ANCHOR then ~1 else if i >= SLOT_COLLECTIONS then ~1 else 0))
+    val () = $A.set<Int>(numbers, i, (if i = SLOT_SHELF then SHELF_NOT_GIVEN else if i = SLOT_ANCHOR then ~1 else if i >= SLOT_COLLECTIONS then ~1 else 0))
   in _clear_numbers(numbers, i + 1) end
 
 #pub fn backup_numbers_clear {numbers_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): void
@@ -312,7 +316,8 @@ implement backup_numbers_of (nums, numbers) = let
   val () = $A.set<Int>(numbers, 0, nums.id_high)
   val () = $A.set<Int>(numbers, 1, nums.id_low)
   val () = $A.set<Int>(numbers, 2, 1)
-  val () = $A.set<Int>(numbers, SLOT_SHELF, shelf_code(nums.shelf))
+  (* a shelf that only stands in for one not known is not given to another device or a backup (keyword: stored choice) *)
+  val () = $A.set<Int>(numbers, SLOT_SHELF, (if lib_shelf_known(nums) then shelf_number(nums.shelf) else SHELF_NOT_KNOWN): Int)
   val () = $A.set<Int>(numbers, SLOT_ADDED, nums.added)
   val () = $A.set<Int>(numbers, SLOT_OPENED, nums.opened)
   val () = $A.set<Int>(numbers, SLOT_CHAPTER, nums.chapter)
@@ -333,6 +338,16 @@ implement backup_numbers_of (nums, numbers) = let
   (* which device made the change is sync's to say *)
   val () = $A.set<Int>(numbers, SLOT_PLACE_DEVICE, ~1)
 in $A.set<Int>(numbers, SLOT_SIZE, nums.file_size) end
+
+(* Whether the shelf these numbers were read with is one this version does not know (keyword: stored choice) *)
+#pub fn backup_numbers_shelf_not_known {numbers_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS)): bool
+implement backup_numbers_shelf_not_known (numbers) = $A.get<Int>(numbers, SLOT_SHELF) = SHELF_NOT_KNOWN
+
+(* Whether other's shelf is one this version does not know, put there since numbers' was *)
+#pub fn backup_numbers_shelf_passed {numbers_loc,other_loc:agz}
+  (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), other: !$A.arr(Int, other_loc, BOOK_NUMBERS)): bool
+implement backup_numbers_shelf_passed (numbers, other) =
+  if backup_numbers_shelf_not_known(other) then $A.get<Int>(other, SLOT_SHELF_MODIFIED) > $A.get<Int>(numbers, SLOT_SHELF_MODIFIED) else false
 
 (* The place's change, as numbers give it: when (a stamp; -1 not
    given, 0 never) and by which device (-1 not given) *)
@@ -455,8 +470,11 @@ implement backup_numbers_merge (numbers, other, keep_place) = let
     else if $A.get<Int>(other, SLOT_PLACE_DEVICE) < 0 then ()
     else $A.set<Int>(numbers, SLOT_PLACE_DEVICE, $A.get<Int>(other, SLOT_PLACE_DEVICE)))
   val () = (if keep_place then () else if backup_numbers_place_later(numbers, other) then _take_place(numbers, other) else ())
-  (* a shelf this version does not know is never taken (keyword: stored choice) *)
-  val () = (if $A.get<Int>(other, SLOT_SHELF) < 0 then () else if _later(numbers, other, SLOT_SHELF, SLOT_SHELF_MODIFIED) then let
+  (* a shelf this version does not know is never taken, and gives way to a later one only (keyword: stored choice) *)
+  val shelf_taken = (if $A.get<Int>(other, SLOT_SHELF) < 0 then false
+    else if $A.get<Int>(numbers, SLOT_SHELF) < 0 then $A.get<Int>(other, SLOT_SHELF_MODIFIED) > $A.get<Int>(numbers, SLOT_SHELF_MODIFIED)
+    else _later(numbers, other, SLOT_SHELF, SLOT_SHELF_MODIFIED)): bool
+  val () = (if shelf_taken then let
       val () = $A.set<Int>(numbers, SLOT_SHELF, $A.get<Int>(other, SLOT_SHELF))
     in $A.set<Int>(numbers, SLOT_SHELF_MODIFIED, $A.get<Int>(other, SLOT_SHELF_MODIFIED)) end else ())
   val () = (if _later(numbers, other, SLOT_COLLECTIONS, SLOT_COLLECTIONS_MODIFIED) then let
@@ -516,6 +534,20 @@ fn _given {numbers_loc:agz}{slot:nat | slot < BOOK_NUMBERS} (numbers: !$A.arr(In
   val value = $A.get<Int>(numbers, slot)
 in if value < 0 then 0 else value end
 
+(* ',"shelf":' and its number, when the shelf is known (keyword: stored choice) *)
+fn _shelf_json {l,numbers_loc:agz}{owner:addr}{n:nat}{position:nat | position + 32 <= n}
+  (out: !$A.arrx(byte, l, n, owner), position: int position, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS))
+  : [next:nat | next <= position + 32] int next = let
+  val shelf = $A.get<Int>(numbers, SLOT_SHELF)
+in if shelf < 0 then position else jw_int(out, jw_lit(out, position, ",\"shelf\":"), shelf) end
+
+(* ',"shelfModified":' and when it changed, when the shelf is known *)
+fn _shelf_modified_json {l,numbers_loc:agz}{owner:addr}{n:nat}{position:nat | position + 64 <= n}
+  (out: !$A.arrx(byte, l, n, owner), position: int position, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS))
+  : [next:nat | next <= position + 64] int next =
+  if $A.get<Int>(numbers, SLOT_SHELF) < 0 then position
+  else jw_stamp(out, jw_lit(out, position, ",\"shelfModified\":"), _given(numbers, SLOT_SHELF_MODIFIED))
+
 (* The place's CFI, ',"placeCfi":"epubcfi(...)"', when the book has one; absent is none (keyword: place-cfi) *)
 fn _place_cfi_json {l,cfi_loc:agz}{owner:addr}{n:nat}{cfi_size,cfi_len:nat | cfi_len < 256; cfi_len <= cfi_size}{position:nat | position + 1544 <= n}
   (out: !$A.arrx(byte, l, n, owner), position: int position, place_cfi: !$A.arr(byte, cfi_loc, cfi_size), place_cfi_len: int cfi_len)
@@ -548,8 +580,7 @@ implement backup_book_chunk (book_index, numbers, first, place_cfi, place_cfi_le
       val next = jw_str(out, next, author, author_len)
       val () = $A.free<byte>(title)
       val () = $A.free<byte>(author)
-      val next = jw_lit(out, next, ",\"shelf\":")
-      val next = jw_int(out, next, _given(numbers, SLOT_SHELF))
+      val next = _shelf_json(out, next, numbers)
       val next = jw_lit(out, next, ",\"added\":")
       val next = jw_int(out, next, _given(numbers, SLOT_ADDED))
       val next = jw_lit(out, next, ",\"opened\":")
@@ -577,8 +608,7 @@ implement backup_book_chunk (book_index, numbers, first, place_cfi, place_cfi_le
       val next = jw_int(out, next, _given(numbers, SLOT_PAGES_READ))
       val next = jw_lit(out, next, ",\"finished\":")
       val next = jw_int(out, next, _given(numbers, SLOT_FINISHED))
-      val next = jw_lit(out, next, ",\"shelfModified\":")
-      val next = jw_stamp(out, next, _given(numbers, SLOT_SHELF_MODIFIED))
+      val next = _shelf_modified_json(out, next, numbers)
       val next = jw_lit(out, next, ",\"collectionsModified\":")
       val next = jw_stamp(out, next, _given(numbers, SLOT_COLLECTIONS_MODIFIED))
       val next = jw_lit(out, next, ",\"finishedModified\":")
@@ -829,7 +859,8 @@ in pending end
    kept by an earlier version has the first 9 (RECORD_NUMBERS_FIRST), 10, 13,
    16 or 17 of them. After the numbers, the CFI of the place (keyword: place-cfi),
    0 to 255 bytes, which an earlier version, reading the numbers only,
-   passes over. *)
+   passes over. "QO2\n", read and not yet written, has all the numbers, the CFI after its length (u8), and then
+   the shelf's name (u8 length, bytes; keyword: stored choice). *)
 #define RECORD_NUMBERS 18
 #define RECORD_NUMBERS_FIRST 9
 
@@ -883,15 +914,15 @@ fun _orphan_cfi_write {record_loc,cfi_loc:agz}{cfi_size,cfi_len:nat | cfi_len <=
     val () = $A.set<byte>(record, 4 + 4 * RECORD_NUMBERS + i, $A.get<byte>(place_cfi, i))
   in _orphan_cfi_write(record, place_cfi, place_cfi_len, i + 1) end
 
-(* out[i, len) := the kept record's CFI's bytes from i *)
-fun _orphan_cfi_copy {record_loc,out_loc:agz}{n:nat}{len:nat | len < 256; 4 + 4 * RECORD_NUMBERS + len <= n}{i:nat | i <= len} .<len - i>.
-  (record: !$A.arr(byte, record_loc, n), out: !$A.arr(byte, out_loc, 255), len: int len, i: int i): void =
+(* out[i, len) := the kept record's CFI's bytes from i, the CFI being at record[cfi_at, cfi_at + len) *)
+fun _orphan_cfi_copy {record_loc,out_loc:agz}{n:nat}{cfi_at,len:nat | len < 256; cfi_at + len <= n}{i:nat | i <= len} .<len - i>.
+  (record: !$A.arr(byte, record_loc, n), cfi_at: int cfi_at, out: !$A.arr(byte, out_loc, 255), len: int len, i: int i): void =
   if i >= len then ()
   else let
-    val () = $A.set<byte>(out, i, $A.get<byte>(record, 4 + 4 * RECORD_NUMBERS + i))
-  in _orphan_cfi_copy(record, out, len, i + 1) end
+    val () = $A.set<byte>(out, i, $A.get<byte>(record, cfi_at + i))
+  in _orphan_cfi_copy(record, cfi_at, out, len, i + 1) end
 
-(* The CFI of the place a kept record[0, n) holds, into out: its length, 0
+(* The CFI of the place a "QO1" record[0, n) holds, into out: its length, 0
    when it holds none (a record of an earlier version; keyword: place-cfi) *)
 fn _orphan_cfi_read {record_loc,out_loc:agz}{n:nat}
   (record: !$A.arr(byte, record_loc, n), n: int n, out: !$A.arr(byte, out_loc, 255)): [len:nat | len < 256] int len =
@@ -899,8 +930,40 @@ fn _orphan_cfi_read {record_loc,out_loc:agz}{n:nat}
   else if n - (4 + 4 * RECORD_NUMBERS) >= 256 then 0
   else let
     val len = n - (4 + 4 * RECORD_NUMBERS)
-    val () = _orphan_cfi_copy(record, out, len, 0)
+    val () = _orphan_cfi_copy(record, 4 + 4 * RECORD_NUMBERS, out, len, 0)
   in len end
+
+(* Whether a kept record gave no shelf: no name of one, and the number of none (an unknown name beside that number is a
+   shelf not known) (keyword: stored choice) *)
+fn _shelf_not_given (written: !written_choice): bool =
+  case+ written of WrittenNumber(number) => number = SHELF_NOT_GIVEN | _ => false
+
+(* The shelf's number as a kept record wrote the shelf (keyword: stored choice) *)
+fn _orphan_shelf_kept {numbers_loc:agz} (numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), written: written_choice): void = let
+  val number = $A.get<Int>(numbers, SLOT_SHELF)
+  val not_given = _shelf_not_given(written)
+in
+  case+ choice_beside_number(shelf_read(written), number, 4) of
+  | ~Chosen(shelf) => $A.set<Int>(numbers, SLOT_SHELF, shelf)
+  | ~NotKnown(_) => $A.set<Int>(numbers, SLOT_SHELF, (if not_given then SHELF_NOT_GIVEN else SHELF_NOT_KNOWN): Int)
+end
+
+(* A "QO2" record[0, n) into numbers and the place's CFI into out: the CFI's length; its shelf by its name *)
+fn _orphan_named_read {record_loc,numbers_loc,out_loc:agz}{n:int | n > 4 + 4 * RECORD_NUMBERS}
+  (record: !$A.arr(byte, record_loc, n), n: int n, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), out: !$A.arr(byte, out_loc, 255)): [len:nat | len < 256] int len = let
+  val () = _orphan_read_numbers(record, RECORD_NUMBERS, numbers, 0)
+  val cfi_at = 5 + 4 * RECORD_NUMBERS
+  val cfi_len = $AR.low_byte(byte2int0($A.get<byte>(record, cfi_at - 1)))
+in
+  if cfi_at + cfi_len > n then let
+    val () = _orphan_shelf_kept(numbers, WrittenNumber($A.get<Int>(numbers, SLOT_SHELF)))
+  in 0 end
+  else let
+    val () = _orphan_cfi_copy(record, cfi_at, out, cfi_len, 0)
+    val @(written, _) = named_or_number_at(record, n, cfi_at + cfi_len, $A.get<Int>(numbers, SLOT_SHELF))
+    val () = _orphan_shelf_kept(numbers, written)
+  in cfi_len end
+end
 
 (* The record a backup (or sync) kept for a book not in the library, as an import holds it from its read to the step
    that adds the book: its numbers, or none (keyword: claim-before-add, quire#1474) *)
@@ -908,10 +971,13 @@ fn _orphan_cfi_read {record_loc,out_loc:agz}{n:nat}
   | ClaimNone of ()
   (* the numbers, and the place's CFI in 255 bytes with its length, 0 when the record holds none (keyword: place-cfi) *)
   | {l,cfi_loc:agz}{cfi_len:nat | cfi_len < 256} ClaimNumbers of ($A.arr(Int, l, BOOK_NUMBERS), $A.arr(byte, cfi_loc, 255), int cfi_len)
+  (* one of a version this one does not know, left as it is (keyword: stored choice) *)
+  | ClaimFromNewer of ()
 
 implement $P.dispose<backup_claim>(claim) =
   case+ claim of
   | ~ClaimNone() => ()
+  | ~ClaimFromNewer() => ()
   | ~ClaimNumbers(numbers, place_cfi, _) => let val () = $A.free<byte>(place_cfi) in $A.free<Int>(numbers) end
 
 #pub fn backup_claim_free (claim: backup_claim): void
@@ -989,6 +1055,36 @@ fun _claims_out {count:nat} .<count>. (held: claims(count), id_high: int, id_low
       | ClaimPending(_) => @(older, ClaimsCons(high, low, claim, others))
     end
 
+fn _orphan_named_claim {record_loc,numbers_loc,cfi_loc:agz}{n:int | n > 4 + 4 * RECORD_NUMBERS}
+  (record: $A.arr(byte, record_loc, n), n: int n, numbers: $A.arr(Int, numbers_loc, BOOK_NUMBERS), place_cfi: $A.arr(byte, cfi_loc, 255)): backup_claim = let
+  val place_cfi_len = _orphan_named_read(record, n, numbers, place_cfi)
+  val () = $A.free<byte>(record)
+in ClaimNumbers(numbers, place_cfi, place_cfi_len) end
+
+fn _orphan_passed {record_loc,numbers_loc,cfi_loc:agz}{n:nat}
+  (record: $A.arr(byte, record_loc, n), numbers: $A.arr(Int, numbers_loc, BOOK_NUMBERS), place_cfi: $A.arr(byte, cfi_loc, 255)): backup_claim = let
+  val () = $A.free<byte>(record)
+  val () = $A.free<Int>(numbers)
+  val () = $A.free<byte>(place_cfi)
+in ClaimFromNewer() end
+
+(* What a kept record[0, n) claims, by its version: "QO1", "QO2", or a newer one *)
+fn _orphan_claim {record_loc:agz}{n:int | n >= 4 + 4 * RECORD_NUMBERS_FIRST} (record: $A.arr(byte, record_loc, n), n: int n): backup_claim = let
+  val version = byte2int0($A.get<byte>(record, 2)) - 48
+  val numbers = backup_numbers_new()
+  val place_cfi = $A.alloc<byte>(255)
+in
+  if version = 1 then let
+    val () = _orphan_read(record, n, numbers)
+    val () = _orphan_shelf_kept(numbers, WrittenNumber($A.get<Int>(numbers, SLOT_SHELF)))
+    val place_cfi_len = _orphan_cfi_read(record, n, place_cfi)
+    val () = $A.free<byte>(record)
+  in ClaimNumbers(numbers, place_cfi, place_cfi_len) end
+  else if version <> 2 then _orphan_passed(record, numbers, place_cfi)
+  else if n <= 4 + 4 * RECORD_NUMBERS then _orphan_passed(record, numbers, place_cfi)
+  else _orphan_named_claim(record, n, numbers, place_cfi)
+end
+
 (* The record a backup (or sync) kept for book id_high, id_low, read for its import, which takes it in the step that
    adds the book (backup_claim_take): no screen shows the book without it. A record written for the book while the
    read is pending is the newest, and what the read answers (keyword: claim-before-add, quire#1474) *)
@@ -1010,19 +1106,14 @@ in
       | ~StoredBytes(record, n) =>
         if n < 4 + 4 * RECORD_NUMBERS_FIRST then let val () = $A.free<byte>(record) in ClaimNone() end
         else if byte2int0($A.get<byte>(record, 1)) <> 79 then let val () = $A.free<byte>(record) in ClaimNone() end
-        else let
-          val numbers = backup_numbers_new()
-          val () = _orphan_read(record, n, numbers)
-          val place_cfi = $A.alloc<byte>(255)
-          val place_cfi_len = _orphan_cfi_read(record, n, place_cfi)
-          val () = $A.free<byte>(record)
-        in ClaimNumbers(numbers, place_cfi, place_cfi_len) end): backup_claim
+        else _orphan_claim(record, n)): backup_claim
   in
     case+ out of
     | ~ClaimNotPending() => $P.ret<backup_claim>(read)
     | ~ClaimPending(written) =>
       (case+ written of
        | ~ClaimNone() => $P.ret<backup_claim>(read)
+       | ~ClaimFromNewer() => $P.ret<backup_claim>(read)
        | ClaimNumbers(_, _, _) => let val () = backup_claim_free(read) in $P.ret<backup_claim>(written) end)
   end)
 end
@@ -1058,10 +1149,10 @@ fn _in_range (value: Int, low: Int, high: Int, fallback: Int): Int =
 #pub fn backup_apply_numbers {book_index:int}{numbers_loc:agz}
   (book_index: int book_index, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), to_trash: bool): void
 implement backup_apply_numbers (book_index, numbers, to_trash) = let
-  val shelf_number = $A.get<Int>(numbers, SLOT_SHELF)
-  (* one not known leaves the book where it is, as of when it was put there (keyword: stored choice) *)
-  val shelf_known = shelf_number >= 0
-  val shelf = shelf_of_code(shelf_number)
+  (* one not given or not known leaves the book where it is, as of when it was put there (keyword: stored choice) *)
+  val @(shelf, shelf_known) = (case+ shelf_read(WrittenNumber($A.get<Int>(numbers, SLOT_SHELF))) of
+    | ~Chosen(number) => @(shelf_of_number(number), true)
+    | ~NotKnown(_) => @(OnShelf(), false)): @(shelf, bool)
   val shelf = (if to_trash then shelf else (case+ shelf of Trash() => OnShelf() | _ => shelf)): shelf
   val added = $A.get<Int>(numbers, SLOT_ADDED)
   val opened = _in_range($A.get<Int>(numbers, SLOT_OPENED), 0, 2147483647, 0) (* wide *)
@@ -1111,18 +1202,24 @@ end
 implement backup_claim_take (book_index, id_high, id_low, claim) =
   case+ claim of
   | ~ClaimNone() => ()
+  | ~ClaimFromNewer() => notice_say(RecordFromNewerQuire())
   | ~ClaimNumbers(numbers, place_cfi, place_cfi_len) => let
+      val shelf_not_known = backup_numbers_shelf_not_known(numbers)
       val () = backup_apply_numbers(book_index, numbers, true)
       val () = $A.free<Int>(numbers)
       (* the place's CFI is the kept one, saved with the numbers (keyword: place-cfi) *)
       val () = lib_place_cfi_set(book_index, place_cfi, place_cfi_len)
       val () = $A.free<byte>(place_cfi)
       val () = lib_save()
+    in
+      (* a record whose shelf is not known stays, for the Quire that knows it (keyword: stored choice) *)
+      if shelf_not_known then notice_say(BookChoiceNotKnown()) else let
       val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(111, id_high, id_low))
       (* ignored: a record not deleted is applied again only if the
          book is imported again, which is harmless *)
       val () = $P.finish<$KV.kv_stored>($KV.kv_delete(key_bytes, 15), llam(stored) => kv_stored_free(stored))
-    in release_bytes(key_frozen, key_bytes) end
+      in release_bytes(key_frozen, key_bytes) end
+    end
 
 (* ============================================================
    Restore
@@ -1178,14 +1275,14 @@ in
   end
 end
 
-(* The shelf at value_start, by its name or its number, kept in numbers as its number; -1 for one not known (keyword: stored choice) *)
+(* The shelf at value_start, by its name or its number, kept in numbers as its number (keyword: stored choice) *)
 fn _shelf_at {l,numbers_loc:agz}{owner:addr}{n:nat}{value_start:nat | value_start <= n}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, value_start: int value_start, numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS))
   : [stop:int | value_start <= stop; stop <= n] int stop = let
   val @(written, stop) = jr_choice(buf, n, value_start)
   val () = (case+ shelf_read(written) of
     | ~Chosen(number) => $A.set<Int>(numbers, SLOT_SHELF, number)
-    | ~NotKnown(_) => $A.set<Int>(numbers, SLOT_SHELF, ~1))
+    | ~NotKnown(_) => $A.set<Int>(numbers, SLOT_SHELF, SHELF_NOT_KNOWN))
 in stop end
 
 (* A stamp at value_start, kept in numbers[slot] *)
@@ -1530,7 +1627,7 @@ fn _restore_book {l,numbers_loc,map_loc:agz}{owner:addr}{n:nat}{start:nat | star
         val @(count, not_known) = annot_json_store(buf, n, annotations, id_high, id_low)
         val () = _report_not_known(not_known)
       in _report_notes(count) end else ())
-    val () = (if $A.get<Int>(numbers, SLOT_SHELF) < 0 then _report_not_known(1) else ())
+    val () = (if backup_numbers_shelf_not_known(numbers) then _report_not_known(1) else ())
   in true end
 
 (* The books of the array's items from position, to its closing

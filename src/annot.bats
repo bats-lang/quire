@@ -3277,22 +3277,23 @@ fun _undeleted {count:nat}{tomb_count:nat} .<count>.
 (* own's annotations and deletions merged with those of a file's book
    (its arrays at annotations_at and deleted_at, -1 for none): every
    annotation of either, at its latest change, unless it was deleted
-   after; the deletions of the last TOMBSTONE_DAYS *)
+   after; the deletions of the last TOMBSTONE_DAYS; and how many of the
+   file's are of a kind not known, which are not among them *)
 fn _merged {count,tomb_count:nat | count <= ANNOTATIONS_MAX}{json_loc:agz}{arena:addr}{json_size:nat}
   {annotations_at,deleted_at:int | ~1 <= annotations_at; annotations_at <= json_size; ~1 <= deleted_at; deleted_at <= json_size}
   (own: annotations(count), count: int count, own_tombs: tombs(tomb_count),
    json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, annotations_at: int annotations_at, deleted_at: int deleted_at)
-  : [total:nat | total <= ANNOTATIONS_MAX][left:nat | left <= TOMBSTONES_MAX] @(annotations(total), int total, tombs(left)) = let
-  val @(others, _) = (if annotations_at < 0 then @(annotations_nil(), 0)
-    else if annotations_at >= json_size then @(annotations_nil(), 0)
-    else let val @(_, read, read_count, _) = _array(json, json_size, annotations_at) in @(read, read_count) end)
-    : [other_count:nat] @(annotations(other_count), int other_count)
+  : [total:nat | total <= ANNOTATIONS_MAX][left:nat | left <= TOMBSTONES_MAX] @(annotations(total), int total, tombs(left), int) = let
+  val @(others, _, not_known) = (if annotations_at < 0 then @(annotations_nil(), 0, 0)
+    else if annotations_at >= json_size then @(annotations_nil(), 0, 0)
+    else let val @(_, read, read_count, passed) = _array(json, json_size, annotations_at) in @(read, read_count, passed) end)
+    : [other_count:nat] @(annotations(other_count), int other_count, int)
   val @(merged, merged_count) = _merge_lists(own, count, others)
   val tombs = _tombs_union(own_tombs, _tomb_array(json, json_size, deleted_at))
   val @(kept, kept_count, left) = _undeleted(merged, tombs)
   val kept_tombs = _tombs_kept(left)
   val () = _tombs_free(left)
-in @(kept, kept_count, kept_tombs) end
+in @(kept, kept_count, kept_tombs, not_known) end
 
 (* A book's stored record (its "a" key's content), read, and how many of its annotations are of a kind not known *)
 fn _stored_record (own: content_bytes): [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) =
@@ -3302,6 +3303,15 @@ fn _stored_record (own: content_bytes): [count:nat | count <= ANNOTATIONS_MAX][t
       val read = _parse_record(stored, stored_size)
       val () = piece_free(owner, stored)
     in read end
+
+(* Whether this session has said that sync passes over annotations of a kind not known: each sync reads them again *)
+val _sync_not_known_told = ref<bool>(false)
+
+fn _sync_not_known_said (): void =
+  if !_sync_not_known_told then ()
+  else let
+    val () = !_sync_not_known_told := true
+  in notice_say(SyncAnnotationsNotKnown()) end
 
 (* A book's annotations as sync's file has them, after a merge of those
    stored here (own, the content of its "a" key) with a file's (its
@@ -3314,9 +3324,11 @@ fn _stored_record (own: content_bytes): [count:nat | count <= ANNOTATIONS_MAX][t
    annotations_at: int annotations_at, deleted_at: int deleted_at): jchunk
 
 implement annot_sync_json (own, json, json_size, annotations_at, deleted_at) = let
-  (* one of a kind not known is not written: it stays in this device's record *)
-  val @(annotations, count, tombs, _) = _stored_record(own)
-  val @(merged, merged_count, kept) = _merged(annotations, count, tombs, json, json_size, annotations_at, deleted_at)
+  val @(annotations, count, tombs, own_not_known) = _stored_record(own)
+  val @(merged, merged_count, kept, file_not_known) = _merged(annotations, count, tombs, json, json_size, annotations_at, deleted_at)
+  (* one of a kind not known is not written: it stays in the record of the device it was made on, which is said
+     (keyword: stored choice) *)
+  val () = (if own_not_known + file_not_known > 0 then _sync_not_known_said() else ())
   val kept_count = _tombs_count(kept)
 in
   case+ piece_new(16 + JSON_MAX * merged_count + TOMB_JSON_MAX * kept_count) of
@@ -3367,7 +3379,7 @@ in
       | ~NoContentBytes() => ()
       | ~ContentBytes(owner, stored, _) => piece_free(owner, stored))
     val+ ~AnnotationsCell(annotations, count) = _take()
-    val @(merged, merged_count, kept) = _merged(annotations, count, _tombs_take(), json, json_size, annotations_at, deleted_at)
+    val @(merged, merged_count, kept, _) = _merged(annotations, count, _tombs_take(), json, json_size, annotations_at, deleted_at)
     val () = _stamps_seen(merged)
     val () = _tomb_stamps_seen(kept)
     val () = _put(AnnotationsCell(merged, merged_count))
@@ -3379,7 +3391,7 @@ in
   else let
     val @(annotations, count, tombs, not_known) = _stored_record(own)
     val () = (if not_known > 0 then storage_annotations_unreadable(id_high, id_low) else ())
-    val @(merged, merged_count, kept) = _merged(annotations, count, tombs, json, json_size, annotations_at, deleted_at)
+    val @(merged, merged_count, kept, _) = _merged(annotations, count, tombs, json, json_size, annotations_at, deleted_at)
     val () = _stamps_seen(merged)
     val () = _tomb_stamps_seen(kept)
     val () = _store(id_high, id_low, merged, merged_count, kept)

@@ -46,7 +46,7 @@ implement $P.dispose<settled>(_) = ()
    narration speed    a book's narration (its Media Overlays), in
                       quarters of its own speed: 2 (half) to 8 (double),
                       the range EPUB 3.3's reading systems offer
-   Each is stored as a byte, decoded once as it is read (its _of_code)
+   Each is stored as a byte, decoded once as it is read (its _of_byte)
    and encoded once as it is written (its _code)
    (the spacings reach what WCAG 1.4.12 asks a page to take: 2em
    after a paragraph, .12em between letters, .16em between words) *)
@@ -75,14 +75,18 @@ implement $P.dispose<settled>(_) = ()
 #pub typedef set_cols = column_count
 #pub typedef set_ruby = ruby_display
 
+(* The bytes of the "S1" or "S2" record read that stand for no choice this version knows: each is its default here, and
+   the record is not saved over (set_load, keyword: stored choice) *)
+val _bytes_not_known = ref<int>(0)
+
+fn _byte_not_known (): void = !_bytes_not_known := !_bytes_not_known + 1
+
 (* Each setting's number, as the "S2" record and the backup have it, and
-   back: decoded once, as it is read (an unknown byte is the default) *)
+   back from the record's byte: decoded once, as it is read *)
 #pub fn font_code (v: font): [code:nat | code < FONT_COUNT] int code
 implement font_code (v) = font_number(v)
-#pub fn font_of_code (code: int): font
-implement font_of_code (code) = let
-  val code = g1ofg0(code)
-in if code < 0 then Literata() else if code < 4 then font_of_number(code) else Literata() end
+fn _font_of_byte (byte: int): font =
+  case+ font_read(WrittenNumber(byte)) of ~Chosen(number) => font_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in Literata() end
 
 fn _stored_theme_of (choice: !theme_choice): stored_theme =
   case+ choice of
@@ -98,73 +102,55 @@ fn _theme_choice_of (stored: stored_theme): theme_choice =
 
 #pub fn theme_choice_code (v: !theme_choice): [code:nat | code < STORED_THEME_COUNT] int code
 implement theme_choice_code (v) = stored_theme_number(_stored_theme_of(v))
-#pub fn theme_choice_of_code (code: int): theme_choice
-implement theme_choice_of_code (code) = let
-  val code = g1ofg0(code)
-in if code < 0 then Auto() else if code < 6 then _theme_choice_of(stored_theme_of_number(code)) else Auto() end
+fn _theme_choice_of_byte (byte: int): theme_choice =
+  case+ stored_theme_read(WrittenNumber(byte)) of
+  | ~Chosen(number) => _theme_choice_of(stored_theme_of_number(number))
+  | ~NotKnown(_) => let val () = _byte_not_known() in Auto() end
 
 #pub fn align_code (v: alignment): [code:nat | code < ALIGNMENT_COUNT] int code
 implement align_code (v) = alignment_number(v)
-#pub fn align_of_code (code: int): alignment
-implement align_of_code (code) = let
-  val code = g1ofg0(code)
-in if code < 0 then Ragged() else if code < 2 then alignment_of_number(code) else Ragged() end
+fn _align_of_byte (byte: int): alignment =
+  case+ alignment_read(WrittenNumber(byte)) of ~Chosen(number) => alignment_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in Ragged() end
 
 #pub fn hyph_code (v: hyphenation): [code:nat | code < HYPHENATION_COUNT] int code
 implement hyph_code (v) = hyphenation_number(v)
-#pub fn hyph_of_code (code: int): hyphenation
-implement hyph_of_code (code) = let
-  val code = g1ofg0(code)
-in if code < 0 then Hyphenated() else if code < 2 then hyphenation_of_number(code) else Hyphenated() end
+fn _hyph_of_byte (byte: int): hyphenation =
+  case+ hyphenation_read(WrittenNumber(byte)) of ~Chosen(number) => hyphenation_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in Hyphenated() end
 
 #pub fn dim_code (v: image_dimming): [code:nat | code < IMAGE_DIMMING_COUNT] int code
 implement dim_code (v) = image_dimming_number(v)
-#pub fn dim_of_code (code: int): image_dimming
-implement dim_of_code (code) = let
-  val code = g1ofg0(code)
-in if code < 0 then ImagesDimmed() else if code < 2 then image_dimming_of_number(code) else ImagesDimmed() end
+fn _dim_of_byte (byte: int): image_dimming =
+  case+ image_dimming_read(WrittenNumber(byte)) of ~Chosen(number) => image_dimming_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in ImagesDimmed() end
 
 #pub fn taps_code (v: tap_zones): [code:nat | code < TAP_ZONES_COUNT] int code
 implement taps_code (v) = tap_zones_number(v)
-#pub fn taps_of_code (code: int): tap_zones
-implement taps_of_code (code) = let
-  val code = g1ofg0(code)
-in if code < 0 then SideZones() else if code < 3 then tap_zones_of_number(code) else SideZones() end
+fn _taps_of_byte (byte: int): tap_zones =
+  case+ tap_zones_read(WrittenNumber(byte)) of ~Chosen(number) => tap_zones_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in SideZones() end
 
 #pub fn vol_code (v: volume_keys): [code:nat | code < VOLUME_KEYS_COUNT] int code
 implement vol_code (v) = volume_keys_number(v)
-#pub fn vol_of_code (code: int): volume_keys
-implement vol_of_code (code) = let
-  val code = g1ofg0(code)
-in if code < 0 then KeysForVolume() else if code < 2 then volume_keys_of_number(code) else KeysForVolume() end
+fn _vol_of_byte (byte: int): volume_keys =
+  case+ volume_keys_read(WrittenNumber(byte)) of ~Chosen(number) => volume_keys_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in KeysForVolume() end
 
 #pub fn rd_code (v: readout): [code:nat | code < READOUT_COUNT] int code
 implement rd_code (v) = readout_number(v)
-#pub fn rd_of_code (code: int): readout
-implement rd_of_code (code) = let
-  val code = g1ofg0(code)
-in if code < 0 then PagesLeft() else if code < 5 then readout_of_number(code) else PagesLeft() end
+fn _rd_of_byte (byte: int): readout =
+  case+ readout_read(WrittenNumber(byte)) of ~Chosen(number) => readout_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in PagesLeft() end
 
 #pub fn flow_code (v: page_flow): [code:nat | code < PAGE_FLOW_COUNT] int code
 implement flow_code (v) = page_flow_number(v)
-#pub fn flow_of_code (code: int): page_flow
-implement flow_of_code (code) = let
-  val code = g1ofg0(code)
-in if code < 0 then Paged() else if code < 3 then page_flow_of_number(code) else Paged() end
+fn _flow_of_byte (byte: int): page_flow =
+  case+ page_flow_read(WrittenNumber(byte)) of ~Chosen(number) => page_flow_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in Paged() end
 
 #pub fn cols_code (v: column_count): [code:nat | code < COLUMN_COUNT_COUNT] int code
 implement cols_code (v) = column_count_number(v)
-#pub fn cols_of_code (code: int): column_count
-implement cols_of_code (code) = let
-  val code = g1ofg0(code)
-in if code < 0 then AutoColumns() else if code < 3 then column_count_of_number(code) else AutoColumns() end
+fn _cols_of_byte (byte: int): column_count =
+  case+ column_count_read(WrittenNumber(byte)) of ~Chosen(number) => column_count_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in AutoColumns() end
 
 #pub fn ruby_code (v: ruby_display): [code:nat | code < RUBY_DISPLAY_COUNT] int code
 implement ruby_code (v) = ruby_display_number(v)
-#pub fn ruby_of_code (code: int): ruby_display
-implement ruby_of_code (code) = let
-  val code = g1ofg0(code)
-in if code < 0 then RubyShown() else if code < 2 then ruby_display_of_number(code) else RubyShown() end
+fn _ruby_of_byte (byte: int): ruby_display =
+  case+ ruby_display_read(WrittenNumber(byte)) of ~Chosen(number) => ruby_display_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in RubyShown() end
 
 #pub typedef set_narration_speed = [v:int | 2 <= v; v <= 8] int v
 (* Whether a book's narration reads its page numbers and notes (EPUB's
@@ -263,12 +249,11 @@ fn _rate_code (rate: speech_rate): [code:nat | code <= 5] int code =
   | RateThreeQuarters() => 0 | RateNormal() => 1 | RateOneAndAQuarter() => 2
   | RateOneAndAHalf() => 3 | RateOneAndThreeQuarters() => 4 | RateDouble() => 5
 
-(* A stored byte's speed: checked here, once; the normal speed when it
-   is not one *)
-fn _rate_of_code (code: int): speech_rate =
-  if code = 0 then RateThreeQuarters() else if code = 2 then RateOneAndAQuarter()
-  else if code = 3 then RateOneAndAHalf() else if code = 4 then RateOneAndThreeQuarters()
-  else if code = 5 then RateDouble() else RateNormal()
+(* A stored byte's speed: checked here, once *)
+fn _rate_of_byte (byte: int): speech_rate =
+  if byte = 0 then RateThreeQuarters() else if byte = 1 then RateNormal() else if byte = 2 then RateOneAndAQuarter()
+  else if byte = 3 then RateOneAndAHalf() else if byte = 4 then RateOneAndThreeQuarters()
+  else if byte = 5 then RateDouble() else let val () = _byte_not_known() in RateNormal() end
 
 (* The speed of so many hundredths of the normal one, as named members have it: none when it is not one of them *)
 fn _rate_of_hundredths (hundredths: int): $R.option(speech_rate) =
@@ -315,8 +300,8 @@ end
 fn _rotation_code (turn: rotation): [code:nat | code <= 1] int code =
   case+ turn of RotationFree() => 0 | RotationLocked() => 1
 
-fn _rotation_of_code (code: int): rotation =
-  if code = 1 then RotationLocked() else RotationFree()
+fn _rotation_of_byte (byte: int): rotation =
+  if byte = 1 then RotationLocked() else if byte = 0 then RotationFree() else let val () = _byte_not_known() in RotationFree() end
 
 (* Whether the app shows its pages full screen, its system bars hidden
    (quire#313). The app's own: a browser goes into full screen only at a
@@ -327,14 +312,13 @@ fn _rotation_of_code (code: int): rotation =
 fn _fullscreen_code (choice: fullscreen_choice): [code:nat | code <= 1] int code =
   case+ choice of FullscreenOff() => 0 | FullscreenOn() => 1
 
-fn _fullscreen_of_code (code: int): fullscreen_choice =
-  if code = 1 then FullscreenOn() else FullscreenOff()
+fn _fullscreen_of_byte (byte: int): fullscreen_choice =
+  if byte = 1 then FullscreenOn() else if byte = 0 then FullscreenOff() else let val () = _byte_not_known() in FullscreenOff() end
 
 fn _sizes_code (choice: publisher_sizes): [code:nat | code < PUBLISHER_SIZES_COUNT] int code = publisher_sizes_number(choice)
 
-fn _sizes_of_code (code: int): publisher_sizes = let
-  val code = g1ofg0(code)
-in if code < 0 then SizesInProportion() else if code < 2 then publisher_sizes_of_number(code) else SizesInProportion() end
+fn _sizes_of_byte (byte: int): publisher_sizes =
+  case+ publisher_sizes_read(WrittenNumber(byte)) of ~Chosen(number) => publisher_sizes_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in SizesInProportion() end
 
 val _sizes = ref<publisher_sizes>(SizesInProportion())
 
@@ -344,14 +328,11 @@ implement set_sizes_get () = !_sizes
 implement set_sizes_set (choice) = !_sizes := choice
 #pub fn sizes_code (choice: publisher_sizes): [code:nat | code < PUBLISHER_SIZES_COUNT] int code
 implement sizes_code (choice) = _sizes_code(choice)
-#pub fn sizes_of_code (code: int): publisher_sizes
-implement sizes_of_code (code) = _sizes_of_code(code)
 
 fn _book_styles_code (choice: book_styles): [code:nat | code < BOOK_STYLES_COUNT] int code = book_styles_number(choice)
 
-fn _book_styles_of_code (code: int): book_styles = let
-  val code = g1ofg0(code)
-in if code < 0 then BookStylesOn() else if code < 2 then book_styles_of_number(code) else BookStylesOn() end
+fn _book_styles_of_byte (byte: int): book_styles =
+  case+ book_styles_read(WrittenNumber(byte)) of ~Chosen(number) => book_styles_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in BookStylesOn() end
 
 val _book_styles = ref<book_styles>(BookStylesOn())
 
@@ -361,16 +342,13 @@ implement set_book_styles_get () = !_book_styles
 implement set_book_styles_set (choice) = !_book_styles := choice
 #pub fn book_styles_code (choice: book_styles): [code:nat | code < BOOK_STYLES_COUNT] int code
 implement book_styles_code (choice) = _book_styles_code(choice)
-#pub fn book_styles_of_code (code: int): book_styles
-implement book_styles_of_code (code) = _book_styles_of_code(code)
 
 (* The look the reader chose, Settings' Design (quire#1334, keyword: platform
    look): the device's to begin with *)
 fn _look_code (choice: look_choice): [code:nat | code < LOOK_CHOICE_COUNT] int code = look_choice_number(choice)
 
-fn _look_of_code (code: int): look_choice = let
-  val code = g1ofg0(code)
-in if code < 0 then LookAsDevice() else if code < 5 then look_choice_of_number(code) else LookAsDevice() end
+fn _look_of_byte (byte: int): look_choice =
+  case+ look_choice_read(WrittenNumber(byte)) of ~Chosen(number) => look_choice_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in LookAsDevice() end
 
 val _look = ref<look_choice>(LookAsDevice())
 
@@ -380,14 +358,11 @@ implement set_look_get () = !_look
 implement set_look_set (choice) = !_look := choice
 #pub fn look_choice_code (choice: look_choice): [code:nat | code < LOOK_CHOICE_COUNT] int code
 implement look_choice_code (choice) = _look_code(choice)
-#pub fn look_choice_of_code (code: int): look_choice
-implement look_choice_of_code (code) = _look_of_code(code)
 
 fn _shelf_look_code (choice: shelf_look): [code:nat | code < SHELF_LOOK_COUNT] int code = shelf_look_number(choice)
 
-fn _shelf_look_of_code (code: int): shelf_look = let
-  val code = g1ofg0(code)
-in if code < 0 then ShelfDarkWood() else if code < 3 then shelf_look_of_number(code) else ShelfDarkWood() end
+fn _shelf_look_of_byte (byte: int): shelf_look =
+  case+ shelf_look_read(WrittenNumber(byte)) of ~Chosen(number) => shelf_look_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in ShelfDarkWood() end
 
 val _shelf_look = ref<shelf_look>(ShelfDarkWood())
 
@@ -398,15 +373,13 @@ implement set_shelf_look_set (look) = !_shelf_look := look
 
 fn _ruler_code (choice: reading_ruler): [code:nat | code < READING_RULER_COUNT] int code = reading_ruler_number(choice)
 
-fn _ruler_of_code (code: int): reading_ruler = let
-  val code = g1ofg0(code)
-in if code < 0 then RulerOff() else if code < 5 then reading_ruler_of_number(code) else RulerOff() end
+fn _ruler_of_byte (byte: int): reading_ruler =
+  case+ reading_ruler_read(WrittenNumber(byte)) of ~Chosen(number) => reading_ruler_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in RulerOff() end
 
 fn _ruler_lines_code (choice: ruler_lines): [code:nat | code < RULER_LINES_COUNT] int code = ruler_lines_number(choice)
 
-fn _ruler_lines_of_code (code: int): ruler_lines = let
-  val code = g1ofg0(code)
-in if code < 0 then RulerOneLine() else if code < 3 then ruler_lines_of_number(code) else RulerOneLine() end
+fn _ruler_lines_of_byte (byte: int): ruler_lines =
+  case+ ruler_lines_read(WrittenNumber(byte)) of ~Chosen(number) => ruler_lines_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in RulerOneLine() end
 
 val _ruler = ref<reading_ruler>(RulerOff())
 val _ruler_lines = ref<ruler_lines>(RulerOneLine())
@@ -417,16 +390,12 @@ implement set_ruler_get () = !_ruler
 implement set_ruler_set (choice) = !_ruler := choice
 #pub fn ruler_code (choice: reading_ruler): [code:nat | code < READING_RULER_COUNT] int code
 implement ruler_code (choice) = _ruler_code(choice)
-#pub fn ruler_of_code (code: int): reading_ruler
-implement ruler_of_code (code) = _ruler_of_code(code)
 #pub fn set_ruler_lines_get (): ruler_lines
 implement set_ruler_lines_get () = !_ruler_lines
 #pub fn set_ruler_lines_set (choice: ruler_lines): void
 implement set_ruler_lines_set (choice) = !_ruler_lines := choice
 #pub fn ruler_lines_code (choice: ruler_lines): [code:nat | code < RULER_LINES_COUNT] int code
 implement ruler_lines_code (choice) = _ruler_lines_code(choice)
-#pub fn ruler_lines_of_code (code: int): ruler_lines
-implement ruler_lines_of_code (code) = _ruler_lines_of_code(code)
 
 (* How many lines the band holds: one, three or five *)
 #pub fn ruler_line_count (choice: ruler_lines): [count:pos | count <= 5] int count
@@ -468,8 +437,8 @@ implement set_fullscreen_set (choice) = !_fullscreen := choice
 fn _words_code (choice: words_keeping): [code:nat | code <= 1] int code =
   case+ choice of WordsKept() => 0 | WordsNotKept() => 1
 
-fn _words_of_code (code: int): words_keeping =
-  if code = 1 then WordsNotKept() else WordsKept()
+fn _words_of_byte (byte: int): words_keeping =
+  if byte = 1 then WordsNotKept() else if byte = 0 then WordsKept() else let val () = _byte_not_known() in WordsKept() end
 
 val _words = ref<words_keeping>(WordsKept())
 
@@ -744,10 +713,9 @@ implement set_narration_notes_get () = !_narration_notes
 fn _notes_code (notes: narration_notes): [code:nat | code <= 1] int code =
   case+ notes of NotesSkipped() => 1 | NotesRead() => 0
 
-(* A stored byte's choice: checked here, once; skipped when it is not
-   one *)
-fn _notes_of_code (code: int): narration_notes =
-  if code = 0 then NotesRead() else NotesSkipped()
+(* A stored byte's choice: checked here, once *)
+fn _notes_of_byte (byte: int): narration_notes =
+  if byte = 0 then NotesRead() else if byte = 1 then NotesSkipped() else let val () = _byte_not_known() in NotesSkipped() end
 
 (* "N" and the narration's two bytes at record[at, at + 3) *)
 fn _narration_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -769,7 +737,7 @@ fn _narration_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n
   else let
     val speed = byte2int0($A.get<byte>(record, at + 1))
     val () = !_narration_speed := (if speed < 2 then 4 else if speed > 8 then 4 else speed)
-  in !_narration_notes := _notes_of_code(byte2int0($A.get<byte>(record, at + 2))) end
+  in !_narration_notes := _notes_of_byte(byte2int0($A.get<byte>(record, at + 2))) end
 
 (* "F" and full screen's byte at record[at, at + 2) *)
 fn _fullscreen_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -783,7 +751,7 @@ fn _fullscreen_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int
 fn _fullscreen_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_fullscreen := FullscreenOff()
   else if byte2int0($A.get<byte>(record, at)) <> 70 then !_fullscreen := FullscreenOff()
-  else !_fullscreen := _fullscreen_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_fullscreen := _fullscreen_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* "K" and the byte of whether the words looked up are kept at record[at, at + 2) (keyword: vocabulary) *)
 fn _words_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -796,7 +764,7 @@ fn _words_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, a
 fn _words_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_words := WordsKept()
   else if byte2int0($A.get<byte>(record, at)) <> 75 then !_words := WordsKept()
-  else !_words := _words_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_words := _words_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* "P" and the sizes' byte at record[at, at + 2) *)
 fn _sizes_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -810,7 +778,7 @@ fn _sizes_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, a
 fn _sizes_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_sizes := SizesInProportion()
   else if byte2int0($A.get<byte>(record, at)) <> 80 then !_sizes := SizesInProportion()
-  else !_sizes := _sizes_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_sizes := _sizes_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* "B" and the book's styles' byte at record[at, at + 2) (keyword: book styles) *)
 fn _book_styles_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -823,7 +791,7 @@ fn _book_styles_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: in
 fn _book_styles_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_book_styles := BookStylesOn()
   else if byte2int0($A.get<byte>(record, at)) <> 66 then !_book_styles := BookStylesOn()
-  else !_book_styles := _book_styles_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_book_styles := _book_styles_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* "L" and the look's byte at record[at, at + 2) (keyword: platform look) *)
 fn _look_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -836,7 +804,7 @@ fn _look_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at
 fn _look_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_look := LookAsDevice()
   else if byte2int0($A.get<byte>(record, at)) <> 76 then !_look := LookAsDevice()
-  else !_look := _look_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_look := _look_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* "R" and the ruler's style and lines, a byte each, at record[at, at + 3) *)
 fn _ruler_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -855,8 +823,8 @@ fn _ruler_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at
     val () = !_ruler := RulerOff()
   in !_ruler_lines := RulerOneLine() end
   else let
-    val () = !_ruler := _ruler_of_code(byte2int0($A.get<byte>(record, at + 1)))
-  in !_ruler_lines := _ruler_lines_of_code(byte2int0($A.get<byte>(record, at + 2))) end
+    val () = !_ruler := _ruler_of_byte(byte2int0($A.get<byte>(record, at + 1)))
+  in !_ruler_lines := _ruler_lines_of_byte(byte2int0($A.get<byte>(record, at + 2))) end
 
 (* "D" (68) and the bookshelf's look at record[at, at + 2) (keyword: bookshelf) *)
 fn _shelf_look_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -869,7 +837,7 @@ fn _shelf_look_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int
 fn _shelf_look_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_shelf_look := ShelfDarkWood()
   else if byte2int0($A.get<byte>(record, at)) <> 68 then !_shelf_look := ShelfDarkWood()
-  else !_shelf_look := _shelf_look_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_shelf_look := _shelf_look_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* ============================================================
    Applying
@@ -1829,6 +1797,19 @@ fn _named_load {l:agz}{n:pos} (record: !$A.arr(byte, l, n), n: int n): int = let
   val () = (if read.closed && read.not_known = 0 then () else storage_unreadable(SettingsRecord()))
 in library_view_state(view.order, view.grid, view.filter) end
 
+(* The library's view kept in a byte: its sort order + 8 * its layout + 16 * its filter *)
+fn _view_of_byte {byte:nat | byte < 256} (byte: int byte): int = let
+  val filter_number = byte / 16
+  val layout_number = byte / 8 - 2 * filter_number
+  val order_number = byte - 8 * (byte / 8)
+  val order = (case+ sort_order_read(WrittenNumber(order_number)) of
+    | ~Chosen(number) => sort_order_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in LastOpened() end): sort_order
+  val grid = (case+ layout_read(WrittenNumber(layout_number)) of
+    | ~Chosen(number) => layout_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in ListLayout() end): layout
+  val filter = (case+ book_filter_read(WrittenNumber(filter_number)) of
+    | ~Chosen(number) => book_filter_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in AllBooks() end): book_filter
+in library_view_state(order, grid, filter) end
+
 #pub fn set_load (): $P.promise(int, $P.Chained)
 
 implement set_load () = let
@@ -1878,19 +1859,24 @@ in
       in $P.ret<int>(0) end
       else let
         val () = notice_settings_found(StoreHeld())
+        val () = !_bytes_not_known := 0
+        (* a version this one does not know is not read as "S1" in silence (keyword: stored choice) *)
+        val version = byte2int0($A.get<byte>(record, 1))
+        val () = (if byte2int0($A.get<byte>(record, 0)) <> 83 then _byte_not_known()
+          else if version = 49 then () else if version = 50 then () else _byte_not_known())
         val size = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 2))), 12, 32, 18)
         val line_height = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 3))), 12, 24, 16)
         val margin = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 4))), 0, 4, 2)
-        val font = font_of_code(byte2int0($A.get<byte>(record, 5)))
-        val () = set_theme_set(theme_choice_of_code(byte2int0($A.get<byte>(record, 6))))
+        val font = _font_of_byte(byte2int0($A.get<byte>(record, 5)))
+        val () = set_theme_set(_theme_choice_of_byte(byte2int0($A.get<byte>(record, 6))))
         (* the library's view: its sort order, grid and filter (lib_state_get) *)
-        val sort = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 7))), 0, 63, 0)
+        val sort = _view_of_byte($AR.low_byte(byte2int0($A.get<byte>(record, 7))))
         (* "S2" has the rest; "S1" had none, and they are the defaults *)
         val second_version = (if n >= 13 then byte2int0($A.get<byte>(record, 1)) = 50 else false): bool
         val align = (if n >= 13 then (if second_version then
-          align_of_code(byte2int0($A.get<byte>(record, 8))) else Ragged()) else Ragged()): set_align
+          _align_of_byte(byte2int0($A.get<byte>(record, 8))) else Ragged()) else Ragged()): set_align
         val hyphens = (if n >= 13 then (if second_version then
-          hyph_of_code(byte2int0($A.get<byte>(record, 9))) else Hyphenated()) else Hyphenated()): set_hyph
+          _hyph_of_byte(byte2int0($A.get<byte>(record, 9))) else Hyphenated()) else Hyphenated()): set_hyph
         val paragraph_spacing = (if n >= 13 then (if second_version then
           _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 10))), 0, 20, 8) else 8) else 8): set_ps
         val letter_spacing = (if n >= 13 then (if second_version then
@@ -1898,30 +1884,32 @@ in
         val word_spacing = (if n >= 13 then (if second_version then
           _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 12))), 0, 16, 0) else 0) else 0): set_ws
         val dim_images = (if n >= 14 then (if second_version then
-          dim_of_code(byte2int0($A.get<byte>(record, 13))) else ImagesDimmed()) else ImagesDimmed()): set_dim
+          _dim_of_byte(byte2int0($A.get<byte>(record, 13))) else ImagesDimmed()) else ImagesDimmed()): set_dim
         val tap_zones = (if n >= 15 then (if second_version then
-          taps_of_code(byte2int0($A.get<byte>(record, 14))) else SideZones()) else SideZones()): set_taps
+          _taps_of_byte(byte2int0($A.get<byte>(record, 14))) else SideZones()) else SideZones()): set_taps
         val volume_keys = (if n >= 16 then (if second_version then
-          vol_of_code(byte2int0($A.get<byte>(record, 15))) else KeysForVolume()) else KeysForVolume()): set_vol
+          _vol_of_byte(byte2int0($A.get<byte>(record, 15))) else KeysForVolume()) else KeysForVolume()): set_vol
         val readout = (if n >= 17 then (if second_version then
-          rd_of_code(byte2int0($A.get<byte>(record, 16))) else PagesLeft()) else PagesLeft()): set_rd
+          _rd_of_byte(byte2int0($A.get<byte>(record, 16))) else PagesLeft()) else PagesLeft()): set_rd
         val scrolled = (if n >= 18 then (if second_version then
-          flow_of_code(byte2int0($A.get<byte>(record, 17))) else Paged()) else Paged()): set_flow
+          _flow_of_byte(byte2int0($A.get<byte>(record, 17))) else Paged()) else Paged()): set_flow
         val columns = (if n >= 19 then (if second_version then
-          cols_of_code(byte2int0($A.get<byte>(record, 18))) else AutoColumns()) else AutoColumns()): set_cols
+          _cols_of_byte(byte2int0($A.get<byte>(record, 18))) else AutoColumns()) else AutoColumns()): set_cols
         val ruby = (if n >= 20 then (if second_version then
-          ruby_of_code(byte2int0($A.get<byte>(record, 19))) else RubyShown()) else RubyShown()): set_ruby
+          _ruby_of_byte(byte2int0($A.get<byte>(record, 19))) else RubyShown()) else RubyShown()): set_ruby
         (* the device's own, after the settings *)
         val () = !_speech_rate := (if n >= 21 then (if second_version then
-          _rate_of_code(byte2int0($A.get<byte>(record, 20))) else RateNormal()) else RateNormal())
+          _rate_of_byte(byte2int0($A.get<byte>(record, 20))) else RateNormal()) else RateNormal())
         val brightness_code = (if n >= 22 then (if second_version then
           byte2int0($A.get<byte>(record, 21)) else 0) else 0): int
         val () = (if _code_is_level(brightness_code) then let
             val () = !_brightness := BrightnessOwn()
           in !_brightness_level := _level_of_code(brightness_code) end
-          else !_brightness := BrightnessSystem())
+          else let
+            val () = (if brightness_code <> 0 then _byte_not_known() else ())
+          in !_brightness := BrightnessSystem() end)
         val () = !_rotation := (if n >= 23 then (if second_version then
-          _rotation_of_code(byte2int0($A.get<byte>(record, 22))) else RotationFree()) else RotationFree())
+          _rotation_of_byte(byte2int0($A.get<byte>(record, 22))) else RotationFree()) else RotationFree())
         val stored_voices = (if n >= 24 then (if second_version then byte2int0($A.get<byte>(record, 23)) else 0) else 0): int
         val @(voices_read, voices_read_count) = _voices_read(record, n, 24, stored_voices, VoiceChoicesEnd(), 0)
         val voices_end = 24 + _voices_size(voices_read)
@@ -1940,6 +1928,7 @@ in
           word_spacing = word_spacing, dim_images = dim_images, tap_zones = tap_zones, volume_keys = volume_keys,
           readout = readout, scrolled = scrolled, columns = columns }
         val () = !_ruby := ruby
+        val () = (if !_bytes_not_known > 0 then storage_unreadable(SettingsRecord()) else ())
         val () = set_show()
       in $P.ret<int>(sort) end)
 end

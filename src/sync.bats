@@ -169,6 +169,14 @@ val _last_status = ref<Int>(0)
 (* How the last sync ended *)
 val _last_result = ref<sync_result>(NotSyncedYet())
 
+(* Whether how the last sync ended is stored as one this version does not know: said as such until the next end, and
+   _last_result is then NotSyncedYet, which it does not mean (keyword: stored choice) *)
+val _last_not_known = ref<bool>(false)
+
+fn _last_set (result: sync_result): void = let
+  val () = !_last_not_known := false
+in !_last_result := result end
+
 (* The store chosen, under "sync": "QS2\n" and its kind's byte
    (its number); each kind's credentials under a key of its own,
    "sync-webdav", "sync-android", "sync-dropbox", "sync-fastmail". With none chosen, the app keeps the
@@ -777,7 +785,10 @@ fn _status_text {l:agz} (out: !$A.arr(byte, l, 512)): [stop:nat | stop <= 512] i
   val result = !_last_result
 in
   if ~_store_on() then
-    (if _said_when_off(result) then _result_text(out, 0, result, 0) else _put_literal(out, 0, "Sync is off."))
+    (if _said_when_off(result) then _result_text(out, 0, result, 0)
+     else if !_last_not_known then _put_literal(out, 0, "Sync is off. How the last sync ended is not known to this version of Quire.")
+     else _put_literal(out, 0, "Sync is off."))
+  else if !_last_not_known then _put_literal(out, 0, "How the last sync ended is not known to this version of Quire.")
   else case+ result of
     | Syncing() => _put_literal(out, 0, "Syncing...")
     | NotSyncedYet() => _put_literal(out, 0, "Not synced yet.")
@@ -894,7 +905,8 @@ in
       else if $BAPP.is_native_platform() then _put_literal(out, 0, "Android \xC2\xB7 ")
       else _put_literal(out, 0, "Google Drive \xC2\xB7 ")): [after:nat | after <= 20] int after
   in
-    case+ result of
+    if !_last_not_known then _put_literal(out, after, "last sync's end not known")
+    else case+ result of
     | Syncing() => _put_literal(out, after, "syncing...")
     | NotSyncedYet() => _put_literal(out, after, "not synced yet")
     | Synced() => let
@@ -2914,7 +2926,7 @@ fn _end (result: sync_result, status: Int): void = let
   val () = _held_free(_held_swap(_remote, NoHeld()))
   val () = _held_free(_held_swap(_written, NoHeld()))
   val () = _out_put(jfile_new{SYNC_MAX_BYTES}())
-  val () = !_last_result := result
+  val () = _last_set(result)
   val () = !_last_status := status
   val () = !_last_minutes := $TM.epoch_minutes()
   val () = _state_save()
@@ -3394,6 +3406,15 @@ in
     in _held_free(_held_swap(_remote, Held(owner, file, n, names_at, books, devices))) end
 end
 
+(* Whether this session has said that the file has a shelf not known: each sync reads it again *)
+val _shelf_told = ref<bool>(false)
+
+fn _shelf_not_known_said (): void =
+  if !_shelf_told then ()
+  else let
+    val () = !_shelf_told := true
+  in notice_say(BookChoiceNotKnown()) end
+
 (* The numbers of the book at file[start] (other's) merged into
    numbers; when its place is taken, its place's CFI into place_cfi and
    its length, else -1 (keyword: place-cfi) *)
@@ -3406,6 +3427,8 @@ in
   if closed then let
     (* the merge takes the other place exactly when it is the later (keep_place false) *)
     val place_taken = backup_numbers_place_later(numbers, other)
+    (* the file's shelf not known is not taken, which is said (keyword: stored choice) *)
+    val () = (if backup_numbers_shelf_passed(numbers, other) then _shelf_not_known_said() else ())
     val () = backup_numbers_merge(numbers, other, false)
   in if place_taken then backup_book_place_cfi(file, n, start, place_cfi) else ~1 end
   else ~1
@@ -3588,7 +3611,7 @@ fn _run_begin (): void = let
   val () = _refusal_forget()
   val () = !_busy := true
   val () = !_tries := 0
-  val () = !_last_result := Syncing()
+  val () = _last_set(Syncing())
 in _status_show() end
 
 (* The most rounds one sync_run makes: each sync's tries, for each of
@@ -4042,7 +4065,7 @@ fn _consent_begin (resolver: $P.resolver(asked)): int = let
   val () = (case+ _consent_swap(ConsentWait(resolver)) of
     | ~NoConsentWait() => ()
     | ~ConsentWait(old) => $P.resolve<asked>(old, AskFailed(SignInCanceled())))
-  val () = !_last_result := GoogleAsking()
+  val () = _last_set(GoogleAsking())
   val () = _status_show()
   val () = _actions_show(_store_on())
 in !_consent_number end
@@ -4180,7 +4203,7 @@ in
 end
 
 fn _ask_failed (result: sync_result): void = let
-  val () = !_last_result := result
+  val () = _last_set(result)
   val () = !_last_status := 0
   val () = !_last_minutes := $TM.epoch_minutes()
   val () = _status_show()
@@ -4193,7 +4216,7 @@ fn _android_chosen {l:agz}{account_len:nat | account_len <= ACCOUNT_MAX} (accoun
   val () = _store_free(_store_swap(_store, Android(account, account_len)))
   val () = _store_save()
   (* not synced to it yet: a sync of the backed-up file's does not count *)
-  val () = !_last_result := NotSyncedYet()
+  val () = _last_set(NotSyncedYet())
   val () = (if layer_is_open(LSync()) then let
       val () = _fields_show()
     in _actions_show(true) end else ())
@@ -4240,7 +4263,7 @@ implement sync_now () =
   if _is_android() then _android_now()
   else if _store_on() then sync_run()
   else let
-    val () = !_last_result := NoAddress()
+    val () = _last_set(NoAddress())
   in _status_show() end
 
 (* Sync with this folder (the WebDAV step's button): the folder's
@@ -4269,7 +4292,7 @@ in
     val () = _store_save()
     val () = _actions_show(true)
     (* not synced to it yet, while a sync of the backed-up file's ends *)
-    val () = (if !_busy then !_last_result := NotSyncedYet() else ())
+    val () = (if !_busy then _last_set(NotSyncedYet()) else ())
     val () = _status_show()
   in sync_run() end
 end
@@ -4296,7 +4319,7 @@ in
     val () = _fields_show()
     val () = _actions_show(true)
     (* not synced to it yet, while a sync of the backed-up file's ends *)
-    val () = (if !_busy then !_last_result := NotSyncedYet() else ())
+    val () = (if !_busy then _last_set(NotSyncedYet()) else ())
     val () = _status_show()
   in sync_run() end
 end
@@ -5011,7 +5034,7 @@ fn _dropbox_chosen {refresh_loc,access_loc:agz}{refresh_len:pos | refresh_len <=
   val () = _token_free(_token_swap(Token(access, access_len)))
   val () = _store_save()
   (* not synced to it yet *)
-  val () = !_last_result := NotSyncedYet()
+  val () = _last_set(NotSyncedYet())
   val () = !_last_status := 0
   val () = (if layer_is_open(LSync()) then () else sync_screen_open())
   val () = _actions_show(true)
@@ -5282,17 +5305,19 @@ in
 end
 
 (* How the last sync ended, as its record says: one the last run left under way did not end, and one whose end is not
-   known is one not seen here, till the next one's is *)
-fn _last_result_of (written: written_choice): sync_result =
+   known is said to be that *)
+fn _last_read (written: written_choice): void =
   case+ sync_result_read(written) of
-  | ~NotKnown(_) => NotSyncedYet()
+  | ~NotKnown(_) => let
+      val () = _last_set(NotSyncedYet())
+    in !_last_not_known := true end
   | ~Chosen(number) => let
       val result = sync_result_of_number(number)
     in
       case+ result of
-      | Syncing() => NotSyncedYet()
-      | GoogleAsking() => NotSyncedYet()
-      | _ => result
+      | Syncing() => _last_set(NotSyncedYet())
+      | GoogleAsking() => _last_set(NotSyncedYet())
+      | _ => _last_set(result)
     end
 
 implement sync_start () = let
@@ -5311,7 +5336,7 @@ implement sync_start () = let
           val by_name = (byte2int0($A.get<byte>(record, 2)) = 50): bool
           val () = !_device := _i32_at(record, 4)
           val () = !_last_minutes := _i32_at(record, 8)
-          val () = !_last_result := _last_result_of((if by_name then _stored_name(record, n, 16) else WrittenNumber(_i32_at(record, 12))): written_choice)
+          val () = _last_read((if by_name then _stored_name(record, n, 16) else WrittenNumber(_i32_at(record, 12))): written_choice)
           val () = !_last_status := (if by_name then _i32_at(record, 12) else _i32_at(record, 16))
           val () = $A.free<byte>(record)
         in true end): bool
