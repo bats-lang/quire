@@ -410,6 +410,24 @@ test('in Apple\'s look each menu on a phone is an action sheet at the window\'s 
   expect(errors).toEqual([]);
 });
 
+// An iPhone turned sideways: the room its cutout and its home bar take of the window
+const SIDEWAYS = { width: 844, height: 390 }, INSETS = { top: 0, right: 59, bottom: 21, left: 59 };
+
+/** The Collections of the book named title, open, with eight made in it, the most there can be */
+async function eightCollections(page, title) {
+  await bookMenu(page, title);
+  await menuItem(page, 'Collections').click();
+  const collections = dialog(page, 'Collections');
+  for (let n = 1; n <= 8; n++) {
+    await collections.getByRole('button', { name: 'New collection' }).click();
+    const field = dialog(page, 'New collection').getByRole('textbox', { name: 'Name' });
+    await field.fill(`Shelf ${n}`);
+    await field.press('Enter');
+    await expect(collections.getByRole('button', { name: `Shelf ${n}`, exact: true })).toBeVisible();
+  }
+  return collections;
+}
+
 // A sheet's head stays at its top as the rest scrolls, and nothing of the rest shows above it: a head held under the box's
 // padding leaves a strip of it over the title and Done. A dialog and a sheet over the page pad their tops differently
 // (16 px and 12), so one of each is scrolled, end to end; and so is a menu, whose Cancel is held at its foot in the same way.
@@ -418,7 +436,6 @@ test('in Apple\'s look each menu on a phone is an action sheet at the window\'s 
 test('in Apple\'s look nothing of a sheet shows above its head as it scrolls', async ({ page }, testInfo) => {
   desktopOnly(testInfo);
   await page.addInitScript(appleDevice);
-  const INSETS = { top: 0, right: 59, bottom: 21, left: 59 }, SIDEWAYS = { width: 844, height: 390 };
   const devtools = await page.context().newCDPSession(page);
   await devtools.send('Emulation.setSafeAreaInsetsOverride', { insets: INSETS });
   /** What is in the middle of the box, 6 px below its top or 3 px above its foot, at each step of its scrolling, each thing
@@ -445,16 +462,7 @@ test('in Apple\'s look nothing of a sheet shows above its head as it scrolls', a
   const INSIDE = { top: 0, right: 0, bottom: 0, left: 0 };
   const errors = await start(page);
   await importFiles(page, [epubFile({ title: 'Shelved', author: 'A' })], 1);
-  await bookMenu(page, 'Shelved');
-  await menuItem(page, 'Collections').click();
-  const collections = dialog(page, 'Collections');
-  for (let n = 1; n <= 8; n++) {
-    await collections.getByRole('button', { name: 'New collection' }).click();
-    const field = dialog(page, 'New collection').getByRole('textbox', { name: 'Name' });
-    await field.fill(`Shelf ${n}`);
-    await field.press('Enter');
-    await expect(collections.getByRole('button', { name: `Shelf ${n}`, exact: true })).toBeVisible();
-  }
+  const collections = await eightCollections(page, 'Shelved');
   await page.setViewportSize(SIDEWAYS);
   expect.soft(await doneOutside(collections), 'Done of Collections outside the window').toEqual(INSIDE);
   expect.soft(await seenAt(collections, 'top', 'collections-head'), 'at the top of Collections').toEqual(['collections-head']);
@@ -476,6 +484,51 @@ test('in Apple\'s look nothing of a sheet shows above its head as it scrolls', a
   expect.soft(await seenAt(note, 'top', 'footnote-head'), 'at the top of a footnote').toEqual(['footnote-head']);
   expect(errors).toEqual([]);
 });
+
+/** How far a dialog's or a menu's first row is over the room the insets leave, scrolled to its start, and its last row under
+    it, scrolled to its end (0: inside); taller says it has more than that room holds */
+const rowsOutside = box => box.evaluate((box, room) => {
+  const rows = [...box.querySelectorAll('button,[role^=menuitem],[id$="-title"]')].filter(row => row.checkVisibility() && row.getClientRects().length > 0);
+  const edges = side => rows.map(row => row.getBoundingClientRect()[side]);
+  box.scrollTop = 0;
+  const first = Math.max(0, room.top - Math.min(...edges('top')));
+  box.scrollTop = box.scrollHeight;
+  const last = Math.max(0, Math.max(...edges('bottom')) - room.bottom);
+  return { taller: box.scrollHeight > room.bottom - room.top, first, last };
+}, { top: INSETS.top, bottom: SIDEWAYS.height - INSETS.bottom });
+
+// A dialog or menu is as tall as the room the safe area leaves at most, its padding counted, and scrolls inside it, so its
+// ends are never past the window's edge or under a system bar (quire#1627, keyword: menu-room)
+for (const design of ['Material', 'Apple', 'Adwaita', 'Fluent']) {
+  test(`in ${design}'s look a dialog or menu taller than the window keeps its first and last row inside the safe area`, async ({ page }, testInfo) => {
+    desktopOnly(testInfo);
+    const devtools = await page.context().newCDPSession(page);
+    await devtools.send('Emulation.setSafeAreaInsetsOverride', { insets: INSETS });
+    const INSIDE = { taller: true, first: 0, last: 0 };
+    const errors = await start(page);
+    await readBook(page, { title: 'Shelved', author: 'A', rawChapters: chapters(1, 4) });
+    await openReadingSettings(page, 'Look');
+    await designChosen(page, design);
+    await page.keyboard.press('Escape');
+    await expect(readingSettings(page)).toBeHidden();
+    await toLibrary(page);
+    // a spine on the Bookshelf, as a reader's has
+    await bookMenu(page, 'Shelved');
+    await menuItem(page, 'Add to Want to read').click();
+    const collections = await eightCollections(page, 'Shelved');
+    await page.setViewportSize(SIDEWAYS);
+    expect.soft(await rowsOutside(collections), 'the rows of Collections').toEqual(INSIDE);
+    await page.keyboard.press('Escape');
+    await expect(collections).toBeHidden();
+    await libraryMenu(page);
+    expect.soft(await rowsOutside(page.getByRole('menu', { name: 'Library menu' })), 'the rows of the library menu').toEqual(INSIDE);
+    await menuItem(page, 'Bookshelf').click();
+    const bookshelf = dialog(page, 'Bookshelf');
+    await expect(bookshelf).toBeVisible();
+    expect.soft(await rowsOutside(bookshelf), 'the rows of the Bookshelf').toEqual(INSIDE);
+    expect(errors).toEqual([]);
+  });
+}
 
 // A menu gives the focus back to what opened it in every look and whichever way it is left (layer.bats, _gives_back): here
 // Material's, by Escape and by a press outside it

@@ -335,6 +335,8 @@ in sheet end
   (* the reading area: the window less the page's top and bottom paddings *)
   | CapPageArea
   | CapWindow
+  (* the room its container's padding leaves; the container's height is definite *)
+  | CapRoom
   | CapContainer
   | CapCover
 
@@ -347,6 +349,7 @@ implement capped (sheet, cap) = let
   val () = raw(sheet, (case+ cap of
     | CapPageArea() => "calc(100dvh - var(--page-top) - var(--page-bottom))"
     | CapWindow() => "100dvh"
+    | CapRoom() => "100%"
     | CapContainer() => "100cqh"
     | CapCover() => "300px"): [text_len:pos | text_len <= 51] string text_len)
   val () = raw(sheet, ";")
