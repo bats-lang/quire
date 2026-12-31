@@ -605,27 +605,45 @@ and _skip_scalar {l:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - 
 
 implement jr_skip (buf, n, position) = if position < n then _skip_value(buf, n, position, 0) else position
 
-(* A member's key at position (after white space): whether there is one
-   (read into out[0, capacity), cut when longer), its length, and where
-   its value starts (past the colon and white space) *)
+(* A member's key: KeyWhole and its length when out holds all of it; KeyLonger when it is longer than out, so it is none
+   of the names out can hold (its bytes are not given: a cut key is never read as another); KeyNone when there is no key *)
+#pub datavtype key_read(capacity:int) =
+  | {length:nat | length <= capacity} KeyWhole(capacity) of (int length)
+  | KeyLonger(capacity) of ()
+  | KeyNone(capacity) of ()
+
+(* Where the value of a member starts, its key ending at after_key: past
+   the colon and white space; whether there is a colon *)
+fn _value_of_key {l:agz}{owner:addr}{n:nat}{after_key:nat | after_key <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, after_key: int after_key)
+  : [stop:int | after_key <= stop; stop <= n] @(bool, int stop) = let
+  val colon = jr_ws(buf, n, after_key)
+in
+  if colon >= n then @(false, colon)
+  else if _byte_at(buf, colon) = 58 then let
+    val value_start = jr_ws(buf, n, colon + 1)
+  in @(true, value_start) end
+  else @(false, colon)
+end
+
+(* The member's key at position (after white space), read into
+   out[0, capacity), and where its value starts *)
 #pub fn jr_key {l,out_loc:agz}{owner:addr}{n,capacity:nat}{position:nat | position < n}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position,
    out: !$A.arr(byte, out_loc, capacity), capacity: int capacity)
-  : [stop:int | position < stop; stop <= n][length:nat | length <= capacity] @(bool, int length, int stop)
+  : [stop:int | position < stop; stop <= n] @(key_read(capacity), int stop)
 
 implement jr_key (buf, n, position, out, capacity) = let
-  val @(found, key_len, after_key) = jr_str(buf, n, position, out, capacity)
+  val @(read, after_key) = jr_str_whole(buf, n, position, out, capacity)
 in
-  if ~found then @(false, key_len, after_key)
-  else let
-    val colon = jr_ws(buf, n, after_key)
-  in
-    if colon >= n then @(false, key_len, colon)
-    else if _byte_at(buf, colon) = 58 then let
-      val value_start = jr_ws(buf, n, colon + 1)
-    in @(true, key_len, value_start) end
-    else @(false, key_len, colon)
-  end
+  case+ read of
+  | ~StrNone() => @(KeyNone(), after_key)
+  | ~StrCut() => let
+      val @(found, stop) = _value_of_key(buf, n, after_key)
+    in if found then @(KeyLonger(), stop) else @(KeyNone(), stop) end
+  | ~StrWhole(key_len) => let
+      val @(found, stop) = _value_of_key(buf, n, after_key)
+    in if found then @(KeyWhole(key_len), stop) else @(KeyNone(), stop) end
 end
 
 fun _key_equals {key_loc:agz}{capacity:nat}{key_len:nat | key_len <= capacity}{text_len:nat}{i:nat | i <= text_len}
@@ -637,13 +655,21 @@ fun _key_equals {key_loc:agz}{capacity:nat}{key_len:nat | key_len <= capacity}{t
   else if $AR.low_byte(byte2int0($A.get<byte>(key, i))) <> $AR.byte_of_char(string_get_at(text, i)) then false
   else _key_equals(key, key_len, text, text_len, i + 1)
 
-(* Whether key[0, key_len) is text *)
-#pub fn jr_key_is {key_loc:agz}{capacity:nat}{key_len:nat | key_len <= capacity}{text_len:nat}
+(* Whether value[0, value_len) is text: a string's value, in an array of
+   the value's own size, so text may be longer than it *)
+#pub fn jr_text_is {value_loc:agz}{capacity:nat}{value_len:nat | value_len <= capacity}{text_len:nat}
+  (value: !$A.arr(byte, value_loc, capacity), value_len: int value_len, text: string text_len): bool
+
+implement jr_text_is (value, value_len, text) = let
+  val text_len = g1u2i(string1_length(text))
+in if value_len <> text_len then false else _key_equals(value, value_len, text, text_len, 0) end
+
+(* Whether key[0, key_len) is text, a name key's array can hold: a name
+   longer than it would never be found, and does not type-check *)
+#pub fn jr_key_is {key_loc:agz}{capacity:nat}{key_len:nat | key_len <= capacity}{text_len:nat | text_len <= capacity}
   (key: !$A.arr(byte, key_loc, capacity), key_len: int key_len, text: string text_len): bool
 
-implement jr_key_is (key, key_len, text) = let
-  val text_len = g1u2i(string1_length(text))
-in if key_len <> text_len then false else _key_equals(key, key_len, text, text_len, 0) end
+implement jr_key_is (key, key_len, text) = jr_text_is(key, key_len, text)
 
 (* The 7 hex digits at position, as a number; -1 when one is not *)
 fun _seven_hex {l:agz}{owner:addr}{n:nat}{position:nat | position + 7 <= n}{i:nat | i <= 7} .<7 - i>.
@@ -673,11 +699,11 @@ implement jr_id (buf, n, position) =
 
 (* Where the value of the member named name starts, in the object whose
    members start at position (past its brace); -1 when it has none *)
-#pub fn jr_member {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n}{name_len:pos}
+#pub fn jr_member {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n}{name_len:pos | name_len <= 16}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16), name: string name_len)
   : [at:int | ~1 <= at; at < n] int at
 
-fun _member {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n}{name_len:pos} .<n - position>.
+fun _member {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n}{name_len:pos | name_len <= 16} .<n - position>.
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16), name: string name_len)
   : [at:int | ~1 <= at; at < n] int at = let
   val next = jr_ws(buf, n, position)
@@ -686,10 +712,12 @@ in
   else if jr_is(buf, n, next, 125) then ~1
   else if jr_is(buf, n, next, 44) then _member(buf, n, next + 1, key, name)
   else let
-    val @(found, key_len, value_at) = jr_key(buf, n, next, key, 16)
-  in
-    if ~found then ~1
-    else if value_at >= n then ~1
+    val @(read, value_at) = jr_key(buf, n, next, key, 16)
+  in case+ read of
+    | ~KeyNone() => ~1
+    | ~KeyLonger() => _member(buf, n, jr_skip(buf, n, value_at), key, name)
+    | ~KeyWhole(key_len) =>
+      if value_at >= n then ~1
     else if jr_key_is(key, key_len, name) then value_at
     else _member(buf, n, jr_skip(buf, n, value_at), key, name)
   end

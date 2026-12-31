@@ -42,7 +42,7 @@ in previous end
 
 
 (* The client ID the file buf[0, n) names name, kept in cell *)
-fn _client_of {l,key_loc:agz}{owner:addr}{n:nat}{name_len:pos}
+fn _client_of {l,key_loc:agz}{owner:addr}{n:nat}{name_len:pos | name_len <= 16}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, key: !$A.arr(byte, key_loc, 16), name: string name_len, cell: ref(client_cell)): void = let
   val members = (if n > 0 then jr_object(buf, n, 0) else ~1): [inside:int | ~1 <= inside; inside <= n] int inside
   val at = (if members >= 0 then jr_member(buf, n, members, key, name) else ~1): [at:int | ~1 <= at; at < n] int at
