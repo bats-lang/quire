@@ -10,9 +10,9 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import {
   start, libraryShown, rawFile, epubFile, importFiles, importInput, card, cards, openShelf, openBook, dialog, librarySettings, settingsButton, restoreInput, exportedBackup,
-  libraryMenu, menuItem, reload, bookMenu, emptyTrash, showChrome, openSettings,
+  libraryMenu, menuItem, reload, bookMenu, emptyTrash, showChrome, openSettings, toLibrary,
 } from './helpers.js';
-import { store, put, syncEnded, reloadSettled } from './legacy-library.js';
+import { store, storeKeys, put, syncEnded, reloadSettled } from './legacy-library.js';
 import { NAMES, SHELVES, i32, letters, named, bookRecord, storedChoices } from './stored-names.js';
 import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
 
@@ -760,9 +760,8 @@ const A11Y_WORDS = ['transformable', 'alternative-text', 'long-description', 'su
   'motion-simulation', 'sound', 'no-flashing-hazard', 'no-motion-hazard', 'no-sound-hazard', 'hazards-unknown', 'table-of-contents', 'term-index',
   'structural-navigation', 'page-navigation', 'math-markup', 'transcript', 'captions', 'metadata-known', 'no-level', 'level-a', 'level-aa', 'level-aaa'];
 
-test('a book\'s accessibility record is the words of its features and level, then its summary, and no bits', async ({ page }) => {
-  await start(page);
-  const metadata = `    <meta property="schema:accessMode">textual</meta>
+/** What a book of these tests says of its accessibility, in its OPF */
+const A11Y_METADATA = `    <meta property="schema:accessMode">textual</meta>
     <meta property="schema:accessMode">visual</meta>
     <meta property="schema:accessModeSufficient">textual</meta>
     <meta property="schema:accessibilityFeature">displayTransformability</meta>
@@ -773,12 +772,17 @@ test('a book\'s accessibility record is the words of its features and level, the
     <meta property="schema:accessibilitySummary">Images are described; no hazards &amp; no tables.</meta>
     <link rel="dcterms:conformsTo" href="http://www.idpf.org/epub/a11y/accessibility-20170105.html#wcag-aa"/>
 `;
-  await importFiles(page, [epubFile({ title: 'Accessible', author: 'A', metadata })], 1);
-  const recordKeys = async () => Object.keys(await store(page)).filter(key => /^z[0-9a-f]{14}$/.test(key));
-  await expect.poll(recordKeys).toHaveLength(1);
+
+/** The keys of the accessibility records, in the form of words */
+const wordRecords = page => storeKeys(page, /^z[0-9a-f]{14}$/);
+
+test('a book\'s accessibility record is the words of its features and level, then its summary, and no bits', async ({ page }) => {
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Accessible', author: 'A', metadata: A11Y_METADATA })], 1);
+  await expect.poll(() => wordRecords(page)).toHaveLength(1);
   const kept = await store(page);
   expect(Object.keys(kept).filter(key => /^y[0-9a-f]{14}$/.test(key)), 'the record of bits is not written').toEqual([]);
-  const record = kept[(await recordKeys())[0]];
+  const record = kept[(await wordRecords(page))[0]];
   const words = [];
   let at = 0;
   while (record[at] !== 0) {
@@ -789,6 +793,30 @@ test('a book\'s accessibility record is the words of its features and level, the
   expect([...words].sort()).toEqual(['alternative-text', 'level-aa', 'metadata-known', 'no-hazards', 'structural-navigation', 'sufficient-text', 'table-of-contents',
     'textual-mode', 'transformable', 'visual-mode']);
   expect(String.fromCharCode(...record.slice(at + 1))).toBe('Images are described; no hazards & no tables.');
+});
+
+test('a book imported before its accessibility record was words is given one when it is opened', async ({ page }) => {
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Accessible', author: 'A', metadata: A11Y_METADATA })], 1);
+  await expect.poll(() => wordRecords(page)).toHaveLength(1);
+  await syncEnded(page);
+  const [key] = await wordRecords(page);
+  const record = (await store(page))[key];
+  // the store as the Quire before left it: the record of bits alone
+  await put(page, key, null);
+  await put(page, 'y' + key.slice(1), [...letters('Y1'), ...i32(1), ...letters('Old words.')]);
+  await reload(page);
+  const shown = async () => {
+    await bookMenu(page, 'Accessible');
+    await menuItem(page, 'Book info').click();
+    return dialog(page, 'Book info').getByRole('region', { name: 'Accessibility' });
+  };
+  await expect((await shown()).locator('div div'), 'the bits are not read').toHaveText(['Import this book\'s file again to see its accessibility information.']);
+  await dialog(page, 'Book info').getByRole('button', { name: /Library/ }).click();
+  await openBook(page, 'Accessible');
+  await expect.poll(async () => (await store(page))[key], 'the record is made again from the book').toEqual(record);
+  await toLibrary(page);
+  await expect(await shown()).toContainText('Images are described; no hazards & no tables.');
 });
 
 // The settings' record of numbers: its bytes in order, the last of them after a letter for each
