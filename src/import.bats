@@ -322,18 +322,20 @@ fn _archive_named {number:int} (cause: archive_failure(false, number)): named_fa
   | DrmKobo() => ProtectedByKobo()
   | DrmUnknown() => ProtectedUnknown()
 
-(* target[6 + position, 6 + count) := source[position, count) *)
-fun _put_after_head {source_loc,target_loc:agz}{source_size,target_size:pos}{count:nat | count <= source_size; count + 6 <= target_size}{position:nat | position <= count} .<count - position>.
-  (source: !$A.arr(byte, source_loc, source_size), target: !$A.arr(byte, target_loc, target_size), count: int count, position: int position): void =
+(* target[offset + position, offset + count) := source[position, count) *)
+fun _put_after {source_loc,target_loc:agz}{source_size,target_size:pos}{count:nat | count <= source_size}{offset:nat | offset + count <= target_size}{position:nat | position <= count} .<count - position>.
+  (source: !$A.arr(byte, source_loc, source_size), target: !$A.arr(byte, target_loc, target_size), offset: int offset, count: int count, position: int position): void =
   if position >= count then ()
   else let
-    val () = $A.set<byte>(target, 6 + position, $A.get<byte>(source, position))
-  in _put_after_head(source, target, count, position + 1) end
+    val () = $A.set<byte>(target, offset + position, $A.get<byte>(source, position))
+  in _put_after(source, target, offset, count, position + 1) end
 
-(* The accessibility metadata, stored under 'y' for book
-   (id_high, id_low): "Y1",
-   its flags (opf_a11y's, 4 bytes), then its summary's text with its
-   references decoded *)
+(* The accessibility metadata, stored under 'z' for book (id_high, id_low): the
+   words of its features and level (epub_xml.bats, keyword: a11y-words), then its
+   summary's text with its references decoded (quire#1653). The record that was
+   under 'y', with the features as bits of a number, is no longer read: it comes
+   from the book's file and is in no backup or sync file, so a book imported
+   before has none until it is opened or imported again *)
 fn _store_a11y {l:agz}{n:pos}
   (data: !$A.borrow(byte, l, n), flags: int, summary: xspan(n), id_high: Int, id_low: Int): void = let
   val @(summary_offset, summary_len) = (case+ summary of
@@ -341,17 +343,19 @@ fn _store_a11y {l:agz}{n:pos}
     | ~xspan_none() => @(0, 0)): [offset,span_len:nat | offset + span_len <= n; span_len < 65536] @(int offset, int span_len)
   val decoded = $A.alloc<byte>(summary_len + 1)
   val decoded_len = decode_text(data, summary_offset, summary_len, decoded)
-  val record = $A.alloc<byte>(decoded_len + 6)
-  val () = $A.write_text(record, 0, $A.text_lit("Y1"), 2)
-  val () = $A.write_i32(record, 2, flags)
-  val () = _put_after_head(decoded, record, decoded_len, 0)
+  val words = $A.alloc<byte>(600)
+  val words_len = a11y_words_write(words, flags)
+  val record = $A.alloc<byte>(words_len + decoded_len)
+  val () = _put_after(words, record, 0, words_len, 0)
+  val () = _put_after(decoded, record, words_len, decoded_len, 0)
+  val () = $A.free<byte>(words)
   val () = $A.free<byte>(decoded)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-  val key = lib_key(121, id_high, id_low)
+  val key = lib_key(122, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  (* ignored: losing the summary only hides it until the next import,
+  (* ignored: losing the record only hides it until the next opening,
      and a full storage is told by the saves that matter *)
-  val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 15, record_bytes, decoded_len + 6), llam(stored) => kv_stored_free(stored))
+  val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 15, record_bytes, words_len + decoded_len), llam(stored) => kv_stored_free(stored))
   val () = release_bytes(key_frozen, key_bytes)
 in release_bytes(record_frozen, record_bytes) end
 
@@ -527,7 +531,8 @@ fn _opf_store {reopen:bool}{file_size:pos}{l:agz}{n:pos}{compressed_offset:nat}{
   val series_position = g1ofg0(series_position_found)
   (* its accessibility metadata, for Book info *)
   val @(a11y_flags, summary) = opf_a11y(opf_bytes, nodes)
-  val () = (if ~_is_reopen(mode) then _store_a11y(opf_bytes, a11y_flags, summary, id_high, id_low) else xspan_free(summary))
+  (* at each opening too: a book imported before the record was words has none yet (keyword: a11y-words) *)
+  val () = _store_a11y(opf_bytes, a11y_flags, summary, id_high, id_low)
   (* its chapters' names, for the place and the notes of a book it replaces *)
   val replacing = (case+ mode of Replace() => true | Reopen() => false | AddNew() => false | AddAlone() => false): bool
   val new_hrefs = _hrefs_when(replacing, opf_bytes, n, nodes)
