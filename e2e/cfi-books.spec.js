@@ -135,6 +135,9 @@ function fits(cfi) {
 /** What the import and the export are to give of a place: the annotation kept, and the CFI exported (null for none) */
 const expectedOf = ({ chapter, node, offset, back }) => ({ chapter, node, offset, cfi: fits(back) ? back : null });
 
+// Playwright's trace and screenshots snapshot the whole DOM at every action, seconds on a chapter of 30,000 elements (pathological.spec.js says why;
+// 18 s of this spec's 90 s on the 5 MB novel): the trace keeps the actions and no snapshot, and a screenshot is taken for a failure only
+test.use({ trace: { mode: 'on', snapshots: false, screenshots: false }, screenshot: 'only-on-failure' });
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 test.beforeEach(({}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'a CFI does not depend on the window or the shell: once, in desktop, is enough');
