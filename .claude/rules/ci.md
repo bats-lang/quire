@@ -396,16 +396,6 @@ overrides. A failure prints `pre-push: check <n> (<name>) failed:` with what is 
 
 ## Checking locally before a push
 
-A session sets up the compiler in its own environment: what bats's composite action does
-(`bats-lang/bats/.github/actions/setup`, called by commit from `check.yml`, `mutation.yml` and
-`deploy.yml`; quire keeps no copy of it). That is ATS2's `patsopt` from the tarball it names
-(the gmp build, whose solver computes in infinite precision, with libgmp-dev; the -int build's
-solver computes in C `int` and accepts false statements, #594, so a check made with it proves
-less than CI's), `lld`, the compiler built from the commit in `.github/bats-version` (its
-`bootstrap/c`, `make release/bats`), and a clone of bats-lang/repository-prototype at the
-commit `.github/repository-version` names. Locally run `bats check --repository <the clone>`,
-or with `BATS_REPOSITORY=<the clone>` and no flag (the flag wins).
-
 * **The command** (quire#751): in the checkout that stays, `uvx --from 'python-dotenv[cli]==1.2.3' dotenv -f ~/quire.env run -- bats check`,
   where the env file sets `BATS_SLOTS=1` (never 2), `BATS_LOCK_DIR`, `BATS_CACHE_DIR`,
   `BATS_REPOSITORY` and `BATS_PATSOPT_MEM_MB=4096` (CI's value; the pre-push hook needs it). No `timeout` wrapper: the Bash tool's own cap of 600000 ms ends a foreground
