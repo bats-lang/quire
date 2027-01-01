@@ -623,6 +623,137 @@ test('the store sync is set to is written by its name, under the key of names', 
   expect((await store(page)).sync, 'nothing is written where a Quire of before names looks').toBeUndefined();
 });
 
+// The stored bytes themselves, of each kind of record that holds a choice: each choice is one of its names there, and what is a
+// number is no choice. Nothing here is read by the app, so a choice written by its number is seen though every reader takes it
+
+const IMAGE_TYPES = ['none', 'png', 'jpeg', 'gif', 'svg', 'webp', 'jxl'];
+const DIRECTIONS = ['unset', 'ltr', 'rtl', 'auto'];
+const SHELF_LOOKS = ['dark-wood', 'pale-wood', 'painted'];
+const STORES = ['none', 'webdav', 'android', 'backup', 'dropbox', 'fastmail'];
+/** The members that are numbers as they are quantities, dates, places and marks: any other that is a number is a choice's */
+const QUANTITIES = {
+  settings: ['size', 'lineHeight', 'margins', 'paragraphSpacing', 'letterSpacing', 'wordSpacing', 'readingSpeed', 'brightness', 'narrationSpeed', 'dailyGoal'],
+  book: ['added', 'opened', 'chapter', 'chapters', 'page', 'pages', 'anchor', 'size', 'done', 'readMinutes', 'readPages', 'finished',
+    'shelfModified', 'collectionsModified', 'finishedModified', 'placeModified', 'placeDevice', 'progressWeighted'],
+  annotation: ['modified', 'chapter', 'node', 'offset', 'endNode', 'endOffset', 'page', 'time'],
+};
+
+/** One of names is at record[at], after its length, a byte: where it ends */
+function nameAt(record, at, names, what) {
+  const end = at + 1 + record[at];
+  expect(names, what).toContain(String.fromCharCode(...record.slice(at + 1, end)));
+  return end;
+}
+function onlyQuantities(object, quantities, what) {
+  const numbers = Object.keys(object).filter(key => typeof object[key] === 'number');
+  expect(numbers.filter(key => !quantities.includes(key)), `${what}: numbers that are no quantity`).toEqual([]);
+}
+function settingsAreNames(settings, what) {
+  onlyQuantities(settings, QUANTITIES.settings, what);
+  for (const key of CHOICES) expect(NAMES[key], `${what}: ${key}`).toContain(settings[key]);
+}
+/** The books of a backup or of the sync file */
+function booksAreNames(books, what) {
+  for (const book of books) {
+    onlyQuantities(book, QUANTITIES.book, `${what}: ${book.title}`);
+    expect([...SHELVES, 'not-known'], `${what}: the shelf of ${book.title}`).toContain(book.shelf);
+    for (const one of book.annotations) {
+      onlyQuantities(one, QUANTITIES.annotation, `${what}: an annotation`);
+      expect(KINDS, `${what}: an annotation`).toContain(one.kind === 'highlight' ? one.style : one.kind);
+    }
+  }
+}
+
+test('no choice is a number in what is stored: the bytes of each kind of record have its name', async ({ page }) => {
+  const server = webdav();
+  await page.route('**/dav/books/quire-sync.json', server.handle);
+  // a sync file of before names, with books this device does not have: one on a shelf by its number, one by a number no shelf has
+  const away = (id, title, shelf) => ({ ...old.backup.books[2], id, title, shelf });
+  const books = [away('0000000000a001', 'Away', 2), away('0000000000a002', 'Away on no shelf', 9)];
+  server.body = JSON.stringify({ quire: 1, sync: 1, collections: [], devices: [], books });
+  await start(page);
+  // everything read is by number
+  await startWith(page, { ...old.store, dicts: dictionariesByNumber });
+  await openShelf(page, 'Trash');
+  await page.getByRole('group', { name: 'Gamma · English' }).getByRole('button', { name: 'Restore' }).click();
+  await expect.poll(async () => Boolean((await store(page)).dictionaries)).toBe(true);
+  await reloadSettled(page);
+  // and so is all of a backup restored: the settings, each book's shelf, and that of a book not in the library
+  const moved = old.backup.books.map(book => ({ ...book, shelf: 2, shelfModified: LATER }));
+  await restore(page, { ...old.backup, settings: { ...old.backup.settings, size: 13 }, books: [...moved, away('0000000000a003', 'Kept', 1)] });
+  const exported = await backup(page);
+  await librarySettings(page);
+  await settingsButton(page, 'Sync').click();
+  const sync = dialog(page, 'Sync');
+  await sync.getByRole('button', { name: 'WebDAV', exact: true }).click();
+  await sync.getByLabel('Folder URL').fill(folder(page));
+  await sync.getByLabel('User name').fill(USER);
+  await sync.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await sync.getByRole('button', { name: 'Sign in to WebDAV' }).click();
+  await expect.poll(() => server.puts).toBeGreaterThan(0);
+  await syncOver(page);
+  const kept = await store(page);
+  const keysOf = pattern => Object.keys(kept).filter(key => pattern.test(key));
+
+  // the settings
+  const settings = JSON.parse(new TextDecoder().decode(Uint8Array.from(kept.settings)));
+  settingsAreNames(settings, 'the settings');
+  expect(SHELF_LOOKS, 'the bookshelf\'s look').toContain(settings.shelfLook);
+
+  // the dictionaries: each its number and its language, its state and its files, its name and its types
+  expect(kept.dictionaries.slice(0, 4)).toEqual(letters('QDC2'));
+  let at = 12;
+  for (let count = 0; count < 4; count++) {
+    at = nameAt(kept.dictionaries, at + 8, STATES, 'a dictionary\'s state');
+    at = nameAt(kept.dictionaries, at, FILES, 'a dictionary\'s files');
+    at += 1 + kept.dictionaries[at];
+    at += 1 + kept.dictionaries[at];
+  }
+  expect(at, 'the dictionaries\' end').toBe(kept.dictionaries.length);
+
+  // the store sync is set to, and how the last sync ended
+  expect(kept['sync-store'].slice(0, 4)).toEqual(letters('QS3\n'));
+  expect(nameAt(kept['sync-store'], 4, STORES, 'the store sync is set to')).toBe(kept['sync-store'].length);
+  expect(kept['sync-last'].slice(0, 4)).toEqual(letters('QS2\n'));
+  expect(nameAt(kept['sync-last'], 16, ['synced'], 'how the last sync ended')).toBe(kept['sync-last'].length);
+
+  // a book's annotations
+  expect(keysOf(/^annotations\//)).toContain(annotationsNamedKey);
+  for (const key of keysOf(/^annotations\//)) {
+    expect(kept[key].slice(0, 4), key).toEqual(letters('QA4\n'));
+    for (const kind of annotationKinds(kept[key])) expect(KINDS, key).toContain(kind);
+  }
+
+  // the records of the books that are not in the library: the backup's, and the sync file's
+  expect(keysOf(/^unimported\//).sort()).toEqual(['a001', 'a002', 'a003'].map(end => 'unimported/0000000000' + end));
+  for (const key of keysOf(/^unimported\//)) {
+    expect(kept[key].slice(0, 4), key).toEqual(letters('QO2\n'));
+    expect(kept[key].slice(4, 8), `${key}: the shelf's number`).toEqual(i32(-1));
+    expect(nameAt(kept[key], 77 + kept[key][76], [...SHELVES, 'not-known'], key)).toBe(kept[key].length);
+  }
+
+  // the library's records
+  expect(keysOf(/^library\/book\//)).toHaveLength(4);
+  for (const key of keysOf(/^library\/book\//)) {
+    const { names, ...numbers } = storedChoices(kept[key]);
+    expect(numbers, key).toEqual(NO_NUMBER);
+    let end = 0;
+    for (const known of [SHELVES, IMAGE_TYPES, DIRECTIONS, DIRECTIONS]) end = nameAt(names, end, known, key);
+    expect(end, key).toBe(names.length);
+  }
+
+  // a backup, and the sync file: this device's books, and those it does not have
+  settingsAreNames(exported.settings, 'the backup\'s settings');
+  expect(exported.books).toHaveLength(4);
+  booksAreNames(exported.books, 'the backup');
+  const file = server.json();
+  booksAreNames(file.books, 'the sync file');
+  const shelves = Object.fromEntries(file.books.map(book => [book.id, book.shelf]));
+  expect([file.books.length, shelves['0000000000a001'], shelves['0000000000a002']]).toEqual([6, 'archived', 'not-known']);
+  // but for its shelf, a book copied is as the file had it
+  expect(file.books.find(book => book.id === books[0].id)).toEqual({ ...books[0], shelf: 'archived' });
+});
+
 // The settings' record of numbers: its bytes in order, the last of them after a letter for each
 
 const settingsBytes = old.store.set;

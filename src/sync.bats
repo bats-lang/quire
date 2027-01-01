@@ -3474,17 +3474,40 @@ fn _annotations_chunk (own: content_bytes, id_high: Int, id_low: Int): jchunk =
       val () = _held_free(_held_swap(_remote, Held(owner, file, n, names_at, books, devices)))
     in chunk end
 
-(* The file's books this device does not have, each as the file has
-   it, after a comma but the first *)
-fun _remote_books {l:agz}{owner:addr}{n:nat | n <= 268435456}{count:nat} .<count>. (file: !$A.arrx(byte, l, n, owner), books: !spans(n, count), first: bool): void =
+(* A shelf written as a number, as its name, a string *)
+fn _shelf_name_chunk (number: int): jchunk =
+  case+ piece_new(34) of
+  | ~NoPiece() => JNone()
+  | ~Piece(owner, out) => JChunk(owner, out, jw_choice(out, 0, shelf_name_of_written_number(number)))
+
+(* The book at file[start, stop) as the file has it, but a shelf that a file of before names has as a number, which is
+   written by its name: the file made is of names (keyword: stored choice) *)
+fn _remote_book {l:agz}{owner:addr}{n:nat | n <= 268435456}{start,stop:nat | start < stop; stop <= n}
+  (file: !$A.arrx(byte, l, n, owner), n: int n, start: int start, stop: int stop): void = let
+  val @(written, value_start, value_stop) = backup_book_shelf_at(file, n, start)
+in
+  case+ written of
+  | ~WrittenNumber(number) =>
+    if value_start <= start then _push(jchunk_copy(file, start, stop))
+    else if value_stop >= stop then _push(jchunk_copy(file, start, stop))
+    else let
+      val () = _push(jchunk_copy(file, start, value_start))
+      val () = _push(_shelf_name_chunk(number))
+    in _push(jchunk_copy(file, value_stop, stop)) end
+  | written => let val () = written_choice_free(written) in _push(jchunk_copy(file, start, stop)) end
+end
+
+(* The file's books this device does not have, each after a comma but
+   the first *)
+fun _remote_books {l:agz}{owner:addr}{n:nat | n <= 268435456}{count:nat} .<count>. (file: !$A.arrx(byte, l, n, owner), n: int n, books: !spans(n, count), first: bool): void =
   case+ books of
   | SpansNil() => ()
   | SpansCons(id_high, id_low, start, stop, rest) =>
-    if lib_find(id_high, id_low) >= 0 then _remote_books(file, rest, first)
+    if lib_find(id_high, id_low) >= 0 then _remote_books(file, n, rest, first)
     else let
       val () = (if first then () else _push(_text_chunk(",")))
-      val () = _push(jchunk_copy(file, start, stop))
-    in _remote_books(file, rest, false) end
+      val () = _remote_book(file, n, start, stop)
+    in _remote_books(file, n, rest, false) end
 
 (* The file joined, held and written (keyword: vocabulary) *)
 fn _finish_file (): void =
@@ -3505,7 +3528,7 @@ fn _tail (): void = let
     | ~NoHeld() => WordsRead(StoredWordsNone(), 0)
     | ~Held(owner, file, n, names_at, books, devices) => let
         val in_order = _reversed(books, SpansNil())
-        val () = _remote_books(file, in_order, ~written)
+        val () = _remote_books(file, n, in_order, ~written)
         val () = _spans_free(in_order)
         val parsed = words_from_file(file, n)
         val () = _held_free(Held(owner, file, n, names_at, books, devices))

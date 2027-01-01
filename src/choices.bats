@@ -828,6 +828,13 @@ fn _shelf_name_at {number:nat | number < SHELF_COUNT} (number: int number): choi
 
 implement shelf_read (written) = choice_read{SHELF_COUNT}(written, 4, _shelf_name_at)
 
+(* The name to store for a shelf that was written as a number (keyword: stored choice) *)
+#pub fn shelf_name_of_written_number (number: int): choice_name
+implement shelf_name_of_written_number (number) =
+  case+ shelf_read(WrittenNumber(number)) of
+  | ~Chosen(number) => shelf_name(shelf_of_number(number))
+  | ~NotKnown(_) => shelf_name_not_known()
+
 (* An image's type, as a book's cover is kept: NotAnImage for a name of no image
    type (and so for a book with no cover) *)
 #pub stadef IMAGE_TYPE_COUNT = 7

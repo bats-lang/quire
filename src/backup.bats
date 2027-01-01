@@ -1042,9 +1042,7 @@ fn _orphan_shelf_put {record_loc:agz}{size:nat}{position:nat | position + CHOICE
       val () = _shelf_bytes_put(record, position + 1, name, name_len, 0)
       val () = $A.free<byte>(name)
     in position + 1 + name_len end
-  | ~WrittenNumber(number) => (case+ shelf_read(WrittenNumber(number)) of
-    | ~Chosen(number) => choice_name_put(record, position, shelf_name(shelf_of_number(number)))
-    | ~NotKnown(_) => choice_name_put(record, position, shelf_name_not_known()))
+  | ~WrittenNumber(number) => choice_name_put(record, position, shelf_name_of_written_number(number))
   | ~WrittenNameTooLong() => choice_name_put(record, position, shelf_name_not_known())
   | ~WrittenOther() => choice_name_put(record, position, shelf_name_not_known())
 
@@ -1446,36 +1444,47 @@ implement backup_book_place_cfi (buf, n, position, out) = let
   val () = $A.free<byte>(key)
 in len end
 
-(* The shelf member of a book object's members from position, to its closing brace, as it is written; neither a name nor
-   a number when it has none (keyword: stored choice) *)
+(* The shelf member of a book object's members from position, to its closing brace, as it is written, and where its value is;
+   neither a name nor a number when it has none (keyword: stored choice) *)
 fun _shelf_member {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES)): written_choice = let
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES))
+  : [start,stop:nat | start <= stop; stop <= n] @(written_choice, int start, int stop) = let
   val next = jr_ws(buf, n, position)
 in
-  if next >= n then WrittenOther()
-  else if jr_is(buf, n, next, 125) then WrittenOther()
+  if next >= n then @(WrittenOther(), n, n)
+  else if jr_is(buf, n, next, 125) then @(WrittenOther(), n, n)
   else if jr_is(buf, n, next, 44) then _shelf_member(buf, n, next + 1, key)
   else let
     val @(read, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
   in case+ read of
-    | ~KeyNone() => WrittenOther()
+    | ~KeyNone() => @(WrittenOther(), n, n)
     | ~KeyLonger() => _shelf_member(buf, n, jr_skip(buf, n, value_start), key)
     | ~KeyWhole(key_len) =>
       if jr_key_is(key, key_len, "shelf") then let
-        val @(written, _) = jr_choice(buf, n, value_start)
-      in written end
+        val @(written, value_stop) = jr_choice(buf, n, value_start)
+      in @(written, value_start, value_stop) end
       else _shelf_member(buf, n, jr_skip(buf, n, value_start), key)
   end
 end
+
+(* The shelf of the book object whose opening brace is at position, as the file has it, and where its value is, for what
+   copies the book as it is to put a name in place of a number (keyword: stored choice) *)
+#pub fn backup_book_shelf_at {l:agz}{owner:addr}{n:nat}{position:nat | position < n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position)
+  : [start,stop:nat | start <= stop; stop <= n] @(written_choice, int start, int stop)
+
+implement backup_book_shelf_at (buf, n, position) = let
+  val key = $A.alloc<byte>(KEY_BYTES)
+  val @(written, start, stop) = _shelf_member(buf, n, position + 1, key)
+  val () = $A.free<byte>(key)
+in @(written, start, stop) end
 
 (* The shelf of the book object whose opening brace is at position, as the file has it: what backup_orphan_put keeps,
    as its number among the book's numbers says only that it is not known (keyword: stored choice) *)
 #pub fn backup_book_shelf {l:agz}{owner:addr}{n:nat}{position:nat | position < n}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position): written_choice
 implement backup_book_shelf (buf, n, position) = let
-  val key = $A.alloc<byte>(KEY_BYTES)
-  val written = _shelf_member(buf, n, position + 1, key)
-  val () = $A.free<byte>(key)
+  val @(written, _, _) = backup_book_shelf_at(buf, n, position)
 in written end
 
 (* The changes a backup's book does not date, dated now: a restore is
