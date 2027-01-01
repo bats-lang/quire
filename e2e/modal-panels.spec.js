@@ -6,7 +6,8 @@
 
 import { test, expect, onAndroid } from './fixtures.js';
 import { attemptsOf } from './attempt-log.js';
-import { start, readBook, chapters, bookPage, dialog, place, clickControl, control, showChrome, rawMouse, framesPassed, touchPath, straight, appleDevice } from './helpers.js';
+import { held } from './budget-wait.js';
+import { start, readBook, chapters, bookPage, dialog, place, clickControl, control, showChrome, rawMouse, framesPassed, touchPath, straight, appleDevice, bareReader } from './helpers.js';
 
 // Each panel the bars open: its button (the bottom bar's, or the top
 // bar's Search) and its dialog's name
@@ -172,6 +173,9 @@ test.describe('a click answered late', () => {
   });
 });
 
+/** The tries of the log's entries from `from` on that failed, each with why */
+const failedTries = (log, from) => log.entries.slice(from).filter(entry => entry.outcome === 'failed').map(entry => `${entry.step} ${entry.attempt}: ${entry.why}`);
+
 // quire#1510: a click behind a task the page is held in fails no try (keyword: event-wait)
 test.describe('a click behind a task of the page', () => {
   test.use({ serviceWorkers: 'block' });
@@ -226,10 +230,79 @@ test.describe('a click behind a task of the page', () => {
     const sheet = dialog(page, panels[0].name);
     await expect(sheet).toBeVisible();
     expect(asked, 'the page was held once').toBe(1);
-    const failed = log.entries.slice(from).filter(entry => entry.outcome === 'failed').map(entry => `${entry.step} ${entry.attempt}: ${entry.why}`);
-    expect(failed, 'no try failed behind the held task').toEqual([]);
+    expect(failedTries(log, from), 'no try failed behind the held task').toEqual([]);
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+});
+
+// quire#1520: a step of the bars' tap made while the page is held in a task ends when the task does, not at a limit (keyword: event-wait).
+// The hold is let go once the step was asked with no limit of its own, or once its limit failed it
+test.describe('the bars\' tap behind a task of the page', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  for (const step of ['boundingBox', 'hover']) {
+    test(`the tap's ${step} made while the page is in a task brings the bars up with no try failed (quire#1520)`, async ({ page }) => {
+      const errors = await reading(page, 'Bars Behind');
+      await bareReader(page);
+      const hold = held();
+      let asked = 0;
+      await page.route('**/held-task', async (route) => {
+        asked += 1;
+        await hold.promise;
+        await route.fulfill({ body: 'answered' });
+      });
+      const log = attemptsOf(page);
+      const from = log.entries.length;
+      const { push } = log;
+      log.push = (entry) => {
+        if (entry.outcome === 'failed') hold.release();
+        return push(entry);
+      };
+      const locators = Object.getPrototypeOf(page.locator('html'));
+      const made = locators[step];
+      locators[step] = async function (options) {
+        locators[step] = made;
+        await page.evaluate(() => { setTimeout(() => { const request = new XMLHttpRequest(); request.open('GET', '/held-task', false); request.send(); }, 0); });
+        await expect.poll(() => asked, { message: 'the page is in the held task', timeout: 0 }).toBe(1);
+        const answer = made.call(this, options);
+        if (options.timeout === 0) hold.release();
+        return answer;
+      };
+      try {
+        await showChrome(page);
+      } finally {
+        locators[step] = made;
+        log.push = push;
+        hold.release();
+      }
+      expect(asked, 'the page was held once').toBe(1);
+      expect(failedTries(log, from), 'no try failed behind the held task').toEqual([]);
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test('bars an act takes down before showChrome reads them are tapped up with no try failed (quire#1520)', async ({ page }) => {
+    const errors = await reading(page, 'Bars Down');
+    await showChrome(page);
+    const log = attemptsOf(page);
+    const from = log.entries.length;
+    const evaluate = page.evaluate.bind(page);
+    // the act is made as showChrome first asks the page to answer
+    page.evaluate = async (work, ...rest) => {
+      if (work.name !== 'taskOver') return evaluate(work, ...rest);
+      page.evaluate = evaluate;
+      await page.keyboard.press('t');
+      return evaluate(work, ...rest);
+    };
+    try {
+      await showChrome(page);
+    } finally {
+      page.evaluate = evaluate;
+    }
+    await expect(control(page, 'Previous page')).toBeVisible();
+    expect(failedTries(log, from), 'no try waited for bars that had gone').toEqual([]);
     expect(errors).toEqual([]);
   });
 });

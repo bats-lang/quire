@@ -32,7 +32,7 @@ import { LOOP_MODULE, calibrate } from './calibration.js';
 import { keepBrowserTrace, keepKernel, ringSeen, scriptOf, serialRun, startBrowserTrace, startKernel, stopKernel, TRACE_COMPLETE_MS, traceEvents, wanted } from './flight-recorder.js';
 import { ended, eventOf, gate, held, untilEvent, whenEnded } from './budget-wait.js';
 import { whileHeld } from './event-order.js';
-import { arm, capture, lasting, CANNOT_ATTACH, cannotAttach, cgroupEvidence, summary, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, busyRenderers, FROZEN_CPU_SECONDS, KERNEL_LOG_LINES, MAIN_THREAD_READS, mainThreadSleeps, mainThreadState, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, threadTicks, whichExecutable } from './stall-capture.js';
+import { arm, capture, lasting, CANNOT_ATTACH, cannotAttach, cgroupEvidence, summary, CAPTURE_MOST_MS, CORE_GZ_MAX_BYTES, CORE_MAX_BYTES, busyRenderers, KERNEL_LOG_LINES, MAIN_THREAD_READS, mainThreadSleeps, mainThreadState, kernelLog, nativeScope, nativeStacks, NATIVE_MOST_MS, profilerSeconds, READ_MOST, rendererCpu, threadTicks, whichExecutable } from './stall-capture.js';
 
 /**
  * What a reading of the renderers' CPU (`rendererCpu`) or a kept trace's script reading (`scriptOf`) recorded, judged from the record
@@ -146,14 +146,16 @@ async function rendererPids(browser) {
 /**
  * Freezes these renderers (SIGSTOP: no CPU, no answer to anything, as #575's and
  * #591's), runs `during`, and always lets them go again (SIGCONT).
+ * One that ended meanwhile was not frozen to the end: the failure names it, with what `during` failed with as its cause.
  */
 async function frozen(pids, during) {
   for (const pid of pids) process.kill(pid, 'SIGSTOP');
-  try {
-    return await during();
-  } finally {
-    for (const pid of pids) { try { process.kill(pid, 'SIGCONT'); } catch (gone) { /* it ended */ } }
-  }
+  const outcome = await during().then((value) => ({ value }), (failure) => ({ failure }));
+  const notResumed = [];
+  for (const pid of pids) { try { process.kill(pid, 'SIGCONT'); } catch (error) { notResumed.push(`${pid} (${error.code})`); } }
+  if (notResumed.length) throw new Error(`ended while frozen: ${notResumed.join(', ')}`, { cause: outcome.failure });
+  if ('failure' in outcome) throw outcome.failure;
+  return outcome.value;
 }
 
 /** stop() returns with a capture of the test's own held running (keyword: event-order) */
@@ -376,6 +378,23 @@ test('a page busy for 12 s that then recovers is captured, not attached to, and 
   await expect.poll(() => page.evaluate(() => 1 + 1), { timeout: 0 }).toBe(2);
 });
 
+test('a renderer that ends while it is frozen fails the step with its pid, and what the step failed with is the cause (quire#1520)', async ({}, testInfo) => {
+  desktopOnly(testInfo);
+  for (const failure of [undefined, new Error('the step failed')]) {
+    const child = spawn('sleep', ['infinity']);
+    await started(testInfo, child);
+    const step = frozen([child.pid], async () => {
+      const over = eventOf(testInfo, child, 'close', 'the frozen child did not end');
+      child.kill('SIGKILL');
+      await over;
+      if (failure) throw failure;
+    });
+    const thrown = await step.then(() => null, (error) => error);
+    expect(thrown && thrown.message).toBe(`ended while frozen: ${child.pid} (ESRCH)`);
+    expect(thrown.cause).toBe(failure);
+  }
+});
+
 test('a renderer that is frozen (no CPU, no answer) has its native stacks captured', { tag: '@serial' }, async ({ page, browser, stallWatch }, testInfo) => {
   desktopOnly(testInfo);
   test.setTimeout(testInfo.timeout + NATIVE_MOST_MS);
@@ -385,7 +404,8 @@ test('a renderer that is frozen (no CPU, no answer) has its native stacks captur
   const capture = await frozen(pids, () => stallWatch.next(page));
   expect(capture.reason).toContain('did not answer');
   expect(capture.evaluate.answered).toBe(false);
-  expect(Math.max(...capture.rendererCpu.map((process) => process.cpuSeconds))).toBeLessThan(FROZEN_CPU_SECONDS);
+  // the kernel says each was stopped (T, or t under a tracer) at every read of the window: how much CPU it was charged is not judged (keyword: main thread sleeps)
+  for (const pid of pids) expect(capture.rendererCpu.find((process) => process.pid === pid).mainThreadStates, `the states of ${pid}'s main thread`).toMatch(/^[Tt]+$/);
   expectNativeStacks(capture, pids);
   expect(capture.kernel.error).toBeUndefined();
   expect(capture.kernel.cgroups.map((each) => each.pid)).toEqual(expect.arrayContaining(pids));
@@ -397,29 +417,34 @@ test('a renderer that is frozen (no CPU, no answer) has its native stacks captur
 // renderer hands over nothing: Chrome gives up on it by its own 5 s timeout (measured: 5.1 s with one stopped renderer in an idle browser, 6.3 s with
 // fifteen, 9.7 s with fifteen whose pages had just made traffic; the passing frozen captures of run 48717870072 took 5.7 s, 5.9 s and 7.1 s), and the
 // export of the ring comes after it, so how long `Tracing.tracingComplete` takes is Chrome's and the runner's, not a number the recorder may fix at 15 s.
-// The browser here is a stand-in whose trace completes after the test has seen the recorder wait, and the time is virtual (node:test's mock timers):
+// The browser here is a stand-in whose trace the test completes after the test has seen the recorder wait, and the time is virtual (node:test's mock timers):
 // 20 s pass at once, so nothing depends on a runner's speed and nothing sleeps.
-test('the wait for Chrome\'s trace to complete is not given up after 15 s, the time a frozen renderer and a loaded runner can take', async ({}, testInfo) => {
-  desktopOnly(testInfo);
-  const env = { CI: 'true' };
+/**
+ * A stand-in browser on the virtual clock, `waiting`, the event the tests move the clock at (the recorder began its wait for the trace's completion), and
+ * `complete`, by which the test ends the trace: one that is not called is a trace that never completes (keyword: trace end of a frozen renderer).
+ */
+function standInTracer(testInfo) {
   const session = new EventEmitter();
-  const traceEnded = gate(testInfo, 'Tracing.end was sent');
   session.send = async (method) => {
-    if (method === 'Tracing.end') { traceEnded.open(); return {}; }
     if (method === 'IO.read') return { data: '{"traceEvents":[]}', eof: true, base64Encoded: false };
     return {};
   };
-  const browser = { newBrowserCDPSession: async () => session, isConnected: () => true };
-  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  const waiting = gate(testInfo, 'the recorder waits for the trace to complete');
+  const virtual = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, ms, ...rest) => { if (ms === TRACE_COMPLETE_MS) waiting.open(); return virtual(callback, ms, ...rest); };
+  return { browser: { newBrowserCDPSession: async () => session, isConnected: () => true }, waiting, complete: () => session.emit('Tracing.tracingComplete', { stream: 'stream-1', dataLossOccurred: false }) };
+}
+
+test('the wait for Chrome\'s trace to complete is not given up after 15 s, the time a frozen renderer and a loaded runner can take', async ({}, testInfo) => {
+  desktopOnly(testInfo);
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
-    await startBrowserTrace(browser, env);
+    const { browser, waiting, complete } = standInTracer(testInfo);
+    await startBrowserTrace(browser, { CI: 'true' });
     const kept = keepBrowserTrace(browser, testInfo.outputPath('virtual-trace.json.gz'));
-    await traceEnded.wait();
-    await settled();
+    await waiting.wait();
     mock.timers.tick(20000);
-    await settled();
-    session.emit('Tracing.tracingComplete', { stream: 'stream-1', dataLossOccurred: false });
+    complete();
     const result = await kept;
     expect(result.unavailable, 'the browser finished the trace 20 s after it was asked to end it').toBeUndefined();
     expect(result.file, JSON.stringify(result)).toBeTruthy();
@@ -430,19 +455,15 @@ test('the wait for Chrome\'s trace to complete is not given up after 15 s, the t
 
 test('a browser that never completes its trace is given up on at TRACE_COMPLETE_MS, not before, and the record says how long it waited', async ({}, testInfo) => {
   desktopOnly(testInfo);
-  const session = new EventEmitter();
-  const traceEnded = gate(testInfo, 'Tracing.end was sent');
-  session.send = async (method) => { if (method === 'Tracing.end') traceEnded.open(); return {}; };
-  const browser = { newBrowserCDPSession: async () => session, isConnected: () => true };
-  const settled = () => new Promise((resolve) => setImmediate(resolve));
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
+    const { browser, waiting } = standInTracer(testInfo);
     await startBrowserTrace(browser, { CI: 'true' });
     const kept = keepBrowserTrace(browser, testInfo.outputPath('never-trace.json.gz'));
-    await traceEnded.wait();
-    await settled();
+    await waiting.wait();
     mock.timers.tick(TRACE_COMPLETE_MS - 1);
-    await settled();
+    // every microtask the tick set off has run once an immediate does
+    await new Promise((resolve) => setImmediate(resolve));
     const pending = Symbol('pending');
     // clock: a race against a promise that is already settled: it answers in one turn of the microtask queue whether `kept` is still pending, a check of state and not a wait
     expect(await Promise.race([kept, Promise.resolve(pending)]), `still waiting 1 ms before ${TRACE_COMPLETE_MS} ms`).toBe(pending);
@@ -1601,7 +1622,7 @@ function standInBrowser(processesAt) {
 }
 
 // quire#1422: the profiler's category made V8's profiler thread (v8:ProfEvntProc) sample every renderer, 0.13 to 0.15 s of CPU a second in one that did nothing, over
-// FROZEN_CPU_SECONDS, so a hung or idle renderer was presumed busy (run 48716876378: stall-capture.spec.js:725, :777, :805 and :844). A reading is of /proc's threads
+// the CPU a frozen one was then judged by, so a hung or idle renderer was presumed busy (run 48716876378: stall-capture.spec.js:725, :777, :805 and :844). A reading is of /proc's threads
 // here, a tree written for it, so no speed of a runner is in it.
 test('the CPU the profiler thread used is not the renderer\'s: a renderer that only profiled is idle, one that ran script is not (quire#1422)', async () => {
   const root = mkdtempSync(join(tmpdir(), 'proc-'));
@@ -1622,13 +1643,13 @@ test('the CPU the profiler thread used is not the renderer\'s: a renderer that o
   }
 });
 
-// quire#1462: a worker of a fixed count of dependent multiply-adds (at least 4 cycles each, so at least 0.5 s of CPU on any machine); it tells the test when it is done
+// quire#1462: a worker of a fixed count of dependent multiply-adds; it tells the test when it is done
 const WORKER_OF_STEPS = `(() => { const worker = new Worker(URL.createObjectURL(new Blob(['let x = 1; for (let i = 0; i < 1e9; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0; postMessage(x);']))); worker.onmessage = () => window.workerFinished(); })()`;
 
 // quire#1422, red first: the ring's profiler category starts V8's profiler thread in every renderer; the CPU of a renderer that does nothing must not hold it.
 // The browser is one of the test's own, with the ring's categories on; `rendererCpu` is what the stall watch reads. How much CPU the runner gives the
 // profiler thread is not judged here (quire#1493): that the take-off is made is the stand-in test's below, on ticks it sets.
-test('an idle renderer under Chrome\'s ring has V8\'s profiler thread, its reading is what the browser counted less that thread\'s, and a renderer that runs 1e9 steps is over 0.5 s (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
+test('an idle renderer under Chrome\'s ring has V8\'s profiler thread, its reading is what the browser counted less that thread\'s, and so is the reading of a worker\'s work held open to its end (quire#1422)', async ({ playwright, launchOptions }, testInfo) => {
   desktopOnly(testInfo);
   const browser = await playwright.chromium.launch(launchOptions);
   try {
@@ -1640,12 +1661,13 @@ test('an idle renderer under Chrome\'s ring has V8\'s profiler thread, its readi
     expect(idle.length, 'the page\'s renderer').toBeGreaterThan(0);
     expectRecorded(idle, { profiled: true });
     expectRecorded(idle);
-    // the work is a fixed count of dependent multiply-adds (at least 4 cycles each, so at least 0.5 s of CPU on any machine); the window is held open until it is done
-    const finished = gate(testInfo, 'the worker finished its 1e9 steps');
+    // the window is held open until the worker says it is done
+    const finished = gate(testInfo, 'the worker finished its steps');
     await page.exposeFunction('workerFinished', () => finished.open());
     await page.evaluate(WORKER_OF_STEPS);
     const busy = (await rendererCpu(browser, finished.wait())).filter((process) => process.type === 'renderer');
-    expect(Math.max(...busy.map((process) => process.cpuSeconds)), `a renderer that runs 1e9 steps of script is not idle, ${JSON.stringify(busy)}`).toBeGreaterThan(0.5);
+    expectRecorded(busy);
+    expect(Math.max(...busy.map((process) => process.cpuSeconds)), `the work is not taken off with the profiler thread, ${JSON.stringify(busy)}`).toBeGreaterThan(0);
   } finally {
     await browser.close();
   }

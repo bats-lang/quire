@@ -224,7 +224,7 @@ test('a highlight\'s CFIs are in the backup and the export, a restore keeps them
   await restoreBackup(page, path);
   await expect(restored(page)).toContainText('Restored 1 book, 1 highlight or bookmark, your settings');
   await restored(page).getByRole('button', { name: 'Done' }).click();
-  await toLibrary(page).catch(() => {});
+  await toLibrary(page);
   const [again] = JSON.parse(await exportBackup(page)).books;
   expect(again.annotations[0].cfi).toBe(book.annotations[0].cfi);
   expect(again.annotations[0].endCfi).toBe(book.annotations[0].endCfi);
@@ -295,7 +295,7 @@ test('the CFI of a book\'s place is in the backup, a restore puts it back, and a
   await restoreBackup(page, otherPath);
   await expect(restored(page)).toContainText('Restored 1 book');
   await restored(page).getByRole('button', { name: 'Done' }).click();
-  await toLibrary(page).catch(() => {});
+  await toLibrary(page);
   expect(JSON.parse(await exportBackup(page)).books[0].placeCfi).toBe(cfi);
 
   // a book the library does not have keeps it until it is imported
@@ -303,7 +303,7 @@ test('the CFI of a book\'s place is in the backup, a restore puts it back, and a
   await restoreBackup(page, otherPath);
   await expect(restored(page)).toContainText('1 book in the backup is not in your library');
   await restored(page).getByRole('button', { name: 'Done' }).click();
-  await toLibrary(page).catch(() => {});
+  await toLibrary(page);
   await importFiles(page, [file], 1);
   await expect.poll(() => recordHolds(page, cfi), { timeout: 0 }).toBe(true);
   expect(JSON.parse(await exportBackup(page)).books[0].placeCfi).toBe(cfi);
@@ -316,7 +316,7 @@ test('the CFI of a book\'s place is in the backup, a restore puts it back, and a
   await restoreBackup(page, rawFile('quire-backup-bare-place.json', JSON.stringify(bare)));
   await expect(restored(page)).toContainText('Restored 1 book');
   await restored(page).getByRole('button', { name: 'Done' }).click();
-  await toLibrary(page).catch(() => {});
+  await toLibrary(page);
   const [none] = JSON.parse(await exportBackup(page)).books;
   expect(none).toMatchObject({ chapter: book.chapter, anchor: book.anchor });
   expect(none).not.toHaveProperty('placeCfi');
