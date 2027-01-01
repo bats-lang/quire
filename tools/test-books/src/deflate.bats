@@ -1,5 +1,5 @@
 (* deflate -- the bits of a DEFLATE stream (RFC 1951) and the zlib stream around it, written by the fixed code (3.2.6) or as stored
-   blocks (3.2.4); no package has a compressor, and what the specs need is a stream that inflates and is as small and as cut into blocks as zlib's, since the inflate steps they time count blocks (keyword: test books) *)
+   blocks (3.2.4); no package has a compressor, and what the specs need is a stream that inflates, is cut into blocks as zlib's is (the app inflates in steps of blocks), and is small when its bytes repeat (keyword: test books) *)
 
 #include "share/atspre_staload.hats"
 
