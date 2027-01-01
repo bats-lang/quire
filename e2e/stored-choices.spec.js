@@ -664,6 +664,7 @@ function booksAreNames(books, what) {
   }
 }
 
+// A known exception, by name so it is not forgotten: the accessibility record of a book (key y<id>) stores its features as bits of flags, a table of positions that a reordering moves (quire#1653: its reader and writer become names). It is derived from the book's OPF, in no backup and no sync file, so the bytes below do not reach it.
 test('no choice is a number in what is stored: the bytes of each kind of record have its name', async ({ page }) => {
   const server = webdav();
   await page.route('**/dav/books/quire-sync.json', server.handle);
