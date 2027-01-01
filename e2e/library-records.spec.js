@@ -9,9 +9,11 @@ import { legacyLibrary, hex7, bookKey, store, put, forgetRecords, syncEnded, rel
 import {
   start, epubFile, importFiles, card, cards, titles, bookMenu, menuItem, dialog, reload,
   librarySettings, settingsButton, settingsScreen, openShelf, emptyTrash, openBook, place, pagedBook, toLibrary,
+  showCollection, collectionButton, collectionMenu,
 } from './helpers.js';
 import { seriesBooks } from './series-books.js';
 import { writesDone } from './quiet.js';
+import { openWords, restoreWords, wordsBackup, wordsScreen } from './words-kept.js';
 import { numbered } from './stored-names.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
@@ -319,6 +321,116 @@ test('a set aside that is aborted midway leaves the old record byte for byte, an
   const copies = damagedKeys(done, `${hex7(books[0].idHigh)}${hex7(books[0].idLow)}`);
   expect(copies).toHaveLength(1);
   expect(same(done[copies[0]], damaged)).toBe(true);
+});
+
+/* ---------------- a save whose journal replay fails is told and sent again (quire#1667) ---------------- */
+
+const journal = 'store/journal.batch';
+
+/** The journal of a batch is in the store, of bytes; held, its next read waits for window.releaseJournal() */
+const plantJournal = (page, bytes, held = false) => page.evaluate(async ({ path, bytes, held }) => {
+  await window.__deviceFilesDirect.writeFile({ path, data: btoa(String.fromCharCode(...bytes)), directory: 'DATA' });
+  if (held) window.__deviceFilesHold = (go, options) => { if (options.path === path) window.releaseJournal = go; else go(); };
+}, { path: journal, bytes, held });
+
+const removeJournal = page => page.evaluate(path => window.__deviceFilesDirect.deleteFile({ path, directory: 'DATA' }), journal);
+
+/** change made while a journal that is no batch is in the store, which is gone once the app has told that the change was not kept */
+async function journalUnreadable(page, change, told) {
+  await writesDone(page);
+  await plantJournal(page, [120, 121, 122]);
+  await change();
+  await expect(alert(page)).toContainText(told);
+  await removeJournal(page);
+}
+
+const onlyInApp = testInfo => test.skip(testInfo.project.name !== 'android', 'only the app keeps its store in files, with a journal');
+
+/** The collection "Shared" shown, which no book is in (a rename saves the books in it first), and "Gold" typed as its new name */
+async function renameToGold(page) {
+  await showCollection(page, 'Shared');
+  await collectionButton(page).click();
+  await collectionMenu(page).getByRole('menuitem', { name: 'Rename collection' }).click();
+  const name = dialog(page, 'Rename collection').getByRole('textbox', { name: 'Name' });
+  await name.fill('Gold');
+  return name;
+}
+
+/** The collections' record holds "Gold" (read before the reload, where the sync copy could give the name back), and the library shows it after */
+async function goldKept(page) {
+  await writesDone(page);
+  expect(Buffer.from((await store(page))['library/index']).includes('Gold'), 'the record holds the new name').toBe(true);
+  await reload(page);
+  await collectionButton(page).click();
+  await expect(collectionMenu(page).getByRole('menuitemradio', { name: 'Gold', exact: true })).toBeVisible();
+}
+
+// the journal is another tab's, which replays and deletes it between the listing and the read of this one's replay: the read is held until then
+test('no journal replay fails when another tab has replayed the journal: the collection renamed is kept with nothing said (#1667)', async ({ page }, testInfo) => {
+  onlyInApp(testInfo);
+  await startWithLegacy(page, 6);
+  const name = await renameToGold(page);
+  await writesDone(page);
+  // a batch of one removal, of the key "x"
+  await plantJournal(page, [2, 1, 0, 120], true);
+  await name.press('Enter');
+  await expect.poll(() => page.evaluate(() => typeof window.releaseJournal), { message: 'the replay reads the journal' }).toBe('function');
+  await removeJournal(page);
+  await page.evaluate(() => { window.__deviceFilesHold = undefined; window.releaseJournal(); });
+  await goldKept(page);
+  await expect(alert(page)).toBeHidden();
+});
+
+test('when a journal replay fails the collection renamed is told as not saved, and the next save keeps it (#1667)', async ({ page }, testInfo) => {
+  onlyInApp(testInfo);
+  await startWithLegacy(page, 6);
+  const name = await renameToGold(page);
+  await journalUnreadable(page, () => name.press('Enter'), 'could not save your changes');
+  // the next save is of a book, and sends the collections again
+  await showCollection(page, 'All books');
+  await bookMenu(page, 'Gamma Days');
+  await menuItem(page, 'Hide').click();
+  await expect(cards(page)).toHaveCount(1);
+  await goldKept(page);
+});
+
+test('when a journal replay fails the book changed is told as not saved, and the next save keeps it (#1667)', async ({ page }, testInfo) => {
+  onlyInApp(testInfo);
+  await startWithLegacy(page, 6);
+  await expect(cards(page)).toHaveCount(2);
+  await bookMenu(page, 'Alpha Tales');
+  await journalUnreadable(page, () => menuItem(page, 'Hide').click(), 'could not save your changes');
+  await bookMenu(page, 'Gamma Days');
+  await menuItem(page, 'Hide').click();
+  await expect(cards(page)).toHaveCount(0);
+  await reload(page);
+  await openShelf(page, 'Hidden');
+  await expect(card(page, 'Alpha Tales')).toBeVisible();
+  await expect(card(page, 'Gamma Days')).toBeVisible();
+});
+
+test('when a journal replay fails the record is told as not set aside, and the next press sets it aside (#1667)', async ({ page }, testInfo) => {
+  onlyInApp(testInfo);
+  await startWithLegacy(page, 6);
+  await put(page, bookKey(books[0]), (await store(page))[bookKey(books[0])].slice(0, 6));
+  await reloadSettled(page);
+  await librarySettings(page);
+  await journalUnreadable(page, () => setAside(page).click(), 'could not be set aside');
+  await setAside(page).click();
+  await expect(setAside(page)).toBeHidden();
+  expect((await store(page))[bookKey(books[0])]).toBeUndefined();
+});
+
+test('when a journal replay fails the word marked is told as not kept, and the next press marks it (#1667)', async ({ page }, testInfo) => {
+  onlyInApp(testInfo);
+  await start(page);
+  await restoreWords(page, wordsBackup(1, 'lorem'), expect);
+  await openWords(page);
+  const master = wordsScreen(page).getByRole('button', { name: 'Mark as mastered' });
+  await expect(master).toBeVisible();
+  await journalUnreadable(page, () => master.click(), 'This word could not be kept in your words');
+  await master.click();
+  await expect(wordsScreen(page).getByRole('status')).toContainText('1 mastered');
 });
 
 // The chunks of a record, by tag: "QREC", the kind, the version and the
