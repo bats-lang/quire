@@ -175,7 +175,15 @@ implement value_text (why, v, name, default) =
       val () = _refuse_named(why, name, "a text inside the description is wanted, not another value or bytes beside it")
     in text_empty() end
 
+(* Refuses a v that is there and holds no keys, as its key would be taken for one that is not there (test books) *)
+fn _wants_keys {kn:nat | kn <= 1000} (why: &refusal >> _, v: !value_v, key: string kn): void =
+  case+ v of
+  | VObject(_) => ()
+  | VNull() => ()
+  | _ => _refuse_named(why, key, "an object that holds it is wanted")
+
 implement field_text (why, v, key, default) = let
+  val () = _wants_keys(why, v, key)
   val found = field(v, key)
   val t = value_text(why, found, key, default)
   val () = value_free(found)
@@ -202,6 +210,7 @@ implement value_int (why, v, name, default) =
   | _ => let val () = _refuse_named(why, name, "a whole number below 2147483648 is wanted") in default end
 
 implement field_int (why, v, key, default) = let
+  val () = _wants_keys(why, v, key)
   val found = field(v, key)
   val i = value_int(why, found, key, default)
   val () = value_free(found)

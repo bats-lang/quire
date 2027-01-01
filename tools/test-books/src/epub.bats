@@ -324,7 +324,7 @@ fn _chapter_blob {c:nat} (why: &refusal >> _, v: !value_v, given: !value_v, chap
       val () = put(r, "<h1>Chapter ")
       val () = put_nat(r, chapter)
       val () = put(r, "</h1>\n")
-    in _paragraphs(r, chapter, 0, counted(why, (if wanted > 0 then wanted else 12), 4096, "paragraphsPerChapter")) end): void
+    in _paragraphs(r, chapter, 0, counted(why, (if wanted = 0 then 12 else wanted), 4096, "paragraphsPerChapter")) end): void
   val () = put(r, "\n</body>\n</html>")
   val () = text_free(lang)
   val () = text_free(dir)
@@ -759,7 +759,7 @@ implement make_epub (v) = let
   val opf_path = _inbook(why, dir, opf_name)
   val raw = field(v, "rawChapters")
   val wanted = field_int(why, v, "chapters", 0)
-  val numbered = counted(why, (if wanted > 0 then wanted else 3), 4096, "chapters")
+  val numbered = counted(why, (if wanted = 0 then 3 else wanted), 4096, "chapters")
   val count = _count_of(why, raw, numbered)
   val cover = field_is_true(v, "coverImage")
   val svg = field_is_true(v, "svgCover")

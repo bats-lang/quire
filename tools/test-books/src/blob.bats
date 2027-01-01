@@ -7,6 +7,7 @@
 #use builder as B
 
 staload "text.sats"
+staload "value.sats"
 
 (* The chunks of a rope and how many bytes they hold in all (test books) *)
 #pub datavtype blob =
@@ -142,21 +143,27 @@ fun _copy_into {l,m:agz}{c,d:pos}{n:nat | n <= c}{o:nat | o + n <= d}{i:nat | i 
   if i >= n then ()
   else let val () = $A.set<byte>(dst, o + i, $A.get<byte>(src, i)) in _copy_into(dst, src, n, o, i + 1) end
 
-fun _text_chunks {k:nat}{l:agz}{d:pos}{o:nat | o <= d} .<k>. (dst: !$A.arr(byte, l, d), cs: !$B.rope_sized_list(k), o: int o, dn: int d): void =
+(* What was copied into d bytes: all of it, and how many bytes that is, or not all, the rest having no room (test books) *)
+datavtype copied(int) =
+  | {d,n:nat | n <= d} CopiedAll(d) of (int n)
+  | {d:nat} NoRoomForAll(d) of ()
+
+fun _text_chunks {k:nat}{l:agz}{d:pos}{o:nat | o <= d} .<k>. (dst: !$A.arr(byte, l, d), cs: !$B.rope_sized_list(k), o: int o, dn: int d): copied(d) =
   case+ cs of
-  | $B.rope_sized_nil() => ()
+  | $B.rope_sized_nil() => CopiedAll(o)
   | $B.rope_sized_cons(a, n, rest) =>
     if o + n <= dn then let
       val () = _copy_into(dst, a, n, o, 0)
     in _text_chunks(dst, rest, o + n, dn) end
-    else ()
+    else NoRoomForAll()
 
 implement blob_text (b) =
   case+ b of
-  | Blob(cs, n) =>
-    if n <= 0 then Texted(text_empty())
-    else if n > 1048576 then TextTooLong()
-    else let
-      val dst = $A.alloc<byte>(n)
-      val () = _text_chunks(dst, cs, 0, n)
-    in Texted(Text(dst, n)) end
+  | Blob(cs, n) => let
+      val room = bounded(n, 1, 1048576)
+      val dst = $A.alloc<byte>(room)
+    in
+      case+ _text_chunks(dst, cs, 0, room) of
+      | ~CopiedAll(size) => Texted(Text(dst, size))
+      | ~NoRoomForAll() => let val () = $A.free<byte>(dst) in TextTooLong() end
+    end

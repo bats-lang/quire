@@ -76,6 +76,15 @@ fn test_refuses_a_count_over_an_int (): bool =
 fn test_refuses_too_many_paragraphs (): bool =
   refused_with("{\"chapters\":1,\"paragraphsPerChapter\":4097}", "paragraphsPerChapter: a number from 0 to 4096 is wanted")
 
+fn test_refuses_a_count_below_0 (): bool = refused_with("{\"chapters\":-1}", "chapters: a number from 0 to 4096 is wanted")
+
+(* a count of 0 is the default's, as the maker in JavaScript took it *)
+fn test_no_count (): bool = same_book("{\"chapters\":0,\"paragraphsPerChapter\":0}", "{\"chapters\":3,\"paragraphsPerChapter\":12}")
+
+fn test_refuses_a_chapter_that_is_a_text (): bool = refused_with("{\"rawChapters\":[\"<p>x</p>\"]}", "file: an object that holds it is wanted")
+
+fn test_refuses_a_description_that_is_a_list (): bool = refused_with("[]", "title: an object that holds it is wanted")
+
 fn test_refuses_a_head_of_bytes (): bool =
   refused_with("{\"rawChapters\":[{\"body\":\"x\",\"head\":{\"concat\":[\"<meta/>\"]}}]}", "head: a text inside the description is wanted, not another value or bytes beside it")
 
