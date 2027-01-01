@@ -12,6 +12,7 @@ import {
 } from './helpers.js';
 import { seriesBooks } from './series-books.js';
 import { writesDone } from './quiet.js';
+import { numbered } from './stored-names.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 
@@ -386,7 +387,9 @@ for (const missing of [['cfip'], ['prog'], ['snum'], ['tdir'], ['want'], ['name'
     await expect(cards(page)).toHaveCount(2);
     const stored = await store(page);
     expect(addedGroups.every(tag => tagsOf(stored[bookKey(books[0])]).includes(tag))).toBe(true);
-    const older = without(stored[bookKey(books[0])], missing);
+    // a Quire of before the names wrote each choice's number (keyword: stored choice)
+    const written = stored[bookKey(books[0])];
+    const older = without(missing.includes('name') ? numbered(written) : written, missing);
     await put(page, bookKey(books[0]), older);
     await reload(page);
     // every book is shown with its details, there is no banner and no row to set anything aside
@@ -511,10 +514,11 @@ test('a group twice: the last whole chunk is used, the record is read with a los
   await startWithLegacy(page, 6);
   await expect(cards(page)).toHaveCount(2);
   const stored = await store(page);
-  const record = stored[bookKey(books[0])];
+  // the shelves by their numbers, which are in the group (keyword: stored choice)
+  const record = numbered(stored[bookKey(books[0])]);
   const parts = partsOf(record);
   // Beta's shelf chunk says hidden (shelf 1), Alpha's own says the main shelf
-  const betaShelf = partsOf(stored[bookKey(books[1])]).find(part => part.tag === 'SHLF');
+  const betaShelf = partsOf(numbered(stored[bookKey(books[1])])).find(part => part.tag === 'SHLF');
   const ownShelf = parts.find(part => part.tag === 'SHLF');
   expect(same(betaShelf.bytes, ownShelf.bytes)).toBe(false);
 

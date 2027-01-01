@@ -37,7 +37,7 @@ async function device(browser, server, { mode = 'consent', files = [], client = 
 
 /** The file Auto Backup keeps, and the numbers a sync keeps for a book not imported yet, in the device's files */
 const SYNC_FILE = /^backup\/quire-sync\.json$/;
-const KEPT_NUMBERS = /^store\/o[0-9a-f]{14}$/;
+const KEPT_NUMBERS = /^store\/unimported%2F[0-9a-f]{14}$/;
 
 /** The sync file the device keeps for Auto Backup, parsed (null: none yet) */
 async function backedUp(page) {
@@ -488,7 +488,7 @@ test('numbers a sync keeps for a book while its import reads the kept ones are t
   const b = await device(browser, null, { files });
   await restoreOfferDeclined(b.page);
   await expect.poll(() => numbersKept(b.page)).toBe(true);
-  await expect.poll(() => deviceFile(b.page, 'store/sync-state')).toBeDefined();
+  await expect.poll(() => deviceFile(b.page, 'store/sync-last')).toBeDefined();
   // the later file given back, and a sync run: held as it writes its
   // merge, before it keeps the newer numbers (chapter 4)
   await b.page.evaluate(data => window.__deviceFilesDirect.writeFile({ path: 'backup/quire-sync.json', data }), later);

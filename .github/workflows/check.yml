@@ -37,7 +37,7 @@ jobs:
           fetch-depth: 2
       - name: Did the merge queue pass this commit
         id: queue
-        uses: bats-lang/pwa/.github/actions/queue-passed@c0d008da94d397d6638ca4cc535e472f64567952 # pwa main c0d008d
+        uses: bats-lang/pwa/.github/actions/queue-passed@f8330693b8b7acb68da1f83b94502cbc9f6d7fa9 # pwa main f833069
 
       # The job clock (tools/job-clock, #1195, keyword: job clock, #1113): the last step prints `job took N s`.
       - name: Set up bats
@@ -138,7 +138,7 @@ jobs:
       - name: Upload the checked app
         id: upload-checked-app
         if: steps.app.outcome == 'success'
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@d16008c85892a7bb41ff46e5c7f6c9badfe54174 # repository-prototype main d16008c
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@bc3a328fe966eafc7ae45c536de75d8ffe1b3e17 # repository-prototype main bc3a328
         with:
           name: quire-app-checked
           include-hidden-files: true
@@ -221,7 +221,7 @@ jobs:
 
       - name: Upload Android project
         id: upload-android
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@d16008c85892a7bb41ff46e5c7f6c9badfe54174 # repository-prototype main d16008c
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@bc3a328fe966eafc7ae45c536de75d8ffe1b3e17 # repository-prototype main bc3a328
         with:
           name: quire-android
           include-hidden-files: true
@@ -233,7 +233,7 @@ jobs:
 
       - name: Upload the PWA generator
         id: upload-gen-pwa
-        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@d16008c85892a7bb41ff46e5c7f6c9badfe54174 # repository-prototype main d16008c
+        uses: bats-lang/repository-prototype/.github/actions/artifact-upload@bc3a328fe966eafc7ae45c536de75d8ffe1b3e17 # repository-prototype main bc3a328
         with:
           name: quire-gen-pwa
           path: dist/debug/gen-pwa
@@ -241,7 +241,7 @@ jobs:
           wait-seconds: ${{ env.UPLOAD_RETRY_WAIT_SECONDS }}
 
       - name: Set up Node.js and Playwright
-        uses: bats-lang/pwa/.github/actions/e2e-setup@c0d008da94d397d6638ca4cc535e472f64567952 # pwa main c0d008d
+        uses: bats-lang/pwa/.github/actions/e2e-setup@f8330693b8b7acb68da1f83b94502cbc9f6d7fa9 # pwa main f833069
 
       - name: Run WASM smoke tests
         run: npm test
@@ -461,7 +461,7 @@ jobs:
 
       - name: Set up Node.js and Playwright
         if: env.GROUP_RUN == 'yes'
-        uses: bats-lang/pwa/.github/actions/e2e-setup@c0d008da94d397d6638ca4cc535e472f64567952 # pwa main c0d008d
+        uses: bats-lang/pwa/.github/actions/e2e-setup@f8330693b8b7acb68da1f83b94502cbc9f6d7fa9 # pwa main f833069
         with:
           stall-tools: "true"
           japanese-font: "true"
@@ -637,21 +637,21 @@ jobs:
 
       # No shell in this job's summary (quire#1201, we write bats, not shell)
       - name: The app passed its check (the step 'Check the app' of job checked)
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@d16008c85892a7bb41ff46e5c7f6c9badfe54174 # repository-prototype main d16008c
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@bc3a328fe966eafc7ae45c536de75d8ffe1b3e17 # repository-prototype main bc3a328
         with:
           jobs: app
           results: ${{ toJSON(fromJSON(format('{{"app":{{"result":"{0}"}}}}', needs.checked.outputs.app))) }}
 
       - name: Plan and build passed (a draft; static, e2e and android are not run, marking the pull request ready runs the whole check on this head)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@d16008c85892a7bb41ff46e5c7f6c9badfe54174 # repository-prototype main d16008c
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@bc3a328fe966eafc7ae45c536de75d8ffe1b3e17 # repository-prototype main bc3a328
         with:
           jobs: plan checked build
           results: ${{ toJSON(needs) }}
 
       - name: Every group passed (queue-passed skip=${{ needs.queue.outputs.skip }}, ${{ needs.queue.outputs.reason }}, ${{ needs.queue.outputs.run_url }})
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@d16008c85892a7bb41ff46e5c7f6c9badfe54174 # repository-prototype main d16008c
+        uses: bats-lang/repository-prototype/.github/actions/check-aggregate@bc3a328fe966eafc7ae45c536de75d8ffe1b3e17 # repository-prototype main bc3a328
         with:
           jobs: plan queue checked build static e2e
           results: ${{ toJSON(needs) }}
@@ -663,12 +663,12 @@ jobs:
   android:
     needs: [build, checked]
     if: needs.checked.outputs.app == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    uses: bats-lang/pwa/.github/workflows/android.yml@c0d008da94d397d6638ca4cc535e472f64567952 # pwa main c0d008d
+    uses: bats-lang/pwa/.github/workflows/android.yml@f8330693b8b7acb68da1f83b94502cbc9f6d7fa9 # pwa main f833069
     secrets: inherit
     with:
       artifact: ${{ needs.build.outputs.android_artifact }}
       project-dir: android
-      pwa-ref: c0d008da94d397d6638ca4cc535e472f64567952
+      pwa-ref: f8330693b8b7acb68da1f83b94502cbc9f6d7fa9
       play-signing-sha1: ${{ needs.build.outputs.play_signing_sha1 }}
       require-signed: true
       publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -681,12 +681,12 @@ jobs:
   play-internal:
     needs: [check, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: bats-lang/pwa/.github/workflows/play-release.yml@c0d008da94d397d6638ca4cc535e472f64567952 # pwa main c0d008d
+    uses: bats-lang/pwa/.github/workflows/play-release.yml@f8330693b8b7acb68da1f83b94502cbc9f6d7fa9 # pwa main f833069
     permissions:
       contents: read
       id-token: write
     with:
-      pwa-ref: c0d008da94d397d6638ca4cc535e472f64567952
+      pwa-ref: f8330693b8b7acb68da1f83b94502cbc9f6d7fa9
       package: dev.middlefield.quire
       workload-identity-provider: projects/162611675413/locations/global/workloadIdentityPools/github/providers/quire
       service-account: quire-play-release@spring-duality-395520.iam.gserviceaccount.com

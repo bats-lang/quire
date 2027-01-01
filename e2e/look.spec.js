@@ -226,8 +226,8 @@ test('Fluent draws every ground solid, in Light and in Dark', async ({ page }, t
   expect(errors).toEqual([]);
 });
 
-// The choice's stored code: Adwaita's (3) and Fluent's (4, quire#1433) are new, and the codes a stored library or a backup
-// already holds (0 the device's, 1 Material, 2 Apple, 3 Adwaita) mean what they meant (quire#1434)
+// The choice is stored by its name (quire#1633, keyword: stored choice), and the codes a stored library or a backup of before
+// names holds: Adwaita's (3) and Fluent's (4, quire#1433), and those before them (0 the device's, 1 Material, 2 Apple, 3 Adwaita) mean what they meant (quire#1434)
 for (const [design, worn, stored] of [['Adwaita', 'adwaita', 3], ['Fluent', 'fluent', 4]]) {
   test(`${design} is kept across a relaunch and in the backup, and the older codes of a backup are read as before`, async ({ page }, testInfo) => {
     desktopOnly(testInfo);
@@ -242,7 +242,7 @@ for (const [design, worn, stored] of [['Adwaita', 'adwaita', 3], ['Fluent', 'flu
     await toLibrary(page);
     await librarySettings(page);
     const backup = JSON.parse(await exportedBackup(page));
-    expect(backup.settings.look).toBe(stored);
+    expect(backup.settings.look).toBe(worn);
     for (const [code, look, choice] of [[2, 'hig', 'Apple'], [stored, worn, design], [1, 'material', 'Material'], [0, 'material', 'Device']]) {
       backup.settings.look = code;
       await restoreInput(page).setInputFiles([rawFile('quire-backup.json', JSON.stringify(backup))]);

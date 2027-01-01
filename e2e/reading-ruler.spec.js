@@ -427,8 +427,8 @@ test('the ruler is a device setting: kept across a relaunch, in the backup, rese
   await toLibrary(page);
   await librarySettings(page);
   const backup = await exportedBackup(page);
-  expect(JSON.parse(backup).settings.readingRuler).toBe(4);
-  expect(JSON.parse(backup).settings.readingRulerLines).toBe(1);
+  expect(JSON.parse(backup).settings.readingRuler).toBe('lightbox');
+  expect(JSON.parse(backup).settings.readingRulerLines).toBe('three');
   const path = rawFile('quire-backup.json', backup);
   await settingsButton(page, 'Back').click();
   // reset with the settings, and brought back by Undo
@@ -450,7 +450,7 @@ test('the ruler is a device setting: kept across a relaunch, in the backup, rese
   await dialog(page, 'Backup restored').getByRole('button', { name: 'Done' }).click();
   await openBook(page, 'Kept');
   await expect.poll(async () => (await drawn(page)).kind).toContain('ruler-lightbox');
-  expect(JSON.parse(readFileSync(path, 'utf8')).settings.readingRuler).toBe(4);
+  expect(JSON.parse(readFileSync(path, 'utf8')).settings.readingRuler).toBe('lightbox');
   expect(errors).toEqual([]);
 });
 

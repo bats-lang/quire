@@ -73,8 +73,8 @@ implement $P.dispose<record_change>(_) = ()
 (* The most bytes of an article read (what is shown of it is cut to
    under 64 KiB of text) *)
 #define ARTICLE_READ_MOST 262144
-(* A list entry's most bytes, stored: its numbers, name and types *)
-#define ENTRY_MOST 282
+(* A list entry's most bytes, stored: its numbers, its state's and files' names, its name and types *)
+#define ENTRY_MOST 347
 
 fn _byte_at {l:agz}{o:addr}{n:nat}{i:nat | i < n} (bytes: !$A.arrx(byte, l, n, o), i: int i): [value:nat | value < 256] int value =
   $AR.low_byte(byte2int0($A.get<byte>(bytes, i)))
@@ -206,7 +206,7 @@ fn _same_state (first: dict_state, second: dict_state): bool =
   | Installed() => (case+ second of Installed() => true | InTrash() => false)
   | InTrash() => (case+ second of Installed() => false | InTrash() => true)
 
-(* A form as "dicts" stores it, and back *)
+(* A form as "dictionaries" stores it, and back *)
 fn _files_of (form: dict_form): dict_files =
   if form.compressed then (if form.synonyms then CompressedDictSynonyms() else CompressedDict())
   else (if form.synonyms then PlainDictSynonyms() else PlainDict())
@@ -350,7 +350,7 @@ fn _dicts_put (cell: dict_cell): void = let
 in _dicts_free(list) end
 
 (* The dictionaries removed: they are kept, with their files, and stored
-   as removed ("dicts" holds a state with each) until Empty Trash (#396).
+   as removed ("dictionaries" holds a state with each) until Empty Trash (#396).
    Undo, or Restore in the Trash, puts one back *)
 datavtype trash_cell = {count:nat} TrashCell of (dicts(count))
 
@@ -368,7 +368,7 @@ fn _trash_put (cell: trash_cell): void = let
 in _dicts_free(list) end
 
 (* ============================================================
-   Storage: the list under "dicts", each one's files under its number
+   Storage: the list under "dictionaries", each one's files under its number
    ============================================================ *)
 
 (* The storage key of dictionary id's .idx ('I'), .dict or .dict.dz
@@ -376,7 +376,8 @@ in _dicts_free(list) end
 fn _file_key {letter:nat | letter < 256} (letter: int letter, id: int): [l:agz] $A.arr(byte, l, 15) = lib_key(letter, 0, id)
 
 (* The entries of list at out[at, ...): each its number, language,
-   form, name's length and name, and types' length and types *)
+   state's name and files' name (keyword: stored choice), its name's
+   length and name, and its types' length and types *)
 fun _write_entries {l:agz}{n:nat}{count:nat}{at:nat | at + ENTRY_MOST * count <= n} .<count>.
   (out: !$A.arr(byte, l, n), at: int at, list: !dicts(count), state: dict_state): [stop:nat | at <= stop; stop <= at + ENTRY_MOST * count] int stop =
   case+ list of
@@ -384,17 +385,18 @@ fun _write_entries {l:agz}{n:nat}{count:nat}{at:nat | at + ENTRY_MOST * count <=
   | @DictsCons(id, language, form, name, name_len, types, types_len, rest) => let
       val () = u32_put(out, at, id)
       val () = u32_put(out, at + 4, language)
-      val () = $A.write_byte(out, at + 8, dict_files_number(_files_of(form)) + 4 * dict_state_number(state))
-      val () = $A.write_byte(out, at + 9, name_len)
-      val () = _copy_bytes(name, 0, out, at + 10, name_len, 0)
-      val () = $A.write_byte(out, at + 10 + name_len, types_len)
-      val () = _copy_bytes(types, 0, out, at + 11 + name_len, types_len, 0)
-      val stop = _write_entries(out, at + 11 + name_len + types_len, rest, state)
+      val files_at = choice_name_put(out, at + 8, dict_state_name(state))
+      val name_at = choice_name_put(out, files_at, dict_files_name(_files_of(form)))
+      val () = $A.write_byte(out, name_at, name_len)
+      val () = _copy_bytes(name, 0, out, name_at + 1, name_len, 0)
+      val () = $A.write_byte(out, name_at + 1 + name_len, types_len)
+      val () = _copy_bytes(types, 0, out, name_at + 2 + name_len, types_len, 0)
+      val stop = _write_entries(out, name_at + 2 + name_len + types_len, rest, state)
       prval () = fold@(list)
     in stop end
 
 (* Stores the list (with the dictionaries whose removal can still be
-   undone) under "dicts". A list that is not to be stored (one that could
+   undone) under "dictionaries". A list that is not to be stored (one that could
    not be read is said when it is) is answered as one that is *)
 fn _save_answered (): $P.promise(record_change, $P.Chained) = let
   val+ ~DictCell(list, next_id) = _dicts_take()
@@ -409,7 +411,7 @@ in
   in $P.ret<record_change>(RecordChanged()) end
   else let
     val out = $A.alloc<byte>(size)
-    val () = $A.write_text(out, 0, $A.text_lit("QDC1"), 4)
+    val () = $A.write_text(out, 0, $A.text_lit("QDC2"), 4)
     val () = u32_put(out, 4, next_id)
     val () = u32_put(out, 8, total)
     val stop = _write_entries(out, 12, list, Installed())
@@ -429,9 +431,9 @@ end
 (* The same, for a save nothing waits for *)
 fn _save (): void = record_change_end(_save_answered())
 
-(* A "dicts" record's version: "QDC1", an entry's form and state in one byte of numbers (the files', plus 4 times the
-   state's), or "QDC2", read and not yet written, the state's name and the files' (each a u8 length and its bytes) in
-   that byte's place (keyword: stored choice) *)
+(* A "dictionaries" record's version: "QDC2", which _save writes, with an entry's state's name and its files' (each a u8
+   length and its bytes), or "QDC1", of before names, with one byte of numbers in their place (the files', plus 4 times
+   the state's) (keyword: stored choice) *)
 datatype dicts_version = DictsByNumber | DictsByName
 
 (* An entry's state and files *)

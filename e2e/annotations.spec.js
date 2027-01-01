@@ -159,26 +159,31 @@ test('a highlight cites the print page it was made on, and one in a chapter with
   expect(errors).toEqual([]);
 });
 
-// Rewrites each annotations record stored as "QA3" (dated, with
+// Rewrites each annotations record stored as "QA4" (its kinds by name, dated, with
 // deletions and print pages) as "QA1", the format before print pages;
 // how many were rewritten
 const storeAsQA1 = async page => {
   let rewritten = 0;
   for (const [key, bytes] of Object.entries(await store(page))) {
-    if (bytes.length < 8 || String.fromCharCode(...bytes.slice(0, 4)) !== 'QA3\n') continue;
+    if (bytes.length < 8 || String.fromCharCode(...bytes.slice(0, 4)) !== 'QA4\n') continue;
     const out = [81, 65, 49, 10];
     // past the deletions (a count, then 12 bytes each)
     let position = 8 + 12 * (bytes[4] + bytes[5] * 256);
-    while (position + 40 <= bytes.length) {
-      const textLength = bytes[position + 36] + bytes[position + 37] * 256;
-      const noteAt = position + 38 + textLength;
+    while (position < bytes.length) {
+      // the kind's name, for its number then (keyword: stored choice)
+      const numbersAt = position + 1 + bytes[position];
+      const kind = ['bookmark', 'yellow', 'orange', 'underline'].indexOf(String.fromCharCode(...bytes.slice(position + 1, numbersAt)));
+      const textLength = bytes[numbersAt + 32] + bytes[numbersAt + 33] * 256;
+      const noteAt = numbersAt + 34 + textLength;
       const noteLength = bytes[noteAt] + bytes[noteAt + 1] * 256;
       const labelAt = noteAt + 2 + noteLength;
       // the eight numbers before when it changed, its text and note
-      out.push(...bytes.slice(position, position + 32), ...bytes.slice(position + 36, labelAt));
+      out.push(kind, 0, 0, 0, ...bytes.slice(numbersAt, numbersAt + 28), ...bytes.slice(numbersAt + 32, labelAt));
       position = labelAt + 1 + bytes[labelAt];
     }
-    await put(page, key, out);
+    // under its key of then (keyword: named key)
+    await put(page, key.replace('annotations/', 'a'), out);
+    await put(page, key, null);
     rewritten++;
   }
   return rewritten;

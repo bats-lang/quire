@@ -233,8 +233,8 @@ export async function holdSlices(page) {
     with gone, and waits for the app's short timers. Later reads answer at once. */
 export async function holdStored(page, what, { gone = false } = {}) {
   await page.evaluate(([what, gone]) => {
-    const [folder, store, letter] = { file: ['store', 'kv', 'b'], outside: ['outside', 'files', 'b'], annotations: ['store', 'kv', 'a'] }[what];
-    const isKey = key => new RegExp(`^${letter}[0-9a-f]{14}$`).test(key);
+    const [folder, store, begins] = { file: ['store', 'kv', 'b'], outside: ['outside', 'files', 'b'], annotations: ['store', 'kv', 'annotations(/|%2F)'] }[what];
+    const isKey = key => new RegExp(`^${begins}[0-9a-f]{14}$`).test(key);
     const read = (window.heldStored ??= {})[what] = { held: false, letGo: null };
     const hold = answer => { read.held = true; read.letGo = answer; };
     window.__deviceFilesHold = (go, { path }) => {

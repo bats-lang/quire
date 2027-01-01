@@ -67,16 +67,16 @@ test('a backup holds the settings, the books, their places and annotations', asy
   await toLibrary(page);
   const json = await exportBackup(page);
   const b = JSON.parse(json);
-  expect(b.quire).toBe(1);
+  expect(b.quire).toBe(2);
   // the version of Quire that wrote it, as About shows it (#219)
   expect(b.appVersion).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\.\d+ \([0-9a-f]{7,}\)$/);
   expect(b.settings).toMatchObject({
-    size: 24, lineHeight: 16, margins: 2, font: 0, theme: 0, sort: 0,
-    align: 0, hyphens: 1, paragraphSpacing: 8, letterSpacing: 0, wordSpacing: 10, dimImages: 1, tapZones: 0, volumeKeys: 0, ruby: 1,
+    size: 24, lineHeight: 16, margins: 2, font: 'literata', theme: 'auto', sort: 'last-opened',
+    align: 'ragged', hyphens: 'on', paragraphSpacing: 8, letterSpacing: 0, wordSpacing: 10, dimImages: 'dimmed', tapZones: 'sides', volumeKeys: 'volume', ruby: 'shown',
   });
   expect(b.books).toHaveLength(1);
   const book = b.books[0];
-  expect(book).toMatchObject({ title: 'Backed "Up"', author: 'Keeper', shelf: 0, chapter: 0, chapters: 2, done: 0 });
+  expect(book).toMatchObject({ title: 'Backed "Up"', author: 'Keeper', shelf: 'shelf', chapter: 0, chapters: 2, done: 0 });
   expect(book.id).toMatch(/^[0-9a-f]{14}$/);
   expect(book.pages).toBeGreaterThan(1);
   expect(book.annotations).toHaveLength(2);
