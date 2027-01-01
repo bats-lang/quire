@@ -1,0 +1,4 @@
+function _static_name
+line 3
+pattern match is nonexhaustive:
+among NameStays()

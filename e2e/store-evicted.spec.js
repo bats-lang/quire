@@ -148,7 +148,7 @@ test('the WebView evicts IndexedDB in the app: a dictionary and a catalogue adde
   await page.keyboard.press('Escape');
   await expect(catalogues(page)).toBeHidden();
   // each is a file of store/: the dictionaries' list, a dictionary's index (I), articles (D) and table (X), the catalogues
-  const wanted = [/^dicts$/, /^I[0-9a-f]{14}$/, /^D[0-9a-f]{14}$/, /^X[0-9a-f]{14}$/, /^catalogues$/];
+  const wanted = [/^dictionaries$/, /^I[0-9a-f]{14}$/, /^D[0-9a-f]{14}$/, /^X[0-9a-f]{14}$/, /^catalogues$/];
   await expect.poll(async () => filesOf(await storedNames(page), wanted)).toEqual(wanted.map(() => true));
   expect(await idbKeys(page)).toEqual(noIdbKeys);
   await evict(page);

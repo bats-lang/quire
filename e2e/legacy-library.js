@@ -175,17 +175,18 @@ export async function stopStore(page) {
 }
 
 /** Puts bytes under key (null: deletes the key), where the app keeps it; the app is stopped first (in the app, on the fixture's
-    device), so a spec starts it again after its changes */
-export async function put(page, key, bytes) {
+    device), so a spec starts it again after its changes. With appRuns it is not: the change is one another tab makes while this
+    one goes on, and what this one saves next meets it */
+export async function put(page, key, bytes, { appRuns = false } = {}) {
   if (await isApp(page)) {
-    await page.evaluate(async ({ path, bytes, dropSyncCopy }) => {
+    await page.evaluate(async ({ path, bytes, dropSyncCopy, appRuns }) => {
       // the writes the app has started are kept before it is stopped (deviceCalls of quiet.js, quire#1523)
       await window.__deviceFilesRested();
       const device = window.Capacitor.Plugins.Filesystem === window.__deviceFilesystem;
       // the fixture's device: the app is stopped first, as a store is changed behind an app that is not running (its sync as
       // the page hides at the reload that follows would write the library it holds over the change), and the change made
       // past it
-      if (device) window.__deviceFilesStop();
+      if (device && !appRuns) window.__deviceFilesStop();
       const fs = device ? window.__deviceFilesDirect : window.Capacitor.Plugins.Filesystem;
       // the sync copy the fixture's device keeps describes the library as it was, so a record changed behind the app's back
       // drops it (a spec that plays its own files keeps its sync copy, which is its store)
@@ -202,10 +203,10 @@ export async function put(page, key, bytes) {
       };
       if (bytes === null) { if (await there()) await fs.deleteFile({ path, directory: 'DATA' }); }
       else await fs.writeFile({ path, data: btoa(String.fromCharCode(...bytes)), directory: 'DATA', recursive: true });
-    }, { path: storePath(key), bytes, dropSyncCopy: inSyncCopy(key) });
+    }, { path: storePath(key), bytes, dropSyncCopy: !appRuns && inSyncCopy(key), appRuns });
     return;
   }
-  await stopStore(page);
+  if (!appRuns) await stopStore(page);
   await page.evaluate(async ({ key, bytes }) => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('bats');
@@ -258,21 +259,21 @@ export async function forgetRecords(page) {
 }
 
 /** On the android project the app syncs as it opens (nothing chosen: Android's Auto Backup file is merged
-    and written), and it writes the library's records, "rlog-elsewhere" and last "sync-state" as it ends.
+    and written), and it writes the library's records, "rlog-elsewhere" and last "sync-last" as it ends.
     Those writes land when the sync does, not when the books show, so a spec that changes the store
     straight after the books show can have them land over its change (#515: the library/index the first
     load wrote after forgetRecords, so the next load found an index and no books and did not convert;
     and the renumbering of the books' ORDR the merge's save writes once a record is missing, after the
-    snapshot a spec compares with). "sync-state" is written by the sync's end, after its saves, so a spec
+    snapshot a spec compares with). "sync-last" is written by the sync's end, after its saves, so a spec
     takes it away before it reloads and waits for it to be written again. Other projects do not sync. */
 export async function syncEnded(page) {
   if (test.info().project.name !== 'android') return;
-  await expect.poll(async () => (await storeKeys(page, /^sync-state$/)).length > 0, { message: 'the sync as the app opens has ended' }).toBe(true);
+  await expect.poll(async () => (await storeKeys(page, /^sync-last$/)).length > 0, { message: 'the sync as the app opens has ended' }).toBe(true);
 }
 
 /** reload, and wait until the sync the app makes as it opens has ended */
 export async function reloadSettled(page) {
-  await put(page, 'sync-state', null);
+  await put(page, 'sync-last', null);
   await reload(page);
   await syncEnded(page);
 }
