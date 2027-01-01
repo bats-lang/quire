@@ -976,3 +976,33 @@ for (const where of ['in the middle of the page', 'in the zone that turns the pa
     expect(await place(page)).toEqual(before);
   });
 }
+
+// ------------------------------------------------------------------
+// 7. A tap leaves no caret behind an open panel (quire#1659)
+
+// A tap on the page puts a caret (a collapsed selection) where it landed.
+// An open panel makes the reader inert, where no caret can stand, so the
+// browser searched on through the rest of the chapter for a place for it at
+// each press (0.13 s a walk on a 5 MB chapter, Chrome's canonicalPosition).
+// Opening a panel ends a caret; a selection of text is the reader's and stays.
+test('a tap on the page leaves no caret once Annotations is open', async ({ page }, testInfo) => {
+  await open(page, 'prose', { oneColumn: true });
+  const word = await middleWord(page, 150);
+  await tapAt(page, testInfo, { x: word.x, y: word.y });
+  await openPanel(page);
+  expect(await page.evaluate(() => getSelection().type)).toBe('None');
+});
+
+test('a selection of text is kept when Annotations is opened', async ({ page }, testInfo) => {
+  await open(page, 'prose', { oneColumn: true });
+  const word = await middleWord(page, 150);
+  // (the bars are up first: a tap with text selected only ends the selection)
+  await showChrome(page);
+  await handleTo(page, word, word);
+  expect(await selected(page)).toBe(word.text);
+  await control(page, 'Annotations').click();
+  await expect(panel(page)).toBeVisible();
+  // (an inert element's selection reads as empty text, so the range is read)
+  expect(await page.evaluate(() => getSelection().type)).toBe('Range');
+  expect(await page.evaluate(() => getSelection().getRangeAt(0).toString())).toBe(word.text);
+});

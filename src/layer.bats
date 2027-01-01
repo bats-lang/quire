@@ -4,11 +4,14 @@
 #target wasm begin
 
 #include "share/atspre_staload.hats"
+#use result as R
 
 staload "ui.sats"
 staload "back.sats"
 staload "reading_ruler.sats"
 staload "look_structure.sats"
+staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
+staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 
 (* The overlays. Each is one element, whose id only this module knows,
    so an overlay is shown or hidden only here, and the stack below is
@@ -137,6 +140,20 @@ fun _top_panel {count:nat} .<count>. (overlays: !layers(count)): top_panel =
 fn _blocked {count:nat} (overlays: !layers(count)): bool =
   case+ _top_panel(overlays) of ~PanelOnTop(_) => true | ~NoPanel() => false
 
+(* A caret (a collapsed selection, left where a tap landed) ends when the
+   reader goes inert: no place in an inert element can hold one, so the
+   browser searches the rest of the chapter for a place for it at each press
+   (quire#1659, keyword: caret-inert). A selection of text is the reader's
+   and stays. clear_selection answers unavailable only where there is no
+   Selection API, so there is no caret to end *)
+fn _caret_end (): void =
+  case+ $DR.get_selection_text() of
+  | ~$R.some(selection) => $BD.blob_free(selection)
+  | ~$R.none() =>
+    (case+ $DR.clear_selection() of
+      | $DR.SelectionCleared() => ()
+      | $DR.SelectionUnavailable() => ())
+
 (* The scrim and the reader's inertness, as the open overlays say: both
    exactly while a reader panel is open, and the focus guards (the
    stops before and after the panels, focus-wrap-start and
@@ -148,6 +165,7 @@ fn _modality_show {count:nat} (overlays: !layers(count)): void = let
     | ~PanelOnTop(top) => (case+ _scrim_of(top) of Veils() => true | Clear() => false)): bool
   val () = ui_show("panel-scrim", veiled)
   val () = ui_banner_under_veil(veiled)
+  val () = (if blocked then _caret_end())
   val () = ui_inert("reader", blocked)
 in
   if blocked then let
