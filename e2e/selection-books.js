@@ -1,6 +1,6 @@
 // Small EPUBs for the selection specs (e2e/touch-selection.spec.js).
 
-import { solidPng } from './create-epub.js';
+import { solidPng } from './make-epub.js';
 
 const words = 'lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor ';
 const filler = Array.from({ length: 12 }, (_, k) => `<p>Filler ${k} ${words.repeat(10)}</p>`).join('');

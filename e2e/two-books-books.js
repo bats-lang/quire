@@ -11,7 +11,7 @@
 // page box. The words only one book has begin with its name.
 
 import { readFileSync } from 'node:fs';
-import { solidPng } from './create-epub.js';
+import { solidPng } from './make-epub.js';
 
 /** A minute of silence as an mp3 (audio/mpeg is a core media type, which epubcheck requires of a narration's audio) */
 const narrationAudio = readFileSync(new URL('./two-books-narration.mp3', import.meta.url));

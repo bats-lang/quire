@@ -13,7 +13,7 @@ import {
   readingSettings, openReadingSettings, selectText, madeDictionary, openSortMenu, shelfTitle, openShelf, emptyTrashDialog, toLibrary, openBook, visibleText,
   emptyTrash, cards,
 } from './helpers.js';
-import { solidPng } from './create-epub.js';
+import { solidPng } from './make-epub.js';
 
 /** The Android app's plugins, played (Capacitor's SystemBars, the
     rotation lock, the brightness), so the screens show the app's own

@@ -58,16 +58,6 @@ fun _reversed {j,k:nat} .<j>. (es: zip_entries(j), onto: zip_entries(k)): zip_en
 
 fn _blob_of (r: $B.sized_rope): blob = blob_of_rope(r)
 
-(* The kind an entry of the description is kept as: a claimed method, else damaged, else stored when asked, else deflated (test books) *)
-fn _kind_of (v: !value_v): @(zip_kind, int) = let
-  val method = field_int(v, "method", 0)
-in
-  if method > 0 then @(ZipClaimed(), method)
-  else if field_is_true(v, "damaged") then @(ZipDamaged(), 0)
-  else if field_is_true(v, "store") then @(ZipStored(), 0)
-  else @(ZipDeflated(), 0)
-end
-
 fn _bytes_of (v: !value_v): blob = let
   val made = data_of(v)
 in
@@ -652,7 +642,7 @@ fun _listed_entries {n,i:nat | i <= n} .<n - i>. (mode: int, dir: !text, files: 
         val () = text_free(given)
       in joined end)): text
     val data = _data_field(e, "data")
-    val @(kind0, claimed) = _kind_of(e)
+    val @(kind0, claimed) = entry_kind(e)
     val kind = (if mode = 2 then ZipStored() else kind0): zip_kind
     val () = value_free(e)
   in _listed_entries(mode, dir, files, i + 1, n, ZipCons(name2, kind, claimed, data, acc)) end

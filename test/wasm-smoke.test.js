@@ -11,7 +11,7 @@ import { JSDOM } from 'jsdom';
 import { indexedDB, IDBKeyRange } from 'fake-indexeddb';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createEpub } from '../e2e/create-epub.js';
+import { makeEpub } from '../e2e/make-epub.js';
 import { loadWASM } from './load-wasm.js';
 
 const wasmPath = join(import.meta.dirname, '..', 'dist', 'pwa', 'app.wasm');
@@ -89,7 +89,7 @@ describe('WASM Smoke', () => {
     setupGlobals(dom);
     const root = dom.window.document.getElementById('bats-root');
 
-    const epub = createEpub({
+    const epub = makeEpub({
       title: 'Node Smoke',
       author: 'Test Bot',
       chapters: 1,

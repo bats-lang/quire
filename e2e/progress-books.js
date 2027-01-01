@@ -5,7 +5,7 @@
 // number of paragraphs, and the weights the reader uses (the entries'
 // sizes in the archive; the specs store the chapters) are known.
 
-import { solidPng } from './create-epub.js';
+import { solidPng } from './make-epub.js';
 
 /** A paragraph of about 330 bytes, findable by its tag */
 const paragraph = (tag, i, k) => `<p>${tag} ${i}.${k} ` + 'lorem ipsum dolor sit amet '.repeat(12) + '</p>';

@@ -1,5 +1,5 @@
 // Small EPUB 2 books (OPF 2.0, XHTML 1.1, an NCX, no nav document), made
-// by create-epub.js's `epub2`. An invalid one is invalid on purpose, and `errors` names the only
+// by make-epub.js's `epub2`. An invalid one is invalid on purpose, and `errors` names the only
 // messages it may give.
 
 const filler = 'lorem ipsum dolor sit amet '.repeat(10);

@@ -6,7 +6,7 @@
 
 import { test, expect } from './fixtures.js';
 import { readFileSync } from 'node:fs';
-import { silentWav } from './create-epub.js';
+import { silentWav } from './make-epub.js';
 import {
   start, readBook, place, bookPage, chapterTitle, control, dialog, openSettings, reload, startsOnPage,
   readingSettings, openReadingSettings, framesPassed,

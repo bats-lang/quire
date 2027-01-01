@@ -6,7 +6,7 @@
 // The chapters of a protected book are random bytes, as an encrypted
 // chapter's are.
 
-import { encryptionXml, randomBytes } from './create-epub.js';
+import { encryptionXml, randomBytes } from './make-epub.js';
 
 export const AES128 = 'http://www.w3.org/2001/04/xmlenc#aes128-cbc';
 export const AES256 = 'http://www.w3.org/2001/04/xmlenc#aes256-cbc';

@@ -2,16 +2,16 @@
 // ZIP quirks (data descriptors, UTF-8 names, extra fields, a comment, ZIP64,
 // a wrong CRC, duplicate names, directory entries), the mimetype entry
 // written wrongly, a container.xml with two rootfiles or an odd full-path,
-// extra META-INF files, and OPF variants. Each is made by create-epub.js, read
+// extra META-INF files, and OPF variants. Each is made by make-epub.js, read
 // back as entries and written again by zip-writer.js with the quirk in it, so
 // the book is the same one. `errors` names the messages an invalid one
 // gives on purpose.
 
-import { createEpub } from './create-epub.js';
+import { makeEpub } from './make-epub.js';
 import { readZip, writeZip, extraField, timestampExtra, unixExtra, zip64Extra } from './zip-writer.js';
 
 const OPF = 'OEBPS/content.opf';
-const base = (title, more = {}) => createEpub({ title, author: 'Containers', chapters: 3, paragraphsPerChapter: 8, ...more });
+const base = (title, more = {}) => makeEpub({ title, author: 'Containers', chapters: 3, paragraphsPerChapter: 8, ...more });
 
 /** The entries of a book made from opts, changed by change(entries) */
 const archive = (title, change, more, zipOptions) => {
@@ -112,7 +112,7 @@ export const containerBooks = {
   /** Two rootfiles: a second rendition of another title with its own chapter */
   twoRootfiles: { valid: true, bytes: Object.assign(() => {
     const entries = readZip(base('First Rendition'));
-    const other = readZip(createEpub({ title: 'Second Rendition', author: 'Containers', rawChapters: [{ body: '<h1>Other</h1><p>Other rendition 0.</p>' }], toc: [{ label: 'Other', href: 'chapter1.xhtml' }] }));
+    const other = readZip(makeEpub({ title: 'Second Rendition', author: 'Containers', rawChapters: [{ body: '<h1>Other</h1><p>Other rendition 0.</p>' }], toc: [{ label: 'Other', href: 'chapter1.xhtml' }] }));
     const container = find(entries, 'META-INF/container.xml');
     container.data = Buffer.from(text(container).replace('</rootfiles>',
       '  <rootfile full-path="OTHER/content.opf" media-type="application/oebps-package+xml"/>\n  </rootfiles>'), 'utf8');

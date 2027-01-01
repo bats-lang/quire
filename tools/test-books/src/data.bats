@@ -11,6 +11,8 @@ staload "blob.sats"
 staload "media.sats"
 staload "value.sats"
 staload "files.sats"
+staload "zip.sats"
+staload "ocf.sats"
 
 #pub datavtype data_made =
   | DataMade of blob
@@ -18,6 +20,48 @@ staload "files.sats"
 
 (* The bytes a description value names; when it names none, why not (test books) *)
 #pub fun data_of (v: !value_v): data_made
+
+(* How an archive entry of a description is kept: a claimed method and what it claims, else damaged, else stored when asked, else
+   deflated (test books) *)
+#pub fun entry_kind (v: !value_v): @(zip_kind, int)
+
+implement entry_kind (v) = let
+  val method = field_int(v, "method", 0)
+in
+  if method > 0 then @(ZipClaimed(), method)
+  else if field_is_true(v, "damaged") then @(ZipDamaged(), 0)
+  else if field_is_true(v, "store") then @(ZipStored(), 0)
+  else @(ZipDeflated(), 0)
+end
+
+(* The entries of an archive of a description, or why it could not be made (test books) *)
+datavtype zip_listed =
+  | ZipListed of zip_entries_v
+  | ZipListFailed of text
+
+(* The resources an encryption.xml lists, each its URI and algorithm (test books) *)
+fun _items {n,i:nat | i <= n} .<n - i>. (list: !value_v, i: int i, n: int n): encrypted(n - i) =
+  if i >= n then EncryptedNil()
+  else let
+    val e = list_item(list, i)
+    val uri = field_text(e, "uri", "")
+    val algorithm = field_text(e, "algorithm", "")
+    val () = value_free(e)
+  in EncryptedCons(uri, algorithm, _items(list, i + 1, n)) end
+
+fn _encryption (v: !value_v): data_made = let
+  val list = field(v, "items")
+  val n = list_length(list)
+  val items = _items(list, 0, n)
+  val key_info = field_text(v, "keyInfo", "")
+  val namespaces = field_text(v, "namespaces", "")
+  val r = $B.sized_rope_create()
+  val () = put_encryption_xml(r, items, key_info, namespaces)
+  val () = encrypted_free(items)
+  val () = text_free(key_info)
+  val () = text_free(namespaces)
+  val () = value_free(list)
+in DataMade(blob_of_rope(r)) end
 
 (* The number i when it is from lo to hi, as an index of those bounds; any other number is a number in them that is not i, so the caller
    compares the two (test books) *)
@@ -137,6 +181,38 @@ fun _pieces {k,n,i:nat | i <= n} .<k, n - i + 1>. (list: !value_v, i: int i, n: 
       in _pieces(list, i + 1, n, r, fuel) end
   end
 
+and _zip_entries {k,n,i:nat | i <= n} .<k, n - i + 1>. (list: !value_v, i: int i, n: int n, fuel: int k): zip_listed =
+  if i >= n then ZipListed(ZipNil())
+  else let
+    val e = list_item(list, i)
+    val name = field_text(e, "name", "")
+    val given = field(e, "data")
+    val made = _data(given, fuel)
+    val () = value_free(given)
+    val @(kind, claimed) = entry_kind(e)
+    val () = value_free(e)
+  in
+    case+ made of
+    | ~DataNotMade(why) => let val () = text_free(name) in ZipListFailed(why) end
+    | ~DataMade(b) =>
+      (case+ _zip_entries(list, i + 1, n, fuel) of
+       | ~ZipListFailed(why) => let val () = text_free(name) val () = blob_free(b) in ZipListFailed(why) end
+       | ~ZipListed(rest) => ZipListed(ZipCons(name, kind, claimed, b, rest)))
+  end
+
+and _zip {k:nat} .<k, 1>. (v: !value_v, fuel: int k): data_made =
+  if fuel <= 0 then _reason("a description nests its bytes too deep")
+  else let
+    val n = list_length(v)
+  in
+    case+ _zip_entries(v, 0, n, fuel - 1) of
+    | ~ZipListFailed(why) => DataNotMade(why)
+    | ~ZipListed(es) => let
+        val r = $B.sized_rope_create()
+        val () = put_zip(r, es)
+      in DataMade(blob_of_rope(r)) end
+  end
+
 and _data {k:nat} .<k, 0>. (v: !value_v, fuel: int k): data_made =
   case+ v of
   | VText(t) => DataMade(_blob_of_text(t))
@@ -150,6 +226,8 @@ and _data {k:nat} .<k, 0>. (v: !value_v, fuel: int k): data_made =
       val random = field(v, "random")
       val file = field(v, "file")
       val concat = field(v, "concat")
+      val zip = field(v, "zip")
+      val encryption = field(v, "encryption")
       val made = (
         if value_is_text(hex) then (case+ hex of VText(t) => _hex(t) | _ => _reason("unreachable"))
         else if ~value_is_null(png) then _png(png)
@@ -164,13 +242,17 @@ and _data {k:nat} .<k, 0>. (v: !value_v, fuel: int k): data_made =
           if ok then DataMade(b)
           else let val () = blob_free(b) in _reason("a piece of a description's bytes is not bytes") end
         end
-        else _reason("bytes are a text or an object of hex, png, wav, random, file or concat")): data_made
+        else if ~value_is_null(zip) then _zip(zip, f1)
+        else if ~value_is_null(encryption) then _encryption(encryption)
+        else _reason("bytes are a text or an object of hex, png, wav, random, file, concat, zip or encryption")): data_made
       val () = value_free(hex)
       val () = value_free(png)
       val () = value_free(wav)
       val () = value_free(random)
       val () = value_free(file)
       val () = value_free(concat)
+      val () = value_free(zip)
+      val () = value_free(encryption)
     in made end
   | _ => _reason("bytes are a text or an object")
 

@@ -17,7 +17,7 @@ import { checkPageMargins } from './page-margins.js';
 import { coveredByBanner, textContrastShort, cardMoreBoxes, switchNotesShown, switchNotesMissing, toastClear } from './controls-shown.js';
 import { fits } from './fits.js';
 import { timersDrained } from './quiet.js';
-import { solidPng } from './create-epub.js';
+import { solidPng } from './make-epub.js';
 import { walkEveryScreen, appPlayed, syncSteps } from './walk.js';
 
 /** The names of the visible controls among locators that reach out of
