@@ -6,8 +6,13 @@
 #use array as A
 #use arith as AR
 #use builder as B
+#use file as F
+#use list as L
+#use process as P
+#use result as R
 
 staload "text.sats"
+staload "files.sats"
 staload "descriptions.sats"
 staload "stardict.sats"
 staload "make_books.sats"
@@ -134,5 +139,205 @@ fn test_synonym_of_no_headword_is_seen (): bool = let
   val () = dictionary_free(led)
   val () = dictionary_free(lost)
 in told end
+
+(* The path of a name in the nested run test's root, a directory of its own that ends in a slash (keyword: nested run) *)
+fn run_path {rn,dn:nat} (root: string rn, name: string dn): path_made = let
+  val empty = text_empty()
+  val path = path_of(root, name, empty, "")
+  val () = text_free(empty)
+in path end
+
+fn root_removed {rn:nat} (root: string rn): bool =
+  case+ run_path(root, "") of
+  | ~PathTooLong() => false
+  | ~PathMade(a, n) => let
+      val @(frozen, borrowed) = $A.freeze<byte>(a)
+      val removed = $F.file_remove_tree(borrowed, n)
+      val () = $A.drop<byte>(frozen, borrowed)
+      val () = $A.free<byte>($A.thaw<byte>(frozen))
+    in
+      case+ removed of
+      | ~$F.TreeRemoved(_) => true
+      | ~$F.TreeAbsent() => true
+      | ~$F.TreeRefused(_) => false
+      | ~$F.TreeFailed(_) => false
+      | ~$F.TreeLeftMounts(_, _) => false
+      | ~$F.TreeLeftSome(_, _, _, _) => false
+    end
+
+fn directory_made {rn,dn:nat} (root: string rn, name: string dn): bool = let
+  val path = run_path(root, name)
+  val made = make_directory(path)
+  val () = path_free(path)
+in
+  case+ made of
+  | ~DirectoryThere() => true
+  | ~DirectoryNotMade(_) => false
+end
+
+(* The root's tools/test-books is this directory, so a run there reads the same descriptions (nested run) *)
+fn descriptions_linked {rn:nat} (root: string rn): bool =
+  case+ run_path(root, "tools/test-books") of
+  | ~PathTooLong() => false
+  | ~PathMade(a, n) => let
+      val @(at_frozen, at_borrowed) = $A.freeze<byte>(a)
+      var b = $B.create()
+      val () = $B.bput(b, "../../..")
+      val @(target, _) = $B.into_arr(b)
+      val @(frozen, borrowed) = $A.freeze<byte>(target)
+      val @(up, after) = $A.borrow_split<byte>(frozen, borrowed, 8)
+      val linked = $F.file_symlink(up, 8, at_borrowed, n)
+      val () = $A.drop<byte>(frozen, $A.borrow_join<byte>(frozen, up, after))
+      val () = $A.free<byte>($A.thaw<byte>(frozen))
+      val () = $A.drop<byte>(at_frozen, at_borrowed)
+      val () = $A.free<byte>($A.thaw<byte>(at_frozen))
+    in
+      case+ linked of
+      | ~$F.SymlinkMade() => true
+      | ~$F.SymlinkFailed(_) => false
+    end
+
+fn opened {rn,dn:nat} (root: string rn, name: string dn, access: $F.access, opening: $F.opening): $R.result($F.fd, $F.io_error) =
+  case+ run_path(root, name) of
+  | ~PathTooLong() => $R.err($F.InvalidFilename())
+  | ~PathMade(a, n) => let
+      val @(frozen, borrowed) = $A.freeze<byte>(a)
+      val fd = $F.file_open(borrowed, n, access, opening, 420)
+      val () = $A.drop<byte>(frozen, borrowed)
+      val () = $A.free<byte>($A.thaw<byte>(frozen))
+    in fd end
+
+fn closed (fd: $F.fd): void = $R.discard<int><$F.io_error>($F.file_close(fd))
+
+fn word {sn:nat | sn <= 1024} (s: string sn, rest: $L.listv($P.arg_entry)): $L.listv($P.arg_entry) = let
+  var b = $B.create()
+  val () = $B.bput(b, s)
+  val @(a, n) = $B.into_arr(b)
+in $L.list_vt_cons(@(a, n), rest) end
+
+(* Whether find, given the root's books and what to do with them, ended well; what it printed is in the root's file "found" (nested run) *)
+fn find_ended {rn:nat | rn <= 1024} (root: string rn, what: $L.listv($P.arg_entry)): bool = let
+  var b = $B.create()
+  val () = $B.bput(b, root)
+  val () = $B.bput(b, "dist/made-books")
+  val @(a, n) = $B.into_arr(b)
+  val argv = word("find", $L.list_vt_cons(@(a, n), word("-type", word("f", what))))
+in
+  case+ opened(root, "found", $F.WriteOnly(), $F.CreateOrTruncate()) of
+  | ~$R.err(_) => let
+      fun entries_free {n:nat} .<n>. (xs: $L.list_vt($P.arg_entry, n)): void =
+        case+ xs of
+        | ~$L.list_vt_nil() => ()
+        | ~$L.list_vt_cons(x, rest) => let
+            val @(a, _) = x
+            val () = $A.free<byte>(a)
+          in entries_free(rest) end
+      val () = entries_free(argv)
+    in false end
+  | ~$R.ok(out) => let
+      val (nul | program) = $P.path_of_string_proved("find")
+      val @(frozen, borrowed) = $A.barr_freeze(program)
+      val started = $P.spawn_inherit_env_unreaped(nul | borrowed, argv, $P.dev_null(), $P.inherit_fd(out), $P.inherit())
+      val () = $A.cborrow_drop(frozen, borrowed)
+      val () = $A.barr_free($A.barr_thaw(frozen))
+    in
+      case+ started of
+      | ~$R.err(_) => false
+      | ~$R.ok(child) => let
+          val+ ~$P.spawned_mk(c, i, o, e) = child
+          val () = $P.pipe_end_close(i)
+          val () = $P.pipe_end_close(o)
+          val () = $P.pipe_end_close(e)
+        in
+          case+ $P.unreaped_wait(c) of
+          | ~$P.child_exited(status) => status = 0
+          | ~$P.child_signaled(_) => false
+          | ~$P.child_wait_failed(_) => false
+          | ~$P.child_wait_unexpected(_) => false
+        end
+    end
+end
+
+(* Every book's time of writing is set to 2000, so a write of any one shows, whatever bytes it writes (nested run) *)
+fn books_aged {rn:nat | rn <= 1024} (root: string rn): bool =
+  find_ended(root, word("-exec", word("touch", word("-t", word("200001010000", word("{}", word("+", $L.list_vt_nil())))))))
+
+(* Which books were written since they were aged: none, those printed, or find could not say (nested run) *)
+datavtype written_books =
+  | NoneWritten of ()
+  | SomeWritten of text
+  | NotListed of ()
+
+fn books_written {rn:nat | rn <= 1024} (root: string rn): written_books =
+  if ~find_ended(root, word("-mtime", word("-3650", $L.list_vt_nil()))) then NotListed()
+  else let
+    val path = run_path(root, "found")
+    val found = read_whole(path)
+    val () = path_free(path)
+  in
+    case+ found of
+    | ~WholeNotRead(_) => NotListed()
+    | ~WholeRead(a, n) => if n > 0 then SomeWritten(Text(a, n)) else let val () = $A.free<byte>(a) in NoneWritten() end
+  end
+
+fn some_written {rn:nat | rn <= 1024} (root: string rn): bool =
+  case+ books_written(root) of
+  | ~NoneWritten() => false
+  | ~SomeWritten(names) => let val () = text_free(names) in true end
+  | ~NotListed() => false
+
+fn none_written {rn:nat | rn <= 1024} (root: string rn): bool =
+  case+ books_written(root) of
+  | ~NoneWritten() => true
+  | ~SomeWritten(names) => let
+      val () = print_string("the nested run wrote:\n")
+      val () = text_print(names)
+      val () = text_free(names)
+    in false end
+  | ~NotListed() => false
+
+(* Reads at most m bytes more of the book: where the hexadecimal text goes on after them, ~1 when they are others (nested run) *)
+fn read_on {m:pos | m <= 64}{hn:nat}{h:nat} (fd: !$F.fd, m: int m, hex: string hn, at: int h): [r:int] int r = let
+  val buf = $A.alloc<byte>(m)
+in
+  case+ $F.file_read(fd, buf, m) of
+  | ~$R.err(_) => let val () = $A.free<byte>(buf) in ~1 end
+  | ~$R.ok(k) => let
+      val next = bytes_are(buf, k, hex, g1u2i(string1_length(hex)), at, 0)
+      val () = $A.free<byte>(buf)
+    in next end
+end
+
+(* An outer run has read 5 of the 11 bytes of a book and holds it open while a nested run makes every book: no book is written, and the
+   outer run reads the other 6 and then the end, as does a run that opens the book after (nested run) *)
+fn held_read_is_whole {rn:nat | rn <= 1024} (root: string rn): bool = let
+  val name = "dist/made-books/pocket-english/test.syn"
+  val hex = "636f6c6f75720000000001"
+in
+  case+ opened(root, name, $F.ReadOnly(), $F.OpenExisting()) of
+  | ~$R.err(_) => false
+  | ~$R.ok(outer) => let
+      val held = read_on(outer, 5, hex, 0)
+      val made = make_books(root)
+      val untouched = none_written(root)
+      val rest = (if held >= 0 then read_on(outer, 64, hex, held) else ~1): [r:int] int r
+      val () = closed(outer)
+      val again = (case+ opened(root, name, $F.ReadOnly(), $F.OpenExisting()) of
+        | ~$R.err(_) => ~1
+        | ~$R.ok(later) => let
+            val all = read_on(later, 64, hex, 0)
+            val () = closed(later)
+          in all end): int
+    in held = 10 && made && untouched && rest = 22 && again = 22 end
+end
+
+fn test_nested_run_leaves_a_held_book (): bool = let
+  val root = "dist/nested-run/"
+  val outer_made = root_removed(root) && directory_made(root, "tools") && descriptions_linked(root) && make_books(root)
+  (* the books just made are seen as written, so "none" below is not find's silence (nested run) *)
+  val seen = outer_made && some_written(root)
+  val whole = seen && books_aged(root) && none_written(root) && held_read_is_whole(root)
+  val cleaned = root_removed(root)
+in whole && cleaned end
 
 end
