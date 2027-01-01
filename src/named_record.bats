@@ -381,8 +381,9 @@ fun _held_not_kept {count:nat} .<count>. (held: held_changes(count), not_kept: i
 
 (* What only a record named, which a change that was not kept no longer names (keyword: unkept change): each key is held here
    until a change of its record is made, the one sent again or one sent since, and is deleted then. So the files stay while
-   the record stored names them, and go with the last one that does. A change left to a later form keeps them, for that form
-   may name them *)
+   the record stored names them, and go with the last one that does. (Not sending such a change again would not do: the next
+   one of its record, made from what the reader sees, leaves them out as well.) A change left to a later form keeps them, for
+   that form may name them *)
 datavtype released_keys(int) =
   | ReleasedNil(0) of ()
   | {count:nat}{l:agz} ReleasedCons(count + 1) of (stored_record, $A.arr(byte, l, 15), released_keys(count))
