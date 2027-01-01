@@ -3410,6 +3410,9 @@ end
 #define IMPORT_HREF_MAX 1024
 #define IMPORT_FILE_MAX 16777216
 #define IMPORT_WORDS_MAX 120
+(* The work of one slice of an import (keyword: import-slice): the bytes of the chapter's text times the places resolved, so a slice is a few places of a
+   long chapter and many of a short one, and the page answers between slices *)
+#define IMPORT_SLICE_WORK 8388608
 
 (* What a pending import's place is, as its file wrote it (cfi[0, place_len), whose start ends at first_len): a CFI, whole; two
    xpointers, a highlight's start and end (which ends at second_end), and the highlight's whole text, which must be the text
@@ -3448,6 +3451,9 @@ datavtype imports_cell =
 val _imports = ref<imports_cell>(ImportsCell(imports_nil()))
 (* The annotations' session the import is for: one that settles once the book is closed adds nothing *)
 val _import_session = ref<int>(~1)
+
+(* How many imports the file held when it was read (the end of the progress shown: keyword: import-slice) *)
+val _import_total = ref<Int>(0)
 
 (* How the file was read: not at all, read with no annotation Quire can place, or read with some *)
 datatype import_read = ImportNotRead | ImportNothing | ImportSome
@@ -4254,14 +4260,38 @@ fun _import_chapters {count:nat} .<count>. (list: !imports(count), found: !hrefs
       prval () = fold@(list)
     in end
 
+fun _imports_count {count:nat} .<count>. (list: !imports(count)): int count =
+  case+ list of
+  | imports_nil() => 0
+  | imports_cons(_, _, _, _, _, _, _, _, _, _, _, _, _, rest) => 1 + _imports_count(rest)
+
+(* The annotations panel's progress line: how many of the file's imports are resolved, "Importing places: 12 of 400" (keyword: import-slice) *)
+fn _import_progress (): void = let
+  val cell = _imports_take()
+  val+ @ImportsCell(list) = cell
+  val pending = _imports_count(list)
+  prval () = fold@(cell)
+  val () = _imports_put(cell)
+  val total = !_import_total
+  val resolved = (if total > pending then total - pending else 0): Nat
+  val line = $A.alloc<byte>(96)
+  val () = $A.write_text(line, 0, $A.text_lit("Importing places: "), 18)
+  val at = $S.int_to_str(line, 18, 96, resolved)
+  val () = $A.write_text(line, at, $A.text_lit(" of "), 4)
+  val at = $S.int_to_str(line, at + 4, 96, (if total > 0 then total else 0): Nat)
+  val () = ui_text_buf("annotations-import-progress", line, at)
+in ui_show("annotations-import-progress", true) end
+
 #pub fn annot_import_chapters (found: !hrefs): void
 
 implement annot_import_chapters (found) = let
   val cell = _imports_take()
   val+ @ImportsCell(list) = cell
   val () = _import_chapters(list, found)
+  val () = !_import_total := _imports_count(list)
   prval () = fold@(cell)
-in _imports_put(cell) end
+  val () = _imports_put(cell)
+in _import_progress() end
 
 (* The file the annotations panel's Import picked, read into pending imports for the open book (their chapters are found then,
    annot_import_chapters): the promise settles once it is read (or could not be), with how many it holds (annot_import_end says
@@ -4354,11 +4384,6 @@ fun _import_after_walk {count:nat} .<count>. (list: !imports(count), after: Int,
   | imports_cons(chapter, _, _, _, _, _, _, _, _, _, _, _, _, rest) => let
       val wanted = (if chapter > after then (if best < 0 then true else chapter < best) else false): bool
     in _import_after_walk(rest, after, (if wanted then chapter else best): Int) end
-
-fun _imports_count {count:nat} .<count>. (list: !imports(count)): int count =
-  case+ list of
-  | imports_nil() => 0
-  | imports_cons(_, _, _, _, _, _, _, _, _, _, _, _, _, rest) => 1 + _imports_count(rest)
 
 (* How many imports are pending: a bound of the chapters their resolving takes, one at most for each *)
 #pub fn annot_import_count (): [count:nat] int count
@@ -4591,11 +4616,12 @@ in
        in _import_add(kind, chapter, start_node, start_offset, end_node, end_offset, words, words_len, note, note_len) end)
 end
 
-(* The pending imports of the chapter resolved (and taken off the list), the others kept *)
+(* At most budget of the pending imports of the chapter resolved (and taken off the list, the first ones), the others kept *)
 fun _import_resolve_walk {count:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat} .<count>.
-  (list: imports(count), shown_chapter: Int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n)
+  (list: imports(count), shown_chapter: Int, budget: int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n)
   : [left:nat] imports(left) =
-  case+ list of
+  if budget <= 0 then list
+  else (case+ list of
   | ~imports_nil() => imports_nil()
   | ~imports_cons(chapter, number, style, form, cfi, cfi_len, first_len, href, href_len, text, text_len, note, note_len, rest) =>
     if chapter = shown_chapter then let
@@ -4603,22 +4629,40 @@ fun _import_resolve_walk {count:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat} .
       val () = _import_form_free(form)
       val () = $A.free<byte>(cfi)
       val () = $A.free<byte>(href)
-    in _import_resolve_walk(rest, shown_chapter, data, bytes, nodes, size) end
+    in _import_resolve_walk(rest, shown_chapter, budget - 1, data, bytes, nodes, size) end
     else imports_cons(chapter, number, style, form, cfi, cfi_len, first_len, href, href_len, text, text_len, note, note_len,
-      _import_resolve_walk(rest, shown_chapter, data, bytes, nodes, size))
+      _import_resolve_walk(rest, shown_chapter, budget, data, bytes, nodes, size)))
 
-(* The pending imports of chapter (its text data of size bytes, its cells bytes, its nodes) resolved into the open book's
-   annotations and stored *)
-#pub fn annot_import_resolve {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
-  (chapter: Int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n): void
+(* Whether a pending import of the chapter is left *)
+fn _import_chapter_left (chapter: Int): bool = let
+  val cell = _imports_take()
+  val+ @ImportsCell(list) = cell
+  val found = _import_after_walk(list, chapter - 1, ~1)
+  prval () = fold@(cell)
+  val () = _imports_put(cell)
+in found = chapter end
 
-implement annot_import_resolve (chapter, data, bytes, nodes, size) =
-  if ~_import_current() then ()
+(* How many places of a chapter of size text bytes one slice resolves: IMPORT_SLICE_WORK of the chapter's text, one at least *)
+fn _import_slice_places {n:pos} (size: int n): int =
+  if size >= IMPORT_SLICE_WORK then 1 else IMPORT_SLICE_WORK / size
+
+(* Some of the pending imports of the chapter (its text data of size bytes, its cells bytes, its nodes) resolved into the open book's
+   annotations, a slice of them (keyword: import-slice): whether the chapter has more, for the next slice; the annotations are stored
+   when it has none, and the progress shown is the count resolved so far. One place reads the chapter's text up to where it is (cfi.bats,
+   _in_chunk, keyword: import-place), so the slice is as many places as IMPORT_SLICE_WORK bytes of that text are read for *)
+#pub fn annot_import_resolve_some {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
+  (chapter: Int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n): bool
+
+implement annot_import_resolve_some (chapter, data, bytes, nodes, size) =
+  if ~_import_current() then false
   else let
     val+ ~ImportsCell(list) = _imports_take()
-    val left = _import_resolve_walk(list, chapter, data, bytes, nodes, size)
+    val left = _import_resolve_walk(list, chapter, _import_slice_places(size), data, bytes, nodes, size)
     val () = _imports_put(ImportsCell(left))
-  in _save() end
+    val () = _import_progress()
+    val more = _import_chapter_left(chapter)
+    val () = (if more then () else _save())
+  in more end
 
 (* Every pending import left kept as not found: its chapter is not in this version, or its text could not be had *)
 fun _import_lost_all {count:nat} .<count>. (list: imports(count)): void =
@@ -4638,6 +4682,8 @@ fun _import_lost_all {count:nat} .<count>. (list: imports(count)): void =
 
 implement annot_import_end () = let
   val+ ~ImportsCell(list) = _imports_take()
+  val () = ui_clear("annotations-import-progress")
+  val () = ui_show("annotations-import-progress", false)
 in
   if ~_import_current() then let
     val () = _imports_free(list)

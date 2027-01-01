@@ -398,27 +398,43 @@ fun _same_value {l:agz}{n:pos}{cl:agz}{cn:pos}{offset,value_len:nat | offset + v
     else false
   end
 
+(* How far a walk of one text's units got: the byte position it reached, or (the text ended first) the units the whole text is, which is
+   fewer than the target (keyword: import-place, one pass: a text is read once, to its end or to the target) *)
+datavtype text_walked(limit:int, target:int) =
+  | {at:nat | at <= limit} TextWalkedAt(limit, target) of (int at)
+  | {total:nat | total < target} TextWalkedEnded(limit, target) of (int total)
+
+(* The byte position in data[from, limit] that is target units on from units so far, or the units the text is when it ends first. A target
+   in the middle of a pair is the pair's start (as _position_of_units) *)
+fun _walk_units {l:agz}{n:pos}{limit:nat | limit <= n}{from:nat | from <= limit}{units,target:nat} .<limit - from>.
+  (data: !$A.borrow(byte, l, n), limit: int limit, from: int from, units: int units, target: int target)
+  : text_walked(limit, target) =
+  if units >= target then TextWalkedAt(from)
+  else if from >= limit then TextWalkedEnded(units)
+  else let
+    val @(stop, step_units) = _unit_step(data, limit, from)
+  in
+    if units + step_units > target then TextWalkedAt(from)
+    else _walk_units(data, limit, stop, units + step_units, target)
+  end
+
 (* Position of text: the position after offset units into chunk chunk of
    the children nodes. WalkText and the byte position; WalkEmptyText and the
    element's name offset when the chunk is empty and the offset 0; else
-   WalkNothing. elements are those passed, remaining the units still to go. *)
-fun _in_chunk {l:agz}{n:pos}{size:nat}{chunk,elements:nat} .<size>.
+   WalkNothing. elements are those passed, remaining the units still to go. A text of the chunk is read once, up to the
+   units asked for: the whole of it only when the place is past it (keyword: import-place). *)
+fun _in_chunk {l:agz}{n:pos}{size:nat}{chunk,elements:nat}{remaining:nat} .<size>.
   (data: !$A.borrow(byte, l, n), nodes: !$X.xml_node_list(n, size), chunk: int chunk, elements: int elements,
-   remaining: Nat, self: Int): @(walk_kind, Int) =
+   remaining: int remaining, self: Int): @(walk_kind, Int) =
   case+ nodes of
   | $X.xml_nodes_nil() => if elements = chunk then (if remaining = 0 then @(WalkEmptyText(), self) else @(WalkNothing(), 0)) else @(WalkNothing(), 0)
   | $X.xml_nodes_cons(node, rest) =>
     (case+ node of
      | $X.xml_text(offset, text_len) =>
-       if elements = chunk then let
-         val total = _units(data, offset + text_len, offset + text_len, offset, 0)
-       in
-         if remaining <= total then
-           (case+ _position_of_units(data, offset + text_len, offset, 0, remaining) of
-            | ~UnitsAt(at) => @(WalkText(), at)
-            | ~UnitsEnded() => @(WalkNothing(), 0))
-         else _in_chunk(data, rest, chunk, elements, remaining - total, self)
-       end
+       if elements = chunk then
+         (case+ _walk_units(data, offset + text_len, offset, 0, remaining) of
+          | ~TextWalkedAt(at) => @(WalkText(), at)
+          | ~TextWalkedEnded(total) => _in_chunk(data, rest, chunk, elements, remaining - total, self))
        else _in_chunk(data, rest, chunk, elements, remaining, self)
      | $X.xml_element(_, _, _, _) =>
        if elements = chunk then (if remaining = 0 then @(WalkEmptyText(), self) else @(WalkNothing(), 0))
