@@ -599,5 +599,5 @@ test('B opened after A is the same as B opened first, in everything it keeps', a
   expect(Object.keys(keptOf(first.stored, id)).length).toBeGreaterThan(3);
   expect(keptOf(after.stored, id)).toEqual(keptOf(first.stored, id));
   // and the reader's settings are the same too
-  expect(after.stored['bats/kv "set"']).toEqual(first.stored['bats/kv "set"']);
+  expect(after.stored['bats/kv "settings"']).toEqual(first.stored['bats/kv "settings"']);
 });

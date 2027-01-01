@@ -141,6 +141,17 @@ fun _write_text {l:agz}{owner:addr}{n:nat}{text_len:nat}{position:nat | position
 
 implement jw_lit (out, position, text) = _write_text(out, position, text, g1u2i(string1_length(text)), 0)
 
+(* A choice's name as a string at out[position, stop): the names are the tables', with nothing to escape (keyword:
+   stored choice) *)
+#pub fn jw_choice {l:agz}{owner:addr}{n:nat}{position:nat | position + CHOICE_NAME_MAX + 2 <= n}
+  (out: !$A.arrx(byte, l, n, owner), position: int position, name: choice_name)
+  : [stop:int | position < stop; stop <= position + CHOICE_NAME_MAX + 2] int stop
+
+implement jw_choice (out, position, name) = let
+  val position = jw_lit(out, position, "\"")
+  val position = jw_lit(out, position, name)
+in jw_lit(out, position, "\"") end
+
 (* The decimal digits of -negative, for negative <= 0: how many there
    are (negative's quotients by 10 are taken toward 0, so the smallest
    int has them too) *)

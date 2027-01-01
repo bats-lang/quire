@@ -6,6 +6,7 @@ import { start, readBook, toLibrary, openBook, chapters, bookPage, dialog, openS
   readingSettings, openReadingSettings, quiet,
 } from './helpers.js';
 import { writesDone } from './quiet.js';
+import { store } from './legacy-library.js';
 import { TINY_PNG } from './create-epub.js';
 
 const para = page => bookPage(page).locator('p').first();
@@ -528,27 +529,7 @@ test('in a browser, full screen is not kept: the page opened again starts out of
   test.skip(onAndroid(testInfo), "the Fullscreen API of a browser: the Android app keeps its full screen (the test before this one)");
   await start(page);
   await readBook(page, { title: 'Unkept', author: 'Settings Tests', rawChapters: chapters(1) });
-  // the settings' record ("S2"), as its bytes
-  const record = () => page.evaluate(() => new Promise((resolve, reject) => {
-    const opened = indexedDB.open('bats');
-    opened.onerror = () => reject(opened.error);
-    opened.onsuccess = () => {
-      const db = opened.result;
-      const tx = db.transaction('kv', 'readonly');
-      let found = null;
-      tx.objectStore('kv').openCursor().onsuccess = event => {
-        const cursor = event.target.result;
-        if (!cursor) return;
-        const value = cursor.value;
-        const bytes = ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-          : value instanceof ArrayBuffer ? new Uint8Array(value) : null;
-        if (bytes && bytes.length > 20 && bytes[0] === 83 && bytes[1] === 50) found = [...bytes];
-        cursor.continue();
-      };
-      tx.oncomplete = () => { db.close(); resolve(found); };
-      tx.onerror = () => { db.close(); reject(tx.error); };
-    };
-  }));
+  const record = async () => (await store(page)).settings;
   await openReadingSettings(page, 'Page');
   const full = more(page).getByRole('button', { name: 'Full screen while reading', exact: true });
   const before = await record();

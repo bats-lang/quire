@@ -231,10 +231,12 @@ implement sync_result_read (written) = choice_read{SYNC_RESULT_COUNT}(written, 4
 
 (* A book's choices as its record holds them: its shelf, its cover's type, and the directions of its title and its
    author (title + 4 * author, as bnums has them); a choice this version does not know is its default here and is
-   counted, and what the record holds of it is kept by book_names_kept *)
+   counted, and what the record holds of it is kept by book_names_put. One whose name is lost with its group of the record
+   (the number beside a name is -1, which is no choice's) is its default too, as a lost number is, and is lost, not unknown *)
 #pub typedef book_choices = @{
   shelf = shelf, shelf_known = bool, cover = image_type, cover_known = bool,
-  directions = Int, directions_known = bool, not_known = int }
+  directions = Int, title_known = bool, author_known = bool, directions_known = bool, not_known = int,
+  shelf_lost = bool, cover_lost = bool, directions_lost = bool }
 
 (* The choice whose name (a length byte, then the name) is at position, or its number where the length is 0 or the names
    have ended. A book's record holds four: the shelf's, the cover's, the title's direction's and the author's *)
@@ -255,6 +257,9 @@ fn _cover_of (read: stored_choice(IMAGE_TYPE_COUNT)): @(image_type, bool) =
 fn _direction_of (read: stored_choice(TEXT_DIRECTION_COUNT)): @(Int, bool) =
   case+ read of ~Chosen(number) => @(number, true) | ~NotKnown(_) => @(0, false)
 
+(* Whether a choice's name is lost: none is there, and the number is the one beside a name *)
+fn _is_lost (written: !written_choice): bool = case+ written of WrittenNumber(number) => number = ~1 | _ => false
+
 (* 1 for a choice not known *)
 fn _unread (known: bool): int = if known then 0 else 1
 
@@ -267,15 +272,24 @@ implement book_choices_read (names, n, shelf_number, cover_number, directions) =
   val @(cover_written, cover_end) = named_or_number_at(names, n, shelf_end, cover_number)
   val @(title_written, title_end) = named_or_number_at(names, n, cover_end, title_number)
   val @(author_written, _) = named_or_number_at(names, n, title_end, author_number)
+  val shelf_lost = _is_lost(shelf_written)
+  val cover_lost = _is_lost(cover_written)
+  val title_lost = _is_lost(title_written)
+  val author_lost = _is_lost(author_written)
   val @(shelf, shelf_known) = _shelf_of(choice_beside_number(shelf_read(shelf_written), shelf_number, 4))
   val @(cover, cover_known) = _cover_of(choice_beside_number(image_type_read(cover_written), cover_number, 7))
   val @(title, title_known) = _direction_of(choice_beside_number(text_direction_read(title_written), title_number, 4))
   val @(author, author_known) = _direction_of(choice_beside_number(text_direction_read(author_written), author_number, 4))
+  val shelf_known = (if shelf_lost then true else shelf_known): bool
+  val cover_known = (if cover_lost then true else cover_known): bool
+  val title_known = (if title_lost then true else title_known): bool
+  val author_known = (if author_lost then true else author_known): bool
   val directions_known = (if title_known then author_known else false): bool
 in
   @{ shelf = shelf, shelf_known = shelf_known, cover = cover, cover_known = cover_known,
-     directions = title + 4 * author, directions_known = directions_known,
-     not_known = _unread(shelf_known) + _unread(cover_known) + _unread(directions_known) }
+     directions = title + 4 * author, title_known = title_known, author_known = author_known, directions_known = directions_known,
+     not_known = _unread(shelf_known) + _unread(cover_known) + _unread(directions_known),
+     shelf_lost = shelf_lost, cover_lost = cover_lost, directions_lost = (if title_lost then true else author_lost): bool }
 end
 
 (* The same where only numbers are stored (the library of before the records) *)
@@ -287,58 +301,90 @@ implement book_choices_of_numbers (shelf_number, cover_number, directions) = let
   val () = $A.free<byte>(names)
 in read end
 
-(* Which of a book's choices are as its record holds them, so their names stay there *)
-#pub typedef choices_unchanged = @{ shelf = bool, cover = bool, title = bool, author = bool }
+(* What a book's record is given for one of its choices: what it holds already, a name no table here has included, or
+   the choice's own name (keyword: stored choice) *)
+#pub datavtype name_written = NameStays | NameIs of (choice_name)
 
-fn _stays {which:nat} (which: int which, unchanged: choices_unchanged): bool =
-  if which = 0 then unchanged.shelf else if which = 1 then unchanged.cover
-  else if which = 2 then unchanged.title else if which = 3 then unchanged.author else true
+#pub vtypedef names_written = @{ shelf = name_written, cover = name_written, title = name_written, author = name_written }
 
-fun _name_kept {l,out_loc:agz}{n,out_size:nat}{from,stop,out_at:nat | from <= stop; stop <= n; out_at + stop - from <= out_size} .<stop - from>.
-  (names: !$A.arr(byte, l, n), from: int from, stop: int stop, out: !$A.arr(byte, out_loc, out_size), out_at: int out_at): int(out_at + stop - from) =
+(* fixture: a-choice-named-by-its-number *)
+(* A direction the app holds as its number, by its name *)
+#pub fn direction_named (direction: Int): name_written
+
+implement direction_named (direction) =
+  case+ text_direction_read(WrittenNumber(direction)) of
+  | ~Chosen(number) => NameIs(text_direction_name(text_direction_of_number(number)))
+  | ~NotKnown(_) => NameStays()
+
+fn _is_stay (written: !name_written): bool = case+ written of NameStays() => true | NameIs(_) => false
+
+fn _name_written_free (written: name_written): void = case+ written of ~NameStays() => () | ~NameIs(_) => ()
+
+(* The bytes of names from from to stop, onto out at out_at: where they end *)
+fun _bytes_kept {l,out_loc:agz}{size,out_size:nat}{from,stop,out_at:nat | from <= stop; stop <= size; out_at + stop - from <= out_size} .<stop - from>.
+  (names: !$A.arr(byte, l, size), from: int from, stop: int stop, out: !$A.arr(byte, out_loc, out_size), out_at: int out_at): int(out_at + stop - from) =
   if from >= stop then out_at
-  else let val () = $A.set<byte>(out, out_at, $A.get<byte>(names, from)) in _name_kept(names, from + 1, stop, out, out_at + 1) end
+  else let val () = $A.set<byte>(out, out_at, $A.get<byte>(names, from)) in _bytes_kept(names, from + 1, stop, out, out_at + 1) end
 
-(* The names from the which-th on, each that stays, and 0 (none) for each that does not, onto out: their end, and whether
-   there is a name in them *)
-fun _names_kept {l,out_loc:agz}{n:nat}{from,out_at,which:nat | from <= n; out_at <= from} .<n - from>.
-  (names: !$A.arr(byte, l, n), n: int n, from: int from, out: !$A.arr(byte, out_loc, n), out_at: int out_at, which: int which,
-   unchanged: choices_unchanged, any: bool): [kept:nat | kept <= n] @(int kept, bool) =
-  if from >= n then @(out_at, any)
-  else let
-    val name_len = $AR.low_byte(byte2int0($A.get<byte>(names, from)))
-    val stop = (if from + 1 + name_len > n then n else from + 1 + name_len): [stop:int | from < stop; stop <= n] int stop
-  in
-    if (if name_len > 0 then _stays(which, unchanged) else false) then let
-      val out_end = _name_kept(names, from, stop, out, out_at)
-    in _names_kept(names, n, stop, out, out_end, which + 1, unchanged, true) end
+(* The most bytes a book's four names take, each after its length *)
+#define NAMES_MOST 132
+
+(* The name at position of names, of n bytes, put onto out as written says, 0 where there is none: where the next stored
+   name is, and where this one ends in out. A stored name is at most CHOICE_NAME_MAX bytes, and is cut there *)
+fn _one_name_put {l,out_loc:agz}{size:nat}{n:nat | n <= size}{position:nat | position <= n}{out_at:nat | out_at + 33 <= NAMES_MOST}
+  (names: !$A.arr(byte, l, size), n: int n, position: int position, out: !$A.arr(byte, out_loc, NAMES_MOST), out_at: int out_at, written: name_written)
+  : [next,stop:nat | position <= next; next <= n; out_at < stop; stop <= out_at + 33] @(int next, int stop) = let
+  val next = (if position >= n then n
     else let
-      val () = $A.write_byte(out, out_at, 0)
-    in _names_kept(names, n, stop, out, out_at + 1, which + 1, unchanged, any) end
-  end
+      val end_at = position + 1 + $AR.low_byte(byte2int0($A.get<byte>(names, position)))
+    in if end_at > n then n else end_at end): [next:nat | position <= next; next <= n] int next
+in
+  case+ written of
+  | ~NameIs(name) => let val stop = choice_name_put(out, out_at, name) in @(next, stop) end
+  | ~NameStays() =>
+    if next <= position + 1 then let val () = $A.write_byte(out, out_at, 0) in @(next, out_at + 1) end
+    else let
+      val name_len = next - position - 1
+      val name_len = (if name_len > 32 then 32 else name_len): [len:pos | len <= 32; position + 1 + len <= n] int len
+      val () = $A.write_byte(out, out_at, name_len)
+      val stop = _bytes_kept(names, position + 1, position + 1 + name_len, out, out_at + 1)
+    in @(next, stop) end
+end
 
-(* What a book's record holds as names once the choices that are not unchanged are written by their numbers: names
-   itself when all are, and none when no name is left *)
-#pub fn book_names_kept {l:agz}{n:nat | n < 256} (names: $A.arr(byte, l, n + 1), n: int n, unchanged: choices_unchanged)
-  : [kept_loc:agz][kept:nat | kept < 256] @($A.arr(byte, kept_loc, kept + 1), int kept)
+(* What a book's record holds as names, names being what it holds now, once its choices are written as written says:
+   names itself when each stays. What follows the four is kept, where there is room for all of it *)
+#pub fn book_names_put {l:agz}{n:nat | n < 256} (names: $A.arr(byte, l, n + 1), n: int n, written: names_written)
+  : [put_loc:agz][put:nat | put < 256] @($A.arr(byte, put_loc, put + 1), int put)
 
-implement book_names_kept {l}{n} (names, n, unchanged) =
-  if n <= 0 then @(names, n)
-  else if (if unchanged.shelf then (if unchanged.cover then (if unchanged.title then unchanged.author else false) else false) else false) then @(names, n)
+implement book_names_put {l}{n} (names, n, written) = let
+  val @{ shelf = shelf, cover = cover, title = title, author = author } = written
+  val all_stay = (if _is_stay(shelf) then (if _is_stay(cover) then (if _is_stay(title) then _is_stay(author) else false) else false) else false): bool
+in
+  if all_stay then let
+    val () = _name_written_free(shelf)
+    val () = _name_written_free(cover)
+    val () = _name_written_free(title)
+    val () = _name_written_free(author)
+  in @(names, n) end
   else let
-    (* the byte past the names is 0, no name: one more is read, and dropped after *)
-    val out = $A.alloc<byte>(n + 1)
-    val @(written, any) = _names_kept(names, n + 1, 0, out, 0, 0, unchanged, false)
-    val () = $A.free<byte>(names)
-    val kept = (if any then (if written > 0 then written - 1 else 0) else 0): [kept:nat | kept <= n] int kept
-    val copy = $A.alloc<byte>(kept + 1)
-    val _ = _name_kept(out, 0, kept, copy, 0)
+    val out = $A.alloc<byte>(NAMES_MOST)
+    val @(cover_at, shelf_end) = _one_name_put(names, n, 0, out, 0, shelf)
+    val @(title_at, cover_end) = _one_name_put(names, n, cover_at, out, shelf_end, cover)
+    val @(author_at, title_end) = _one_name_put(names, n, title_at, out, cover_end, title)
+    val [rest_at:int, author_end:int] @(rest_at, author_end) = _one_name_put(names, n, author_at, out, title_end, author)
+    val rest_end = (if author_end + (n - rest_at) < 256 then n else rest_at): [rest_end:nat | rest_at <= rest_end; rest_end <= n; author_end + rest_end - rest_at < 256] int rest_end
+    val put = author_end + (rest_end - rest_at)
+    val copy = $A.alloc<byte>(put + 1)
+    val rest_onto = _bytes_kept(out, 0, author_end, copy, 0)
+    val _ = _bytes_kept(names, rest_at, rest_end, copy, rest_onto)
     val () = $A.free<byte>(out)
-  in @(copy, kept) end
+    val () = $A.free<byte>(names)
+  in @(copy, put) end
+end
 
 (* Where the forms with names are stored, and what keeps an older Quire off them (quire#1632, quire#1633, keyword: named
-   key). This version reads a name and does not write one yet. An app of before that knows no names: it would take a name's
-   bytes for numbers, or for nothing stored, and save over them. So a form with names is where that app refuses it, or where
+   key). An app of before that knows no names: it would take a name's bytes for numbers, or for nothing stored, and save over
+   them. So a form with names is where that app refuses it, or where
    it does not look.
 
    Refused, by a gate that app has. Each gate's value with names is 2, where it was 1, and this version reads both:
@@ -358,10 +404,10 @@ implement book_names_kept {l}{n} (names, n, unchanged) =
      a book's annotations                "annotations/<id>"   "QA4\n"           "a<id>"
      what is kept of a book not here     "unimported/<id>"    "QO2\n"           "o<id>"
 
-   A save that writes the form with names writes the key of names alone, and leaves the other as it was: the older app goes on
-   with what it last knew. This version, which writes the form of before names, writes and deletes neither where the form with
-   names is, nor a book's record or a sync file of 2, and says so (named_record.bats, keyword: newer form). These keys and
-   numbers never change *)
+   A save writes the key of names alone, and leaves the other as it was: the older app goes on with what it last knew, and
+   what it saves there is not read here. A record deleted is deleted under both, so that the older one does not stand in for
+   it. Where a later form than these is, a save and a delete leave it and the older one as they are, and say so
+   (named_record.bats, keyword: newer form). These keys and numbers never change *)
 #pub datavtype stored_record =
   | SettingsStored of () | DictionariesStored of () | SyncStoreStored of () | LastSyncStored of ()
   | AnnotationsStored of (int, int)  (* the book's id *)
@@ -574,7 +620,18 @@ fn test_a_book_s_names_not_known_are_counted (): bool =
   _book_reads("lent", "jpeg", "rtl", "auto", 0, 2, 14, 0, 2, 14, 1)
   && _book_reads("lent", "heif", "vertical", "auto", 0, 0, 0, 0, 0, 0, 3)
 fn test_a_book_s_numbers_not_known_are_counted (): bool =
-  _book_reads("", "", "", "", 4, 7, 16, 0, 0, 0, 3) && _book_reads("", "", "", "", ~1, ~1, ~1, 0, 0, 0, 3)
+  _book_reads("", "", "", "", 4, 7, 16, 0, 0, 0, 3)
+
+(* the group of the names gone from a record: each choice is its default and lost, and none is taken for unknown *)
+fn test_a_book_s_names_lost_are_defaults_and_lost (): bool = let
+  val @(names, _) = _four_names("", "", "", "")
+  val read = book_choices_read(names, 200, ~1, ~1, ~1)
+  val of_numbers = book_choices_read(names, 200, 0, 0, 0)
+  val () = $A.free<byte>(names)
+in
+  read.shelf_lost && read.cover_lost && read.directions_lost && read.not_known = 0 && shelf_number(read.shelf) = 0
+  && ~of_numbers.shelf_lost && ~of_numbers.cover_lost && ~of_numbers.directions_lost
+end
 
 fun _same_bytes {l,other_loc:agz}{n,m:nat}{count:nat | count <= n; count <= m}{i:nat | i <= count} .<count - i>.
   (bytes: !$A.arr(byte, l, n), other: !$A.arr(byte, other_loc, m), count: int count, i: int i): bool =
@@ -587,31 +644,56 @@ fun _bytes_onto {l,other_loc:agz}{n,m:nat}{count:nat | count <= n; count <= m}{i
   if i >= count then ()
   else let val () = $A.set<byte>(other, i, $A.get<byte>(bytes, i)) in _bytes_onto(bytes, other, count, i + 1) end
 
-(* Whether the names of a book, kept as unchanged says, are the wanted ones *)
-fn _kept_as (shelf: any_name, unchanged: choices_unchanged, wanted_shelf: any_name, wanted_cover: any_name): bool = let
-  val @(names, n) = _four_names(shelf, "jpeg", "", "")
+(* Whether the names of a book, put as written says, are the wanted ones *)
+fn _put_as (shelf: any_name, author: any_name, written: names_written, wanted_shelf: any_name, wanted_cover: any_name, wanted_title: any_name, wanted_author: any_name): bool = let
+  val @(names, n) = _four_names(shelf, "jpeg", "", author)
   val exact = $A.alloc<byte>(n + 1)
   val () = _bytes_onto(names, exact, n, 0)
   val () = $A.free<byte>(names)
-  val @(kept, kept_len) = book_names_kept(exact, n, unchanged)
-  val @(wanted, wanted_len) = _four_names(wanted_shelf, wanted_cover, "", "")
-  val same = (if kept_len <> wanted_len then false else _same_bytes(kept, wanted, kept_len, 0)): bool
-  val () = $A.free<byte>(kept)
+  val @(put, put_len) = book_names_put(exact, n, written)
+  val @(wanted, wanted_len) = _four_names(wanted_shelf, wanted_cover, wanted_title, wanted_author)
+  val same = (if put_len <> wanted_len then false else _same_bytes(put, wanted, put_len, 0)): bool
+  val () = $A.free<byte>(put)
   val () = $A.free<byte>(wanted)
 in same end
 
-fn test_a_book_s_names_stay_when_nothing_changed (): bool =
-  _kept_as("lent", @{ shelf = true, cover = true, title = true, author = true }, "lent", "jpeg")
-fn test_a_changed_shelf_s_name_goes_and_the_cover_s_stays (): bool =
-  _kept_as("lent", @{ shelf = false, cover = true, title = true, author = true }, "", "jpeg")
-fn test_no_name_is_left_when_every_choice_changed (): bool = let
-  val @(names, n) = _four_names("lent", "jpeg", "ltr", "rtl")
+fn test_a_book_s_names_stay_when_nothing_is_written (): bool =
+  _put_as("lent", "rtl", @{ shelf = NameStays(), cover = NameStays(), title = NameStays(), author = NameStays() }, "lent", "jpeg", "", "rtl")
+fn test_a_moved_book_s_shelf_is_written_by_name_and_the_others_stay (): bool =
+  _put_as("lent", "vertical", @{ shelf = NameIs(shelf_name(Trash())), cover = NameStays(), title = NameStays(), author = NameStays() }, "trash", "jpeg", "", "vertical")
+fn test_a_book_s_directions_are_written_by_name_and_its_shelf_stays (): bool =
+  _put_as("lent", "", @{ shelf = NameStays(), cover = NameStays(), title = direction_named(2), author = direction_named(0) }, "lent", "jpeg", "rtl", "unset")
+
+(* a book with no names yet, or one of before names, has four once each is written *)
+fn test_a_new_book_s_choices_are_all_names (): bool = let
+  val none = $A.alloc<byte>(1)
+  val @(put, put_len) = book_names_put(none, 0, @{ shelf = NameIs(shelf_name(Hidden())), cover = NameIs(image_type_name(NotAnImage())), title = direction_named(1), author = direction_named(3) })
+  val read = book_choices_read(put, put_len + 1, ~1, ~1, ~1)
+  val () = $A.free<byte>(put)
+in
+  shelf_number(read.shelf) = 1 && image_type_number(read.cover) = 0 && read.directions = 13 && read.not_known = 0
+end
+
+(* a direction no table has gives no name: what the record holds stays *)
+fn test_a_direction_not_known_is_not_named (): bool =
+  (case+ direction_named(4) of ~NameStays() => true | ~NameIs(_) => false)
+
+(* what a later version keeps after the four names stays *)
+fn test_what_follows_the_four_names_stays (): bool = let
+  val @(names, n) = _four_names("shelf", "", "", "")
   val exact = $A.alloc<byte>(n + 1)
   val () = _bytes_onto(names, exact, n, 0)
   val () = $A.free<byte>(names)
-  val @(kept, kept_len) = book_names_kept(exact, n, @{ shelf = false, cover = false, title = false, author = false })
-  val () = $A.free<byte>(kept)
-in kept_len = 0 end
+  (* the record's four are "shelf" and three of none, 9 bytes; a fifth of one byte follows them *)
+  val more = $A.alloc<byte>(n + 3)
+  val () = _bytes_onto(exact, more, n, 0)
+  val () = $A.free<byte>(exact)
+  val () = $A.write_byte(more, n, 1)
+  val () = $A.write_byte(more, n + 1, 120)
+  val @(put, put_len) = book_names_put(more, n + 2, @{ shelf = NameIs(shelf_name(Trash())), cover = NameStays(), title = NameStays(), author = NameStays() })
+  val last = (if put_len < 1 then 0 else byte2int0($A.get<byte>(put, put_len - 1))): int
+  val () = $A.free<byte>(put)
+in put_len = n + 2 && last = 120 end
 
 (* The keys and the files' numbers, written out here a second time so that none changes unseen *)
 

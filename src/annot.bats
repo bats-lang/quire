@@ -53,7 +53,7 @@ staload SP = "wasm.bats-packages.dev/bridge/src/speech.sats"
 #define TEXT_MAX 400
 #define NOTE_MAX 2000
 #define ANNOTATIONS_MAX 400
-#define STORED_MAX 2461
+#define STORED_MAX 2490
 (* A print page's label's most bytes (the reader's, from the book's
    page-list) *)
 #define LABEL_MAX 16
@@ -416,19 +416,20 @@ fun _insert {count:nat}{text_loc,note_loc,label_loc:agz}{text_len:nat | text_len
         _insert(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest))
 
 (* ============================================================
-   Storage: the book's key 'a' and its id
+   Storage: the book's key, "annotations/" and its id
    ============================================================ *)
 
-(* "QA3\n", the deletions' count (i32) and each deletion (its id's
-   halves and when, 3 x i32), then each annotation: its nine numbers
-   (i32), its text (u16 length, bytes), its note (u16 length, bytes)
-   and its print page's label (u8 length, bytes): at most STORED_MAX
-   bytes. "QA2" (written before annotations were dated and deletions
-   kept) has no deletions and eight numbers, without when it last
-   changed (it changed when it was made); "QA1" (before print pages
-   were kept) is QA2 without the label. "QA4" is QA3 with each kind's
-   name (u8 length, bytes) for its number: read, not yet written
-   (keyword: stored choice) *)
+(* "QA4\n", the deletions' count (i32) and each deletion (its id's
+   halves and when, 3 x i32), then each annotation: its kind's name (u8
+   length, bytes; keyword: stored choice), its eight numbers (i32), its
+   text (u16 length, bytes), its note (u16 length, bytes) and its print
+   page's label (u8 length, bytes): at most STORED_MAX bytes. "QA3" has
+   the kind's number (i32) for its name; "QA2" (written before
+   annotations were dated and deletions kept) is QA3 with no deletions
+   and without when each last changed (it changed when it was made);
+   "QA1" (before print pages were kept) is QA2 without the label. "QA4" is
+   under a key of its own, where a Quire of before names does not look: it
+   shows the annotations it last saved (keyword: named key) *)
 
 fun _put_bytes {source_loc,out_loc:agz}{arena:addr}{source_size:pos}{count:nat | count <= source_size}{out_size:nat}{position:nat | position + count <= out_size}{j:nat | j <= count} .<count - j>.
   (source: !$A.arr(byte, source_loc, source_size), count: int count, out: !$A.arrx(byte, out_loc, out_size, arena), position: int position, j: int j): void =
@@ -442,20 +443,20 @@ fun _serialize {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | position + S
   case+ annotations of
   | annotations_nil() => position
   | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) => let
-      val () = $A.write_i32(out, position, annotation_kind_number(kind))
-      val () = $A.write_i32(out, position + 4, chapter)
-      val () = $A.write_i32(out, position + 8, start_node)
-      val () = $A.write_i32(out, position + 12, start_offset)
-      val () = $A.write_i32(out, position + 16, end_node)
-      val () = $A.write_i32(out, position + 20, end_offset)
-      val () = $A.write_i32(out, position + 24, page)
-      val () = $A.write_i32(out, position + 28, made_at)
-      val () = $A.write_i32(out, position + 32, modified)
-      val () = $A.write_u16le(out, position + 36, text_len)
-      val () = _put_bytes(text, text_len, out, position + 38, 0)
-      val () = $A.write_u16le(out, position + 38 + text_len, note_len)
-      val () = _put_bytes(note, note_len, out, position + 40 + text_len, 0)
-      val label_at = position + 40 + text_len + note_len
+      val numbers_at = choice_name_put(out, position, annotation_kind_name(kind))
+      val () = $A.write_i32(out, numbers_at, chapter)
+      val () = $A.write_i32(out, numbers_at + 4, start_node)
+      val () = $A.write_i32(out, numbers_at + 8, start_offset)
+      val () = $A.write_i32(out, numbers_at + 12, end_node)
+      val () = $A.write_i32(out, numbers_at + 16, end_offset)
+      val () = $A.write_i32(out, numbers_at + 20, page)
+      val () = $A.write_i32(out, numbers_at + 24, made_at)
+      val () = $A.write_i32(out, numbers_at + 28, modified)
+      val () = $A.write_u16le(out, numbers_at + 32, text_len)
+      val () = _put_bytes(text, text_len, out, numbers_at + 34, 0)
+      val () = $A.write_u16le(out, numbers_at + 34 + text_len, note_len)
+      val () = _put_bytes(note, note_len, out, numbers_at + 36 + text_len, 0)
+      val label_at = numbers_at + 36 + text_len + note_len
       val () = $A.write_byte(out, label_at, label_len)
       val () = _put_bytes(label, label_len, out, label_at + 1, 0)
       val next = _serialize(out, label_at + 1 + label_len, rest)
@@ -657,7 +658,7 @@ in
   case+ piece_new(piece_size) of
   | ~NoPiece() => _tombs_free(kept)
   | ~Piece(owner, out) => let
-      val () = $A.write_text(out, 0, $A.text_lit("QA3"), 3)
+      val () = $A.write_text(out, 0, $A.text_lit("QA4"), 3)
       val () = $A.write_byte(out, 3, 10)
       val () = $A.write_i32(out, 4, kept_count)
       val () = _serialize_tombs(out, 8, kept, kept_count)

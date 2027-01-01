@@ -139,7 +139,7 @@ for (const kind of kinds) {
       // the file holds what the reader made
       const before = filed(kept, server, d);
       expect(before).toMatchObject({ chapter: 3, done: 1 });
-      expect(before.shelf, 'moved to Hidden').toBeGreaterThan(0);
+      expect(before.shelf, 'moved to Hidden').toBe('hidden');
       const records = await store(d.page);
       const key = Object.keys(records).find(one => one.startsWith('library/book/'));
       const id = key.slice('library/book/'.length);
@@ -178,9 +178,9 @@ for (const kind of kinds) {
     const records = await store(d.page);
     const bookKeyFound = Object.keys(records).find(one => one.startsWith('library/book/'));
     const id = bookKeyFound.slice('library/book/'.length);
-    // the notes are the book's "a" key: a bookmark made in chapter 2
-    expect(records[`a${id}`], 'the book has a record of its notes').toBeDefined();
-    await put(d.page, `a${id}`, null);
+    // the notes are the book's "annotations/<id>" key: a bookmark made in chapter 2
+    expect(records[`annotations/${id}`], 'the book has a record of its notes').toBeDefined();
+    await put(d.page, `annotations/${id}`, null);
     await reopened(d);
     await expectRestored(d);
     expect(unexpected(d)).toEqual([]);

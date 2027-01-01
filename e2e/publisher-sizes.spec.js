@@ -277,7 +277,7 @@ test('the switch is kept across a relaunch, in the backup, and is reset with the
   await toLibrary(page);
   await librarySettings(page);
   const backup = await exportedBackup(page);
-  expect(JSON.parse(backup).settings.publisherSizes).toBe(1);
+  expect(JSON.parse(backup).settings.publisherSizes).toBe('as-published');
   const path = rawFile('quire-backup.json', backup);
   await settingsButton(page, 'Back').click();
   // reset with the settings, and brought back by Undo
@@ -302,6 +302,6 @@ test('the switch is kept across a relaunch, in the backup, and is reset with the
   await dialog(page, 'Backup restored').getByRole('button', { name: 'Done' }).click();
   await openBook(page, sizeBooks.absolute.opts.title);
   await expect.poll(() => body(page)).toBe(12);
-  expect(JSON.parse(readFileSync(path, 'utf8')).settings.publisherSizes).toBe(1);
+  expect(JSON.parse(readFileSync(path, 'utf8')).settings.publisherSizes).toBe('as-published');
   expect(errors).toEqual([]);
 });

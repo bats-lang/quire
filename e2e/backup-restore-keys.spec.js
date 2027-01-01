@@ -7,6 +7,7 @@ import {
   start, epubFile, rawFile, importFiles, cards, dialog, openBook, chapters, place, toLibrary, selectText, selectionPick,
   librarySettings, settingsButton, restoreInput, exportedBackup, emptyTrash,
 } from './helpers.js';
+import { NAMES } from './stored-names.js';
 
 async function exportBackup(page) {
   await librarySettings(page);
@@ -26,11 +27,13 @@ async function restoreBackup(page, backup) {
 // Other values a member of the writer's may take, by the type of the one it
 // wrote: a reader refuses a number out of its range or off its step, so a
 // number has a neighbour on each side, near and a step of 25 away
-function otherValues(value) {
+function otherValues(key, value) {
   if (typeof value === 'boolean') return [!value];
   if (typeof value === 'number') return [value + 1, value - 1, value + 25, value - 25];
   // the brightness, when it is the system's own
   if (value === 'system') return [50];
+  // a choice, by its name (keyword: stored choice): the others there are
+  if (typeof value === 'string') return (NAMES[key] ?? []).filter(name => name !== value);
   // the voices, by language
   if (value && typeof value === 'object' && !Array.isArray(value)) return [{ ...value, en: 'Narrator' }];
   return [];
@@ -41,7 +44,7 @@ async function writtenSettings(page) {
   await importFiles(page, [epubFile({ title: 'Keys Kept', author: 'A' })], 1);
   const written = await exportBackup(page);
   const keys = Object.keys(written.settings);
-  const candidates = Object.fromEntries(keys.map(key => [key, otherValues(written.settings[key])]));
+  const candidates = Object.fromEntries(keys.map(key => [key, otherValues(key, written.settings[key])]));
   expect(keys.filter(key => candidates[key].length === 0), 'keys whose value this test cannot change').toEqual([]);
   return { written, keys, candidates, rounds: Math.max(...keys.map(key => candidates[key].length)) };
 }
@@ -113,6 +116,8 @@ test('every book key a backup writes is restored, with the collections and the r
   const STAMPED_BY_IMPORT = ['added'];
   const changed = Object.fromEntries(Object.entries(book).filter(([key, value]) => typeof value === 'number' && !NOT_RESTORED.includes(key))
     .map(([key, value]) => [key, key.endsWith('Modified') ? later : STAMPED_BY_IMPORT.includes(key) ? value - 1440 : value + 1]));
+  // and another shelf than the library's
+  changed.shelf = 'hidden';
   const day = Math.floor(later / 86400000) - 3;
   const backup = { ...written, readingLog: [[day, 7]], collections: ['Poetry'], books: [{ ...book, ...changed, collections: [0] }] };
 

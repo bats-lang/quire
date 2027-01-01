@@ -104,33 +104,30 @@ test('annotations and settings that cannot be read are offered with their detail
   // settings stored, for the read below to fail: in the app a key never written has no file, so its read finds none (quire#1458)
   await openSettings(page);
   await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
-  await expect.poll(async () => 'set' in await store(page)).toBe(true);
+  await expect.poll(async () => 'settings' in await store(page)).toBe(true);
   await page.keyboard.press('Escape');
   await toLibrary(page);
   await failReads(page, 'annotations');
   await reload(page);
   await openBook(page, 'Notice Details');
   await expectDetails(page, ['Failure: AnnotationsNotRead'], true);
-  await failReads(page, 'set');
+  await failReads(page, 'settings');
   await reload(page);
   await expectDetails(page, ['Failure: SettingsNotRead']);
   if (test.info().project.name !== 'android') return;
   // in the app, a settings file that holds nothing (FileEmpty) is a settings record that cannot be read
-  await failReads(page, 'set-empty');
+  await failReads(page, 'settings-empty');
   await reload(page);
   await expectDetails(page, ['Failure: SettingsNotRead']);
 });
 
-test('a record that a newer Quire keeps under a key of its own is offered with its details as a save leaves it', async ({ page, context }) => {
+test('a record of a newer Quire\'s form is offered with its details as a save leaves it', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await start(page);
   await readBook(page, { title: 'Notice Details', author: 'Detail Tests', rawChapters: chapters(2) });
-  // from the library: a reload in the reader opens the book again, and no card is shown
-  await toLibrary(page);
-  const newer = [...new TextEncoder().encode(JSON.stringify({ size: 20 }))];
-  await put(page, 'settings', newer);
-  await reload(page);
-  await openBook(page, 'Notice Details');
+  // written by another tab as this one is open
+  const newer = [...new TextEncoder().encode('QSET3')];
+  await put(page, 'settings', newer, { appRuns: true });
   await openSettings(page);
   await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
   await expect(alert(page)).toContainText('Reopen Quire to get the newer one, or update it.');
