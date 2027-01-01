@@ -377,8 +377,9 @@ test('no journal replay fails when another tab has replayed the journal: the col
   await expect.poll(() => page.evaluate(() => typeof window.releaseJournal), { message: 'the replay reads the journal' }).toBe('function');
   await removeJournal(page);
   await page.evaluate(() => { window.__deviceFilesHold = undefined; window.releaseJournal(); });
-  await goldKept(page);
+  await writesDone(page);
   await expect(alert(page)).toBeHidden();
+  await goldKept(page);
 });
 
 test('when a journal replay fails the collection renamed is told as not saved, and the next save keeps it (#1667)', async ({ page }, testInfo) => {
