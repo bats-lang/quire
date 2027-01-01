@@ -92,7 +92,7 @@ fn _round_trip_available (): bool =
    the user name and the password. Android (the app): the Google account
    on the device, its address kept for the screen; the file is in its
    Drive's app data folder (drive.bats), read and written with an
-   access token kept on this device (_token, _google_token_save) *)
+   access token kept on this device (_token, _google_token_stored) *)
 datavtype store =
   | NoStore of ()
   | {url_loc,user_loc,password_loc:agz}{url_len:pos | url_len <= URL_MAX}{user_len:nat | user_len <= USER_MAX}{password_len:nat | password_len <= PASSWORD_MAX}
@@ -280,8 +280,73 @@ fun _put_bytes {source_loc,out_loc:agz}{owner:addr}{source_size:nat}{count:nat |
     val () = $A.write_byte(out, position + j, $AR.low_byte(byte2int0($A.get<byte>(source, j))))
   in _put_bytes(source, count, out, position, j + 1) end
 
-(* The choice of the store of kind, under "sync-store" *)
-fn _choice_save (kind: store_kind): void = let
+(* The access token for the Android store's account (Dropbox's store
+   holds its own here), kept on this device (_google_token_stored) so the
+   syncs the app makes by itself go on after it is opened again, and
+   forgotten when Drive refuses it (it lasts about an hour). In the app
+   (#321) a sync gets one with nothing shown (Play services'
+   AuthorizationClient, bridge's google_authorization_for_scopes) once
+   the reader has granted access, and Use Android and Sync now may show
+   Google's consent (google_authorize_scopes); only a grant taken back
+   pauses sync (SignInAgain) until Sync now. In a browser it is asked
+   for only when the reader acts (Use Android, Sync now): Google
+   Identity Services opens a window, which a page may do only at a tap,
+   so with none sync is paused until Sync now (#304) *)
+datavtype token_cell =
+  | NoToken of ()
+  | {l:agz}{token_len:pos | token_len <= TOKEN_MAX} Token of ($A.arr(byte, l, TOKEN_MAX), int token_len)
+
+fn _token_free (cell: token_cell): void =
+  case+ cell of
+  | ~NoToken() => ()
+  | ~Token(token, _) => $A.free<byte>(token)
+
+val _token = ref<token_cell>(NoToken())
+
+fn _token_swap (cell: token_cell): token_cell = let
+  var previous: token_cell = cell
+  val () = ref_exch_elt<token_cell>(_token, previous)
+in previous end
+
+(* The deletes of the credentials of the stores but kept's *)
+fn _others_forgotten (kept: store_kind): [size:nat | size <= 60] beside_keys(size) = let
+  val kept_number = store_kind_number(kept)
+  val keys = BesideNil()
+  val keys = (if kept_number = store_kind_number(WebDavKind()) then keys else BesideKeyDeleted(_webdav_key(), 11, keys))
+    : [size:nat | size <= 14] beside_keys(size)
+  val keys = (if kept_number = store_kind_number(AndroidKind()) then keys else BesideKeyDeleted(_android_key(), 12, keys))
+    : [size:nat | size <= 29] beside_keys(size)
+  val keys = (if kept_number = store_kind_number(DropboxKind()) then keys else BesideKeyDeleted(_dropbox_key(), 12, keys))
+    : [size:nat | size <= 44] beside_keys(size)
+in if kept_number = store_kind_number(FastmailKind()) then keys else BesideKeyDeleted(_fastmail_key(), 13, keys) end
+
+(* keys, and the delete of the Google store's token *)
+fn _with_token_forgotten {size:nat} (keys: beside_keys(size)): beside_keys(size + 20) = BesideKeyDeleted(_google_token_key(), 17, keys)
+
+(* keys, and the Google store's token as it is held: "QS1\n", then the token (a u16 length and its bytes), under
+   "sync-google-token"; its delete, when none is *)
+fn _with_token_held {size:nat} (keys: beside_keys(size)): [after:pos | after <= size + 4126] beside_keys(after) =
+  case+ _token_swap(NoToken()) of
+  | ~NoToken() => _with_token_forgotten(keys)
+  | ~Token(token, token_len) => let
+      val record = $A.alloc<byte>(6 + TOKEN_MAX)
+      val () = $A.write_text(record, 0, $A.text_lit("QS1"), 3)
+      val () = $A.write_byte(record, 3, 10)
+      val () = $A.write_u16le(record, 4, token_len)
+      val () = _put_bytes(token, token_len, record, 6, 0)
+      val () = _token_free(_token_swap(Token(token, token_len)))
+    in BesideKeyPut(_google_token_key(), 17, record, 6 + token_len, keys) end
+
+(* The Google store's token kept as it is held, or forgotten where it is kept when none is. Only while that store is the one
+   chosen: one asked for to choose it is kept with the choice (_store_save) *)
+fn _google_token_stored (): void =
+  if _is_android() then stored_beside_change(SyncStoreStored(), _with_token_held(BesideNil())) else ()
+
+(* The choice of the store of kind, under "sync-store", and its credentials: keys, every other store's deleted in them. They
+   are one change (keyword: unkept change), so a store is never chosen without its credentials, and one that was not kept,
+   sent again, leaves none of a store turned off before it. Where a newer Quire's choice is, the credentials are left with it
+   (keyword: newer form): they may be the ones it syncs with *)
+fn _choice_save {size:nat | size <= 8192} (kind: store_kind, keys: beside_keys(size)): void = let
   val choice = $A.alloc<byte>(37)
   val () = $A.write_text(choice, 0, $A.text_lit("QS3"), 3)
   val () = $A.write_byte(choice, 3, 10)
@@ -289,7 +354,7 @@ fn _choice_save (kind: store_kind): void = let
   val () = !_store_not_known := false
   val @(choice_frozen, choice_bytes) = $A.freeze<byte>(choice)
   val @(used, rest) = $A.borrow_split<byte>(choice_frozen, choice_bytes, choice_len)
-  val () = stored_record_put(SyncStoreStored(), used, choice_len)
+  val () = stored_record_put_whole(SyncStoreStored(), used, choice_len, keys)
   val choice_bytes = $A.borrow_join<byte>(choice_frozen, used, rest)
 in release_bytes(choice_frozen, choice_bytes) end
 
@@ -312,14 +377,8 @@ fn _store_save (): void =
       val () = _put_bytes(user, user_len, record, 6, 0)
       val () = $A.write_u16le(record, 6 + user_len, password_len)
       val () = _put_bytes(password, password_len, record, 8 + user_len, 0)
-      val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-      val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, record_len)
-      val @(key_frozen, key_bytes) = $A.freeze<byte>(_fastmail_key())
-      val () = kv_save_checked($KV.kv_put(key_bytes, 13, used, record_len))
-      val () = release_bytes(key_frozen, key_bytes)
-      val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
-      val () = release_bytes(record_frozen, record_bytes)
-      val () = _choice_save(FastmailKind())
+      val keys = BesideKeyPut(_fastmail_key(), 13, record, record_len, _others_forgotten(FastmailKind()))
+      val () = _choice_save(FastmailKind(), _with_token_forgotten(keys))
     in _store_free(_store_swap(_store, Fastmail(user, user_len, password, password_len))) end
   | ~Dropbox(refresh, refresh_len) => let
       val record = $A.alloc<byte>(6 + REFRESH_MAX)
@@ -327,14 +386,8 @@ fn _store_save (): void =
       val () = $A.write_byte(record, 3, 10)
       val () = $A.write_u16le(record, 4, refresh_len)
       val () = _put_bytes(refresh, refresh_len, record, 6, 0)
-      val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-      val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, 6 + refresh_len)
-      val @(key_frozen, key_bytes) = $A.freeze<byte>(_dropbox_key())
-      val () = kv_save_checked($KV.kv_put(key_bytes, 12, used, 6 + refresh_len))
-      val () = release_bytes(key_frozen, key_bytes)
-      val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
-      val () = release_bytes(record_frozen, record_bytes)
-      val () = _choice_save(DropboxKind())
+      val keys = BesideKeyPut(_dropbox_key(), 12, record, 6 + refresh_len, _others_forgotten(DropboxKind()))
+      val () = _choice_save(DropboxKind(), _with_token_forgotten(keys))
     in _store_free(_store_swap(_store, Dropbox(refresh, refresh_len))) end
   | ~Android(account, account_len) => let
       val record = $A.alloc<byte>(6 + ACCOUNT_MAX)
@@ -342,14 +395,8 @@ fn _store_save (): void =
       val () = $A.write_byte(record, 3, 10)
       val () = $A.write_u16le(record, 4, account_len)
       val () = _put_bytes(account, account_len, record, 6, 0)
-      val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-      val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, 6 + account_len)
-      val @(key_frozen, key_bytes) = $A.freeze<byte>(_android_key())
-      val () = kv_save_checked($KV.kv_put(key_bytes, 12, used, 6 + account_len))
-      val () = release_bytes(key_frozen, key_bytes)
-      val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
-      val () = release_bytes(record_frozen, record_bytes)
-      val () = _choice_save(AndroidKind())
+      val keys = BesideKeyPut(_android_key(), 12, record, 6 + account_len, _others_forgotten(AndroidKind()))
+      val () = _choice_save(AndroidKind(), _with_token_held(keys))
     in _store_free(_store_swap(_store, Android(account, account_len))) end
   | ~WebDav(url, url_len, user, user_len, password, password_len) => let
       val record_len = 10 + url_len + user_len + password_len
@@ -362,36 +409,14 @@ fn _store_save (): void =
       val () = _put_bytes(user, user_len, record, 8 + url_len, 0)
       val () = $A.write_u16le(record, 8 + url_len + user_len, password_len)
       val () = _put_bytes(password, password_len, record, 10 + url_len + user_len, 0)
-      val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-      val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, record_len)
-      val @(key_frozen, key_bytes) = $A.freeze<byte>(_webdav_key())
-      val () = kv_save_checked($KV.kv_put(key_bytes, 11, used, record_len))
-      val () = release_bytes(key_frozen, key_bytes)
-      val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
-      val () = release_bytes(record_frozen, record_bytes)
-      val () = _choice_save(WebDavKind())
+      val keys = BesideKeyPut(_webdav_key(), 11, record, record_len, _others_forgotten(WebDavKind()))
+      val () = _choice_save(WebDavKind(), _with_token_forgotten(keys))
     in _store_free(_store_swap(_store, WebDav(url, url_len, user, user_len, password, password_len))) end
 
-(* No store chosen, and every store's credentials forgotten *)
-fn _store_forget (): void = let
-  (* checked as a save: a delete that failed would bring the store
-     back next run, with the credentials the reader asked to forget *)
-  val () = record_change_end(stored_record_delete(SyncStoreStored()))
-  val @(webdav_frozen, webdav_bytes) = $A.freeze<byte>(_webdav_key())
-  val () = kv_save_checked($KV.kv_delete(webdav_bytes, 11))
-  val () = release_bytes(webdav_frozen, webdav_bytes)
-  val @(android_frozen, android_bytes) = $A.freeze<byte>(_android_key())
-  val () = kv_save_checked($KV.kv_delete(android_bytes, 12))
-  val () = release_bytes(android_frozen, android_bytes)
-  val @(dropbox_frozen, dropbox_bytes) = $A.freeze<byte>(_dropbox_key())
-  val () = kv_save_checked($KV.kv_delete(dropbox_bytes, 12))
-  val () = release_bytes(dropbox_frozen, dropbox_bytes)
-  val @(fastmail_frozen, fastmail_bytes) = $A.freeze<byte>(_fastmail_key())
-  val () = kv_save_checked($KV.kv_delete(fastmail_bytes, 13))
-  val () = release_bytes(fastmail_frozen, fastmail_bytes)
-  val @(google_frozen, google_bytes) = $A.freeze<byte>(_google_token_key())
-  val () = kv_save_checked($KV.kv_delete(google_bytes, 17))
-in release_bytes(google_frozen, google_bytes) end
+(* No store chosen, and every store's credentials forgotten, as one change: one not kept is said, and sent again with the
+   credentials in it, so none stays on the device with no store shown to turn off (keyword: unkept change) *)
+fn _store_forget (): void =
+  record_change_end(stored_record_delete_whole(SyncStoreStored(), _with_token_forgotten(_others_forgotten(NoStoreKind()))))
 
 (* "QS2\n", this device's number, the last sync's minute and status (3 x i32), then its result's name (u8 length,
    bytes; keyword: stored choice), under "sync-last". "QS1\n", of before names, has the number, the minute, the
@@ -1578,34 +1603,6 @@ fn _fastmail_read (): $P.promise(read_answer, $P.Chained) =
       end
     | read => $P.ret<read_answer>(read))
 
-(* The access token for the Android store's account (Dropbox's store
-   holds its own here), kept on this device (_google_token_save) so the
-   syncs the app makes by itself go on after it is opened again, and
-   forgotten when Drive refuses it (it lasts about an hour). In the app
-   (#321) a sync gets one with nothing shown (Play services'
-   AuthorizationClient, bridge's google_authorization_for_scopes) once
-   the reader has granted access, and Use Android and Sync now may show
-   Google's consent (google_authorize_scopes); only a grant taken back
-   pauses sync (SignInAgain) until Sync now. In a browser it is asked
-   for only when the reader acts (Use Android, Sync now): Google
-   Identity Services opens a window, which a page may do only at a tap,
-   so with none sync is paused until Sync now (#304) *)
-datavtype token_cell =
-  | NoToken of ()
-  | {l:agz}{token_len:pos | token_len <= TOKEN_MAX} Token of ($A.arr(byte, l, TOKEN_MAX), int token_len)
-
-fn _token_free (cell: token_cell): void =
-  case+ cell of
-  | ~NoToken() => ()
-  | ~Token(token, _) => $A.free<byte>(token)
-
-val _token = ref<token_cell>(NoToken())
-
-fn _token_swap (cell: token_cell): token_cell = let
-  var previous: token_cell = cell
-  val () = ref_exch_elt<token_cell>(_token, previous)
-in previous end
-
 (* Whether a token is held *)
 fn _token_held (): bool = let
   val held = _token_swap(NoToken())
@@ -1613,29 +1610,10 @@ fn _token_held (): bool = let
   val () = _token_free(_token_swap(held))
 in have end
 
-(* The Google store's token kept: "QS1\n", then the token (a u16 length
-   and its bytes), under "sync-google-token" *)
-fn _google_token_save {l:agz}{token_len:pos | token_len <= TOKEN_MAX}
-  (token: !$A.arr(byte, l, TOKEN_MAX), token_len: int token_len): void = let
-  val record = $A.alloc<byte>(6 + TOKEN_MAX)
-  val () = $A.write_text(record, 0, $A.text_lit("QS1"), 3)
-  val () = $A.write_byte(record, 3, 10)
-  val () = $A.write_u16le(record, 4, token_len)
-  val () = _put_bytes(token, token_len, record, 6, 0)
-  val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-  val @(used, rest) = $A.borrow_split<byte>(record_frozen, record_bytes, 6 + token_len)
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(_google_token_key())
-  val () = kv_save_checked($KV.kv_put(key_bytes, 17, used, 6 + token_len))
-  val () = release_bytes(key_frozen, key_bytes)
-  val record_bytes = $A.borrow_join<byte>(record_frozen, used, rest)
-in release_bytes(record_frozen, record_bytes) end
-
 (* The Google store's token forgotten, here and where it is kept *)
 fn _google_token_forget (): void = let
   val () = _token_free(_token_swap(NoToken()))
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(_google_token_key())
-  val () = kv_save_checked($KV.kv_delete(key_bytes, 17))
-in release_bytes(key_frozen, key_bytes) end
+in _google_token_stored() end
 
 (* The Google store's token kept in record[0, n) (checked here, once) *)
 fn _google_token_of_record {l:agz}{n:nat} (record: !$A.arr(byte, l, n), n: int n): token_cell =
@@ -1688,8 +1666,8 @@ fn _token_keep {n:pos} (blob: $BD.dblob(n)): bool = let
 in
   if token_len <= 0 then let val () = $A.free<byte>(token) in false end
   else let
-    val () = _google_token_save(token, token_len)
     val () = _token_free(_token_swap(Token(token, token_len)))
+    val () = _google_token_stored()
   in true end
 end
 
@@ -1702,8 +1680,8 @@ in
     val @(frozen, borrowed) = $A.freeze<byte>(bytes)
     val () = $A.write_borrow(out, 0, borrowed, n)
     val () = release_bytes(frozen, borrowed)
-    val () = _google_token_save(out, n)
     val () = _token_free(_token_swap(Token(out, n)))
+    val () = _google_token_stored()
   in true end
 end
 
@@ -4521,13 +4499,11 @@ in
   end
 end
 
-(* A token held for an Undo, put back: here and where it is kept *)
+(* A token held for an Undo, put back here: the store's save keeps it (_store_save) *)
 fn _token_restored (held: token_cell): void =
   case+ held of
   | ~NoToken() => ()
-  | ~Token(token, token_len) => let
-      val () = _google_token_save(token, token_len)
-    in _token_free(_token_swap(Token(token, token_len))) end
+  | ~Token(token, token_len) => _token_free(_token_swap(Token(token, token_len)))
 
 val _revoke_number = ref<int>(0)
 
@@ -4623,8 +4599,8 @@ in
         case+ how of
         | Undone() => let
             val () = _store_free(_store_swap(_store, _store_swap(_store_off, NoStore())))
-            val () = _store_save()
             val () = _token_restored(held)
+            val () = _store_save()
           in
             if layer_is_open(LSync()) then let
               val () = _fields_show()
