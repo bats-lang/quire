@@ -8,7 +8,7 @@
 // (`hold`, in e2e/sync-stores.js) is one the test settles late, which the
 // app drops.
 
-import { test, expect, clientsServed } from './fixtures.js';
+import { test, expect, clientsServed, deviceFilesPlayed } from './fixtures.js';
 import { epubFile, importFiles, chapters, dialog, librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, pauseClock, reload } from './helpers.js';
 import { drive, CLIENT, SCOPE, capacitorPlayed } from './sync-stores.js';
 import { storeKeys } from './legacy-library.js';
@@ -16,6 +16,7 @@ import { storeKeys } from './legacy-library.js';
 async function device(browser, server) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
   const { google } = await capacitorPlayed(context, { mode: 'consent', token: server.token });
+  await deviceFilesPlayed(context);
   await context.route('https://www.googleapis.com/**', server.handle);
   await context.route('https://oauth2.googleapis.com/revoke', server.revoke);
   await clientsServed(context, { googleWebClient: CLIENT });

@@ -2174,9 +2174,29 @@ implement reader_annot_cfi_complete () = _annot_cfi_from(annot_count(), book_ser
    (the first after after that holds one), each from its chapter's text taken again: a chapter whose text is not had is passed (its imports are kept as not found when
    the import ends), and a book closed or another opened meanwhile (the annotations' session) ends it (quire#904, keyword:
    cfi-import) *)
-fn _annot_import_if {chapter:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
-  (session: int, chapter: int chapter, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n): void =
-  if annot_session_current(session) then annot_import_resolve(chapter, data, bytes, nodes, size) else ()
+(* The held text of a chapter's import given back *)
+fn _annot_import_slices_end {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
+  (frozen: $A.cfrozen(l, n, 2, cs), cells: $A.cborrow(l, n, cs), text_view: $A.borrow(byte, l, n), nodes: $X.xml_node_list(n, tree_size), owner: text_owner(l, n))
+  : $P.promise(int, $P.Chained) = let
+  val () = $X.free_nodes(nodes)
+  val () = $A.cborrow_view_drop(frozen, text_view)
+  val () = $A.cborrow_drop(frozen, cells)
+  val () = text_give_back(owner, $A.barr_thaw(frozen))
+in $P.ret<int>(0) end
+
+(* The pending imports of the chapter whose text is held resolved a slice at a time, the timer between the slices so that the page answers
+   between them (quire#1660, keyword: import-slice); the text is given back when the chapter has none left, the session is over, or the
+   slices are spent: each slice resolves one pending import at least, so the count of pending imports (annot_import_count) is enough fuel *)
+fun _annot_import_slices {chapter:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}{fuel:nat} .<fuel>.
+  (fuel: int fuel, session: int, chapter: int chapter, frozen: $A.cfrozen(l, n, 2, cs), cells: $A.cborrow(l, n, cs), text_view: $A.borrow(byte, l, n),
+   nodes: $X.xml_node_list(n, tree_size), owner: text_owner(l, n), size: int n): $P.promise(int, $P.Chained) = let
+  val more = (if annot_session_current(session) then annot_import_resolve_some(chapter, text_view, cells, nodes, size) else false): bool
+in
+  if more then
+    (if fuel <= 0 then _annot_import_slices_end(frozen, cells, text_view, nodes, owner)
+    else $P.and_then<Int><int>($P.vow($TM.timer_set(0)), llam(_) => _annot_import_slices(fuel - 1, session, chapter, frozen, cells, text_view, nodes, owner, size)))
+  else _annot_import_slices_end(frozen, cells, text_view, nodes, owner)
+end
 
 (* fuel: the chapters that may still be taken. Each step takes a chapter that holds one pending import at least, after the one
    before, so the count of pending imports (annot_import_count) is enough fuel for every chapter that holds one *)
@@ -2186,7 +2206,8 @@ fun _annot_import_from {fuel:nat} .<fuel>. (fuel: int fuel, serial: int, session
   else let
     val next = annot_import_chapter_after(after)
   in
-    if next < 0 then $P.ret<int>(0)
+    (* the page answers between the last slice and the end, which lists and marks what was imported (keyword: import-slice) *)
+    if next < 0 then $P.and_then<Int><int>($P.vow($TM.timer_set(0)), llam(_) => $P.ret<int>(0))
     else (case+ book_chapter_get(serial, next) of
       | ~ChaptersUnknown() => $P.ret<int>(0)
       | ~ChapterNone(_) => _annot_import_from(fuel - 1, serial, session, next)
@@ -2204,12 +2225,8 @@ fun _annot_import_from {fuel:nat} .<fuel>. (fuel: int fuel, serial: int, session
                    val @(xhtml_frozen, xhtml_cells) = $A.barr_freeze(xhtml)
                    val xhtml_bytes = $A.cborrow_view(xhtml_frozen, xhtml_cells)
                    val nodes = xhtml_parse(xhtml_bytes, xhtml_size)
-                   val () = _annot_import_if(session, next, xhtml_bytes, xhtml_cells, nodes, xhtml_size)
-                   val () = $X.free_nodes(nodes)
-                   val () = $A.cborrow_view_drop(xhtml_frozen, xhtml_bytes)
-                   val () = $A.cborrow_drop(xhtml_frozen, xhtml_cells)
-                   val () = text_give_back(text_array_owner, $A.barr_thaw(xhtml_frozen))
-                 in _annot_import_from(fuel - 1, serial, session, next) end
+                 in $P.and_then<int><int>(_annot_import_slices(annot_import_count(), session, next, xhtml_frozen, xhtml_cells, xhtml_bytes, nodes,
+                      text_array_owner, xhtml_size), llam(_) => _annot_import_from(fuel - 1, serial, session, next)) end
                | ~TextEitherNone() => _annot_import_from(fuel - 1, serial, session, next)
                | ~TextEitherNoRoom() => _annot_import_from(fuel - 1, serial, session, next))
            end))

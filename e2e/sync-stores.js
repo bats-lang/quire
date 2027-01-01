@@ -1,10 +1,8 @@
 // The stores sync keeps its file in, played for the e2e tests: a WebDAV
 // folder, Google Drive's app data folder, and the Android app's
-// Capacitor (Google's authorization, and the files Auto Backup keeps). No real
+// Google's authorization (its files are deviceFiles of fixtures.js). No real
 // network. Each is shared by the devices (browser contexts) of a test;
 // Dropbox is played by dropbox-server.js.
-
-import { deviceCalls } from './quiet.js';
 
 /** The WebDAV folder's user name and app password */
 export const USER = 'reader';
@@ -134,11 +132,10 @@ export function drive() {
 export const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 
 /** The app's Capacitor, played in a page: Google's authorization
-    (GoogleAuthorize, bats-lang/capacitor-plugins' google-authorize) and
-    the Filesystem. Both keep their state in the test (window.__google*
-    and window.__file* bindings, kept by capacitorPlayed), so it outlasts
-    the page as the account's grant and an app's files outlast its
-    process */
+    (GoogleAuthorize, bats-lang/capacitor-plugins' google-authorize). It
+    keeps its state in the test (the window.__google binding, kept by
+    capacitorPlayed), so it outlasts the page as the account's grant
+    does. Its Filesystem is given by deviceFiles (fixtures.js) */
 function capacitor() {
   const google = method => async (options = {}) => {
     const answer = await window.__google(method, options);
@@ -210,27 +207,6 @@ function capacitor() {
     clearAuthorizationToken: method('clearAuthorizationToken'),
     revokeAccess: method('revokeAccess'),
   };
-  const files = {
-    // (the page tells when it has the answer, so a test knows the app's code after it has run)
-    writeFile: async o => { await window.__fileWrite(o.path, o.data); window.__fileWriteAnswered(o.path); return { uri: 'file:///' + o.path }; },
-    // the app's store/ writes a file whole under a temporary name and renames it over the old one, and deletes a key
-    rename: async o => { await window.__fileRename(o.from, o.to); return {}; },
-    deleteFile: async o => { await window.__fileDelete(o.path); return {}; },
-    // as Capacitor's: a directory's listing, and a call for a file not
-    // there rejects (the app's console logs it, so the app makes none)
-    readdir: async o => {
-      const prefix = o.path ? o.path + '/' : '';
-      const names = [...new Set((await window.__fileNames()).filter(k => k.startsWith(prefix))
-        .map(k => k.slice(prefix.length).split('/')[0]))];
-      if (o.path && !names.length) throw new Error('Folder does not exist');
-      return { files: names.map(name => ({ name, type: 'file' })) };
-    },
-    stat: async o => {
-      if ((await window.__fileNames()).includes(o.path)) return { type: 'file' };
-      throw new Error('File does not exist');
-    },
-    readFile: async o => ({ data: await window.__fileRead(o.path) }),
-  };
   window.Capacitor = {
     isNativePlatform: () => true,
     Plugins: {
@@ -239,8 +215,6 @@ function capacitor() {
         throwing('presence', 'batsJsGoogleAuthorizeAvailable');
         return googleAuthorize;
       },
-      // each call counted until it is answered, for the wait for the app's writes (deviceCalls, quire#1523)
-      Filesystem: Object.fromEntries(Object.entries(files).map(([name, answer]) => [name, options => window.__deviceFilesCounted(answer(options))])),
     },
   };
 }
@@ -292,57 +266,34 @@ function googleAccount({ token, mode }) {
   return google;
 }
 
-/** The context runs the app: its Capacitor played, its Google account
-    (googleAccount's: mode, and the token Google gives) and its files
-    (files, [path, base64] pairs, are those it starts with: what Auto
-    Backup gave back), both returned; held (readHeld's) holds a read of the files, writing (readHeld's too) a write */
-export async function capacitorPlayed(context, { mode = 'consent', token = 'token-1', files = [], held = null, writing = null } = {}) {
-  // a reinstall gets back only backup/, the one folder Auto Backup keeps (bridge's backup_file); store/ is gone with the app (quire#1458)
-  const kept = new Map([...files].filter(([path]) => path.startsWith('backup/')));
+/** The context runs the app: its Capacitor played, with its Google account
+    (googleAccount's: mode, and the token Google gives), which is returned */
+export async function capacitorPlayed(context, { mode = 'consent', token = 'token-1' } = {}) {
   const google = googleAccount({ token, mode });
   await context.exposeBinding('__google', (_, method, options) => google.answer(method, options));
-  await context.exposeBinding('__fileWrite', async (_, path, data) => {
-    kept.set(path, data);
-    if (writing && writing.matches(path)) await writing.reached();
-  });
-  await context.exposeBinding('__fileWriteAnswered', (_, path) => { if (writing) writing.told(path); });
-  await context.exposeBinding('__fileRead', async (_, path) => {
-    if (held && held.matches(path)) await held.reached();
-    return kept.get(path);
-  });
-  await context.exposeBinding('__fileNames', () => [...kept.keys()]);
-  await context.exposeBinding('__fileRename', (_, from, to) => {
-    if (!kept.has(from)) throw new Error('Source does not exist');
-    kept.set(to, kept.get(from));
-    kept.delete(from);
-  });
-  await context.exposeBinding('__fileDelete', (_, path) => {
-    if (!kept.has(path)) throw new Error('File does not exist');
-    kept.delete(path);
-  });
-  await context.addInitScript(deviceCalls);
   await context.addInitScript(capacitor);
-  return { files: kept, google };
+  return { google };
 }
 
-/** A read (or a write) of the app's files held until the test lets it go: once armed, the first call for a path that
-    matches, after the first skip of them are let through, waits; asked settles as it is made, release lets it go on,
-    and answered settles when the page, holding a released write's answer, tells so (just before its writeFile
-    returns): a reply the test sends after that reaches the page as a later task, once the app's code that the
-    answer runs in microtasks has run */
-export function readHeld(matches, skip = 0) {
-  let asking, letting, answering, letGo = false, seen = 0;
-  const asked = new Promise(resolve => { asking = resolve; });
-  const released = new Promise(resolve => { letting = resolve; });
-  const answered = new Promise(resolve => { answering = resolve; });
-  const held = {
-    armed: false, asked, answered,
-    release: () => { letGo = true; letting(); },
-    matches: path => held.armed && matches(path) && seen++ >= skip,
-    reached: () => { held.armed = false; asking(); return released; },
-    told: path => { if (letGo && matches(path)) answering(); },
+/** One read of the device's files (with write, one write) held until the test lets it go: the first from now on (with fromStart,
+    from each load of the page on) whose path pattern matches, after the first skip of them. asked waits until it is made; release
+    lets it be made and waits until the app is given its answer: what the test sends after that reaches the page as a later task,
+    once the app's code that the answer runs in microtasks has run */
+export async function readHeld(page, pattern, { write = false, skip = 0, fromStart = false } = {}) {
+  const hold = write ? '__deviceFilesHoldWrite' : '__deviceFilesHold';
+  const arm = ([hold, pattern, skip]) => {
+    let seen = 0;
+    window[hold] = (go, { path }) => {
+      if (new RegExp(pattern).test(path) && seen++ === skip) window[hold].release = go;
+      else go();
+    };
   };
-  return held;
+  const given = [hold, pattern.source, skip];
+  await (fromStart ? page.addInitScript(arm, given) : page.evaluate(arm, given));
+  return {
+    asked: () => page.waitForFunction(hold => !!window[hold].release, hold, { polling: 'raf' }),
+    release: () => page.evaluate(hold => window[hold].release(), hold),
+  };
 }
 
 /** Google Identity Services, played in a browser page: each request
