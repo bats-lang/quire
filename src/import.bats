@@ -335,7 +335,7 @@ fun _put_after {source_loc,target_loc:agz}{source_size,target_size:pos}{count:na
    summary's text with its references decoded (quire#1653). The record that was
    under 'y', with the features as bits of a number, is no longer read: it comes
    from the book's file and is in no backup or sync file, so a book imported
-   before has none until it is imported again, which Book info says *)
+   before has none until it is opened or imported again *)
 fn _store_a11y {l:agz}{n:pos}
   (data: !$A.borrow(byte, l, n), flags: int, summary: xspan(n), id_high: Int, id_low: Int): void = let
   val @(summary_offset, summary_len) = (case+ summary of
@@ -353,7 +353,7 @@ fn _store_a11y {l:agz}{n:pos}
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
   val key = lib_key(122, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  (* ignored: losing the summary only hides it until the next import,
+  (* ignored: losing the record only hides it until the next opening,
      and a full storage is told by the saves that matter *)
   val () = $P.finish<$KV.kv_stored>($KV.kv_put(key_bytes, 15, record_bytes, words_len + decoded_len), llam(stored) => kv_stored_free(stored))
   val () = release_bytes(key_frozen, key_bytes)
@@ -531,7 +531,8 @@ fn _opf_store {reopen:bool}{file_size:pos}{l:agz}{n:pos}{compressed_offset:nat}{
   val series_position = g1ofg0(series_position_found)
   (* its accessibility metadata, for Book info *)
   val @(a11y_flags, summary) = opf_a11y(opf_bytes, nodes)
-  val () = (if ~_is_reopen(mode) then _store_a11y(opf_bytes, a11y_flags, summary, id_high, id_low) else xspan_free(summary))
+  (* at each opening too: a book imported before the record was words has none yet (keyword: a11y-words) *)
+  val () = _store_a11y(opf_bytes, a11y_flags, summary, id_high, id_low)
   (* its chapters' names, for the place and the notes of a book it replaces *)
   val replacing = (case+ mode of Replace() => true | Reopen() => false | AddNew() => false | AddAlone() => false): bool
   val new_hrefs = _hrefs_when(replacing, opf_bytes, n, nodes)

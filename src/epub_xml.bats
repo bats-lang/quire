@@ -346,7 +346,7 @@ implement opf_language(data, nodes) = _opf_language_nodes(data, nodes)
 (* The WCAG level conformsTo names *)
 #pub datatype wcag_level = NoLevel | LevelA | LevelAA | LevelAAA
 
-(* A feature's bit in the stored flags: the one place it is made *)
+(* A feature's bit in the flags, which are in memory only (keyword: a11y-words): the one place it is made *)
 #pub fn a11y_bit (feature: a11y_feature): int
 implement a11y_bit (feature) =
   case+ feature of
@@ -407,7 +407,7 @@ implement a11y_name (feature) =
 implement wcag_level_name (level) =
   case+ level of NoLevel() => "no-level" | LevelA() => "level-a" | LevelAA() => "level-aa" | LevelAAA() => "level-aaa"
 
-(* A level's bits in the stored flags: times 4194304, 1 A, 2 AA, 3 AAA *)
+(* A level's bits in the flags: times 4194304, 1 A, 2 AA, 3 AAA *)
 fn _level_bits (level: wcag_level): int =
   case+ level of NoLevel() => 0 | LevelA() => 4194304 | LevelAA() => 8388608 | LevelAAA() => 12582912
 

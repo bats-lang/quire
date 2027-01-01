@@ -3528,7 +3528,7 @@ end
 
 (* ============================================================
    Book info's accessibility section: the book's metadata (stored under
-   'y' at import) in the W3C Publishing Community Group's display
+   'z' by import.bats) in the W3C Publishing Community Group's display
    guidelines' words and order
    ============================================================ *)
 
