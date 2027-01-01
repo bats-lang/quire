@@ -139,6 +139,7 @@
     ],
     "perf": [
       "pathological.spec.js",
+      "tap-budget.spec.js",
       "library-records.spec.js",
       "fractional-window.spec.js",
       "reading-ruler.spec.js"
