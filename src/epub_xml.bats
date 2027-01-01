@@ -373,6 +373,40 @@ implement a11y_bit (feature) =
   | Captions() => 1048576
   | MetadataKnown() => 2097152
 
+(* The word a feature or a level is stored as (quire#1653, keyword: a11y-words): what is stored is these words, never a bit's
+   position, so reordering the constructors above changes no stored record *)
+#pub typedef a11y_word = [word_len:pos | word_len <= 24] string word_len
+
+#pub fn a11y_name (feature: a11y_feature): a11y_word
+implement a11y_name (feature) =
+  case+ feature of
+  | Transformable() => "transformable"
+  | AlternativeText() => "alternative-text"
+  | LongDescription() => "long-description"
+  | SufficientText() => "sufficient-text"
+  | TextualMode() => "textual-mode"
+  | VisualMode() => "visual-mode"
+  | NoHazards() => "no-hazards"
+  | Flashing() => "flashing"
+  | MotionSimulation() => "motion-simulation"
+  | Sound() => "sound"
+  | NoFlashingHazard() => "no-flashing-hazard"
+  | NoMotionHazard() => "no-motion-hazard"
+  | NoSoundHazard() => "no-sound-hazard"
+  | HazardsUnknown() => "hazards-unknown"
+  | TableOfContents() => "table-of-contents"
+  | TermIndex() => "term-index"
+  | StructuralNavigation() => "structural-navigation"
+  | PageNavigation() => "page-navigation"
+  | MathMarkup() => "math-markup"
+  | Transcript() => "transcript"
+  | Captions() => "captions"
+  | MetadataKnown() => "metadata-known"
+
+#pub fn wcag_level_name (level: wcag_level): a11y_word
+implement wcag_level_name (level) =
+  case+ level of NoLevel() => "no-level" | LevelA() => "level-a" | LevelAA() => "level-aa" | LevelAAA() => "level-aaa"
+
 (* A level's bits in the stored flags: times 4194304, 1 A, 2 AA, 3 AAA *)
 fn _level_bits (level: wcag_level): int =
   case+ level of NoLevel() => 0 | LevelA() => 4194304 | LevelAA() => 8388608 | LevelAAA() => 12582912
@@ -452,6 +486,78 @@ fn _wcag_level {l:agz}{n:pos}{offset,span_len:nat | offset + span_len <= n}
 
 (* flags, with the bit that says the book has accessibility metadata *)
 fn _known (flags: int): int = _bit_or(flags, a11y_bit(MetadataKnown()))
+
+(* The feature that is number i of the 22 of the datatype: only a way to go through them all (what is stored is a11y_name) *)
+fn _feature_at {i:nat | i < 22} (i: int i): a11y_feature =
+  if i = 0 then Transformable() else if i = 1 then AlternativeText() else if i = 2 then LongDescription()
+  else if i = 3 then SufficientText() else if i = 4 then TextualMode() else if i = 5 then VisualMode()
+  else if i = 6 then NoHazards() else if i = 7 then Flashing() else if i = 8 then MotionSimulation()
+  else if i = 9 then Sound() else if i = 10 then NoFlashingHazard() else if i = 11 then NoMotionHazard()
+  else if i = 12 then NoSoundHazard() else if i = 13 then HazardsUnknown() else if i = 14 then TableOfContents()
+  else if i = 15 then TermIndex() else if i = 16 then StructuralNavigation() else if i = 17 then PageNavigation()
+  else if i = 18 then MathMarkup() else if i = 19 then Transcript() else if i = 20 then Captions()
+  else MetadataKnown()
+
+(* out[at, ...) := word's length, a byte, and its bytes *)
+fn _put_word {l:agz}{n:nat}{at:nat | at + 25 <= n}
+  (out: !$A.arr(byte, l, n), at: int at, word: a11y_word): [after:nat | after <= at + 25] int after = let
+  val word_len = g1u2i(string1_length(word))
+  val () = $A.write_byte(out, at, word_len)
+  val () = $A.write_text(out, at + 1, $A.text_lit(word), word_len)
+in at + 1 + word_len end
+
+fun _put_features {l:agz}{n:nat | n >= 600}{i:nat | i <= 22}{at:nat | at <= 25 * i} .<22 - i>.
+  (out: !$A.arr(byte, l, n), flags: int, i: int i, at: int at): [after:nat | after <= 550] int after =
+  if i >= 22 then at
+  else let
+    val feature = _feature_at(i)
+    val at_after = (if a11y_has(flags, feature) then _put_word(out, at, a11y_name(feature)) else at): [after:nat | after <= at + 25] int after
+  in _put_features(out, flags, i + 1, at_after) end
+
+(* The words of flags, for a record's front: the name of each feature it has and then its level's, each as its length and
+   its bytes, and a 0 to end them; the bytes there are, at least 1 *)
+#pub fn a11y_words_write {l:agz}{n:nat | n >= 600} (out: !$A.arr(byte, l, n), flags: int): [after:pos | after <= 600] int after
+
+implement a11y_words_write (out, flags) = let
+  val features_end = _put_features(out, flags, 0, 0)
+  val level_end = _put_word(out, features_end, wcag_level_name(a11y_level(flags)))
+  val () = $A.write_byte(out, level_end, 0)
+in level_end + 1 end
+
+(* flags, with what the word data[offset, offset + word_len) says: a feature's bit from i on, or a level's bits; a word that
+   names neither (a newer Quire's) adds nothing, as what is stored is only what Book info shows *)
+fun _feature_flags_from {l:agz}{n:pos}{offset,word_len:nat | offset + word_len <= n}{i:nat | i <= 22} .<22 - i>.
+  (data: !$A.borrow(byte, l, n), offset: int offset, word_len: int word_len, flags: int, i: int i): int =
+  if i >= 22 then flags
+  else let
+    val feature = _feature_at(i)
+  in
+    if _span_is(data, offset, word_len, a11y_name(feature)) then _bit_or(flags, a11y_bit(feature))
+    else _feature_flags_from(data, offset, word_len, flags, i + 1)
+  end
+
+fn _with_word {l:agz}{n:pos}{offset,word_len:nat | offset + word_len <= n}
+  (data: !$A.borrow(byte, l, n), offset: int offset, word_len: int word_len, flags: int): int =
+  if _span_is(data, offset, word_len, wcag_level_name(LevelA())) then _bit_or(flags, _level_bits(LevelA()))
+  else if _span_is(data, offset, word_len, wcag_level_name(LevelAA())) then _bit_or(flags, _level_bits(LevelAA()))
+  else if _span_is(data, offset, word_len, wcag_level_name(LevelAAA())) then _bit_or(flags, _level_bits(LevelAAA()))
+  else _feature_flags_from(data, offset, word_len, flags, 0)
+
+fun _words_from {l:agz}{n:pos}{at:nat | at <= n} .<n - at>.
+  (data: !$A.borrow(byte, l, n), n: int n, at: int at, flags: int): [after:nat | after <= n] @(int, int after) =
+  if at >= n then @(flags, n)
+  else let
+    val word_len = $AR.low_byte(byte2int0($A.read<byte>(data, at)))
+  in
+    if word_len <= 0 then @(flags, at + 1)
+    else if at + 1 + word_len > n then @(flags, n)
+    else _words_from(data, n, at + 1 + word_len, _with_word(data, at + 1, word_len, flags))
+  end
+
+(* The flags the words at the front of a record say (a11y_words_write's), and where they end: the record's rest is the summary *)
+#pub fn a11y_words_read {l:agz}{n:pos} (data: !$A.borrow(byte, l, n), n: int n): [after:nat | after <= n] @(int, int after)
+
+implement a11y_words_read (data, n) = _words_from(data, n, 0, 0)
 
 (* The flag a property's value sets *)
 fn _a11y_value {l:agz}{n:pos}{property_offset,property_len,value_offset,value_len:nat | property_offset + property_len <= n; value_offset + value_len <= n}
