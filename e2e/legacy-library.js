@@ -37,11 +37,42 @@ export function legacyLibrary(version, collections, books) {
 export const hex7 = n => n.toString(16).padStart(7, '0');
 export const bookKey = b => `library/book/${hex7(b.idHigh)}${hex7(b.idLow)}`;
 
+/* ---------------- the records' chunks ---------------- */
+
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = bytes => {
+  let c = 0xffffffff;
+  for (const b of bytes) c = crcTable[(c ^ b) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+export const le32 = n => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+
+/** The chunks of a record: its tag and its bytes whole (length, tag, data, CRC) */
+export function chunksOf(record) {
+  const out = [];
+  for (let at = 7; at + 8 <= record.length;) {
+    const length = record[at] + record[at + 1] * 256 + record[at + 2] * 65536 + record[at + 3] * 16777216;
+    out.push({ tag: String.fromCharCode(...record.slice(at + 4, at + 8)), bytes: record.slice(at, at + 12 + length) });
+    at += 12 + length;
+  }
+  return out;
+}
+
+/** A chunk of tag with data */
+export const chunk = (tag, data) => {
+  const body = [...tag].map(c => c.charCodeAt(0)).concat(data);
+  return [...le32(data.length), ...body, ...le32(crc32(body))];
+};
+
 /* ---------------- the store, seen from the page ---------------- */
 
 /** The keys the app's sync copy describes (the library's records, the settings and the annotations): a change to one
     behind the app's back drops that copy (put, below) */
-const inSyncCopy = key => key.startsWith('library/') || key === 'set' || /^a[0-9a-f]{14}$/.test(key);
+const inSyncCopy = key => key.startsWith('library/') || key === 'set' || key === 'settings' || /^(a|annotations\/)[0-9a-f]{14}$/.test(key);
 
 /** Whether the page is the app (a native Capacitor with a Filesystem, whichever project or spec plays it): there bridge's
     kv keeps every key in a file of store/ (quire#1458, and quire#1474's stored_file for the rest); in a browser IndexedDB */

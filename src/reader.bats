@@ -14,6 +14,7 @@
 #use widget as W
 #use zip as Z
 
+staload "choices.sats"
 staload "epub_xml.sats"
 staload "xhtml_parse.sats"
 staload "language.sats"

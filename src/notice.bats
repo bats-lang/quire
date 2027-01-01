@@ -567,12 +567,17 @@ fn _host (): host = if $BAPP.is_native_platform() then InApp() else InBrowser()
   | SettingsNotRead
   | CataloguesNotRead
   | DictionariesNotRead
+  | SyncStoreNotKnown
+  | BookChoiceNotKnown
+  | SyncAnnotationsNotKnown
   | AnnotationsNotRead
   | BookStorageFailed
   | BookReplacedElsewhere
   | PartNotRead
   | StorageFull
   | RecordFromNewerQuire
+  (* what a newer Quire wrote is read, and what this one would write of it is not (keyword: newer form, quire#1632) *)
+  | KeptForNewerQuire
   | RecordDamaged
   | RecordNotQuires
   | BooksNotRead
@@ -623,6 +628,7 @@ fn _host (): host = if $BAPP.is_native_platform() then InApp() else InBrowser()
   | OtherChapterOrReplace
   | ChooseAnotherFile
   | UpdateQuire
+  | ReopenOrUpdate
   | FreeSpace
   | OpenAgain
   | ReopenForNewFile
@@ -645,12 +651,16 @@ fn remedy_of (failed: failure): remedy =
   | SettingsNotRead() => ReopenQuire()
   | CataloguesNotRead() => ReopenQuire()
   | DictionariesNotRead() => ReopenQuire()
+  | SyncStoreNotKnown() => UpdateQuire()
+  | BookChoiceNotKnown() => UpdateQuire()
+  | SyncAnnotationsNotKnown() => UpdateQuire()
   | AnnotationsNotRead() => ReopenQuire()
   | BookStorageFailed() => OpenAgain()
   | BookReplacedElsewhere() => ReopenForNewFile()
   | PartNotRead() => OtherChapterOrReplace()
   | StorageFull() => FreeSpace()
   | RecordFromNewerQuire() => UpdateQuire()
+  | KeptForNewerQuire() => ReopenOrUpdate()
   | RecordDamaged() => RestoreBackup()
   | RecordNotQuires() => RestoreBackup()
   | BooksNotRead() => RestoreBackup()
@@ -712,12 +722,16 @@ fn detail_source_of (failed: failure): detail_source =
   | SettingsNotRead() => FromFailureAlone()
   | CataloguesNotRead() => FromFailureAlone()
   | DictionariesNotRead() => FromFailureAlone()
+  | SyncStoreNotKnown() => FromFailureAlone()
+  | BookChoiceNotKnown() => FromFailureAlone()
+  | SyncAnnotationsNotKnown() => FromFailureAlone()
   | AnnotationsNotRead() => FromFailureAlone()
   | BookStorageFailed() => FromFailureAlone()
   | BookReplacedElsewhere() => FromFailureAlone()
   | PartNotRead() => FromFailureAlone()
   | StorageFull() => FromFailureAlone()
   | RecordFromNewerQuire() => FromRecordNotes()
+  | KeptForNewerQuire() => FromFailureAlone()
   | RecordDamaged() => FromRecordNotes()
   | RecordNotQuires() => FromRecordNotes()
   | BooksNotRead() => FromRecordNotes()
@@ -748,12 +762,16 @@ fn _failure_name (failed: failure): [n:pos | n < 64] string n =
   | SettingsNotRead() => "SettingsNotRead"
   | CataloguesNotRead() => "CataloguesNotRead"
   | DictionariesNotRead() => "DictionariesNotRead"
+  | SyncStoreNotKnown() => "SyncStoreNotKnown"
+  | BookChoiceNotKnown() => "BookChoiceNotKnown"
+  | SyncAnnotationsNotKnown() => "SyncAnnotationsNotKnown"
   | AnnotationsNotRead() => "AnnotationsNotRead"
   | BookStorageFailed() => "BookStorageFailed"
   | BookReplacedElsewhere() => "BookReplacedElsewhere"
   | PartNotRead() => "PartNotRead"
   | StorageFull() => "StorageFull"
   | RecordFromNewerQuire() => "RecordFromNewerQuire"
+  | KeptForNewerQuire() => "KeptForNewerQuire"
   | RecordDamaged() => "RecordDamaged"
   | RecordNotQuires() => "RecordNotQuires"
   | BooksNotRead() => "BooksNotRead"
@@ -829,6 +847,9 @@ fn _what_put {l:agz}{at:nat | at <= 512}
   | SettingsNotRead() => _put_text(out, 512, at, "Quire could not read your settings, so it is using the defaults and changes will not be saved")
   | CataloguesNotRead() => _put_text(out, 512, at, "Quire could not read your catalogues, so changes to them will not be saved")
   | DictionariesNotRead() => _put_text(out, 512, at, "Quire could not read your dictionaries, so changes to them will not be saved")
+  | SyncStoreNotKnown() => _put_text(out, 512, at, "A newer Quire chose where this device syncs to, so sync is off here")
+  | BookChoiceNotKnown() => _put_text(out, 512, at, "A newer Quire kept a book's shelf, cover or text direction that this one does not know: the book is shown without it, and what was kept is not changed")
+  | SyncAnnotationsNotKnown() => _put_text(out, 512, at, "A newer Quire made highlights this one does not know, so sync leaves them out: they stay on the device they were made on")
   | AnnotationsNotRead() => _put_text(out, 512, at, "This book's highlights and notes could not be read, so new ones cannot be made and the old ones are kept")
   | BookStorageFailed() => _put_text(out, 512, at, "This book could not be read from storage")
   | BookReplacedElsewhere() => _put_text(out, 512, at, "This book was replaced with another file in another tab, so Quire stopped reading the old one and went back to the library")
@@ -843,6 +864,7 @@ fn _what_put {l:agz}{at:nat | at <= 512}
     | InBrowser() => _put_text(out, 512, at, "Quire could not save your changes: the browser's storage may be full")
     | InApp() => _put_text(out, 512, at, "Quire could not save your changes: the device's storage may be full"))
   | RecordFromNewerQuire() => _put_text(out, 512, at, "A book's stored record was written by a newer Quire, so changes to it are not saved")
+  | KeptForNewerQuire() => _put_text(out, 512, at, "A newer Quire wrote some of what is stored here, so this one reads it and does not change it: what you change of it here is not saved")
   | RecordDamaged() => _put_text(out, 512, at, "A book's stored record is damaged, so changes to it are not saved and your other books are saved")
   | RecordNotQuires() => _put_text(out, 512, at, "A book's stored record is not one Quire wrote, so changes to it are not saved")
   | BooksNotRead() => _put_text(out, 512, at, "Some books in your library could not be read, so they are left as they are and not shown")
@@ -903,6 +925,7 @@ fn _remedy_put {l:agz}{at:nat | at <= 512}
   | OtherChapterOrReplace() => _put_text(out, 512, at, ". Choose another chapter in the contents, or import the book again and choose Replace.")
   | ChooseAnotherFile() => _put_text(out, 512, at, ". Choose another file, or get the book again from where you had it.")
   | UpdateQuire() => _put_text(out, 512, at, ". Update Quire.")
+  | ReopenOrUpdate() => _put_text(out, 512, at, ". Reopen Quire to get the newer one, or update it.")
   | FreeSpace() =>
     (case+ where_ of
     | InBrowser() => _put_text(out, 512, at, ". Free some space in the browser and try again.")
@@ -930,6 +953,7 @@ fn _reopens (next: remedy): bool =
   | OtherChapterOrReplace() => false
   | ChooseAnotherFile() => false
   | UpdateQuire() => false
+  | ReopenOrUpdate() => true
   | FreeSpace() => false
   | OpenAgain() => false
   | ReopenForNewFile() => true

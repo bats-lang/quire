@@ -9,6 +9,7 @@
 #use result as R
 #use str as S
 
+staload "choices.sats"
 staload "ui.sats"
 staload "mem.sats"
 staload "settings.sats"

@@ -160,6 +160,15 @@ test('imported books show their title and author, and survive a reload', async (
   expect(errors).toEqual([]);
 });
 
+test('the last book imported opens after a file that is not a book is refused', async ({ page }) => {
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Kept Book', author: 'A', rawChapters: chapters(2, 20, 'Kept') })], 1);
+  await importInput(page).setInputFiles([rawFile('notes.epub', Buffer.from('this is not a zip file at all'))]);
+  await expect(page.getByRole('alert')).toContainText('is not an EPUB');
+  await openBook(page, 'Kept Book');
+  await expect(bookPage(page)).toContainText('Kept 1.');
+});
+
 test('a file that is not an EPUB is refused with a message', async ({ page }, testInfo) => {
   await start(page);
   await importInput(page).setInputFiles([rawFile('notes.epub', Buffer.from('this is not a zip file at all'))]);

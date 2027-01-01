@@ -25,6 +25,7 @@
 #include "share/atspre_staload.hats"
 
 staload "ui.sats"
+staload "choices.sats"
 staload PL = "wasm.bats-packages.dev/bridge/src/platform.sats"
 
 (* The looks *)
@@ -63,10 +64,6 @@ staload PL = "wasm.bats-packages.dev/bridge/src/platform.sats"
   | LookBrandSafari
   | LookBrandEdge
   | LookBrandUnexpected
-
-(* What the reader chose in Settings, Design: the device's look (the
-   table), or one look whatever the device *)
-#pub datatype look_choice = LookAsDevice | LookAlwaysMaterial | LookAlwaysHig | LookAlwaysAdwaita | LookAlwaysFluent
 
 (* WebKit on an iPhone or an iPad, by brand: Chrome, Edge and Firefox are the
    owner's rows of those brands (Material on any OS, Firefox on any OS but

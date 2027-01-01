@@ -12,6 +12,7 @@
 #use xml-tree as X
 #use zip as Z
 
+staload "choices.sats"
 staload "ui.sats"
 staload "notice.sats"
 staload "modal.sats"
@@ -68,14 +69,15 @@ datavtype kept_name =
 
 val _kept_name = ref<kept_name>(NoKeptName())
 
+fn _kept_name_free (name: kept_name): void =
+  case+ name of
+  | ~KeptName(name_bytes, _) => $A.free<byte>(name_bytes)
+  | ~NoKeptName() => ()
+
 fn _kept_name_put (name: kept_name): void = let
   var previous: kept_name = name
   val () = ref_exch_elt<kept_name>(_kept_name, previous)
-in
-  case+ previous of
-  | ~KeptName(name_bytes, _) => $A.free<byte>(name_bytes)
-  | ~NoKeptName() => ()
-end
+in _kept_name_free(previous) end
 
 fn _kept_name_take (): kept_name = let
   var name: kept_name = NoKeptName()
@@ -85,24 +87,21 @@ in name end
 fn _at_most_200 {name_len:pos} (name_len: int name_len): [kept_len:pos | kept_len <= 200; kept_len <= name_len] int kept_len =
   if name_len > 200 then 200 else name_len
 
-(* Keeps book_file's name (its first 200 bytes) for the banner *)
-fn _keep_name (name: $R.option([name_size:nat] $BD.dblob(name_size))): void =
+(* A file's name (its first 200 bytes), for the banner of its import *)
+fn _name_of (name: $R.option([name_size:nat] $BD.dblob(name_size))): kept_name =
   case+ name of
-  | ~$R.none() => _kept_name_put(NoKeptName())
+  | ~$R.none() => NoKeptName()
   | ~$R.some(blob) => let
       val name_len = $BD.blob_len(blob)
     in
-      if name_len <= 0 then let val () = $BD.blob_free(blob) in _kept_name_put(NoKeptName()) end
+      if name_len <= 0 then let val () = $BD.blob_free(blob) in NoKeptName() end
       else let
         val kept_len = _at_most_200(name_len)
         val name_bytes = $A.alloc<byte>(kept_len)
         val () = $BD.blob_read(blob, 0, name_bytes, kept_len)
         val () = $BD.blob_free(blob)
-      in _kept_name_put(KeptName(name_bytes, kept_len)) end
+      in KeptName(name_bytes, kept_len) end
     end
-
-fn _keep_name_of {file_size:nat} (book_file: !$BF.infile(file_size)): void =
-  _keep_name($BF.file_name(book_file))
 
 (* text's bytes at buffer[start, start + text_len), from position on *)
 fun _put_text {l:agz}{n:pos}{text_len:nat}{start:nat | start + text_len <= n}{position:nat | position <= text_len} .<text_len - position>.
@@ -124,9 +123,9 @@ fun _copy_into {source_loc,target_loc:agz}{source_size,count:nat | count <= sour
     val () = $A.set<byte>(target, start + position, $A.get<byte>(source, position))
   in _copy_into(source, count, target, start, position + 1) end
 
-(* The kept name at buffer[0, name_len), or "The file"; name_len *)
-fn _kept_name_into {l:agz} (buffer: !$A.arr(byte, l, 512)): [name_len:nat | name_len <= 200] int name_len =
-  case+ _kept_name_take() of
+(* name at buffer[0, name_len), or "The file"; name_len *)
+fn _name_into {l:agz} (buffer: !$A.arr(byte, l, 512), name: kept_name): [name_len:nat | name_len <= 200] int name_len =
+  case+ name of
   | ~KeptName(name_bytes, name_len) => let
       val () = _copy_into(name_bytes, name_len, buffer, 0, 0)
       val () = $A.free<byte>(name_bytes)
@@ -138,7 +137,7 @@ fn _kept_name_into {l:agz} (buffer: !$A.arr(byte, l, 512)): [name_len:nat | name
    by _protection_check; a damaged one never is) *)
 fn _error (cause: named_failure): void = let
   val message = $A.alloc<byte>(512)
-  val name_end = _kept_name_into(message)
+  val name_end = _name_into(message, _kept_name_take())
   val () = notice_say_named(message, name_end, cause)
   val () = $A.free<byte>(message)
 in ui_show("import-progress", false) end
@@ -250,7 +249,7 @@ implement $P.dispose<import_archive>(outcome) =
   | ~ArchiveFailed(_cause) => ()
 
 (* Where an archive is read from (keyword: reopen-held): a reopen holds its book (book_hold), an import reads the book
-   cell by its serial, which another import can take while the reader is asked *)
+   cell by its serial, which a reopen can take while the import waits (another import cannot, keyword: import-turn) *)
 datavtype archive_source(bool, int) =
   | {file_size:pos} SourceHeld(true, file_size) of book_held(file_size)
   | {file_size:pos} SourceCell(false, file_size) of int
@@ -848,7 +847,7 @@ fn _claim_settled (outcome: !import_archive, claim: backup_claim, id_high: Int, 
 fn _open_archive_claimed {file_size:pos} (serial: int, file_size: int file_size, mode: import_mode(false), library_index: Int, id_high: Int, id_low: Int)
   : $P.promise(import_archive, $P.Chained) =
   $P.and_then<backup_claim><import_archive>(backup_claim_read(id_high, id_low), llam(claim) =>
-    (* another import or a reopen took the book cell while the read was pending: this book was not finished being read *)
+    (* a reopen took the book cell while the read was pending: this book was not finished being read *)
     if book_serial() <> serial then let
       val () = backup_claim_free(claim)
     in $P.ret<import_archive>(ArchiveFailed(NotFinished())) end
@@ -1041,7 +1040,7 @@ fn _ask_newer {file_size:pos} (serial: int, file_size: int file_size, similar: I
   val () = modal_text(message, text_end)
 in
   $P.and_then<reply><import_outcome>(asked, llam(reply_given) =>
-    (* another import may have taken the book cell while the question was open *)
+    (* a reopen may have taken the book cell while the question was open *)
     if book_serial() <> serial then let
       val () = ui_show("import-progress", false)
       val () = _error(ReadingNotFinished())
@@ -1066,6 +1065,8 @@ end
    new book (library_index < 0) or over library book library_index *)
 fn _import_go {file_size:pos} (book_file: $BF.infile(file_size), file_size: int file_size, id_high: Int, id_low: Int, library_index: Int): $P.promise(import_outcome, $P.Chained) = let
   val () = _stage("Opening archive", 30)
+  (* the last book's file leaves the cell: that book is opened again from storage *)
+  val () = open_key_set(0)
   val serial = book_begin(book_file, file_size)
   val mode = (if library_index < 0 then AddNew() else Replace()): import_mode(false)
 in
@@ -1171,42 +1172,105 @@ in
   end
 end
 
-(* Imports book_file, of file_size bytes, whose name is kept, once the library's reading has ended: every import comes
-   here (a file picked, dropped, fetched from a catalogue or handed to the app) *)
-fn _import_file {file_size:nat} (book_file: $BF.infile(file_size), file_size: int file_size, policy: held_policy): $P.promise(import_outcome, $P.Chained) =
+(* An import's turn (keyword: import-turn, quire#1531): the book cell, the outside slot, the kept name, the import card and
+   the question are one import's at a time. An import begins when the one asked for before it has ended *)
+datatype import_ended = ImportEnded
+
+implement $P.dispose<import_ended>(_) = ()
+
+vtypedef import_end = $P.promise(import_ended, $P.Chained)
+
+(* The end of the import asked for last *)
+val _last_import_end = ref<import_end>($P.ret<import_ended>(ImportEnded()))
+
+(* How many turns were asked for *)
+val _turns_asked = ref<int>(0)
+
+(* A turn asked for: the end of the one before it, and the resolver of its own, linear, so a turn is always passed on *)
+fn _turn_ask (): @(import_end, $P.resolver(import_ended)) = let
+  val () = !_turns_asked := !_turns_asked + 1
+  val @(ending, resolver) = $P.create<import_ended>()
+  var last: import_end = $P.vow(ending)
+  val () = ref_exch_elt<import_end>(_last_import_end, last)
+in @(last, resolver) end
+
+(* An import in its turn, once the library's reading has ended: its name and its file's outside copy (the slot's) are put
+   where the import reads them *)
+fn _import_begun {file_size:nat}
+  (book_file: $BF.infile(file_size), file_size: int file_size, name: kept_name, outside: outside_file, policy: held_policy): $P.promise(import_outcome, $P.Chained) =
   $P.and_then<books_reading><import_outcome>(_books_reading(), llam(reading) =>
     case+ reading of
-    | ~BooksRead(pf | ) => _import_into(pf | book_file, file_size, policy)
+    | ~BooksRead(pf | ) => let
+        val () = _kept_name_put(name)
+        val () = outside_slot_put(outside)
+      in _import_into(pf | book_file, file_size, policy) end
     (* a book added to a library that could not be read could not be
        kept without saving that library over the one stored (#174) *)
     | ~BooksUnread() => let
         val () = $BF.file_close(book_file)
-        val () = _kept_name_put(NoKeptName())
+        val () = _kept_name_free(name)
+        val () = outside_file_free(outside)
         val () = notice_say(LibraryNotAdded())
       in $P.ret<import_outcome>(Failed()) end)
 
-(* "<name> could not be read.", for a file that came but could not be
-   read (its name is the one kept) *)
-fn _unread (): void = let
-  val message = $A.alloc<byte>(512)
-  val name_end = _kept_name_into(message)
-  val () = notice_say_named(message, name_end, FileNotRead())
-  val () = $A.free<byte>(message)
-in ui_show("import-progress", false) end
+(* Imports book_file, of file_size bytes, in its turn: every import comes here (a file picked, dropped, fetched from a
+   catalogue or handed to the app) *)
+fn _import_file {file_size:nat}
+  (book_file: $BF.infile(file_size), file_size: int file_size, name: kept_name, outside: outside_file, policy: held_policy): $P.promise(import_outcome, $P.Chained) = let
+  val @(previous_end, resolver) = _turn_ask()
+  val importing = $P.and_then<import_ended><import_outcome>(previous_end, llam(_) =>
+    _import_begun(book_file, file_size, name, outside, policy))
+in
+  $P.and_then<import_outcome><import_outcome>(importing, llam(outcome) => let
+    val () = $P.resolve<import_ended>(resolver, ImportEnded())
+  in $P.ret<import_outcome>(outcome) end)
+end
 
-(* Imports the file an open promise resolved with *)
-fn _import_opened (opened: $BF.opened): $P.promise(import_outcome, $P.Chained) =
+(* A turn taken and passed on, again while another import was asked for behind it. A metric needs the bound *)
+#define IMPORT_RESTS 1000
+
+fun _imports_rest {rounds:nat} .<rounds>. (rounds: int rounds): $P.promise(int, $P.Chained) = let
+  val @(previous_end, resolver) = _turn_ask()
+  val asked = !_turns_asked
+in
+  $P.and_then<import_ended><int>(previous_end, llam(_) => let
+    val behind = (!_turns_asked <> asked): bool
+    val () = $P.resolve<import_ended>(resolver, ImportEnded())
+  in
+    if behind then (if rounds > 0 then _imports_rest(rounds - 1) else $P.ret<int>(0))
+    else $P.ret<int>(0)
+  end)
+end
+
+(* Resolves once no import is going on or waiting, so a book opened then does not take the book cell of one (keyword:
+   import-turn) *)
+#pub fn imports_rested (): $P.promise(int, $P.Chained)
+
+implement imports_rested () = _imports_rest(IMPORT_RESTS)
+
+(* "<name> could not be read.", for a file that came but could not be
+   read *)
+fn _unread (name: kept_name): void = let
+  val message = $A.alloc<byte>(512)
+  val name_end = _name_into(message, name)
+  val () = notice_say_named(message, name_end, FileNotRead())
+in $A.free<byte>(message) end
+
+(* Imports the file an open promise resolved with, outside its outside copy *)
+fn _import_opened (opened: $BF.opened, outside: outside_file): $P.promise(import_outcome, $P.Chained) =
   case+ opened of
   (* gone from the input before it was read: nothing to import *)
-  | ~$BF.NotOpened() => $P.ret<import_outcome>(Failed())
+  | ~$BF.NotOpened() => let
+      val () = outside_file_free(outside)
+    in $P.ret<import_outcome>(Failed()) end
   | ~$BF.OpenFailed() => let
-      val () = _kept_name_put(NoKeptName())
-      val () = _unread()
+      val () = outside_file_free(outside)
+      val () = _unread(NoKeptName())
     in $P.ret<import_outcome>(Failed()) end
   | ~$BF.Opened(book_file) => let
       val file_size = $BF.file_size(book_file)
-      val () = _keep_name_of(book_file)
-    in _import_file(book_file, file_size, AskReader()) end
+      val name = _name_of($BF.file_name(book_file))
+    in _import_file(book_file, file_size, name, outside, AskReader()) end
 
 (* Imports book_file, of file_size bytes, fetched from a catalogue: its
    name (for its progress and errors) is name[0, name_len), the book's
@@ -1215,26 +1279,36 @@ fn _import_opened (opened: $BF.opened): $P.promise(import_outcome, $P.Chained) =
   (book_file: $BF.infile(file_size), file_size: int file_size, name: !$A.arr(byte, l, n), name_len: int name_len): $P.promise(import_outcome, $P.Chained)
 
 implement import_fetched (book_file, file_size, name, name_len) = let
-  val () = (if name_len <= 0 then _kept_name_put(NoKeptName())
+  val kept = (if name_len <= 0 then NoKeptName()
     else let
       val kept_len = _at_most_200(name_len)
       val name_bytes = $A.alloc<byte>(kept_len)
       val () = _copy_into(name, kept_len, name_bytes, 0, 0)
-    in _kept_name_put(KeptName(name_bytes, kept_len)) end)
-in _import_file(book_file, file_size, AskReader()) end
+    in KeptName(name_bytes, kept_len) end): kept_name
+  (* a fetched file has no outside copy *)
+in _import_file(book_file, file_size, kept, OutsideFileNone(), AskReader()) end
 
 (* fixture: where-picked-files-come-from-the *)
 (* Where picked files come from: the file input import-file, or the
    empty library's empty-import-file, or the last drop *)
 datatype import_source = FileInput | EmptyFileInput | Dropped
 
+(* How many picks have files not read yet: the inputs are cleared when none has, so a pick made while another's files are
+   imported keeps its own (keyword: import-turn) *)
+val _picks_going = ref<int>(0)
+
+fn _pick_begun (): void = !_picks_going := !_picks_going + 1
+
+fn _pick_ended (): void = let
+  val () = !_picks_going := !_picks_going - 1
+in if !_picks_going = 0 then app_import_input() else () end
+
 (* Imports files file_index to file_count - 1 of source, one after
    another *)
 fun _import_seq {file_index,file_count:nat | file_index <= file_count} .<file_count - file_index>.
   (source: import_source, file_index: int file_index, file_count: int file_count): void =
   if file_index >= file_count then
-    (* the input's files are all read: its choice is cleared *)
-    (case+ source of FileInput() => app_import_input() | EmptyFileInput() => app_import_input() | Dropped() => ())
+    (case+ source of FileInput() => _pick_ended() | EmptyFileInput() => _pick_ended() | Dropped() => ())
   else let
     val picking = outside_book_pick((case+ source of FileInput() => 0 | EmptyFileInput() => 1 | Dropped() => 2), file_index)
     val opened = (case+ source of
@@ -1257,8 +1331,8 @@ fun _import_seq {file_index,file_count:nat | file_index <= file_count} .<file_co
     (* each import's result is already reported (_import_opened shows
        the error banner on a failure, and a duplicate is answered in its
        own dialog): the next file is imported whatever it was *)
-    $P.finish<import_outcome>($P.and_then<bool><import_outcome>(picking, llam(_) =>
-      $P.and_then<$BF.opened><import_outcome>(opened, llam(opened) => _import_opened(opened))), llam(outcome) => let
+    $P.finish<import_outcome>($P.and_then<outside_file><import_outcome>(picking, llam(outside) =>
+      $P.and_then<$BF.opened><import_outcome>(opened, llam(opened) => _import_opened(opened, outside))), llam(outcome) => let
       val () = import_outcome_free(outcome)
     in
       _import_seq(source, file_index + 1, file_count) end)
@@ -1273,6 +1347,7 @@ implement import_picked () = let
   val @(id_frozen, id_bytes) = $A.freeze<byte>(input_id)
   val file_count = $BF.file_count(id_bytes, 11)
   val () = release_bytes(id_frozen, id_bytes)
+  val () = _pick_begun()
 in _import_seq(FileInput(), 0, file_count) end
 
 (* Imports the files picked in the empty library's file input *)
@@ -1284,6 +1359,7 @@ implement import_picked_empty () = let
   val @(id_frozen, id_bytes) = $A.freeze<byte>(input_id)
   val file_count = $BF.file_count(id_bytes, 17)
   val () = release_bytes(id_frozen, id_bytes)
+  val () = _pick_begun()
 in _import_seq(EmptyFileInput(), 0, file_count) end
 
 (* Imports the files of the last drop *)
@@ -1302,14 +1378,12 @@ implement import_dropped () = _import_seq(Dropped(), 0, $BF.dropped_count())
 implement import_external (handed) =
   case+ handed of
   | ~$BE.ExternalUnreadable(name) => let
-      val () = _keep_name(name)
-      val () = _unread()
+      val () = _unread(_name_of(name))
     in $P.ret<import_outcome>(Failed()) end
   | ~$BE.External(book_file, name) => let
       val file_size = $BF.file_size(book_file)
-      val () = _keep_name(name)
-      val () = outside_slot_clear()
-    in _import_file(book_file, file_size, OpenHeld()) end
+    (* a handed-over file has no outside copy *)
+    in _import_file(book_file, file_size, _name_of(name), OutsideFileNone(), OpenHeld()) end
 
 (* ============================================================
    Reopening a stored book

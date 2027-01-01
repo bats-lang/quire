@@ -30,6 +30,7 @@ staload "book.sats"
 staload "unreadable.sats"
 staload "mem.sats"
 staload "notice.sats"
+staload "named_record.sats"
 
 (* A record longer than this is not one of the library's *)
 #define RECORD_MAX 65536
@@ -442,8 +443,9 @@ fn _image_keyed {contents:bookx} (image: !book_image(contents), id_high: Int, id
   val @(series, series_len) = book_image_series(image)
   val @(place_cfi, place_cfi_len) = book_image_place_cfi(image)
   val @(title, title_len) = book_image_title(image)
+  val @(choice_names, choice_names_len) = book_image_choice_names(image)
 in
-  case+ book_image_make(numbers, author, author_len, series, series_len, title, title_len, place_cfi, place_cfi_len) of
+  case+ book_image_make(numbers, author, author_len, series, series_len, title, title_len, place_cfi, place_cfi_len, choice_names, choice_names_len) of
   | ~BookImaged(made) => Keyed(made)
   | ~BookNotImaged() => NotKeyed()
 end
@@ -752,6 +754,7 @@ end
 #pub datavtype book_saved =
   | BookSaved of ()                   (* the record is stored with the groups put in *)
   | BookRefused of (unusable)         (* the stored record is not one this Quire can change: nothing was written *)
+  | BookLeftToNewer of ()             (* the stored record is of version 2, which is only read: nothing was written (keyword: newer form) *)
   | BookNotSaved of ()                (* it could not be read or written: nothing was kept *)
 
 #pub fun book_saved_free (saved: book_saved): void
@@ -760,6 +763,7 @@ implement book_saved_free (saved) =
   case+ saved of
   | ~BookSaved() => ()
   | ~BookRefused(_) => ()
+  | ~BookLeftToNewer() => ()
   | ~BookNotSaved() => ()
 
 implement $P.dispose<book_saved>(saved) = book_saved_free(saved)
@@ -909,6 +913,77 @@ in
     in $KU.KvKeep() end
 end
 
+(* What an update of a book's record decides from its bytes, which are of a version this Quire writes *)
+fn _decide_record {contents:bookx}{l:agz}{size:pos | size <= 65536}
+  (previous: $A.arr(byte, l, size), size: int size, id_high: Int, id_low: Int, mask: int, image: book_image(contents), answer: $P.resolver(book_saved)): $KU.kv_writeback = let
+  val list = blist_of_array(previous, 0, size)
+  val (_ | read) = book_record_read(list)
+in
+  case+ read of
+  | ~BR_ok(record) => let
+      val own = book_record_image(record)
+      val numbers = book_image_numbers(own)
+      val () = book_image_free(own)
+    in
+      if numbers.id_high = id_high && numbers.id_low = id_low then let
+        val patched = book_record_patch(record, image, mask)
+        val () = book_image_free(image)
+        val now = _seconds_now()
+        (* the version before is kept once in a minute at most, and only a record that was whole *)
+        val due = (now - _stamp_get(id_high, id_low) >= 60)
+      in
+        case+ _bytes_of_record(patched) of
+        | ~RecordBytes(bytes, count) => let
+            val () = book_record_free(patched)
+            val () = _stamp_set(id_high, id_low, now)
+            val () = $P.resolve<book_saved>(answer, BookSaved())
+          in
+            if due then _rotated_batch(id_high, id_low, bytes, count, previous, size, now)
+            else let val () = $A.free<byte>(previous) in _written_batch(id_high, id_low, bytes, count, now) end
+          end
+        | ~NoRecordBytes() => let
+            val () = book_record_free(patched)
+            val () = $A.free<byte>(previous)
+            val () = $P.resolve<book_saved>(answer, BookNotSaved())
+          in $KU.KvKeep() end
+      end
+      (* under another book's ids: the key's book, repaired *)
+      else _repaired(record, previous, size, id_high, id_low, image, answer)
+    end
+  | ~BR_loss(record, lost) => let
+      val () = lostv_free(lost)
+    in _repaired(record, previous, size, id_high, id_low, image, answer) end
+  | ~BR_notquire() => let
+      val () = book_image_free(image)
+      val () = $A.free<byte>(previous)
+      val () = $P.resolve<book_saved>(answer, BookRefused(UnusableNotQuire()))
+    in $KU.KvKeep() end
+  | ~BR_newer() => let
+      val () = book_image_free(image)
+      val () = $A.free<byte>(previous)
+      val () = $P.resolve<book_saved>(answer, BookRefused(UnusableNewer()))
+    in $KU.KvKeep() end
+  | ~BR_damaged() => let
+      (* not whole, and nothing in it to read: the library's own image replaces it (a book read from its previous
+         version, or imported again), the bytes it had kept *)
+      val record = book_record_new(image)
+      val () = book_image_free(image)
+    in
+      case+ _bytes_of_record(record) of
+      | ~RecordBytes(bytes, count) => let
+          val () = book_record_free(record)
+          val now = _seconds_now()
+          val () = _stamp_set(id_high, id_low, now)
+          val () = $P.resolve<book_saved>(answer, BookSaved())
+        in _damaged_batch(id_high, id_low, bytes, count, previous, size, now) end
+      | ~NoRecordBytes() => let
+          val () = book_record_free(record)
+          val () = $A.free<byte>(previous)
+          val () = $P.resolve<book_saved>(answer, BookNotSaved())
+        in $KU.KvKeep() end
+    end
+end
+
 (* What an update of a book's record decides, from what it read.
    Closed over the image to put in, the groups of it to take, and the
    resolver of the answer *)
@@ -952,72 +1027,14 @@ fn _decide_book {contents:bookx} (found: $KV.kv_lookup, id_high: Int, id_low: In
         val previous = $A.alloc<byte>(size)
         val () = $BD.blob_read(blob, 0, previous, size)
         val () = $BD.blob_free(blob)
-        val list = blist_of_array(previous, 0, size)
-        val (_ | read) = book_record_read(list)
       in
-        case+ read of
-        | ~BR_ok(record) => let
-            val own = book_record_image(record)
-            val numbers = book_image_numbers(own)
-            val () = book_image_free(own)
-          in
-            if numbers.id_high = id_high && numbers.id_low = id_low then let
-              val patched = book_record_patch(record, image, mask)
-              val () = book_image_free(image)
-              val now = _seconds_now()
-              (* the version before is kept once in a minute at most, and only a record that was whole *)
-              val due = (now - _stamp_get(id_high, id_low) >= 60)
-            in
-              case+ _bytes_of_record(patched) of
-              | ~RecordBytes(bytes, count) => let
-                  val () = book_record_free(patched)
-                  val () = _stamp_set(id_high, id_low, now)
-                  val () = $P.resolve<book_saved>(answer, BookSaved())
-                in
-                  if due then _rotated_batch(id_high, id_low, bytes, count, previous, size, now)
-                  else let val () = $A.free<byte>(previous) in _written_batch(id_high, id_low, bytes, count, now) end
-                end
-              | ~NoRecordBytes() => let
-                  val () = book_record_free(patched)
-                  val () = $A.free<byte>(previous)
-                  val () = $P.resolve<book_saved>(answer, BookNotSaved())
-                in $KU.KvKeep() end
-            end
-            (* under another book's ids: the key's book, repaired *)
-            else _repaired(record, previous, size, id_high, id_low, image, answer)
-          end
-        | ~BR_loss(record, lost) => let
-            val () = lostv_free(lost)
-          in _repaired(record, previous, size, id_high, id_low, image, answer) end
-        | ~BR_notquire() => let
+        case+ newer_form_of_book(previous, size) of
+        | NewerFormPresent() => let
             val () = book_image_free(image)
             val () = $A.free<byte>(previous)
-            val () = $P.resolve<book_saved>(answer, BookRefused(UnusableNotQuire()))
+            val () = $P.resolve<book_saved>(answer, BookLeftToNewer())
           in $KU.KvKeep() end
-        | ~BR_newer() => let
-            val () = book_image_free(image)
-            val () = $A.free<byte>(previous)
-            val () = $P.resolve<book_saved>(answer, BookRefused(UnusableNewer()))
-          in $KU.KvKeep() end
-        | ~BR_damaged() => let
-            (* not whole, and nothing in it to read: the library's own image replaces it (a book read from its previous
-               version, or imported again), the bytes it had kept *)
-            val record = book_record_new(image)
-            val () = book_image_free(image)
-          in
-            case+ _bytes_of_record(record) of
-            | ~RecordBytes(bytes, count) => let
-                val () = book_record_free(record)
-                val now = _seconds_now()
-                val () = _stamp_set(id_high, id_low, now)
-                val () = $P.resolve<book_saved>(answer, BookSaved())
-              in _damaged_batch(id_high, id_low, bytes, count, previous, size, now) end
-            | ~NoRecordBytes() => let
-                val () = book_record_free(record)
-                val () = $A.free<byte>(previous)
-                val () = $P.resolve<book_saved>(answer, BookNotSaved())
-              in $KU.KvKeep() end
-          end
+        | NewerFormAbsent() => _decide_record(previous, size, id_high, id_low, mask, image, answer)
       end
     end
 
@@ -1058,50 +1075,87 @@ end
 (* What deleting a book's record came to *)
 #pub datatype book_deleted =
   | BookDeleted        (* its record is gone, or there was none *)
+  | BookKeptForNewer   (* its record is of version 2, which is only read: nothing was deleted (keyword: newer form) *)
   | BookNotDeleted     (* it could not be read or deleted: nothing was kept *)
 
 implement $P.dispose<book_deleted>(_) = ()
 
-fn _decide_delete (found: $KV.kv_lookup, id_high: Int, id_low: Int): $KU.kv_writeback =
+(* The form of the record in blob, by its header alone *)
+fn _form_of_blob {n:nat} (blob: !$BD.dblob(n)): newer_form =
+  if $BD.blob_len(blob) < 7 then NewerFormAbsent()
+  else let
+    val header = $A.alloc<byte>(7)
+    val () = $BD.blob_read(blob, 0, header, 7)
+    val form = newer_form_of_book(header, 7)
+    val () = $A.free<byte>(header)
+  in form end
+
+fn _delete_batch (id_high: Int, id_low: Int): $KU.kv_writeback = let
+  val key = libstore_book_key(id_high, id_low)
+  val previous_key = _previous_key(id_high, id_low)
+  val stamp_key = _stamp_key(id_high, id_low)
+  val batch = $A.alloc<byte>(95)
+  val () = $A.write_byte(batch, 0, 2)
+  val () = _put_u16(batch, 1, 27)
+  val () = _put_bytes(batch, 3, key, 27)
+  val () = $A.write_byte(batch, 30, 2)
+  val () = _put_u16(batch, 31, 31)
+  val () = _put_bytes(batch, 33, previous_key, 31)
+  val () = $A.write_byte(batch, 64, 2)
+  val () = _put_u16(batch, 65, 28)
+  val () = _put_bytes(batch, 67, stamp_key, 28)
+  val () = $A.free<byte>(key)
+  val () = $A.free<byte>(previous_key)
+  val () = $A.free<byte>(stamp_key)
+  val () = _stamp_forget(id_high, id_low)
+in $KU.KvWriteBatch(batch, 95) end
+
+(* What an update of a book's record deletes, from what it read; and the answer once it is written *)
+fn _decide_delete (found: $KV.kv_lookup, id_high: Int, id_low: Int, answer: $P.resolver(book_deleted)): $KU.kv_writeback =
   case+ found of
-  | ~$KV.KvUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in $KU.KvKeep() end
-  | ~$KV.KvAbsent() => $KU.KvKeep()
+  | ~$KV.KvUnreadable(cause) => let
+      val () = $KV.kv_cause_free(cause)
+      val () = $P.resolve<book_deleted>(answer, BookNotDeleted())
+    in $KU.KvKeep() end
+  | ~$KV.KvAbsent() => let
+      val () = $P.resolve<book_deleted>(answer, BookDeleted())
+    in $KU.KvKeep() end
   | ~$KV.KvFound(blob) => let
+      val form = _form_of_blob(blob)
       val () = $BD.blob_free(blob)
-      val key = libstore_book_key(id_high, id_low)
-      val previous_key = _previous_key(id_high, id_low)
-      val stamp_key = _stamp_key(id_high, id_low)
-      val batch = $A.alloc<byte>(95)
-      val () = $A.write_byte(batch, 0, 2)
-      val () = _put_u16(batch, 1, 27)
-      val () = _put_bytes(batch, 3, key, 27)
-      val () = $A.write_byte(batch, 30, 2)
-      val () = _put_u16(batch, 31, 31)
-      val () = _put_bytes(batch, 33, previous_key, 31)
-      val () = $A.write_byte(batch, 64, 2)
-      val () = _put_u16(batch, 65, 28)
-      val () = _put_bytes(batch, 67, stamp_key, 28)
-      val () = $A.free<byte>(key)
-      val () = $A.free<byte>(previous_key)
-      val () = $A.free<byte>(stamp_key)
-      val () = _stamp_forget(id_high, id_low)
-    in $KU.KvWriteBatch(batch, 95) end
+    in
+      case+ form of
+      | NewerFormPresent() => let
+          val () = $P.resolve<book_deleted>(answer, BookKeptForNewer())
+        in $KU.KvKeep() end
+      | NewerFormAbsent() => let
+          val () = $P.resolve<book_deleted>(answer, BookDeleted())
+        in _delete_batch(id_high, id_low) end
+    end
+
+(* An answer whose update did not commit is not the answer *)
+fn _undeleted (answer: $P.promise(book_deleted, $P.Pending)): $P.promise(book_deleted, $P.Chained) =
+  let
+    (* not waited for: an update whose journal could not be replayed never answers *)
+    val () = $P.finish<book_deleted>(answer, llam(_) => ())
+  in $P.ret<book_deleted>(BookNotDeleted()) end
 
 (* A book's record deleted, after it is read in the same transaction *)
 #pub fun libstore_delete_book (id_high: Int, id_low: Int): $P.promise(book_deleted, $P.Chained)
 
 implement libstore_delete_book (id_high, id_low) = let
   val key = libstore_book_key(id_high, id_low)
+  val @(answer, resolver) = $P.create<book_deleted>()
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val updating = $KU.kv_update(key_bytes, 27, llam(found) => _decide_delete(found, id_high, id_low))
+  val updating = $KU.kv_update(key_bytes, 27, llam(found) => _decide_delete(found, id_high, id_low, resolver))
   val () = release_bytes(key_frozen, key_bytes)
 in
   $P.and_then<$KU.kv_updated><book_deleted>(updating, llam(updated) =>
     case+ updated of
-    | ~$KU.KvUpdated() => $P.ret<book_deleted>(BookDeleted())
-    | ~$KU.KvKeptAsRead() => $P.ret<book_deleted>(BookDeleted())
-    | ~$KU.KvUpdateUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in $P.ret<book_deleted>(BookNotDeleted()) end
-    | ~$KU.KvNotUpdated(cause) => let val () = kv_stored_free(cause) in $P.ret<book_deleted>(BookNotDeleted()) end)
+    | ~$KU.KvUpdated() => $P.vow(answer)
+    | ~$KU.KvKeptAsRead() => $P.vow(answer)
+    | ~$KU.KvUpdateUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in _undeleted(answer) end
+    | ~$KU.KvNotUpdated(cause) => let val () = kv_stored_free(cause) in _undeleted(answer) end)
 end
 
 (* What saving the collections came to *)

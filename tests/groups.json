@@ -36,6 +36,7 @@
       "review.spec.js",
       "w3c-epub-tests.spec.js",
       "backup.spec.js",
+      "stored-choices.spec.js",
       "backup-restore-keys.spec.js",
       "narration.spec.js",
       "book-id.spec.js",
@@ -176,6 +177,8 @@
     ],
     "app-2": [
       "reject/library-view-unmatched",
+      "reject/stored-choice-not-known-unmatched",
+      "reject/stored-choice-renumbered",
       "reject/page-turn-copy-marked",
       "reject/ruler-band-other-pair",
       "reject/ruler-device-unmatched",
@@ -277,6 +280,7 @@
     "accepts-reader": [
       "accept/aloud-placement-matched",
       "accept/look-of-matched",
+      "accept/stored-choice-matched",
       "accept/structure-of-matched",
       "accept/book-edge-ended",
       "accept/codec-any-order",

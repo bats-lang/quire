@@ -70,7 +70,7 @@ dataprop MAGICDIFF(bytes) =
        magic0 != 81 || magic1 != 82 || magic2 != 69 || magic3 != 67}
     MAGICDIFF_mk(bcons(magic0, bcons(magic1, bcons(magic2, bcons(magic3, bnil())))))
 
-stadef READER = 1
+stadef READER = 2
 
 datasort pchunks =
   | pnil of ()

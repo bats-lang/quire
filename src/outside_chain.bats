@@ -147,9 +147,7 @@ fn _slot_set {n:nat} (file: $BO.infile_outside(n)): void = let
 in _slot_replace(OutsideHeld(file, size)) end
 
 (* No book's file in the slot: a book that has no outside copy must not be read from another's (keyword: outside-chain) *)
-#pub fn outside_slot_clear (): void
-
-implement outside_slot_clear () = _slot_replace(OutsideEmpty())
+fn _slot_clear (): void = _slot_replace(OutsideEmpty())
 
 (* The outside copy of the book being opened put in the slot; none leaves no book's there *)
 #pub fn outside_slot_put (file: outside_file): void
@@ -157,21 +155,21 @@ implement outside_slot_clear () = _slot_replace(OutsideEmpty())
 implement outside_slot_put (file) =
   case+ file of
   | ~OutsideFile(held) => _slot_set(held)
-  | ~OutsideFileNone() => outside_slot_clear()
+  | ~OutsideFileNone() => _slot_clear()
 
-fn _after_open (opened: $BO.opened_outside): bool =
+fn _file_of_opened (opened: $BO.opened_outside): outside_file =
   case+ opened of
-  | ~$BO.OpenedOutside(file) => let val () = _slot_set(file) in true end
-  | ~$BO.NotOpenedOutside() => let val () = _slot_replace(OutsideEmpty()) in false end
-  | ~$BO.OpenFailedOutside() => let val () = _slot_replace(OutsideEmpty()) in false end
+  | ~$BO.OpenedOutside(file) => OutsideFile(file)
+  | ~$BO.NotOpenedOutside() => OutsideFileNone()
+  | ~$BO.OpenFailedOutside() => OutsideFileNone()
 
 (* The file the reader picked (kind 0: the import input, 1: the empty library's input) or dropped (kind 2 and over), file_index of
-   them, opened as outside bytes into the slot: whether it was *)
-#pub fn outside_book_pick (kind: int, file_index: int): $P.promise(bool, $P.Chained)
+   them, opened as outside bytes, or none: the slot is set in the import's turn (keyword: outside-chain) *)
+#pub fn outside_book_pick (kind: int, file_index: int): $P.promise(outside_file, $P.Chained)
 
 implement outside_book_pick (kind, file_index) =
   if kind >= 2 then
-    $P.and_then<$BO.opened_outside><bool>($BO.dropped_open_at_outside(file_index), llam(opened) => $P.ret<bool>(_after_open(opened)))
+    $P.and_then<$BO.opened_outside><outside_file>($BO.dropped_open_at_outside(file_index), llam(opened) => $P.ret<outside_file>(_file_of_opened(opened)))
   else if kind = 1 then let
     val input_id = $A.alloc<byte>(17)
     val () = $A.write_text(input_id, 0, $A.text_lit("empty-import-file"), 17)
@@ -179,7 +177,7 @@ implement outside_book_pick (kind, file_index) =
     val opening = $BO.file_open_at_outside(id_bytes, 17, file_index)
     val () = $A.drop<byte>(id_frozen, id_bytes)
     val () = $A.free<byte>($A.thaw<byte>(id_frozen))
-  in $P.and_then<$BO.opened_outside><bool>(opening, llam(opened) => $P.ret<bool>(_after_open(opened))) end
+  in $P.and_then<$BO.opened_outside><outside_file>(opening, llam(opened) => $P.ret<outside_file>(_file_of_opened(opened))) end
   else let
     val input_id = $A.alloc<byte>(11)
     val () = $A.write_text(input_id, 0, $A.text_lit("import-file"), 11)
@@ -187,7 +185,7 @@ implement outside_book_pick (kind, file_index) =
     val opening = $BO.file_open_at_outside(id_bytes, 11, file_index)
     val () = $A.drop<byte>(id_frozen, id_bytes)
     val () = $A.free<byte>($A.thaw<byte>(id_frozen))
-  in $P.and_then<$BO.opened_outside><bool>(opening, llam(opened) => $P.ret<bool>(_after_open(opened))) end
+  in $P.and_then<$BO.opened_outside><outside_file>(opening, llam(opened) => $P.ret<outside_file>(_file_of_opened(opened))) end
 
 (* Whether the slot's file was stored: in the app the outside file of the app's own files, in a browser the second
    IndexedDB database (a type of this package's own, so a promise of it is disposed here, not by an implement for

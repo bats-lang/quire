@@ -25,6 +25,7 @@ staload "undo.sats"
 staload "book.sats"
 staload "library.sats"
 staload "stored_key.sats"
+staload "named_record.sats"
 staload "annot.sats"
 staload "wordsjson.sats"
 staload "wordstore.sats"
@@ -36,6 +37,8 @@ staload "mem.sats"
 staload "clock.sats"
 staload IDB = "wasm.bats-packages.dev/bridge/src/idb.sats"
 staload "unreadable.sats"
+staload "choices.sats"
+staload "record_choices.sats"
 staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload "storage.sats"
 staload FE = "wasm.bats-packages.dev/bridge/src/fetch.sats"
@@ -161,131 +164,50 @@ val _last_status = ref<Int>(0)
    Google answered with no token (GoogleNoToken), its script did not load
    (GoogleScriptNotLoaded), the request threw (GoogleRequestThrew), its answer
    could not be read (GoogleAnswerUnread), each said with the text bridge kept *)
-datatype sync_result =
-  | NotSyncedYet | Synced | Unreachable | WrongCredentials | FolderNotFound | KeptChanging | ServerError
-  | BackupUnavailable | BackupRejected | BackupThrown | BackupUnexpected
-  | TooLarge | Damaged | NoMemory | Blocked | Syncing | NoAddress
-  | SignInAgain | NoGoogleAccount | NotSetUp | GoogleNotRegistered | SignInCanceled
-  | DropboxSignInAgain | DropboxNotSetUp | DropboxSignInRefused | DropboxSignInCanceled
-  | FastmailRefused
-  | GoogleSignInFailed | GoogleAccountNeeded | GoogleUnreachable | GoogleConsentShowing | GoogleUnexpected
-  | GoogleNoAnswer | GoogleAsking
-  | GoogleNoToken | GoogleScriptNotLoaded | GoogleRequestThrew | GoogleAnswerUnread
-  | BackupReadUnavailable | BackupReadRejected | BackupReadThrown | BackupReadUnexpected
+(* its type, sync_result, with each one's name and number: record_choices.bats *)
 
 (* fixture: a-result-as-sync-state-stores *)
-(* A result as "sync-state" stores it, and back: decoded once, as it is
-   read (an unknown number is not synced yet) *)
-fn _result_code (result: sync_result): [code:nat | code <= 41] int code =
-  case+ result of
-  | NotSyncedYet() => 0
-  | Synced() => 1
-  | Unreachable() => 2
-  | WrongCredentials() => 3
-  | FolderNotFound() => 4
-  | KeptChanging() => 5
-  | ServerError() => 6
-  | TooLarge() => 7
-  | Damaged() => 8
-  | NoMemory() => 9
-  | BackupUnavailable() => 34
-  | BackupRejected() => 35
-  | BackupThrown() => 36
-  | BackupUnexpected() => 37
-  | Blocked() => 10
-  | Syncing() => 11
-  | NoAddress() => 12
-  | SignInAgain() => 13
-  | NoGoogleAccount() => 14
-  | NotSetUp() => 15
-  | GoogleNotRegistered() => 16
-  | SignInCanceled() => 17
-  | DropboxSignInAgain() => 18
-  | DropboxNotSetUp() => 19
-  | DropboxSignInRefused() => 20
-  | DropboxSignInCanceled() => 21
-  | FastmailRefused() => 22
-  | GoogleSignInFailed() => 23
-  | GoogleAccountNeeded() => 24
-  | GoogleUnreachable() => 25
-  | GoogleConsentShowing() => 26
-  | GoogleUnexpected() => 27
-  | GoogleNoAnswer() => 28
-  | GoogleAsking() => 29
-  | BackupReadUnavailable() => 38
-  | BackupReadRejected() => 39
-  | BackupReadThrown() => 40
-  | BackupReadUnexpected() => 41
-  | GoogleNoToken() => 30
-  | GoogleScriptNotLoaded() => 31
-  | GoogleRequestThrew() => 32
-  | GoogleAnswerUnread() => 33
-
-fn _result_of_code (code: int): sync_result =
-  if code = 1 then Synced()
-  else if code = 2 then Unreachable()
-  else if code = 3 then WrongCredentials()
-  else if code = 4 then FolderNotFound()
-  else if code = 5 then KeptChanging()
-  else if code = 6 then ServerError()
-  else if code = 7 then TooLarge()
-  else if code = 8 then Damaged()
-  else if code = 9 then NoMemory()
-  else if code = 34 then BackupUnavailable()
-  else if code = 35 then BackupRejected()
-  else if code = 36 then BackupThrown()
-  else if code = 37 then BackupUnexpected()
-  else if code = 10 then Blocked()
-  else if code = 11 then Syncing()
-  else if code = 12 then NoAddress()
-  else if code = 13 then SignInAgain()
-  else if code = 14 then NoGoogleAccount()
-  else if code = 15 then NotSetUp()
-  else if code = 16 then GoogleNotRegistered()
-  else if code = 17 then SignInCanceled()
-  else if code = 18 then DropboxSignInAgain()
-  else if code = 19 then DropboxNotSetUp()
-  else if code = 20 then DropboxSignInRefused()
-  else if code = 21 then DropboxSignInCanceled()
-  else if code = 22 then FastmailRefused()
-  else if code = 23 then GoogleSignInFailed()
-  else if code = 24 then GoogleAccountNeeded()
-  else if code = 25 then GoogleUnreachable()
-  else if code = 26 then GoogleConsentShowing()
-  else if code = 27 then GoogleUnexpected()
-  else if code = 28 then GoogleNoAnswer()
-  else if code = 29 then GoogleAsking()
-  else if code = 38 then BackupReadUnavailable()
-  else if code = 39 then BackupReadRejected()
-  else if code = 40 then BackupReadThrown()
-  else if code = 41 then BackupReadUnexpected()
-  else if code = 30 then GoogleNoToken()
-  else if code = 31 then GoogleScriptNotLoaded()
-  else if code = 32 then GoogleRequestThrew()
-  else if code = 33 then GoogleAnswerUnread()
-  else NotSyncedYet()
-
 (* How the last sync ended *)
 val _last_result = ref<sync_result>(NotSyncedYet())
 
+(* Whether how the last sync ended is stored as one this version does not know: said as such until the next end, and
+   _last_result is then NotSyncedYet, which it does not mean (keyword: stored choice) *)
+val _last_not_known = ref<bool>(false)
+
+fn _last_set (result: sync_result): void = let
+  val () = !_last_not_known := false
+in !_last_result := result end
+
 (* The store chosen, under "sync": "QS2\n" and its kind's byte
-   (_kind_code); each kind's credentials under a key of its own,
+   (its number); each kind's credentials under a key of its own,
    "sync-webdav", "sync-android", "sync-dropbox", "sync-fastmail". With none chosen, the app keeps the
    file for Android's Auto Backup (BackupKind): the merge is written
    to a backed-up file, and the file a reinstall restored is merged *)
-datatype store_kind = WebDavKind | AndroidKind | BackupKind | DropboxKind | FastmailKind | NoStoreKind
+(* A record "QS3\n" has the kind's name (u8 length, bytes) for its byte: read, not yet written (keyword: stored
+   choice). store_kind: record_choices.bats *)
+datavtype store_choice = StoreChosen of (store_kind) | StoreNotKnown of ()
 
-fn _kind_code (kind: store_kind): [code:nat | code <= 5] int code =
-  case+ kind of WebDavKind() => 1 | AndroidKind() => 2 | BackupKind() => 3 | DropboxKind() => 4 | FastmailKind() => 5 | NoStoreKind() => 0
+(* The store chosen is one this version does not know: sync is off this session, to the app's backed-up file too, until
+   one is chosen *)
+val _store_not_known = ref<bool>(false)
 
-fn _kind_of_code (code: int): store_kind =
-  if code = 1 then WebDavKind() else if code = 2 then AndroidKind() else if code = 3 then BackupKind()
-  else if code = 4 then DropboxKind() else if code = 5 then FastmailKind() else NoStoreKind()
+(* The name record holds at position *)
+fn _stored_name {l:agz}{n:nat}{position:nat | position <= n} (record: !$A.arr(byte, l, n), n: int n, position: int position): written_choice = let
+  val @(name, _) = stored_name_at(record, n, position)
+in name end
 
-fn _choice_key (): [l:agz] $A.arr(byte, l, 4) = let
-  val key = $A.alloc<byte>(4)
-  val () = $A.write_text(key, 0, $A.text_lit("sync"), 4)
-in key end
+(* The choice record[0, n) holds: by its kind's name, or by the number of before names *)
+fn _choice_of_record {l:agz}{n:pos} (record: !$A.arr(byte, l, n), n: int n): store_choice =
+  if n < 5 then StoreChosen(NoStoreKind())
+  else if byte2int0($A.get<byte>(record, 1)) <> 83 then StoreChosen(NoStoreKind())
+  else let
+    val written = (if byte2int0($A.get<byte>(record, 2)) = 51 then _stored_name(record, n, 4)
+      else WrittenNumber(byte2int0($A.get<byte>(record, 4)))): written_choice
+  in
+    case+ store_kind_read(written) of
+    | ~Chosen(kind) => StoreChosen(store_kind_of_number(kind))
+    | ~NotKnown(_) => StoreNotKnown()
+  end
 
 fn _webdav_key (): [l:agz] $A.arr(byte, l, 11) = let
   val key = $A.alloc<byte>(11)
@@ -330,7 +252,7 @@ fn _store_kind (): store_kind = let
   val () = _store_free(_store_swap(_store, held))
 in
   case+ kind of
-  | NoStoreKind() => if $BACKUP.backup_file_available() then BackupKind() else NoStoreKind()
+  | NoStoreKind() => if !_store_not_known then NoStoreKind() else if $BACKUP.backup_file_available() then BackupKind() else NoStoreKind()
   | WebDavKind() => kind
   | AndroidKind() => kind
   | DropboxKind() => kind
@@ -350,11 +272,6 @@ fn _store_kind_is_dropbox (): bool = case+ _store_kind() of DropboxKind() => tru
 (* Whether the store is the Fastmail one *)
 fn _store_kind_is_fastmail (): bool = case+ _store_kind() of FastmailKind() => true | DropboxKind() => false | AndroidKind() => false | WebDavKind() => false | BackupKind() => false | NoStoreKind() => false
 
-fn _state_key (): [l:agz] $A.arr(byte, l, 10) = let
-  val key = $A.alloc<byte>(10)
-  val () = $A.write_text(key, 0, $A.text_lit("sync-state"), 10)
-in key end
-
 (* source[0, count) at out[position, position + count) *)
 fun _put_bytes {source_loc,out_loc:agz}{owner:addr}{source_size:nat}{count:nat | count <= source_size}{out_size:nat}{position:nat | position + count <= out_size}{j:nat | j <= count} .<count - j>.
   (source: !$A.arr(byte, source_loc, source_size), count: int count, out: !$A.arrx(byte, out_loc, out_size, owner), position: int position, j: int j): void =
@@ -368,11 +285,10 @@ fn _choice_save (kind: store_kind): void = let
   val choice = $A.alloc<byte>(5)
   val () = $A.write_text(choice, 0, $A.text_lit("QS2"), 3)
   val () = $A.write_byte(choice, 3, 10)
-  val () = $A.write_byte(choice, 4, _kind_code(kind))
+  val () = $A.write_byte(choice, 4, store_kind_number(kind))
+  val () = !_store_not_known := false
   val @(choice_frozen, choice_bytes) = $A.freeze<byte>(choice)
-  val @(choice_key_frozen, choice_key_bytes) = $A.freeze<byte>(_choice_key())
-  val () = kv_save_checked($KV.kv_put(choice_key_bytes, 4, choice_bytes, 5))
-  val () = release_bytes(choice_key_frozen, choice_key_bytes)
+  val () = stored_record_put(SyncStoreStored(), choice_bytes, 5)
 in release_bytes(choice_frozen, choice_bytes) end
 
 (* The WebDAV store's credentials: "QS1\n", then the folder's URL, the
@@ -456,11 +372,9 @@ fn _store_save (): void =
 
 (* No store chosen, and every store's credentials forgotten *)
 fn _store_forget (): void = let
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(_choice_key())
   (* checked as a save: a delete that failed would bring the store
      back next run, with the credentials the reader asked to forget *)
-  val () = kv_save_checked($KV.kv_delete(key_bytes, 4))
-  val () = release_bytes(key_frozen, key_bytes)
+  val () = record_change_end(stored_record_delete(SyncStoreStored()))
   val @(webdav_frozen, webdav_bytes) = $A.freeze<byte>(_webdav_key())
   val () = kv_save_checked($KV.kv_delete(webdav_bytes, 11))
   val () = release_bytes(webdav_frozen, webdav_bytes)
@@ -478,20 +392,19 @@ fn _store_forget (): void = let
 in release_bytes(google_frozen, google_bytes) end
 
 (* "QS1\n", this device's number, the last sync's minute, result and
-   status (4 x i32), under "sync-state" *)
+   status (4 x i32), under "sync-state". "QS2\n", read and not yet written, has the number, the minute and the status,
+   then the result's name (u8 length, bytes) (keyword: stored choice) *)
 fn _state_save (): void = let
   val record = $A.alloc<byte>(20)
   val () = $A.write_text(record, 0, $A.text_lit("QS1"), 3)
   val () = $A.write_byte(record, 3, 10)
   val () = $A.write_i32(record, 4, !_device)
   val () = $A.write_i32(record, 8, !_last_minutes)
-  val () = $A.write_i32(record, 12, _result_code(!_last_result))
+  val () = $A.write_i32(record, 12, sync_result_number(!_last_result))
   val () = $A.write_i32(record, 16, !_last_status)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(_state_key())
   (* never over a state that could not be read (#174) *)
-  val () = (if storage_savable(SyncStateRecord()) then kv_save_checked($KV.kv_put(key_bytes, 10, record_bytes, 20)) else ())
-  val () = release_bytes(key_frozen, key_bytes)
+  val () = (if storage_savable(SyncStateRecord()) then stored_record_put(LastSyncStored(), record_bytes, 20) else ())
 in release_bytes(record_frozen, record_bytes) end
 
 (* The little-endian int at bytes[position, position + 4) *)
@@ -857,7 +770,10 @@ fn _status_text {l:agz} (out: !$A.arr(byte, l, 512)): [stop:nat | stop <= 512] i
   val result = !_last_result
 in
   if ~_store_on() then
-    (if _said_when_off(result) then _result_text(out, 0, result, 0) else _put_literal(out, 0, "Sync is off."))
+    (if _said_when_off(result) then _result_text(out, 0, result, 0)
+     else if !_last_not_known then _put_literal(out, 0, "Sync is off. How the last sync ended is not known to this version of Quire.")
+     else _put_literal(out, 0, "Sync is off."))
+  else if !_last_not_known then _put_literal(out, 0, "How the last sync ended is not known to this version of Quire.")
   else case+ result of
     | Syncing() => _put_literal(out, 0, "Syncing...")
     | NotSyncedYet() => _put_literal(out, 0, "Not synced yet.")
@@ -974,7 +890,8 @@ in
       else if $BAPP.is_native_platform() then _put_literal(out, 0, "Android \xC2\xB7 ")
       else _put_literal(out, 0, "Google Drive \xC2\xB7 ")): [after:nat | after <= 20] int after
   in
-    case+ result of
+    if !_last_not_known then _put_literal(out, after, "last sync's end not known")
+    else case+ result of
     | Syncing() => _put_literal(out, after, "syncing...")
     | NotSyncedYet() => _put_literal(out, after, "not synced yet")
     | Synced() => let
@@ -2700,8 +2617,13 @@ in
   else @(false, spans, next)
 end
 
+(* The form of the sync file last held, by its "quire" member, and of the one read, which is kept while the merge is made
+   and held: a file of names is merged here and not written over (keyword: newer form) *)
+val _held_form = ref<newer_form>(NewerFormAbsent())
+val _remote_form = ref<newer_form>(NewerFormAbsent())
+
 (* The members of a sync file's object from position, to its closing
-   brace: whether it is one ("quire" 1), where its collections are, its
+   brace: whether it is one ("quire" 1 or 2), where its collections are, its
    books and devices *)
 fun _top {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n}{names_at:int | ~1 <= names_at; names_at <= n}{books_count,devices_count:nat} .<n - position>.
   (file: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16),
@@ -2721,7 +2643,9 @@ in
       if value_at >= n then @(false, names_at, books, devices)
     else if jr_key_is(key, key_len, "quire") then let
       val @(is_int, version, stop) = jr_int(file, n, value_at)
-    in _top(file, n, stop, key, (if is_int then version = 1 else false), names_at, books, devices) end
+      val form = (if is_int then newer_form_of_file(version) else NewerFormAbsent()): newer_form
+      val () = !_held_form := form
+    in _top(file, n, stop, key, (if is_int then file_format_known(version) else false), names_at, books, devices) end
     else if jr_key_is(key, key_len, "collections") then
       (if jr_is(file, n, value_at, 91) then _top(file, n, jr_skip(file, n, value_at), key, quire, value_at, books, devices)
        else _top(file, n, jr_skip(file, n, value_at), key, quire, ~1, books, devices))
@@ -2747,6 +2671,7 @@ in
   if start >= n then let val () = piece_free(owner, file) in NoHeld() end
   else if ~jr_is(file, n, start, 123) then let val () = piece_free(owner, file) in NoHeld() end
   else let
+    val () = !_held_form := NewerFormAbsent()
     val key = $A.alloc<byte>(16)
     val @(whole, names_at, books, devices) = _top(file, n, start + 1, key, false, ~1, SpansNil(), SpansNil())
     val () = $A.free<byte>(key)
@@ -2994,7 +2919,7 @@ fn _end (result: sync_result, status: Int): void = let
   val () = _held_free(_held_swap(_remote, NoHeld()))
   val () = _held_free(_held_swap(_written, NoHeld()))
   val () = _out_put(jfile_new{SYNC_MAX_BYTES}())
-  val () = !_last_result := result
+  val () = _last_set(result)
   val () = !_last_status := status
   val () = !_last_minutes := $TM.epoch_minutes()
   val () = _state_save()
@@ -3006,8 +2931,12 @@ in _round_settle(RoundEnded()) end
 fn _fail (result: sync_result, status: Int): void = _end(result, status)
 
 fn _done (): void = let
-  (* this device's number is its own once the file has it *)
-  val () = (if !_device <= 0 then !_device := !_device_now else ())
+  val () = (case+ !_remote_form of
+    (* the file was not written, so it does not have this device's number: none is taken; and it is said last, over what the
+       merge had to say (keyword: newer form) *)
+    | NewerFormPresent() => newer_form_said(NewerSyncFile())
+    (* this device's number is its own once the file has it *)
+    | NewerFormAbsent() => (if !_device <= 0 then !_device := !_device_now else ()))
 in _end(Synced(), 0) end
 
 (* ============================================================
@@ -3272,13 +3201,9 @@ fun _annotations_take {left:nat} .<left>. (k: int, left: int left): void =
       else let
       in
         (* the book's CFIs are read first, so that what is stored with them keeps them (keyword: annotation-cfi) *)
-        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) => let
-          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-          val pending = $KV.kv_get(key_bytes, 15)
-          val () = release_bytes(key_frozen, key_bytes)
-        in
-        $P.finish<$KV.kv_lookup>(pending, llam(found) => let
-          val stored = kv_lookup_content(found)
+        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) =>
+        $P.finish<stored_content>(stored_record_content(AnnotationsStored(id_high, id_low)), llam(found) => let
+          val stored = found
           val readable = (case+ stored of ContentUnreadable() => false | _ => true): bool
           val own = _content_of(stored)
           (* a record that could not be read is left as it is *)
@@ -3294,8 +3219,7 @@ fun _annotations_take {left:nat} .<left>. (k: int, left: int left): void =
                     in annot_sync_store(own, bytes, size, annotations_at, deleted_at, id_high, id_low) end
                     else _content_free(own))
                 in _held_free(_held_swap(_written, Held(file_owner, bytes, size, names_at, books, devices))) end))
-        in _annotations_take(k + 1, left - 1) end)
-        end)
+        in _annotations_take(k + 1, left - 1) end))
       end
     end
 
@@ -3337,7 +3261,7 @@ fn _take (): void =
 (* Writes the file made (held in _written) to the store: taken here
    once it is written; on a conflict (another device wrote it since it
    was read), read and merged again, up to TRIES times *)
-fn _write (): void =
+fn _write_file (): void =
   case+ _held_swap(_written, NoHeld()) of
   | ~NoHeld() => _fail(NoMemory(), 0)
   | ~Held(owner, file, n, names_at, books, devices) => let
@@ -3353,6 +3277,13 @@ fn _write (): void =
       val () = $A.drop<byte>(file_frozen, file_bytes)
       val file = $A.thaw<byte>(file_frozen)
     in _held_free(_held_swap(_written, Held(owner, file, n, names_at, books, devices))) end
+
+(* The merge written, or only taken here: the file made has numbers and none of the names it does not know, so one that a
+   newer Quire wrote stays as it is, whatever this device has that it lacks (keyword: newer form) *)
+fn _write (): void =
+  case+ !_remote_form of
+  | NewerFormPresent() => _take()
+  | NewerFormAbsent() => _write_file()
 
 (* This device's number when it has none: the minute, or the next one
    free in the file *)
@@ -3474,6 +3405,15 @@ in
     in _held_free(_held_swap(_remote, Held(owner, file, n, names_at, books, devices))) end
 end
 
+(* Whether this session has said that the file has a shelf not known: each sync reads it again *)
+val _shelf_told = ref<bool>(false)
+
+fn _shelf_not_known_said (): void =
+  if !_shelf_told then ()
+  else let
+    val () = !_shelf_told := true
+  in notice_say(BookChoiceNotKnown()) end
+
 (* The numbers of the book at file[start] (other's) merged into
    numbers; when its place is taken, its place's CFI into place_cfi and
    its length, else -1 (keyword: place-cfi) *)
@@ -3486,6 +3426,8 @@ in
   if closed then let
     (* the merge takes the other place exactly when it is the later (keep_place false) *)
     val place_taken = backup_numbers_place_later(numbers, other)
+    (* the file's shelf not known is not taken, which is said (keyword: stored choice) *)
+    val () = (if backup_numbers_shelf_passed(numbers, other) then _shelf_not_known_said() else ())
     val () = backup_numbers_merge(numbers, other, false)
   in if place_taken then backup_book_place_cfi(file, n, start, place_cfi) else ~1 end
   else ~1
@@ -3615,20 +3557,15 @@ fun _books {book_index,count:nat | book_index <= count} .<count - book_index>. (
         val () = $A.free<Int>(numbers)
       in
         (* the book's CFIs are read first: its annotations carry them (keyword: annotation-cfi) *)
-        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) => let
-          val @(key_frozen, key_bytes) = $A.freeze<byte>(lib_key(97, id_high, id_low))
-          val pending = $KV.kv_get(key_bytes, 15)
-          val () = release_bytes(key_frozen, key_bytes)
-        in
-        $P.finish<$KV.kv_lookup>(pending, llam(found) => let
+        $P.finish<int>(annot_cfi_load(id_high, id_low), llam(_) =>
+        $P.finish<stored_content>(stored_record_content(AnnotationsStored(id_high, id_low)), llam(found) => let
           (* a record that could not be read is not taken for none: the
              file's annotations go back as they are *)
-          val own = _content_of(kv_lookup_content(found))
+          val own = _content_of(found)
           val () = annot_cfi_book(id_high, id_low)
           val () = _push(_annotations_chunk(own, id_high, id_low))
           val () = annot_cfi_forget(id_high, id_low)
-        in _books(book_index + 1, count) end)
-        end)
+        in _books(book_index + 1, count) end))
       end)
 
 (* The merge of the file read (held in _remote) and this device's,
@@ -3651,24 +3588,31 @@ fn _merge_held (file: held): void =
       val () = _held_free(_held_swap(_remote, Held(owner, bytes, n, names_at, books, devices)))
     in _merge() end
 
+(* No file is there yet: this device's is merged with an empty one *)
+fn _merge_empty (): void = let
+  val () = !_remote_form := NewerFormAbsent()
+in _merge_held(_empty()) end
+
 (* Reads the file from the store, and merges it *)
 fn _read (): void = $P.finish<read_answer>(store_read(), llam(answer) =>
   case+ answer of
-  | ~ReadNothing() => _merge_held(_empty())
-  | ~ReadBackupNone() => _merge_held(_empty())
-  | ~ReadBackupEmpty() => _merge_held(_empty())
+  | ~ReadNothing() => _merge_empty()
+  | ~ReadBackupNone() => _merge_empty()
+  | ~ReadBackupEmpty() => _merge_empty()
   | ~ReadFailed(kind, status) => _fail(kind, status)
   | ~ReadFile(owner, file, size) =>
     (case+ _hold(owner, file, size) of
      | ~NoHeld() => _fail(Damaged(), 0)
-     | ~Held(file_owner, bytes, n, names_at, books, devices) => _merge_held(Held(file_owner, bytes, n, names_at, books, devices))))
+     | ~Held(file_owner, bytes, n, names_at, books, devices) => let
+         val () = !_remote_form := !_held_form
+       in _merge_held(Held(file_owner, bytes, n, names_at, books, devices)) end))
 
 (* A sync begun: under way, with no try made yet *)
 fn _run_begin (): void = let
   val () = _refusal_forget()
   val () = !_busy := true
   val () = !_tries := 0
-  val () = !_last_result := Syncing()
+  val () = _last_set(Syncing())
 in _status_show() end
 
 (* The most rounds one sync_run makes: each sync's tries, for each of
@@ -4122,7 +4066,7 @@ fn _consent_begin (resolver: $P.resolver(asked)): int = let
   val () = (case+ _consent_swap(ConsentWait(resolver)) of
     | ~NoConsentWait() => ()
     | ~ConsentWait(old) => $P.resolve<asked>(old, AskFailed(SignInCanceled())))
-  val () = !_last_result := GoogleAsking()
+  val () = _last_set(GoogleAsking())
   val () = _status_show()
   val () = _actions_show(_store_on())
 in !_consent_number end
@@ -4260,7 +4204,7 @@ in
 end
 
 fn _ask_failed (result: sync_result): void = let
-  val () = !_last_result := result
+  val () = _last_set(result)
   val () = !_last_status := 0
   val () = !_last_minutes := $TM.epoch_minutes()
   val () = _status_show()
@@ -4273,7 +4217,7 @@ fn _android_chosen {l:agz}{account_len:nat | account_len <= ACCOUNT_MAX} (accoun
   val () = _store_free(_store_swap(_store, Android(account, account_len)))
   val () = _store_save()
   (* not synced to it yet: a sync of the backed-up file's does not count *)
-  val () = !_last_result := NotSyncedYet()
+  val () = _last_set(NotSyncedYet())
   val () = (if layer_is_open(LSync()) then let
       val () = _fields_show()
     in _actions_show(true) end else ())
@@ -4320,7 +4264,7 @@ implement sync_now () =
   if _is_android() then _android_now()
   else if _store_on() then sync_run()
   else let
-    val () = !_last_result := NoAddress()
+    val () = _last_set(NoAddress())
   in _status_show() end
 
 (* Sync with this folder (the WebDAV step's button): the folder's
@@ -4349,7 +4293,7 @@ in
     val () = _store_save()
     val () = _actions_show(true)
     (* not synced to it yet, while a sync of the backed-up file's ends *)
-    val () = (if !_busy then !_last_result := NotSyncedYet() else ())
+    val () = (if !_busy then _last_set(NotSyncedYet()) else ())
     val () = _status_show()
   in sync_run() end
 end
@@ -4376,7 +4320,7 @@ in
     val () = _fields_show()
     val () = _actions_show(true)
     (* not synced to it yet, while a sync of the backed-up file's ends *)
-    val () = (if !_busy then !_last_result := NotSyncedYet() else ())
+    val () = (if !_busy then _last_set(NotSyncedYet()) else ())
     val () = _status_show()
   in sync_run() end
 end
@@ -4763,20 +4707,24 @@ end
 
 (* The store chosen, read with its credentials, then a sync *)
 fn _stores_load (): $P.promise(int, $P.Chained) = let
-    val @(choice_frozen, choice_bytes) = $A.freeze<byte>(_choice_key())
-    val choice_pending = $KV.kv_get(choice_bytes, 4)
-    val () = release_bytes(choice_frozen, choice_bytes)
+    val choice_pending = stored_record_bytes(SyncStoreStored())
   in
-    $P.and_then<$KV.kv_lookup><int>(choice_pending, llam(found) => let
+    $P.and_then<stored_bytes><int>(choice_pending, llam(found) => let
       (* the store chosen: its kind (none, and sync off, when it could
          not be read) *)
-      val kind = (case+ kv_lookup_bytes(found) of
-        | ~NothingStored() => NoStoreKind()
-        | ~StoredUnreadable() => NoStoreKind()
+      val choice = (case+ found of
+        | ~NothingStored() => StoreChosen(NoStoreKind())
+        | ~StoredUnreadable() => StoreChosen(NoStoreKind())
         | ~StoredBytes(record, n) => let
-            val kind = (if n >= 5 then (if byte2int0($A.get<byte>(record, 1)) = 83 then _kind_of_code(byte2int0($A.get<byte>(record, 4))) else NoStoreKind()) else NoStoreKind()): store_kind
+            val choice = _choice_of_record(record, n)
             val () = $A.free<byte>(record)
-          in kind end): store_kind
+          in choice end): store_choice
+      val kind = (case+ choice of
+        | ~StoreChosen(kind) => kind
+        | ~StoreNotKnown() => let
+            val () = !_store_not_known := true
+            val () = notice_say(SyncStoreNotKnown())
+          in NoStoreKind() end): store_kind
     in
       case+ kind of
       | AndroidKind() => let
@@ -5085,7 +5033,7 @@ fn _dropbox_chosen {refresh_loc,access_loc:agz}{refresh_len:pos | refresh_len <=
   val () = _token_free(_token_swap(Token(access, access_len)))
   val () = _store_save()
   (* not synced to it yet *)
-  val () = !_last_result := NotSyncedYet()
+  val () = _last_set(NotSyncedYet())
   val () = !_last_status := 0
   val () = (if layer_is_open(LSync()) then () else sync_screen_open())
   val () = _actions_show(true)
@@ -5355,27 +5303,37 @@ in
   end
 end
 
+(* How the last sync ended, as its record says: one the last run left under way did not end, and one whose end is not
+   known is said to be that *)
+fn _last_read (written: written_choice): void =
+  case+ sync_result_read(written) of
+  | ~NotKnown(_) => let
+      val () = _last_set(NotSyncedYet())
+    in !_last_not_known := true end
+  | ~Chosen(number) => let
+      val result = sync_result_of_number(number)
+    in
+      case+ result of
+      | Syncing() => _last_set(NotSyncedYet())
+      | GoogleAsking() => _last_set(NotSyncedYet())
+      | _ => _last_set(result)
+    end
+
 implement sync_start () = let
   (* a return from Dropbox's sign-in page, taken from the address *)
   val () = _dropbox_return_take()
-  val @(state_frozen, state_bytes) = $A.freeze<byte>(_state_key())
-  val state_pending = $KV.kv_get(state_bytes, 10)
-  val () = release_bytes(state_frozen, state_bytes)
-  val state_read = $P.and_then<$KV.kv_lookup><bool>(state_pending, llam(found) => let
-    val readable = (case+ kv_lookup_bytes(found) of
+  val state_read = $P.and_then<stored_bytes><bool>(stored_record_bytes(LastSyncStored()), llam(found) => let
+    val readable = (case+ found of
       | ~NothingStored() => true
       | ~StoredUnreadable() => let val () = storage_unreadable(SyncStateRecord()) in false end
       | ~StoredBytes(record, n) =>
         if n < 20 then let val () = $A.free<byte>(record) in true end
         else let
+          val by_name = (byte2int0($A.get<byte>(record, 2)) = 50): bool
           val () = !_device := _i32_at(record, 4)
           val () = !_last_minutes := _i32_at(record, 8)
-          (* a sync the last run left under way did not end *)
-          val () = !_last_result := (case+ _result_of_code(g0ofg1(_i32_at(record, 12))) of
-            | Syncing() => NotSyncedYet()
-            | GoogleAsking() => NotSyncedYet()
-            | result => result)
-          val () = !_last_status := _i32_at(record, 16)
+          val () = _last_read((if by_name then _stored_name(record, n, 16) else WrittenNumber(_i32_at(record, 12))): written_choice)
+          val () = !_last_status := (if by_name then _i32_at(record, 12) else _i32_at(record, 16))
           val () = $A.free<byte>(record)
         in true end): bool
   in $P.ret<bool>(readable) end)
