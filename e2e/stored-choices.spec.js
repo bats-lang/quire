@@ -499,16 +499,17 @@ for (const [how, shelf, name] of [['its name', 'archived', 'archived'], ['its nu
   });
 }
 
-for (const { what, shelf, name, number } of [
-  { what: 'a name', shelf: 'Chartreuse', name: 'Chartreuse', number: -1 },
-  { what: 'a name longer than any there is', shelf: 'chartreuse-'.repeat(9), name: '', number: -2 },
-  { what: 'a number', shelf: 9, name: '', number: -2 },
+for (const { what, shelf, name } of [
+  { what: 'a name', shelf: 'Chartreuse', name: 'Chartreuse' },
+  { what: 'a name longer than any there is', shelf: 'chartreuse-'.repeat(9), name: 'not-known' },
+  { what: 'a number', shelf: 9, name: 'not-known' },
+  { what: 'neither a name nor a number', shelf: true, name: 'not-known' },
 ]) {
   test(`a backup's book that is not in the library, on a shelf not known by ${what}, is kept so, and its import says it and leaves the record`, async ({ page }) => {
     const kept = await keptOf(page, shelf);
     expect(kept.said).toContain(LEFT_OUT);
     expect(kept.name).toEqual(named(name));
-    expect(kept.number).toEqual(i32(number));
+    expect(kept.number).toEqual(i32(-1));
     await importInput(page).setInputFiles([keptBook]);
     await expect(alert(page)).toContainText(BOOK_CHOICE);
     await expect(card(page, 'Kept')).toBeVisible();

@@ -752,9 +752,9 @@ in pending end
    the place did, and the place's weighing by the chapters' sizes. "QO2\n"
    has them all, then the CFI of the place (u8 length, bytes; keyword:
    place-cfi), and then the shelf's name (u8 length, bytes; keyword: stored
-   choice) as the file gave it, one this version does not know too: the
-   shelf's number beside it is -1, and with no name it is -1 for a shelf
-   not given and -2 for one not known that has no name to keep. "QO1\n", of
+   choice) as the file gave it, one this version does not know too; no
+   name is a shelf not given, and shelf_name_not_known one not known that has
+   no name to keep. The shelf's number beside it is -1. "QO1\n", of
    before names, has the shelf's number, and the CFI's 0 to 255 bytes with
    no length to the record's end; one kept by an earlier version has the
    first 9 (RECORD_NUMBERS_FIRST), 10, 13, 16 or 17 of the numbers. *)
@@ -766,16 +766,15 @@ in pending end
 fn _record_slot {i:nat | i < RECORD_NUMBERS} (i: int i): [slot:nat | slot < BOOK_NUMBERS] int slot =
   if i < 16 then 3 + i else if i = 16 then SLOT_PLACE_MODIFIED else SLOT_PROGRESS_WEIGHTED
 
-(* The numbers of a kept record from the i-th on, its shelf's being shelf_beside, the one beside its name (keyword: stored
-   choice) *)
+(* The numbers of a kept record from the i-th on, its shelf's being -1, its name saying it (keyword: stored choice) *)
 fun _orphan_write {record_loc,numbers_loc:agz}{size:int | size >= 4 + 4 * RECORD_NUMBERS}{i:nat | i <= RECORD_NUMBERS} .<RECORD_NUMBERS - i>.
   (record: !$A.arr(byte, record_loc, size),
-   numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), shelf_beside: Int, i: int i): void =
+   numbers: !$A.arr(Int, numbers_loc, BOOK_NUMBERS), i: int i): void =
   if i >= RECORD_NUMBERS then ()
   else let
     val slot = _record_slot(i)
-    val () = $A.write_i32(record, 4 + 4 * i, (if slot = SLOT_SHELF then shelf_beside else $A.get<Int>(numbers, slot)): Int)
-  in _orphan_write(record, numbers, shelf_beside, i + 1) end
+    val () = $A.write_i32(record, 4 + 4 * i, (if slot = SLOT_SHELF then SHELF_NOT_GIVEN else $A.get<Int>(numbers, slot)): Int)
+  in _orphan_write(record, numbers, i + 1) end
 
 (* The numbers of the record's slots i to count - 1 := the numbers at
    record[4 + 4 * i, 4 + 4 * count) *)
@@ -1024,37 +1023,30 @@ fun _shelf_bytes_put {record_loc,name_loc:agz}{size:nat}{name_len:nat | name_len
   in _shelf_bytes_put(record, position, name, name_len, i + 1) end
 
 (* The shelf a file gave a book, as written there, at record[position]: its name, a known number's too, and one no table
-   here has as it is; where it ends, and the number beside it: -1 (with no name when shelf_number says that none was
-   given), or -2 for a shelf not known that has no name to keep (keyword: stored choice) *)
+   here has as it is; no name when shelf_number says that none was given, and shelf_name_not_known for a shelf not known
+   that has no name to keep; where it ends (keyword: stored choice) *)
 fn _orphan_shelf_put {record_loc:agz}{size:nat}{position:nat | position + CHOICE_NAME_MAX < size}
   (record: !$A.arr(byte, record_loc, size), position: int position, shelf_number: Int, shelf_written: written_choice)
-  : [stop:nat | position < stop; stop <= position + 1 + CHOICE_NAME_MAX] @(int stop, Int) = let
-  fn none {size:nat}{position:nat | position < size} (record: !$A.arr(byte, record_loc, size), position: int position): @(int(position + 1), Int) = let
-    val () = $A.write_byte(record, position, 0)
-  in @(position + 1, SHELF_NOT_KNOWN) end
-in
+  : [stop:nat | position < stop; stop <= position + 1 + CHOICE_NAME_MAX] int stop =
   if shelf_number = SHELF_NOT_GIVEN then let
     val () = written_choice_free(shelf_written)
     val () = $A.write_byte(record, position, 0)
-  in @(position + 1, SHELF_NOT_GIVEN) end
+  in position + 1 end
   else case+ shelf_written of
   | ~WrittenName(name, name_len) =>
     if name_len <= 0 then let
       val () = $A.free<byte>(name)
-    in none(record, position) end
+    in choice_name_put(record, position, shelf_name_not_known()) end
     else let
       val () = $A.write_byte(record, position, name_len)
       val () = _shelf_bytes_put(record, position + 1, name, name_len, 0)
       val () = $A.free<byte>(name)
-    in @(position + 1 + name_len, SHELF_NOT_GIVEN) end
+    in position + 1 + name_len end
   | ~WrittenNumber(number) => (case+ shelf_read(WrittenNumber(number)) of
-    | ~Chosen(number) => let
-        val stop = choice_name_put(record, position, shelf_name(shelf_of_number(number)))
-      in @(stop, SHELF_NOT_GIVEN) end
-    | ~NotKnown(_) => none(record, position))
-  | ~WrittenNameTooLong() => none(record, position)
-  | ~WrittenOther() => none(record, position)
-end
+    | ~Chosen(number) => choice_name_put(record, position, shelf_name(shelf_of_number(number)))
+    | ~NotKnown(_) => choice_name_put(record, position, shelf_name_not_known()))
+  | ~WrittenNameTooLong() => choice_name_put(record, position, shelf_name_not_known())
+  | ~WrittenOther() => choice_name_put(record, position, shelf_name_not_known())
 
 (* Keeps numbers[3, 19), when the place changed and the place's CFI (a
    book's numbers from a backup or from sync, its collections as the
@@ -1068,8 +1060,8 @@ implement backup_orphan_put (id_high, id_low, numbers, shelf_written, place_cfi,
   val record = $A.alloc<byte>(shelf_at + 33)
   val () = $A.write_text(record, 0, $A.text_lit("QO2"), 3)
   val () = $A.write_byte(record, 3, 10)
-  val @(record_len, shelf_beside) = _orphan_shelf_put(record, shelf_at, $A.get<Int>(numbers, SLOT_SHELF), shelf_written)
-  val () = _orphan_write(record, numbers, shelf_beside, 0)
+  val record_len = _orphan_shelf_put(record, shelf_at, $A.get<Int>(numbers, SLOT_SHELF), shelf_written)
+  val () = _orphan_write(record, numbers, 0)
   val () = $A.write_byte(record, 4 + 4 * RECORD_NUMBERS, place_cfi_len)
   val () = _orphan_cfi_write(record, place_cfi, place_cfi_len, 0)
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)

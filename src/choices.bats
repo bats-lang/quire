@@ -816,6 +816,12 @@ implement shelf_name (choice) =
   case+ choice of
   | OnShelf() => "shelf" | Hidden() => "hidden" | Archived() => "archived" | Trash() => "trash"
 
+(* What a record names a shelf that is not known and has no name to keep (a number of none, or a name too long): a name that
+   no shelf has or may ever have, so that it is read as one not known (keyword: stored choice) *)
+#pub fn shelf_name_not_known (): choice_name
+
+implement shelf_name_not_known () = "not-known"
+
 fn _shelf_name_at {number:nat | number < SHELF_COUNT} (number: int number): choice_name = shelf_name(shelf_of_number(number))
 
 #pub fn shelf_read (written: written_choice): stored_choice(SHELF_COUNT)
@@ -1196,6 +1202,9 @@ fn test_shelf_names_and_numbers (): bool =
   && _is(shelf_read(_written("trash")), 3)
   && _shelf_from(0)
   && _is_not_known(shelf_read(_written("chartreuse"))) && _is_not_known(shelf_read(WrittenNumber(4)))
+
+fn test_the_name_of_a_shelf_not_known_is_no_shelf (): bool =
+  _is_not_known(shelf_read(_written("not-known"))) && _is_not_known(shelf_read(_written(shelf_name_not_known())))
 
 fun _image_type_from {number:nat | number <= IMAGE_TYPE_COUNT} .<IMAGE_TYPE_COUNT - number>. (number: int number): bool =
   if number >= 7 then true
