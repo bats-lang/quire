@@ -20,7 +20,7 @@
 
 import { test, expect } from './fixtures.js';
 import { start, importFiles, epubFile, bookPage, showChrome, control, dialog, rawFile } from './helpers.js';
-import { unbrokenBook, UNBROKEN_BYTES } from './pathological-books.js';
+import { novelBook, unbrokenBook, UNBROKEN_BYTES } from './pathological-books.js';
 
 // Playwright's trace snapshots the whole DOM at every action (seconds on a chapter of this size), which is the harness's cost and not the app's
 test.use({ trace: 'off', screenshot: 'only-on-failure' });
@@ -32,52 +32,92 @@ const PLACES = 400;
 /** The longest a main-thread task of the page may be while the places are imported (a quarter of a second: the end of the import, which lists and marks the 400 highlights, is the longest, under it with room for a loaded runner) */
 const TASK_BUDGET_MS = 250;
 
-/** The places as the annotations of a file (the W3C's model, as Readium writes them): each a note that says its number, a range of six letters of the
-    paragraph's text, the spine item's first, the body's second element (the heading is the first), its text */
-const annotationsOf = count => {
-  const at = k => Math.floor((k + 0.5) * (UNBROKEN_BYTES - 1000) / count) + 200;
-  return JSON.stringify({
+/** The longest the import of the places may take on the 5 MB novel, from the file picked to the list that shows the last place (quire#1673): in one
+    go it took 1.9 s and a frame for each place 27 s, so the budget is over four times the one and under a third of the other */
+const TOTAL_BUDGET_MS = 8000;
+
+/** The CFIs of the places in the 1 MB paragraph: a range of six letters of its text, the spine item's first, the body's second element (the heading is the first) */
+const unbrokenPlaces = Array.from({ length: PLACES }, (_, k) => {
+  const at = Math.floor((k + 0.5) * (UNBROKEN_BYTES - 1000) / PLACES) + 200;
+  return `epubcfi(/6/2!/4/4,/1:${at},/1:${at + 6})`;
+});
+
+/** The CFIs of places spread over the novel's paragraphs: a range of eleven letters ("lorem ipsum" and the number before it, or a part of them) of each */
+const novelPlaces = novel => {
+  const paragraphs = novel.rawChapters[0].body.split('<p>').length - 2; // the text before the first paragraph is the heading's, and the last paragraph is the tail's
+  return Array.from({ length: PLACES }, (_, k) => `epubcfi(/6/2!/4/${2 * (Math.floor((k + 0.5) * paragraphs / PLACES) + 2)},/1:6,/1:17)`);
+};
+
+/** The places as the annotations of a file (the W3C's model, as Readium writes them): each a note that says its number */
+const annotationsOf = cfis => JSON.stringify({
   '@context': 'http://www.w3.org/ns/anno.jsonld',
   id: 'urn:uuid:0d2b6c1e-7f3a-4c55-9a51-166000000001',
   type: 'AnnotationSet',
-  items: Array.from({ length: count }, (_, k) => ({
+  items: cfis.map((cfi, k) => ({
     type: 'Annotation',
-    target: { selector: [{ type: 'FragmentSelector', conformsTo: 'http://www.idpf.org/epub/linking/cfi/epub-cfi.html',
-      value: `epubcfi(/6/2!/4/4,/1:${at(k)},/1:${at(k) + 6})` }] },
+    target: { selector: [{ type: 'FragmentSelector', conformsTo: 'http://www.idpf.org/epub/linking/cfi/epub-cfi.html', value: cfi }] },
     body: { type: 'TextualBody', value: `Place ${k}` },
   })),
-  });
-};
+});
 
-test('@serial importing 400 places into the 1 MB paragraph holds no task long and shows its progress', async ({ page }) => {
+/** The book opened with its first chapter whole in the page, and the places imported into it: the tasks the page was held for and the texts the panel's
+    progress showed, from the file picked to the list that shows the last place, and how long that took, by the page's own clock */
+async function importPlaces(page, book, cfis) {
   test.setTimeout(240000);
-  const errors = await start(page);
-  await importFiles(page, [epubFile(unbrokenBook())], 1);
-  await page.getByRole('region', { name: /^(Continue reading|Books)$/ }).getByRole('group').filter({ hasText: 'Unbroken Paragraph' }).first().click();
+  await importFiles(page, [epubFile(book)], 1);
+  await page.getByRole('region', { name: /^(Continue reading|Books)$/ }).getByRole('group').filter({ hasText: book.title }).first().click();
   await expect(bookPage(page)).toBeVisible({ timeout: 120000 });
   await expect(page.locator('#indicator-pages')).toHaveText(/ of \d+ in chapter|% of chapter/, { timeout: 120000 });
   await showChrome(page);
   await control(page, 'Annotations').click();
   const panel = dialog(page, 'Annotations');
   await expect(panel).toBeVisible();
-  // the page watches itself: the tasks it is held for, and the texts the panel's progress shows (from the import's first change to its end)
-  await page.evaluate(() => {
-    window.quireImport = { tasks: [], texts: [] };
-    new PerformanceObserver(list => { for (const entry of list.getEntries()) window.quireImport.tasks.push(Math.round(entry.duration)); }).observe({ type: 'longtask' });
-    const progress = document.getElementById('annotations-panel');
-    new MutationObserver(() => {
-      const text = [...progress.querySelectorAll('[role=status]')].map(status => status.textContent.trim()).join('');
-      if (text !== '' && text !== window.quireImport.texts.at(-1)) window.quireImport.texts.push(text);
-    }).observe(progress, { childList: true, characterData: true, subtree: true });
+  // the page watches itself, so that no question of the test's is among its tasks: the import is over when the list shows the last place
+  await page.evaluate(last => {
+    const seen = window.quireImport = { tasks: [], texts: [] };
+    new PerformanceObserver(list => { for (const entry of list.getEntries()) seen.tasks.push(Math.round(entry.duration)); }).observe({ type: 'longtask' });
+    const annotations = document.getElementById('annotations-panel');
+    let picked;
+    annotations.addEventListener('change', () => { picked = performance.now(); }, { capture: true, once: true });
+    seen.over = new Promise(over => {
+      new MutationObserver(() => {
+        const text = [...annotations.querySelectorAll('[role=status]')].map(status => status.textContent.trim()).join('');
+        if (text !== '' && text !== seen.texts.at(-1)) seen.texts.push(text);
+        // the task that shows the list is over, and its entry is given to the observer above, two frames later
+        if (document.getElementById('annotations-list').textContent.includes(last)) {
+          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => over(Math.round(performance.now() - picked)))));
+        }
+      }).observe(annotations, { childList: true, characterData: true, subtree: true });
+    });
+  }, `Place ${cfis.length - 1}`);
+  await panel.getByLabel('Import').setInputFiles(rawFile('places.annotation', annotationsOf(cfis)));
+  const { tasks, texts, took } = await page.evaluate(async () => {
+    const took = await window.quireImport.over;
+    return { tasks: window.quireImport.tasks, texts: window.quireImport.texts, took };
   });
-  await panel.getByLabel('Import').setInputFiles(rawFile('places.annotation', annotationsOf(PLACES)));
-  // the import is over when the list shows the last place
-  await expect(page.locator('#annotations-list').getByText(`Place ${PLACES - 1}`).first()).toBeVisible({ timeout: 120000 });
-  const { tasks, texts } = await page.evaluate(() => window.quireImport);
-  console.log(`import of ${PLACES} places: long tasks (ms) ${tasks.join(', ') || 'none'}; progress texts ${texts.length}: ${texts.slice(0, 3).join(' | ')} ... ${texts.at(-1)}`);
+  console.log(`import of ${cfis.length} places into ${book.title}: ${took} ms; long tasks (ms) ${tasks.join(', ') || 'none'}; progress texts ${texts.length}: ${texts.slice(0, 3).join(' | ')} ... ${texts.at(-1)}`);
+  return { tasks, texts, took };
+}
+
+/** What both books' imports must give: no long task, and the progress shown while it ran, to its end */
+async function expectAnswered(page, { tasks, texts }) {
   expect(Math.max(0, ...tasks), `the longest task of the page while the places were imported (${tasks} ms)`).toBeLessThan(TASK_BUDGET_MS);
   expect(texts.length, `the progress text changed while the import ran (${texts})`).toBeGreaterThan(3);
   expect(texts.at(-1)).toMatch(new RegExp(`${PLACES} of ${PLACES}`));
   await expect(page.locator('#annotations-import-progress')).toHaveText('');
+}
+
+test('@serial importing 400 places into the 1 MB paragraph holds no task long and shows its progress', async ({ page }) => {
+  const errors = await start(page);
+  await expectAnswered(page, await importPlaces(page, unbrokenBook(), unbrokenPlaces));
+  expect(errors).toEqual([]);
+});
+
+test('@serial importing 400 places into the pathological novel holds no task long and finishes within 8 s', async ({ page }) => {
+  const errors = await start(page);
+  const novel = novelBook();
+  const imported = await importPlaces(page, novel, novelPlaces(novel));
+  expect.soft(imported.took, 'the import of the places, from the file picked to the list that shows the last place (ms)').toBeLessThan(TOTAL_BUDGET_MS);
+  await expectAnswered(page, imported);
   expect(errors).toEqual([]);
 });
