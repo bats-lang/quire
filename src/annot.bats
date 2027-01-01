@@ -3410,9 +3410,9 @@ end
 #define IMPORT_HREF_MAX 1024
 #define IMPORT_FILE_MAX 16777216
 #define IMPORT_WORDS_MAX 120
-(* The work of one slice of an import (keyword: import-slice): the bytes of the chapter's text times the places resolved, so a slice is a few places of a
-   long chapter and many of a short one, and the page answers between slices *)
-#define IMPORT_SLICE_WORK 8388608
+(* How long one slice of an import takes, in milliseconds (keyword: import-slice): half of a frame at 60 a second, so the page answers and draws
+   between slices, whatever a place costs in the chapter and on the machine *)
+#define IMPORT_SLICE_MS 8
 
 (* What a pending import's place is, as its file wrote it (cfi[0, place_len), whose start ends at first_len): a CFI, whole; two
    xpointers, a highlight's start and end (which ends at second_end), and the highlight's whole text, which must be the text
@@ -4616,12 +4616,29 @@ in
        in _import_add(kind, chapter, start_node, start_offset, end_node, end_offset, words, words_len, note, note_len) end)
 end
 
-(* At most budget of the pending imports of the chapter resolved (and taken off the list, the first ones), the others kept *)
+(* When a slice of an import began, by the clock (bridge's epoch_millis, high * 2^30 + low) *)
+typedef slice_began = @{high= int, low= int}
+
+fn _slice_begin (): slice_began = let
+  val @(high, low) = $TM.epoch_millis()
+in @{high= high, low= low} end
+
+(* Whether a slice has time left: less than IMPORT_SLICE_MS of it is gone. A clock that was set back, or that passed into the next 2^30 ms, ends the
+   slice, which is then only shorter than it could be *)
+fn _slice_has_time (began: slice_began): bool = let
+  val @(high, low) = $TM.epoch_millis()
+in
+  if high <> began.high then false
+  else if low < began.low then false
+  else low - began.low < IMPORT_SLICE_MS
+end
+
+(* The pending imports of the chapter resolved (and taken off the list) from the first one until the slice has no time left, one at least, and
+   the others kept *)
 fun _import_resolve_walk {count:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat} .<count>.
-  (list: imports(count), shown_chapter: Int, budget: int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n)
+  (list: imports(count), shown_chapter: Int, began: slice_began, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n)
   : [left:nat] imports(left) =
-  if budget <= 0 then list
-  else (case+ list of
+  case+ list of
   | ~imports_nil() => imports_nil()
   | ~imports_cons(chapter, number, style, form, cfi, cfi_len, first_len, href, href_len, text, text_len, note, note_len, rest) =>
     if chapter = shown_chapter then let
@@ -4629,9 +4646,9 @@ fun _import_resolve_walk {count:nat}{l:agz}{n:pos}{cs:$A.cells}{tree_size:nat} .
       val () = _import_form_free(form)
       val () = $A.free<byte>(cfi)
       val () = $A.free<byte>(href)
-    in _import_resolve_walk(rest, shown_chapter, budget - 1, data, bytes, nodes, size) end
+    in if _slice_has_time(began) then _import_resolve_walk(rest, shown_chapter, began, data, bytes, nodes, size) else rest end
     else imports_cons(chapter, number, style, form, cfi, cfi_len, first_len, href, href_len, text, text_len, note, note_len,
-      _import_resolve_walk(rest, shown_chapter, budget, data, bytes, nodes, size)))
+      _import_resolve_walk(rest, shown_chapter, began, data, bytes, nodes, size))
 
 (* Whether a pending import of the chapter is left *)
 fn _import_chapter_left (chapter: Int): bool = let
@@ -4642,14 +4659,9 @@ fn _import_chapter_left (chapter: Int): bool = let
   val () = _imports_put(cell)
 in found = chapter end
 
-(* How many places of a chapter of size text bytes one slice resolves: IMPORT_SLICE_WORK of the chapter's text, one at least *)
-fn _import_slice_places {n:pos} (size: int n): int =
-  if size >= IMPORT_SLICE_WORK then 1 else IMPORT_SLICE_WORK / size
-
 (* Some of the pending imports of the chapter (its text data of size bytes, its cells bytes, its nodes) resolved into the open book's
    annotations, a slice of them (keyword: import-slice): whether the chapter has more, for the next slice; the annotations are stored
-   when it has none, and the progress shown is the count resolved so far. One place reads the chapter's text up to where it is (cfi.bats,
-   _in_chunk, keyword: import-place), so the slice is as many places as IMPORT_SLICE_WORK bytes of that text are read for *)
+   when it has none, and the progress shown is the count resolved so far. The slice is as many places as IMPORT_SLICE_MS has time for *)
 #pub fn annot_import_resolve_some {l:agz}{n:pos}{cs:$A.cells}{tree_size:nat}
   (chapter: Int, data: !$A.borrow(byte, l, n), bytes: !$A.cborrow(l, n, cs), nodes: !$X.xml_node_list(n, tree_size), size: int n): bool
 
@@ -4657,7 +4669,7 @@ implement annot_import_resolve_some (chapter, data, bytes, nodes, size) =
   if ~_import_current() then false
   else let
     val+ ~ImportsCell(list) = _imports_take()
-    val left = _import_resolve_walk(list, chapter, _import_slice_places(size), data, bytes, nodes, size)
+    val left = _import_resolve_walk(list, chapter, _slice_begin(), data, bytes, nodes, size)
     val () = _imports_put(ImportsCell(left))
     val () = _import_progress()
     val more = _import_chapter_left(chapter)
