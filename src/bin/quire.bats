@@ -7,6 +7,7 @@
 #use str as S
 #use gestures as G
 
+staload "choices.sats"
 staload "book.sats"
 staload "pages.sats"
 staload "ui.sats"

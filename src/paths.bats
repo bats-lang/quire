@@ -4,6 +4,8 @@
 #use array as A
 #use arith as AR
 
+staload "choices.sats"
+
 (* Just past the last '/' in path[position, path_end), or after_slash if
    there is none *)
 fun _after_last_slash {l:agz}{n:pos}{position,path_end:nat | position <= path_end; path_end <= n}
@@ -255,14 +257,10 @@ implement src_end (data, src_offset, src_len) = _src_end(data, src_offset, src_l
 
 implement mime_of (path, path_len) = _mime_of(path, path_len)
 
-(* An image's type, as a book's cover is kept: NotAnImage for a name of
-   no image type (and so for a book with no cover) *)
-#pub datatype image_type = PngImage | JpegImage | GifImage | SvgImage | WebpImage | JxlImage | NotAnImage
-
 (* Whether t is an image's type *)
 #pub fn is_image (t: image_type): bool
 
-implement is_image (t) = case+ t of NotAnImage() => false | _ => true
+implement is_image (t) = image_type_number(t) <> 0
 
 (* The mime type of t *)
 #pub fn image_mime (t: image_type): [mime_len:pos | mime_len <= 24] string mime_len
@@ -271,21 +269,6 @@ implement image_mime (t) =
   case+ t of
   | PngImage() => "image/png" | JpegImage() => "image/jpeg" | GifImage() => "image/gif"
   | SvgImage() => "image/svg+xml" | WebpImage() => "image/webp" | JxlImage() => "image/jxl" | NotAnImage() => "application/octet-stream"
-
-(* t as the library stores it (QLB): 1 png, 2 jpeg, 3 gif, 4 svg, 5
-   webp, 6 jxl, 0 none *)
-#pub fn image_code (t: image_type): [code:nat | code <= 6] int code
-
-implement image_code (t) =
-  case+ t of
-  | PngImage() => 1 | JpegImage() => 2 | GifImage() => 3 | SvgImage() => 4 | WebpImage() => 5 | JxlImage() => 6 | NotAnImage() => 0
-
-(* The type a stored code stands for (image_code) *)
-#pub fn image_of_code (code: int): image_type
-
-implement image_of_code (code) =
-  if code = 1 then PngImage() else if code = 2 then JpegImage() else if code = 3 then GifImage()
-  else if code = 4 then SvgImage() else if code = 5 then WebpImage() else if code = 6 then JxlImage() else NotAnImage()
 
 (* The image type the name path[0, path_len) says (by its extension) *)
 #pub fn image_type_of {l:agz}{path_len:pos} (path: !$A.borrow(byte, l, path_len), path_len: int path_len)

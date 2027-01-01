@@ -17,7 +17,9 @@ staload "book_rules.sats"
 staload "mem.sats"
 staload "local_time.sats"
 staload "jsonio.sats"
-staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
+staload "choices.sats"
+staload RC = "record_choices.sats"
+staload "named_record.sats"
 staload "storage.sats"
 staload "palette.sats"
 staload "look.sats"
@@ -47,130 +49,111 @@ implement $P.dispose<settled>(_) = ()
    narration speed    a book's narration (its Media Overlays), in
                       quarters of its own speed: 2 (half) to 8 (double),
                       the range EPUB 3.3's reading systems offer
-   Each is stored as a byte, decoded once as it is read (its _of_code)
+   Each is stored as a byte, decoded once as it is read (its _of_byte)
    and encoded once as it is written (its _code)
    (the spacings reach what WCAG 1.4.12 asks a page to take: 2em
    after a paragraph, .12em between letters, .16em between words) *)
 #pub typedef set_size = [v:int | 12 <= v; v <= 32] int v
 #pub typedef set_lh = [v:int | 12 <= v; v <= 24] int v
 #pub typedef set_margin = [v:nat | v <= 4] int v
-(* The reader's font: Literata, Inter, the book's own, or Atkinson
-   Hyperlegible *)
-#pub datatype font = Literata | Inter | BookFont | Atkinson
+(* The choices are choices.bats's, each with its stored name and frozen number (keyword: stored choice) *)
 #pub typedef set_font = font
 
 (* The theme chosen: auto (Night at night, Dark when the system asks
    for it, else Light), or one fixed *)
 #pub datavtype theme_choice = Auto | Fixed of theme
 
-(* A text's alignment: ragged (WCAG 1.4.8) or justified *)
-#pub datatype alignment = Ragged | Justified
 #pub typedef set_align = alignment
 
-#pub datatype hyphenation = NoHyphens | Hyphenated
 #pub typedef set_hyph = hyphenation
 #pub typedef set_ps = [v:nat | v <= 20] int v
 #pub typedef set_ls = [v:nat | v <= 12] int v
 #pub typedef set_ws = [v:nat | v <= 16] int v
-(* A book's images: as they are, or dimmed in the dark themes *)
-#pub datatype image_dimming = ImagesAsTheyAre | ImagesDimmed
 #pub typedef set_dim = image_dimming
 
-(* What a tap on the page does, where: sides (the left quarter back,
-   the right on, between them the bars), forward (the top band the
-   bars, the left quarter back, anywhere else on), or one hand (the top
-   third back, the bottom third on, between them the bars); mirrored
-   for a book read right to left (quire.bats's _zone_click) *)
-#pub datatype tap_zones = SideZones | ForwardZones | OneHandZones
 #pub typedef set_taps = tap_zones
-
-(* The volume keys: the volume's, or they turn the page *)
-#pub datatype volume_keys = KeysForVolume | KeysTurnPages
 #pub typedef set_vol = volume_keys
-
-(* The footer's readout: pages left in the chapter, the page of the
-   chapter's pages, the chapter of the book's, the time left in the
-   chapter, or in the book (where the browser gives them to the page) *)
-#pub datatype readout = PagesLeft | PageOfPages | ChapterOfChapters | TimeLeftInChapter | TimeLeftInBook
 #pub typedef set_rd = readout
-
-(* A chapter turned across in pages, or scrolled down, or as the open
-   book asks (its rendition:flow of scrolled-doc or scrolled-continuous, or
-   roll layout): the setting's default, and what Pages and Scroll replace *)
-#pub datatype page_flow = Paged | Scrolled | ByBook
 #pub typedef set_flow = page_flow
-
-(* Paged, the columns a screen shows: auto (two on a wide screen in
-   landscape, else one), one, or two (a spread) *)
-#pub datatype column_count = AutoColumns | OneColumn | TwoColumns
 #pub typedef set_cols = column_count
-
-(* A ruby's annotations (furigana over a word): shown or hidden *)
-#pub datatype ruby_display = RubyShown | RubyHidden
 #pub typedef set_ruby = ruby_display
 
-(* Each setting as the "S2" record and the backup store it, and back:
-   decoded once, as it is read (an unknown byte is the default) *)
-#pub fn font_code (v: font): [code:nat | code <= 3] int code
-implement font_code (v) = case+ v of Literata() => 0 | Inter() => 1 | BookFont() => 2 | Atkinson() => 3
-#pub fn font_of_code (code: int): font
-implement font_of_code (code) = if code = 1 then Inter() else if code = 2 then BookFont() else if code = 3 then Atkinson() else Literata()
+(* The bytes of the "S1" or "S2" record read that stand for no choice this version knows: each is its default here, and
+   the record is not saved over (set_load, keyword: stored choice) *)
+val _bytes_not_known = ref<int>(0)
 
-(* 0 auto, 1 light, 2 sepia, 3 dark, 4 night, 5 grey *)
-#pub fn theme_choice_code (v: !theme_choice): [code:nat | code <= 5] int code
-implement theme_choice_code (v) = case+ v of Auto() => 0 | Fixed(t) => 1 + theme_palette(t)
-#pub fn theme_choice_of_code (code: int): theme_choice
-implement theme_choice_of_code (code) =
-  if code = 1 then Fixed(Light()) else if code = 2 then Fixed(Sepia()) else if code = 3 then Fixed(Dark())
-  else if code = 4 then Fixed(Night()) else if code = 5 then Fixed(Grey()) else Auto()
+fn _byte_not_known (): void = !_bytes_not_known := !_bytes_not_known + 1
 
-#pub fn align_code (v: alignment): [code:nat | code <= 1] int code
-implement align_code (v) = case+ v of Ragged() => 0 | Justified() => 1
-#pub fn align_of_code (code: int): alignment
-implement align_of_code (code) = if code = 1 then Justified() else Ragged()
+(* Each setting's number, as the "S2" record and the backup have it, and
+   back from the record's byte: decoded once, as it is read *)
+#pub fn font_code (v: font): [code:nat | code < FONT_COUNT] int code
+implement font_code (v) = font_number(v)
+fn _font_of_byte (byte: int): font =
+  case+ font_read(WrittenNumber(byte)) of ~Chosen(number) => font_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in Literata() end
 
-#pub fn hyph_code (v: hyphenation): [code:nat | code <= 1] int code
-implement hyph_code (v) = case+ v of NoHyphens() => 0 | Hyphenated() => 1
-#pub fn hyph_of_code (code: int): hyphenation
-implement hyph_of_code (code) = if code = 0 then NoHyphens() else Hyphenated()
+fn _stored_theme_of (choice: !theme_choice): stored_theme =
+  case+ choice of
+  | Auto() => StoredAuto()
+  | Fixed(t) => (case+ t of
+    | Light() => StoredLight() | Sepia() => StoredSepia() | Dark() => StoredDark() | Night() => StoredNight() | Grey() => StoredGrey())
 
-#pub fn dim_code (v: image_dimming): [code:nat | code <= 1] int code
-implement dim_code (v) = case+ v of ImagesAsTheyAre() => 0 | ImagesDimmed() => 1
-#pub fn dim_of_code (code: int): image_dimming
-implement dim_of_code (code) = if code = 0 then ImagesAsTheyAre() else ImagesDimmed()
+fn _theme_choice_of (stored: stored_theme): theme_choice =
+  case+ stored of
+  | StoredAuto() => Auto()
+  | StoredLight() => Fixed(Light()) | StoredSepia() => Fixed(Sepia()) | StoredDark() => Fixed(Dark())
+  | StoredNight() => Fixed(Night()) | StoredGrey() => Fixed(Grey())
 
-#pub fn taps_code (v: tap_zones): [code:nat | code <= 2] int code
-implement taps_code (v) = case+ v of SideZones() => 0 | ForwardZones() => 1 | OneHandZones() => 2
-#pub fn taps_of_code (code: int): tap_zones
-implement taps_of_code (code) = if code = 1 then ForwardZones() else if code = 2 then OneHandZones() else SideZones()
+#pub fn theme_choice_code (v: !theme_choice): [code:nat | code < STORED_THEME_COUNT] int code
+implement theme_choice_code (v) = stored_theme_number(_stored_theme_of(v))
+fn _theme_choice_of_byte (byte: int): theme_choice =
+  case+ stored_theme_read(WrittenNumber(byte)) of
+  | ~Chosen(number) => _theme_choice_of(stored_theme_of_number(number))
+  | ~NotKnown(_) => let val () = _byte_not_known() in Auto() end
 
-#pub fn vol_code (v: volume_keys): [code:nat | code <= 1] int code
-implement vol_code (v) = case+ v of KeysForVolume() => 0 | KeysTurnPages() => 1
-#pub fn vol_of_code (code: int): volume_keys
-implement vol_of_code (code) = if code = 1 then KeysTurnPages() else KeysForVolume()
+#pub fn align_code (v: alignment): [code:nat | code < ALIGNMENT_COUNT] int code
+implement align_code (v) = alignment_number(v)
+fn _align_of_byte (byte: int): alignment =
+  case+ alignment_read(WrittenNumber(byte)) of ~Chosen(number) => alignment_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in Ragged() end
 
-#pub fn rd_code (v: readout): [code:nat | code <= 4] int code
-implement rd_code (v) =
-  case+ v of PagesLeft() => 0 | PageOfPages() => 1 | ChapterOfChapters() => 2 | TimeLeftInChapter() => 3 | TimeLeftInBook() => 4
-#pub fn rd_of_code (code: int): readout
-implement rd_of_code (code) =
-  if code = 1 then PageOfPages() else if code = 2 then ChapterOfChapters() else if code = 3 then TimeLeftInChapter()
-  else if code = 4 then TimeLeftInBook() else PagesLeft()
+#pub fn hyph_code (v: hyphenation): [code:nat | code < HYPHENATION_COUNT] int code
+implement hyph_code (v) = hyphenation_number(v)
+fn _hyph_of_byte (byte: int): hyphenation =
+  case+ hyphenation_read(WrittenNumber(byte)) of ~Chosen(number) => hyphenation_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in Hyphenated() end
 
-#pub fn flow_code (v: page_flow): [code:nat | code <= 2] int code
-implement flow_code (v) = case+ v of Paged() => 0 | Scrolled() => 1 | ByBook() => 2
-#pub fn flow_of_code (code: int): page_flow
-implement flow_of_code (code) = if code = 1 then Scrolled() else if code = 2 then ByBook() else Paged()
+#pub fn dim_code (v: image_dimming): [code:nat | code < IMAGE_DIMMING_COUNT] int code
+implement dim_code (v) = image_dimming_number(v)
+fn _dim_of_byte (byte: int): image_dimming =
+  case+ image_dimming_read(WrittenNumber(byte)) of ~Chosen(number) => image_dimming_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in ImagesDimmed() end
 
-#pub fn cols_code (v: column_count): [code:nat | code <= 2] int code
-implement cols_code (v) = case+ v of AutoColumns() => 0 | OneColumn() => 1 | TwoColumns() => 2
-#pub fn cols_of_code (code: int): column_count
-implement cols_of_code (code) = if code = 1 then OneColumn() else if code = 2 then TwoColumns() else AutoColumns()
+#pub fn taps_code (v: tap_zones): [code:nat | code < TAP_ZONES_COUNT] int code
+implement taps_code (v) = tap_zones_number(v)
+fn _taps_of_byte (byte: int): tap_zones =
+  case+ tap_zones_read(WrittenNumber(byte)) of ~Chosen(number) => tap_zones_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in SideZones() end
 
-#pub fn ruby_code (v: ruby_display): [code:nat | code <= 1] int code
-implement ruby_code (v) = case+ v of RubyHidden() => 0 | RubyShown() => 1
-#pub fn ruby_of_code (code: int): ruby_display
-implement ruby_of_code (code) = if code = 0 then RubyHidden() else RubyShown()
+#pub fn vol_code (v: volume_keys): [code:nat | code < VOLUME_KEYS_COUNT] int code
+implement vol_code (v) = volume_keys_number(v)
+fn _vol_of_byte (byte: int): volume_keys =
+  case+ volume_keys_read(WrittenNumber(byte)) of ~Chosen(number) => volume_keys_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in KeysForVolume() end
+
+#pub fn rd_code (v: readout): [code:nat | code < READOUT_COUNT] int code
+implement rd_code (v) = readout_number(v)
+fn _rd_of_byte (byte: int): readout =
+  case+ readout_read(WrittenNumber(byte)) of ~Chosen(number) => readout_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in PagesLeft() end
+
+#pub fn flow_code (v: page_flow): [code:nat | code < PAGE_FLOW_COUNT] int code
+implement flow_code (v) = page_flow_number(v)
+fn _flow_of_byte (byte: int): page_flow =
+  case+ page_flow_read(WrittenNumber(byte)) of ~Chosen(number) => page_flow_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in Paged() end
+
+#pub fn cols_code (v: column_count): [code:nat | code < COLUMN_COUNT_COUNT] int code
+implement cols_code (v) = column_count_number(v)
+fn _cols_of_byte (byte: int): column_count =
+  case+ column_count_read(WrittenNumber(byte)) of ~Chosen(number) => column_count_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in AutoColumns() end
+
+#pub fn ruby_code (v: ruby_display): [code:nat | code < RUBY_DISPLAY_COUNT] int code
+implement ruby_code (v) = ruby_display_number(v)
+fn _ruby_of_byte (byte: int): ruby_display =
+  case+ ruby_display_read(WrittenNumber(byte)) of ~Chosen(number) => ruby_display_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in RubyShown() end
 
 #pub typedef set_narration_speed = [v:int | 2 <= v; v <= 8] int v
 (* Whether a book's narration reads its page numbers and notes (EPUB's
@@ -269,20 +252,18 @@ fn _rate_code (rate: speech_rate): [code:nat | code <= 5] int code =
   | RateThreeQuarters() => 0 | RateNormal() => 1 | RateOneAndAQuarter() => 2
   | RateOneAndAHalf() => 3 | RateOneAndThreeQuarters() => 4 | RateDouble() => 5
 
-(* A stored byte's speed: checked here, once; the normal speed when it
-   is not one *)
-fn _rate_of_code (code: int): speech_rate =
-  if code = 0 then RateThreeQuarters() else if code = 2 then RateOneAndAQuarter()
-  else if code = 3 then RateOneAndAHalf() else if code = 4 then RateOneAndThreeQuarters()
-  else if code = 5 then RateDouble() else RateNormal()
+(* A stored byte's speed: checked here, once *)
+fn _rate_of_byte (byte: int): speech_rate =
+  if byte = 0 then RateThreeQuarters() else if byte = 1 then RateNormal() else if byte = 2 then RateOneAndAQuarter()
+  else if byte = 3 then RateOneAndAHalf() else if byte = 4 then RateOneAndThreeQuarters()
+  else if byte = 5 then RateDouble() else let val () = _byte_not_known() in RateNormal() end
 
-(* The speed of so many hundredths of the normal one (a backup's):
-   checked here, once; the normal speed when it is not one of them *)
-#pub fn speech_rate_of_hundredths (hundredths: int): speech_rate
-implement speech_rate_of_hundredths (hundredths) =
-  if hundredths = 75 then RateThreeQuarters() else if hundredths = 125 then RateOneAndAQuarter()
-  else if hundredths = 150 then RateOneAndAHalf() else if hundredths = 175 then RateOneAndThreeQuarters()
-  else if hundredths = 200 then RateDouble() else RateNormal()
+(* The speed of so many hundredths of the normal one, as named members have it: none when it is not one of them *)
+fn _rate_of_hundredths (hundredths: int): $R.option(speech_rate) =
+  if hundredths = 75 then $R.some(RateThreeQuarters()) else if hundredths = 100 then $R.some(RateNormal())
+  else if hundredths = 125 then $R.some(RateOneAndAQuarter()) else if hundredths = 150 then $R.some(RateOneAndAHalf())
+  else if hundredths = 175 then $R.some(RateOneAndThreeQuarters()) else if hundredths = 200 then $R.some(RateDouble())
+  else $R.none()
 
 (* The screen's brightness while the app is shown: the system's own, or
    a level of its own (the app only: a web page cannot set it). The level
@@ -322,8 +303,8 @@ end
 fn _rotation_code (turn: rotation): [code:nat | code <= 1] int code =
   case+ turn of RotationFree() => 0 | RotationLocked() => 1
 
-fn _rotation_of_code (code: int): rotation =
-  if code = 1 then RotationLocked() else RotationFree()
+fn _rotation_of_byte (byte: int): rotation =
+  if byte = 1 then RotationLocked() else if byte = 0 then RotationFree() else let val () = _byte_not_known() in RotationFree() end
 
 (* Whether the app shows its pages full screen, its system bars hidden
    (quire#313). The app's own: a browser goes into full screen only at a
@@ -334,20 +315,13 @@ fn _rotation_of_code (code: int): rotation =
 fn _fullscreen_code (choice: fullscreen_choice): [code:nat | code <= 1] int code =
   case+ choice of FullscreenOff() => 0 | FullscreenOn() => 1
 
-fn _fullscreen_of_code (code: int): fullscreen_choice =
-  if code = 1 then FullscreenOn() else FullscreenOff()
+fn _fullscreen_of_byte (byte: int): fullscreen_choice =
+  if byte = 1 then FullscreenOn() else if byte = 0 then FullscreenOff() else let val () = _byte_not_known() in FullscreenOff() end
 
-(* How a book's own sizes reach the page (quire#431): kept in proportion to
-   the reader's text size, whatever size the book set its text in, or as
-   the publisher set them, the reader's size being the root they are
-   relative to ("Respect the publisher's sizes"). The device's own *)
-#pub datatype publisher_sizes = SizesInProportion | SizesAsPublished
+fn _sizes_code (choice: publisher_sizes): [code:nat | code < PUBLISHER_SIZES_COUNT] int code = publisher_sizes_number(choice)
 
-fn _sizes_code (choice: publisher_sizes): [code:nat | code <= 1] int code =
-  case+ choice of SizesInProportion() => 0 | SizesAsPublished() => 1
-
-fn _sizes_of_code (code: int): publisher_sizes =
-  if code = 1 then SizesAsPublished() else SizesInProportion()
+fn _sizes_of_byte (byte: int): publisher_sizes =
+  case+ publisher_sizes_read(WrittenNumber(byte)) of ~Chosen(number) => publisher_sizes_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in SizesInProportion() end
 
 val _sizes = ref<publisher_sizes>(SizesInProportion())
 
@@ -355,20 +329,13 @@ val _sizes = ref<publisher_sizes>(SizesInProportion())
 implement set_sizes_get () = !_sizes
 #pub fn set_sizes_set (choice: publisher_sizes): void
 implement set_sizes_set (choice) = !_sizes := choice
-#pub fn sizes_code (choice: publisher_sizes): [code:nat | code <= 1] int code
+#pub fn sizes_code (choice: publisher_sizes): [code:nat | code < PUBLISHER_SIZES_COUNT] int code
 implement sizes_code (choice) = _sizes_code(choice)
-#pub fn sizes_of_code (code: int): publisher_sizes
-implement sizes_of_code (code) = _sizes_of_code(code)
 
-(* Whether a book's own styles are shown (keyword: book styles): on, the book's sheets are in their own layer under the reader's settings; off, the
-   book is shown as the app always showed it *)
-#pub datatype book_styles = BookStylesOn | BookStylesOff
+fn _book_styles_code (choice: book_styles): [code:nat | code < BOOK_STYLES_COUNT] int code = book_styles_number(choice)
 
-fn _book_styles_code (choice: book_styles): [code:nat | code <= 1] int code =
-  case+ choice of BookStylesOn() => 0 | BookStylesOff() => 1
-
-fn _book_styles_of_code (code: int): book_styles =
-  if code = 1 then BookStylesOff() else BookStylesOn()
+fn _book_styles_of_byte (byte: int): book_styles =
+  case+ book_styles_read(WrittenNumber(byte)) of ~Chosen(number) => book_styles_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in BookStylesOn() end
 
 val _book_styles = ref<book_styles>(BookStylesOn())
 
@@ -376,20 +343,15 @@ val _book_styles = ref<book_styles>(BookStylesOn())
 implement set_book_styles_get () = !_book_styles
 #pub fn set_book_styles_set (choice: book_styles): void
 implement set_book_styles_set (choice) = !_book_styles := choice
-#pub fn book_styles_code (choice: book_styles): [code:nat | code <= 1] int code
+#pub fn book_styles_code (choice: book_styles): [code:nat | code < BOOK_STYLES_COUNT] int code
 implement book_styles_code (choice) = _book_styles_code(choice)
-#pub fn book_styles_of_code (code: int): book_styles
-implement book_styles_of_code (code) = _book_styles_of_code(code)
 
 (* The look the reader chose, Settings' Design (quire#1334, keyword: platform
    look): the device's to begin with *)
-fn _look_code (choice: look_choice): [code:nat | code <= 4] int code =
-  case+ choice of LookAsDevice() => 0 | LookAlwaysMaterial() => 1 | LookAlwaysHig() => 2 | LookAlwaysAdwaita() => 3
-  | LookAlwaysFluent() => 4
+fn _look_code (choice: look_choice): [code:nat | code < LOOK_CHOICE_COUNT] int code = look_choice_number(choice)
 
-fn _look_of_code (code: int): look_choice =
-  if code = 1 then LookAlwaysMaterial() else if code = 2 then LookAlwaysHig()
-  else if code = 3 then LookAlwaysAdwaita() else if code = 4 then LookAlwaysFluent() else LookAsDevice()
+fn _look_of_byte (byte: int): look_choice =
+  case+ look_choice_read(WrittenNumber(byte)) of ~Chosen(number) => look_choice_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in LookAsDevice() end
 
 val _look = ref<look_choice>(LookAsDevice())
 
@@ -397,20 +359,13 @@ val _look = ref<look_choice>(LookAsDevice())
 implement set_look_get () = !_look
 #pub fn set_look_set (choice: look_choice): void
 implement set_look_set (choice) = !_look := choice
-#pub fn look_choice_code (choice: look_choice): [code:nat | code <= 4] int code
+#pub fn look_choice_code (choice: look_choice): [code:nat | code < LOOK_CHOICE_COUNT] int code
 implement look_choice_code (choice) = _look_code(choice)
-#pub fn look_choice_of_code (code: int): look_choice
-implement look_choice_of_code (code) = _look_of_code(code)
 
-(* The bookshelf's look, the reader's decoration of it: the plank its books stand on (keyword: bookshelf) *)
-#pub datatype shelf_look = ShelfDarkWood | ShelfPaleWood | ShelfPainted
+fn _shelf_look_code (choice: shelf_look): [code:nat | code < SHELF_LOOK_COUNT] int code = shelf_look_number(choice)
 
-fn _shelf_look_code (look: shelf_look): [code:nat | code <= 2] int code =
-  case+ look of ShelfDarkWood() => 0 | ShelfPaleWood() => 1 | ShelfPainted() => 2
-
-(* A stored byte's look: checked here, once; dark wood for any other *)
-fn _shelf_look_of_code (code: int): shelf_look =
-  if code = 1 then ShelfPaleWood() else if code = 2 then ShelfPainted() else ShelfDarkWood()
+fn _shelf_look_of_byte (byte: int): shelf_look =
+  case+ shelf_look_read(WrittenNumber(byte)) of ~Chosen(number) => shelf_look_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in ShelfDarkWood() end
 
 val _shelf_look = ref<shelf_look>(ShelfDarkWood())
 
@@ -419,25 +374,15 @@ implement set_shelf_look_get () = !_shelf_look
 #pub fn set_shelf_look_set (look: shelf_look): void
 implement set_shelf_look_set (look) = !_shelf_look := look
 
-(* The reading ruler's style, a band that holds the eye to one line: off to begin with, the device's own (keyword: reading ruler, #566) *)
-#pub datatype reading_ruler = RulerOff | RulerUnderline | RulerGreyBar | RulerShade | RulerLightbox
+fn _ruler_code (choice: reading_ruler): [code:nat | code < READING_RULER_COUNT] int code = reading_ruler_number(choice)
 
-(* The lines the grey bar and the lightbox hold bright (keyword: reading ruler) *)
-#pub datatype ruler_lines = RulerOneLine | RulerThreeLines | RulerFiveLines
+fn _ruler_of_byte (byte: int): reading_ruler =
+  case+ reading_ruler_read(WrittenNumber(byte)) of ~Chosen(number) => reading_ruler_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in RulerOff() end
 
-fn _ruler_code (choice: reading_ruler): [code:nat | code <= 4] int code =
-  case+ choice of
-  | RulerOff() => 0 | RulerUnderline() => 1 | RulerGreyBar() => 2 | RulerShade() => 3 | RulerLightbox() => 4
+fn _ruler_lines_code (choice: ruler_lines): [code:nat | code < RULER_LINES_COUNT] int code = ruler_lines_number(choice)
 
-fn _ruler_of_code (code: int): reading_ruler =
-  if code = 1 then RulerUnderline() else if code = 2 then RulerGreyBar()
-  else if code = 3 then RulerShade() else if code = 4 then RulerLightbox() else RulerOff()
-
-fn _ruler_lines_code (choice: ruler_lines): [code:nat | code <= 2] int code =
-  case+ choice of RulerOneLine() => 0 | RulerThreeLines() => 1 | RulerFiveLines() => 2
-
-fn _ruler_lines_of_code (code: int): ruler_lines =
-  if code = 1 then RulerThreeLines() else if code = 2 then RulerFiveLines() else RulerOneLine()
+fn _ruler_lines_of_byte (byte: int): ruler_lines =
+  case+ ruler_lines_read(WrittenNumber(byte)) of ~Chosen(number) => ruler_lines_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in RulerOneLine() end
 
 val _ruler = ref<reading_ruler>(RulerOff())
 val _ruler_lines = ref<ruler_lines>(RulerOneLine())
@@ -446,18 +391,14 @@ val _ruler_lines = ref<ruler_lines>(RulerOneLine())
 implement set_ruler_get () = !_ruler
 #pub fn set_ruler_set (choice: reading_ruler): void
 implement set_ruler_set (choice) = !_ruler := choice
-#pub fn ruler_code (choice: reading_ruler): [code:nat | code <= 4] int code
+#pub fn ruler_code (choice: reading_ruler): [code:nat | code < READING_RULER_COUNT] int code
 implement ruler_code (choice) = _ruler_code(choice)
-#pub fn ruler_of_code (code: int): reading_ruler
-implement ruler_of_code (code) = _ruler_of_code(code)
 #pub fn set_ruler_lines_get (): ruler_lines
 implement set_ruler_lines_get () = !_ruler_lines
 #pub fn set_ruler_lines_set (choice: ruler_lines): void
 implement set_ruler_lines_set (choice) = !_ruler_lines := choice
-#pub fn ruler_lines_code (choice: ruler_lines): [code:nat | code <= 2] int code
+#pub fn ruler_lines_code (choice: ruler_lines): [code:nat | code < RULER_LINES_COUNT] int code
 implement ruler_lines_code (choice) = _ruler_lines_code(choice)
-#pub fn ruler_lines_of_code (code: int): ruler_lines
-implement ruler_lines_of_code (code) = _ruler_lines_of_code(code)
 
 (* How many lines the band holds: one, three or five *)
 #pub fn ruler_line_count (choice: ruler_lines): [count:pos | count <= 5] int count
@@ -499,8 +440,8 @@ implement set_fullscreen_set (choice) = !_fullscreen := choice
 fn _words_code (choice: words_keeping): [code:nat | code <= 1] int code =
   case+ choice of WordsKept() => 0 | WordsNotKept() => 1
 
-fn _words_of_code (code: int): words_keeping =
-  if code = 1 then WordsNotKept() else WordsKept()
+fn _words_of_byte (byte: int): words_keeping =
+  if byte = 1 then WordsNotKept() else if byte = 0 then WordsKept() else let val () = _byte_not_known() in WordsKept() end
 
 val _words = ref<words_keeping>(WordsKept())
 
@@ -775,10 +716,9 @@ implement set_narration_notes_get () = !_narration_notes
 fn _notes_code (notes: narration_notes): [code:nat | code <= 1] int code =
   case+ notes of NotesSkipped() => 1 | NotesRead() => 0
 
-(* A stored byte's choice: checked here, once; skipped when it is not
-   one *)
-fn _notes_of_code (code: int): narration_notes =
-  if code = 0 then NotesRead() else NotesSkipped()
+(* A stored byte's choice: checked here, once *)
+fn _notes_of_byte (byte: int): narration_notes =
+  if byte = 0 then NotesRead() else if byte = 1 then NotesSkipped() else let val () = _byte_not_known() in NotesSkipped() end
 
 (* "N" and the narration's two bytes at record[at, at + 3) *)
 fn _narration_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -800,7 +740,7 @@ fn _narration_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n
   else let
     val speed = byte2int0($A.get<byte>(record, at + 1))
     val () = !_narration_speed := (if speed < 2 then 4 else if speed > 8 then 4 else speed)
-  in !_narration_notes := _notes_of_code(byte2int0($A.get<byte>(record, at + 2))) end
+  in !_narration_notes := _notes_of_byte(byte2int0($A.get<byte>(record, at + 2))) end
 
 (* "F" and full screen's byte at record[at, at + 2) *)
 fn _fullscreen_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -814,7 +754,7 @@ fn _fullscreen_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int
 fn _fullscreen_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_fullscreen := FullscreenOff()
   else if byte2int0($A.get<byte>(record, at)) <> 70 then !_fullscreen := FullscreenOff()
-  else !_fullscreen := _fullscreen_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_fullscreen := _fullscreen_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* "K" and the byte of whether the words looked up are kept at record[at, at + 2) (keyword: vocabulary) *)
 fn _words_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -827,7 +767,7 @@ fn _words_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, a
 fn _words_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_words := WordsKept()
   else if byte2int0($A.get<byte>(record, at)) <> 75 then !_words := WordsKept()
-  else !_words := _words_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_words := _words_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* "P" and the sizes' byte at record[at, at + 2) *)
 fn _sizes_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -841,7 +781,7 @@ fn _sizes_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, a
 fn _sizes_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_sizes := SizesInProportion()
   else if byte2int0($A.get<byte>(record, at)) <> 80 then !_sizes := SizesInProportion()
-  else !_sizes := _sizes_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_sizes := _sizes_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* "B" and the book's styles' byte at record[at, at + 2) (keyword: book styles) *)
 fn _book_styles_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -854,7 +794,7 @@ fn _book_styles_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: in
 fn _book_styles_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_book_styles := BookStylesOn()
   else if byte2int0($A.get<byte>(record, at)) <> 66 then !_book_styles := BookStylesOn()
-  else !_book_styles := _book_styles_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_book_styles := _book_styles_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* "L" and the look's byte at record[at, at + 2) (keyword: platform look) *)
 fn _look_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -867,7 +807,7 @@ fn _look_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at
 fn _look_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_look := LookAsDevice()
   else if byte2int0($A.get<byte>(record, at)) <> 76 then !_look := LookAsDevice()
-  else !_look := _look_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_look := _look_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* "R" and the ruler's style and lines, a byte each, at record[at, at + 3) *)
 fn _ruler_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -886,8 +826,8 @@ fn _ruler_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at
     val () = !_ruler := RulerOff()
   in !_ruler_lines := RulerOneLine() end
   else let
-    val () = !_ruler := _ruler_of_code(byte2int0($A.get<byte>(record, at + 1)))
-  in !_ruler_lines := _ruler_lines_of_code(byte2int0($A.get<byte>(record, at + 2))) end
+    val () = !_ruler := _ruler_of_byte(byte2int0($A.get<byte>(record, at + 1)))
+  in !_ruler_lines := _ruler_lines_of_byte(byte2int0($A.get<byte>(record, at + 2))) end
 
 (* "D" (68) and the bookshelf's look at record[at, at + 2) (keyword: bookshelf) *)
 fn _shelf_look_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
@@ -900,7 +840,7 @@ fn _shelf_look_write {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int
 fn _shelf_look_read {l:agz}{n:nat}{at:nat} (record: !$A.arr(byte, l, n), n: int n, at: int at): void =
   if at + 2 > n then !_shelf_look := ShelfDarkWood()
   else if byte2int0($A.get<byte>(record, at)) <> 68 then !_shelf_look := ShelfDarkWood()
-  else !_shelf_look := _shelf_look_of_code(byte2int0($A.get<byte>(record, at + 1)))
+  else !_shelf_look := _shelf_look_of_byte(byte2int0($A.get<byte>(record, at + 1)))
 
 (* ============================================================
    Applying
@@ -1337,12 +1277,8 @@ fn _save (sort: int): void = let
   val () = $A.write_byte(record, 18, cols_code(current.columns))
   val () = $A.write_byte(record, 19, ruby_code(set_ruby_get()))
   val @(record_frozen, record_bytes) = $A.freeze<byte>(record)
-  val key = $A.alloc<byte>(3)
-  val () = $A.write_text(key, 0, $A.text_lit("set"), 3)
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
   (* never over settings that could not be read (#174) *)
-  val () = (if storage_savable(SettingsRecord()) then kv_save_checked($KV.kv_put(key_bytes, 3, record_bytes, record_size)) else ())
-  val () = release_bytes(key_frozen, key_bytes)
+  val () = (if storage_savable(SettingsRecord()) then stored_record_put($RC.SettingsStored(), record_bytes, record_size) else ())
 in release_bytes(record_frozen, record_bytes) end
 
 (* The panel's sliders, made again at the settings' values (after they
@@ -1654,16 +1590,266 @@ fn _matches (answer: $MEDIA.media_match): bool =
   | $MEDIA.Matches() => true
   | $MEDIA.NoMatch() => false
 
+(* ============================================================
+   The settings by name: the members a backup's "settings" has, and the
+   named form of the "set" record (keyword: stored choice). A choice is
+   read by its name, or by its frozen number (as before names)
+   ============================================================ *)
+
+(* The bytes of a member's name read: every name read here fits by type (jr_key_is), and a longer one is KeyLonger *)
+#define KEY_BYTES 24
+
+(* The library's view, kept with the settings *)
+#pub typedef library_view = @{ order = sort_order, grid = layout, filter = book_filter }
+
+(* What reading the members gave: whether their object was closed, the library's view, how many choices this
+   version does not know (each left as it was), and the day's goal of a backup (-1 for none) *)
+#pub typedef settings_read = @{ closed = bool, view = library_view, not_known = int, goal = int }
+
+(* A member of a choice: taken; one whose name or number is not known, which changes nothing; or no choice's *)
+datatype member_read = MemberSet | MemberNotKnown | NotAChoice
+
+(* The voices object's members from position, to its closing brace:
+   each language's code (1 to 3 letters) and its voice's name (1 to 255
+   bytes), kept; any other member is passed over *)
+fun _voices_members {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES))
+  : [stop:int | position <= stop; stop <= n] @(bool, int stop) = let
+  val next = jr_ws(buf, n, position)
+in
+  if next >= n then @(false, n)
+  else if jr_is(buf, n, next, 125) then @(true, next + 1)
+  else if jr_is(buf, n, next, 44) then _voices_members(buf, n, next + 1, key)
+  else let
+    val @(read, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in case+ read of
+    | ~KeyNone() => @(false, value_start)
+    | ~KeyLonger() => _voices_members(buf, n, jr_skip(buf, n, value_start), key)
+    | ~KeyWhole(key_len) =>
+      if value_start >= n then @(false, n)
+    else let
+      val name = $A.alloc<byte>(255)
+      val @(is_string, name_len, stop) = jr_str(buf, n, value_start, name, 255)
+    in
+      if ~is_string then let
+        val () = $A.free<byte>(name)
+      in _voices_members(buf, n, jr_skip(buf, n, value_start), key) end
+      else if key_len < 1 then let val () = $A.free<byte>(name) in _voices_members(buf, n, stop, key) end
+      else if key_len > 3 then let val () = $A.free<byte>(name) in _voices_members(buf, n, stop, key) end
+      else if name_len < 1 then let val () = $A.free<byte>(name) in _voices_members(buf, n, stop, key) end
+      else let
+        val code = $A.alloc<byte>(3)
+        fun copy {source_loc,target_loc:agz}{source_size,target_size:nat}{count:nat | count <= source_size; count <= target_size}{i:nat | i <= count} .<count - i>.
+          (source: !$A.arr(byte, source_loc, source_size), target: !$A.arr(byte, target_loc, target_size), count: int count, i: int i): void =
+          if i >= count then ()
+          else let val () = $A.set<byte>(target, i, $A.get<byte>(source, i)) in copy(source, target, count, i + 1) end
+        val () = copy(key, code, key_len, 0)
+        val kept = $A.alloc<byte>(name_len)
+        val () = copy(name, kept, name_len, 0)
+        val () = $A.free<byte>(name)
+        val () = set_voice_set(code, key_len, KeptVoice(kept, name_len))
+        val () = $A.free<byte>(code)
+      in _voices_members(buf, n, stop, key) end
+    end
+  end
+end
+
+(* The choice named by the key, as it was written, and the library's view after it *)
+fn _choice_member {key_loc:agz}{key_len:nat | key_len <= KEY_BYTES}
+  (key: !$A.arr(byte, key_loc, KEY_BYTES), key_len: int key_len, written: written_choice, view: library_view): @(member_read, library_view) =
+  if jr_key_is(key, key_len, "font") then (case+ font_read(written) of
+    | ~Chosen(number) => let val () = set_font_set(font_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "theme") then (case+ stored_theme_read(written) of
+    | ~Chosen(number) => let val () = set_theme_set(_theme_choice_of(stored_theme_of_number(number))) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "align") then (case+ alignment_read(written) of
+    | ~Chosen(number) => let val () = set_align_set(alignment_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "hyphens") then (case+ hyphenation_read(written) of
+    | ~Chosen(number) => let val () = set_hyph_set(hyphenation_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "dimImages") then (case+ image_dimming_read(written) of
+    | ~Chosen(number) => let val () = set_dim_set(image_dimming_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "tapZones") then (case+ tap_zones_read(written) of
+    | ~Chosen(number) => let val () = set_taps_set(tap_zones_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "volumeKeys") then (case+ volume_keys_read(written) of
+    | ~Chosen(number) => let val () = set_vol_set(volume_keys_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "footerReadout") then (case+ readout_read(written) of
+    | ~Chosen(number) => let val () = set_rd_set(readout_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "scrolled") then (case+ page_flow_read(written) of
+    | ~Chosen(number) => let val () = set_flow_set(page_flow_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "columns") then (case+ column_count_read(written) of
+    | ~Chosen(number) => let val () = set_cols_set(column_count_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "ruby") then (case+ ruby_display_read(written) of
+    | ~Chosen(number) => let val () = set_ruby_set(ruby_display_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "publisherSizes") then (case+ publisher_sizes_read(written) of
+    | ~Chosen(number) => let val () = set_sizes_set(publisher_sizes_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "bookStyles") then (case+ book_styles_read(written) of
+    | ~Chosen(number) => let val () = set_book_styles_set(book_styles_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "look") then (case+ look_choice_read(written) of
+    | ~Chosen(number) => let val () = set_look_set(look_choice_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "shelfLook") then (case+ shelf_look_read(written) of
+    | ~Chosen(number) => let val () = set_shelf_look_set(shelf_look_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "readingRuler") then (case+ reading_ruler_read(written) of
+    | ~Chosen(number) => let val () = set_ruler_set(reading_ruler_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "readingRulerLines") then (case+ ruler_lines_read(written) of
+    | ~Chosen(number) => let val () = set_ruler_lines_set(ruler_lines_of_number(number)) in @(MemberSet(), view) end | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "sort") then (case+ sort_order_read(written) of
+    | ~Chosen(number) => @(MemberSet(), @{ order = sort_order_of_number(number), grid = view.grid, filter = view.filter }) | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "libraryGrid") then (case+ layout_read(written) of
+    | ~Chosen(number) => @(MemberSet(), @{ order = view.order, grid = layout_of_number(number), filter = view.filter }) | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else if jr_key_is(key, key_len, "libraryFilter") then (case+ book_filter_read(written) of
+    | ~Chosen(number) => @(MemberSet(), @{ order = view.order, grid = view.grid, filter = book_filter_of_number(number) }) | ~NotKnown(_) => @(MemberNotKnown(), view))
+  else let val () = written_choice_free(written) in @(NotAChoice(), view) end
+
+(* The quantity named by the key, set when it is in its range *)
+fn _quantity_member {key_loc:agz}{key_len:nat | key_len <= KEY_BYTES}
+  (key: !$A.arr(byte, key_loc, KEY_BYTES), key_len: int key_len, value: Int): void =
+  if jr_key_is(key, key_len, "narrationSpeed") then let
+    val quarters = value / 25
+  in
+    if quarters * 25 <> value then () else if quarters < 2 then () else if quarters > 8 then () else set_narration_speed_set(quarters)
+  end
+  else if jr_key_is(key, key_len, "size") then (if value < 12 then () else if value > 32 then () else set_size_set(value))
+  else if jr_key_is(key, key_len, "lineHeight") then (if value < 12 then () else if value > 24 then () else set_lh_set(value))
+  else if jr_key_is(key, key_len, "margins") then (if value < 0 then () else if value > 4 then () else set_margin_set(value))
+  else if jr_key_is(key, key_len, "paragraphSpacing") then (if value < 0 then () else if value > 20 then () else set_ps_set(value))
+  else if jr_key_is(key, key_len, "letterSpacing") then (if value < 0 then () else if value > 12 then () else set_ls_set(value))
+  else if jr_key_is(key, key_len, "wordSpacing") then (if value < 0 then () else if value > 16 then () else set_ws_set(value))
+  else ()
+
+(* Whether the key names a choice that is written true or false, set when truth is one *)
+fn _switch_member {key_loc:agz}{key_len:nat | key_len <= KEY_BYTES}
+  (key: !$A.arr(byte, key_loc, KEY_BYTES), key_len: int key_len, is_bool: bool, truth: bool): bool =
+  if jr_key_is(key, key_len, "narrationReadsNotes") then let
+    val () = (if is_bool then set_narration_notes_set(if truth then NotesRead() else NotesSkipped()) else ()) in true end
+  else if jr_key_is(key, key_len, "wordsKept") then let
+    val () = (if is_bool then set_words_set(if truth then WordsKept() else WordsNotKept()) else ()) in true end
+  else if jr_key_is(key, key_len, "fullScreen") then let
+    val () = (if is_bool then set_fullscreen_set(if truth then FullscreenOn() else FullscreenOff()) else ()) in true end
+  else if jr_key_is(key, key_len, "rotationLocked") then let
+    val () = (if is_bool then set_rotation_set(if truth then RotationLocked() else RotationFree()) else ()) in true end
+  else false
+
+(* Whether the value at value_start is "system", read into word *)
+fn _word_is_system {l,word_loc:agz}{owner:addr}{n:nat}{value_start:nat | value_start < n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, value_start: int value_start, word: !$A.arr(byte, word_loc, 16)): bool = let
+  val @(read, _) = jr_str_whole(buf, n, value_start, word, 16)
+in
+  case+ read of
+  | ~StrWhole(word_len) => jr_text_is(word, word_len, "system")
+  | ~StrCut() => false
+  | ~StrNone() => false
+end
+
+(* The brightness at value_start: "system" or a level; whether it is either *)
+fn _brightness_member {l:agz}{owner:addr}{n:nat}{value_start:nat | value_start <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, value_start: int value_start): bool = let
+  val @(is_int, level, _) = jr_int(buf, n, value_start)
+in
+  if is_int then
+    (if level < 10 then false else if level > 100 then false
+     else let val () = set_brightness_level_set(level) val () = set_brightness_set(BrightnessOwn()) in true end)
+  else if value_start >= n then false
+  else let
+    val word = $A.alloc<byte>(16)
+    val is_system = _word_is_system(buf, n, value_start, word)
+    val () = $A.free<byte>(word)
+    val () = (if is_system then set_brightness_set(BrightnessSystem()) else ())
+  in is_system end
+end
+
+(* What so_far is after one more choice, known or not *)
+fn _counted (so_far: settings_read, known: bool): settings_read =
+  if known then so_far
+  else @{ closed = so_far.closed, view = so_far.view, not_known = so_far.not_known + 1, goal = so_far.goal }
+
+(* The members from position, to their closing brace *)
+fun _members {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, KEY_BYTES), so_far: settings_read)
+  : [stop:int | position <= stop; stop <= n] @(settings_read, int stop) = let
+  val next = jr_ws(buf, n, position)
+in
+  if next >= n then @(so_far, n)
+  else if jr_is(buf, n, next, 125) then
+    @(@{ closed = true, view = so_far.view, not_known = so_far.not_known, goal = so_far.goal }, next + 1)
+  else if jr_is(buf, n, next, 44) then _members(buf, n, next + 1, key, so_far)
+  else let
+    val @(read, value_start) = jr_key(buf, n, next, key, KEY_BYTES)
+  in case+ read of
+    | ~KeyNone() => @(so_far, value_start)
+    | ~KeyLonger() => _members(buf, n, jr_skip(buf, n, value_start), key, so_far)
+    | ~KeyWhole(key_len) =>
+      if jr_key_is(key, key_len, "brightness") then let
+      val known = _brightness_member(buf, n, value_start)
+    in _members(buf, n, jr_skip(buf, n, value_start), key, _counted(so_far, known)) end
+    else if jr_key_is(key, key_len, "readingSpeed") then let
+      val @(is_int, hundredths, _) = jr_int(buf, n, value_start)
+      val known = (case+ _rate_of_hundredths(if is_int then hundredths else 0) of
+        | ~$R.some(rate) => let val () = set_speech_rate_set(rate) in true end | ~$R.none() => false): bool
+    in _members(buf, n, jr_skip(buf, n, value_start), key, _counted(so_far, known)) end
+    else if (if jr_key_is(key, key_len, "voices") then jr_is(buf, n, value_start, 123) else false) then let
+      val () = set_voices_clear()
+    in
+      if value_start >= n then @(so_far, n)
+      else let val @(_, after) = _voices_members(buf, n, value_start + 1, key) in _members(buf, n, after, key, so_far) end
+    end
+    else let
+      val @(is_bool, truth, _) = jr_bool(buf, n, value_start)
+    in
+      if _switch_member(key, key_len, is_bool, truth) then _members(buf, n, jr_skip(buf, n, value_start), key, _counted(so_far, is_bool))
+      else let
+        val @(written, stop) = jr_choice(buf, n, value_start)
+        val @(member, view) = _choice_member(key, key_len, written, so_far.view)
+      in
+        case+ member of
+        | MemberSet() => _members(buf, n, stop, key, @{ closed = false, view = view, not_known = so_far.not_known, goal = so_far.goal })
+        | MemberNotKnown() => _members(buf, n, stop, key, _counted(so_far, false))
+        | NotAChoice() => let
+            val @(is_int, value, _) = jr_int(buf, n, value_start)
+            val () = (if is_int then _quantity_member(key, key_len, value) else ())
+            val goal = (if is_int then (if jr_key_is(key, key_len, "dailyGoal") then value else so_far.goal) else so_far.goal): int
+          in _members(buf, n, stop, key, @{ closed = false, view = so_far.view, not_known = so_far.not_known, goal = goal }) end
+      end
+    end
+  end
+end
+
+(* The settings' members from position (after their opening brace), each set as it is read, but the library's
+   view, which begins as view and is given back; where they end *)
+#pub fn set_members {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, view: library_view)
+  : [stop:int | position <= stop; stop <= n] @(settings_read, int stop)
+
+implement set_members (buf, n, position, view) = let
+  val key = $A.alloc<byte>(KEY_BYTES)
+  val read = _members(buf, n, position, key, @{ closed = false, view = view, not_known = 0, goal = ~1 })
+  val () = $A.free<byte>(key)
+in read end
+
+(* The named form of the "set" record, an object of the settings' members, put over the defaults: the library's
+   view. A choice this version does not know is its default here, so the record, which a newer version wrote, is
+   not saved over, and the banner says it was not read whole; so is one that ends too soon *)
+fn _named_load {l:agz}{n:pos} (record: !$A.arr(byte, l, n), n: int n): int = let
+  val @(read, _) = set_members(record, n, 1, @{ order = LastOpened(), grid = ListLayout(), filter = AllBooks() })
+  val view = read.view
+  val () = (if read.closed && read.not_known = 0 then () else storage_unreadable(SettingsRecord()))
+in library_view_state(view.order, view.grid, view.filter) end
+
+(* The library's view kept in a byte: its sort order + 8 * its layout + 16 * its filter *)
+fn _view_of_byte {byte:nat | byte < 256} (byte: int byte): int = let
+  val filter_number = byte / 16
+  val layout_number = byte / 8 - 2 * filter_number
+  val order_number = byte - 8 * (byte / 8)
+  val order = (case+ sort_order_read(WrittenNumber(order_number)) of
+    | ~Chosen(number) => sort_order_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in LastOpened() end): sort_order
+  val grid = (case+ layout_read(WrittenNumber(layout_number)) of
+    | ~Chosen(number) => layout_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in ListLayout() end): layout
+  val filter = (case+ book_filter_read(WrittenNumber(filter_number)) of
+    | ~Chosen(number) => book_filter_of_number(number) | ~NotKnown(_) => let val () = _byte_not_known() in AllBooks() end): book_filter
+in library_view_state(order, grid, filter) end
+
 #pub fn set_load (): $P.promise(int, $P.Chained)
 
 implement set_load () = let
-  val key = $A.alloc<byte>(3)
-  val () = $A.write_byte(key, 0, 115)
-  val () = $A.write_byte(key, 1, 101)
-  val () = $A.write_byte(key, 2, 116)
-  val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
-  val pending = $KV.kv_get(key_bytes, 3)
-  val () = release_bytes(key_frozen, key_bytes)
+  val pending = stored_record_bytes($RC.SettingsStored())
   (* The system's dark mode, for the auto theme, and its changes *)
   val media_query = $A.alloc<byte>(30)
   val () = $A.write_text(media_query, 0, $A.text_lit("(prefers-color-scheme: dark)"), 28)
@@ -1677,8 +1863,8 @@ implement set_load () = let
   val query_bytes = $A.borrow_join<byte>(query_frozen, query_text, query_rest)
   val () = release_bytes(query_frozen, query_bytes)
 in
-  $P.and_then<$KV.kv_lookup><int>(pending, llam(found) =>
-    case+ kv_lookup_bytes(found) of
+  $P.and_then<stored_bytes><int>(pending, llam(found) =>
+    case+ found of
     | ~NothingStored() => let
         val () = notice_settings_found(StoreEmpty())
         val () = set_show()
@@ -1690,26 +1876,37 @@ in
         val () = set_show()
       in $P.ret<int>(0) end
     | ~StoredBytes(record, n) =>
-      if n < 8 then let
+      if (if n > 0 then byte2int0($A.get<byte>(record, 0)) = 123 else false) then let
+        val () = notice_settings_found(StoreHeld())
+        val state = _named_load(record, n)
+        val () = $A.free<byte>(record)
+        val () = set_show()
+      in $P.ret<int>(state) end
+      else if n < 8 then let
         val () = notice_settings_found(StoreHeld())
         val () = $A.free<byte>(record)
         val () = set_show()
       in $P.ret<int>(0) end
       else let
         val () = notice_settings_found(StoreHeld())
+        val () = !_bytes_not_known := 0
+        (* a version this one does not know is not read as "S1" in silence (keyword: stored choice) *)
+        val version = byte2int0($A.get<byte>(record, 1))
+        val () = (if byte2int0($A.get<byte>(record, 0)) <> 83 then _byte_not_known()
+          else if version = 49 then () else if version = 50 then () else _byte_not_known())
         val size = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 2))), 12, 32, 18)
         val line_height = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 3))), 12, 24, 16)
         val margin = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 4))), 0, 4, 2)
-        val font = font_of_code(byte2int0($A.get<byte>(record, 5)))
-        val () = set_theme_set(theme_choice_of_code(byte2int0($A.get<byte>(record, 6))))
+        val font = _font_of_byte(byte2int0($A.get<byte>(record, 5)))
+        val () = set_theme_set(_theme_choice_of_byte(byte2int0($A.get<byte>(record, 6))))
         (* the library's view: its sort order, grid and filter (lib_state_get) *)
-        val sort = _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 7))), 0, 63, 0)
+        val sort = _view_of_byte($AR.low_byte(byte2int0($A.get<byte>(record, 7))))
         (* "S2" has the rest; "S1" had none, and they are the defaults *)
         val second_version = (if n >= 13 then byte2int0($A.get<byte>(record, 1)) = 50 else false): bool
         val align = (if n >= 13 then (if second_version then
-          align_of_code(byte2int0($A.get<byte>(record, 8))) else Ragged()) else Ragged()): set_align
+          _align_of_byte(byte2int0($A.get<byte>(record, 8))) else Ragged()) else Ragged()): set_align
         val hyphens = (if n >= 13 then (if second_version then
-          hyph_of_code(byte2int0($A.get<byte>(record, 9))) else Hyphenated()) else Hyphenated()): set_hyph
+          _hyph_of_byte(byte2int0($A.get<byte>(record, 9))) else Hyphenated()) else Hyphenated()): set_hyph
         val paragraph_spacing = (if n >= 13 then (if second_version then
           _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 10))), 0, 20, 8) else 8) else 8): set_ps
         val letter_spacing = (if n >= 13 then (if second_version then
@@ -1717,30 +1914,32 @@ in
         val word_spacing = (if n >= 13 then (if second_version then
           _in_range($AR.low_byte(byte2int0($A.get<byte>(record, 12))), 0, 16, 0) else 0) else 0): set_ws
         val dim_images = (if n >= 14 then (if second_version then
-          dim_of_code(byte2int0($A.get<byte>(record, 13))) else ImagesDimmed()) else ImagesDimmed()): set_dim
+          _dim_of_byte(byte2int0($A.get<byte>(record, 13))) else ImagesDimmed()) else ImagesDimmed()): set_dim
         val tap_zones = (if n >= 15 then (if second_version then
-          taps_of_code(byte2int0($A.get<byte>(record, 14))) else SideZones()) else SideZones()): set_taps
+          _taps_of_byte(byte2int0($A.get<byte>(record, 14))) else SideZones()) else SideZones()): set_taps
         val volume_keys = (if n >= 16 then (if second_version then
-          vol_of_code(byte2int0($A.get<byte>(record, 15))) else KeysForVolume()) else KeysForVolume()): set_vol
+          _vol_of_byte(byte2int0($A.get<byte>(record, 15))) else KeysForVolume()) else KeysForVolume()): set_vol
         val readout = (if n >= 17 then (if second_version then
-          rd_of_code(byte2int0($A.get<byte>(record, 16))) else PagesLeft()) else PagesLeft()): set_rd
+          _rd_of_byte(byte2int0($A.get<byte>(record, 16))) else PagesLeft()) else PagesLeft()): set_rd
         val scrolled = (if n >= 18 then (if second_version then
-          flow_of_code(byte2int0($A.get<byte>(record, 17))) else Paged()) else Paged()): set_flow
+          _flow_of_byte(byte2int0($A.get<byte>(record, 17))) else Paged()) else Paged()): set_flow
         val columns = (if n >= 19 then (if second_version then
-          cols_of_code(byte2int0($A.get<byte>(record, 18))) else AutoColumns()) else AutoColumns()): set_cols
+          _cols_of_byte(byte2int0($A.get<byte>(record, 18))) else AutoColumns()) else AutoColumns()): set_cols
         val ruby = (if n >= 20 then (if second_version then
-          ruby_of_code(byte2int0($A.get<byte>(record, 19))) else RubyShown()) else RubyShown()): set_ruby
+          _ruby_of_byte(byte2int0($A.get<byte>(record, 19))) else RubyShown()) else RubyShown()): set_ruby
         (* the device's own, after the settings *)
         val () = !_speech_rate := (if n >= 21 then (if second_version then
-          _rate_of_code(byte2int0($A.get<byte>(record, 20))) else RateNormal()) else RateNormal())
+          _rate_of_byte(byte2int0($A.get<byte>(record, 20))) else RateNormal()) else RateNormal())
         val brightness_code = (if n >= 22 then (if second_version then
           byte2int0($A.get<byte>(record, 21)) else 0) else 0): int
         val () = (if _code_is_level(brightness_code) then let
             val () = !_brightness := BrightnessOwn()
           in !_brightness_level := _level_of_code(brightness_code) end
-          else !_brightness := BrightnessSystem())
+          else let
+            val () = (if brightness_code <> 0 then _byte_not_known() else ())
+          in !_brightness := BrightnessSystem() end)
         val () = !_rotation := (if n >= 23 then (if second_version then
-          _rotation_of_code(byte2int0($A.get<byte>(record, 22))) else RotationFree()) else RotationFree())
+          _rotation_of_byte(byte2int0($A.get<byte>(record, 22))) else RotationFree()) else RotationFree())
         val stored_voices = (if n >= 24 then (if second_version then byte2int0($A.get<byte>(record, 23)) else 0) else 0): int
         val @(voices_read, voices_read_count) = _voices_read(record, n, 24, stored_voices, VoiceChoicesEnd(), 0)
         val voices_end = 24 + _voices_size(voices_read)
@@ -1759,6 +1958,7 @@ in
           word_spacing = word_spacing, dim_images = dim_images, tap_zones = tap_zones, volume_keys = volume_keys,
           readout = readout, scrolled = scrolled, columns = columns }
         val () = !_ruby := ruby
+        val () = (if !_bytes_not_known > 0 then storage_unreadable(SettingsRecord()) else ())
         val () = set_show()
       in $P.ret<int>(sort) end)
 end

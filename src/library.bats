@@ -10,6 +10,8 @@
 #use str as S
 
 staload "ui.sats"
+staload "choices.sats"
+staload "record_choices.sats"
 staload "app.sats"
 staload "notice.sats"
 staload "book.sats"
@@ -32,6 +34,7 @@ staload "libstore.sats"
 staload "unreadable.sats"
 staload "paths.sats"
 staload "stored_key.sats"
+staload "named_record.sats"
 staload "dictionary.sats"
 staload BDOM = "wasm.bats-packages.dev/bridge/src/dom.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
@@ -42,10 +45,6 @@ implement $P.dispose<reply>(_) = ()
    Records
    ============================================================ *)
 
-(* Where a book is kept: on the shelf, hidden, archived, or in the
-   Trash *)
-#pub datatype shelf = OnShelf | Hidden | Archived | Trash
-
 (* Whether two shelves are the same *)
 #pub fn same_shelf (a: shelf, b: shelf): bool
 
@@ -54,20 +53,6 @@ implement same_shelf (a, b) =
   | (OnShelf(), OnShelf()) => true | (Hidden(), Hidden()) => true
   | (Archived(), Archived()) => true | (Trash(), Trash()) => true
   | (_, _) => false
-
-(* A shelf as the library and backups store it: 0 the shelf, 1 hidden,
-   2 archived, 3 the Trash *)
-#pub fn shelf_code (s: shelf): [code:nat | code <= 3] int code
-
-implement shelf_code (s) =
-  case+ s of OnShelf() => 0 | Hidden() => 1 | Archived() => 2 | Trash() => 3
-
-(* The shelf a stored code stands for (shelf_code); the shelf for any
-   other *)
-#pub fn shelf_of_code (code: int): shelf
-
-implement shelf_of_code (code) =
-  if code = 1 then Hidden() else if code = 2 then Archived() else if code = 3 then Trash() else OnShelf()
 
 (* A book's numbers. Its id is the first 14 hex digits of its file's
    SHA-256, as two 28-bit halves (id_high the first 7 digits, id_low
@@ -119,14 +104,76 @@ implement shelf_of_code (code) =
      decoded once, into a progress_basis, by _progress *)
   progress_weighted = Int,
   (* the direction of the title and of the author as the package gives them,
-     title * 1 + author * 4, each 0 unset, 1 ltr, 2 rtl, 3 auto: decoded once,
-     into a text_direction, by _direction_of_code *)
+     title * 1 + author * 4, each 0 unset, 1 ltr, 2 rtl, 3 auto: the number of its
+     text_direction (keyword: stored choice) *)
   text_directions = Int,
   (* the want-to-read mark, 1 marked, 0 not, and when it last changed (a
      stamp, 0 never), which sync compares (the latest change wins) *)
   want_to_read = Int,
   want_modified = Int
 }
+
+(* The number of the title's direction in a book's directions *)
+fn _title_direction (directions: Int): Int = directions - 4 * (directions / 4)
+
+(* The books whose record holds a choice this version does not know (keyword: stored choice): the shelf's stamp as it is
+   stored, and which of the choices that a book's defaults could be taken for *)
+datavtype choices_unread(int) =
+  | ChoicesAllRead(0) of ()
+  | {count:nat} ChoicesUnread(count + 1) of (@{ id_high = Int, id_low = Int, shelf_known = bool, shelf_modified = Int, directions_known = bool }, choices_unread(count))
+
+vtypedef choices_unread_held = [count:nat] choices_unread(count)
+
+val _choices_unread = ref<choices_unread_held>(ChoicesAllRead())
+
+fn _choices_unread_swap (next: choices_unread_held): choices_unread_held = let
+  var previous: choices_unread_held = next
+  val () = ref_exch_elt<choices_unread_held>(_choices_unread, previous)
+in previous end
+
+fun _choices_unread_free {count:nat} .<count>. (list: choices_unread(count)): void =
+  case+ list of
+  | ~ChoicesAllRead() => ()
+  | ~ChoicesUnread(_, rest) => _choices_unread_free(rest)
+
+(* list as the books whose choices were not all read *)
+fn _choices_unread_put (list: choices_unread_held): void = _choices_unread_free(_choices_unread_swap(list))
+
+(* What was read of a book's choices, kept when one is not known *)
+fn _choices_found (id_high: Int, id_low: Int, shelf_modified: Int, read: book_choices): void =
+  if read.not_known <= 0 then ()
+  else _choices_unread_put(ChoicesUnread(@{ id_high = id_high, id_low = id_low, shelf_known = read.shelf_known,
+    shelf_modified = shelf_modified, directions_known = read.directions_known }, _choices_unread_swap(ChoicesAllRead())))
+
+(* Whether the shelf, or else the directions, of these numbers stand in for a record's not known *)
+fun _stands_in {count:nat} .<count>. (list: !choices_unread(count), nums: bnums, shelf: bool): bool =
+  case+ list of
+  | ChoicesAllRead() => false
+  | ChoicesUnread(one, rest) =>
+    if (if one.id_high = nums.id_high then one.id_low = nums.id_low else false) then
+      (if shelf then (if one.shelf_known then false else one.shelf_modified = nums.shelf_modified) else ~one.directions_known)
+    else _stands_in(rest, nums, shelf)
+
+fn _is_stand_in (nums: bnums, shelf: bool): bool = let
+  val list = _choices_unread_swap(ChoicesAllRead())
+  val found = _stands_in(list, nums, shelf)
+  val () = _choices_unread_put(list)
+in found end
+
+(* Whether the shelf these numbers have is one the reader or a record chose: it is not when the record's is one this
+   version does not know and nothing has moved the book since *)
+#pub fn lib_shelf_known (nums: bnums): bool
+
+implement lib_shelf_known (nums) = ~_is_stand_in(nums, true)
+
+fn _directions_known (nums: bnums): bool = ~_is_stand_in(nums, false)
+
+(* A choice of a book not known is said: the book is shown without it *)
+fn _choices_told (): void = let
+  val list = _choices_unread_swap(ChoicesAllRead())
+  val any = (case+ list of ChoicesAllRead() => false | ChoicesUnread(_, _) => true): bool
+  val () = _choices_unread_put(list)
+in if any then notice_say(BookChoiceNotKnown()) else () end
 
 (* A book: its title and author (1 to 255 bytes), its series' name (0
    to 255 bytes, in an array one longer) and its numbers *)
@@ -163,24 +210,18 @@ datavtype lib_cell =
 val _lib = ref<lib_cell>(LibCell(books_nil(), 0))
 val _next_key = ref<Int>(1)
 
-(* The orders the library sorts its books in *)
-#pub datatype sort_order = LastOpened | ByTitle | ByAuthor | DateAdded | BySeries
+(* An order as backups and the settings keep it (keyword: stored choice) *)
+#pub fn sort_code (order: sort_order): [code:nat | code < SORT_ORDER_COUNT] int code
 
-(* An order as backups and the settings keep it: 0 last opened, 1 title,
-   2 author, 3 date added, 4 series *)
-#pub fn sort_code (order: sort_order): [code:nat | code <= 4] int code
-
-implement sort_code (order) =
-  case+ order of
-  | LastOpened() => 0 | ByTitle() => 1 | ByAuthor() => 2 | DateAdded() => 3 | BySeries() => 4
+implement sort_code (order) = sort_order_number(order)
 
 (* The order a kept code stands for (sort_code); last opened for any
    other *)
 #pub fn sort_of_code (code: int): sort_order
 
-implement sort_of_code (code) =
-  if code = 1 then ByTitle() else if code = 2 then ByAuthor() else if code = 3 then DateAdded()
-  else if code = 4 then BySeries() else LastOpened()
+implement sort_of_code (code) = let
+  val code = g1ofg0(code)
+in if code < 0 then LastOpened() else if code < 5 then sort_order_of_number(code) else LastOpened() end
 
 val _sort_order = ref<sort_order>(LastOpened())
 val _shelf = ref<shelf>(OnShelf())
@@ -721,7 +762,7 @@ fun _rebuild_at {count:nat}{data_loc:agz}{data_len:pos}{title_start,title_span,a
       val author_lost = (if author_span > 0 then _is_unknown(author, author_len) else false)
       val series_lost = (if series_len = 0 then series_span > 0 else false)
       val position_lost = (if nums.series_position = 0 then series_position <> 0 else false)
-      val directions_lost = (if nums.text_directions = 0 then text_directions <> 0 else false)
+      val directions_lost = (if nums.text_directions = 0 then (if text_directions <> 0 then _directions_known(nums) else false) else false)
       val size_lost = (if nums.file_size <= 0 then file_size > 0 else false)
       val @(new_title, new_title_len) = (if title_lost then let
           val @(text, text_len) = _span_arr(data, data_len, title_start, title_span, "Imported Book")
@@ -842,21 +883,37 @@ implement lib_trash (index) =
         | Final() => ())
     end
 
-(* The book at index and everything stored for it, deleted *)
+(* What is stored for book id_high, id_low beside its record, deleted *)
+fn _delete_content (id_high: Int, id_low: Int): void = let
+  val () = _stored_delete(98, id_high, id_low)
+  val () = _stored_delete(99, id_high, id_low)
+  (* the annotations, and their CFIs (keyword: annotation-cfi), which stay with them where a newer Quire's record of them is
+     kept (keyword: newer form). A delete that fails is ignored, as _stored_delete's: it leaves bytes nothing reads *)
+  val () = $P.finish<record_change>(stored_record_delete(AnnotationsStored(id_high, id_low)), llam(change) =>
+    case+ change of
+    | RecordChanged() => _stored_delete(102, id_high, id_low)
+    | RecordLeftToNewer() => ()
+    | RecordNotChanged() => _stored_delete(102, id_high, id_low))
+  val () = _stored_delete(121, id_high, id_low)
+  val () = _stored_delete(104, id_high, id_low)
+  val () = _stored_delete(118, id_high, id_low)
+  (* the book's file is in both stores (keyword: outside-copy) *)
+in _delete_outside(98, id_high, id_low) end
+
+(* The book at index and everything stored for it, deleted: its record first, and the rest once the record is gone. One whose
+   record stays (a newer Quire's, or one that could not be read or deleted, which the save of the library then says) keeps
+   its file, its cover and its annotations too, and is in the Trash again at the next start (keyword: newer form) *)
 fn _delete_book {index:int} (index: int index): void =
   case+ lib_nums(index) of
   | ~$R.none() => ()
   | ~$R.some(nums) => let
-      val () = _stored_delete(98, nums.id_high, nums.id_low)
-      val () = _stored_delete(99, nums.id_high, nums.id_low)
-      val () = _stored_delete(97, nums.id_high, nums.id_low)
-      (* the annotations' CFIs (keyword: annotation-cfi) *)
-      val () = _stored_delete(102, nums.id_high, nums.id_low)
-      val () = _stored_delete(121, nums.id_high, nums.id_low)
-      val () = _stored_delete(104, nums.id_high, nums.id_low)
-      val () = _stored_delete(118, nums.id_high, nums.id_low)
-      (* the book's file is in both stores (keyword: outside-copy) *)
-      val () = _delete_outside(98, nums.id_high, nums.id_low)
+      val id_high = nums.id_high
+      val id_low = nums.id_low
+      val () = $P.finish<book_deleted>(libstore_delete_book(id_high, id_low), llam(deleted) =>
+        case+ deleted of
+        | BookDeleted() => _delete_content(id_high, id_low)
+        | BookKeptForNewer() => newer_form_said(NewerBook())
+        | BookNotDeleted() => ())
     in _remove(index) end
 
 (* The index of the first book in the Trash from i on, or -1 *)
@@ -1016,12 +1073,21 @@ implement lib_ask_harm (harm) =
       | Accepted() => let
           val () = undo_close()
           val () = _empty_trash(lib_count())
-          (* and the files of the dictionaries in it: this is the one place
-             that deletes them (quire#628) *)
-          val () = _dictionary_files_delete(dict_trash_take())
           (* the records of the books gone are deleted *)
           val () = lib_save()
-        in $P.ret<reply>(Accepted()) end
+          val @(keys, saving) = dict_trash_take()
+        in
+          $P.and_then<record_change><reply>(saving, llam(change) => let
+            (* and the files of the dictionaries in it: this is the one place
+               that deletes them (quire#628), once no list stored has them
+               (keyword: newer form) *)
+            val () = (case+ change of
+              | RecordChanged() => _dictionary_files_delete(keys)
+              | RecordLeftToNewer() => dict_file_keys_free(keys)
+              | RecordNotChanged() => let
+                  val () = dict_file_keys_free(keys)
+                in save_failed() end)
+          in $P.ret<reply>(Accepted()) end) end
       | Declined() => $P.ret<reply>(Declined())) end
 
 (* Each book's key and the shelf it was on *)
@@ -2075,22 +2141,59 @@ fn _series_read (whole: Int, stored: Int): Int =
   else if whole > 0 then (if whole > 99999 then 0 else series_position_of(whole * 100))
   else 0
 
+(* What each book's record held when it was last read or saved, so that a
+   save sends only the groups that changed since. Never what to write on
+   its own: a save reads the stored record first (libstore). *)
+datavtype shadows(int) =
+  | shadows_nil(0) of ()
+  | {count:nat}{x:bookx} shadows_cons(count + 1) of (Int, Int, book_image(x), shadows(count))
+
+(* The names a book's record holds and the numbers beside them, for its save: a choice that is as the record holds it
+   stays as it is there, one this version does not know included, and one changed since is written as its number, with
+   no name (keyword: stored choice). An unknown shelf is unchanged while the shelf's stamp is *)
+fn _choices_beside {x:bookx} (stored: !book_image(x), nums: bnums)
+  : [m:agz][k:nat | k < 256] @(Int, Int, Int, $A.arr(byte, m, k + 1), int k) = let
+  val numbers = book_image_numbers(stored)
+  val @(names, names_len) = book_image_choice_names(stored)
+  val read = book_choices_read(names, names_len + 1, numbers.shelf, numbers.cover, numbers.text_directions)
+  val shelf_same = (if same_shelf(read.shelf, nums.shelf) then (if read.shelf_known then true else numbers.shelf_modified = nums.shelf_modified) else false): bool
+  val cover_same = (image_type_number(read.cover) = image_type_number(nums.cover))
+  val title_same = (_title_direction(read.directions) = _title_direction(nums.text_directions))
+  val author_same = (read.directions / 4 = nums.text_directions / 4)
+  val @(kept, kept_len) = book_names_kept(names, names_len, @{ shelf = shelf_same, cover = cover_same, title = title_same, author = author_same })
+in
+  @((if shelf_same then numbers.shelf else shelf_number(nums.shelf)): Int, (if cover_same then numbers.cover else image_type_number(nums.cover)): Int,
+    (if title_same then (if author_same then numbers.text_directions else nums.text_directions) else nums.text_directions): Int, kept, kept_len)
+end
+
+(* The same for the book of these numbers, by its shadow in list: its numbers and no names when it has none *)
+fun _choices_stored {count:nat} .<count>. (list: !shadows(count), nums: bnums)
+  : [m:agz][k:nat | k < 256] @(Int, Int, Int, $A.arr(byte, m, k + 1), int k) =
+  case+ list of
+  | shadows_nil() => let
+      val none = $A.alloc<byte>(1)
+    in @(shelf_number(nums.shelf), image_type_number(nums.cover), nums.text_directions, none, 0) end
+  | shadows_cons(other_high, other_low, stored, rest) =>
+    if other_high = nums.id_high then (if other_low = nums.id_low then _choices_beside(stored, nums) else _choices_stored(rest, nums))
+    else _choices_stored(rest, nums)
+
 (* A book as the values its record holds; position is its place in the
    library's order, kept so that the order is the same when it is read again *)
-fn _image_of_book (book: !book, position: Int): [x:bookx] book_imaged(x) = let
+fn _image_of_book {count:nat} (book: !book, position: Int, list: !shadows(count)): [x:bookx] book_imaged(x) = let
   val+ Book(title, title_len, author, author_len, series, series_len, nums) = book
+  val @(stored_shelf, stored_cover, stored_directions, choice_names, choice_names_len) = _choices_stored(list, nums)
   val numbers = @{
     id_high = nums.id_high, id_low = nums.id_low, collections = nums.collections, collections_modified = nums.collections_modified,
     minutes_elsewhere = nums.minutes_elsewhere, pages_elsewhere = nums.pages_elsewhere, finished_at = nums.finished_at,
     finished_modified = nums.finished_modified, position = position, chapter = nums.chapter, chapters = nums.chapters, page = nums.page, pages = nums.pages,
-    anchor = nums.anchor, place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = nums.text_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified, series_number = _series_whole(nums.series_position), series_position = _series_stored(nums.series_position),
-    shelf = shelf_code(nums.shelf), added = nums.added, opened = nums.opened, shelf_modified = nums.shelf_modified,
-    file_size = nums.file_size, cover = image_code(nums.cover), done = nums.done, minutes_read = nums.minutes_read,
+    anchor = nums.anchor, place_modified = nums.place_modified, place_declined = nums.place_declined, progress_weighted = nums.progress_weighted, text_directions = stored_directions, want_to_read = nums.want_to_read, want_modified = nums.want_modified, series_number = _series_whole(nums.series_position), series_position = _series_stored(nums.series_position),
+    shelf = stored_shelf, added = nums.added, opened = nums.opened, shelf_modified = nums.shelf_modified,
+    file_size = nums.file_size, cover = stored_cover, done = nums.done, minutes_read = nums.minutes_read,
     pages_read = nums.pages_read
   }: book_numbers
   val @(place_cfi, place_cfi_len) = _place_cfi_of(nums.id_high, nums.id_low)
 in book_image_make(numbers, _copy_plus(author, author_len), author_len, _copy_plus(series, series_len), series_len,
-     _copy_plus(title, title_len), title_len, place_cfi, place_cfi_len) end
+     _copy_plus(title, title_len), title_len, place_cfi, place_cfi_len, choice_names, choice_names_len) end
 
 (* The title of a stored book, 1 to 255 bytes: a book stored with none (its
    group lost) is shown as "Untitled" *)
@@ -2133,26 +2236,23 @@ fn _book_of_image {x:bookx} (image: !book_image(x)): book = let
   val @(cfi, cfi_len) = book_image_place_cfi(image)
   val () = _place_cfi_set(stored.id_high, stored.id_low, cfi, cfi_len)
   val () = $A.free<byte>(cfi)
+  val @(choice_names, choice_names_len) = book_image_choice_names(image)
+  val choices = book_choices_read(choice_names, choice_names_len + 1, stored.shelf, stored.cover, stored.text_directions)
+  val () = $A.free<byte>(choice_names)
+  val () = _choices_found(stored.id_high, stored.id_low, stored.shelf_modified, choices)
   val key = !_next_key
   val () = !_next_key := key + 1
   val nums = @{
-    key = key, id_high = stored.id_high, id_low = stored.id_low, shelf = shelf_of_code(stored.shelf), added = stored.added,
+    key = key, id_high = stored.id_high, id_low = stored.id_low, shelf = choices.shelf, added = stored.added,
     opened = stored.opened, chapter = stored.chapter, chapters = stored.chapters, page = stored.page, pages = stored.pages,
-    anchor = stored.anchor, file_size = stored.file_size, cover = image_of_code(stored.cover), done = stored.done,
+    anchor = stored.anchor, file_size = stored.file_size, cover = choices.cover, done = stored.done,
     series_position = _series_read(stored.series_number, stored.series_position), collections = stored.collections, minutes_read = stored.minutes_read,
     pages_read = stored.pages_read, finished_at = stored.finished_at, shelf_modified = stored.shelf_modified,
     collections_modified = stored.collections_modified, finished_modified = stored.finished_modified,
     minutes_elsewhere = stored.minutes_elsewhere, pages_elsewhere = stored.pages_elsewhere,
-    place_modified = stored.place_modified, place_declined = stored.place_declined, progress_weighted = stored.progress_weighted, text_directions = stored.text_directions, want_to_read = stored.want_to_read, want_modified = stored.want_modified
+    place_modified = stored.place_modified, place_declined = stored.place_declined, progress_weighted = stored.progress_weighted, text_directions = choices.directions, want_to_read = stored.want_to_read, want_modified = stored.want_modified
   }: bnums
 in Book(title, title_len, author, author_len, series, series_len, nums) end
-
-(* What each book's record held when it was last read or saved, so that a
-   save sends only the groups that changed since. Never what to write on
-   its own: a save reads the stored record first (libstore). *)
-datavtype shadows(int) =
-  | shadows_nil(0) of ()
-  | {count:nat}{x:bookx} shadows_cons(count + 1) of (Int, Int, book_image(x), shadows(count))
 
 datavtype shadow_cell =
   | {count:nat} ShadowCell of (shadows(count))
@@ -2384,7 +2484,7 @@ fun _plan {count,shadow_count,planned:nat} .<count>.
   case+ books of
   | books_nil() => planned
   | books_cons(book, rest) =>
-      (case+ _image_of_book(book, position) of
+      (case+ _image_of_book(book, position, list) of
       | ~BookNotImaged() => _plan(rest, list, position + 1, planned)
       | ~BookImaged(image) => let
           val stored = book_image_numbers(image)
@@ -2421,6 +2521,9 @@ fn _book_saved {x:bookx} (id_high: Int, id_low: Int, sent: book_image(x), previo
   | ~BookRefused(why) => let
       val () = _shadow_unsend(id_high, id_low, sent, previous)
     in _record_refused(why) end
+  | ~BookLeftToNewer() => let
+      val () = _shadow_unsend(id_high, id_low, sent, previous)
+    in newer_form_said(NewerBook()) end
   | ~BookNotSaved() => let
       val () = _shadow_unsend(id_high, id_low, sent, previous)
     in _save_failed() end
@@ -2442,6 +2545,7 @@ fun _delete_all {count:nat} .<count>. (gone: ids(count)): void =
       val () = $P.finish<book_deleted>(deleting, llam(deleted) =>
         case+ deleted of
         | BookDeleted() => let val () = _place_cfi_forget(id_high, id_low) in _shadow_forget(id_high, id_low) end
+        | BookKeptForNewer() => newer_form_said(NewerBook())
         | BookNotDeleted() => _save_failed())
     in _delete_all(rest) end
 
@@ -2570,12 +2674,14 @@ fun _parse_books {l:agz}{owner:addr}{n:nat}{start:nat | start <= n}{parsed:nat |
         val key = !_next_key
         val () = !_next_key := key + 1
         val cover_done = _int32_at(buf, numbers_at + 36)
+        val choices = book_choices_of_numbers(_int32_at(buf, numbers_at), $AR.low_byte(cover_done), 0)
+        val () = _choices_found(id_high, id_low, 0, choices)
         val nums = @{
           key = key, id_high = id_high, id_low = id_low,
-          shelf = shelf_of_code(_int32_at(buf, numbers_at)), added = _int32_at(buf, numbers_at + 4), opened = _int32_at(buf, numbers_at + 8),
+          shelf = choices.shelf, added = _int32_at(buf, numbers_at + 4), opened = _int32_at(buf, numbers_at + 8),
           chapter = _int32_at(buf, numbers_at + 12), chapters = _int32_at(buf, numbers_at + 16), page = _int32_at(buf, numbers_at + 20),
           pages = _int32_at(buf, numbers_at + 24), anchor = _int32_at(buf, numbers_at + 28), file_size = _int32_at(buf, numbers_at + 32),
-          cover = image_of_code($AR.low_byte(cover_done)), done = $AR.band_g1($AR.low_byte($AR.bsr_int_int(cover_done, 8)), 1),
+          cover = choices.cover, done = $AR.band_g1($AR.low_byte($AR.bsr_int_int(cover_done, 8)), 1),
           series_position = 0, collections = 0, minutes_read = 0, pages_read = 0, finished_at = 0,
           shelf_modified = 0, collections_modified = 0, finished_modified = 0, minutes_elsewhere = 0, pages_elsewhere = 0,
           place_modified = 0, place_declined = 0, progress_weighted = 0, text_directions = 0, want_to_read = 0, want_modified = 0
@@ -2780,6 +2886,7 @@ in
         val version = byte2int0($A.get<byte>(buf, 3)) - 48
         val @(books_at, collections, collection_count) = _names_of(buf, n, version)
         val () = colls_put(CollCell(collections, collection_count))
+        val () = _choices_unread_put(ChoicesAllRead())
         val @(parsed, count) = _parse_books(buf, n, books_at, books_nil(), 0, version)
         val sum = _byte_sum(buf, n, 0, 0)
         val () = piece_free(owner, buf)
@@ -2805,6 +2912,7 @@ in
               | ~KvKept() => let
                   val () = _shadows_of(planned)
                   val () = index_shadow_put(IndexShadow(index))
+                  val () = _choices_told()
                 in $P.ret<int>(count) end
               (* the records are not there: nothing is written piecemeal over a
                  library that has not been converted; why, as kv said it, is the failure's text *)
@@ -2921,7 +3029,7 @@ fn _adopt_told (unusable: int, lossy: int, index: index_adopted): void =
   else if lossy > 0 then notice_say(DetailsDamaged())
   else
     (case+ index of
-     | IndexAdoptedWhole() => ()
+     | IndexAdoptedWhole() => _choices_told()
      | IndexAdoptedLossy() => notice_say(DetailsDamaged())
      | IndexAdoptedUnreadable() => notice_say(if !_aside_count > 0 then CollectionsNotReadCanSetAside() else CollectionsNotRead()))
 
@@ -2945,6 +3053,7 @@ fn _load_records (): $P.promise(int, $P.Chained) =
         in _convert_legacy() end
         else let
           val () = !_aside_count := 0
+          val () = _choices_unread_put(ChoicesAllRead())
           val @(ranked_books, count, unusable, lossy) = _adopt_books(stored, ranked_nil(), 0, 0, 0)
           val books = _ranked_books(ranked_books, books_nil())
           val adopted = _adopt_index(index)
@@ -3582,24 +3691,16 @@ implement lib_reading_state (nums) =
 
 fn _reading_state_of (nums: bnums): reading_state = lib_reading_state(nums)
 
-(* The direction the package gives a title or an author (its dir attribute,
-   or the package's): none, left to right, right to left, or by the text's
-   first strong character (EPUB 3.3 §5.2.1.1) *)
-datatype text_direction = DirUnset | DirLtr | DirRtl | DirAuto
-
-fn _direction_of_code (code: int): text_direction =
-  if code = 1 then DirLtr()
-  else if code = 2 then DirRtl()
-  else if code = 3 then DirAuto()
-  else DirUnset()
-
-(* Element id (id_len bytes) shows its text in the direction the code names *)
-fn _direction_set {id_loc:agz}{id_len:pos | id_len < 256} (id: $A.arr(byte, id_loc, id_len), id_len: int id_len, code: int): void =
-  case+ _direction_of_code(code) of
-  | DirUnset() => $A.free<byte>(id)
-  | DirLtr() => ui_attr_n(id, id_len, ADir, "ltr")
-  | DirRtl() => ui_attr_n(id, id_len, ADir, "rtl")
-  | DirAuto() => ui_attr_n(id, id_len, ADir, "auto")
+(* Element id (id_len bytes) shows its text in the direction of this number *)
+fn _direction_set {id_loc:agz}{id_len:pos | id_len < 256} (id: $A.arr(byte, id_loc, id_len), id_len: int id_len, number: int): void =
+  case+ text_direction_read(WrittenNumber(number)) of
+  | ~NotKnown(_) => $A.free<byte>(id)
+  | ~Chosen(number) =>
+    (case+ text_direction_of_number(number) of
+     | DirUnset() => $A.free<byte>(id)
+     | DirLtr() => ui_attr_n(id, id_len, ADir, "ltr")
+     | DirRtl() => ui_attr_n(id, id_len, ADir, "rtl")
+     | DirAuto() => ui_attr_n(id, id_len, ADir, "auto"))
 
 (* Card index for book: cover, title, author, progress; its elements'
    ids are base<index> (the card), base<index>-cover and so on, in row
@@ -3642,7 +3743,7 @@ fn _card {index:nat}{base_len,row_len,more_len,parent_len:pos | base_len <= 16; 
   val @(title_id, title_id_len) = nid_make2(base, index, "-title")
   val () = ui_attr_n(title_id, title_id_len, AClass, "bt")
   val @(title_id, title_id_len) = nid_make2(base, index, "-title")
-  val () = _direction_set(title_id, title_id_len, nums.text_directions - 4 * (nums.text_directions / 4))
+  val () = _direction_set(title_id, title_id_len, _title_direction(nums.text_directions))
   val title_text = $A.alloc<byte>(title_len)
   val () = _copy(title, title_len, title_text, 0, 0)
   val @(title_id, title_id_len) = nid_make2(base, index, "-title")
@@ -3696,12 +3797,6 @@ in
     val @(percent_id, percent_id_len) = nid_make2(base, index, "-percent")
   in ui_text_n_buf(percent_id, percent_id_len, percent_text, percent_len) end
 end
-
-(* How the library's cards are laid out: a list, or a grid of covers *)
-#pub datatype layout = ListLayout | GridLayout
-
-(* Which books the library shows *)
-#pub datatype book_filter = AllBooks | Unread | BeingRead | Finished
 
 val _grid = ref<layout>(ListLayout())
 val _filter = ref<book_filter>(AllBooks())
@@ -3772,27 +3867,27 @@ fn _view_show (): void = let
   val () = _pressed("filter-reading", (case+ filter of BeingRead() => true | _ => false))
 in _pressed("filter-finished", (case+ filter of Finished() => true | _ => false)) end
 
-(* A layout as backups and the settings keep it: 0 a list, 1 a grid *)
-#pub fn layout_code (l: layout): [code:nat | code <= 1] int code
-implement layout_code (l) = case+ l of ListLayout() => 0 | GridLayout() => 1
+(* A layout as backups and the settings keep it (keyword: stored choice) *)
+#pub fn layout_code (l: layout): [code:nat | code < LAYOUT_COUNT] int code
+implement layout_code (l) = layout_number(l)
 
 #pub fn layout_of_code (code: int): layout
 implement layout_of_code (code) = if code = 1 then GridLayout() else ListLayout()
 
-(* A filter as backups and the settings keep it: 0 all, 1 unread, 2
-   being read, 3 finished *)
-#pub fn filter_code (f: book_filter): [code:nat | code <= 3] int code
-implement filter_code (f) = case+ f of AllBooks() => 0 | Unread() => 1 | BeingRead() => 2 | Finished() => 3
+(* A filter as backups and the settings keep it (keyword: stored choice) *)
+#pub fn filter_code (f: book_filter): [code:nat | code < BOOK_FILTER_COUNT] int code
+implement filter_code (f) = book_filter_number(f)
 
 #pub fn filter_of_code (code: int): book_filter
-implement filter_of_code (code) =
-  if code = 1 then Unread() else if code = 2 then BeingRead() else if code = 3 then Finished() else AllBooks()
+implement filter_of_code (code) = let
+  val code = g1ofg0(code)
+in if code < 0 then AllBooks() else if code < 4 then book_filter_of_number(code) else AllBooks() end
 
 (* The library's view as the settings keep it: its sort order (below
    8), plus 8 for a grid, plus 16 times the filter; packed only to be
    saved *)
 #pub fn lib_state_get (): int
-implement lib_state_get () = sort_code(!_sort_order) + 8 * layout_code(!_grid) + 16 * filter_code(!_filter)
+implement lib_state_get () = library_view_state(!_sort_order, !_grid, !_filter)
 
 (* The sort order a kept state holds *)
 #pub fn lib_state_sort (state: int): sort_order
