@@ -20,6 +20,7 @@ staload "book.sats"
 staload "mem.sats"
 staload "notice.sats"
 staload "record_choices.sats"
+staload "stored_file.sats"
 staload "stored_key.sats"
 staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload KU = "wasm.bats-packages.dev/bridge/src/kv_update.sats"
@@ -378,11 +379,73 @@ fun _held_not_kept {count:nat} .<count>. (held: held_changes(count), not_kept: i
     if serial = not_kept then HeldCons(record, reach, serial, NotKept(), batch, size, rest)
     else HeldCons(record, reach, serial, answer, batch, size, _held_not_kept(rest, not_kept))
 
+(* What only a record named, which a change that was not kept no longer names (keyword: unkept change): each key is held here
+   until a change of its record is made, the one sent again or one sent since, and is deleted then. So the files stay while
+   the record stored names them, and go with the last one that does. A change left to a later form keeps them, for that form
+   may name them *)
+datavtype released_keys(int) =
+  | ReleasedNil(0) of ()
+  | {count:nat}{l:agz} ReleasedCons(count + 1) of (stored_record, $A.arr(byte, l, 15), released_keys(count))
+
+val _released_keys = ref<[count:nat] released_keys(count)>(ReleasedNil())
+
+datatype released_end =
+  | ReleasedDeleted
+  | ReleasedKept
+
+fun _released_free {count:nat} .<count>. (released: released_keys(count)): void =
+  case+ released of
+  | ~ReleasedNil() => ()
+  | ~ReleasedCons(record, key, rest) => let
+      val () = stored_record_free(record)
+      val () = $A.free<byte>(key)
+    in _released_free(rest) end
+
+fn _released_take (): [count:nat] released_keys(count) = let
+  var taken: [count:nat] released_keys(count) = ReleasedNil()
+  val () = ref_exch_elt<[count:nat] released_keys(count)>(_released_keys, taken)
+in taken end
+
+fn _released_put {count:nat} (released: released_keys(count)): void = let
+  var previous: [count:nat] released_keys(count) = released
+  val () = ref_exch_elt<[count:nat] released_keys(count)>(_released_keys, previous)
+in _released_free(previous) end
+
+(* key, of what only record named, deleted once a change of record is made: for the caller of one that was not kept *)
+#pub fn stored_key_release {key_l:agz} (record: stored_record, key: $A.arr(byte, key_l, 15)): void
+
+implement stored_key_release (record, key) = _released_put(ReleasedCons(record, key, _released_take()))
+
+(* released, without the keys of record, which are deleted or kept *)
+fun _released_without {count:nat} .<count>. (released: released_keys(count), record: !stored_record, ending: released_end): [left:nat] released_keys(left) =
+  case+ released of
+  | ~ReleasedNil() => ReleasedNil()
+  | ~ReleasedCons(other, key, rest) =>
+    if _same_record(record, other) then let
+      val () = stored_record_free(other)
+      val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
+      val () = (case+ ending of
+        | ReleasedDeleted() => stored_delete(key_bytes, 15)
+        | ReleasedKept() => ())
+      val () = release_bytes(key_frozen, key_bytes)
+    in _released_without(rest, record, ending) end
+    else ReleasedCons(other, key, _released_without(rest, record, ending))
+
+(* A change of record of this reach is made or left to a later form: the end of the keys released from record. What is put beside
+   a record does not change what the record names *)
+fn _released_settle (record: stored_record, reach: change_reach, ending: released_end): void = let
+  val () = (case+ reach of
+    | BesidePut() => ()
+    | RecordPut() => _released_put(_released_without(_released_take(), record, ending))
+    | RecordDeleted() => _released_put(_released_without(_released_take(), record, ending)))
+in stored_record_free(record) end
+
 (* The batch written in the transaction that finds no later form under record's key of names (keyword: kv-update). An update that
    read the key and wrote nothing found a later form there: _decide_change keeps nothing else *)
 fn _change_unless_newer {l:agz}{size:pos | size <= BATCH_MOST}
   (record: stored_record, reach: change_reach, batch: $A.arr(byte, l, size), size: int size): $P.promise(record_change, $P.Chained) = let
   val @(serial, batch) = _change_hold(record, reach, batch, size)
+  val changed = _record_copy(record)
   val kind = _kind_of(record)
   val head = _head_of(record)
   val @(key, key_len) = _key_of(named_key_text(record), record)
@@ -395,17 +458,21 @@ in
     case+ updated of
     | ~$KU.KvUpdated() => let
         val () = _held_put(_held_settled(_held_take(), serial))
+        val () = _released_settle(changed, reach, ReleasedDeleted())
       in $P.ret<record_change>(RecordChanged()) end
     | ~$KU.KvKeptAsRead() => let
         val () = _held_put(_held_settled(_held_take(), serial))
+        val () = _released_settle(changed, reach, ReleasedKept())
         val () = newer_form_said(kind)
       in $P.ret<record_change>(RecordLeftToNewer()) end
     | ~$KU.KvUpdateUnreadable(cause) => let
         val () = _held_put(_held_not_kept(_held_take(), serial))
+        val () = stored_record_free(changed)
         val () = $KV.kv_cause_free(cause)
       in $P.ret<record_change>(RecordNotChanged()) end
     | ~$KU.KvNotUpdated(stored) => let
         val () = _held_put(_held_not_kept(_held_take(), serial))
+        val () = stored_record_free(changed)
         val () = kv_stored_free(stored)
       in $P.ret<record_change>(RecordNotChanged()) end)
 end

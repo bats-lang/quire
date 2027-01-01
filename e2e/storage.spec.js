@@ -10,12 +10,11 @@ import {
   readingSettings, openReadingSettings, showChrome, settingsScreen, pageShown, libraryShown, quiet, bookMenu, openShelf,
 } from './helpers.js';
 import { ioDone } from './relaunch.js';
-import { writesDone } from './quiet.js';
 import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
 import { coveredByBanner } from './controls-shown.js';
 import {
   failReads, healReads, failLibrary, stubReads, libraryFailures, lastingFailure, hopefulFailure, unexpectedFailure,
-  holdLibraryRead, libraryReadHeld, importGoneAsFar, libraryReadLetGo,
+  holdLibraryRead, libraryReadHeld, importGoneAsFar, libraryReadLetGo, savesNotKept,
 } from './storage-stub.js';
 
 const alert = page => page.getByRole('alert');
@@ -310,21 +309,9 @@ test('reading aloud\'s speed is not saved over settings that cannot be read', as
   await expect(speed).toHaveValue('1.5');
 });
 
-// A change whose save failed is sent again at the next save of the library (quire#1670). A save fails here because the
-// store's journal holds what no replay can read; in a browser the store has no journal
+// A change whose save failed is sent again at the next save of the library (quire#1670; savesNotKept)
 
-const JOURNAL = { path: 'store/journal.batch', directory: 'DATA' };
 const fontSize = page => bookPage(page).locator('p').first().evaluate(e => getComputedStyle(e).fontSize);
-
-/** What change does is not kept, and the banner says so; the saves after it are kept */
-async function savesNotKept(page, change) {
-  await writesDone(page);
-  await page.evaluate(journal => window.__deviceFilesDirect.writeFile({ ...journal, data: btoa('xyz') }), JOURNAL);
-  await change();
-  await expect(alert(page)).toContainText('Quire could not save your changes');
-  await writesDone(page);
-  await page.evaluate(journal => window.__deviceFilesDirect.deleteFile(journal), JOURNAL);
-}
 
 /** The reading settings' text size set to each of sizes, in turn */
 async function setSizes(page, sizes) {

@@ -2,14 +2,16 @@
 // the Settings screen's Dictionaries, each for one language, looked up from
 // the selection, removed with Undo, and kept across reloads.
 
-import { test, expect } from './fixtures.js';
+import { test, expect, onAndroid } from './fixtures.js';
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import {
   importFiles, epubFile, start, readBook, toLibrary, openBook, selectText, dialog, libraryMenu, menuItem, reload, madeDictionary, bookPage,
   librarySettings, settingsButton, settingsScreen, exportedBackup, askEmptyTrash, emptyTrashDialog,
+  emptyTrash, bookMenu,
 } from './helpers.js';
 import { storeKeys, refuseWrites } from './legacy-library.js';
+import { savesNotKept } from './storage-stub.js';
 
 // The dictionaries tools/test-books makes (tools/test-books/dictionaries.json); the French one's articles are HTML, as
 // dictzip: chunks of 64 bytes, so an article spans several of them
@@ -206,7 +208,8 @@ test('a dictionary is removed with Undo, and gone once the offer is dismissed', 
 
 /** How many of the dictionaries' files are stored ('I', 'D', 'S', 'X' and the number), where the app keeps them (in the
     app its files of store/, quire#1474) */
-const dictionaryFiles = async page => (await storeKeys(page, /^[IDSX]0000000[0-9a-f]{7}$/)).length;
+const dictionaryFiles = async page => (await dictionaryKeys(page)).length;
+const dictionaryKeys = page => storeKeys(page, /^[IDSX]0000000[0-9a-f]{7}$/);
 
 /** The Trash's own screen, opened from the library menu (quire#404) */
 async function showTrash(page) {
@@ -253,6 +256,47 @@ test('a removed dictionary is in the Trash with Restore, and only Empty Trash de
   await reload(page);
   await showTrash(page);
   await expect(page.locator('#trash-dictionaries')).toBeHidden();
+});
+
+/** A book and a dictionary imported, the dictionary removed, and the Trash emptied while no save is kept: the keys of the
+    dictionary's files, all still stored, as the list stored still names them */
+async function trashEmptiedUnsaved(page) {
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Beside Dictionaries', author: 'A' })], 1);
+  await importDictionary(page, english, 'en');
+  const keys = await dictionaryKeys(page);
+  expect(keys.length).toBeGreaterThan(0);
+  await openDictionaries(page);
+  await dictionaries(page).getByRole('group', { name: 'Pocket English · English' }).getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('status').filter({ hasText: 'Dictionary removed' }).getByRole('button', { name: 'Dismiss' }).click();
+  await closeDictionaries(page);
+  await savesNotKept(page, () => emptyTrash(page));
+  await page.getByRole('alert').getByRole('button', { name: 'Dismiss' }).click();
+  expect(await dictionaryKeys(page), 'the files stay while the list stored names them').toEqual(keys);
+  return keys;
+}
+
+test('the files of a dictionary whose Empty Trash was not kept are deleted when it is sent again (#1670)', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, with a journal');
+  await trashEmptiedUnsaved(page);
+  // a save of the library
+  await bookMenu(page, 'Beside Dictionaries');
+  await menuItem(page, 'Add to Want to read').click();
+  await expect.poll(() => dictionaryKeys(page)).toEqual([]);
+  await reload(page);
+  await showTrash(page);
+  await expect(page.locator('#trash-dictionaries')).toBeHidden();
+});
+
+test('the files of a dictionary whose Empty Trash was not kept are deleted when a later list is kept in its place (#1670)', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, with a journal');
+  const emptied = await trashEmptiedUnsaved(page);
+  await importDictionary(page, french, 'fr');
+  await expect.poll(async () => (await dictionaryKeys(page)).filter(key => emptied.includes(key))).toEqual([]);
+  expect(await dictionaryFiles(page), 'the files of the dictionary imported since stay').toBeGreaterThan(0);
+  await reload(page);
+  await openDictionaries(page);
+  await expect(dictionaries(page).getByRole('group', { name: /Petit Larousse/ })).toBeVisible();
 });
 
 test('a dictionary is kept across a reload', async ({ page }) => {

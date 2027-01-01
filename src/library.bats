@@ -1051,6 +1051,15 @@ fun _dictionary_files_delete {count:nat} .<count>. (keys: dict_file_keys(count))
       val () = release_bytes(key_frozen, key_bytes)
     in _dictionary_files_delete(rest) end
 
+(* The same files, when the list without the dictionaries was not kept: the list stored still names them, so they are deleted
+   once one without them is, which is sent again at the next save (keyword: unkept change) *)
+fun _dictionary_files_release {count:nat} .<count>. (keys: dict_file_keys(count)): void =
+  case+ keys of
+  | ~DictFileKeysNil() => ()
+  | ~DictFileKeysCons(key, rest) => let
+      val () = stored_key_release(DictionariesStored(), key)
+    in _dictionary_files_release(rest) end
+
 (* fixture: asks-about-harm-with-the-action *)
 (* Asks about harm, with the action that does it; if the answer is yes
    (Accepted), it is done. The promise resolves with the answer once
@@ -1086,7 +1095,7 @@ implement lib_ask_harm (harm) =
               | RecordChanged() => _dictionary_files_delete(keys)
               | RecordLeftToNewer() => dict_file_keys_free(keys)
               | RecordNotChanged() => let
-                  val () = dict_file_keys_free(keys)
+                  val () = _dictionary_files_release(keys)
                 in save_failed() end)
           in $P.ret<reply>(Accepted()) end) end
       | Declined() => $P.ret<reply>(Declined())) end

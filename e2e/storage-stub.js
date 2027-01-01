@@ -1,7 +1,8 @@
-// Storage that fails to read, as a browser's does, or whose read is held: shared by the specs that check
+// Storage that fails to read, as a browser's does, or to save, or whose read is held: shared by the specs that check
 // what is shown when a record cannot be read (#174, #374) and what is done before the library is (#1525).
 
 import { expect, onAndroid } from './fixtures.js';
+import { writesDone } from './quiet.js';
 
 const UNEXPECTED = 'An unexpected error stopped Quire from reading your library.';
 
@@ -203,4 +204,16 @@ export async function libraryReadLetGo(page) {
     window.__libraryRead.letGo();
     return held;
   }), 'the library was still being read').toBe(true);
+}
+
+/** In the app (a browser's store has no journal), what change does is not kept, for the store's journal holds what no replay
+    can read, and the banner says so; the saves after it are kept */
+export async function savesNotKept(page, change) {
+  const journal = { path: 'store/journal.batch', directory: 'DATA' };
+  await writesDone(page);
+  await page.evaluate(journal => window.__deviceFilesDirect.writeFile({ ...journal, data: btoa('xyz') }), journal);
+  await change();
+  await expect(page.getByRole('alert')).toContainText('Quire could not save your changes');
+  await writesDone(page);
+  await page.evaluate(journal => window.__deviceFilesDirect.deleteFile(journal), journal);
 }
