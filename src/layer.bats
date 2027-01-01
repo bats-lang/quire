@@ -140,12 +140,23 @@ fun _top_panel {count:nat} .<count>. (overlays: !layers(count)): top_panel =
 fn _blocked {count:nat} (overlays: !layers(count)): bool =
   case+ _top_panel(overlays) of ~PanelOnTop(_) => true | ~NoPanel() => false
 
+(* What opening overlay does to the reader: it goes inert when overlay is the
+   first reader panel open. Opening is the only way it goes inert, as a close
+   only takes panels away *)
+datatype reader_change = ReaderGoesInert | ReaderAsBefore
+
+fn _opening_changes {count:nat} (overlays: !layers(count), overlay: layer): reader_change =
+  if _blocked(overlays) then ReaderAsBefore()
+  else if _over_reader(overlay) then ReaderGoesInert()
+  else ReaderAsBefore()
+
 (* A caret (a collapsed selection, left where a tap landed) ends when the
    reader goes inert: no place in an inert element can hold one, so the
    browser searches the rest of the chapter for a place for it at each press
    (quire#1659, keyword: caret-inert). A selection of text is the reader's
-   and stays. clear_selection answers unavailable only where there is no
-   Selection API, so there is no caret to end *)
+   and stays; it is read before the reader is inert, where it would read as
+   empty, as a caret does. clear_selection answers unavailable only where
+   there is no Selection API, so there is no caret to end *)
 fn _caret_end (): void =
   case+ $DR.get_selection_text() of
   | ~$R.some(selection) => $BD.blob_free(selection)
@@ -165,7 +176,6 @@ fn _modality_show {count:nat} (overlays: !layers(count)): void = let
     | ~PanelOnTop(top) => (case+ _scrim_of(top) of Veils() => true | Clear() => false)): bool
   val () = ui_show("panel-scrim", veiled)
   val () = ui_banner_under_veil(veiled)
-  val () = (if blocked then _caret_end())
   val () = ui_inert("reader", blocked)
 in
   if blocked then let
@@ -270,9 +280,14 @@ implement layer_open (overlay) = let
   val back = (case+ _gives_back(overlay) of
     | ~GivesBackOr(_) => ui_focused()
     | ~KeepsNoFocus() => NoFocusReturn()): focus_return
-  val @(rest, earlier) = _without(_open_take(), overlay, NoFocusReturn())
+  val overlays = _open_take()
+  val change = _opening_changes(overlays, overlay)
+  val @(rest, earlier) = _without(overlays, overlay, NoFocusReturn())
   val () = ui_focus_return_free(earlier)
   val () = ui_show(_element_id(overlay), true)
+  val () = (case+ change of
+    | ReaderGoesInert() => _caret_end()
+    | ReaderAsBefore() => ())
 in _open_set(LCons(overlay, back, rest)) end
 
 (* Opens the menu overlay from its button opener, which gets the focus
