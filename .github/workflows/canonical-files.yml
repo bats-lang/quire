@@ -14,6 +14,6 @@ permissions:
 
 jobs:
   canonical-files:
-    uses: bats-lang/repository-prototype/.github/workflows/canonical-files-check.yml@6f8279cad481b406937ea558248cc0bea992a025 # repository-prototype main 6f8279c
+    uses: bats-lang/repository-prototype/.github/workflows/canonical-files-check.yml@d0ccdf6caada68e236f7fe6d5d3a685bec47587b # repository-prototype main d0ccdf6
     with:
-      tools-ref: 6f8279cad481b406937ea558248cc0bea992a025
+      tools-ref: d0ccdf6caada68e236f7fe6d5d3a685bec47587b
