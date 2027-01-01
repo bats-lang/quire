@@ -12,7 +12,7 @@ import { lastFrame, pageDom, pageState } from './evidence.js';
 import { keepHistory } from './page-history.js';
 import { MARGIN_PROJECTS, checkPageMargins } from './page-margins.js';
 import { askReadingRuler, keepRealMouse } from './helpers.js';
-import { trackTimers, trackRequests, deviceCalls } from './quiet.js';
+import { trackTimers, trackRequests } from './quiet.js';
 
 /** Google's sign-in script, stubbed with one that defines nothing: the
     build has a Google client (scripts/sync-clients.env), so the Sync
@@ -213,13 +213,24 @@ function deviceFiles() {
     try { return Promise.resolve(answer(options)); } catch (e) { return Promise.reject(e); }
   };
   // each answer reaches the app as a task of the page, as Capacitor's bridge gives it (native-bridge.js, androidBridge.onmessage), so the page answers between two calls (quire#1523)
-  const tell = go => window.__deviceFilesTell(go), counted = answer => window.__deviceFilesCounted(answer);
+  const messages = new MessageChannel(), told = [];
+  messages.port1.onmessage = () => told.shift()();
+  const tell = go => { told.push(go); messages.port2.postMessage(null); };
+  // the calls not answered yet: window.__deviceFilesRested() resolves when none is open, looked at a task after an answer, when a
+  // chain has made its next call (`writesDone` of quiet.js, quire#1523)
+  let open = 0;
+  const resting = [];
+  const look = () => { if (!open) for (const go of resting.splice(0)) go(); };
+  const counted = answer => { open += 1; return answer.finally(() => { open -= 1; if (resting.length) tell(look); }); };
+  window.__deviceFilesRested = () => new Promise(resolve => { resting.push(resolve); tell(look); });
   const asMessage = answer => new Promise((resolve, reject) => { answer.then(value => tell(() => resolve(value)), error => tell(() => reject(error))); });
   const call = (method, answer) => (options = {}) => {
     if (stopped) return new Promise(() => {});
     if (asked) asked.calls.push({ plugin: 'Filesystem', method, options });
-    // a spec's hold on a read (window.__deviceFilesHold(go, options) calls go() when the read may answer)
-    if (method === 'readFile' && window.__deviceFilesHold) return counted(new Promise((resolve, reject) => window.__deviceFilesHold(() => asMessage(answered(answer)(options)).then(resolve, reject), options)));
+    // a spec's hold on a read (window.__deviceFilesHold(go, options)) or on a write (window.__deviceFilesHoldWrite), which calls go()
+    // when the call may be made: go's promise settles as the app is given the answer
+    const hold = { readFile: window.__deviceFilesHold, writeFile: window.__deviceFilesHoldWrite }[method];
+    if (hold) return counted(new Promise((resolve, reject) => hold(() => asMessage(answered(answer)(options)).then(resolve, reject), options)));
     return counted(asMessage(answered(answer)(options)));
   };
   const missing = what => { throw new Error(`${what} does not exist`); };
@@ -245,19 +256,29 @@ function deviceFiles() {
   window.__deviceFilesDirect = Object.fromEntries(Object.entries(operations).map(([method, answer]) => [method, (options = {}) => answered(answer)(options)]));
   const give = capacitor => {
     if (capacitor && typeof capacitor.isNativePlatform === 'function' && capacitor.isNativePlatform() && capacitor.Plugins && !capacitor.Plugins.Filesystem) capacitor.Plugins.Filesystem = filesystem;
-    // which Filesystem is this one, for legacy-library.js (a spec that plays its own keeps its files where it says)
-    window.__deviceFilesystem = filesystem;
     return capacitor;
   };
   let held = give(window.Capacitor);
   Object.defineProperty(window, 'Capacitor', { configurable: true, get: () => held, set: capacitor => { held = give(capacitor); } });
 }
 
-/** The context's pages have the device's files (deviceFiles), their calls counted for `writesDone` (deviceCalls, quiet.js) */
+/** The context's pages have the device's files (deviceFiles): the test's own context has them from the fixture */
 export async function deviceFilesPlayed(context) {
-  await context.addInitScript(deviceCalls);
   await context.addInitScript(deviceFiles);
 }
+
+/** The app reinstalled in a context that plays the device's files: of files (deviceEntries of the device before) it starts with backup/,
+    the one folder Auto Backup keeps (bridge's backup_file); store/ is gone with the app (quire#1458) */
+export async function deviceFilesGivenBack(context, files) {
+  await context.addInitScript(given => { if (!window.__deviceFiles.size) window.__deviceFilesReplace(given); },
+    files.filter(([path]) => path.startsWith('backup/')));
+}
+
+/** The device's files as the page has them, [path, base64] pairs */
+export const deviceEntries = page => page.evaluate(() => [...window.__deviceFiles.entries()]);
+
+/** One of them, its data as base64 (undefined: there is no such file) */
+export const deviceFile = (page, path) => page.evaluate(path => window.__deviceFiles.get(path), path);
 
 // The local hour (quire#1464, keyword: local hour): the Auto theme is Night from 22:00 to 07:00 by the page's local time, the clock's
 // time less the zone's offset (bridge reads `new Date().getTimezoneOffset()` at each check). Every test's page has its local hour held

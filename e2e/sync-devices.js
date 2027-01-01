@@ -7,7 +7,7 @@
 // sync.spec.js keeps its own copies of the small helpers it has; these
 // are the same steps, made to be shared.
 
-import { expect, googleStubbed, clientsServed, deviceFilesPlayed } from './fixtures.js';
+import { expect, googleStubbed, clientsServed, deviceFilesPlayed, deviceFilesGivenBack, deviceFile } from './fixtures.js';
 import {
   start, importFiles, openBook, toLibrary, dialog, clickControl, librarySearch, librarySettings,
   settingsButton, settingsScreen, bookPage, selectText, selectionButton, reload, pageShown,
@@ -199,11 +199,12 @@ export const stores = {
       let played;
       const d = await started(browser, time, async context => {
         played = await capacitorPlayed(context, { mode: 'consent', token: server.token });
+        await deviceFilesPlayed(context);
         await context.route('https://www.googleapis.com/**', server.handle);
         await context.route('https://oauth2.googleapis.com/revoke', server.revoke);
         await clientsServed(context, { googleWebClient: CLIENT });
       });
-      return { ...d, files: played.files, google: played.google };
+      return { ...d, google: played.google };
     },
     async join(d) {
       await openSync(d.page);
@@ -251,25 +252,29 @@ export const stores = {
     // files: those the device starts with (what Auto Backup gave back)
     device: async (browser, server, time, files = []) => {
       let played;
+      const backup = { written: 0 };
       const d = await started(browser, time, async context => {
-        played = await capacitorPlayed(context, { mode: 'cancel', files });
+        played = await capacitorPlayed(context, { mode: 'cancel' });
+        await deviceFilesPlayed(context);
+        await deviceFilesGivenBack(context, files);
+        // counted here, so the count outlasts the page
+        await context.exposeBinding('__backupWritten', () => { backup.written++; });
+        await context.addInitScript(() => {
+          const fs = window.Capacitor.Plugins.Filesystem;
+          const write = fs.writeFile;
+          fs.writeFile = options => { if (options.path === 'backup/quire-sync.json') window.__backupWritten(); return write.call(fs, options); };
+        });
         await clientsServed(context, {});
       });
-      const kept = played.files;
-      d.files = kept;
-      d.google = played.google;
-      d.written = 0;
-      const set = kept.set.bind(kept);
-      kept.set = (key, value) => { if (key === 'backup/quire-sync.json') d.written++; return set(key, value); };
-      return d;
+      return { ...d, google: played.google, backup };
     },
     async join() {},
-    bytes: (server, d) => {
-      const data = d.files.get('backup/quire-sync.json');
+    bytes: async (server, d) => {
+      const data = await deviceFile(d.page, 'backup/quire-sync.json');
       return data ? Buffer.from(data, 'base64').toString() : null;
     },
-    writes: (server, d) => d.written,
-    requests: (server, d) => d.written,
+    writes: (server, d) => d.backup.written,
+    requests: (server, d) => d.backup.written,
   },
 };
 

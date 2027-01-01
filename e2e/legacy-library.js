@@ -87,16 +87,15 @@ const storePath = key => 'store/' + [...new TextEncoder().encode(key)].map(c =>
     ? String.fromCharCode(c) : '%' + c.toString(16).toUpperCase().padStart(2, '0')).join('');
 
 /** The store's keys whose name matches pattern (a RegExp's source; every key when null), each with its bytes as numbers
-    when bytes is true (else null), read where the app keeps them: in the app the files of store/, read through the page's
-    Filesystem plugin, so the files are the device's whoever plays it (fixtures.js's deviceFiles, or a spec's own, as
-    sync-stores.js's); in a browser IndexedDB */
+    when bytes is true (else null), read where the app keeps them: in the app the files of store/, which
+    fixtures.js's deviceFiles plays; in a browser IndexedDB */
 export async function storeRecords(page, { pattern = null, bytes = true } = {}) {
   if (await isApp(page)) return page.evaluate(async ({ pattern, bytes }) => {
-    // after the app's calls that are open, as an IndexedDB read comes after the writes asked before it (deviceCalls of quiet.js, quire#1523)
+    // after the app's calls that are open, as an IndexedDB read comes after the writes asked before it (quire#1523)
     await window.__deviceFilesRested();
     const wanted = pattern === null ? () => true : key => new RegExp(pattern).test(key);
-    // the fixture's device is read past the app's calls, which answer nothing once put has stopped it
-    const fs = window.Capacitor.Plugins.Filesystem === window.__deviceFilesystem ? window.__deviceFilesDirect : window.Capacitor.Plugins.Filesystem;
+    // the device is read past the app's calls, which answer nothing once put has stopped it
+    const fs = window.__deviceFilesDirect;
     const records = {};
     const top = (await fs.readdir({ path: '', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f));
     if (!top.includes('store')) return records;
@@ -149,7 +148,7 @@ export const store = page => storeRecords(page);
 /** The store's keys whose name matches pattern (a RegExp), where the app keeps them */
 export const storeKeys = async (page, pattern) => Object.keys(await storeRecords(page, { pattern: pattern.source, bytes: false }));
 
-/** The app of a browser's page stopped for its store, as window.__deviceFilesStop stops the fixture's device: a transaction it asks
+/** The app of a browser's page stopped for its store, as window.__deviceFilesStop stops the app's device: a transaction it asks
     of a database it has open never answers and changes nothing, so a save it comes to later (the reader's rest, a timer) does not
     write over what a spec changes behind its back; the transactions it asked before run first, in the store's order. A database
     opened after the stop is the spec's. The page started again is not stopped (quire#1564) */
@@ -174,23 +173,21 @@ export async function stopStore(page) {
   });
 }
 
-/** Puts bytes under key (null: deletes the key), where the app keeps it; the app is stopped first (in the app, on the fixture's
-    device), so a spec starts it again after its changes. With appRuns it is not: the change is one another tab makes while this
-    one goes on, and what this one saves next meets it */
-export async function put(page, key, bytes, { appRuns = false } = {}) {
+/** Puts bytes under key (null: deletes the key), where the app keeps it; the app is stopped first, so a
+    spec starts it again after its changes. With appRuns it is not: the change is one another tab makes while this
+    one goes on, and what this one saves next meets it. The sync copy the device keeps describes the library as it was, so a
+    record changed behind the app's back drops it, but for a spec whose store it is (keepSyncCopy) or one that goes on (appRuns) */
+export async function put(page, key, bytes, { keepSyncCopy = false, appRuns = false } = {}) {
   if (await isApp(page)) {
     await page.evaluate(async ({ path, bytes, dropSyncCopy, appRuns }) => {
-      // the writes the app has started are kept before it is stopped (deviceCalls of quiet.js, quire#1523)
+      // the writes the app has started are kept before it is stopped (quire#1523)
       await window.__deviceFilesRested();
-      const device = window.Capacitor.Plugins.Filesystem === window.__deviceFilesystem;
-      // the fixture's device: the app is stopped first, as a store is changed behind an app that is not running (its sync as
+      // the app is stopped first, as a store is changed behind an app that is not running (its sync as
       // the page hides at the reload that follows would write the library it holds over the change), and the change made
       // past it
-      if (device && !appRuns) window.__deviceFilesStop();
-      const fs = device ? window.__deviceFilesDirect : window.Capacitor.Plugins.Filesystem;
-      // the sync copy the fixture's device keeps describes the library as it was, so a record changed behind the app's back
-      // drops it (a spec that plays its own files keeps its sync copy, which is its store)
-      if (dropSyncCopy && device) {
+      if (!appRuns) window.__deviceFilesStop();
+      const fs = window.__deviceFilesDirect;
+      if (dropSyncCopy) {
         const names = (await fs.readdir({ path: '', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f));
         const backups = names.includes('backup') ? (await fs.readdir({ path: 'backup', directory: 'DATA' })).files.map(f => (typeof f === 'object' ? f.name : f)) : [];
         if (backups.includes('quire-sync.json')) await fs.deleteFile({ path: 'backup/quire-sync.json', directory: 'DATA' });
@@ -203,7 +200,7 @@ export async function put(page, key, bytes, { appRuns = false } = {}) {
       };
       if (bytes === null) { if (await there()) await fs.deleteFile({ path, directory: 'DATA' }); }
       else await fs.writeFile({ path, data: btoa(String.fromCharCode(...bytes)), directory: 'DATA', recursive: true });
-    }, { path: storePath(key), bytes, dropSyncCopy: !appRuns && inSyncCopy(key), appRuns });
+    }, { path: storePath(key), bytes, dropSyncCopy: !keepSyncCopy && !appRuns && inSyncCopy(key), appRuns });
     return;
   }
   if (!appRuns) await stopStore(page);
