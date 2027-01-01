@@ -619,7 +619,7 @@ fn _chrome_show (): void = let
   (* reader acts: showing the bars puts the jump's back button away *)
   val () = (if ~(!_chrome) then reader_back_rest() else ())
   val () = !_chrome := true
-  val () = ui_attr("reader", AClass, "rv")
+  val () = ui_attr("reader", AChrome, "up")
   val () = (if _in_reader() then banner_place_set(BannerUnderBars()) else ())
 in
   (* reader acts: the system bars come with them *)
@@ -628,7 +628,7 @@ end
 
 fn _chrome_hide (act: reader_act): void = let
   val () = !_chrome := false
-  val () = ui_attr("reader", AClass, "rv chrome-off")
+  val () = ui_attr("reader", AChrome, "off")
   val () = (if _in_reader() then banner_place_set(BannerAtTop()) else ())
 in
   (* reader acts: the immersive reading screen goes with the bars *)

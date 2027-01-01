@@ -38,7 +38,7 @@ export async function pageMargins(page) {
     const reader = document.querySelector('.rv');
     if (!reader || !reader.checkVisibility()) return null;
     // the bars up cover the page's head and foot themselves
-    if (!reader.classList.contains('chrome-off')) return null;
+    if (reader.getAttribute('data-chrome') !== 'off') return null;
     const doc = reader.querySelector('[role=document]');
     if (!doc || !doc.checkVisibility()) return null;
     // a fixed page and a vertical one keep their own layouts
