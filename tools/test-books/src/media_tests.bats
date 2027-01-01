@@ -78,6 +78,29 @@ in same end
 
 fn test_fixed_code_literals (): bool = blob_is(fixed_of("123456789"), "33343236313533b7b00400")
 
+fn test_fixed_code_copy (): bool = blob_is(fixed_of("abcabcabcabcd"), "4b4c4a86a31400")
+
+fn deflated_crc (src: blob): uint = let
+  val out = deflate_fixed(src)
+  val crc = blob_crc32(out)
+  val () = blob_free(src)
+  val () = blob_free(out)
+in crc end
+
+(* 40000 bytes that do not repeat: blocks of 16383 symbols, so three; zlib inflates the stream to them *)
+fn test_deflate_many_blocks (): bool = deflated_crc(random_bytes(40000, 0x9e3779b9u)) = 2630856801u
+
+fun put_times {k:nat} .<k>. (r: !$B.sized_rope, k: int k): void =
+  if k <= 0 then ()
+  else let val () = put(r, "lorem ipsum dolor sit amet ") in put_times(r, k - 1) end
+
+(* 27000 bytes that repeat: copies end them in the first block, which did not say it is the last, so an empty one does; zlib inflates
+   the 335 bytes to them *)
+fn test_deflate_repeats (): bool = let
+  val r = $B.sized_rope_create()
+  val () = put_times(r, 1000)
+in deflated_crc(blob_of_rope(r)) = 1098320291u end
+
 fn test_stored_block (): bool = blob_is(stored_of("123456789"), "010900f6ff313233343536373839")
 
 fn test_stored_empty (): bool = blob_is(stored_of(""), "010000ffff")

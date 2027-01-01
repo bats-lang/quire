@@ -4,6 +4,7 @@
 #include "share/atspre_staload.hats"
 
 #use array as A
+#use arith as AR
 #use builder as B
 
 staload "text.sats"
@@ -36,7 +37,8 @@ staload "blob.sats"
 (* The block header of a final block in the fixed code: what begins a stream made of one (test books) *)
 #pub fun bits_begin_fixed (r: !$B.sized_rope): bit_state
 
-(* Every byte of the blob as a literal of one final block of the fixed code (test books) *)
+(* The blob deflated as a real compressor shapes it: repeats as copies, and a block ended at 16383 symbols, zlib's default, so a
+   large entry inflates in many blocks (the app inflates in steps of blocks) and a repetitive one is small; the fixed code (test books) *)
 #pub fun deflate_fixed (src: !blob): blob
 
 (* Every byte of the blob in stored blocks of at most 65535 bytes (test books) *)
@@ -130,22 +132,86 @@ implement bits_copy (r, s, len, dist) = let
   val s1 = _length_code(r, s, len)
 in _distance_code(r, s1, dist) end
 
-fun _literal_bytes {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n} .<n - i>.
-  (r: !$B.sized_rope, s: bit_state, a: !$A.arr(byte, l, c), n: int n, i: int i): bit_state =
-  if i >= n then s
-  else _literal_bytes(r, bits_literal(r, s, byte2int0($A.get<byte>(a, i))), a, n, i + 1)
+#define BLOCK_SYMBOLS 16383
+#define HASH_SIZE 65536
+#define COPY_MAX 258
+#define DISTANCE_MAX 32768
 
-fun _literal_chunks {k:nat} .<k>. (r: !$B.sized_rope, s: bit_state, cs: !$B.rope_sized_list(k)): bit_state =
+(* The block being written: whether its header said final, and how many symbols it still takes (test books) *)
+typedef block_state = @(bit_state, bool, int)
+
+(* A block begun when remaining bytes are left: final when they fit in it, one symbol a byte at most (test books) *)
+fn _block_begin (r: !$B.sized_rope, s: bit_state, remaining: int): block_state = let
+  val final = remaining <= BLOCK_SYMBOLS
+  val s1 = bits_put(r, s, (if final then 1 else 0): int, 1)
+in @(bits_put(r, s1, 1, 2), final, BLOCK_SYMBOLS) end
+
+(* The block a symbol goes in: the one begun, or the next one when it is full (test books) *)
+fn _block_room (r: !$B.sized_rope, b: block_state, remaining: int): block_state =
+  if b.2 > 0 then b else _block_begin(r, bits_end_of_block(r, b.0), remaining)
+
+fn _literal (r: !$B.sized_rope, b: block_state, v: int): block_state = @(bits_literal(r, b.0, v), b.1, b.2 - 1)
+
+(* Where the last place of these three bytes is kept (test books) *)
+fn _hash_at {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i + 3 <= n} (a: !$A.arr(byte, l, c), n: int n, i: int i): [h:nat | h < HASH_SIZE] int h = let
+  val x = byte2int0($A.get<byte>(a, i))
+  val y = byte2int0($A.get<byte>(a, i + 1))
+  val z = byte2int0($A.get<byte>(a, i + 2))
+in $AR.low_byte(x * 33 + y * 7 + z) * 256 + $AR.low_byte(x + y * 5 + z * 37) end
+
+(* How many bytes from i are those from p, an earlier place, counting on from m (test books) *)
+fun _same_bytes {l:agz}{c:pos}{n:nat | n <= c}{p,i:nat | p < i}{m:nat | m <= COPY_MAX; i + m <= n} .<COPY_MAX - m>.
+  (a: !$A.arr(byte, l, c), n: int n, p: int p, i: int i, m: int m): [t:nat | t <= COPY_MAX; i + t <= n] int t =
+  if m >= COPY_MAX then m
+  else if i + m >= n then m
+  else if byte2int0($A.get<byte>(a, p + m)) = byte2int0($A.get<byte>(a, i + m)) then _same_bytes(a, n, p, i, m + 1)
+  else m
+
+(* The bytes of a chunk from i, a copy where the last place of its next three bytes, kept one more than it is (0 is none), holds the same
+   bytes; a place kept for an earlier chunk is only a guess, which the comparison judges (test books) *)
+fun _deflate_bytes {l,t:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n} .<n - i>.
+  (r: !$B.sized_rope, b: block_state, a: !$A.arr(byte, l, c), n: int n, places: !$A.arr(Int, t, HASH_SIZE), i: int i, remaining: int): block_state =
+  if i >= n then b
+  else let
+    val b = _block_room(r, b, remaining)
+  in
+    if i + 3 > n then let
+      val b = _literal(r, b, byte2int0($A.get<byte>(a, i)))
+    in _deflate_bytes(r, b, a, n, places, i + 1, remaining - 1) end
+    else let
+      val h = _hash_at(a, n, i)
+      val p = $A.get<Int>(places, h) - 1
+      val () = $A.set<Int>(places, h, i + 1)
+      val @(same, back) = (if p < 0 then @(0, 1) else if p >= i then @(0, 1) else if i - p > DISTANCE_MAX then @(0, 1)
+        else let val m = _same_bytes(a, n, p, i, 0) in @(m, i - p) end):
+        [m:nat | m <= COPY_MAX; i + m <= n] [d:pos | d <= DISTANCE_MAX] @(int m, int d)
+    in
+      if same < 3 then let
+        val b = _literal(r, b, byte2int0($A.get<byte>(a, i)))
+      in _deflate_bytes(r, b, a, n, places, i + 1, remaining - 1) end
+      else let
+        val b = @(bits_copy(r, b.0, same, back), b.1, b.2 - 1): block_state
+      in _deflate_bytes(r, b, a, n, places, i + same, remaining - same) end
+    end
+  end
+
+fun _deflate_chunks {t:agz}{k:nat} .<k>.
+  (r: !$B.sized_rope, b: block_state, cs: !$B.rope_sized_list(k), places: !$A.arr(Int, t, HASH_SIZE), remaining: int): block_state =
   case+ cs of
-  | $B.rope_sized_nil() => s
-  | $B.rope_sized_cons(a, n, rest) => _literal_chunks(r, _literal_bytes(r, s, a, n, 0), rest)
+  | $B.rope_sized_nil() => b
+  | $B.rope_sized_cons(a, n, rest) => _deflate_chunks(r, _deflate_bytes(r, b, a, n, places, 0, remaining), rest, places, remaining - n)
 
 implement deflate_fixed (src) = let
   val r = $B.sized_rope_create()
-  val s = bits_begin_fixed(r)
-  val s = (case+ src of
-    | Blob(cs, _) => _literal_chunks(r, s, cs)): bit_state
-  val s = bits_end_of_block(r, s)
+  val places = $A.alloc<Int>(HASH_SIZE)
+  val size = blob_size(src)
+  val b = _block_begin(r, bits_start(), size)
+  val b = (case+ src of
+    | Blob(cs, _) => _deflate_chunks(r, b, cs, places, size)): block_state
+  val () = $A.free<Int>(places)
+  val s = bits_end_of_block(r, b.0)
+  (* copies can end the bytes in a block that did not say it is the last: an empty one does *)
+  val s = (if b.1 then s else let val last = _block_begin(r, s, 0) in bits_end_of_block(r, last.0) end): bit_state
   val () = bits_finish(r, s)
 in blob_of_rope(r) end
 

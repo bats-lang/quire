@@ -11,7 +11,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const command = join(root, 'tools/test-books/dist/debug/make_epub');
+// the release build: the debug one takes some 20 times as long on a book of 24 MB, and a test's own time holds the making of its books
+const command = join(root, 'tools/test-books/dist/release/make_epub');
 
 /** The most bytes of a description's text or bytes that stay inside the JSON; more is written to files beside it, in pieces the program reads */
 const INLINE = 200000;
