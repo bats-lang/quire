@@ -13,7 +13,7 @@
 // minute for its number would be taken for it, so the second device
 // is a minute on.
 
-import { test, expect } from './fixtures.js';
+import { test, expect, deviceEntries } from './fixtures.js';
 import { writeFileSync } from 'node:fs';
 import {
   epubFile, dialog, librarySettings, settingsButton, restoreInput, exportedBackup, framesPassed, restoreOfferDeclined,
@@ -307,7 +307,7 @@ test.describe('the same merge through every store gives the same file', () => {
       } else {
         // a reinstall: Auto Backup gave back the file the first one kept
         await hiddenSync(store, server, a);
-        b = await store.device(browser, server, LATER, [...a.files.entries()]);
+        b = await store.device(browser, server, LATER, await deviceEntries(a.page));
         await restoreOfferDeclined(b.page);
         await importFiles(b.page, [file], 1);
       }
@@ -316,7 +316,7 @@ test.describe('the same merge through every store gives the same file', () => {
       await toLibrary(b.page);
       await sync(store, server, b);
       if (store.shared) await sync(store, server, a);
-      const text = store.bytes(server, b);
+      const text = await store.bytes(server, b);
       const parsed = JSON.parse(text);
       expect(parsed.books).toHaveLength(1);
       expect(parsed.books[0].annotations.map(annotation => annotation.text)).toEqual([FIRST, SECOND]);
@@ -324,7 +324,7 @@ test.describe('the same merge through every store gives the same file', () => {
       files[key] = withoutStamps(text);
       // the same again, however often
       await sync(store, server, b);
-      expect(withoutStamps(store.bytes(server, b))).toBe(files[key]);
+      expect(withoutStamps(await store.bytes(server, b))).toBe(files[key]);
       // what each device shows
       for (const d of store.shared ? [a, b] : [b]) {
         await openBook(d.page, 'Shared Book');

@@ -1,0 +1,83 @@
+// Importing the places of an annotation file never holds the page (quire#1660). The 400 places (ANNOTATIONS_MAX, src/annot.bats) of the
+// 1 MB paragraph with no break (pathological-books.js) are imported while the page watches its own main thread: a reader waits for
+// the page to answer, so a task that holds the thread long is the defect whatever its total, and the import's progress is shown in the
+// annotations panel while it runs. The budget is one number of milliseconds for a task, judged on the page and not scaled to the machine.
+//
+// What each import place cost (profile of the import on the 1 MB chapter, main at 82d9fa77, 400 ranges, debug build, Chrome's CPU profile at 0.5 ms):
+// ONE task of 3767 ms (the import of the chapter is one call, annot_import_resolve, that resolved every pending import before it returned),
+// 3.3 s of it in _resolve_list (cfi.bats: the CFI's steps, 2736 ms of its own time) and _unit_step (584 ms), the reading of the text's UTF-16 units,
+// about 9 ms a place, and the time of a place is the length of the text read for it, not a fixed cost. Each end of a range is resolved by
+// _resolve_list -> _in_chunk, which counted the units of the WHOLE 1 MB text (_units: 1,048,576 _unit_step calls) to see whether the place
+// was inside it, and then walked the text again from its first byte to the place (_position_of_units: the place's offset, 0.5 MB on average):
+// about 1.5 million _unit_step calls for an end, 3 million for a place, 1.2 billion for the 400 places. The rest of a place is small:
+// content_anchor_of reads the piece (at most 64 KB) of the place again (cfi_units_of_span, 29 ms in all) and _import_add walks the entries
+// kept. So the cost grows with the text (25 places 0.5 s, 100 places 1.5 s, 400 places 5.6 s on the ticket's quiet machine: a straight line).
+// The fix is in two parts (keyword: import-place, import-slice): _in_chunk reads a text once, to the place (it counts the whole text only when the
+// place is past it: half the steps: _resolve_list 1482 ms of its own time for the 400 places after it), and the import is resolved a slice of places at a time,
+// IMPORT_SLICE_WORK bytes of the text read for each slice, with a timer between slices, so the page answers between them and the
+// annotations panel shows "Importing places: n of 400". What is left of the longest task is the end of the import, which lists and marks the
+// 400 highlights (about 130 to 170 ms of the browser's own layout and DOM work on a quiet machine); the slices are at most about 50 ms (a long task is 50 ms or more, and one run of the three saw one).
+
+import { test, expect } from './fixtures.js';
+import { start, importFiles, epubFile, bookPage, showChrome, control, dialog, rawFile } from './helpers.js';
+import { unbrokenBook, UNBROKEN_BYTES } from './pathological-books.js';
+
+// Playwright's trace snapshots the whole DOM at every action (seconds on a chapter of this size), which is the harness's cost and not the app's
+test.use({ trace: 'off', screenshot: 'only-on-failure' });
+test.beforeEach(({}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the import is the same code in every window: once, in desktop, is enough');
+});
+
+const PLACES = 400;
+/** The longest a main-thread task of the page may be while the places are imported (a quarter of a second: the end of the import, which lists and marks the 400 highlights, is the longest, under it with room for a loaded runner) */
+const TASK_BUDGET_MS = 250;
+
+/** The places as the annotations of a file (the W3C's model, as Readium writes them): each a note that says its number, a range of six letters of the
+    paragraph's text, the spine item's first, the body's second element (the heading is the first), its text */
+const annotationsOf = count => {
+  const at = k => Math.floor((k + 0.5) * (UNBROKEN_BYTES - 1000) / count) + 200;
+  return JSON.stringify({
+  '@context': 'http://www.w3.org/ns/anno.jsonld',
+  id: 'urn:uuid:0d2b6c1e-7f3a-4c55-9a51-166000000001',
+  type: 'AnnotationSet',
+  items: Array.from({ length: count }, (_, k) => ({
+    type: 'Annotation',
+    target: { selector: [{ type: 'FragmentSelector', conformsTo: 'http://www.idpf.org/epub/linking/cfi/epub-cfi.html',
+      value: `epubcfi(/6/2!/4/4,/1:${at(k)},/1:${at(k) + 6})` }] },
+    body: { type: 'TextualBody', value: `Place ${k}` },
+  })),
+  });
+};
+
+test('@serial importing 400 places into the 1 MB paragraph holds no task long and shows its progress', async ({ page }) => {
+  test.setTimeout(240000);
+  const errors = await start(page);
+  await importFiles(page, [epubFile(unbrokenBook())], 1);
+  await page.getByRole('region', { name: /^(Continue reading|Books)$/ }).getByRole('group').filter({ hasText: 'Unbroken Paragraph' }).first().click();
+  await expect(bookPage(page)).toBeVisible({ timeout: 120000 });
+  await expect(page.locator('#indicator-pages')).toHaveText(/ of \d+ in chapter|% of chapter/, { timeout: 120000 });
+  await showChrome(page);
+  await control(page, 'Annotations').click();
+  const panel = dialog(page, 'Annotations');
+  await expect(panel).toBeVisible();
+  // the page watches itself: the tasks it is held for, and the texts the panel's progress shows (from the import's first change to its end)
+  await page.evaluate(() => {
+    window.quireImport = { tasks: [], texts: [] };
+    new PerformanceObserver(list => { for (const entry of list.getEntries()) window.quireImport.tasks.push(Math.round(entry.duration)); }).observe({ type: 'longtask' });
+    const progress = document.getElementById('annotations-panel');
+    new MutationObserver(() => {
+      const text = [...progress.querySelectorAll('[role=status]')].map(status => status.textContent.trim()).join('');
+      if (text !== '' && text !== window.quireImport.texts.at(-1)) window.quireImport.texts.push(text);
+    }).observe(progress, { childList: true, characterData: true, subtree: true });
+  });
+  await panel.getByLabel('Import').setInputFiles(rawFile('places.annotation', annotationsOf(PLACES)));
+  // the import is over when the list shows the last place
+  await expect(page.locator('#annotations-list').getByText(`Place ${PLACES - 1}`).first()).toBeVisible({ timeout: 120000 });
+  const { tasks, texts } = await page.evaluate(() => window.quireImport);
+  console.log(`import of ${PLACES} places: long tasks (ms) ${tasks.join(', ') || 'none'}; progress texts ${texts.length}: ${texts.slice(0, 3).join(' | ')} ... ${texts.at(-1)}`);
+  expect(Math.max(0, ...tasks), `the longest task of the page while the places were imported (${tasks} ms)`).toBeLessThan(TASK_BUDGET_MS);
+  expect(texts.length, `the progress text changed while the import ran (${texts})`).toBeGreaterThan(3);
+  expect(texts.at(-1)).toMatch(new RegExp(`${PLACES} of ${PLACES}`));
+  await expect(page.locator('#annotations-import-progress')).toHaveText('');
+  expect(errors).toEqual([]);
+});

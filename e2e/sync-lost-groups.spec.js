@@ -96,8 +96,8 @@ async function readerWithState(browser, store, server) {
 }
 
 /** What the file the store keeps says of the book */
-function filed(store, server, d) {
-  const text = store.bytes(server, d);
+async function filed(store, server, d) {
+  const text = await store.bytes(server, d);
   expect(text, 'the store holds the sync file').toBeTruthy();
   return JSON.parse(text).books.find(one => one.title === 'Shared Book');
 }
@@ -137,7 +137,7 @@ for (const kind of kinds) {
       const server = kept.make();
       const d = await readerWithState(browser, kept, server);
       // the file holds what the reader made
-      const before = filed(kept, server, d);
+      const before = await filed(kept, server, d);
       expect(before).toMatchObject({ chapter: 3, done: 1 });
       expect(before.shelf, 'moved to Hidden').toBe('hidden');
       const records = await store(d.page);
@@ -147,7 +147,7 @@ for (const kind of kinds) {
       expect(tagsOf(whole)).toEqual(expect.arrayContaining(tags));
       // the record loses groups; the app opened again syncs as it opens
       const damaged = lost(whole, tags, how);
-      await put(d.page, key, damaged);
+      await put(d.page, key, damaged, { keepSyncCopy: true });
       await reopened(d);
       if (!tags.includes('TITL')) await expectRestored(d);
       else {
@@ -180,7 +180,7 @@ for (const kind of kinds) {
     const id = bookKeyFound.slice('library/book/'.length);
     // the notes are the book's "annotations/<id>" key: a bookmark made in chapter 2
     expect(records[`annotations/${id}`], 'the book has a record of its notes').toBeDefined();
-    await put(d.page, `annotations/${id}`, null);
+    await put(d.page, `annotations/${id}`, null, { keepSyncCopy: true });
     await reopened(d);
     await expectRestored(d);
     expect(unexpected(d)).toEqual([]);

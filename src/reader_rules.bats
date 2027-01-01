@@ -10,7 +10,7 @@ staload "sheet.sats"
 staload "declarations.sats"
 staload "page_size.sats"
 
-#pub fn reader_rules {left:nat | left >= 14716} (sheet: sheet(left, false, false)): [after:nat | after >= left - 14716] sheet(after, false, false)
+#pub fn reader_rules {left:nat | left >= 14739} (sheet: sheet(left, false, false)): [after:nat | after >= left - 14739] sheet(after, false, false)
 
 (* The bars and title, from .rv on *)
 fn reader_rules_bars_and_title {left:nat | left >= 1730} (sheet: sheet(left, false, false)): [after:nat | after >= left - 1730] sheet(after, false, false) = let
@@ -108,7 +108,7 @@ fn reader_rules_bars_and_title {left:nat | left >= 1730} (sheet: sheet(left, fal
 in sheet end
 
 (* The page indicator and footer, from .pinfo on *)
-fn reader_rules_page_indicator_and_footer {left:nat | left >= 2400} (sheet: sheet(left, false, false)): [after:nat | after >= left - 2400] sheet(after, false, false) = let
+fn reader_rules_page_indicator_and_footer {left:nat | left >= 2423} (sheet: sheet(left, false, false)): [after:nat | after >= left - 2423] sheet(after, false, false) = let
   val sheet = rule(sheet, ".pinfo")
   val sheet = lay(sheet, WhiteSpace(), "nowrap")
   val sheet = lay(sheet, Flex(), "0 1 auto")
@@ -156,7 +156,7 @@ fn reader_rules_page_indicator_and_footer {left:nat | left >= 2400} (sheet: shee
   val sheet = lay(sheet, AlignItems(), "center")
   val sheet = lay(sheet, TextDecoration(), "none")
   val sheet = close(sheet)
-  val sheet = rule(sheet, ".chrome-off .top,.chrome-off .bot")
+  val sheet = rule(sheet, "[data-chrome=off] .top,[data-chrome=off] .bot")
   val sheet = lay(sheet, Display(), "none")
   val sheet = close(sheet)
   (* the running footer, in the page's bottom margin while the bars are
@@ -176,7 +176,7 @@ fn reader_rules_page_indicator_and_footer {left:nat | left >= 2400} (sheet: shee
   val sheet = lay(sheet, PointerEvents(), "none")
   val sheet = surf(S_muted_bg | sheet, RoleMuted(), RoleGround())
   val sheet = close(sheet)
-  val sheet = rule(sheet, ".chrome-off .foot")
+  val sheet = rule(sheet, "[data-chrome=off] .foot")
   val sheet = lay(sheet, Display(), "flex")
   val sheet = close(sheet)
   (* a bookmarked page's mark, a ribbon in the page's top-right corner,
@@ -197,7 +197,7 @@ fn reader_rules_page_indicator_and_footer {left:nat | left >= 2400} (sheet: shee
   val sheet = lay(sheet, PointerEvents(), "none")
   val sheet = fill(sheet, RoleAccent())
   val sheet = close(sheet)
-  val sheet = rule(sheet, ".chrome-off .bmk-on")
+  val sheet = rule(sheet, "[data-chrome=off] .bmk-on")
   val sheet = lay(sheet, Display(), "block")
   val sheet = close(sheet)
   (* the page keeps out of the screen's cutouts and rounded corners
