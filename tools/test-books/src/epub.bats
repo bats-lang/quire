@@ -66,6 +66,13 @@ in
   | ~DataNotMade(why) => let val () = text_free(why) in blob_of_rope($B.sized_rope_create()) end
 end
 
+(* The bytes a description's key names (test books) *)
+fn _data_field {kn:nat} (v: !value_v, key: string kn): blob = let
+  val d = field(v, key)
+  val b = _bytes_of(d)
+  val () = value_free(d)
+in b end
+
 fn _push {k:nat} (acc: zip_entries(k), name: text, kind: zip_kind, claimed: int, data: blob): zip_entries(k + 1) =
   ZipCons(name, kind, claimed, data, acc)
 
@@ -273,7 +280,7 @@ fn _chapter_blob {c:nat} (v: !value_v, given: !value_v, chapter: int c): blob = 
   val dir = field_text(given, "dir", "")
   val head = field_text(given, "head", "")
   val attributes = field_text(given, "bodyAttributes", "")
-  val body = field_text(given, "body", "")
+  val body = _data_field(given, "body")
   val () = put(r, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
   val () = (if epub2 then put(r, "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">") else put(r, "<!DOCTYPE html>")): void
   val () = put(r, "\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"")
@@ -296,7 +303,7 @@ fn _chapter_blob {c:nat} (v: !value_v, given: !value_v, chapter: int c): blob = 
       val () = put(r, " ")
     in put_text(r, attributes) end else ()): void
   val () = put(r, ">\n")
-  val () = (if own then put_text(r, body) else let
+  val () = (if own then put_blob(r, body) else let
       val () = put(r, "      ")
       val () = (if cover then (if chapter = 1 then put(r, "<img src=\"images/cover.png\" alt=\"Cover\" />\n") else ()) else ()): void
       val () = put(r, "<h1>Chapter ")
@@ -308,7 +315,7 @@ fn _chapter_blob {c:nat} (v: !value_v, given: !value_v, chapter: int c): blob = 
   val () = text_free(dir)
   val () = text_free(head)
   val () = text_free(attributes)
-  val () = text_free(body)
+  val () = blob_free(body)
 in blob_of_rope(r) end
 
 (* The manifest's and the spine's lines of the chapters, and of the media overlay that a chapter names (test books) *)
@@ -533,13 +540,6 @@ fn _blob_of_text (t: !text): blob = let
   val r = $B.sized_rope_create()
   val () = put_text(r, t)
 in blob_of_rope(r) end
-
-(* The bytes a description's key names (test books) *)
-fn _data_field {kn:nat} (v: !value_v, key: string kn): blob = let
-  val d = field(v, key)
-  val b = _bytes_of(d)
-  val () = value_free(d)
-in b end
 
 (* The name of a chapter's file inside the package's directory: the description's, or chapter<i>.xhtml (test books) *)
 fn _chapter_file {c:nat} (given: !value_v, chapter: int c): text = let

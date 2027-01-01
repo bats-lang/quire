@@ -13,11 +13,25 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const command = join(root, 'tools/test-books/dist/debug/make_epub');
 
-/** A description as JSON: a Buffer is { hex }, everything else as it is */
-function described(value) {
-  if (Buffer.isBuffer(value) || value instanceof Uint8Array) return { hex: Buffer.from(value).toString('hex') };
-  if (Array.isArray(value)) return value.map(described);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, described(one)]));
+/** The most bytes of a description's text or bytes that stay inside the JSON; more is written to files beside it, in pieces the program reads */
+const INLINE = 200000;
+
+/** A description as JSON: a Buffer is { hex }, and bytes over INLINE are { concat } of files of the scratch directory */
+function described(value, scratch, files) {
+  const pieces = bytes => ({
+    concat: Array.from({ length: Math.ceil(bytes.length / INLINE) }, (_, k) => {
+      const name = join(scratch, `piece-${files.count++}`);
+      writeFileSync(name, bytes.subarray(k * INLINE, (k + 1) * INLINE));
+      return { file: name };
+    }),
+  });
+  if (typeof value === 'string') return Buffer.byteLength(value) > INLINE ? pieces(Buffer.from(value)) : value;
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    const bytes = Buffer.from(value);
+    return bytes.length > INLINE ? pieces(bytes) : { hex: bytes.toString('hex') };
+  }
+  if (Array.isArray(value)) return value.map(one => described(one, scratch, files));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, described(one, scratch, files)]));
   return value;
 }
 
@@ -25,7 +39,7 @@ function described(value) {
 function run(description, output) {
   const scratch = mkdtempSync(join(tmpdir(), 'quire-make-epub-'));
   try {
-    writeFileSync(join(scratch, 'book.json'), JSON.stringify(described(description)));
+    writeFileSync(join(scratch, 'book.json'), JSON.stringify(described(description, scratch, { count: 0 })));
     execFileSync(command, { cwd: scratch, stdio: ['ignore', 'inherit', 'inherit'] });
     return readFileSync(join(scratch, output));
   } finally {
