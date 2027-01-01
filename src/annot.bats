@@ -3410,9 +3410,11 @@ end
 #define IMPORT_HREF_MAX 1024
 #define IMPORT_FILE_MAX 16777216
 #define IMPORT_WORDS_MAX 120
-(* How long one slice of an import takes, in milliseconds (keyword: import-slice): half of a frame at 60 a second, so the page answers and draws
-   between slices, whatever a place costs in the chapter and on the machine *)
-#define IMPORT_SLICE_MS 8
+(* How long one slice of an import takes, in milliseconds (keyword: import-slice): a little over a frame at 60 a second, so the page answers and draws
+   between slices, whatever a place costs in the chapter and on the machine. Each slice can cost a frame, which is dear on a long chapter, so a
+   shorter slice is a slower import: 20 was the shortest measured with which the 1 MB paragraph was no slower than in slices of a count of places
+   (e2e/import-budget.spec.js) *)
+#define IMPORT_SLICE_MS 20
 
 (* What a pending import's place is, as its file wrote it (cfi[0, place_len), whose start ends at first_len): a CFI, whole; two
    xpointers, a highlight's start and end (which ends at second_end), and the highlight's whole text, which must be the text
