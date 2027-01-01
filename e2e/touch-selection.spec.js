@@ -1006,3 +1006,22 @@ test('a selection of text is kept when Annotations is opened', async ({ page }, 
   expect(await page.evaluate(() => getSelection().type)).toBe('Range');
   expect(await page.evaluate(() => getSelection().getRangeAt(0).toString())).toBe(word.text);
 });
+
+// Contents shown again from another of its tabs is opened while it is open:
+// the reader is inert already, and there a selection reads as empty text, as
+// a caret does, so a caret ends only when the reader goes inert.
+test('a selection of text is kept when Contents is shown again from its Bookmarks tab', async ({ page }) => {
+  await open(page, 'prose', { oneColumn: true });
+  const word = await middleWord(page, 150);
+  await showChrome(page);
+  await handleTo(page, word, word);
+  expect(await selected(page)).toBe(word.text);
+  await control(page, 'Contents').click();
+  const contents = dialog(page, 'Contents');
+  await contents.getByRole('tab', { name: 'Bookmarks' }).click();
+  await expect(contents.getByRole('tabpanel', { name: 'Bookmarks' })).toBeVisible();
+  await contents.getByRole('tab', { name: 'Contents' }).click();
+  await expect(contents.getByRole('tabpanel', { name: 'Contents' })).toBeVisible();
+  expect(await page.evaluate(() => getSelection().type)).toBe('Range');
+  expect(await page.evaluate(() => getSelection().getRangeAt(0).toString())).toBe(word.text);
+});
