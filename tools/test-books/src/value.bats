@@ -289,3 +289,18 @@ implement field_by (v, key) =
   case+ v of
   | VObject(fs) => _find_by(fs, key)
   | _ => VNull()
+
+(* The value of the JSON a text holds; the text is consumed (test books) *)
+#pub fun value_of_text (t: text): value_read
+
+implement value_of_text (t) =
+  case+ t of
+  | ~Text(a, n) =>
+    if n <= 0 then let val () = $A.free<byte>(a) in ValueNotRead() end
+    else let
+      val @(frozen, borrowed) = $A.freeze<byte>(a)
+      val @(src, after) = $A.borrow_split<byte>(frozen, borrowed, n)
+      val read = value_of_json(src, n)
+      val () = $A.drop<byte>(frozen, $A.borrow_join<byte>(frozen, src, after))
+      val () = $A.free<byte>($A.thaw<byte>(frozen))
+    in read end
