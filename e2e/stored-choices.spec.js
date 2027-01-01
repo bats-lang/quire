@@ -10,9 +10,9 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import {
   start, libraryShown, rawFile, epubFile, importFiles, importInput, card, cards, openShelf, openBook, dialog, librarySettings, settingsButton, restoreInput, exportedBackup,
-  libraryMenu, menuItem, reload, bookMenu, emptyTrash, showChrome, openSettings,
+  libraryMenu, menuItem, reload, bookMenu, emptyTrash, showChrome, openSettings, toLibrary,
 } from './helpers.js';
-import { store, put, syncEnded, reloadSettled } from './legacy-library.js';
+import { store, storeKeys, put, syncEnded, reloadSettled } from './legacy-library.js';
 import { NAMES, SHELVES, i32, letters, named, bookRecord, storedChoices } from './stored-names.js';
 import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
 
@@ -664,7 +664,6 @@ function booksAreNames(books, what) {
   }
 }
 
-// A known exception, by name so it is not forgotten: the accessibility record of a book (key y<id>) stores its features as bits of flags, a table of positions that a reordering moves (quire#1653: its reader and writer become names). It is derived from the book's OPF, in no backup and no sync file, so the bytes below do not reach it.
 test('no choice is a number in what is stored: the bytes of each kind of record have its name', async ({ page }) => {
   const server = webdav();
   await page.route('**/dav/books/quire-sync.json', server.handle);
@@ -753,6 +752,71 @@ test('no choice is a number in what is stored: the bytes of each kind of record 
   expect([file.books.length, shelves['0000000000a001'], shelves['0000000000a002']]).toEqual([6, 'archived', 'not-known']);
   // but for its shelf, a book copied is as the file had it
   expect(file.books.find(book => book.id === books[0].id)).toEqual({ ...books[0], shelf: 'archived' });
+});
+
+// The accessibility record of a book (keyword: a11y-words, quire#1653): each feature and its level are written by their words, in front of
+// the summary; what a reordering of the features would move, a bit's position, is not stored
+const A11Y_WORDS = ['transformable', 'alternative-text', 'long-description', 'sufficient-text', 'textual-mode', 'visual-mode', 'no-hazards', 'flashing',
+  'motion-simulation', 'sound', 'no-flashing-hazard', 'no-motion-hazard', 'no-sound-hazard', 'hazards-unknown', 'table-of-contents', 'term-index',
+  'structural-navigation', 'page-navigation', 'math-markup', 'transcript', 'captions', 'metadata-known', 'no-level', 'level-a', 'level-aa', 'level-aaa'];
+
+/** What a book of these tests says of its accessibility, in its OPF */
+const A11Y_METADATA = `    <meta property="schema:accessMode">textual</meta>
+    <meta property="schema:accessMode">visual</meta>
+    <meta property="schema:accessModeSufficient">textual</meta>
+    <meta property="schema:accessibilityFeature">displayTransformability</meta>
+    <meta property="schema:accessibilityFeature">alternativeText</meta>
+    <meta property="schema:accessibilityFeature">tableOfContents</meta>
+    <meta property="schema:accessibilityFeature">structuralNavigation</meta>
+    <meta property="schema:accessibilityHazard">none</meta>
+    <meta property="schema:accessibilitySummary">Images are described; no hazards &amp; no tables.</meta>
+    <link rel="dcterms:conformsTo" href="http://www.idpf.org/epub/a11y/accessibility-20170105.html#wcag-aa"/>
+`;
+
+/** The keys of the accessibility records, in the form of words */
+const wordRecords = page => storeKeys(page, /^z[0-9a-f]{14}$/);
+
+test('a book\'s accessibility record is the words of its features and level, then its summary, and no bits', async ({ page }) => {
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Accessible', author: 'A', metadata: A11Y_METADATA })], 1);
+  await expect.poll(() => wordRecords(page)).toHaveLength(1);
+  const kept = await store(page);
+  expect(Object.keys(kept).filter(key => /^y[0-9a-f]{14}$/.test(key)), 'the record of bits is not written').toEqual([]);
+  const record = kept[(await wordRecords(page))[0]];
+  const words = [];
+  let at = 0;
+  while (record[at] !== 0) {
+    words.push(String.fromCharCode(...record.slice(at + 1, at + 1 + record[at])));
+    at += 1 + record[at];
+  }
+  for (const word of words) expect(A11Y_WORDS, 'a stored word').toContain(word);
+  expect([...words].sort()).toEqual(['alternative-text', 'level-aa', 'metadata-known', 'no-hazards', 'structural-navigation', 'sufficient-text', 'table-of-contents',
+    'textual-mode', 'transformable', 'visual-mode']);
+  expect(String.fromCharCode(...record.slice(at + 1))).toBe('Images are described; no hazards & no tables.');
+});
+
+test('a book imported before its accessibility record was words is given one when it is opened', async ({ page }) => {
+  await start(page);
+  await importFiles(page, [epubFile({ title: 'Accessible', author: 'A', metadata: A11Y_METADATA })], 1);
+  await expect.poll(() => wordRecords(page)).toHaveLength(1);
+  await syncEnded(page);
+  const [key] = await wordRecords(page);
+  const record = (await store(page))[key];
+  // the store as the Quire before left it: the record of bits alone
+  await put(page, key, null);
+  await put(page, 'y' + key.slice(1), [...letters('Y1'), ...i32(1), ...letters('Old words.')]);
+  await reload(page);
+  const shown = async () => {
+    await bookMenu(page, 'Accessible');
+    await menuItem(page, 'Book info').click();
+    return dialog(page, 'Book info').getByRole('region', { name: 'Accessibility' });
+  };
+  await expect((await shown()).locator('div div'), 'the bits are not read').toHaveText(['Import this book\'s file again to see its accessibility information.']);
+  await dialog(page, 'Book info').getByRole('button', { name: /Library/ }).click();
+  await openBook(page, 'Accessible');
+  await expect.poll(async () => (await store(page))[key], 'the record is made again from the book').toEqual(record);
+  await toLibrary(page);
+  await expect(await shown()).toContainText('Images are described; no hazards & no tables.');
 });
 
 // The settings' record of numbers: its bytes in order, the last of them after a letter for each

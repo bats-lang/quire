@@ -892,6 +892,8 @@ fn _delete_content (id_high: Int, id_low: Int): void = let
     | RecordChanged() => _stored_delete(102, id_high, id_low)
     | RecordLeftToNewer() => ()
     | RecordNotChanged() => _stored_delete(102, id_high, id_low))
+  (* the accessibility record, and the one of before its words (quire#1653), which is no longer read *)
+  val () = _stored_delete(122, id_high, id_low)
   val () = _stored_delete(121, id_high, id_low)
   val () = _stored_delete(104, id_high, id_low)
   val () = _stored_delete(118, id_high, id_low)
@@ -3526,7 +3528,7 @@ end
 
 (* ============================================================
    Book info's accessibility section: the book's metadata (stored under
-   'y' at import) in the W3C Publishing Community Group's display
+   'z' by import.bats) in the W3C Publishing Community Group's display
    guidelines' words and order
    ============================================================ *)
 
@@ -3609,14 +3611,14 @@ fn _a11y_lines {line:nat} (flags: int, line: int line): [next:nat] int next = le
   val line = _line_if(a11y_has(flags, NoSoundHazard()), line, "No sound hazards")
 in _line_if(a11y_has(flags, HazardsUnknown()), line, "The presence of hazards is unknown") end
 
-(* source[6 + j, 6 + count) into dest[j, count) *)
-fun _summary_copy {source_loc,dest_loc:agz}{owner:addr}{source_size:nat}{count:nat | count + 6 <= source_size}
+(* source[at + j, at + count) into dest[j, count) *)
+fun _summary_copy {source_loc,dest_loc:agz}{owner:addr}{source_size:nat}{at,count:nat | at + count <= source_size}
   {dest_size:pos | count <= dest_size}{j:nat | j <= count} .<count - j>.
-  (source: !$A.arrx(byte, source_loc, source_size, owner), dest: !$A.arr(byte, dest_loc, dest_size), count: int count, j: int j): void =
+  (source: !$A.arrx(byte, source_loc, source_size, owner), dest: !$A.arr(byte, dest_loc, dest_size), at: int at, count: int count, j: int j): void =
   if j >= count then ()
   else let
-    val () = $A.set<byte>(dest, j, $A.get<byte>(source, 6 + j))
-  in _summary_copy(source, dest, count, j + 1) end
+    val () = $A.set<byte>(dest, j, $A.get<byte>(source, at + j))
+  in _summary_copy(source, dest, at, count, j + 1) end
 
 (* The statements for a book with flags and a summary of summary_len bytes: a
    book that says nothing of its accessibility is told so once, not by a
@@ -3630,7 +3632,7 @@ fn _a11y_body (flags: int, summary_len: int): [next:nat] int next =
 
 implement lib_a11y_show (id_high, id_low) = let
   val () = ui_clear("book-info-a11y-list")
-  val key = lib_key(121, id_high, id_low)
+  val key = lib_key(122, id_high, id_low)
   val @(key_frozen, key_bytes) = $A.freeze<byte>(key)
   val stored = $KV.kv_get(key_bytes, 15)
   val () = release_bytes(key_frozen, key_bytes)
@@ -3638,23 +3640,26 @@ in
   $P.finish<$KV.kv_lookup>(stored, llam(found) =>
     case+ kv_lookup_content(found) of
     | ~NoStoredContent() => let
-        (* imported before this was read *)
+        (* imported before this was read, or before its words (quire#1653) *)
         val _ = _a11y_line(0, "Import this book's file again to see its accessibility information.")
       in () end
     (* no summary: importing again is not what would mend it *)
     | ~ContentUnreadable() => ()
     | ~StoredContent(owner, buf, n) =>
-      if n < 6 then piece_free(owner, buf)
+      if n < 1 then piece_free(owner, buf)
       else let
-        val flags = _int32_at(buf, 2)
-        val summary_len = n - 6
+        val @(frozen, record) = $A.freeze<byte>(buf)
+        val @(flags, summary_at) = a11y_words_read(record, n)
+        val () = $A.drop<byte>(frozen, record)
+        val buf = $A.thaw<byte>(frozen)
+        val summary_len = n - summary_at
         (* a book that says nothing of its accessibility is told so once,
            not by a "No information" line under each heading (quire#386) *)
         val line = _a11y_body(flags, summary_len)
         val () = (if summary_len > 0 then (if summary_len < 65536 then let
             val line = _a11y_group(line, "Accessibility summary")
             val summary = $A.alloc<byte>(summary_len)
-            val () = _summary_copy(buf, summary, summary_len, 0)
+            val () = _summary_copy(buf, summary, summary_at, summary_len, 0)
             val @(line_id, line_id_len) = nid_make("a11y-line", line)
             val () = ui_add_n("book-info-a11y-list", line_id, line_id_len, TDiv)
             val @(line_id, line_id_len) = nid_make("a11y-line", line)
