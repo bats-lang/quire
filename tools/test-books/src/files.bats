@@ -21,7 +21,7 @@ staload "text.sats"
 
 (* A file read whole: its bytes are the first len of the array (test books) *)
 #pub datavtype whole =
-  | {l:agz}{c:pos}{len:nat | len < c} WholeRead of ($A.arr(byte, l, c), int len)
+  | {l:agz}{c:pos}{len:nat | len < c; len <= 1048575} WholeRead of ($A.arr(byte, l, c), int len)
   | WholeNotRead of $F.io_error
 
 #pub fun read_whole (path: !path_made): whole
