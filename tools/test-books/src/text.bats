@@ -24,6 +24,12 @@
    below 0, 0 or above 0 (test books) *)
 #pub fun text_order (first: !text, second: !text): int
 
+(* The text of a literal of at most 1000 bytes (test books) *)
+#pub fun text_of_string {sn:nat | sn <= 1000} (s: string sn): text
+
+(* Whether the text ends with the literal, an ASCII capital as its small letter (test books) *)
+#pub fun text_ends {sn:nat} (t: !text, s: string sn): bool
+
 (* Prints the text (test books) *)
 #pub fun text_print (t: !text): void
 
@@ -145,3 +151,22 @@ fun _print_bytes {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n} .<n - i>.
 implement text_print (t) =
   case+ t of
   | Text(a, n) => _print_bytes(a, n, 0)
+
+implement text_of_string (s) = let
+  val b = $B.create()
+  val () = $B.bput(b, s)
+  val @(a, n) = $B.into_arr(b)
+in Text(a, n) end
+
+fun _ends_from {l:agz}{c:pos}{n:nat | n <= c}{sn:nat}{i:nat | i <= sn} .<sn - i>.
+  (a: !$A.arr(byte, l, c), n: int n, s: string sn, sn: int sn, i: int i): bool =
+  if i >= sn then true
+  else if n - sn + i < 0 then false
+  else if _folded(byte2int0($A.get<byte>(a, n - sn + i)), true) <> _folded($AR.byte_of_char(string_get_at_gint(s, i)), true) then false
+  else _ends_from(a, n, s, sn, i + 1)
+
+implement text_ends (t, s) =
+  case+ t of
+  | Text(a, n) => let
+      val sn = g1u2i(string1_length(s))
+    in if sn > n then false else _ends_from(a, n, s, sn, 0) end

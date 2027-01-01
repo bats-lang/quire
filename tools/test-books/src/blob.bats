@@ -154,3 +154,29 @@ fun _hex_chunks {k:nat} .<k>. (cs: !$B.rope_sized_list(k)): void =
 implement blob_print_hex (b) =
   case+ b of
   | Blob(cs, _) => _hex_chunks(cs)
+
+(* The bytes of the blob as a text, or an empty one when they are 1048576 or more (test books) *)
+#pub fun blob_text (b: !blob): text
+
+fun _copy_into {l,m:agz}{c,d:pos}{n:nat | n <= c}{o:nat | o + n <= d}{i:nat | i <= n} .<n - i>.
+  (dst: !$A.arr(byte, l, d), src: !$A.arr(byte, m, c), n: int n, o: int o, i: int i): void =
+  if i >= n then ()
+  else let val () = $A.set<byte>(dst, o + i, $A.get<byte>(src, i)) in _copy_into(dst, src, n, o, i + 1) end
+
+fun _text_chunks {k:nat}{l:agz}{d:pos}{o:nat | o <= d} .<k>. (dst: !$A.arr(byte, l, d), cs: !$B.rope_sized_list(k), o: int o, dn: int d): void =
+  case+ cs of
+  | $B.rope_sized_nil() => ()
+  | $B.rope_sized_cons(a, n, rest) =>
+    if o + n <= dn then let
+      val () = _copy_into(dst, a, n, o, 0)
+    in _text_chunks(dst, rest, o + n, dn) end
+    else ()
+
+implement blob_text (b) =
+  case+ b of
+  | Blob(cs, n) =>
+    if n >= 1048576 then text_empty()
+    else let
+      val dst = $A.alloc<byte>(n + 1)
+      val () = _text_chunks(dst, cs, 0, n + 1)
+    in Text(dst, n) end
