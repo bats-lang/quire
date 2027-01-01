@@ -14,6 +14,7 @@ staload "text.sats"
   | VNull(1) of ()
   | VBool(1) of bool
   | VInt(1) of int
+  | VNumber(1) of ()
   | VText(1) of text
   | {s:nat} VList(s + 1) of values(s)
   | {s:nat} VObject(s + 1) of fields(s)
@@ -40,35 +41,40 @@ and fields(int) =
 (* A copy of the value at key of an object, or null when it is no object or has no such key (test books) *)
 #pub fun field {kn:nat} (v: !value_v, key: string kn): value_v
 
-(* A copy of the value (test books) *)
-#pub fun value_copy (v: !value_v): value_v
+(* Why what a description asks for cannot be made: the first reason met, or none so far. It is linear, so whoever makes the thing
+   must ask which (test books) *)
+#pub datavtype refusal =
+  | NotRefused of ()
+  | Refused of text
 
-(* The text at key, or the default when it is not there or not a text (test books) *)
-#pub fun field_text {kn:nat}{dn:nat | dn <= 1000} (v: !value_v, key: string kn, default: string dn): text
+(* Refuses for the reason; a reason met before stays (test books) *)
+#pub fun refuse_text (why: &refusal >> _, reason: text): void
 
-(* Whether the key holds a text (test books) *)
-#pub fun field_has_text {kn:nat} (v: !value_v, key: string kn): bool
+#pub fun refuse {sn:nat | sn <= 1000} (why: &refusal >> _, reason: string sn): void
+
+(* The text at key, or the default when the key is not there or null; any other value is refused (test books) *)
+#pub fun field_text {kn:nat | kn <= 1000}{dn:nat | dn <= 1000} (why: &refusal >> _, v: !value_v, key: string kn, default: string dn): text
 
 (* Whether the key is there and is not null or false (test books) *)
 #pub fun field_is_true {kn:nat} (v: !value_v, key: string kn): bool
 
-(* The whole number at key, or the default (test books) *)
-#pub fun field_int {kn:nat} (v: !value_v, key: string kn, default: int): int
+(* The whole number at key, or the default when the key is not there or null; any other value is refused (test books) *)
+#pub fun field_int {kn:nat | kn <= 1000} (why: &refusal >> _, v: !value_v, key: string kn, default: int): int
 
-(* The number of items of a list, 0 for any other value (test books) *)
-#pub fun list_length (v: !value_v): [n:nat] int n
+(* The number of items of the list that name names, 0 for null; any other value is refused (test books) *)
+#pub fun list_length {kn:nat | kn <= 1000} (why: &refusal >> _, v: !value_v, name: string kn): [n:nat] int n
 
 (* A copy of the item of the list at i, or null (test books) *)
 #pub fun list_item (v: !value_v, i: int): value_v
 
-(* The text the value is, or the default (test books) *)
-#pub fun value_text {dn:nat | dn <= 1000} (v: !value_v, default: string dn): text
+(* The text the value that name names is, or the default for null; any other value is refused (test books) *)
+#pub fun value_text {kn:nat | kn <= 1000}{dn:nat | dn <= 1000} (why: &refusal >> _, v: !value_v, name: string kn, default: string dn): text
 
-(* The whole number the value is, or the default (test books) *)
-#pub fun value_int (v: !value_v, default: int): int
+(* The whole number the value that name names is, or the default for null; any other value is refused (test books) *)
+#pub fun value_int {kn:nat | kn <= 1000} (why: &refusal >> _, v: !value_v, name: string kn, default: int): int
 
-(* Whether the value is a text (test books) *)
-#pub fun value_is_text (v: !value_v): bool
+(* The number i when it is from 0 to most; any other is refused (test books) *)
+#pub fun counted {kn:nat | kn <= 1000}{most:nat} (why: &refusal >> _, i: int, most: int most, name: string kn): [n:nat | n <= most] int n
 
 (* Whether the value is null (test books) *)
 #pub fun value_is_null (v: !value_v): bool
@@ -76,9 +82,9 @@ and fields(int) =
 fn _copy_text (t: !text): text =
   case+ t of
   | Text(a, n) =>
-    if n >= 1048576 then text_empty()
+    if n <= 0 then text_empty()
     else let
-      val b = $A.alloc<byte>(n + 1)
+      val b = $A.alloc<byte>(n)
       fun loop {l,m:agz}{c,d:pos}{k:nat | k <= c; k <= d}{i:nat | i <= k} .<k - i>.
         (dst: !$A.arr(byte, l, c), src: !$A.arr(byte, m, d), k: int k, i: int i): void =
         if i >= k then ()
@@ -91,6 +97,7 @@ fun _copy {sz:nat} .<sz>. (v: !value(sz)): value_v =
   | VNull() => VNull()
   | VBool(b) => VBool(b)
   | VInt(i) => VInt(i)
+  | VNumber() => VNumber()
   | VText(t) => VText(_copy_text(t))
   | VList(vs) => VList(_copy_values(vs))
   | VObject(fs) => VObject(_copy_fields(fs))
@@ -105,13 +112,12 @@ and _copy_fields {sz:nat} .<sz>. (fs: !fields(sz)): [m:nat] fields(m) =
   | FNil() => FNil()
   | FCons(key, v, rest) => FCons(_copy_text(key), _copy(v), _copy_fields(rest))
 
-implement value_copy (v) = _copy(v)
-
 fun _free {sz:nat} .<sz>. (v: value(sz)): void =
   case+ v of
   | ~VNull() => ()
   | ~VBool(_) => ()
   | ~VInt(_) => ()
+  | ~VNumber() => ()
   | ~VText(t) => text_free(t)
   | ~VList(vs) => _free_values(vs)
   | ~VObject(fs) => _free_fields(fs)
@@ -145,38 +151,40 @@ implement field (v, key) =
   | VObject(fs) => _find(fs, key)
   | _ => VNull()
 
-fn _text_or {dn:nat | dn <= 1000} (v: !value_v, default: string dn): text =
+implement refuse_text (why, reason) =
+  case+ why of
+  | Refused(_) => text_free(reason)
+  | ~NotRefused() => why := Refused(reason)
+
+implement refuse (why, reason) = refuse_text(why, text_of_string(reason))
+
+(* Refuses what name names, for the reason (test books) *)
+fn _refuse_named {kn,sn:nat | kn <= 1000; sn <= 1000} (why: &refusal >> _, name: string kn, reason: string sn): void = let
+  val b = $B.create()
+  val () = $B.bput(b, name)
+  val () = $B.bput(b, ": ")
+  val () = $B.bput(b, reason)
+  val @(a, n) = $B.into_arr(b)
+in refuse_text(why, Text(a, n)) end
+
+implement value_text (why, v, name, default) =
   case+ v of
   | VText(t) => _copy_text(t)
+  | VNull() => text_of_string(default)
   | _ => let
-      val b = $B.create()
-      val () = $B.bput(b, default)
-      val @(a, n) = $B.into_arr(b)
-    in Text(a, n) end
+      val () = _refuse_named(why, name, "a text inside the description is wanted, not another value or bytes beside it")
+    in text_empty() end
 
-implement value_text (v, default) = _text_or(v, default)
-
-implement field_text (v, key, default) = let
+implement field_text (why, v, key, default) = let
   val found = field(v, key)
-  val t = _text_or(found, default)
+  val t = value_text(why, found, key, default)
   val () = value_free(found)
 in t end
-
-implement value_is_text (v) =
-  case+ v of
-  | VText(_) => true
-  | _ => false
 
 implement value_is_null (v) =
   case+ v of
   | VNull() => true
   | _ => false
-
-implement field_has_text (v, key) = let
-  val found = field(v, key)
-  val yes = value_is_text(found)
-  val () = value_free(found)
-in yes end
 
 implement field_is_true (v, key) = let
   val found = field(v, key)
@@ -187,14 +195,15 @@ implement field_is_true (v, key) = let
   val () = value_free(found)
 in yes end
 
-implement value_int (v, default) =
+implement value_int (why, v, name, default) =
   case+ v of
   | VInt(i) => i
-  | _ => default
+  | VNull() => default
+  | _ => let val () = _refuse_named(why, name, "a whole number below 2147483648 is wanted") in default end
 
-implement field_int (v, key, default) = let
+implement field_int (why, v, key, default) = let
   val found = field(v, key)
-  val i = value_int(found, default)
+  val i = value_int(why, found, key, default)
   val () = value_free(found)
 in i end
 
@@ -203,10 +212,11 @@ fun _length {sz,n:nat} .<sz>. (vs: !values(sz), n: int n): [m:nat] int m =
   | VNil() => n
   | VCons(_, rest) => _length(rest, n + 1)
 
-implement list_length (v) =
+implement list_length (why, v, name) =
   case+ v of
   | VList(vs) => _length(vs, 0)
-  | _ => 0
+  | VNull() => 0
+  | _ => let val () = _refuse_named(why, name, "a list is wanted") in 0 end
 
 fun _nth {sz:nat} .<sz>. (vs: !values(sz), i: int): value_v =
   case+ vs of
@@ -218,8 +228,8 @@ implement list_item (v, i) =
   | VList(vs) => _nth(vs, i)
   | _ => VNull()
 
-(* The value of the JSON: a string is its text, a number that is a whole number that fits an int is that, any other number is null
-   (the descriptions hold none), and the entries keep their order (test books) *)
+(* The value of the JSON: a string is its text, a number that is a whole number that fits an int is that, any other number only
+   that it is one, and the entries keep their order (test books) *)
 fun _of_json {sz:nat} .<sz>. (j: $J.json(sz)): value_v =
   case+ j of
   | ~$J.json_null() => VNull()
@@ -229,7 +239,7 @@ fun _of_json {sz:nat} .<sz>. (j: $J.json(sz)): value_v =
     in
       case+ i of
       | ~$R.some(v) => VInt(v)
-      | ~$R.none() => VNull()
+      | ~$R.none() => VNumber()
     end
   | ~$J.json_str(a, n) => VText(Text(a, n))
   | ~$J.json_arr(l) => VList(_of_list(l))
@@ -263,6 +273,21 @@ fun _bounded {lo,hi:nat | lo <= hi} .<hi - lo>. (i: int, lo: int lo, hi: int hi)
   end
 
 implement bounded (i, lo, hi) = _bounded(i, lo, hi)
+
+implement counted (why, i, most, name) = let
+  val n = bounded(i, 0, most)
+in
+  if n = i then n
+  else let
+    val b = $B.create()
+    val () = $B.bput(b, name)
+    val () = $B.bput(b, ": a number from 0 to ")
+    val () = $B.put_int(b, most)
+    val () = $B.bput(b, " is wanted")
+    val @(a, len) = $B.into_arr(b)
+    val () = refuse_text(why, Text(a, len))
+  in n end
+end
 
 (* Whether the object has the key, null or not (test books) *)
 #pub fun field_present {kn:nat} (v: !value_v, key: string kn): bool

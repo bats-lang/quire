@@ -23,6 +23,9 @@ staload "deflate.sats"
 
 #pub vtypedef zip_entries_v = [k:nat] zip_entries(k)
 
+(* Whether the name is at most the 65535 bytes that the two bytes of a header's name length say (test books) *)
+#pub fun name_fits (name: !text): bool
+
 (* The archive of the entries, appended to r; the entries are freed (test books) *)
 #pub fun put_zip {k:nat} (r: !$B.sized_rope, es: zip_entries(k)): void
 
@@ -62,6 +65,8 @@ fun _packed {k:nat} .<k>. (es: zip_entries(k)): [j:nat] packed(j) =
       val @(kept, method) = _kept(kind, claimed, data)
       val () = blob_free(data)
     in PackedCons(name, method, crc, size, kept, 0, _packed(rest)) end
+
+implement name_fits (name) = text_len(name) <= 65535
 
 fn _name_size (name: !text): int = text_len(name)
 

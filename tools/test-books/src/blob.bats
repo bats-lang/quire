@@ -34,9 +34,6 @@ staload "text.sats"
 (* Appends x as four bytes, the high one first (test books) *)
 #pub fun put_uint_big (r: !$B.sized_rope, x: uint): void
 
-(* The bytes of the blob as lower case hexadecimal digits: for the tests, which read what a short blob holds (test books) *)
-#pub fun blob_print_hex (b: !blob): void
-
 fun _bytes_of {k,t:nat} .<k>. (cs: !$B.rope_sized_list(k), total: int t): [n:nat] int n =
   case+ cs of
   | $B.rope_sized_nil() => total
@@ -133,30 +130,12 @@ implement put_uint_big (r, x) = let
   val () = put_low(r, _low(x >> 8))
 in put_low(r, _low(x)) end
 
-fn _hex (v: int): char = if v < 10 then int2char0(48 + v) else int2char0(87 + v)
+(* The bytes of the blob as a text, or that they are more than the 1048576 a text holds (test books) *)
+#pub datavtype texted =
+  | Texted of text
+  | TextTooLong of ()
 
-fun _hex_bytes {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n} .<n - i>.
-  (a: !$A.arr(byte, l, c), n: int n, i: int i): void =
-  if i >= n then ()
-  else let
-    val v = byte2int0($A.get<byte>(a, i))
-    val () = print_char(_hex(v / 16))
-    val () = print_char(_hex(v mod 16))
-  in _hex_bytes(a, n, i + 1) end
-
-fun _hex_chunks {k:nat} .<k>. (cs: !$B.rope_sized_list(k)): void =
-  case+ cs of
-  | $B.rope_sized_nil() => ()
-  | $B.rope_sized_cons(a, n, rest) => let
-      val () = _hex_bytes(a, n, 0)
-    in _hex_chunks(rest) end
-
-implement blob_print_hex (b) =
-  case+ b of
-  | Blob(cs, _) => _hex_chunks(cs)
-
-(* The bytes of the blob as a text, or an empty one when they are 1048576 or more (test books) *)
-#pub fun blob_text (b: !blob): text
+#pub fun blob_text (b: !blob): texted
 
 fun _copy_into {l,m:agz}{c,d:pos}{n:nat | n <= c}{o:nat | o + n <= d}{i:nat | i <= n} .<n - i>.
   (dst: !$A.arr(byte, l, d), src: !$A.arr(byte, m, c), n: int n, o: int o, i: int i): void =
@@ -175,8 +154,9 @@ fun _text_chunks {k:nat}{l:agz}{d:pos}{o:nat | o <= d} .<k>. (dst: !$A.arr(byte,
 implement blob_text (b) =
   case+ b of
   | Blob(cs, n) =>
-    if n >= 1048576 then text_empty()
+    if n <= 0 then Texted(text_empty())
+    else if n > 1048576 then TextTooLong()
     else let
-      val dst = $A.alloc<byte>(n + 1)
-      val () = _text_chunks(dst, cs, 0, n + 1)
-    in Text(dst, n) end
+      val dst = $A.alloc<byte>(n)
+      val () = _text_chunks(dst, cs, 0, n)
+    in Texted(Text(dst, n)) end

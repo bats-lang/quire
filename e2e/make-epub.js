@@ -82,8 +82,8 @@ export function blackOnTransparentPng(width, height) {
   return { png: { kind: 'ink', width, height } };
 }
 
-/** n bytes that look random and are the same each time */
-export function randomBytes(count, seed = 0x9e3779b9) {
+/** n bytes that look random and are the same each time; seed is a whole number below 2147483648, the program's own when it is not given */
+export function randomBytes(count, seed) {
   return { random: { count, seed } };
 }
 

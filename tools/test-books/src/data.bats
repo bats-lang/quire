@@ -23,10 +23,10 @@ staload "ocf.sats"
 
 (* How an archive entry of a description is kept: a claimed method and what it claims, else damaged, else stored when asked, else
    deflated (test books) *)
-#pub fun entry_kind (v: !value_v): @(zip_kind, int)
+#pub fun entry_kind (why: &refusal >> _, v: !value_v): @(zip_kind, int)
 
-implement entry_kind (v) = let
-  val method = field_int(v, "method", 0)
+implement entry_kind (why, v) = let
+  val method = field_int(why, v, "method", 0)
 in
   if method > 0 then @(ZipClaimed(), method)
   else if field_is_true(v, "damaged") then @(ZipDamaged(), 0)
@@ -34,50 +34,47 @@ in
   else @(ZipDeflated(), 0)
 end
 
+fn _reason {sn:nat | sn <= 1000} (reason: string sn): data_made = DataNotMade(text_of_string(reason))
+
+(* What was made, unless something it was made of was refused (test books) *)
+fn _unless (why: refusal, made: data_made): data_made =
+  case+ why of
+  | ~NotRefused() => made
+  | ~Refused(reason) => let
+      val () = (case+ made of
+        | ~DataMade(b) => blob_free(b)
+        | ~DataNotMade(later) => text_free(later)): void
+    in DataNotMade(reason) end
+
 (* The entries of an archive of a description, or why it could not be made (test books) *)
 datavtype zip_listed =
   | ZipListed of zip_entries_v
   | ZipListFailed of text
 
 (* The resources an encryption.xml lists, each its URI and algorithm (test books) *)
-fun _items {n,i:nat | i <= n} .<n - i>. (list: !value_v, i: int i, n: int n): encrypted(n - i) =
+fun _items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, list: !value_v, i: int i, n: int n): encrypted(n - i) =
   if i >= n then EncryptedNil()
   else let
     val e = list_item(list, i)
-    val uri = field_text(e, "uri", "")
-    val algorithm = field_text(e, "algorithm", "")
+    val uri = field_text(why, e, "uri", "")
+    val algorithm = field_text(why, e, "algorithm", "")
     val () = value_free(e)
-  in EncryptedCons(uri, algorithm, _items(list, i + 1, n)) end
+  in EncryptedCons(uri, algorithm, _items(why, list, i + 1, n)) end
 
 fn _encryption (v: !value_v): data_made = let
+  var why: refusal = NotRefused()
   val list = field(v, "items")
-  val n = list_length(list)
-  val items = _items(list, 0, n)
-  val key_info = field_text(v, "keyInfo", "")
-  val namespaces = field_text(v, "namespaces", "")
+  val n = list_length(why, list, "items")
+  val items = _items(why, list, 0, n)
+  val key_info = field_text(why, v, "keyInfo", "")
+  val namespaces = field_text(why, v, "namespaces", "")
   val r = $B.sized_rope_create()
   val () = put_encryption_xml(r, items, key_info, namespaces)
   val () = encrypted_free(items)
   val () = text_free(key_info)
   val () = text_free(namespaces)
   val () = value_free(list)
-in DataMade(blob_of_rope(r)) end
-
-(* The number i when it is from lo to hi, as an index of those bounds; any other number is a number in them that is not i, so the caller
-   compares the two (test books) *)
-fun _mint {lo,hi:nat | lo <= hi} .<hi - lo>. (i: int, lo: int lo, hi: int hi): [n:nat | lo <= n; n <= hi] int n =
-  if lo >= hi then lo
-  else let
-    val mid = lo + (hi - lo) / 2
-  in
-    if i <= mid then _mint(i, lo, mid) else _mint(i, mid + 1, hi)
-  end
-
-fn _reason {sn:nat | sn <= 1000} (why: string sn): data_made = let
-  val b = $B.create()
-  val () = $B.bput(b, why)
-  val @(a, n) = $B.into_arr(b)
-in DataNotMade(Text(a, n)) end
+in _unless(why, DataMade(blob_of_rope(r))) end
 
 fn _blob_of_text (t: !text): blob = let
   val r = $B.sized_rope_create()
@@ -111,45 +108,46 @@ fn _hex (t: !text): data_made =
     end
 
 fn _png (v: !value_v): data_made = let
-  val kind = field_text(v, "kind", "solid")
-  val w0 = field_int(v, "width", 0)
-  val h0 = field_int(v, "height", 0)
-  val w = _mint(w0, 1, 8191)
-  val h = _mint(h0, 1, 65535)
-  val red0 = field_int(v, "red", 40)
-  val green0 = field_int(v, "green", 90)
-  val blue0 = field_int(v, "blue", 160)
-  val red = _mint(red0, 0, 255)
-  val green = _mint(green0, 0, 255)
-  val blue = _mint(blue0, 0, 255)
-in
-  if w <> w0 then let val () = text_free(kind) in _reason("a png's width is 1 to 8191") end
-  else if h <> h0 then let val () = text_free(kind) in _reason("a png's height is 1 to 65535") end
-  else if text_is(kind, "noise") then let val () = text_free(kind) in DataMade(png_noise(w, h)) end
-  else if text_is(kind, "ink") then let val () = text_free(kind) in DataMade(png_ink(w, h)) end
-  else if text_is(kind, "solid") then
-    (if red <> red0 then let val () = text_free(kind) in _reason("a colour's channel is 0 to 255") end
-     else if green <> green0 then let val () = text_free(kind) in _reason("a colour's channel is 0 to 255") end
-     else if blue <> blue0 then let val () = text_free(kind) in _reason("a colour's channel is 0 to 255") end
-     else let val () = text_free(kind) in DataMade(png_solid(w, h, red, green, blue)) end)
-  else let val () = text_free(kind) in _reason("a png's kind is solid, noise or ink") end
-end
+  var why: refusal = NotRefused()
+  val kind = field_text(why, v, "kind", "solid")
+  val w0 = field_int(why, v, "width", 0)
+  val h0 = field_int(why, v, "height", 0)
+  val w = bounded(w0, 1, 8191)
+  val h = bounded(h0, 1, 65535)
+  val red0 = field_int(why, v, "red", 40)
+  val green0 = field_int(why, v, "green", 90)
+  val blue0 = field_int(why, v, "blue", 160)
+  val red = bounded(red0, 0, 255)
+  val green = bounded(green0, 0, 255)
+  val blue = bounded(blue0, 0, 255)
+  val made = (
+    if w <> w0 then let val () = text_free(kind) in _reason("a png's width is 1 to 8191") end
+    else if h <> h0 then let val () = text_free(kind) in _reason("a png's height is 1 to 65535") end
+    else if text_is(kind, "noise") then let val () = text_free(kind) in DataMade(png_noise(w, h)) end
+    else if text_is(kind, "ink") then let val () = text_free(kind) in DataMade(png_ink(w, h)) end
+    else if text_is(kind, "solid") then
+      (if red <> red0 then let val () = text_free(kind) in _reason("a colour's channel is 0 to 255") end
+       else if green <> green0 then let val () = text_free(kind) in _reason("a colour's channel is 0 to 255") end
+       else if blue <> blue0 then let val () = text_free(kind) in _reason("a colour's channel is 0 to 255") end
+       else let val () = text_free(kind) in DataMade(png_solid(w, h, red, green, blue)) end)
+    else let val () = text_free(kind) in _reason("a png's kind is solid, noise or ink") end): data_made
+in _unless(why, made) end
 
 fn _wav (v: !value_v): data_made = let
-  val n0 = field_int(v, "samples", ~1)
-  val n = _mint(n0, 0, 16777216)
-in
-  if n <> n0 then _reason("a wav's samples are 0 to 16777216") else DataMade(wav_silent(n))
-end
+  var why: refusal = NotRefused()
+  val n0 = field_int(why, v, "samples", ~1)
+  val n = bounded(n0, 0, 16777216)
+  val made = (if n <> n0 then _reason("a wav's samples are 0 to 16777216") else DataMade(wav_silent(n))): data_made
+in _unless(why, made) end
 
 fn _random (v: !value_v): data_made = let
-  val n0 = field_int(v, "count", ~1)
-  val n = _mint(n0, 0, 16777216)
-  val seed = field_int(v, "seed", 0)
-in
-  if n <> n0 then _reason("a run of random bytes is 0 to 16777216 long")
-  else DataMade(random_bytes(n, (if seed = 0 then 0x9e3779b9u else g0int2uint_int_uint(seed))))
-end
+  var why: refusal = NotRefused()
+  val n0 = field_int(why, v, "count", ~1)
+  val n = bounded(n0, 0, 16777216)
+  val seed = field_int(why, v, "seed", 0)
+  val made = (if n <> n0 then _reason("a run of random bytes is 0 to 16777216 long")
+    else DataMade(random_bytes(n, (if seed = 0 then 0x9e3779b9u else g0int2uint_int_uint(seed))))): data_made
+in _unless(why, made) end
 
 fn _file (t: !text): data_made = let
   val path = path_of("", "", t, "")
@@ -165,16 +163,16 @@ in
     in DataMade(blob_of_rope(r)) end
 end
 
-(* The pieces of a list one after another; fuel is how many lists may hold lists (test books) *)
-fun _pieces {k,n,i:nat | i <= n} .<k, n - i + 1>. (list: !value_v, i: int i, n: int n, r: !$B.sized_rope, fuel: int k): bool =
-  if i >= n then true
+(* Appends the pieces of a list one after another, or says why one is not bytes; fuel is how many lists may hold lists (test books) *)
+fun _pieces {k,n,i:nat | i <= n} .<k, n - i + 1>. (list: !value_v, i: int i, n: int n, r: !$B.sized_rope, fuel: int k): refusal =
+  if i >= n then NotRefused()
   else let
     val item = list_item(list, i)
     val made = _data(item, fuel)
     val () = value_free(item)
   in
     case+ made of
-    | ~DataNotMade(why) => let val () = text_free(why) in false end
+    | ~DataNotMade(why) => Refused(why)
     | ~DataMade(b) => let
         val () = put_blob(r, b)
         val () = blob_free(b)
@@ -185,12 +183,15 @@ and _zip_entries {k,n,i:nat | i <= n} .<k, n - i + 1>. (list: !value_v, i: int i
   if i >= n then ZipListed(ZipNil())
   else let
     val e = list_item(list, i)
-    val name = field_text(e, "name", "")
+    var why: refusal = NotRefused()
+    val name = field_text(why, e, "name", "")
+    val () = (if name_fits(name) then () else refuse(why, "a name in the archive is over 65535 bytes")): void
     val given = field(e, "data")
-    val made = _data(given, fuel)
+    val bytes = _data(given, fuel)
     val () = value_free(given)
-    val @(kind, claimed) = entry_kind(e)
+    val @(kind, claimed) = entry_kind(why, e)
     val () = value_free(e)
+    val made = _unless(why, bytes)
   in
     case+ made of
     | ~DataNotMade(why) => let val () = text_free(name) in ZipListFailed(why) end
@@ -203,15 +204,15 @@ and _zip_entries {k,n,i:nat | i <= n} .<k, n - i + 1>. (list: !value_v, i: int i
 and _zip {k:nat} .<k, 1>. (v: !value_v, fuel: int k): data_made =
   if fuel <= 0 then _reason("a description nests its bytes too deep")
   else let
-    val n = list_length(v)
-  in
-    case+ _zip_entries(v, 0, n, fuel - 1) of
-    | ~ZipListFailed(why) => DataNotMade(why)
-    | ~ZipListed(es) => let
-        val r = $B.sized_rope_create()
-        val () = put_zip(r, es)
-      in DataMade(blob_of_rope(r)) end
-  end
+    var why: refusal = NotRefused()
+    val n = list_length(why, v, "zip")
+    val made = (case+ _zip_entries(v, 0, n, fuel - 1) of
+      | ~ZipListFailed(reason) => DataNotMade(reason)
+      | ~ZipListed(es) => let
+          val r = $B.sized_rope_create()
+          val () = put_zip(r, es)
+        in DataMade(blob_of_rope(r)) end): data_made
+  in _unless(why, made) end
 
 and _data {k:nat} .<k, 0>. (v: !value_v, fuel: int k): data_made =
   case+ v of
@@ -228,23 +229,24 @@ and _data {k:nat} .<k, 0>. (v: !value_v, fuel: int k): data_made =
       val concat = field(v, "concat")
       val zip = field(v, "zip")
       val encryption = field(v, "encryption")
-      val made = (
-        if value_is_text(hex) then (case+ hex of VText(t) => _hex(t) | _ => _reason("unreachable"))
-        else if ~value_is_null(png) then _png(png)
-        else if ~value_is_null(wav) then _wav(wav)
-        else if ~value_is_null(random) then _random(random)
-        else if value_is_text(file) then (case+ file of VText(t) => _file(t) | _ => _reason("unreachable"))
-        else if ~value_is_null(concat) then let
-          val r = $B.sized_rope_create()
-          val ok = _pieces(concat, 0, list_length(concat), r, f1)
-          val b = blob_of_rope(r)
-        in
-          if ok then DataMade(b)
-          else let val () = blob_free(b) in _reason("a piece of a description's bytes is not bytes") end
-        end
-        else if ~value_is_null(zip) then _zip(zip, f1)
-        else if ~value_is_null(encryption) then _encryption(encryption)
-        else _reason("bytes are a text or an object of hex, png, wav, random, file, concat, zip or encryption")): data_made
+      val made = (case+ hex of
+        | VText(t) => _hex(t)
+        | _ =>
+          if ~value_is_null(png) then _png(png)
+          else if ~value_is_null(wav) then _wav(wav)
+          else if ~value_is_null(random) then _random(random)
+          else (case+ file of
+            | VText(t) => _file(t)
+            | _ =>
+              if ~value_is_null(concat) then let
+                var why: refusal = NotRefused()
+                val n = list_length(why, concat, "concat")
+                val r = $B.sized_rope_create()
+                val joined = _pieces(concat, 0, n, r, f1)
+              in _unless(why, _unless(joined, DataMade(blob_of_rope(r)))) end
+              else if ~value_is_null(zip) then _zip(zip, f1)
+              else if ~value_is_null(encryption) then _encryption(encryption)
+              else _reason("bytes are a text or an object of hex, png, wav, random, file, concat, zip or encryption"))): data_made
       val () = value_free(hex)
       val () = value_free(png)
       val () = value_free(wav)

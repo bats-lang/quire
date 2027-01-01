@@ -9,8 +9,13 @@
 staload "text.sats"
 staload "blob.sats"
 
+(* The name of an archive entry, or that it is longer than a text holds (test books) *)
+#pub datavtype inbook_made =
+  | InBook of text
+  | InBookTooLong of ()
+
 (* The name of the archive entry of the href in the directory dir, which is empty or without a slash at its end (test books) *)
-#pub fun inbook (dir: !text, href: !text): text
+#pub fun inbook (dir: !text, href: !text): inbook_made
 
 fn _hex_value (c: int): int =
   if c >= 48 then (if c <= 57 then c - 48 else (if c >= 97 then (if c <= 102 then c - 87 else (if c >= 65 then (if c <= 70 then c - 55 else ~1) else ~1)) else (if c >= 65 then (if c <= 70 then c - 55 else ~1) else ~1))) else ~1
@@ -84,15 +89,17 @@ implement inbook (dir, href) = let
   val () = put(r, "/")
   val () = (case+ href of Text(a, n) => _decode(r, a, n, 0)): void
   val joined = blob_of_rope(r)
-  val t = blob_text(joined)
+  val made = blob_text(joined)
   val () = blob_free(joined)
 in
-  case+ t of
-  | ~Text(a, n) =>
-    if n >= 1000000 then let val () = $A.free<byte>(a) in text_empty() end
+  case+ made of
+  | ~TextTooLong() => InBookTooLong()
+  | ~Texted(~Text(a, n)) =>
+    (* the path is written with room for a slash and one byte more (test books) *)
+    if n > 1048574 then let val () = $A.free<byte>(a) in InBookTooLong() end
     else let
       val out = $A.alloc<byte>(n + 2)
       val len = _scan(a, out, n, 0, 0, 0)
       val () = $A.free<byte>(a)
-    in Text(out, len) end
+    in InBook(Text(out, len)) end
 end
