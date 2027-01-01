@@ -1099,6 +1099,9 @@ fn _rotation_json {l:agz}{owner:addr}{n:nat}{position:nat | position + 5 <= n}
 (* The most bytes set_members_json writes: its members' names, and a number, a choice's name or the voices after each *)
 #pub stadef SETTINGS_JSON_MOST = 26100
 
+(* The library's view, kept with the settings *)
+#pub typedef library_view = @{ order = sort_order, grid = layout, filter = book_filter }
+
 (* The settings as an object's members, without its braces: a backup's "settings" and the "settings" record. A choice is
    written by its name, a quantity by its number (keyword: stored choice) *)
 #pub fn set_members_json {l:agz}{owner:addr}{n:nat}{position:nat | position + SETTINGS_JSON_MOST <= n}
@@ -1539,9 +1542,6 @@ fn _matches (answer: $MEDIA.media_match): bool =
 
 (* The bytes of a member's name read: every name read here fits by type (jr_key_is), and a longer one is KeyLonger *)
 #define KEY_BYTES 24
-
-(* The library's view, kept with the settings *)
-#pub typedef library_view = @{ order = sort_order, grid = layout, filter = book_filter }
 
 (* What reading the members gave: whether their object was closed, the library's view, how many choices this
    version does not know (each left as it was), and the day's goal of a backup (-1 for none) *)

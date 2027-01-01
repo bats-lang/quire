@@ -2150,7 +2150,7 @@ datavtype shadows(int) =
    record of version 2 takes the name beside (choice_beside_number, keyword: stored choice) *)
 #define NO_NUMBER ~1
 
-fn _number_beside (number: Int, written: name_written): Int =
+fn _number_beside (number: Int, written: !name_written): Int =
   case+ written of NameStays() => number | NameIs(_) => NO_NUMBER
 
 (* A book's choices for its record (keyword: stored choice): all as the record holds them, numbers of before names too,
@@ -2183,10 +2183,11 @@ fn _choices_beside {x:bookx} (stored: !book_image(x), nums: bnums)
   val cover_written = (if cover_stays then NameStays() else NameIs(image_type_name(nums.cover))): name_written
   val title_written = (if directions_stay then NameStays() else if title_stays then NameStays() else direction_named(_title_direction(nums.text_directions))): name_written
   val author_written = (if directions_stay then NameStays() else if author_stays then NameStays() else direction_named(nums.text_directions / 4)): name_written
+  val shelf_beside = _number_beside(numbers.shelf, shelf_written)
+  val cover_beside = _number_beside(numbers.cover, cover_written)
   val @(put, put_len) = book_names_put(names, names_len, @{ shelf = shelf_written, cover = cover_written, title = title_written, author = author_written })
 in
-  @(_number_beside(numbers.shelf, shelf_written), _number_beside(numbers.cover, cover_written),
-    (if directions_stay then numbers.text_directions else NO_NUMBER): Int, put, put_len)
+  @(shelf_beside, cover_beside, (if directions_stay then numbers.text_directions else NO_NUMBER): Int, put, put_len)
 end
 
 (* The same for the book of these numbers, by its shadow in list: every choice by its name when it has none *)

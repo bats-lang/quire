@@ -303,9 +303,9 @@ in read end
 
 (* What a book's record is given for one of its choices: what it holds already, a name no table here has included, or
    the choice's own name (keyword: stored choice) *)
-#pub datatype name_written = NameStays | NameIs of (choice_name)
+#pub datavtype name_written = NameStays | NameIs of (choice_name)
 
-#pub typedef names_written = @{ shelf = name_written, cover = name_written, title = name_written, author = name_written }
+#pub vtypedef names_written = @{ shelf = name_written, cover = name_written, title = name_written, author = name_written }
 
 (* fixture: a-choice-named-by-its-number *)
 (* A direction the app holds as its number, by its name *)
@@ -316,10 +316,9 @@ implement direction_named (direction) =
   | ~Chosen(number) => NameIs(text_direction_name(text_direction_of_number(number)))
   | ~NotKnown(_) => NameStays()
 
-fn _is_stay (written: name_written): bool = case+ written of NameStays() => true | NameIs(_) => false
+fn _is_stay (written: !name_written): bool = case+ written of NameStays() => true | NameIs(_) => false
 
-fn _all_stay (written: names_written): bool =
-  if _is_stay(written.shelf) then (if _is_stay(written.cover) then (if _is_stay(written.title) then _is_stay(written.author) else false) else false) else false
+fn _name_written_free (written: name_written): void = case+ written of ~NameStays() => () | ~NameIs(_) => ()
 
 (* The bytes of names from from to stop, onto out at out_at: where they end *)
 fun _bytes_kept {l,out_loc:agz}{size,out_size:nat}{from,stop,out_at:nat | from <= stop; stop <= size; out_at + stop - from <= out_size} .<stop - from>.
@@ -341,8 +340,8 @@ fn _one_name_put {l,out_loc:agz}{size:nat}{n:nat | n <= size}{position:nat | pos
     in if end_at > n then n else end_at end): [next:nat | position <= next; next <= n] int next
 in
   case+ written of
-  | NameIs(name) => let val stop = choice_name_put(out, out_at, name) in @(next, stop) end
-  | NameStays() =>
+  | ~NameIs(name) => let val stop = choice_name_put(out, out_at, name) in @(next, stop) end
+  | ~NameStays() =>
     if next <= position + 1 then let val () = $A.write_byte(out, out_at, 0) in @(next, out_at + 1) end
     else let
       val name_len = next - position - 1
@@ -357,14 +356,22 @@ end
 #pub fn book_names_put {l:agz}{n:nat | n < 256} (names: $A.arr(byte, l, n + 1), n: int n, written: names_written)
   : [put_loc:agz][put:nat | put < 256] @($A.arr(byte, put_loc, put + 1), int put)
 
-implement book_names_put {l}{n} (names, n, written) =
-  if _all_stay(written) then @(names, n)
+implement book_names_put {l}{n} (names, n, written) = let
+  val @{ shelf = shelf, cover = cover, title = title, author = author } = written
+  val all_stay = (if _is_stay(shelf) then (if _is_stay(cover) then (if _is_stay(title) then _is_stay(author) else false) else false) else false): bool
+in
+  if all_stay then let
+    val () = _name_written_free(shelf)
+    val () = _name_written_free(cover)
+    val () = _name_written_free(title)
+    val () = _name_written_free(author)
+  in @(names, n) end
   else let
     val out = $A.alloc<byte>(NAMES_MOST)
-    val @(cover_at, shelf_end) = _one_name_put(names, n, 0, out, 0, written.shelf)
-    val @(title_at, cover_end) = _one_name_put(names, n, cover_at, out, shelf_end, written.cover)
-    val @(author_at, title_end) = _one_name_put(names, n, title_at, out, cover_end, written.title)
-    val @(rest_at, author_end) = _one_name_put(names, n, author_at, out, title_end, written.author)
+    val @(cover_at, shelf_end) = _one_name_put(names, n, 0, out, 0, shelf)
+    val @(title_at, cover_end) = _one_name_put(names, n, cover_at, out, shelf_end, cover)
+    val @(author_at, title_end) = _one_name_put(names, n, title_at, out, cover_end, title)
+    val [rest_at:int, author_end:int] @(rest_at, author_end) = _one_name_put(names, n, author_at, out, title_end, author)
     val rest_end = (if author_end + (n - rest_at) < 256 then n else rest_at): [rest_end:nat | rest_at <= rest_end; rest_end <= n; author_end + rest_end - rest_at < 256] int rest_end
     val put = author_end + (rest_end - rest_at)
     val copy = $A.alloc<byte>(put + 1)
@@ -373,6 +380,7 @@ implement book_names_put {l}{n} (names, n, written) =
     val () = $A.free<byte>(out)
     val () = $A.free<byte>(names)
   in @(copy, put) end
+end
 
 (* Where the forms with names are stored, and what keeps an older Quire off them (quire#1632, quire#1633, keyword: named
    key). An app of before that knows no names: it would take a name's bytes for numbers, or for nothing stored, and save over
@@ -668,7 +676,7 @@ end
 
 (* a direction no table has gives no name: what the record holds stays *)
 fn test_a_direction_not_known_is_not_named (): bool =
-  (case+ direction_named(4) of NameStays() => true | NameIs(_) => false)
+  (case+ direction_named(4) of ~NameStays() => true | ~NameIs(_) => false)
 
 (* what a later version keeps after the four names stays *)
 fn test_what_follows_the_four_names_stays (): bool = let
