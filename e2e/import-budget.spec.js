@@ -18,11 +18,15 @@
 // annotations panel shows "Importing places: n of 400". What is left of the longest task is the end of the import, which lists and marks the
 // 400 highlights (about 130 to 170 ms of the browser's own layout and DOM work on a quiet machine).
 //
-// The 5 MB novel (quire#1676): a slice was first a count of places, one on this book, and each slice is followed by a frame, which costs 50 ms
-// (135 ms traced): 22 s, of which the places themselves took 1.3 s, the frames 19 s and the wait for the timers 1.1 s. A slice is now as long as half
-// a frame, so 400 places are some 24 slices: 4.3 s (10.6 s traced). Each of those frames is still dear whatever changed in it, since the tap that shows
-// the controls leaves a caret in the page's text and the panel makes that text inert: that is quire#1659, whose fix brings the import to 1.8 s and
-// tightens the bound here to 8 s. What is left then is one frame of 1.1 to 1.5 s that draws the highlights, as long for one as for 400 (quire#1674).
+// The 5 MB novel (quire#1676): a slice was first a count of places, one on this book, and the page draws between slices. A frame of this book takes
+// about 130 ms, so the import took 20 to 45 s by how many slices the browser ran before each frame (131 to 254 frames were counted for the 400 slices);
+// all the app's own scripts ran for 0.6 s of it. A slice now ends by time, and the 400 places are some 9 slices of 20 ms: 3.2 to 3.4 s. The length, 3 runs
+// each (ms; the novel, then the 1 MB paragraph, which took 2706 to 2814 in slices of a count of places):
+//    8 ms: 4106 to 4847, 3779 to 4205     20 ms: 3222 to 3403, 2689 to 2849
+//   30 ms: 2680 to 2841, 2085 to 2122     50 ms: 2494 to 2669, 1922 to 2136, with each slice a long task
+// A frame is that dear whatever changed in it, since the tap that shows the controls leaves a caret in the page's text and the panel makes that text
+// inert: that is quire#1659, whose fix tightens the bound here to 8 s. What is left then is one frame of 1.3 to 1.5 s that draws the highlights, as
+// long for one as for 400 (quire#1674).
 
 import { test, expect } from './fixtures.js';
 import { start, importFiles, epubFile, bookPage, showChrome, control, dialog, rawFile } from './helpers.js';
@@ -39,8 +43,8 @@ const PLACES = 400;
 const TASK_BUDGET_MS = 250;
 
 /** The longest the import of the places may take on the 5 MB novel, from the file picked to the list that shows the last place (quire#1676): with a
-    frame for each place it took 22 s, and in slices ended by time it takes 4.3 s (10.6 s with the browser traced, so a slow runner has room). The fix
-    of the caret (quire#1659) makes it 1.8 s and tightens this bound to 8 s */
+    slice for each place it took 20 s at the least, and in slices ended by time it takes 3.2 to 3.4 s, so a runner four times slower has room. The fix
+    of the caret (quire#1659) tightens this bound to 8 s */
 const TOTAL_BUDGET_MS = 15000;
 
 /** The CFIs of the places in the 1 MB paragraph: a range of six letters of its text, the spine item's first, the body's second element (the heading is the first) */
