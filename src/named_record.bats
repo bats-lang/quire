@@ -213,7 +213,7 @@ fn _kind_of (record: !stored_record): newer_kind =
 #pub datatype record_change =
   | RecordChanged      (* it is made *)
   | RecordLeftToNewer  (* a later form is there: nothing was written or deleted, and the reader is told *)
-  | RecordNotChanged   (* it could not be read or written: nothing was *)
+  | RecordNotChanged   (* it could not be read or written: nothing was, and it is sent again at the next save of the library *)
 
 implement $P.dispose<record_change>(_) = ()
 
@@ -264,10 +264,125 @@ fn _decide_change {l:agz}{size:pos}{head_len:pos | head_len <= 4}
       val () = $A.free<byte>(batch)
     in $KU.KvKeep() end
 
+(* A change that was not kept is sent again at the next save of the library, as a book's is (library.bats's shadows; quire#1670,
+   keyword: unkept change). Each change sent is held here, its batch copied, until it is kept or left to a newer form; one
+   of the same record sent after it takes its place, so an older one is never written over a newer *)
+datatype change_reach =
+  | RecordPut      (* the record put *)
+  | BesidePut      (* what is beside it put (stored_beside_put) *)
+  | RecordDeleted  (* the record deleted *)
+
+datatype change_answer =
+  | AnswerAwaited
+  | NotKept
+
+(* The most bytes a batch is: a value's most, its key and its lengths *)
+#define BATCH_MOST 1048037
+
+(* Each with the serial it was sent with *)
+datavtype held_changes(int) =
+  | HeldNil(0) of ()
+  | {count:nat}{l:agz}{size:pos | size <= BATCH_MOST}
+    HeldCons(count + 1) of (stored_record, change_reach, int, change_answer, $A.arr(byte, l, size), int size, held_changes(count))
+
+val _held_changes = ref<[count:nat] held_changes(count)>(HeldNil())
+val _last_serial = ref<int>(0)
+
+fun _held_free {count:nat} .<count>. (held: held_changes(count)): void =
+  case+ held of
+  | ~HeldNil() => ()
+  | ~HeldCons(record, _, _, _, batch, _, rest) => let
+      val () = stored_record_free(record)
+      val () = $A.free<byte>(batch)
+    in _held_free(rest) end
+
+fn _held_take (): [count:nat] held_changes(count) = let
+  var taken: [count:nat] held_changes(count) = HeldNil()
+  val () = ref_exch_elt<[count:nat] held_changes(count)>(_held_changes, taken)
+in taken end
+
+fn _held_put {count:nat} (held: held_changes(count)): void = let
+  var previous: [count:nat] held_changes(count) = held
+  val () = ref_exch_elt<[count:nat] held_changes(count)>(_held_changes, previous)
+in _held_free(previous) end
+
+fn _record_copy (record: !stored_record): stored_record =
+  case+ record of
+  | SettingsStored() => SettingsStored()
+  | DictionariesStored() => DictionariesStored()
+  | SyncStoreStored() => SyncStoreStored()
+  | LastSyncStored() => LastSyncStored()
+  | AnnotationsStored(id_high, id_low) => AnnotationsStored(id_high, id_low)
+  | UnimportedStored(id_high, id_low) => UnimportedStored(id_high, id_low)
+
+fn _same_record (record: !stored_record, other: !stored_record): bool =
+  case+ record of
+  | SettingsStored() => (case+ other of SettingsStored() => true | _ => false)
+  | DictionariesStored() => (case+ other of DictionariesStored() => true | _ => false)
+  | SyncStoreStored() => (case+ other of SyncStoreStored() => true | _ => false)
+  | LastSyncStored() => (case+ other of LastSyncStored() => true | _ => false)
+  | AnnotationsStored(id_high, id_low) => (case+ other of
+    | AnnotationsStored(other_high, other_low) => if id_high = other_high then id_low = other_low else false
+    | _ => false)
+  | UnimportedStored(id_high, id_low) => (case+ other of
+    | UnimportedStored(other_high, other_low) => if id_high = other_high then id_low = other_low else false
+    | _ => false)
+
+(* Whether a change of a record takes the place of an earlier one of it: a put of what it puts, a delete of every one *)
+fn _takes_place_of (later: change_reach, earlier: change_reach): bool =
+  case+ later of
+  | RecordDeleted() => true
+  | RecordPut() => (case+ earlier of BesidePut() => false | RecordPut() => true | RecordDeleted() => true)
+  | BesidePut() => (case+ earlier of BesidePut() => true | RecordPut() => false | RecordDeleted() => false)
+
+(* held, without the changes of record whose place one of this reach takes *)
+fun _held_without {count:nat} .<count>. (held: held_changes(count), record: !stored_record, reach: change_reach): [left:nat] held_changes(left) =
+  case+ held of
+  | ~HeldNil() => HeldNil()
+  | ~HeldCons(other, other_reach, serial, answer, batch, size, rest) =>
+    if (if _same_record(record, other) then _takes_place_of(reach, other_reach) else false) then let
+      val () = stored_record_free(other)
+      val () = $A.free<byte>(batch)
+    in _held_without(rest, record, reach) end
+    else HeldCons(other, other_reach, serial, answer, batch, size, _held_without(rest, record, reach))
+
+(* A change about to be sent, held until it is answered: its serial *)
+fn _change_hold {l:agz}{size:pos | size <= BATCH_MOST}
+  (record: !stored_record, reach: change_reach, batch: $A.arr(byte, l, size), size: int size): @(int, [sent:agz] $A.arr(byte, sent, size)) = let
+  val serial = !_last_serial + 1
+  val () = !_last_serial := serial
+  val copy = $A.alloc<byte>(size)
+  val @(batch_frozen, batch_bytes) = $A.freeze<byte>(batch)
+  val () = $A.write_borrow(copy, 0, batch_bytes, size)
+  val () = $A.drop<byte>(batch_frozen, batch_bytes)
+  val held = _held_without(_held_take(), record, reach)
+  val () = _held_put(HeldCons(_record_copy(record), reach, serial, AnswerAwaited(), copy, size, held))
+in @(serial, $A.thaw<byte>(batch_frozen)) end
+
+(* The change sent with this serial is made, or left to a newer form: held no more. One whose place was taken is not there *)
+fun _held_settled {count:nat} .<count>. (held: held_changes(count), settled: int): [left:nat] held_changes(left) =
+  case+ held of
+  | ~HeldNil() => HeldNil()
+  | ~HeldCons(record, reach, serial, answer, batch, size, rest) =>
+    if serial = settled then let
+      val () = stored_record_free(record)
+      val () = $A.free<byte>(batch)
+    in rest end
+    else HeldCons(record, reach, serial, answer, batch, size, _held_settled(rest, settled))
+
+(* The change sent with this serial was not kept: to be sent again, if no later one took its place *)
+fun _held_not_kept {count:nat} .<count>. (held: held_changes(count), not_kept: int): held_changes(count) =
+  case+ held of
+  | ~HeldNil() => HeldNil()
+  | ~HeldCons(record, reach, serial, answer, batch, size, rest) =>
+    if serial = not_kept then HeldCons(record, reach, serial, NotKept(), batch, size, rest)
+    else HeldCons(record, reach, serial, answer, batch, size, _held_not_kept(rest, not_kept))
+
 (* The batch written in the transaction that finds no later form under record's key of names (keyword: kv-update). An update that
    read the key and wrote nothing found a later form there: _decide_change keeps nothing else *)
-fn _change_unless_newer {l:agz}{size:pos}
-  (record: stored_record, batch: $A.arr(byte, l, size), size: int size): $P.promise(record_change, $P.Chained) = let
+fn _change_unless_newer {l:agz}{size:pos | size <= BATCH_MOST}
+  (record: stored_record, reach: change_reach, batch: $A.arr(byte, l, size), size: int size): $P.promise(record_change, $P.Chained) = let
+  val @(serial, batch) = _change_hold(record, reach, batch, size)
   val kind = _kind_of(record)
   val head = _head_of(record)
   val @(key, key_len) = _key_of(named_key_text(record), record)
@@ -278,10 +393,21 @@ fn _change_unless_newer {l:agz}{size:pos}
 in
   $P.and_then<$KU.kv_updated><record_change>(updating, llam(updated) =>
     case+ updated of
-    | ~$KU.KvUpdated() => $P.ret<record_change>(RecordChanged())
-    | ~$KU.KvKeptAsRead() => let val () = newer_form_said(kind) in $P.ret<record_change>(RecordLeftToNewer()) end
-    | ~$KU.KvUpdateUnreadable(cause) => let val () = $KV.kv_cause_free(cause) in $P.ret<record_change>(RecordNotChanged()) end
-    | ~$KU.KvNotUpdated(stored) => let val () = kv_stored_free(stored) in $P.ret<record_change>(RecordNotChanged()) end)
+    | ~$KU.KvUpdated() => let
+        val () = _held_put(_held_settled(_held_take(), serial))
+      in $P.ret<record_change>(RecordChanged()) end
+    | ~$KU.KvKeptAsRead() => let
+        val () = _held_put(_held_settled(_held_take(), serial))
+        val () = newer_form_said(kind)
+      in $P.ret<record_change>(RecordLeftToNewer()) end
+    | ~$KU.KvUpdateUnreadable(cause) => let
+        val () = _held_put(_held_not_kept(_held_take(), serial))
+        val () = $KV.kv_cause_free(cause)
+      in $P.ret<record_change>(RecordNotChanged()) end
+    | ~$KU.KvNotUpdated(stored) => let
+        val () = _held_put(_held_not_kept(_held_take(), serial))
+        val () = kv_stored_free(stored)
+      in $P.ret<record_change>(RecordNotChanged()) end)
 end
 
 (* The end of a change nothing waits for: one that was not kept is said, as kv_save_checked says it *)
@@ -292,6 +418,23 @@ implement record_change_end (changing) = $P.finish<record_change>(changing, llam
   | RecordChanged() => ()
   | RecordLeftToNewer() => ()
   | RecordNotChanged() => save_failed())
+
+(* Sends again each of held that was not kept; one still awaited stays held *)
+fun _unkept_send {count:nat} .<count>. (held: held_changes(count)): void =
+  case+ held of
+  | ~HeldNil() => ()
+  | ~HeldCons(record, reach, serial, answer, batch, size, rest) => let
+      val () = _unkept_send(rest)
+    in
+      case+ answer of
+      | NotKept() => record_change_end(_change_unless_newer(record, reach, batch, size))
+      | AnswerAwaited() => _held_put(HeldCons(record, reach, serial, answer, batch, size, _held_take()))
+    end
+
+(* The changes of the records of two keys that were not kept, sent again (keyword: unkept change) *)
+#pub fn unkept_changes_send (): void
+
+implement unkept_changes_send () = _unkept_send(_held_take())
 
 (* value put under key, as a batch of one operation *)
 fn _put_batch {key_l,value_l:agz}{key_len:nat | key_len <= KEY_MOST}{value_len:pos | value_len <= 1048000}
@@ -312,7 +455,7 @@ in batch end
 implement stored_record_save (record, value, value_len) = let
   val @(key, key_len) = _key_of(named_key_text(record), record)
   val batch = _put_batch(key, key_len, value, value_len)
-in _change_unless_newer(record, batch, 7 + key_len + value_len) end
+in _change_unless_newer(record, RecordPut(), batch, 7 + key_len + value_len) end
 
 (* The same, for a save nothing waits for *)
 #pub fn stored_record_put {value_l:agz}{value_len:pos | value_len <= 1048000}
@@ -327,7 +470,7 @@ implement stored_record_put (record, value, value_len) = record_change_end(store
 
 implement stored_beside_put (record, key, value, value_len) = let
   val batch = _put_batch(key, 15, value, value_len)
-in record_change_end(_change_unless_newer(record, batch, 22 + value_len)) end
+in record_change_end(_change_unless_newer(record, BesidePut(), batch, 22 + value_len)) end
 
 (* The record deleted in both its forms, for one left would be read in place of the other, unless a later form is there,
    which is then left with the one of before names beside it *)
@@ -340,6 +483,6 @@ implement stored_record_delete (record) = let
   val batch = $A.alloc<byte>(size)
   val () = _operation_put(batch, 0, 2, numbered_key, numbered_len)
   val () = _operation_put(batch, 3 + numbered_len, 2, named_key, named_len)
-in _change_unless_newer(record, batch, size) end
+in _change_unless_newer(record, RecordDeleted(), batch, size) end
 
 end (* #target wasm *)
