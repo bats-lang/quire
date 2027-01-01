@@ -277,7 +277,7 @@ async function trashEmptiedUnsaved(page) {
 }
 
 test('the files of a dictionary whose Empty Trash was not kept are deleted when it is sent again (#1670)', async ({ page }, testInfo) => {
-  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, with a journal');
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
   await trashEmptiedUnsaved(page);
   // a save of the library
   await bookMenu(page, 'Beside Dictionaries');
@@ -289,7 +289,7 @@ test('the files of a dictionary whose Empty Trash was not kept are deleted when 
 });
 
 test('the files of a dictionary whose Empty Trash was not kept are deleted when a later list is kept in its place (#1670)', async ({ page }, testInfo) => {
-  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, with a journal');
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
   const emptied = await trashEmptiedUnsaved(page);
   await importDictionary(page, french, 'fr');
   await expect.poll(async () => (await dictionaryKeys(page)).filter(key => emptied.includes(key))).toEqual([]);

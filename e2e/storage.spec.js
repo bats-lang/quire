@@ -337,7 +337,7 @@ async function hiddenAndReopened(page, title) {
 }
 
 test('a setting not kept is sent again at the next save (#1670)', async ({ page }, testInfo) => {
-  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, with a journal');
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
   await start(page);
   await readBook(page, { title: 'Set Once', author: 'Storage Tests', rawChapters: chapters(1) });
   await savesNotKept(page, () => setSizes(page, ['28']));
@@ -346,7 +346,7 @@ test('a setting not kept is sent again at the next save (#1670)', async ({ page 
 });
 
 test('the later of two settings not kept is the one sent again (#1670)', async ({ page }, testInfo) => {
-  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, with a journal');
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
   await start(page);
   await readBook(page, { title: 'Set Twice', author: 'Storage Tests', rawChapters: chapters(1) });
   await savesNotKept(page, () => setSizes(page, ['28', '24']));
@@ -355,7 +355,7 @@ test('the later of two settings not kept is the one sent again (#1670)', async (
 });
 
 test('a highlight not kept is sent again at the next save (#1670)', async ({ page }, testInfo) => {
-  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, with a journal');
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
   await start(page);
   await readBook(page, { title: 'Marked Once', author: 'Storage Tests', rawChapters: chapters(2) });
   await savesNotKept(page, async () => {

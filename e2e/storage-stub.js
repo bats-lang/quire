@@ -206,14 +206,20 @@ export async function libraryReadLetGo(page) {
   }), 'the library was still being read').toBe(true);
 }
 
-/** In the app (a browser's store has no journal), what change does is not kept, for the store's journal holds what no replay
-    can read, and the banner says so; the saves after it are kept */
+/** In the app, what change does is not kept, for the device refuses every write, rename and delete of the store's files (its
+    journal, a key's own file), and the banner says so; the saves after it are kept */
 export async function savesNotKept(page, change) {
-  const journal = { path: 'store/journal.batch', directory: 'DATA' };
   await writesDone(page);
-  await page.evaluate(journal => window.__deviceFilesDirect.writeFile({ ...journal, data: btoa('xyz') }), journal);
+  await page.evaluate(() => {
+    const files = window.Capacitor.Plugins.Filesystem;
+    const kept = { writeFile: files.writeFile, rename: files.rename, deleteFile: files.deleteFile };
+    const ofStore = path => String(path).startsWith('store/');
+    for (const [name, call] of Object.entries(kept)) files[name] = options =>
+      (ofStore(options.path ?? options.from) ? Promise.reject(new Error('No space left on device')) : call.call(files, options));
+    window.__savesKeptAgain = () => Object.assign(files, kept);
+  });
   await change();
   await expect(page.getByRole('alert')).toContainText('Quire could not save your changes');
   await writesDone(page);
-  await page.evaluate(journal => window.__deviceFilesDirect.deleteFile(journal), journal);
+  await page.evaluate(() => window.__savesKeptAgain());
 }
