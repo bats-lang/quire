@@ -6,12 +6,11 @@
 // token for the device's account, Filesystem keeps files in a map), and
 // Google Drive's API is a mock routed in each (no real network).
 
-import { basename } from 'node:path';
 import { test, expect, clientsServed } from './fixtures.js';
 import {
   epubFile, importFiles, openBook, place, toLibrary, chapters, dialog,
-  librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, restoreOfferDeclined, importInput, cards, card,
-  openShelf, shelfBack, shelfTitle, reload,
+  librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, restoreOfferDeclined, importInput, cards, card, bookPage,
+  openShelf, shelfBack, shelfTitle, reload, pageShown,
 } from './helpers.js';
 import { drive, CLIENT, SCOPE, capacitorPlayed, identityServicesPlayed, readHeld } from './sync-stores.js';
 
@@ -516,16 +515,19 @@ test('numbers a sync keeps for a book while its import reads the kept ones are t
   await b.context.close();
 });
 
-test('a book whose cell another import takes while its kept numbers are read was not finished being read', async ({ browser }) => {
-  const file = epubFile(book);
-  const another = epubFile({ title: 'Another Book', author: 'Sync Tests', chapters: 2, rawChapters: chapters(2) });
+/** A device whose backup holds the numbers of the book of file, so its import reads them: the read is held once armed */
+async function deviceKeepingNumbers(browser, file) {
   const a = await device(browser, null);
   await importFiles(a.page, [file], 1);
   await openBook(a.page, 'Shared Book');
   await nextChapter(a.page, 2);
   await toLibrary(a.page);
   await hide(a.page);
-  await expect.poll(() => a.files.has('backup/quire-sync.json')).toBe(true);
+  // the file is there from the import on: waited for with the place read to
+  await expect.poll(() => {
+    const data = a.files.get('backup/quire-sync.json');
+    return data && JSON.parse(Buffer.from(data, 'base64').toString()).books[0]?.chapter;
+  }).toBe(1);
   const files = [...a.files.entries()];
   await a.context.close();
   const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
@@ -533,19 +535,78 @@ test('a book whose cell another import takes while its kept numbers are read was
   const b = await device(browser, null, { files, held });
   await restoreOfferDeclined(b.page);
   await expect.poll(() => [...b.files.keys()].some(kept)).toBe(true);
-  // the import's read of the numbers held, and another import begun:
-  // the book cell is the other book's when the read answers
-  held.armed = true;
+  return { ...b, held };
+}
+
+const anotherBook = () => epubFile({ title: 'Another Book', author: 'Sync Tests', chapters: 2, rawChapters: chapters(2, 20, 'Other') });
+
+/** Picks file and waits until the app has been given its bytes. The app reads a picked file twice (its own copy and the
+    outside one), and its handler of each read is set before this one, so it has run when this one counts */
+async function pickedAndRead(page, file) {
+  await page.evaluate(() => {
+    window.pickedReads = 0;
+    const read = FileReader.prototype.readAsArrayBuffer;
+    FileReader.prototype.readAsArrayBuffer = function (blob) {
+      this.addEventListener('load', () => { window.pickedReads += 1; });
+      return read.call(this, blob);
+    };
+  });
+  await importInput(page).setInputFiles([file]);
+  await expect.poll(() => page.evaluate(() => window.pickedReads)).toBe(2);
+}
+
+test('a book picked while another import is being read is in the library with it', async ({ browser }) => {
+  const file = epubFile(book);
+  const b = await deviceKeepingNumbers(browser, file);
+  // held, not timed: the first import waits for its read of the kept numbers when the second is picked (quire#1531)
+  b.held.armed = true;
   await importInput(b.page).setInputFiles([file]);
+  await b.held.asked;
+  await pickedAndRead(b.page, anotherBook());
+  b.held.release();
+  await expect(cards(b.page)).toHaveCount(2);
+  await expect(card(b.page, 'Shared Book')).toHaveCount(1);
+  await expect(card(b.page, 'Another Book')).toHaveCount(1);
+  await expect(b.page.getByRole('alert')).toBeHidden();
+  expect(unexpected(b)).toEqual([]);
+  await b.context.close();
+});
+
+test('a book picked while a handed-over file is being read is in the library with it, and the handed-over one opens', async ({ browser }) => {
+  const file = epubFile(book);
+  const b = await deviceKeepingNumbers(browser, file);
+  await b.page.route('**/_capacitor_file_/handed', r => r.fulfill({ path: file, contentType: 'application/octet-stream' }));
+  b.held.armed = true;
+  await b.page.evaluate(() => globalThis.batsNative.deliverFile('/_capacitor_file_/handed', 'handed.epub'));
+  await b.held.asked;
+  await pickedAndRead(b.page, anotherBook());
+  b.held.release();
+  await expect.poll(async () => (await place(b.page)).ch).toBe(2);
+  await expect(bookPage(b.page)).toContainText('Para 2.');
+  await toLibrary(b.page);
+  await expect(cards(b.page)).toHaveCount(2);
+  await expect(card(b.page, 'Another Book')).toHaveCount(1);
+  expect(unexpected(b)).toEqual([]);
+  await b.context.close();
+});
+
+test('a book whose cell a book opened takes while its kept numbers are read was not finished being read', async ({ browser }) => {
+  const held = readHeld(path => /^outside\/b[0-9a-f]{14}$/.test(path));
+  const b = await device(browser, null, { held });
+  await importFiles(b.page, [anotherBook(), epubFile({ title: 'Last Book', author: 'Sync Tests', chapters: 2, rawChapters: chapters(2, 20, 'Last') })], 2);
+  // the app's files are read one after another: the opening's last read is held, so the import's read of the kept numbers
+  // waits behind it, and the book opened takes the cell before that read answers
+  held.armed = true;
+  await card(b.page, 'Another Book').click();
   await held.asked;
-  await importInput(b.page).setInputFiles([another]);
-  // its name is written in the step that begins it, which puts its file
-  // in the book cell: shown, the cell is the other book's
-  await expect(b.page.locator('#import-count')).toHaveText(basename(another));
+  await pickedAndRead(b.page, epubFile(book));
   held.release();
   await expect(b.page.getByRole('alert')).toContainText('was not finished being read');
-  await expect(cards(b.page)).toHaveCount(1);
-  await expect(card(b.page, 'Another Book')).toHaveCount(1);
+  await pageShown(b.page);
+  await expect(bookPage(b.page)).toContainText('Other 1.');
+  await toLibrary(b.page);
+  await expect(cards(b.page)).toHaveCount(2);
+  await expect(card(b.page, 'Shared Book')).toHaveCount(0);
   await b.context.close();
 });
 

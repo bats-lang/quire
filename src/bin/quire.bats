@@ -3757,10 +3757,12 @@ fun _external_wait {rounds:nat} .<rounds>. (pf: LIBRARY_READ() | rounds: int rou
   if rounds <= 0 then ()
   else $P.finish<import_outcome>($P.and_then<$BE.external><import_outcome>($BE.external_next(), llam(handed) => let
       val () = !_intent_phase := IntentImporting()
-    in _intent_import(handed, OPENING_WAITS) end), llam(outcome) => let
-      (* its failures are already reported *)
-      val () = _intent_settled(outcome, !_intent_was_reading, !_intent_previous)
-    in _external_wait(pf | rounds - 1) end)
+    in _intent_import(handed, OPENING_WAITS) end), llam(outcome) =>
+      (* its book is opened once no import needs the book cell (keyword: import-turn) *)
+      $P.finish<int>(imports_rested(), llam(_) => let
+        (* its failures are already reported *)
+        val () = _intent_settled(outcome, !_intent_was_reading, !_intent_previous)
+      in _external_wait(pf | rounds - 1) end))
 
 (* The library could not be read: each file handed over is kept, not
    added, and the banner says so *)
