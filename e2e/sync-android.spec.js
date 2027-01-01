@@ -3,10 +3,10 @@
 // store chosen, the app keeps the file for Android's Auto Backup, which
 // a reinstall gives back. Each browser context is a device running the
 // app: its Capacitor is played by an init script (GoogleSignIn gives a
-// token for the device's account, Filesystem keeps files in a map), and
+// token for the device's account; its files are fixtures.js's), and
 // Google Drive's API is a mock routed in each (no real network).
 
-import { test, expect, clientsServed } from './fixtures.js';
+import { test, expect, clientsServed, deviceFilesPlayed, deviceFilesGivenBack, deviceEntries, deviceFile } from './fixtures.js';
 import {
   epubFile, importFiles, openBook, place, toLibrary, chapters, dialog,
   librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown, restoreOfferDeclined, importInput, cards, card, bookPage,
@@ -15,10 +15,13 @@ import {
 import { drive, CLIENT, SCOPE, capacitorPlayed, identityServicesPlayed, readHeld } from './sync-stores.js';
 
 /** A device running the app: Capacitor played, Drive routed, and the
-    build's client (none when client is null) */
-async function device(browser, server, { mode = 'consent', files = [], client = CLIENT, held = null, writing = null } = {}) {
+    build's client (none when client is null). files are those of the
+    app before a reinstall, and beforeStart is given the page before it loads */
+async function device(browser, server, { mode = 'consent', files = [], client = CLIENT, beforeStart = async () => {} } = {}) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
-  const { files: kept, google } = await capacitorPlayed(context, { mode, token: server ? server.token : 'token-1', files, held, writing });
+  const { google } = await capacitorPlayed(context, { mode, token: server ? server.token : 'token-1' });
+  await deviceFilesPlayed(context);
+  await deviceFilesGivenBack(context, files);
   if (server) await context.route('https://www.googleapis.com/**', server.handle);
   if (server) await context.route('https://oauth2.googleapis.com/revoke', server.revoke);
   await clientsServed(context, client ? { googleWebClient: client } : {});
@@ -26,10 +29,24 @@ async function device(browser, server, { mode = 'consent', files = [], client = 
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  await beforeStart(page);
   await page.goto('/');
   await expect(libraryShown(page)).toBeVisible();
-  return { context, page, errors, files: kept, google };
+  return { context, page, errors, google };
 }
+
+/** The file Auto Backup keeps, and the numbers a sync keeps for a book not imported yet, in the device's files */
+const SYNC_FILE = /^backup\/quire-sync\.json$/;
+const KEPT_NUMBERS = /^store\/o[0-9a-f]{14}$/;
+
+/** The sync file the device keeps for Auto Backup, parsed (null: none yet) */
+async function backedUp(page) {
+  const data = await deviceFile(page, 'backup/quire-sync.json');
+  return data ? JSON.parse(Buffer.from(data, 'base64').toString()) : null;
+}
+
+/** Whether a sync has kept a book's numbers for its import */
+const numbersKept = async page => (await deviceEntries(page)).some(([path]) => KEPT_NUMBERS.test(path));
 
 /** A device's errors, but a Drive answer the test made fail, which the
     browser logs */
@@ -131,10 +148,9 @@ async function reopened(page) {
 
 // held, not timed: a chain's read is held, so what is asked of the page after the reload's wait is answered first only if the reload waits for the chain (quire#1523)
 for (const [where, opened] of [
-  ['a context of its own', async (browser, context, held) => (await device(browser, null, { client: null, held })).page],
-  // the context fixture has a device of its own (fixtures.js's deviceFiles), which the app does not use here
-  ["the test's own context, which has the fixtures' device too", async (browser, context, held) => {
-    await capacitorPlayed(context, { mode: 'cancel', held });
+  ['a context of its own', async browser => (await device(browser, null, { client: null })).page],
+  ["the test's own context, which the fixture gives its device", async (browser, context) => {
+    await capacitorPlayed(context, { mode: 'cancel' });
     const page = await context.newPage();
     await page.goto('/');
     await expect(libraryShown(page)).toBeVisible();
@@ -142,9 +158,8 @@ for (const [where, opened] of [
   }],
 ]) {
   test(`a reload waits for the calls of the device's files that are open, and those after them, in ${where}`, async ({ browser, context }) => {
-    const held = readHeld(path => path === 'chain/0');
-    const page = await opened(browser, context, held);
-    held.armed = true;
+    const page = await opened(browser, context);
+    const held = await readHeld(page, /^chain\/0$/);
     await page.evaluate(() => {
       const fs = window.Capacitor.Plugins.Filesystem, directory = 'DATA';
       // no database to wait for: what the reload waits for is the files alone
@@ -154,7 +169,7 @@ for (const [where, opened] of [
         for (let link = 1; link <= 100; link++) await write(`chain/${link}`);
       });
     });
-    await held.asked;
+    await held.asked();
     // the page's own reload, once asked, is held until the read is let go, so the page still answers
     let asked = false;
     const own = page.reload.bind(page), letGo = Promise.withResolvers();
@@ -164,7 +179,7 @@ for (const [where, opened] of [
     await page.evaluate(() => new Promise(resolve => { const { port1, port2 } = new MessageChannel(); port1.onmessage = () => resolve(); port2.postMessage(null); }));
     await page.evaluate(() => {});
     expect(asked, 'the page is reloaded with a call of the device open').toBe(false);
-    held.release();
+    await held.release();
     letGo.resolve();
     await done;
     expect(await page.evaluate(async () => (await window.Capacitor.Plugins.Filesystem.readdir({ path: 'chain', directory: 'DATA' })).files.length)).toBe(101);
@@ -373,34 +388,28 @@ test('with no store chosen, the app keeps the file for Auto Backup, and a reinst
   // the app put in the background: the file written where Auto Backup
   // keeps it, and nothing asked of Google
   await hide(a.page);
-  const backedUp = () => {
-    const data = a.files.get('backup/quire-sync.json');
-    return data ? JSON.parse(Buffer.from(data, 'base64').toString()) : null;
-  };
   // (opening the book synced too, at its start: the file is the merge
   // as last written)
-  await expect.poll(async () => (((await backedUp()) || { books: [] }).books[0] || {}).chapter).toBe(2);
-  expect((await backedUp()).books).toEqual([expect.objectContaining({ title: 'Shared Book' })]);
+  await expect.poll(async () => (((await backedUp(a.page)) || { books: [] }).books[0] || {}).chapter).toBe(2);
+  expect((await backedUp(a.page)).books).toEqual([expect.objectContaining({ title: 'Shared Book' })]);
   expect(a.google.calls).toEqual([]);
   // Sync stays off
   await librarySettings(a.page);
   await expect(row(a.page)).toHaveText('Off');
-  const files = [...a.files.entries()];
+  const files = await deviceEntries(a.page);
   await a.context.close();
   // reinstalled: Auto Backup gave the file back; the book, imported
   // again, opens at its place
-  const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
-  const held = readHeld(kept);
-  const b = await device(browser, null, { files, held });
+  const b = await device(browser, null, { files });
   // declined, the sync's merge alone brings the place back: the start's
   // sync keeps the book's numbers for its import
   await restoreOfferDeclined(b.page);
-  await expect.poll(() => [...b.files.keys()].some(kept)).toBe(true);
+  await expect.poll(() => numbersKept(b.page)).toBe(true);
   // the import reads them, and until they are taken the book is not
   // shown to be opened at its start (quire#1474)
-  held.armed = true;
+  const held = await readHeld(b.page, KEPT_NUMBERS);
   await importInput(b.page).setInputFiles([file]);
-  await held.asked;
+  await held.asked();
   await expect(cards(b.page)).toHaveCount(0);
   // nor does another drawing of the library show it: leaving a shelf's
   // screen draws it again
@@ -408,7 +417,7 @@ test('with no store chosen, the app keeps the file for Auto Backup, and a reinst
   await shelfBack(b.page).click();
   await expect(shelfTitle(b.page)).toBeHidden();
   await expect(cards(b.page)).toHaveCount(0);
-  held.release();
+  await held.release();
   await expect(cards(b.page)).toHaveCount(1);
   await openBook(b.page, 'Shared Book');
   await expect.poll(async () => (await place(b.page)).ch).toBe(3);
@@ -427,29 +436,23 @@ test('the numbers a sync keeps for a book while its import asks about it are the
   await nextChapter(a.page, 3);
   await toLibrary(a.page);
   await hide(a.page);
-  const backedUp = () => {
-    const data = a.files.get('backup/quire-sync.json');
-    return data ? JSON.parse(Buffer.from(data, 'base64').toString()) : null;
-  };
-  await expect.poll(async () => (((await backedUp()) || { books: [] }).books[0] || {}).chapter).toBe(2);
-  const files = [...a.files.entries()];
+  await expect.poll(async () => (((await backedUp(a.page)) || { books: [] }).books[0] || {}).chapter).toBe(2);
+  const files = await deviceEntries(a.page);
   await a.context.close();
   // reinstalled: the start's sync reads the file Auto Backup gave back
   // (after the read that looks for a loss) and is held there
-  const synced = readHeld(path => path === 'backup/quire-sync.json', 1);
-  synced.armed = true;
-  const b = await device(browser, null, { files, held: synced });
+  let synced;
+  const b = await device(browser, null, { files, beforeStart: async page => { synced = await readHeld(page, SYNC_FILE, { skip: 1, fromStart: true }); } });
   await restoreOfferDeclined(b.page);
-  await synced.asked;
+  await synced.asked();
   await importFiles(b.page, [corrected], 1);
   await importInput(b.page).setInputFiles([file]);
   const ask = dialog(b.page, 'Newer file of a book?');
   await expect(ask).toBeVisible();
   // while the reader is asked, the sync keeps the book's numbers for its
   // import; the book added then is added with them (quire#1474)
-  synced.release();
-  const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
-  await expect.poll(() => [...b.files.keys()].some(kept)).toBe(true);
+  await synced.release();
+  await expect.poll(() => numbersKept(b.page)).toBe(true);
   await ask.getByRole('button', { name: 'Add as new book', exact: true }).click();
   await expect(ask).toBeHidden();
   await expect(cards(b.page)).toHaveCount(2);
@@ -469,45 +472,37 @@ test('numbers a sync keeps for a book while its import reads the kept ones are t
   await nextChapter(a.page, 3);
   await toLibrary(a.page);
   await hide(a.page);
-  const backedUp = () => {
-    const data = a.files.get('backup/quire-sync.json');
-    return data ? JSON.parse(Buffer.from(data, 'base64').toString()) : null;
-  };
-  await expect.poll(async () => (((await backedUp()) || { books: [] }).books[0] || {}).chapter).toBe(2);
-  const files = [...a.files.entries()];
+  await expect.poll(async () => (((await backedUp(a.page)) || { books: [] }).books[0] || {}).chapter).toBe(2);
+  const files = await deviceEntries(a.page);
   // the book read further on: the file Auto Backup keeps a little later
   await openBook(a.page, 'Shared Book');
   await nextChapter(a.page, 4);
   await toLibrary(a.page);
   await hide(a.page);
-  await expect.poll(async () => (((await backedUp()) || { books: [] }).books[0] || {}).chapter).toBe(3);
-  const later = a.files.get('backup/quire-sync.json');
+  await expect.poll(async () => (((await backedUp(a.page)) || { books: [] }).books[0] || {}).chapter).toBe(3);
+  const later = await deviceFile(a.page, 'backup/quire-sync.json');
   await a.context.close();
   // reinstalled with the earlier file: the start's sync keeps the
   // book's numbers (chapter 3) for its import, and ends (the one place a
   // sync keeps its state)
-  const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
-  const held = readHeld(kept);
-  const writing = readHeld(path => path === 'backup/quire-sync.json');
-  const b = await device(browser, null, { files, held, writing });
+  const b = await device(browser, null, { files });
   await restoreOfferDeclined(b.page);
-  await expect.poll(() => [...b.files.keys()].some(kept)).toBe(true);
-  await expect.poll(() => b.files.has('store/sync-state')).toBe(true);
+  await expect.poll(() => numbersKept(b.page)).toBe(true);
+  await expect.poll(() => deviceFile(b.page, 'store/sync-state')).toBeDefined();
   // the later file given back, and a sync run: held as it writes its
   // merge, before it keeps the newer numbers (chapter 4)
-  b.files.set('backup/quire-sync.json', later);
-  writing.armed = true;
+  await b.page.evaluate(data => window.__deviceFilesDirect.writeFile({ path: 'backup/quire-sync.json', data }), later);
+  const writing = await readHeld(b.page, SYNC_FILE, { write: true });
   await hide(b.page);
-  await writing.asked;
+  await writing.asked();
   // the import's read of the kept numbers held; the sync keeps the newer
   // ones while that read is pending, and the import takes those
   // (quire#1474)
-  held.armed = true;
+  const held = await readHeld(b.page, KEPT_NUMBERS);
   await importInput(b.page).setInputFiles([file]);
-  await held.asked;
-  writing.release();
-  await writing.answered;
-  held.release();
+  await held.asked();
+  await writing.release();
+  await held.release();
   await expect(cards(b.page)).toHaveCount(1);
   await openBook(b.page, 'Shared Book');
   await expect.poll(async () => (await place(b.page)).ch).toBe(4);
@@ -515,7 +510,7 @@ test('numbers a sync keeps for a book while its import reads the kept ones are t
   await b.context.close();
 });
 
-/** A device whose backup holds the numbers of the book of file, so its import reads them: the read is held once armed */
+/** A device whose backup holds the numbers of the book of file, so its import reads them */
 async function deviceKeepingNumbers(browser, file) {
   const a = await device(browser, null);
   await importFiles(a.page, [file], 1);
@@ -524,18 +519,13 @@ async function deviceKeepingNumbers(browser, file) {
   await toLibrary(a.page);
   await hide(a.page);
   // the file is there from the import on: waited for with the place read to
-  await expect.poll(() => {
-    const data = a.files.get('backup/quire-sync.json');
-    return data && JSON.parse(Buffer.from(data, 'base64').toString()).books[0]?.chapter;
-  }).toBe(1);
-  const files = [...a.files.entries()];
+  await expect.poll(async () => (await backedUp(a.page))?.books[0]?.chapter).toBe(1);
+  const files = await deviceEntries(a.page);
   await a.context.close();
-  const kept = path => /^store\/o[0-9a-f]{14}$/.test(path);
-  const held = readHeld(kept);
-  const b = await device(browser, null, { files, held });
+  const b = await device(browser, null, { files });
   await restoreOfferDeclined(b.page);
-  await expect.poll(() => [...b.files.keys()].some(kept)).toBe(true);
-  return { ...b, held };
+  await expect.poll(() => numbersKept(b.page)).toBe(true);
+  return b;
 }
 
 const anotherBook = () => epubFile({ title: 'Another Book', author: 'Sync Tests', chapters: 2, rawChapters: chapters(2, 20, 'Other') });
@@ -559,11 +549,11 @@ test('a book picked while another import is being read is in the library with it
   const file = epubFile(book);
   const b = await deviceKeepingNumbers(browser, file);
   // held, not timed: the first import waits for its read of the kept numbers when the second is picked (quire#1531)
-  b.held.armed = true;
+  const held = await readHeld(b.page, KEPT_NUMBERS);
   await importInput(b.page).setInputFiles([file]);
-  await b.held.asked;
+  await held.asked();
   await pickedAndRead(b.page, anotherBook());
-  b.held.release();
+  await held.release();
   await expect(cards(b.page)).toHaveCount(2);
   await expect(card(b.page, 'Shared Book')).toHaveCount(1);
   await expect(card(b.page, 'Another Book')).toHaveCount(1);
@@ -576,11 +566,11 @@ test('a book picked while a handed-over file is being read is in the library wit
   const file = epubFile(book);
   const b = await deviceKeepingNumbers(browser, file);
   await b.page.route('**/_capacitor_file_/handed', r => r.fulfill({ path: file, contentType: 'application/octet-stream' }));
-  b.held.armed = true;
+  const held = await readHeld(b.page, KEPT_NUMBERS);
   await b.page.evaluate(() => globalThis.batsNative.deliverFile('/_capacitor_file_/handed', 'handed.epub'));
-  await b.held.asked;
+  await held.asked();
   await pickedAndRead(b.page, anotherBook());
-  b.held.release();
+  await held.release();
   await expect.poll(async () => (await place(b.page)).ch).toBe(2);
   await expect(bookPage(b.page)).toContainText('Para 2.');
   await toLibrary(b.page);
@@ -591,16 +581,15 @@ test('a book picked while a handed-over file is being read is in the library wit
 });
 
 test('a book whose cell a book opened takes while its kept numbers are read was not finished being read', async ({ browser }) => {
-  const held = readHeld(path => /^outside\/b[0-9a-f]{14}$/.test(path));
-  const b = await device(browser, null, { held });
+  const b = await device(browser, null);
   await importFiles(b.page, [anotherBook(), epubFile({ title: 'Last Book', author: 'Sync Tests', chapters: 2, rawChapters: chapters(2, 20, 'Last') })], 2);
   // the app's files are read one after another: the opening's last read is held, so the import's read of the kept numbers
   // waits behind it, and the book opened takes the cell before that read answers
-  held.armed = true;
+  const held = await readHeld(b.page, /^outside\/b[0-9a-f]{14}$/);
   await card(b.page, 'Another Book').click();
-  await held.asked;
+  await held.asked();
   await pickedAndRead(b.page, epubFile(book));
-  held.release();
+  await held.release();
   await expect(b.page.getByRole('alert')).toContainText('was not finished being read');
   await pageShown(b.page);
   await expect(bookPage(b.page)).toContainText('Other 1.');
