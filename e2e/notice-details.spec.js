@@ -127,7 +127,7 @@ test('a record of a newer Quire\'s form is offered with its details as a save le
   await readBook(page, { title: 'Notice Details', author: 'Detail Tests', rawChapters: chapters(2) });
   // written by another tab as this one is open
   const newer = [...new TextEncoder().encode('QSET3')];
-  await put(page, 'settings', newer);
+  await put(page, 'settings', newer, { appRuns: true });
   await openSettings(page);
   await page.getByRole('button', { name: 'Sepia theme', exact: true }).click();
   await expect(alert(page)).toContainText('Reopen Quire to get the newer one, or update it.');

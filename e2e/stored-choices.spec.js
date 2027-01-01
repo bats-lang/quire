@@ -9,7 +9,7 @@ import { test, expect } from './fixtures.js';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import {
-  start, rawFile, epubFile, importFiles, importInput, card, cards, openShelf, openBook, dialog, librarySettings, settingsButton, restoreInput, exportedBackup,
+  start, libraryShown, rawFile, epubFile, importFiles, importInput, card, cards, openShelf, openBook, dialog, librarySettings, settingsButton, restoreInput, exportedBackup,
   libraryMenu, menuItem, reload, bookMenu, emptyTrash, showChrome, openSettings,
 } from './helpers.js';
 import { store, put, syncEnded, reloadSettled } from './legacy-library.js';
@@ -46,13 +46,14 @@ const bytesOf = value => [...new TextEncoder().encode(JSON.stringify(value))];
 const alert = page => page.getByRole('alert');
 const restored = page => dialog(page, 'Backup restored');
 
-/** The app started with exactly the keys of a store */
+/** The app started with exactly the keys of a store, which it has read: the library is shown once they are */
 async function startWith(page, keys) {
   await start(page);
   await syncEnded(page);
   for (const key of Object.keys(await store(page))) await put(page, key, null);
   for (const [key, bytes] of Object.entries(keys)) await put(page, key, bytes);
   await reloadSettled(page);
+  await expect(libraryShown(page)).toBeVisible();
 }
 
 async function backup(page) {
@@ -565,15 +566,8 @@ test('a book whose names were lost with their group is on the shelf by default, 
   await expect.poll(async () => storedChoices((await store(page))[key])).toEqual({ ...NO_NUMBER, names: ['hidden', 'none', 'unset', 'unset'].flatMap(named) });
 });
 
-test('a book\'s annotations are written with the names of their kinds, once one is made', async ({ page }) => {
-  await startWith(page, old.store);
-  const [known] = old.backup.books.filter(book => book.annotations.length);
-  const content = { ...old.backup, settings: {}, books: [{ ...known, annotations: [{ ...known.annotations[1], style: 'orange', offset: 2 }] }] };
-  await restore(page, content);
-  await expect.poll(async () => (await store(page))[annotationsNamedKey]?.slice(0, 4)).toEqual(letters('QA4\n'));
-  const kept = await store(page);
-  expect(kept[annotationsKey], 'the record of before names is as it was').toEqual(old.store[annotationsKey]);
-  const record = kept[annotationsNamedKey];
+/** The kinds of the annotations in a "QA4" record, by their names */
+function annotationKinds(record) {
   const kinds = [];
   for (let at = 8 + 12 * record[4]; at < record.length;) {
     kinds.push(String.fromCharCode(...record.slice(at + 1, at + 1 + record[at])));
@@ -582,7 +576,19 @@ test('a book\'s annotations are written with the names of their kinds, once one 
     at += 2 + record[at] + 256 * record[at + 1];
     at += 1 + record[at];
   }
-  expect(kinds.sort()).toEqual(['bookmark', 'orange', 'orange', 'underline', 'yellow']);
+  return kinds.sort();
+}
+
+test('a book\'s annotations are written with the names of their kinds, once one is made', async ({ page }) => {
+  await startWith(page, old.store);
+  const [known] = old.backup.books.filter(book => book.annotations.length);
+  // a book's annotations in a backup are put in place of its own, so the one more comes with them
+  const more = { ...known.annotations[1], style: 'orange', offset: 2 };
+  await restore(page, { ...old.backup, settings: {}, books: [{ ...known, annotations: [...known.annotations, more] }] });
+  await expect.poll(async () => annotationKinds((await store(page))[annotationsNamedKey] ?? [])).toEqual(['bookmark', 'orange', 'orange', 'underline', 'yellow']);
+  const kept = await store(page);
+  expect(kept[annotationsNamedKey].slice(0, 4)).toEqual(letters('QA4\n'));
+  expect(kept[annotationsKey], 'the record of before names is as it was').toEqual(old.store[annotationsKey]);
 });
 
 test('the last sync and the sync file\'s shelves are written by name, the file of version 2', async ({ page }) => {
@@ -792,7 +798,7 @@ test('a book\'s annotations of names with a kind not known are said, and neither
 test('a book deleted takes its annotations of names and of numbers with it, and no other book\'s', async ({ page }) => {
   const id = idOf('In Trash');
   const byNames = annotationsByName(old.store[annotationsKey], number => KINDS[number]);
-  await startWith(page, { ...old.store, [annotationsNamedKey]: byNames, ['a' + id]: old.store[annotationsKey], ['annotations/' + id]: byNames });
+  await startUnmerged(page, { [annotationsNamedKey]: byNames, ['a' + id]: old.store[annotationsKey], ['annotations/' + id]: byNames });
   await emptyTrash(page);
   await expect.poll(async () => Object.keys(await store(page)).filter(key => key.endsWith(id) && /^a/.test(key))).toEqual([]);
   expect(Object.keys(await store(page)).filter(key => key.startsWith('annotations/'))).toEqual([annotationsNamedKey]);
@@ -935,7 +941,7 @@ test('a sync file of version 3 is neither merged nor written over', async ({ pag
 /** The keys put in the store under the app as it runs */
 async function writtenMeanwhile(page, keys) {
   await expect(alert(page), 'nothing is said before').toBeHidden();
-  for (const [key, bytes] of Object.entries(keys)) await put(page, key, bytes);
+  for (const [key, bytes] of Object.entries(keys)) await put(page, key, bytes, { appRuns: true });
 }
 
 /** The reader is told that a newer Quire's record is kept, and the store has these keys as they were given */

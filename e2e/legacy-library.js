@@ -175,17 +175,18 @@ export async function stopStore(page) {
 }
 
 /** Puts bytes under key (null: deletes the key), where the app keeps it; the app is stopped first (in the app, on the fixture's
-    device), so a spec starts it again after its changes */
-export async function put(page, key, bytes) {
+    device), so a spec starts it again after its changes. With appRuns it is not: the change is one another tab makes while this
+    one goes on, and what this one saves next meets it */
+export async function put(page, key, bytes, { appRuns = false } = {}) {
   if (await isApp(page)) {
-    await page.evaluate(async ({ path, bytes, dropSyncCopy }) => {
+    await page.evaluate(async ({ path, bytes, dropSyncCopy, appRuns }) => {
       // the writes the app has started are kept before it is stopped (deviceCalls of quiet.js, quire#1523)
       await window.__deviceFilesRested();
       const device = window.Capacitor.Plugins.Filesystem === window.__deviceFilesystem;
       // the fixture's device: the app is stopped first, as a store is changed behind an app that is not running (its sync as
       // the page hides at the reload that follows would write the library it holds over the change), and the change made
       // past it
-      if (device) window.__deviceFilesStop();
+      if (device && !appRuns) window.__deviceFilesStop();
       const fs = device ? window.__deviceFilesDirect : window.Capacitor.Plugins.Filesystem;
       // the sync copy the fixture's device keeps describes the library as it was, so a record changed behind the app's back
       // drops it (a spec that plays its own files keeps its sync copy, which is its store)
@@ -202,10 +203,10 @@ export async function put(page, key, bytes) {
       };
       if (bytes === null) { if (await there()) await fs.deleteFile({ path, directory: 'DATA' }); }
       else await fs.writeFile({ path, data: btoa(String.fromCharCode(...bytes)), directory: 'DATA', recursive: true });
-    }, { path: storePath(key), bytes, dropSyncCopy: inSyncCopy(key) });
+    }, { path: storePath(key), bytes, dropSyncCopy: !appRuns && inSyncCopy(key), appRuns });
     return;
   }
-  await stopStore(page);
+  if (!appRuns) await stopStore(page);
   await page.evaluate(async ({ key, bytes }) => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('bats');
