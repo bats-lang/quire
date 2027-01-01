@@ -1146,8 +1146,8 @@ implement backup_claim_take (book_index, id_high, id_low, claim) =
     in
       (* a record whose shelf is not known stays, for the Quire that knows it (keyword: stored choice) *)
       if shelf_not_known then notice_say(BookChoiceNotKnown())
-      (* ignored: a record not deleted is applied again only if the
-         book is imported again, which is harmless; one left to a newer Quire is said (keyword: newer form) *)
+      (* ignored: the delete of a record not deleted is sent again (keyword: unkept change), and until then it is applied
+         again only if the book is imported again, which is harmless; one left to a newer Quire is said (keyword: newer form) *)
       else $P.finish<record_change>(stored_record_delete(UnimportedStored(id_high, id_low)), llam(_) => ())
     end
 
