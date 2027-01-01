@@ -20,7 +20,7 @@
 //
 // The 5 MB novel (quire#1676): a slice was first a count of places, one on this book, and the page draws between slices. A frame of this book takes
 // about 130 ms, so the import took 20 to 45 s by how many slices the browser ran before each frame (131 to 254 frames were counted for the 400 slices);
-// all the app's own scripts ran for 0.6 s of it. A slice now ends by time, and the 400 places are some 6 slices of 30 ms: 2.7 to 2.8 s. The length, 3 runs
+// all the app's own scripts ran for 0.6 s of it. A slice now ends by time, and the 400 places are some 6 slices of 30 ms: 2.7 to 2.9 s. The length, 3 runs
 // each (ms; the novel, then the 1 MB paragraph, which took 2706 to 2814 in slices of a count of places):
 //    8 ms: 4106 to 4847, 3779 to 4205     20 ms: 3222 to 3403, 2689 to 2849
 //   30 ms: 2680 to 2841, 2085 to 2122     50 ms: 2494 to 2669, 1922 to 2136, with each slice a long task
@@ -43,7 +43,7 @@ const PLACES = 400;
 const TASK_BUDGET_MS = 250;
 
 /** The longest the import of the places may take on the 5 MB novel, from the file picked to the list that shows the last place (quire#1676): with a
-    slice for each place it took 20 s at the least, and in slices ended by time it takes 2.7 to 2.8 s, so a runner five times slower has room. The fix
+    slice for each place it took 20 s at the least, and in slices ended by time it takes 2.7 to 2.9 s, so a runner five times slower has room. The fix
     of the caret (quire#1659) tightens this bound to 8 s */
 const TOTAL_BUDGET_MS = 15000;
 
