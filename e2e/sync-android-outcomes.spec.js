@@ -1,5 +1,5 @@
 
-import { test, expect, clientsServed } from './fixtures.js';
+import { test, expect, clientsServed, deviceFilesPlayed } from './fixtures.js';
 import { epubFile, importFiles, chapters, dialog, librarySearch, librarySettings, settingsButton, settingsScreen, libraryShown } from './helpers.js';
 import { drive, CLIENT, capacitorPlayed } from './sync-stores.js';
 
@@ -7,6 +7,7 @@ async function device(browser, server) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const { google } = await capacitorPlayed(context, { mode: 'consent', token: server.token });
+  await deviceFilesPlayed(context);
   await context.route('https://www.googleapis.com/**', server.handle);
   await context.route('https://oauth2.googleapis.com/revoke', server.revoke);
   await clientsServed(context, { googleWebClient: CLIENT });

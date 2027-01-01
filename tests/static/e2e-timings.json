@@ -119,6 +119,7 @@
     "sync-nextcloud.spec.js": {"tests": 9, "parallel": 22, "serial": 0},
     "sync.spec.js": {"tests": 45, "parallel": 350, "serial": 0},
     "table-alignment.spec.js": {"tests": 12, "parallel": 26, "serial": 0},
+    "tap-budget.spec.js": {"tests": 3, "parallel": 0, "serial": 35},
     "titles-redraw.spec.js": {"tests": 6, "parallel": 17, "serial": 0},
     "toc-levels.spec.js": {"tests": 6, "parallel": 13, "serial": 0},
     "touch-selection.spec.js": {"tests": 88, "parallel": 346, "serial": 0},
