@@ -108,17 +108,22 @@ const annotationsOf = places => JSON.stringify({
   })),
 });
 
-/** The places of the annotations kept for the open book (its "QA3" record, src/annot.bats), by the number in each one's note */
+/** The places of the annotations kept for the open book (its "QA4" record, or "QA3" under the key of before names: src/annot.bats), by the number in each one's note */
 async function placesKept(page) {
   const kept = new Map();
   for (const bytes of Object.values(await storeRecords(page, { pattern: '^(a|annotations/)[0-9a-f]{14}$' }))) {
     const record = Buffer.from(bytes);
-    if (record.toString('latin1', 0, 4) !== 'QA3\n') continue;
-    for (let at = 8 + 12 * record.readInt32LE(4); at + 40 <= record.length;) {
-      const noteAt = at + 38 + record.readUInt16LE(at + 36);
+    const version = record.toString('latin1', 0, 4);
+    if (version !== 'QA3\n' && version !== 'QA4\n') continue;
+    // QA4 writes each annotation's kind by name (a byte of length, then the name) where QA3 has a number of four bytes before the eight numbers
+    const nameBytes = at => (version === 'QA4\n' ? 1 + record[at] : 0);
+    const numbersOf = at => at + (version === 'QA4\n' ? nameBytes(at) : 4);
+    for (let at = 8 + 12 * record.readInt32LE(4); numbersOf(at) + 36 <= record.length;) {
+      const numbers = numbersOf(at);
+      const noteAt = numbers + 34 + record.readUInt16LE(numbers + 32);
       const labelAt = noteAt + 2 + record.readUInt16LE(noteAt);
       const number = Number(record.toString('utf8', noteAt + 2, labelAt).replace('Place ', ''));
-      kept.set(number, { chapter: record.readInt32LE(at + 4), node: record.readInt32LE(at + 8), offset: record.readInt32LE(at + 12) });
+      kept.set(number, { chapter: record.readInt32LE(numbers), node: record.readInt32LE(numbers + 4), offset: record.readInt32LE(numbers + 8) });
       at = labelAt + 1 + record[labelAt];
     }
   }
