@@ -55,8 +55,8 @@ test('the library and a highlight written in a run are read back after a restart
   await selectText(page, 0, 8);
   await selectionButton(page, 'Highlight').click();
   await expect.poll(() => marks(page)).toEqual({ size: 1, text: 'Para 1.0' });
-  // the library's records (library/...) and the book's annotations (letter a, then the book's id) are the keys
-  const kept = names => names.some(name => name === 'library%2Findex' || name === 'library/index') && names.some(name => /^a[0-9a-f]+$/.test(name));
+  // the library's records (library/...) and the book's annotations (annotations/, then the book's id) are the keys
+  const kept = names => names.some(name => name === 'library%2Findex' || name === 'library/index') && names.some(name => /^annotations(%2F|\/)[0-9a-f]+$/.test(name));
   if (onAndroid(testInfo)) {
     await expect.poll(async () => kept(await storedNames(page))).toBe(true);
     expect(kept(await idbKeys(page))).toBe(false);
