@@ -555,33 +555,35 @@ fn _cfi_put (cell: cfi_cell): void = let
 in _cfi_free(list) end
 
 (* The entry of the annotation (id_high, id_low) of book (book_high, book_low) dropped *)
-fun _cfi_drop_one {count:nat} .<count>. (list: cfi_entries(count), book_high: int, book_low: int, id_high: Int, id_low: Int): [more:nat] cfi_entries(more) =
+fun _cfi_drop_one {count,kept_count:nat} .<count>. (list: cfi_entries(count), book_high: int, book_low: int, id_high: Int, id_low: Int, kept: cfi_entries(kept_count)): [more:nat] cfi_entries(more) =
   case+ list of
-  | ~cfi_nil() => cfi_nil()
+  | ~cfi_nil() => kept
   | ~cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, rest) =>
     if other_book_high = book_high && other_book_low = book_low && other_high = id_high && other_low = id_low then let
         val () = $A.free<byte>(start)
         val () = $A.free<byte>(finish)
-      in _cfi_drop_one(rest, book_high, book_low, id_high, id_low) end
-    else cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, _cfi_drop_one(rest, book_high, book_low, id_high, id_low))
+      in _cfi_drop_one(rest, book_high, book_low, id_high, id_low, kept) end
+    else _cfi_drop_one(rest, book_high, book_low, id_high, id_low,
+      cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, kept))
 
 (* Every entry of the book dropped *)
-fun _cfi_drop_book {count:nat} .<count>. (list: cfi_entries(count), book_high: int, book_low: int): [more:nat] cfi_entries(more) =
+fun _cfi_drop_book {count,kept_count:nat} .<count>. (list: cfi_entries(count), book_high: int, book_low: int, kept: cfi_entries(kept_count)): [more:nat] cfi_entries(more) =
   case+ list of
-  | ~cfi_nil() => cfi_nil()
+  | ~cfi_nil() => kept
   | ~cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, rest) =>
     if other_book_high = book_high && other_book_low = book_low then let
         val () = $A.free<byte>(start)
         val () = $A.free<byte>(finish)
-      in _cfi_drop_book(rest, book_high, book_low) end
-    else cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, _cfi_drop_book(rest, book_high, book_low))
+      in _cfi_drop_book(rest, book_high, book_low, kept) end
+    else _cfi_drop_book(rest, book_high, book_low,
+      cfi_cons(other_book_high, other_book_low, other_high, other_low, start, start_len, finish, finish_len, kept))
 
 (* The CFIs of an annotation set, replacing its entry (none when both are empty) *)
 fn _cfi_set {start_loc,finish_loc:agz}{start_size,finish_size:pos}{start_len,finish_len:nat | start_len <= start_size; finish_len <= finish_size; start_len < 256; finish_len < 256}
   (book_high: int, book_low: int, id_high: Int, id_low: Int,
    start: !$A.arr(byte, start_loc, start_size), start_len: int start_len, finish: !$A.arr(byte, finish_loc, finish_size), finish_len: int finish_len): void = let
   val+ ~CfiCell(list) = _cfi_take()
-  val dropped = _cfi_drop_one(list, book_high, book_low, id_high, id_low)
+  val dropped = _cfi_drop_one(list, book_high, book_low, id_high, id_low, cfi_nil())
 in
   if start_len <= 0 then (if finish_len <= 0 then _cfi_put(CfiCell(dropped))
     else _cfi_put(CfiCell(cfi_cons(book_high, book_low, id_high, id_low, _copy_prefix(start, start_len), start_len, _copy_prefix(finish, finish_len), finish_len, dropped))))
@@ -907,7 +909,7 @@ end
 (* The book's entries dropped from the table (before they are read again, or when the book is done with) *)
 fn _cfi_forget_book (book_high: int, book_low: int): void = let
   val+ ~CfiCell(list) = _cfi_take()
-in _cfi_put(CfiCell(_cfi_drop_book(list, book_high, book_low))) end
+in _cfi_put(CfiCell(_cfi_drop_book(list, book_high, book_low, cfi_nil()))) end
 
 (* The CFIs stored at stored[position, n), each set for the book *)
 fun _cfi_parse {l:agz}{arena:addr}{n:nat}{position:nat | position <= n} .<n - position>.
@@ -1044,7 +1046,7 @@ in counted end
 fun _marks {count:nat} .<count>. (annotations: !annotations(count), shown_chapter: int): void =
   case+ annotations of
   | annotations_nil() => ()
-  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, _, _, _, _, _, _, _, _, rest) => let
+  | annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, _, _, _, _, _, _, _, _, rest) => let
       val () = (if _is_highlight(kind) then (if chapter = shown_chapter then
         (if start_node >= 0 then (if end_node >= 0 then let
            val @(start_id, start_id_len) = nid_pad3("c", start_node)
@@ -1054,9 +1056,7 @@ fun _marks {count:nat} .<count>. (annotations: !annotations(count), shown_chapte
            val () = $BDOM.mark_range(_mark_number(_mark_set(kind)), start_bytes, start_id_len, start_offset, end_bytes, end_id_len, end_offset)
            val () = release_bytes(end_frozen, end_bytes)
          in release_bytes(start_frozen, start_bytes) end else ()) else ()) else ()) else ())
-      val () = _marks(rest, shown_chapter)
-      prval () = fold@(annotations)
-    in end
+    in _marks(rest, shown_chapter) end
 
 (* ============================================================
    A corrected file takes the book's place (quire#425)
@@ -1195,14 +1195,9 @@ fn _page (): int = case+ reading_get() of @(page, _, _, _) => page
 fun _bookmark_here {count:nat} .<count>. (annotations: !annotations(count), shown_chapter: int, i: int): int =
   case+ annotations of
   | annotations_nil() => ~1
-  | @annotations_cons(kind, chapter, start_node, _, _, _, page, _, _, _, _, _, _, _, _, rest) =>
-    if (if _is_bookmark(kind) then (if chapter = shown_chapter then (if start_node >= 0 then _on_page(start_node) else page = _page()) else false) else false) then let
-      prval () = fold@(annotations)
-    in i end
-    else let
-      val found = _bookmark_here(rest, shown_chapter, i + 1)
-      prval () = fold@(annotations)
-    in found end
+  | annotations_cons(kind, chapter, start_node, _, _, _, page, _, _, _, _, _, _, _, _, rest) =>
+    if (if _is_bookmark(kind) then (if chapter = shown_chapter then (if start_node >= 0 then _on_page(start_node) else page = _page()) else false) else false) then i
+    else _bookmark_here(rest, shown_chapter, i + 1)
 
 fn _here (): int = let
   val cell = _take()
@@ -1251,15 +1246,11 @@ fun _remove {before_count,count:nat} .<count>.
 fun _id_at {count:nat} .<count>. (annotations: !annotations(count), i: int): @(bool, Int, Int) =
   case+ annotations of
   | annotations_nil() => @(false, 0, 0)
-  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, _, _, _, _, _, _, rest) =>
+  | annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, _, _, _, _, _, _, rest) =>
     if i = 0 then let
       val @(id_high, id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
-      prval () = fold@(annotations)
     in @(true, id_high, id_low) end
-    else let
-      val found = _id_at(rest, i - 1)
-      prval () = fold@(annotations)
-    in found end
+    else _id_at(rest, i - 1)
 
 (* Annotation index, about to be deleted: its deletion, dated now, kept
    for sync to pass on *)
@@ -1403,16 +1394,12 @@ in found end
 fun _note_at {count:nat} .<count>. (annotations: !annotations(count), i: int): [l:agz][note_len:nat | note_len <= NOTE_MAX] @($A.arr(byte, l, note_len + 1), int note_len) =
   case+ annotations of
   | annotations_nil() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
-  | @annotations_cons(_, _, _, _, _, _, _, _, _, _, _, note, note_len, _, _, rest) =>
+  | annotations_cons(_, _, _, _, _, _, _, _, _, _, _, note, note_len, _, _, rest) =>
     if i = 0 then let
       val note_copy = _copy_prefix(note, note_len)
       val copy_len = note_len
-      prval () = fold@(annotations)
     in @(note_copy, copy_len) end
-    else let
-      val found = _note_at(rest, i - 1)
-      prval () = fold@(annotations)
-    in found end
+    else _note_at(rest, i - 1)
 
 
 (* ============================================================
@@ -1451,15 +1438,11 @@ fn _at_or_before (node_a: int, offset_a: int, node_b: int, offset_b: int): bool 
 fun _holding {count:nat} .<count>. (annotations: !annotations(count), shown_chapter: int, node: int, offset: int): @(bool, Int, Int, Int, Int) =
   case+ annotations of
   | annotations_nil() => @(false, 0, 0, 0, 0)
-  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, _, _, _, _, _, _, _, _, rest) =>
+  | annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, _, _, _, _, _, _, _, _, rest) =>
     if (if _is_highlight(kind) then (if chapter = shown_chapter then (if start_node >= 0 then (if _at_or_before(start_node, start_offset, node, offset) then ~_at_or_before(end_node, end_offset, node, offset) else false) else false) else false) else false) then let
       val range = @(true, start_node, start_offset, end_node, end_offset)
-      prval () = fold@(annotations)
     in range end
-    else let
-      val found = _holding(rest, shown_chapter, node, offset)
-      prval () = fold@(annotations)
-    in found end
+    else _holding(rest, shown_chapter, node, offset)
 
 (* The range from offset start_offset of content node start_node's text
    to offset end_offset of end_node's, made the selection *)
@@ -1519,29 +1502,21 @@ implement annot_selection_end () =
 fun _range_at {count:nat} .<count>. (annotations: !annotations(count), i: int): @(bool, annotation_kind, Int, Int, Int, Int, Int, Int) =
   case+ annotations of
   | annotations_nil() => @(false, Bookmark(), 0, 0, 0, 0, 0, 0)
-  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, _, _, _, _, _, _, _, _, rest) =>
+  | annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, _, _, _, _, _, _, _, _, rest) =>
     if i = 0 then let
       val range = @(true, kind, chapter, start_node, start_offset, end_node, end_offset, page)
-      prval () = fold@(annotations)
     in range end
-    else let
-      val found = _range_at(rest, i - 1)
-      prval () = fold@(annotations)
-    in found end
+    else _range_at(rest, i - 1)
 
 fun _text_at {count:nat} .<count>. (annotations: !annotations(count), i: int): [l:agz][text_len:nat | text_len <= TEXT_MAX] @($A.arr(byte, l, text_len + 1), int text_len) =
   case+ annotations of
   | annotations_nil() => let val empty = $A.alloc<byte>(1) in @(empty, 0) end
-  | @annotations_cons(_, _, _, _, _, _, _, _, _, text, text_len, _, _, _, _, rest) =>
+  | annotations_cons(_, _, _, _, _, _, _, _, _, text, text_len, _, _, _, _, rest) =>
     if i = 0 then let
       val text_copy = _copy_prefix(text, text_len)
       val copy_len = text_len
-      prval () = fold@(annotations)
     in @(text_copy, copy_len) end
-    else let
-      val found = _text_at(rest, i - 1)
-      prval () = fold@(annotations)
-    in found end
+    else _text_at(rest, i - 1)
 
 (* Annotation index given the range [start, end) in kind, with text as
    its quoted text and its note kept: the old one is deleted and the new
@@ -2057,19 +2032,15 @@ implement annot_ask_note (index, fresh) =
 fun _dest_at {count:nat} .<count>. (annotations: !annotations(count), i: int): @(Int, Int, Int) =
   case+ annotations of
   | annotations_nil() => @(~1, 0, ~1)
-  | @annotations_cons(_, chapter, start_node, _, _, _, page, _, _, _, _, _, _, _, _, rest) =>
+  | annotations_cons(_, chapter, start_node, _, _, _, page, _, _, _, _, _, _, _, _, rest) =>
     if i = 0 then let
       val dest_chapter = chapter
       val dest_page = page
       val dest_node = start_node
-      prval () = fold@(annotations)
     (* an annotation a corrected file lost leads nowhere *)
     in if _is_lost(dest_chapter) then @(~1, 0, ~1)
        else @((if dest_chapter >= 0 then dest_chapter else 0), (if dest_page >= 0 then dest_page else 0), (if dest_node >= 0 then dest_node else ~1)) end
-    else let
-      val found = _dest_at(rest, i - 1)
-      prval () = fold@(annotations)
-    in found end
+    else _dest_at(rest, i - 1)
 
 (* Annotation index's chapter, page and content node; a chapter of -1
    when there is no annotation index *)
@@ -2212,16 +2183,14 @@ fn _style_of (kind: annotation_kind): highlight_style =
 fun _highlight_rows {count:nat}{i:nat} .<count>. (annotations: !annotations(count), i: int i, last_chapter: Int): int =
   case+ annotations of
   | annotations_nil() => i
-  | @annotations_cons(kind, chapter, start_node, _, _, _, _, _, _, text, text_len, note, note_len, _, _, rest) => let
+  | annotations_cons(kind, chapter, start_node, _, _, _, _, _, _, text, text_len, note, note_len, _, _, rest) => let
       val shown = _listed(kind)
       val group = _group_of(chapter)
       val () = (if shown then let
           val () = (if group <> last_chapter then (if group >= 0 then _heading("annotations-list", group) else ()) else ())
         in _highlight_row(i, chapter, start_node, _style_of(kind), text, text_len, note, note_len) end else ())
       val new_last_chapter = (if shown then group else last_chapter): Int
-      val rows_end = _highlight_rows(rest, i + 1, new_last_chapter)
-      prval () = fold@(annotations)
-    in rows_end end
+    in _highlight_rows(rest, i + 1, new_last_chapter) end
 
 (* Which annotations a count counts: the highlights, the highlights the
    filter lists, or the bookmarks *)
@@ -2234,14 +2203,11 @@ fn _counts (which: counted, kind: annotation_kind): bool =
   | CountBookmarks() => _is_bookmark(kind)
 
 (* How many of annotations are of which *)
-fun _count_where {count:nat} .<count>. (annotations: !annotations(count), which: counted): int =
+fun _count_where {count:nat} .<count>. (annotations: !annotations(count), which: counted, counted_before: int): int =
   case+ annotations of
-  | annotations_nil() => 0
-  | @annotations_cons(kind, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rest) => let
-      val kind_copy = kind
-      val counted = _count_where(rest, which)
-      prval () = fold@(annotations)
-    in if _counts(which, kind_copy) then counted + 1 else counted end
+  | annotations_nil() => counted_before
+  | annotations_cons(kind, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rest) =>
+    _count_where(rest, which, if _counts(which, kind) then counted_before + 1 else counted_before)
 
 (* The filter's buttons, pressed as it is *)
 fn _pressed {id_len:pos | id_len < 256} (id: string id_len, on: bool): void =
@@ -2270,8 +2236,8 @@ implement annot_render () = let
   val () = _filter_show()
   val cell = _take()
   val+ @AnnotationsCell(annotations, _) = cell
-  val highlight_count = _count_where(annotations, CountHighlights())
-  val listed_count = _count_where(annotations, CountListed())
+  val highlight_count = _count_where(annotations, CountHighlights(), 0)
+  val listed_count = _count_where(annotations, CountListed(), 0)
   val _ = _highlight_rows(annotations, 0, ~1)
   prval () = fold@(cell)
   val () = _put(cell)
@@ -2326,11 +2292,9 @@ in _child_quiet_button("bookmark-tools", "bookmark-delete", i, "Delete") end
 fun _bookmark_rows {count:nat}{i:nat} .<count>. (annotations: !annotations(count), i: int i): void =
   case+ annotations of
   | annotations_nil() => ()
-  | @annotations_cons(kind, chapter, start_node, _, _, _, _, _, _, text, text_len, note, note_len, _, _, rest) => let
+  | annotations_cons(kind, chapter, start_node, _, _, _, _, _, _, text, text_len, note, note_len, _, _, rest) => let
       val () = (if _is_bookmark(kind) then (if chapter >= 0 then _bookmark_row(i, chapter, start_node, text, text_len, note, note_len) else ()) else ())
-      val () = _bookmark_rows(rest, i + 1)
-      prval () = fold@(annotations)
-    in end
+    in _bookmark_rows(rest, i + 1) end
 
 (* Fills the bookmarks list *)
 #pub fn annot_render_bookmarks (): void
@@ -2340,7 +2304,7 @@ implement annot_render_bookmarks () = let
   val () = !_bookmarks_drawn := true
   val cell = _take()
   val+ @AnnotationsCell(annotations, _) = cell
-  val bookmark_count = _count_where(annotations, CountBookmarks())
+  val bookmark_count = _count_where(annotations, CountBookmarks(), 0)
   val () = _bookmark_rows(annotations, 0)
   prval () = fold@(cell)
   val () = _put(cell)
@@ -2356,14 +2320,12 @@ end
 fun _places_show {count:nat}{i:nat} .<count>. (annotations: !annotations(count), i: int i, chapter: Int): void =
   case+ annotations of
   | annotations_nil() => ()
-  | @annotations_cons(kind, this_chapter, start_node, _, _, _, _, _, _, _, _, _, _, _, _, rest) => let
+  | annotations_cons(kind, this_chapter, start_node, _, _, _, _, _, _, _, _, _, _, _, _, rest) => let
       val () = (if this_chapter <> chapter then ()
         else if _is_bookmark(kind) then (if !_bookmarks_drawn then _own_place_show("bookmark-place", i, chapter, start_node, false) else ())
         else if _listed(kind) then (if !_highlights_drawn then _own_place_show("highlight-place", i, chapter, start_node, true) else ())
         else ())
-      val () = _places_show(rest, i + 1, chapter)
-      prval () = fold@(annotations)
-    in end
+    in _places_show(rest, i + 1, chapter) end
 
 (* Chapter chapter of book serial has total content nodes: the annotations
    of it are put at their place in the book (#525) *)
@@ -2383,22 +2345,20 @@ in _put(cell) end
 (* The first chapter after chapter (from 0; -1 for the start) that holds
    an annotation placed on a node, -1 when none does: the chapters
    reader_annotation_places counts *)
-fun _chapter_after {count:nat} .<count>. (annotations: !annotations(count), chapter: Int): Int =
+fun _chapter_after {count:nat} .<count>. (annotations: !annotations(count), chapter: Int, first_before: Int): Int =
   case+ annotations of
-  | annotations_nil() => ~1
-  | @annotations_cons(_, this_chapter, start_node, _, _, _, _, _, _, _, _, _, _, _, _, rest) => let
+  | annotations_nil() => first_before
+  | annotations_cons(_, this_chapter, start_node, _, _, _, _, _, _, _, _, _, _, _, _, rest) => let
       val own = (if this_chapter > chapter then (if start_node >= 0 then (if _is_lost(this_chapter) then ~1 else this_chapter) else ~1) else ~1): Int
-      val later = _chapter_after(rest, chapter)
-      val first = (if own < 0 then later else if later < 0 then own else if own < later then own else later): Int
-      prval () = fold@(annotations)
-    in first end
+      val first = (if own < 0 then first_before else if first_before < 0 then own else if own < first_before then own else first_before): Int
+    in _chapter_after(rest, chapter, first) end
 
 #pub fn annot_chapter_after (chapter: Int): [next:int | next >= ~1] int next
 
 implement annot_chapter_after (chapter) = let
   val cell = _take()
   val+ @AnnotationsCell(annotations, _) = cell
-  val next = _chapter_after(annotations, chapter)
+  val next = _chapter_after(annotations, chapter, ~1)
   prval () = fold@(cell)
   val () = _put(cell)
 in (if next >= 0 then next else ~1) end
@@ -2715,16 +2675,14 @@ implement annot_cfi_fill (shown_chapter, data, bytes, nodes, index) =
 fun _cfi_missing_walk {count:nat} .<count>. (annotations: !annotations(count), after: Int, best: Int): Int =
   case+ annotations of
   | annotations_nil() => best
-  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, _, _, _, _, _, _, rest) => let
+  | annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, _, _, _, _, _, _, rest) => let
       val wanted = (if chapter > after then (if best < 0 then true else chapter < best) else false): bool
       val missing = (if wanted then let
           val @(id_high, id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
           val @(have, have_len) = _cfi_of(!_book_id_high, !_book_id_low, id_high, id_low, false)
           val () = $A.free<byte>(have)
         in have_len <= 0 end else false): bool
-      val next = _cfi_missing_walk(rest, after, (if missing then chapter else best): Int)
-      prval () = fold@(annotations)
-    in next end
+    in _cfi_missing_walk(rest, after, (if missing then chapter else best): Int) end
 
 #pub fn annot_cfi_missing_after (after: Int): Int
 
@@ -3383,11 +3341,9 @@ in _joined(jfile_push(opened, FILE_BYTES_MAX, deletions)) end
 fun _stamps_seen {count:nat} .<count>. (annotations: !annotations(count)): void =
   case+ annotations of
   | annotations_nil() => ()
-  | @annotations_cons(_, _, _, _, _, _, _, _, modified, _, _, _, _, _, _, rest) => let
+  | annotations_cons(_, _, _, _, _, _, _, _, modified, _, _, _, _, _, _, rest) => let
       val () = stamp_seen(modified)
-      val () = _stamps_seen(rest)
-      prval () = fold@(annotations)
-    in end
+    in _stamps_seen(rest) end
 
 fun _tomb_stamps_seen {count:nat} .<count>. (tombs: !tombs(count)): void =
   case+ tombs of
