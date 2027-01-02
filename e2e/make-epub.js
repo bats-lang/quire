@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 // the release build: the debug one takes some 20 times as long on a book of 24 MB, and a test's own time holds the making of its books
-const command = join(root, 'tools/test-books/dist/release/make_epub');
+const built = name => join(root, 'tools/test-books/dist/release', name);
 
 /** The most bytes of a description's text or bytes that stay inside the JSON; more is written to files beside it, in pieces the program reads */
 const INLINE = 200000;
@@ -36,32 +36,55 @@ function described(value, scratch, files) {
   return value;
 }
 
-/** What the program writes to `output` for the description */
-function run(description, output) {
+/** What read(scratch) gives once the program has run in a scratch directory where write(scratch) wrote what it reads */
+function run(program, write, read) {
   const scratch = mkdtempSync(join(tmpdir(), 'quire-make-epub-'));
   try {
-    writeFileSync(join(scratch, 'book.json'), JSON.stringify(described(description, scratch, { count: 0 })));
-    execFileSync(command, { cwd: scratch, stdio: ['ignore', 'inherit', 'inherit'] });
-    return readFileSync(join(scratch, output));
+    write(scratch);
+    execFileSync(built(program), { cwd: scratch, stdio: ['ignore', 'inherit', 'inherit'] });
+    return read(scratch);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
+/** What make_epub writes to `output` for the description */
+const made = (description, output) => run('make_epub',
+  scratch => writeFileSync(join(scratch, 'book.json'), JSON.stringify(described(description, scratch, { count: 0 }))),
+  scratch => readFileSync(join(scratch, output)));
+
 /** An EPUB made from opts: the archive's bytes. The package's identifier is a random urn:uuid unless opts names one. */
 export function makeEpub(opts = {}) {
   const identifier = opts.identifier === undefined ? `urn:uuid:${crypto.randomUUID()}` : opts.identifier;
-  return run({ ...opts, identifier }, 'book.epub');
+  return made({ ...opts, identifier }, 'book.epub');
 }
 
 /** The bytes a data node names */
 export function bytesOf(node) {
-  return run({ bytes: node }, 'made.bin');
+  return made({ bytes: node }, 'made.bin');
 }
 
-/** A ZIP archive of entries: [{ name, data, store?, damaged?, method? }] (method claims one that the bytes are not in) */
-export function makeZip(entries) {
-  return bytesOf({ zip: entries });
+/**
+ * A ZIP archive of entries: [{ name, data, store?, damaged?, method? }] (method claims one that the bytes are not in), and the quirks of
+ * the archives real tools make (quire#433), which tools/test-books/src/zip.bats says more of:
+ * - descriptor: 'signed' or 'bare', the sizes and CRC after the data, with the descriptor's signature or without it
+ * - utf8: the name is flagged UTF-8
+ * - localExtras, centralExtras: the extra fields of each header: 'timestamp', 'unix', 'sizes' (ZIP64's) or { id, zeros }, so many zero bytes
+ * - localName: the name in the local header, when it is not the central directory's
+ * - crc: the CRC both headers say, when it is not the data's
+ * - directory: a directory's entry, which has no data
+ * - zip64: the sizes in a ZIP64 extra field of the central directory
+ * and of the archive: { comment, zip64End } (a ZIP64 end record and its locator)
+ */
+export function makeZip(entries, archive = {}) {
+  return bytesOf({ ...archive, zip: entries });
+}
+
+/** The entries of a ZIP archive, in its own order: [{ name, data, store }]; data is null for an entry that cannot be inflated */
+export function readZip(zip) {
+  return run('read_zip', scratch => writeFileSync(join(scratch, 'archive.zip'), zip), scratch =>
+    JSON.parse(readFileSync(join(scratch, 'entries.json'), 'utf8')).map(({ name, store, data }, k) => (
+      { name: Buffer.from(name, 'hex').toString('utf8'), store, data: data ? readFileSync(join(scratch, `entry-${k}`)) : null })));
 }
 
 /** A 1x1 red PNG */

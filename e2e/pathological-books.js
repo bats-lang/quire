@@ -26,7 +26,7 @@ const paragraph = (tag, n) => `<p>${tag} ${n} ${filler}</p>`;
 /** The last paragraph: it holds TAIL_WORD */
 const tailParagraph = (tag) => `<p>${tag} last ${TAIL_WORD} ends here.</p>`;
 
-/** Chapters named in the contents, as createEpub does by default */
+/** Chapters named in the contents, as makeEpub does by default */
 export const book = (title, rawChapters) => ({
   title, author: 'Pathological', rawChapters, storeChapters: false,
   toc: rawChapters.map((_, k) => ({ label: `Chapter ${k + 1}`, href: `chapter${k + 1}.xhtml` })),
