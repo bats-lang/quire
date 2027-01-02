@@ -3397,7 +3397,8 @@ end
    an "EPUBCFISelector" (the CFI's steps after the spine item) or a "FragmentSelector" of a whole CFI ("epubcfi(/6/N!...)", the
    form epub.js writes; with no source, its spine step names the chapter). Each is read into a pending import, then
    resolved in its chapter's text (reader.bats) to a highlight, or a bookmark when its CFI is not a range; one that does not
-   resolve, or whose chapter this version has not, is kept under LOST_CHAPTER, "Not found in this version", never dropped *)
+   resolve, or whose chapter this version has not, is kept under LOST_CHAPTER, "Not found in this version", never dropped. One whose
+   only place is a CFI over IMPORT_CFI_MAX bytes is not imported, and the reader is told how many are so (annot_import_end, quire#1652) *)
 #define IMPORT_CFI_MAX 1024
 (* An xpointer's most bytes, the most of a quote looked for in the chapter, the most of what follows a place's first xpointer (an
    xpointer and a quote), and the most of a pending import's place *)
@@ -3455,9 +3456,27 @@ val _import_session = ref<int>(~1)
 (* How many imports the file held when it was read (the end of the progress shown: keyword: import-slice) *)
 val _import_total = ref<Int>(0)
 
-(* How the file was read: not at all, read with no annotation Quire can place, or read with some *)
-datatype import_read = ImportNotRead | ImportNothing | ImportSome
+(* How the file was read: not at all, read with no annotation Quire can place, read with some, or read with some (or none) and others
+   lost since their CFIs are over IMPORT_CFI_MAX bytes *)
+datatype import_read = ImportNotRead | ImportNothing | ImportSome | ImportCfisTooLong
 val _import_read = ref<import_read>(ImportNotRead())
+(* How many annotations of the file are lost since their CFIs are over IMPORT_CFI_MAX bytes *)
+val _import_cfis_too_long = ref<Nat>(0)
+
+(* How an annotation of the file was read: into a pending import; it has no place Quire reads (none, or a PDF's); or its only place is a
+   CFI over IMPORT_CFI_MAX bytes, which is not taken, since a CFI cut short points elsewhere *)
+datatype item_read = ItemPending | ItemNoPlace | ItemCfiTooLong
+
+(* What the annotations read so far came to: how many are pending imports, and how many are lost since their CFIs are too long *)
+typedef items_read = @{pending= Nat, cfis_too_long= Nat}
+
+fn _items_none (): items_read = @{pending= 0, cfis_too_long= 0}
+
+fn _items_add (items: items_read, item: item_read): items_read =
+  case+ item of
+  | ItemPending() => @{pending= items.pending + 1, cfis_too_long= items.cfis_too_long}
+  | ItemNoPlace() => items
+  | ItemCfiTooLong() => @{pending= items.pending, cfis_too_long= items.cfis_too_long + 1}
 
 fun _imports_free {count:nat} .<count>. (list: imports(count)): void =
   case+ list of
@@ -3506,63 +3525,89 @@ fn _import_selector_type {l,key_loc:agz}{owner:addr}{n:nat}{inside:nat | inside 
   val () = $A.free<byte>(kind)
 in code end
 
-(* What a pending import's selectors gave so far: the CFI kept (its rank: 0 none, 1 a FragmentSelector's, 2 an EPUBCFISelector's,
-   which is kept over the other) and the quote's length *)
+(* The CFI a pending import's selectors gave so far, of cfi_len bytes: none, none but one over IMPORT_CFI_MAX bytes, a FragmentSelector's,
+   or an EPUBCFISelector's, which is kept over the other *)
+datatype selected_cfi(cfi_len:int) =
+  | NoSelectedCfi(0)
+  | SelectedCfiTooLong(0)
+  | {cfi_len:pos} FragmentCfi(cfi_len)
+  | {cfi_len:pos} EpubCfi(cfi_len)
+
+(* What a pending import's selectors gave so far: the CFI kept and the quote's length *)
 fn _import_selector {l,key_loc,cfi_loc,quote_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}{cfi_len:nat | cfi_len <= IMPORT_CFI_MAX}{quote_len:nat | quote_len <= TEXT_MAX}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16),
-   cfi: !$A.arr(byte, cfi_loc, IMPORT_CFI_MAX), cfi_len: int cfi_len, rank: int,
+   cfi: !$A.arr(byte, cfi_loc, IMPORT_CFI_MAX), cfi_len: int cfi_len, selected: selected_cfi(cfi_len),
    quote: !$A.arr(byte, quote_loc, TEXT_MAX), quote_len: int quote_len)
-  : [cfi_after:nat | cfi_after <= IMPORT_CFI_MAX][quote_after:nat | quote_after <= TEXT_MAX] @(int cfi_after, int, int quote_after) = let
+  : [cfi_after:nat | cfi_after <= IMPORT_CFI_MAX][quote_after:nat | quote_after <= TEXT_MAX] @(int cfi_after, selected_cfi(cfi_after), int quote_after) = let
   val code = _import_selector_type(buf, n, inside, key)
   val is_cfi = (code = 1)
   val is_fragment = (code = 2)
   val is_quote = (code = 3)
-  val wanted = (if is_cfi then rank < 2 else if is_fragment then rank < 1 else false): bool
+  val wanted = (case+ selected of
+    | NoSelectedCfi() => if is_cfi then true else is_fragment
+    | SelectedCfiTooLong() => if is_cfi then true else is_fragment
+    | FragmentCfi() => is_cfi
+    | EpubCfi() => false): bool
 in
   if wanted then let
     val value_at = jr_member(buf, n, inside, key, "value")
   in
-    if value_at < 0 then @(cfi_len, rank, quote_len)
+    if value_at < 0 then @(cfi_len, selected, quote_len)
     else let
-      val @(read, _) = jr_str_whole(buf, n, value_at, cfi, IMPORT_CFI_MAX)
+      (* read apart: one that is not taken leaves the CFI kept so far as it is *)
+      val value = $A.alloc<byte>(IMPORT_CFI_MAX)
+      val @(read, _) = jr_str_whole(buf, n, value_at, value, IMPORT_CFI_MAX)
     in
       case+ read of
-      | ~StrWhole(read_len) => if read_len > 0 then @(read_len, (if is_cfi then 2 else 1), quote_len) else @(cfi_len, rank, quote_len)
+      | ~StrWhole(read_len) =>
+        if read_len > 0 then let
+          val () = _copy_bytes(value, cfi, read_len, 0)
+          val () = $A.free<byte>(value)
+        in if is_cfi then @(read_len, EpubCfi(), quote_len) else @(read_len, FragmentCfi(), quote_len) end
+        else let val () = $A.free<byte>(value) in @(cfi_len, selected, quote_len) end
       (* a CFI cut short points elsewhere: not taken *)
-      | ~StrCut() => @(cfi_len, rank, quote_len)
-      | ~StrNone() => @(cfi_len, rank, quote_len)
+      | ~StrCut() => let
+          val () = $A.free<byte>(value)
+        in
+          case+ selected of
+          | NoSelectedCfi() => @(0, SelectedCfiTooLong(), quote_len)
+          | SelectedCfiTooLong() => @(0, SelectedCfiTooLong(), quote_len)
+          | FragmentCfi() => @(cfi_len, selected, quote_len)
+          | EpubCfi() => @(cfi_len, selected, quote_len)
+        end
+      | ~StrNone() => let val () = $A.free<byte>(value) in @(cfi_len, selected, quote_len) end
     end
   end
   else if is_quote then let
     val exact_at = jr_member(buf, n, inside, key, "exact")
   in
-    if exact_at < 0 then @(cfi_len, rank, quote_len)
+    if exact_at < 0 then @(cfi_len, selected, quote_len)
     else let
       val @(found, read_len, _) = jr_str(buf, n, exact_at, quote, TEXT_MAX)
-    in if found then @(cfi_len, rank, read_len) else @(cfi_len, rank, quote_len) end
+    in if found then @(cfi_len, selected, read_len) else @(cfi_len, selected, quote_len) end
   end
-  else @(cfi_len, rank, quote_len)
+  else @(cfi_len, selected, quote_len)
 end
 
 (* The selectors of a target's array from position, to its closing bracket *)
 fun _import_selectors {l,key_loc,cfi_loc,quote_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n}{cfi_len:nat | cfi_len <= IMPORT_CFI_MAX}{quote_len:nat | quote_len <= TEXT_MAX} .<n - position>.
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16),
-   cfi: !$A.arr(byte, cfi_loc, IMPORT_CFI_MAX), cfi_len: int cfi_len, rank: int,
+   cfi: !$A.arr(byte, cfi_loc, IMPORT_CFI_MAX), cfi_len: int cfi_len, selected: selected_cfi(cfi_len),
    quote: !$A.arr(byte, quote_loc, TEXT_MAX), quote_len: int quote_len)
-  : [cfi_after:nat | cfi_after <= IMPORT_CFI_MAX][quote_after:nat | quote_after <= TEXT_MAX] @(int cfi_after, int, int quote_after) = let
+  : [cfi_after:nat | cfi_after <= IMPORT_CFI_MAX][quote_after:nat | quote_after <= TEXT_MAX] @(int cfi_after, selected_cfi(cfi_after), int quote_after) = let
   val next = jr_ws(buf, n, position)
 in
-  if next >= n then @(cfi_len, rank, quote_len)
-  else if jr_is(buf, n, next, 93) then @(cfi_len, rank, quote_len)
-  else if jr_is(buf, n, next, 44) then _import_selectors(buf, n, next + 1, key, cfi, cfi_len, rank, quote, quote_len)
+  if next >= n then @(cfi_len, selected, quote_len)
+  else if jr_is(buf, n, next, 93) then @(cfi_len, selected, quote_len)
+  else if jr_is(buf, n, next, 44) then _import_selectors(buf, n, next + 1, key, cfi, cfi_len, selected, quote, quote_len)
   else let
     val inside = jr_object(buf, n, next)
-    val @(cfi_after, rank_after, quote_after) = (if inside >= 0 then _import_selector(buf, n, inside, key, cfi, cfi_len, rank, quote, quote_len)
-      else @(cfi_len, rank, quote_len)): [cfi_after:nat | cfi_after <= IMPORT_CFI_MAX][quote_after:nat | quote_after <= TEXT_MAX] @(int cfi_after, int, int quote_after)
+    val @(cfi_after, selected_after, quote_after) = (if inside >= 0 then _import_selector(buf, n, inside, key, cfi, cfi_len, selected, quote, quote_len)
+      else @(cfi_len, selected, quote_len)): [cfi_after:nat | cfi_after <= IMPORT_CFI_MAX][quote_after:nat | quote_after <= TEXT_MAX] @(int cfi_after, selected_cfi(cfi_after), int quote_after)
     val after = jr_skip(buf, n, next)
   in
-    if after <= next then @(cfi_after, rank_after, quote_after)
-    else _import_selectors(buf, n, after, key, cfi, cfi_after, rank_after, quote, quote_after)
+    if after <= next then @(cfi_after, selected_after, quote_after)
+    else _import_selectors(buf, n, after, key, cfi, cfi_after, selected_after, quote, quote_after)
   end
 end
 
@@ -3570,14 +3615,14 @@ end
 fn _import_target {l,key_loc,cfi_loc,quote_loc:agz}{owner:addr}{n:nat}{target:nat | target <= n}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, target: int target, key: !$A.arr(byte, key_loc, 16),
    cfi: !$A.arr(byte, cfi_loc, IMPORT_CFI_MAX), quote: !$A.arr(byte, quote_loc, TEXT_MAX))
-  : [cfi_len:nat | cfi_len <= IMPORT_CFI_MAX][quote_len:nat | quote_len <= TEXT_MAX] @(int cfi_len, int, int quote_len) = let
+  : [cfi_len:nat | cfi_len <= IMPORT_CFI_MAX][quote_len:nat | quote_len <= TEXT_MAX] @(int cfi_len, selected_cfi(cfi_len), int quote_len) = let
   val selector_at = jr_member(buf, n, target, key, "selector")
 in
-  if selector_at < 0 then @(0, 0, 0)
-  else if jr_is(buf, n, selector_at, 91) then _import_selectors(buf, n, selector_at + 1, key, cfi, 0, 0, quote, 0)
+  if selector_at < 0 then @(0, NoSelectedCfi(), 0)
+  else if jr_is(buf, n, selector_at, 91) then _import_selectors(buf, n, selector_at + 1, key, cfi, 0, NoSelectedCfi(), quote, 0)
   else let
     val one = jr_object(buf, n, selector_at)
-  in if one >= 0 then _import_selector(buf, n, one, key, cfi, 0, 0, quote, 0) else @(0, 0, 0) end
+  in if one >= 0 then _import_selector(buf, n, one, key, cfi, 0, NoSelectedCfi(), quote, 0) else @(0, NoSelectedCfi(), 0) end
 end
 
 (* The highlight style a body names: "underline" its highlight, else orange or yellow by its colour (yellow by default, as the
@@ -3615,74 +3660,90 @@ fn _import_push {cfi_loc,quote_loc,href_loc,note_loc:agz}{cfi_size,quote_size:po
   val+ ~ImportsCell(list) = _imports_take()
 in _imports_put(ImportsCell(imports_cons(~1, number, style, form, cfi_copy, cfi_len, first_len, href, href_len, text, quote_len, note, note_len, list))) end
 
-(* The annotation whose members start at inside, the number-th of the file, read into a pending import: whether it has a CFI *)
+(* The rest of the annotation whose members start at inside and whose target's start at target (below), a pending import; its CFI
+   cfi[0, cfi_len) and its quote are freed *)
+fn _import_item_at {l,key_loc,cfi_loc,quote_loc:agz}{owner:addr}{n:nat}{inside,target:nat | inside <= n; target <= n}
+  {cfi_len:pos | cfi_len <= IMPORT_CFI_MAX}{quote_len:nat | quote_len <= TEXT_MAX}
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, target: int target, key: !$A.arr(byte, key_loc, 16), number: Int,
+   cfi: $A.arr(byte, cfi_loc, IMPORT_CFI_MAX), cfi_len: int cfi_len, quote: $A.arr(byte, quote_loc, TEXT_MAX), quote_len: int quote_len): void = let
+  val @(source, source_len) = _import_string(buf, n, jr_member(buf, n, target, key, "source"), IMPORT_HREF_MAX)
+  val href_len = _href_file(source, source_len, 0)
+  val href = _copy_prefix(source, href_len)
+  val () = $A.free<byte>(source)
+  val body = jr_object(buf, n, jr_member(buf, n, inside, key, "body"))
+  val value_at = (if body >= 0 then jr_member(buf, n, body, key, "value") else ~1): [at:int | ~1 <= at; at < n] int at
+  val @(note, note_len) = _import_string(buf, n, value_at, NOTE_MAX)
+  val style = _import_style(buf, n, body, key)
+  val () = _import_push(number, style, CfiForm(), cfi, cfi_len, cfi_len, quote, quote_len, href, href_len, note, note_len)
+  val () = $A.free<byte>(cfi)
+in $A.free<byte>(quote) end
+
+(* The annotation whose members start at inside, the number-th of the file, read into a pending import when it has a CFI *)
 fn _import_item {l,key_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16), number: Int): bool = let
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16), number: Int): item_read = let
   val target = jr_object(buf, n, jr_member(buf, n, inside, key, "target"))
 in
-  if target < 0 then false
+  if target < 0 then ItemNoPlace()
   else let
     val cfi = $A.alloc<byte>(IMPORT_CFI_MAX)
     val quote = $A.alloc<byte>(TEXT_MAX)
-    val @(cfi_len, rank, quote_len) = _import_target(buf, n, target, key, cfi, quote)
+    val @(cfi_len, selected, quote_len) = _import_target(buf, n, target, key, cfi, quote)
   in
-    if rank <= 0 then let
-      val () = $A.free<byte>(cfi)
-      val () = $A.free<byte>(quote)
-    in false end
-    else if cfi_len <= 0 then let
-      val () = $A.free<byte>(cfi)
-      val () = $A.free<byte>(quote)
-    in false end
-    else let
-      val @(source, source_len) = _import_string(buf, n, jr_member(buf, n, target, key, "source"), IMPORT_HREF_MAX)
-      val href_len = _href_file(source, source_len, 0)
-      val href = _copy_prefix(source, href_len)
-      val () = $A.free<byte>(source)
-      val body = jr_object(buf, n, jr_member(buf, n, inside, key, "body"))
-      val value_at = (if body >= 0 then jr_member(buf, n, body, key, "value") else ~1): [at:int | ~1 <= at; at < n] int at
-      val @(note, note_len) = _import_string(buf, n, value_at, NOTE_MAX)
-      val style = _import_style(buf, n, body, key)
-      val () = _import_push(number, style, CfiForm(), cfi, cfi_len, cfi_len, quote, quote_len, href, href_len, note, note_len)
-      val () = $A.free<byte>(cfi)
-      val () = $A.free<byte>(quote)
-    in true end
+    case+ selected of
+    | NoSelectedCfi() => let
+        val () = $A.free<byte>(cfi)
+        val () = $A.free<byte>(quote)
+      in ItemNoPlace() end
+    | SelectedCfiTooLong() => let
+        val () = $A.free<byte>(cfi)
+        val () = $A.free<byte>(quote)
+      in ItemCfiTooLong() end
+    | FragmentCfi() => let
+        val () = _import_item_at(buf, n, inside, target, key, number, cfi, cfi_len, quote, quote_len)
+      in ItemPending() end
+    | EpubCfi() => let
+        val () = _import_item_at(buf, n, inside, target, key, number, cfi, cfi_len, quote, quote_len)
+      in ItemPending() end
   end
 end
 
-(* cfi[0, cfi_len) (none when 0) with the note, no quote and no source, a pending import: whether it was; cfi is freed *)
-fn _import_cfi_push {cfi_loc,note_loc:agz}{cfi_len:nat | cfi_len <= IMPORT_CFI_MAX}{note_len:nat | note_len <= NOTE_MAX}
-  (number: Int, style: annotation_kind, cfi: $A.arr(byte, cfi_loc, IMPORT_CFI_MAX), cfi_len: int cfi_len,
-   note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): bool =
-  if cfi_len <= 0 then let
-    val () = $A.free<byte>(cfi)
-    val () = $A.free<byte>(note)
-  in false end
-  else let
-    val quote = $A.alloc<byte>(TEXT_MAX)
-    val href = $A.alloc<byte>(1)
-    val () = _import_push(number, style, CfiForm(), cfi, cfi_len, cfi_len, quote, 0, href, 0, note, note_len)
-    val () = $A.free<byte>(quote)
-    val () = $A.free<byte>(cfi)
-  in true end
-
-(* The CFI string at cfi_at (none at -1, or one cut short, which points elsewhere) read into a pending import with the note,
-   no quote and no source: whether it was *)
+(* The CFI string at cfi_at (none at -1) read into a pending import with the note, no quote and no source, when it is whole *)
 fn _import_cfi_string {l:agz}{owner:addr}{n:nat}{cfi_at:int | ~1 <= cfi_at; cfi_at < n}{note_loc:agz}{note_len:nat | note_len <= NOTE_MAX}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, cfi_at: int cfi_at, number: Int, style: annotation_kind,
-   note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): bool =
-  if cfi_at < 0 then let val () = $A.free<byte>(note) in false end
+   note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): item_read =
+  if cfi_at < 0 then let val () = $A.free<byte>(note) in ItemNoPlace() end
   else let
     val cfi = $A.alloc<byte>(IMPORT_CFI_MAX)
     val @(read, _) = jr_str_whole(buf, n, cfi_at, cfi, IMPORT_CFI_MAX)
-    val cfi_len = (case+ read of ~StrWhole(length) => length | ~StrCut() => 0 | ~StrNone() => 0): [length:nat | length <= IMPORT_CFI_MAX] int length
-  in _import_cfi_push(number, style, cfi, cfi_len, note, note_len) end
+  in
+    case+ read of
+    | ~StrWhole(cfi_len) =>
+      if cfi_len <= 0 then let
+        val () = $A.free<byte>(cfi)
+        val () = $A.free<byte>(note)
+      in ItemNoPlace() end
+      else let
+        val quote = $A.alloc<byte>(TEXT_MAX)
+        val href = $A.alloc<byte>(1)
+        val () = _import_push(number, style, CfiForm(), cfi, cfi_len, cfi_len, quote, 0, href, 0, note, note_len)
+        val () = $A.free<byte>(quote)
+        val () = $A.free<byte>(cfi)
+      in ItemPending() end
+    | ~StrCut() => let
+        val () = $A.free<byte>(cfi)
+        val () = $A.free<byte>(note)
+      in ItemCfiTooLong() end
+    | ~StrNone() => let
+        val () = $A.free<byte>(cfi)
+        val () = $A.free<byte>(note)
+      in ItemNoPlace() end
+  end
 
 (* An annotation epub.js's reader kept (futurepress/epubjs-reader: its saved settings hold "annotations", each
    {annotatedAt, anchor, body}, the anchor a CFI of a place), or one of epub.js's own Annotations ({type, cfiRange, data}, the
-   cfiRange a CFI of a range; type "highlight", "underline" or "mark"), read into a pending import: whether it has a CFI *)
+   cfiRange a CFI of a range; type "highlight", "underline" or "mark"), read into a pending import when it has a CFI *)
 fn _import_epubjs_item {l,key_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16), number: Int): bool = let
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16), number: Int): item_read = let
   val range_at = jr_member(buf, n, inside, key, "cfiRange")
   val cfi_at = (if range_at >= 0 then range_at else jr_member(buf, n, inside, key, "anchor")): [at:int | ~1 <= at; at < n] int at
   val @(note, note_len) = _import_string(buf, n, jr_member(buf, n, inside, key, "body"), NOTE_MAX)
@@ -3759,7 +3820,7 @@ end
    it), a pending import *)
 fn _import_koreader_entry_at {l,key_loc,pointer_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}{pointer_size:pos}{pointer_len:pos | pointer_len <= pointer_size; pointer_len <= IMPORT_POINTER_MAX}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16), number: Int,
-   pointer: $A.arr(byte, pointer_loc, pointer_size), pointer_len: int pointer_len, cut: bool): bool = let
+   pointer: $A.arr(byte, pointer_loc, pointer_size), pointer_len: int pointer_len, cut: bool): item_read = let
   val text_at = jr_member(buf, n, inside, key, "text")
   val @(text, text_len) = _import_string(buf, n, text_at, TEXT_MAX)
   val @(quote, quote_len, quote_cut) = _import_string_whole(buf, n, text_at, IMPORT_QUOTE_MAX)
@@ -3773,18 +3834,18 @@ in
     val whole = (if cut then false else ~quote_cut): bool
     val form = _quote_form(pointer_len, quote_len, whole)
     val () = _import_xpointer_push(number, style, form, pointer, pointer_len, quote, quote_len, text, text_len, note, note_len)
-  in true end
+  in ItemPending() end
   else let
     val form = _place_form(pointer_len, ~cut)
     val () = _import_xpointer_push(number, Bookmark(), form, pointer, pointer_len, quote, 0, text, text_len, note, note_len)
-  in true end
+  in ItemPending() end
 end
 
-(* An entry of KOReader's JSON export (plugins/exporter.koplugin: target/json.lua and clip.lua), read into a pending import:
-   whether it has a place. "pn_xp" is the xpointer of its start (a number in a PDF: no place), "text" the text of the highlight,
+(* An entry of KOReader's JSON export (plugins/exporter.koplugin: target/json.lua and clip.lua), read into a pending import
+   when it has a place. "pn_xp" is the xpointer of its start (a number in a PDF: no place), "text" the text of the highlight,
    which says where it ends, "drawer" its style, which a page bookmark has not *)
 fn _import_koreader_entry {l,key_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16), number: Int): bool = let
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, key: !$A.arr(byte, key_loc, 16), number: Int): item_read = let
   val pointer_at = jr_member(buf, n, inside, key, "pn_xp")
   val @(pointer, pointer_len, pointer_cut) = _import_string_whole(buf, n, pointer_at, IMPORT_POINTER_MAX)
 in
@@ -3793,19 +3854,19 @@ in
     (* its first bytes, which is what is listed of it when it has no text *)
     val @(shown, shown_len) = _import_string(buf, n, pointer_at, IMPORT_POINTER_MAX)
   in
-    if shown_len <= 0 then let val () = $A.free<byte>(shown) in false end
+    if shown_len <= 0 then let val () = $A.free<byte>(shown) in ItemNoPlace() end
     else _import_koreader_entry_at(buf, n, inside, key, number, shown, shown_len, true)
   end
-  else if pointer_len <= 0 then let val () = $A.free<byte>(pointer) in false end
+  else if pointer_len <= 0 then let val () = $A.free<byte>(pointer) in ItemNoPlace() end
   else _import_koreader_entry_at(buf, n, inside, key, number, pointer, pointer_len, false)
 end
 
 (* How a list's annotations are written: a Readium annotation set's items, epub.js's, or the entries of KOReader's JSON export *)
 datatype import_list = ReadiumItems | EpubjsItems | KoreaderEntries
 
-(* The annotations of an array from position, to its closing bracket, read as the form says: how many were read *)
+(* The annotations of an array from position, to its closing bracket, read as the form says, added to the ones read before *)
 fun _import_items {l,key_loc:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16), form: import_list, number: Int, read: int): int = let
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, key: !$A.arr(byte, key_loc, 16), form: import_list, number: Int, read: items_read): items_read = let
   val next = jr_ws(buf, n, position)
 in
   if next >= n then read
@@ -3813,23 +3874,23 @@ in
   else if jr_is(buf, n, next, 44) then _import_items(buf, n, next + 1, key, form, number, read)
   else let
     val inside = jr_object(buf, n, next)
-    val taken = (if inside < 0 then false else
+    val item = (if inside < 0 then ItemNoPlace() else
       (case+ form of
        | ReadiumItems() => _import_item(buf, n, inside, key, number)
        | EpubjsItems() => _import_epubjs_item(buf, n, inside, key, number)
-       | KoreaderEntries() => _import_koreader_entry(buf, n, inside, key, number))): bool
+       | KoreaderEntries() => _import_koreader_entry(buf, n, inside, key, number))): item_read
     val after = jr_skip(buf, n, next)
-    val read_after = (if taken then read + 1 else read): int
+    val read_after = _items_add(read, item)
   in
     if after <= next then read_after
     else _import_items(buf, n, after, key, form, number + 1, read_after)
   end
 end
 
-(* The bookmarks epub.js's reader kept ("bookmarks", an array of CFIs of places) from position, to the closing bracket: how many
-   were read *)
+(* The bookmarks epub.js's reader kept ("bookmarks", an array of CFIs of places) from position, to the closing bracket, added to
+   the annotations read before *)
 fun _import_epubjs_marks {l:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, number: Int, read: int): int = let
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, number: Int, read: items_read): items_read = let
   val next = jr_ws(buf, n, position)
 in
   if next >= n then read
@@ -3837,9 +3898,9 @@ in
   else if jr_is(buf, n, next, 44) then _import_epubjs_marks(buf, n, next + 1, number, read)
   else let
     val note = $A.alloc<byte>(1)
-    val taken = _import_cfi_string(buf, n, next, number, YellowHighlight(), note, 0)
+    val item = _import_cfi_string(buf, n, next, number, YellowHighlight(), note, 0)
     val after = jr_skip(buf, n, next)
-    val read_after = (if taken then read + 1 else read): int
+    val read_after = _items_add(read, item)
   in
     if after <= next then read_after
     else _import_epubjs_marks(buf, n, after, number + 1, read_after)
@@ -3847,21 +3908,24 @@ in
 end
 
 (* The JSON file buf[0, n) whose object's members start at root, read into pending imports: a Readium annotation set's "items",
-   the "entries" of KOReader's JSON export of one book, or what epub.js's reader kept ("annotations" and "bookmarks"); how many *)
+   the "entries" of KOReader's JSON export of one book, or what epub.js's reader kept ("annotations" and "bookmarks") *)
 fn _import_items_in {l,key_loc:agz}{owner:addr}{n:pos}{root:nat | root <= n}
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, root: int root, key: !$A.arr(byte, key_loc, 16)): int = let
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, root: int root, key: !$A.arr(byte, key_loc, 16)): items_read = let
   val items = jr_member(buf, n, root, key, "items")
   val entries = jr_member(buf, n, root, key, "entries")
 in
-  if items >= 0 then (if jr_is(buf, n, items, 91) then _import_items(buf, n, items + 1, key, ReadiumItems(), 0, 0) else 0)
-  else if entries >= 0 then (if jr_is(buf, n, entries, 91) then _import_items(buf, n, entries + 1, key, KoreaderEntries(), 0, 0) else 0)
+  if items >= 0 then (if jr_is(buf, n, items, 91) then _import_items(buf, n, items + 1, key, ReadiumItems(), 0, _items_none()) else _items_none())
+  else if entries >= 0 then (if jr_is(buf, n, entries, 91) then _import_items(buf, n, entries + 1, key, KoreaderEntries(), 0, _items_none()) else _items_none())
   else let
     val annotations = jr_member(buf, n, root, key, "annotations")
-    val read = (if annotations < 0 then 0 else if jr_is(buf, n, annotations, 91) then _import_items(buf, n, annotations + 1, key, EpubjsItems(), 0, 0) else 0): int
+    val read = (if annotations < 0 then _items_none() else if jr_is(buf, n, annotations, 91) then _import_items(buf, n, annotations + 1, key, EpubjsItems(), 0, _items_none()) else _items_none()): items_read
     (* numbered after the annotations, so that a bookmark kept as not found is not taken for one of them *)
     val marks = jr_member(buf, n, root, key, "bookmarks")
-    val marked = (if marks < 0 then 0 else if jr_is(buf, n, marks, 91) then _import_epubjs_marks(buf, n, marks + 1, 65536, 0) else 0): int
-  in read + marked end
+  in
+    if marks < 0 then read
+    else if jr_is(buf, n, marks, 91) then _import_epubjs_marks(buf, n, marks + 1, 65536, read)
+    else read
+  end
 end
 
 (* ---------------- KOReader's book settings (keyword: cfi-import) ----------------
@@ -4033,45 +4097,54 @@ fn _lua_escape {l:agz}{owner:addr}{n:nat}{position:nat | position < n}
     val byte_value = $AR.low_byte(e)
   in @(byte_value, position + 1) end
 
+(* How a Lua string read into an array ended: at its quote, past the array's end, or with the file, which has no quote after it *)
+datatype lua_string_end = LuaWhole | LuaTooLong | LuaUnclosed
+
+fn _lua_whole (string_end: lua_string_end): bool =
+  case+ string_end of
+  | LuaWhole() => true
+  | LuaTooLong() => false
+  | LuaUnclosed() => false
+
 (* The string whose bytes start at position, decoded as Lua reads it into out[at, most) (cut before a character that does not
-   fit): its length, and whether it was whole *)
+   fit): its length, and how it ended *)
 fun _lua_read {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{out_loc:agz}{most:pos}{at:nat | at <= most} .<n - position>.
   (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, quote: int, out: !$A.arr(byte, out_loc, most), most: int most, at: int at)
-  : [k:nat | k <= most] @(int k, bool) =
-  if position >= n then @(at, false)
+  : [k:nat | k <= most] @(int k, lua_string_end) =
+  if position >= n then @(at, LuaUnclosed())
   else let
     val c = _lua_byte(buf, position)
   in
-    if c = quote then @(at, true)
+    if c = quote then @(at, LuaWhole())
     else if c <> 92 then
-      (if at + _utf8_width(c) > most then @(at, false)
+      (if at + _utf8_width(c) > most then @(at, LuaTooLong())
        else let val () = $A.write_byte(out, at, c) in _lua_read(buf, n, position + 1, quote, out, most, at + 1) end)
-    else if position + 1 >= n then @(at, false)
+    else if position + 1 >= n then @(at, LuaUnclosed())
     else let
       val e = _lua_byte(buf, position + 1)
       val @(value, next) = _lua_escape(buf, n, position + 1, e)
     in
-      if at + 1 > most then @(at, false)
+      if at + 1 > most then @(at, LuaTooLong())
       else let val () = $A.write_byte(out, at, value) in _lua_read(buf, n, next, quote, out, most, at + 1) end
     end
   end
 
 (* The string at at (none when at is -1 or not a string), at most most bytes of it, in an array of its length + 1 bytes, and
-   whether it was whole *)
+   how it ended (none: at its quote) *)
 fn _lua_string {l:agz}{owner:addr}{n:nat}{at:int | ~1 <= at; at < n}{most:pos | most <= IMPORT_QUOTE_MAX}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, at: int at, most: int most)
-  : [text_loc:agz][text_len:nat | text_len <= most] @($A.arr(byte, text_loc, text_len + 1), int text_len, bool) =
-  if at < 0 then let val empty = $A.alloc<byte>(1) in @(empty, 0, false) end
+  : [text_loc:agz][text_len:nat | text_len <= most] @($A.arr(byte, text_loc, text_len + 1), int text_len, lua_string_end) =
+  if at < 0 then let val empty = $A.alloc<byte>(1) in @(empty, 0, LuaWhole()) end
   else let
     val c = _lua_byte(buf, at)
   in
-    if (if c = 34 then false else c <> 39) then let val empty = $A.alloc<byte>(1) in @(empty, 0, false) end
+    if (if c = 34 then false else c <> 39) then let val empty = $A.alloc<byte>(1) in @(empty, 0, LuaWhole()) end
     else let
       val read = $A.alloc<byte>(most)
-      val @(read_len, whole) = _lua_read(buf, n, at + 1, c, read, most, 0)
+      val @(read_len, string_end) = _lua_read(buf, n, at + 1, c, read, most, 0)
       val text = _copy_prefix(read, read_len)
       val () = $A.free<byte>(read)
-    in @(text, read_len, whole) end
+    in @(text, read_len, string_end) end
   end
 
 (* A page bookmark of KOReader's whose entries start at inside, the number-th, read into a pending import by its "page", an
@@ -4079,7 +4152,7 @@ fn _lua_string {l:agz}{owner:addr}{n:nat}{at:int | ~1 <= at; at < n}{most:pos | 
 fn _import_koreader_mark {l,text_loc,note_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, number: Int,
    text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): bool = let
-  val @(page, page_len, page_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "page", 4), IMPORT_POINTER_MAX)
+  val @(page, page_len, page_end) = _lua_string(buf, n, _lua_member(buf, n, inside, "page", 4), IMPORT_POINTER_MAX)
 in
   if page_len <= 0 then let
     val () = $A.free<byte>(page)
@@ -4087,7 +4160,7 @@ in
     val () = $A.free<byte>(note)
   in false end
   else let
-    val form = _place_form(page_len, page_whole)
+    val form = _place_form(page_len, _lua_whole(page_end))
     val none = $A.alloc<byte>(1)
     val () = _import_xpointer_push(number, Bookmark(), form, page, page_len, none, 0, text, text_len, note, note_len)
   in true end
@@ -4099,8 +4172,8 @@ end
 fn _import_koreader_pointers {l,text_loc,note_loc:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
   (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, number: Int, style: annotation_kind,
    text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): bool = let
-  val @(start, start_len, start_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "pos0", 4), IMPORT_POINTER_MAX)
-  val @(finish, finish_len, finish_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "pos1", 4), IMPORT_POINTER_MAX)
+  val @(start, start_len, start_end) = _lua_string(buf, n, _lua_member(buf, n, inside, "pos0", 4), IMPORT_POINTER_MAX)
+  val @(finish, finish_len, finish_end) = _lua_string(buf, n, _lua_member(buf, n, inside, "pos1", 4), IMPORT_POINTER_MAX)
 in
   if start_len <= 0 then let
     val () = $A.free<byte>(start)
@@ -4111,8 +4184,8 @@ in
     val () = $A.free<byte>(finish)
   in _import_koreader_mark(buf, n, inside, number, text, text_len, note, note_len) end
   else let
-    val @(quote, quote_len, quote_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "text", 4), IMPORT_QUOTE_MAX)
-    val whole = (if start_whole then (if finish_whole then quote_whole else false) else false): bool
+    val @(quote, quote_len, quote_end) = _lua_string(buf, n, _lua_member(buf, n, inside, "text", 4), IMPORT_QUOTE_MAX)
+    val whole = (if _lua_whole(start_end) then (if _lua_whole(finish_end) then _lua_whole(quote_end) else false) else false): bool
     val form = _range_form(start_len, finish_len, quote_len, whole)
     val after_len = finish_len + quote_len
     val after = $A.alloc<byte>(after_len)
@@ -4124,34 +4197,39 @@ in
   in true end
 end
 
-(* KOReader's annotation whose entries start at inside, the number-th, read into a pending import: whether it has a place *)
+(* KOReader's annotation whose entries start at inside, the number-th, read into a pending import when it has a place: its CFI, or,
+   when that is none or not whole, its xpointers *)
 fn _import_koreader_item {l:agz}{owner:addr}{n:nat}{inside:nat | inside <= n}
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, number: Int): bool = let
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, inside: int inside, number: Int): item_read = let
   val @(text, text_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "text", 4), TEXT_MAX)
   val @(note, note_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "note", 4), NOTE_MAX)
   val @(drawer, drawer_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "drawer", 6), 16)
   val @(colour, colour_len, _) = _lua_string(buf, n, _lua_member(buf, n, inside, "color", 5), 16)
   val style = _koreader_style(drawer, drawer_len, colour, colour_len)
-  val @(cfi, cfi_len, cfi_whole) = _lua_string(buf, n, _lua_member(buf, n, inside, "epubcfi", 7), IMPORT_CFI_MAX)
+  val @(cfi, cfi_len, cfi_end) = _lua_string(buf, n, _lua_member(buf, n, inside, "epubcfi", 7), IMPORT_CFI_MAX)
 in
   if cfi_len <= 0 then let
     val () = $A.free<byte>(cfi)
-  in _import_koreader_pointers(buf, n, inside, number, style, text, text_len, note, note_len) end
-  (* a CFI cut short points elsewhere: not taken *)
-  else if ~cfi_whole then let
-    val () = $A.free<byte>(cfi)
-  in _import_koreader_pointers(buf, n, inside, number, style, text, text_len, note, note_len) end
-  else let
-    val href = $A.alloc<byte>(1)
-    val () = _import_push(number, style, CfiForm(), cfi, cfi_len, cfi_len, text, text_len, href, 0, note, note_len)
-    val () = $A.free<byte>(cfi)
-    val () = $A.free<byte>(text)
-  in true end
+  in if _import_koreader_pointers(buf, n, inside, number, style, text, text_len, note, note_len) then ItemPending() else ItemNoPlace() end
+  else (case+ cfi_end of
+    | LuaWhole() => let
+        val href = $A.alloc<byte>(1)
+        val () = _import_push(number, style, CfiForm(), cfi, cfi_len, cfi_len, text, text_len, href, 0, note, note_len)
+        val () = $A.free<byte>(cfi)
+        val () = $A.free<byte>(text)
+      in ItemPending() end
+    (* a CFI cut short points elsewhere: not taken *)
+    | LuaTooLong() => let
+        val () = $A.free<byte>(cfi)
+      in if _import_koreader_pointers(buf, n, inside, number, style, text, text_len, note, note_len) then ItemPending() else ItemCfiTooLong() end
+    | LuaUnclosed() => let
+        val () = $A.free<byte>(cfi)
+      in if _import_koreader_pointers(buf, n, inside, number, style, text, text_len, note, note_len) then ItemPending() else ItemNoPlace() end)
 end
 
-(* KOReader's annotations from position (past the list's brace), to its closing brace: how many were read *)
+(* KOReader's annotations from position (past the list's brace), to its closing brace, added to the ones read before *)
 fun _import_koreader_items {l:agz}{owner:addr}{n:nat}{position:nat | position <= n} .<n - position>.
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, number: Int, read: int): int = let
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, position: int position, number: Int, read: items_read): items_read = let
   val next = _lua_ws(buf, n, position)
 in
   if next >= n then read
@@ -4165,9 +4243,9 @@ in
     in
       if value < 0 then read
       else let
-        val taken = (if _lua_byte(buf, value) = 123 then _import_koreader_item(buf, n, value + 1, number) else false): bool
+        val item = (if _lua_byte(buf, value) = 123 then _import_koreader_item(buf, n, value + 1, number) else ItemNoPlace()): item_read
         val after = _lua_scan(buf, n, value, 0)
-        val read_after = (if taken then read + 1 else read): int
+        val read_after = _items_add(read, item)
       in
         if after <= next then read_after
         else _import_koreader_items(buf, n, after, number + 1, read_after)
@@ -4183,31 +4261,31 @@ fun _lua_word_from {l:agz}{owner:addr}{n:nat}{position:nat | position <= n}{word
   else if _lua_byte(buf, position + i) <> $AR.byte_of_char(string_get_at(word, i)) then false
   else _lua_word_from(buf, n, position, word, word_len, i + 1)
 
-(* KOReader's book settings buf[0, n) from start (its "return"), read into pending imports: how many *)
+(* KOReader's book settings buf[0, n) from start (its "return"), read into pending imports *)
 fn _import_koreader {l:agz}{owner:addr}{n:pos}{start:nat | start < n}
-  (buf: !$A.arrx(byte, l, n, owner), n: int n, start: int start): int =
-  if start + 6 > n then 0
-  else if ~_lua_word_from(buf, n, start, "return", 6, 0) then 0
+  (buf: !$A.arrx(byte, l, n, owner), n: int n, start: int start): items_read =
+  if start + 6 > n then _items_none()
+  else if ~_lua_word_from(buf, n, start, "return", 6, 0) then _items_none()
   else let
     val table = _lua_ws(buf, n, start + 6)
   in
-    if table >= n then 0
-    else if _lua_byte(buf, table) <> 123 then 0
+    if table >= n then _items_none()
+    else if _lua_byte(buf, table) <> 123 then _items_none()
     else let
       val annotations = _lua_member(buf, n, table + 1, "annotations", 11)
     in
-      if annotations < 0 then 0
-      else if _lua_byte(buf, annotations) <> 123 then 0
-      else _import_koreader_items(buf, n, annotations + 1, 0, 0)
+      if annotations < 0 then _items_none()
+      else if _lua_byte(buf, annotations) <> 123 then _items_none()
+      else _import_koreader_items(buf, n, annotations + 1, 0, _items_none())
     end
   end
 
 (* The file buf[0, n) read into pending imports: a JSON object (a Readium annotation set, KOReader's JSON export, or what
-   epub.js's reader kept), or KOReader's Lua book settings; how many *)
-fn _import_set {l:agz}{owner:addr}{n:pos} (buf: !$A.arrx(byte, l, n, owner), n: int n): int = let
+   epub.js's reader kept), or KOReader's Lua book settings *)
+fn _import_set {l:agz}{owner:addr}{n:pos} (buf: !$A.arrx(byte, l, n, owner), n: int n): items_read = let
   val start = _lua_ws(buf, n, 0)
 in
-  if start >= n then 0
+  if start >= n then _items_none()
   else if _lua_byte(buf, start) <> 123 then _import_koreader(buf, n, start)
   else let
     val key = $A.alloc<byte>(16)
@@ -4346,8 +4424,9 @@ in
                 val () = $BF.file_close(file)
                 val read = _import_set(out, file_size)
                 val () = piece_free(owner, out)
-                val () = !_import_read := (if read > 0 then ImportSome() else ImportNothing())
-              in $P.ret<int>(read) end)
+                val () = !_import_cfis_too_long := read.cfis_too_long
+                val () = !_import_read := (if read.cfis_too_long > 0 then ImportCfisTooLong() else if read.pending > 0 then ImportSome() else ImportNothing())
+              in $P.ret<int>(read.pending) end)
         end
     end)
   end
@@ -4688,8 +4767,23 @@ fun _import_lost_all {count:nat} .<count>. (list: imports(count)): void =
       val () = $A.free<byte>(href)
     in _import_lost_all(rest) end
 
+(* The reader told how many of the file's annotations were not imported, since their CFIs are over IMPORT_CFI_MAX bytes *)
+fn _import_say_cfis_too_long (): void = let
+  val count = !_import_cfis_too_long
+  val text = $A.alloc<byte>(256)
+  val at = $S.int_to_str(text, 0, 256, count)
+  val () = modal_inform("Import annotations")
+in
+  if count = 1 then let
+    val stop = _literal(text, at, " annotation was not imported: its CFI, which says where in the book it is, is over 1024 bytes, the most that Quire reads.")
+  in modal_text(text, stop) end
+  else let
+    val stop = _literal(text, at, " annotations were not imported: their CFIs, which say where in the book they are, are over 1024 bytes, the most that Quire reads.")
+  in modal_text(text, stop) end
+end
+
 (* The import ended: what is left kept as not found, the marks and the lists shown again; a file with no annotation Quire can
-   read, or one that could not be read, is said so *)
+   read, one that could not be read, or annotations lost since their CFIs are too long, are said so *)
 #pub fn annot_import_end (): void
 
 implement annot_import_end () = let
@@ -4716,6 +4810,7 @@ in
         val () = modal_inform("Import annotations")
       in modal_text_lit("This file holds no annotation that Quire can read.") end
     | ImportSome() => ()
+    | ImportCfisTooLong() => _import_say_cfis_too_long()
   end
 end
 

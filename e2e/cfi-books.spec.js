@@ -8,7 +8,8 @@
 //   or a CDATA section, has the steps of the end of the text before it, and comes back as that end (src/content_numbers.bats);
 // * pair: an offset between the two halves of a surrogate pair comes back as the start of the character (.claude/rules/cfi.md);
 // * long: a place whose CFI is over 255 bytes (CFI_MAX, src/annot.bats), or over 244 before its last number, comes back as its
-//   place, and the export has no CFI of it; one over 1024 bytes (IMPORT_CFI_MAX) is not read whole, so it is not imported;
+//   place, and the export has no CFI of it; one over 1024 bytes (IMPORT_CFI_MAX) is not read whole, so it is not imported, and a notice
+//   says how many are so (quire#1652);
 // * skipped: a spine item that shows nothing by itself or its fallbacks ("w3c unsupported-fallback") is not a chapter, and the
 //   spine step counts the chapters, so the step of a chapter after one is less than its item's (_spine_chapters, src/reader.bats);
 // * a chapter with no text an XML parser can read has no places to draw (UNREAD below names each one), and a book that does not
@@ -178,6 +179,15 @@ for (const [registry, books] of Object.entries(registries)) {
       await panel(page).getByLabel('Import').setInputFiles(rawFile('places.annotation', annotationsOf(places)));
       const taken = places.flatMap(({ cfi }, k) => (Buffer.byteLength(cfi) > IMPORT_CFI_MAX ? [] : [k]));
       await expect.poll(async () => [...(await placesKept(page)).keys()].sort((one, other) => one - other)).toEqual(taken);
+      // those whose CFIs are too long to be read are said so, and no others are
+      const lost = places.length - taken.length;
+      const notice = dialog(page, 'Import annotations');
+      if (lost > 0) {
+        await expect(notice).toContainText(lost === 1 ? '1 annotation was not imported: its CFI,' : `${lost} annotations were not imported: their CFIs,`);
+        await expect(notice).toContainText('over 1024 bytes');
+        await notice.getByRole('button', { name: 'Done' }).click();
+      }
+      await expect(notice).toBeHidden();
       // the panel opened again makes the CFIs that are not made, and holds Export until they are
       await panel(page).getByRole('button', { name: 'Close' }).click();
       await openPanel(page);
