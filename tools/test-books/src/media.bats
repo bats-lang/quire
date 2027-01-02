@@ -127,29 +127,27 @@ fun _emit_row {l:agz}{c:pos}{n:nat | n <= c}{b:pos | b <= 4}{i:nat | i <= n} .<n
   else _emit_row(r, bits_literal(r, s, byte2int0($A.get<byte>(row, i))), row, n, bpp, i + 1)
 
 (* A whole row again, n bytes back, in copies of 258 at most and of 3 at least (test books) *)
-fun _emit_again {n:pos | n <= 32768}{left,k:nat} .<k>. (r: !$B.sized_rope, s: bit_state, n: int n, left: int left, k: int k): bit_state =
-  if k <= 0 then s
-  else if left < 3 then s
-  else if left <= 258 then bits_copy(r, s, left, n)
-  else if left - 258 < 3 then _emit_again(r, bits_copy(r, s, left - 3, n), n, 3, k - 1)
-  else _emit_again(r, bits_copy(r, s, 258, n), n, left - 258, k - 1)
+fun _emit_again {n:pos | n <= 32768}{left:nat | left >= 3} .<left>. (r: !$B.sized_rope, s: bit_state, n: int n, left: int left): bit_state =
+  if left <= 258 then bits_copy(r, s, left, n)
+  else if left - 258 < 3 then bits_copy(r, bits_copy(r, s, left - 3, n), 3, n)
+  else _emit_again(r, bits_copy(r, s, 258, n), n, left - 258)
 
 (* The rows of the image, h of them from y: the first row of a kind in literals and copies, a row that is as the one before a copy of
    all of it, and the Adler-32 of the rows (ax, ay) as they go by, each row's sums being sx and sy (test books) *)
-fun _rows {l:agz}{c:pos}{w:pos | 1 + 4 * w <= c}{k:nat}{red,green,blue:nat | red < 256; green < 256; blue < 256} .<k>.
+fun _rows {l:agz}{c:pos}{w:pos | w <= 8191; 1 + 4 * w <= c}{k:nat}{red,green,blue:nat | red < 256; green < 256; blue < 256} .<k>.
   (r: !$B.sized_rope, s: bit_state, row: !$A.arr(byte, l, c), kind: int, red: int red, green: int green, blue: int blue,
    w: int w, h: int, y: int, k: int k, last_foot: bool, sx: int, sy: int, ax: int, ay: int): @(bit_state, int, int) =
   if k <= 0 then @(s, ax, ay)
   else let
     val bpp = _bytes_a_pixel(kind)
-    val n = (if kind = 1 then 1 + 4 * w else 1 + 3 * w): [n:pos | n <= c] int n
+    val n = (if kind = 1 then 1 + 4 * w else 1 + 3 * w): [n:int | 3 <= n; n <= c; n <= 32768] int n
     val foot = _foot(kind, y, h)
     val again = (y > 0) && (foot = last_foot)
   in
     if again then let
       val ay1 = (ay + (n mod 65521) * ax + sy) mod 65521
       val ax1 = (ax + sx) mod 65521
-      val s1 = (if n <= 32768 then _emit_again(r, s, n, n, 130) else s): bit_state
+      val s1 = _emit_again(r, s, n, n)
     in _rows(r, s1, row, kind, red, green, blue, w, h, y + 1, k - 1, foot, sx, sy, ax1, ay1) end
     else let
       val () = $A.set<byte>(row, 0, $A.int2byte(0))
