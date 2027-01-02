@@ -1019,6 +1019,86 @@ test('what epub.js\'s reader kept is imported: each CFI marks its place, the one
   expect(errors).toEqual([]);
 });
 
+// A CFI over 1024 bytes is not read (cut short, it would name another place), so an annotation with no other place is not imported:
+// a notice says how many are so, in each form of file (#1652). One with another place Quire reads (a FragmentSelector's CFI, KOReader's
+// xpointers) is imported by that, and one of 1024 bytes is read
+const cfiOfBytes = bytes => {
+  const [before, after] = ['epubcfi(/6/2!/4/4', ',/1:0,/1:8)'];
+  const steps = bytes - before.length - after.length;
+  return `${before}${'/2'.repeat(Math.floor(steps / 2) - steps % 2)}${steps % 2 ? '/22' : ''}${after}`;
+};
+const TOO_LONG = cfiOfBytes(1025);
+const readiumItem = (selector, body) => ({ type: 'Annotation', target: { selector }, body: { type: 'TextualBody', ...body } });
+const fragment = value => ({ type: 'FragmentSelector', conformsTo: 'http://www.idpf.org/epub/linking/cfi/epub-cfi.html', value });
+const readiumSet = items => JSON.stringify({ '@context': 'http://www.w3.org/ns/anno.jsonld', id: 'urn:uuid:0d2b6c1e-7f3a-4c55-9a51-165200000001', type: 'AnnotationSet', items });
+const ONE_LOST = '1 annotation was not imported: its CFI, which says where in the book it is, is over 1024 bytes, the most that Quire reads.';
+const TWO_LOST = '2 annotations were not imported: their CFIs, which say where in the book they are, are over 1024 bytes, the most that Quire reads.';
+for (const { what, file, notice, marks, listed } of [
+  {
+    what: 'a Readium annotation set',
+    file: rawFile('marks.annotation', readiumSet([
+      readiumItem([fragment(TOO_LONG)], { value: 'Too far down' }),
+      readiumItem([fragment('epubcfi(/6/2!/4/4,/1:0,/1:8)'), { type: 'EPUBCFISelector', value: TOO_LONG }], { color: 'orange' }),
+      readiumItem([fragment(cfiOfBytes(1024))], { value: 'As long as can be' }),
+    ])),
+    notice: ONE_LOST,
+    marks: { 'bats-mark-3': ['Para 1.0'] },
+    listed: ['Not found in this version', 'As long as can be'],
+  },
+  {
+    what: 'a Readium annotation set that holds nothing else',
+    file: rawFile('marks.annotation', readiumSet([readiumItem(fragment(TOO_LONG), { value: 'Too far down' })])),
+    notice: ONE_LOST,
+    marks: {},
+    listed: [],
+  },
+  {
+    what: 'what epub.js\'s reader kept',
+    file: rawFile('epubjs-reader.json', JSON.stringify({
+      annotations: [
+        { annotatedAt: '2025-11-02T09:14:31.000Z', anchor: TOO_LONG, body: 'Too far down' },
+        { type: 'highlight', cfiRange: 'epubcfi(/6/2!/4/4,/1:0,/1:8)', data: {} },
+      ],
+      bookmarks: [TOO_LONG],
+    })),
+    notice: TWO_LOST,
+    marks: { 'bats-mark-1': ['Para 1.0'] },
+    listed: [],
+  },
+  {
+    what: 'KOReader\'s book settings',
+    file: rawFile('metadata.epub.lua', [
+      'return {',
+      '    ["annotations"] = {',
+      `        [1] = { ["drawer"] = "lighten", ["epubcfi"] = "${TOO_LONG}", ["note"] = "Too far down", ["text"] = "Lost" },`,
+      `        [2] = { ["color"] = "orange", ["drawer"] = "lighten", ["epubcfi"] = "${TOO_LONG}", ["text"] = "Para 1.0",`,
+      '            ["pos0"] = "/body/DocFragment[1]/body/p[1]/text().0", ["pos1"] = "/body/DocFragment[1]/body/p[1]/text().8" },',
+      '    },',
+      '}',
+      '',
+    ].join('\n')),
+    notice: ONE_LOST,
+    marks: { 'bats-mark-3': ['Para 1.0'] },
+    listed: [],
+  },
+]) {
+  test(`an annotation whose CFI is over 1024 bytes is said not to be imported: ${what} (#1652)`, async ({ page }) => {
+    expect([TOO_LONG, cfiOfBytes(1024)].map(cfi => cfi.length)).toEqual([1025, 1024]);
+    const errors = await start(page);
+    await readBook(page, { title: 'Long CFIs', author: 'Annotations Tests', rawChapters: chapters(2) });
+    await openPanel(page);
+    await panel(page).getByLabel('Import').setInputFiles(file);
+    const said = dialog(page, 'Import annotations');
+    await expect(said).toContainText(notice);
+    await said.getByRole('button', { name: 'Done' }).click();
+    await expect(said).toBeHidden();
+    await expect.poll(() => markSets(page)).toEqual(marks);
+    for (const text of listed) await expect(panel(page)).toContainText(text);
+    await expect(panel(page)).not.toContainText('Too far down');
+    expect(errors).toEqual([]);
+  });
+}
+
 // The CFIs other systems' documents and tests give, read in a chapter shown (#1403): the EPUB CFI specification's own examples,
 // those epub.js's tests assert for its chapter, and those KOReader's tests assert for its highlights. Each is imported from the
 // annotations panel as the whole CFI its source writes. A range is a highlight, whose text is read from the page's marks; a place
