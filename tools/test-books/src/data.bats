@@ -106,34 +106,37 @@ fn _hex (t: !text): data_made =
 fn _png (v: !value_v): data_made = let
   var why: refusal = NotRefused()
   val kind = field_text(why, v, "kind", "solid")
-  val w0 = field_int(why, v, "width", 0)
-  val h0 = field_int(why, v, "height", 0)
-  val w = bounded(w0, 1, 8191)
-  val h = bounded(h0, 1, 65535)
+  val width = field_within(why, v, "width", 1, 8191)
+  val height = field_within(why, v, "height", 1, 65535)
   val red0 = field_int(why, v, "red", 40)
   val green0 = field_int(why, v, "green", 90)
   val blue0 = field_int(why, v, "blue", 160)
   val red = bounded(red0, 0, 255)
   val green = bounded(green0, 0, 255)
   val blue = bounded(blue0, 0, 255)
-  val made = (
-    if w <> w0 then let val () = text_free(kind) in _reason("a png's width is 1 to 8191") end
-    else if h <> h0 then let val () = text_free(kind) in _reason("a png's height is 1 to 65535") end
-    else if text_is(kind, "noise") then let val () = text_free(kind) in DataMade(png_noise(w, h)) end
+  val made = (case+ width of
+  | ~NumberOutside() => let
+      val () = within_free(height)
+      val () = text_free(kind)
+    in _reason("a png's width is 1 to 8191") end
+  | ~NumberWithin(w) => (case+ height of
+  | ~NumberOutside() => let val () = text_free(kind) in _reason("a png's height is 1 to 65535") end
+  | ~NumberWithin(h) =>
+    if text_is(kind, "noise") then let val () = text_free(kind) in DataMade(png_noise(w, h)) end
     else if text_is(kind, "ink") then let val () = text_free(kind) in DataMade(png_ink(w, h)) end
     else if text_is(kind, "solid") then
       (if red <> red0 then let val () = text_free(kind) in _reason("a colour's channel is 0 to 255") end
        else if green <> green0 then let val () = text_free(kind) in _reason("a colour's channel is 0 to 255") end
        else if blue <> blue0 then let val () = text_free(kind) in _reason("a colour's channel is 0 to 255") end
        else let val () = text_free(kind) in DataMade(png_solid(w, h, red, green, blue)) end)
-    else let val () = text_free(kind) in _reason("a png's kind is solid, noise or ink") end): data_made
+    else let val () = text_free(kind) in _reason("a png's kind is solid, noise or ink") end)): data_made
 in _unless(why, made) end
 
 fn _wav (v: !value_v): data_made = let
   var why: refusal = NotRefused()
-  val n0 = field_int(why, v, "samples", ~1)
-  val n = bounded(n0, 0, 16777216)
-  val made = (if n <> n0 then _reason("a wav's samples are 0 to 16777216") else DataMade(wav_silent(n))): data_made
+  val made = (case+ field_within(why, v, "samples", 0, 16777216) of
+    | ~NumberWithin(n) => DataMade(wav_silent(n))
+    | ~NumberOutside() => _reason("a wav's samples are 0 to 16777216")): data_made
 in _unless(why, made) end
 
 (* The seed when a description names none: the 32 bits of 0x9e3779b9 (test books) *)
@@ -141,12 +144,12 @@ in _unless(why, made) end
 
 fn _random (v: !value_v): data_made = let
   var why: refusal = NotRefused()
-  val n0 = field_int(why, v, "count", ~1)
-  val n = bounded(n0, 0, 16777216)
+  val count = field_within(why, v, "count", 0, 16777216)
   val seed = field_int(why, v, "seed", 0)
   val seed = counted(why, seed, 2147483647, "seed")
-  val made = (if n <> n0 then _reason("a run of random bytes is 0 to 16777216 long")
-    else DataMade(random_bytes(n, (if seed = 0 then OWN_SEED else seed): [s:int | s != 0] int s))): data_made
+  val made = (case+ count of
+    | ~NumberWithin(n) => DataMade(random_bytes(n, (if seed = 0 then OWN_SEED else seed): [s:int | s != 0] int s))
+    | ~NumberOutside() => _reason("a run of random bytes is 0 to 16777216 long")): data_made
 in _unless(why, made) end
 
 fn _file (t: !text): data_made = let

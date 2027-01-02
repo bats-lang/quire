@@ -36,8 +36,23 @@ in
   | ~Refused(reason) => let val () = text_free(reason) in false end
 end
 
-(* The length of the name of an href of hn bytes in a directory of dn, ~1 when it is too long *)
-fn name_length {dn,hn:pos | dn <= 1048576; hn <= 1048576} (dn: int dn, hn: int hn): int = let
+(* How long a text was made, or that it would be over a text's most *)
+datavtype text_made =
+  | MadeOf of int
+  | MadeTooLong of ()
+
+fn is_of (made: text_made, n: int): bool =
+  case+ made of
+  | ~MadeOf(m) => m = n
+  | ~MadeTooLong() => false
+
+fn is_too_long (made: text_made): bool =
+  case+ made of
+  | ~MadeOf(_) => false
+  | ~MadeTooLong() => true
+
+(* The name of an href of hn bytes in a directory of dn *)
+fn name_made {dn,hn:pos | dn <= 1048576; hn <= 1048576} (dn: int dn, hn: int hn): text_made = let
   val dir = letters(dn)
   val href = letters(hn)
   val made = inbook(dir, href)
@@ -45,13 +60,13 @@ fn name_length {dn,hn:pos | dn <= 1048576; hn <= 1048576} (dn: int dn, hn: int h
   val () = text_free(href)
 in
   case+ made of
-  | ~InBook(name) => let val n = text_len(name) val () = text_free(name) in n end
-  | ~InBookTooLong() => ~1
+  | ~InBook(name) => let val n = text_len(name) val () = text_free(name) in MadeOf(n) end
+  | ~InBookTooLong() => MadeTooLong()
 end
 
-fn test_name_over_a_million_bytes (): bool = name_length(5, 1000000) = 1000006
+fn test_name_over_a_million_bytes (): bool = is_of(name_made(5, 1000000), 1000006)
 
-fn test_name_longer_than_a_text (): bool = name_length(600000, 600000) = ~1
+fn test_name_longer_than_a_text (): bool = is_too_long(name_made(600000, 600000))
 
 fn blob_of_letters {n:pos | n <= 1048576} (n: int n, times: int): blob = let
   val t = letters(n)
@@ -61,18 +76,18 @@ fn blob_of_letters {n:pos | n <= 1048576} (n: int n, times: int): blob = let
   val () = text_free(t)
 in blob_of_rope(r) end
 
-fn text_length (b: blob): int = let
+fn text_of (b: blob): text_made = let
   val made = blob_text(b)
   val () = blob_free(b)
 in
   case+ made of
-  | ~Texted(t) => let val n = text_len(t) val () = text_free(t) in n end
-  | ~TextTooLong() => ~1
+  | ~Texted(t) => let val n = text_len(t) val () = text_free(t) in MadeOf(n) end
+  | ~TextTooLong() => MadeTooLong()
 end
 
-fn test_longest_blob_is_a_text (): bool = text_length(blob_of_letters(1048576, 1)) = 1048576
+fn test_longest_blob_is_a_text (): bool = is_of(text_of(blob_of_letters(1048576, 1)), 1048576)
 
-fn test_longer_blob_is_too_long (): bool = text_length(blob_of_letters(524289, 2)) = ~1
+fn test_longer_blob_is_too_long (): bool = is_too_long(text_of(blob_of_letters(524289, 2)))
 
 (* The reason a bytes node is refused for is its piece's own *)
 fn refused_bytes {sn,wn:nat | sn <= 524288; wn <= 1000} (json: string sn, words: string wn): bool =

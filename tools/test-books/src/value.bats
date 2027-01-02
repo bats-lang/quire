@@ -85,6 +85,24 @@ and fields(int) =
 (* The whole number the value that name names is, or the default for null; any other value is refused (test books) *)
 #pub fun value_int {kn:nat | kn <= 1000} (why: &refusal >> _, v: !value_v, name: string kn, default: int): int
 
+(* A whole number of a description, or none where it has none (test books) *)
+#pub datavtype number_read =
+  | NumberRead of int
+  | NoNumber of ()
+
+(* The whole number the value that name names is, or none for null; any other value is refused (test books) *)
+#pub fun value_number {kn:nat | kn <= 1000} (why: &refusal >> _, v: !value_v, name: string kn): number_read
+
+(* A number from lo to hi, or that it is none of them (test books) *)
+#pub datavtype number_within(int, int) =
+  | {lo,hi,n:nat | lo <= n; n <= hi} NumberWithin(lo, hi) of int n
+  | {lo,hi:nat} NumberOutside(lo, hi) of ()
+
+#pub fun within_free {lo,hi:nat} (w: number_within(lo, hi)): void
+
+(* The whole number at key when it is there and from lo to hi; a value that is no whole number is refused (test books) *)
+#pub fun field_within {kn:nat | kn <= 1000}{lo,hi:nat | lo <= hi} (why: &refusal >> _, v: !value_v, key: string kn, lo: int lo, hi: int hi): number_within(lo, hi)
+
 (* The number i when it is from 0 to most; any other is refused (test books) *)
 #pub fun counted {kn:nat | kn <= 1000}{most:nat} (why: &refusal >> _, i: int, most: int most, name: string kn): [n:nat | n <= most] int n
 
@@ -217,11 +235,16 @@ implement field_is_true (v, key) = let
   val () = value_free(found)
 in yes end
 
-implement value_int (why, v, name, default) =
+implement value_number (why, v, name) =
   case+ v of
-  | VInt(i) => i
-  | VNull() => default
-  | _ => let val () = _refuse_named(why, name, "a whole number below 2147483648 is wanted") in default end
+  | VInt(i) => NumberRead(i)
+  | VNull() => NoNumber()
+  | _ => let val () = _refuse_named(why, name, "a whole number below 2147483648 is wanted") in NoNumber() end
+
+implement value_int (why, v, name, default) =
+  case+ value_number(why, v, name) of
+  | ~NumberRead(i) => i
+  | ~NoNumber() => default
 
 implement field_int (why, v, key, default) = let
   val () = _wants_keys(why, v, key)
@@ -305,6 +328,24 @@ fun _bounded {lo,hi:nat | lo <= hi} .<hi - lo>. (i: int, lo: int lo, hi: int hi)
   end
 
 implement bounded (i, lo, hi) = _bounded(i, lo, hi)
+
+implement within_free (w) =
+  case+ w of
+  | ~NumberWithin(_) => ()
+  | ~NumberOutside() => ()
+
+implement field_within (why, v, key, lo, hi) = let
+  val () = _wants_keys(why, v, key)
+  val found = field(v, key)
+  val read = value_number(why, found, key)
+  val () = value_free(found)
+in
+  case+ read of
+  | ~NoNumber() => NumberOutside()
+  | ~NumberRead(i) => let
+      val n = bounded(i, lo, hi)
+    in if n = i then NumberWithin(n) else NumberOutside() end
+end
 
 implement counted (why, i, most, name) = let
   val n = bounded(i, 0, most)

@@ -144,6 +144,16 @@ fn _hash_at {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i + 3 <= n} (a: !$A.arr(byte,
   val z = byte2int0($A.get<byte>(a, i + 2))
 in $AR.low_byte(x * 33 + y * 7 + z) * 256 + $AR.low_byte(x + y * 5 + z * 37) end
 
+(* The place last kept for a hash, if any (test books) *)
+datavtype place_kept =
+  | {p:nat} PlaceKept of int p
+  | NoPlaceKept of ()
+
+(* The place kept at h: the table holds one more than it, and 0 where it has none, as it is made (test books) *)
+fn _place_kept {t:agz}{h:nat | h < HASH_SIZE} (places: !$A.arr(Int, t, HASH_SIZE), h: int h): place_kept = let
+  val after = $A.get<Int>(places, h)
+in if after > 0 then PlaceKept(after - 1) else NoPlaceKept() end
+
 (* How many bytes from i are those from p, an earlier place, counting on from m (test books) *)
 fun _same_bytes {l:agz}{c:pos}{n:nat | n <= c}{p,i:nat | p < i}{m:nat | m <= COPY_MAX; i + m <= n} .<COPY_MAX - m>.
   (a: !$A.arr(byte, l, c), n: int n, p: int p, i: int i, m: int m): [t:nat | t <= COPY_MAX; i + t <= n] int t =
@@ -165,10 +175,12 @@ fun _deflate_bytes {l,t:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n} .<n - i>.
     in _deflate_bytes(r, b, a, n, places, i + 1, remaining - 1) end
     else let
       val h = _hash_at(a, n, i)
-      val p = $A.get<Int>(places, h) - 1
+      val kept = _place_kept(places, h)
       val () = $A.set<Int>(places, h, i + 1)
-      val @(same, back) = (if p < 0 then @(0, 1) else if p >= i then @(0, 1) else if i - p > DISTANCE_MAX then @(0, 1)
-        else let val m = _same_bytes(a, n, p, i, 0) in @(m, i - p) end):
+      val @(same, back) = (case+ kept of
+        | ~NoPlaceKept() => @(0, 1)
+        | ~PlaceKept(p) => if p >= i then @(0, 1) else if i - p > DISTANCE_MAX then @(0, 1)
+          else let val m = _same_bytes(a, n, p, i, 0) in @(m, i - p) end):
         [m:nat | m <= COPY_MAX; i + m <= n] [d:pos | d <= DISTANCE_MAX] @(int m, int d)
     in
       if same < 3 then let

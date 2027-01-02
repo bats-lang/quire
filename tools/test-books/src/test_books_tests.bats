@@ -16,41 +16,15 @@ staload "files.sats"
 staload "descriptions.sats"
 staload "stardict.sats"
 staload "make_books.sats"
+staload "blob.sats"
+staload "hex_cases.sats"
 
 $UNITTEST.run begin
-
-(* The value of a hexadecimal digit (test books) *)
-fn digit (c: char): int = let
-  val v = $AR.byte_of_char(c)
-in if v >= 97 then v - 87 else v - 48 end
-
-(* Whether the first n bytes of a are the hexadecimal text's from at, and where the next bytes start, ~1 when not (test books) *)
-fun bytes_are {l:agz}{c:pos}{n:nat | n <= c}{hn:nat}{h:nat}{i:nat | i <= n} .<n - i>.
-  (a: !$A.arr(byte, l, c), n: int n, hex: string hn, hn: int hn, at: int h, i: int i): [r:int] int r =
-  if i >= n then at
-  else if at + 1 >= hn then ~1
-  else let
-    val high = digit(string_get_at_gint(hex, at))
-    val low = digit(string_get_at_gint(hex, at + 1))
-  in
-    if byte2int0($A.get<byte>(a, i)) <> high * 16 + low then ~1
-    else bytes_are(a, n, hex, hn, at + 2, i + 1)
-  end
-
-fun chunks_are {k:nat}{hn:nat}{h:int} .<k>. (cs: $B.rope_sized_list(k), hex: string hn, hn: int hn, at: int h): bool =
-  case+ cs of
-  | ~$B.rope_sized_nil() => at = hn
-  | ~$B.rope_sized_cons(a, n, rest) => let
-      val next = (if at >= 0 then bytes_are(a, n, hex, hn, at, 0) else ~1): [r:int] int r
-      val () = $A.free<byte>(a)
-    in chunks_are(rest, hex, hn, next) end
 
 fn part_is {hn:nat} (d: !dictionary, p: part, hex: string hn): bool = let
   val r = $B.sized_rope_create()
   val () = put_part(r, d, p)
-  val cs = $B.sized_rope_chunks(r)
-  val hn = g1u2i(string1_length(hex))
-in chunks_are(cs, hex, hn, 0) end
+in blob_is(blob_of_rope(r), hex) end
 
 (* Whether the file of the dictionary of that directory is the hexadecimal text (test books) *)
 fun found_is {k:nat}{dn,hn:nat} .<k>. (ds: !dictionaries(k), directory: string dn, p: part, hex: string hn): bool =
@@ -64,8 +38,8 @@ fun found_is {k:nat}{dn,hn:nat} .<k>. (ds: !dictionaries(k), directory: string d
 (* bats test runs in tools/test-books, so the root of quire is two directories up (test books) *)
 fn described_is {dn,hn:nat} (directory: string dn, p: part, hex: string hn): bool =
   case+ read_dictionaries("../../") of
-  | ~DictionariesNotRead() => false
-  | ~DictionariesRead(ds) => let
+  | ~DictionariesNotThere() => false
+  | ~DictionariesThere(ds) => let
       val same = found_is(ds, directory, p, hex)
       val () = dictionaries_free(ds)
     in same end
@@ -76,10 +50,10 @@ fn text_of {sn:nat | sn <= 524288} (s: string sn): text = let
   val @(a, n) = $B.into_arr(b)
 in Text(a, n) end
 
-(* A dictionary of one entry and one synonym (test books) *)
-fn small {an,tn:nat | an <= 524288; tn <= 524288} (article: string an, zipped: bool, target: string tn): dictionary =
+(* A dictionary of one entry and a synonym that leads to it (test books) *)
+fn small {an:nat | an <= 524288} (article: string an, zipped: bool): dictionary =
   Dictionary(text_of("small"), text_of("Small"), text_of("m"), zipped, text_empty(), text_empty(),
-    Pcons(text_of("apple"), text_of(article), Pnil()), Pcons(text_of("apples"), text_of(target), Pnil()))
+    Pcons(text_of("apple"), text_of(article), Pnil()), SynonymsCons(text_of("apples"), 0, SynonymsNil()))
 
 (* the headwords, "Ephemeral" before "ephemeral", with where each article is (test books) *)
 fn test_index_sorted (): bool =
@@ -118,7 +92,7 @@ fn test_dictzip_chunks (): bool =
 
 (* a last chunk that is full: one chunk, and it ends the stream (test books) *)
 fn test_dictzip_full_last_chunk (): bool = let
-  val d = small("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", true, "apple")
+  val d = small("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", true)
   val same = part_is(d, DictPart(),
     "1f8b080c0000000002030c00524108000100400001004200746573742e64696374003330343236313533b7b04c4c4a4e494d3330343236313533b7b04c4c4a4e494d3330343236313533b7b04c4c4a4e494d3330343236313533b7b04c4c4a4e494d03000000000040000000")
   val () = dictionary_free(d)
@@ -126,19 +100,45 @@ in same end
 
 (* no bytes at all are still one chunk (test books) *)
 fn test_dictzip_empty (): bool = let
-  val d = small("", true, "apple")
+  val d = small("", true)
   val same = part_is(d, DictPart(),
     "1f8b080c0000000002030c00524108000100400001000200746573742e646963740003000000000000000000")
   val () = dictionary_free(d)
 in same end
 
-fn test_synonym_of_no_headword_is_seen (): bool = let
-  val led = small("a fruit", false, "apple")
-  val lost = small("a fruit", false, "pear")
-  val told = synonyms_lead(led) && ~synonyms_lead(lost)
-  val () = dictionary_free(led)
-  val () = dictionary_free(lost)
-in told end
+(* A dictionary "small" of the headwords apple and plum whose synonym leads to target (test books) *)
+fn described {tn:nat | tn <= 1000} (target: string tn): dictionaries_read = let
+  val b = $B.create()
+  val () = $B.bput(b, "{\"about\":\"\",\"dictionaries\":[{\"directory\":\"small\",\"name\":\"Small\",\"form\":\"m\",\"articles\":\"plain\",\"index_size\":\"\",\"offset_bits\":\"\",\"entries\":[[\"plum\",\"b\"],[\"apple\",\"a\"]],\"synonyms\":[[\"form\",\"")
+  val () = $B.bput(b, target)
+  val () = $B.bput(b, "\"]]}]}")
+  val @(a, n) = $B.into_arr(b)
+  val @(frozen, borrowed) = $A.freeze<byte>(a)
+  val @(src, after) = $A.borrow_split<byte>(frozen, borrowed, n)
+  val read = dictionaries_of_json(src, n)
+  val () = $A.drop<byte>(frozen, $A.borrow_join<byte>(frozen, src, after))
+  val () = $A.free<byte>($A.thaw<byte>(frozen))
+in read end
+
+fn is_led_second {tn:nat | tn <= 1000} (target: string tn): bool =
+  case+ described(target) of
+  | ~DictionariesRead(ds) => let
+      val same = found_is(ds, "small", SynPart(), "666f726d0000000001")
+      val () = dictionaries_free(ds)
+    in same end
+  | ~SynonymLeadsNowhere(directory) => let val () = text_free(directory) in false end
+  | ~DictionariesNotRead() => false
+
+fn is_refused {tn:nat | tn <= 1000} (target: string tn): bool =
+  case+ described(target) of
+  | ~DictionariesRead(ds) => let val () = dictionaries_free(ds) in false end
+  | ~SynonymLeadsNowhere(directory) => let
+      val named = text_is(directory, "small")
+      val () = text_free(directory)
+    in named end
+  | ~DictionariesNotRead() => false
+
+fn test_synonym_of_no_headword_is_refused (): bool = is_led_second("plum") && is_refused("pear")
 
 (* The path of a name in the nested run test's root, a directory of its own that ends in a slash (keyword: nested run) *)
 fn run_path {rn,dn:nat} (root: string rn, name: string dn): path_made = let
@@ -296,17 +296,22 @@ fn none_written {rn:nat | rn <= 1024} (root: string rn): bool =
     in false end
   | ~NotListed() => false
 
-(* Reads at most m bytes more of the book: where the hexadecimal text goes on after them, ~1 when they are others (nested run) *)
-fn read_on {m:pos | m <= 64}{hn:nat}{h:nat} (fd: !$F.fd, m: int m, hex: string hn, at: int h): [r:int] int r = let
+(* Reads at most m bytes more of the book: against the hexadecimal text from at; a failed read has other bytes (nested run) *)
+fn read_on {m:pos | m <= 64}{hn:nat}{h:nat} (fd: !$F.fd, m: int m, hex: string hn, at: int h): hex_same = let
   val buf = $A.alloc<byte>(m)
 in
   case+ $F.file_read(fd, buf, m) of
-  | ~$R.err(_) => let val () = $A.free<byte>(buf) in ~1 end
+  | ~$R.err(_) => let val () = $A.free<byte>(buf) in OtherHex() end
   | ~$R.ok(k) => let
-      val next = bytes_are(buf, k, hex, g1u2i(string1_length(hex)), at, 0)
+      val next = hex_same_bytes(buf, k, hex, at)
       val () = $A.free<byte>(buf)
     in next end
 end
+
+fn ends_at (read: hex_same, n: int): bool =
+  case+ read of
+  | ~HexUpTo(e) => e = n
+  | ~OtherHex() => false
 
 (* An outer run has read 5 of the 11 bytes of a book and holds it open while a nested run makes every book: no book is written, and the
    outer run reads the other 6 and then the end, as does a run that opens the book after (nested run) *)
@@ -320,15 +325,19 @@ in
       val held = read_on(outer, 5, hex, 0)
       val made = make_books(root)
       val untouched = none_written(root)
-      val rest = (if held >= 0 then read_on(outer, 64, hex, held) else ~1): [r:int] int r
+      val rest = (case+ held of
+        | ~HexUpTo(at) => if at = 10 then read_on(outer, 64, hex, at) else OtherHex()
+        | ~OtherHex() => OtherHex()): hex_same
+      val rest_read = ends_at(rest, 22)
       val () = closed(outer)
       val again = (case+ opened(root, name, $F.ReadOnly(), $F.OpenExisting()) of
-        | ~$R.err(_) => ~1
+        | ~$R.err(_) => OtherHex()
         | ~$R.ok(later) => let
             val all = read_on(later, 64, hex, 0)
             val () = closed(later)
-          in all end): int
-    in held = 10 && made && untouched && rest = 22 && again = 22 end
+          in all end): hex_same
+      val again_read = ends_at(again, 22)
+    in made && untouched && rest_read && again_read end
 end
 
 fn test_nested_run_leaves_a_held_book (): bool = let

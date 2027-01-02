@@ -234,7 +234,9 @@ fun _has_int {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, l: !items_v(n), x
   if i >= n then false
   else let
     val e = item_at(l, i)
-    val same = (value_int(why, e, "damagedChapters", ~1) = x)
+    val same = (case+ value_number(why, e, "damagedChapters") of
+      | ~NumberRead(i) => i = x
+      | ~NoNumber() => false): bool
     val () = value_free(e)
   in if same then true else _has_int(why, l, x, i + 1, n) end
 
