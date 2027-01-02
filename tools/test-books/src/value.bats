@@ -10,18 +10,19 @@
 
 staload "text.sats"
 
+(* A value, by how many nodes it has; the values of a list also by how many they are (test books) *)
 #pub datavtype value(int) =
   | VNull(1) of ()
   | VBool(1) of bool
   | VInt(1) of int
   | VNumber(1) of ()
   | VText(1) of text
-  | {s:nat} VList(s + 1) of values(s)
+  | {s,n:nat} VList(s + 1) of values(s, n)
   | {s:nat} VObject(s + 1) of fields(s)
 
-and values(int) =
-  | VNil(0) of ()
-  | {a,b:nat} VCons(a + b + 1) of (value(a), values(b))
+and values(int, int) =
+  | VNil(0, 0) of ()
+  | {a,b,n:nat} VCons(a + b + 1, n + 1) of (value(a), values(b, n))
 
 and fields(int) =
   | FNil(0) of ()
@@ -61,11 +62,22 @@ and fields(int) =
 (* The whole number at key, or the default when the key is not there or null; any other value is refused (test books) *)
 #pub fun field_int {kn:nat | kn <= 1000} (why: &refusal >> _, v: !value_v, key: string kn, default: int): int
 
-(* The number of items of the list that name names, 0 for null; any other value is refused (test books) *)
-#pub fun list_length {kn:nat | kn <= 1000} (why: &refusal >> _, v: !value_v, name: string kn): [n:nat] int n
+(* The items of a list, n of them (test books) *)
+#pub vtypedef items_v(n:int) = [s:nat] values(s, n)
 
-(* A copy of the item of the list at i, or null (test books) *)
-#pub fun list_item (v: !value_v, i: int): value_v
+(* A copy of the items of the list that name names and how many they are, none for null; any other value is refused (test books) *)
+#pub fun items_of {kn:nat | kn <= 1000} (why: &refusal >> _, v: !value_v, name: string kn): [n:nat] @(items_v(n), int n)
+
+(* The items of the list at key, as items_of (test books) *)
+#pub fun field_items {kn:nat | kn <= 1000} (why: &refusal >> _, v: !value_v, key: string kn): [n:nat] @(items_v(n), int n)
+
+(* As many nulls as n (test books) *)
+#pub fun null_items {n:nat} (n: int n): items_v(n)
+
+(* A copy of the item at i (test books) *)
+#pub fun item_at {n,i:nat | i < n} (items: !items_v(n), i: int i): value_v
+
+#pub fun items_free {n:nat} (items: items_v(n)): void
 
 (* The text the value that name names is, or the default for null; any other value is refused (test books) *)
 #pub fun value_text {kn:nat | kn <= 1000}{dn:nat | dn <= 1000} (why: &refusal >> _, v: !value_v, name: string kn, default: string dn): text
@@ -102,7 +114,7 @@ fun _copy {sz:nat} .<sz>. (v: !value(sz)): value_v =
   | VList(vs) => VList(_copy_values(vs))
   | VObject(fs) => VObject(_copy_fields(fs))
 
-and _copy_values {sz:nat} .<sz>. (vs: !values(sz)): [m:nat] values(m) =
+and _copy_values {sz,n:nat} .<sz>. (vs: !values(sz, n)): [m:nat] values(m, n) =
   case+ vs of
   | VNil() => VNil()
   | VCons(v, rest) => VCons(_copy(v), _copy_values(rest))
@@ -122,7 +134,7 @@ fun _free {sz:nat} .<sz>. (v: value(sz)): void =
   | ~VList(vs) => _free_values(vs)
   | ~VObject(fs) => _free_fields(fs)
 
-and _free_values {sz:nat} .<sz>. (vs: values(sz)): void =
+and _free_values {sz,n:nat} .<sz>. (vs: values(sz, n)): void =
   case+ vs of
   | ~VNil() => ()
   | ~VCons(v, rest) => let
@@ -138,6 +150,8 @@ and _free_fields {sz:nat} .<sz>. (fs: fields(sz)): void =
     in _free_fields(rest) end
 
 implement value_free (v) = _free(v)
+
+implement items_free (items) = _free_values(items)
 
 (* Whether the key's text is the literal (test books) *)
 fun _find {sz:nat}{kn:nat} .<sz>. (fs: !fields(sz), key: string kn): value_v =
@@ -216,26 +230,35 @@ implement field_int (why, v, key, default) = let
   val () = value_free(found)
 in i end
 
-fun _length {sz,n:nat} .<sz>. (vs: !values(sz), n: int n): [m:nat] int m =
+fun _length {sz,n,k:nat} .<sz>. (vs: !values(sz, n), before: int k): int (n + k) =
   case+ vs of
-  | VNil() => n
-  | VCons(_, rest) => _length(rest, n + 1)
+  | VNil() => before
+  | VCons(_, rest) => _length(rest, before + 1)
 
-implement list_length (why, v, name) =
+implement items_of (why, v, name) =
   case+ v of
-  | VList(vs) => _length(vs, 0)
-  | VNull() => 0
-  | _ => let val () = _refuse_named(why, name, "a list is wanted") in 0 end
+  | VList(vs) => let val n = _length(vs, 0) in @(_copy_values(vs), n) end
+  | VNull() => @(VNil(), 0)
+  | _ => let val () = _refuse_named(why, name, "a list is wanted") in @(VNil(), 0) end
 
-fun _nth {sz:nat} .<sz>. (vs: !values(sz), i: int): value_v =
-  case+ vs of
-  | VNil() => VNull()
-  | VCons(v, rest) => if i <= 0 then _copy(v) else _nth(rest, i - 1)
+implement field_items (why, v, key) = let
+  val found = field(v, key)
+  val listed = items_of(why, found, key)
+  val () = value_free(found)
+in listed end
 
-implement list_item (v, i) =
-  case+ v of
-  | VList(vs) => _nth(vs, i)
-  | _ => VNull()
+fun _nulls {n,k,s:nat} .<n>. (n: int n, onto: values(s, k)): [m:nat] values(m, n + k) =
+  if n <= 0 then onto else _nulls(n - 1, VCons(VNull(), onto))
+
+implement null_items (n) = _nulls(n, VNil())
+
+fun _nth {sz,n,i:nat | i < n} .<sz>. (vs: !values(sz, n), i: int i): value_v = let
+  val+ VCons(v, rest) = vs
+in
+  if i <= 0 then _copy(v) else _nth(rest, i - 1)
+end
+
+implement item_at (items, i) = _nth(items, i)
 
 (* The value of the JSON: a string is its text, a number that is a whole number that fits an int is that, any other number only
    that it is one, and the entries keep their order (test books) *)
@@ -254,7 +277,7 @@ fun _of_json {sz:nat} .<sz>. (j: $J.json(sz)): value_v =
   | ~$J.json_arr(l) => VList(_of_list(l))
   | ~$J.json_obj(e) => VObject(_of_entries(e))
 
-and _of_list {sz:nat} .<sz>. (l: $J.json_list(sz)): [m:nat] values(m) =
+and _of_list {sz:nat} .<sz>. (l: $J.json_list(sz)): [m,n:nat] values(m, n) =
   case+ l of
   | ~$J.json_list_nil() => VNil()
   | ~$J.json_list_cons(v, rest) => VCons(_of_json(v), _of_list(rest))

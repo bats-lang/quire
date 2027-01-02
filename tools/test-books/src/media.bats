@@ -159,7 +159,7 @@ fun _rows {l:agz}{c:pos}{w:pos | w <= 8191; 1 + 4 * w <= c}{k:nat}{red,green,blu
     val again = (y > 0) && (foot = last_foot)
   in
     if again then let
-      val ay1 = (ay + (n mod 65521) * ax + sy) mod 65521
+      val ay1 = (ay + n * ax + sy) mod 65521
       val ax1 = (ax + sx) mod 65521
       val s1 = _emit_again(r, s, n, n)
     in _rows(r, s1, row, kind, red, green, blue, w, h, y + 1, k - 1, foot, sx, sy, ax1, ay1) end
@@ -168,7 +168,7 @@ fun _rows {l:agz}{c:pos}{w:pos | w <= 8191; 1 + 4 * w <= c}{k:nat}{red,green,blu
       val () = _fill(row, kind, red, green, blue, foot, w, 0)
       val @(sx1, sy1) = _sums(row, n, 0, 0, 0)
       val s1 = _emit_row(r, s, row, n, bpp, 0)
-      val ay1 = (ay + (n mod 65521) * ax + sy1) mod 65521
+      val ay1 = (ay + n * ax + sy1) mod 65521
       val ax1 = (ax + sx1) mod 65521
     in _rows(r, s1, row, kind, red, green, blue, w, h, y + 1, k - 1, foot, sx1, sy1, ax1, ay1) end
   end

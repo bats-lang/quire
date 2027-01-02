@@ -56,10 +56,10 @@ datavtype zip_listed =
   | ZipListFailed of text
 
 (* The resources an encryption.xml lists, each its URI and algorithm (test books) *)
-fun _items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, list: !value_v, i: int i, n: int n): encrypted(n - i) =
+fun _items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, list: !items_v(n), i: int i, n: int n): encrypted(n - i) =
   if i >= n then EncryptedNil()
   else let
-    val e = list_item(list, i)
+    val e = item_at(list, i)
     val uri = field_text(why, e, "uri", "")
     val algorithm = field_text(why, e, "algorithm", "")
     val () = value_free(e)
@@ -67,8 +67,7 @@ fun _items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, list: !value_v, i: 
 
 fn _encryption (v: !value_v): data_made = let
   var why: refusal = NotRefused()
-  val list = field(v, "items")
-  val n = list_length(why, list, "items")
+  val @(list, n) = field_items(why, v, "items")
   val items = _items(why, list, 0, n)
   val key_info = field_text(why, v, "keyInfo", "")
   val namespaces = field_text(why, v, "namespaces", "")
@@ -77,7 +76,7 @@ fn _encryption (v: !value_v): data_made = let
   val () = encrypted_free(items)
   val () = text_free(key_info)
   val () = text_free(namespaces)
-  val () = value_free(list)
+  val () = items_free(list)
 in _unless(why, DataMade(blob_of_rope(r))) end
 
 fn _blob_of_text (t: !text): blob = let
@@ -165,10 +164,10 @@ in
 end
 
 (* Appends the pieces of a list one after another, or says why one is not bytes; fuel is how many lists may hold lists (test books) *)
-fun _pieces {k,n,i:nat | i <= n} .<k, n - i + 1>. (list: !value_v, i: int i, n: int n, r: !$B.sized_rope, fuel: int k): refusal =
+fun _pieces {k,n,i:nat | i <= n} .<k, n - i + 1>. (list: !items_v(n), i: int i, n: int n, r: !$B.sized_rope, fuel: int k): refusal =
   if i >= n then NotRefused()
   else let
-    val item = list_item(list, i)
+    val item = item_at(list, i)
     val made = _data(item, fuel)
     val () = value_free(item)
   in
@@ -180,10 +179,10 @@ fun _pieces {k,n,i:nat | i <= n} .<k, n - i + 1>. (list: !value_v, i: int i, n: 
       in _pieces(list, i + 1, n, r, fuel) end
   end
 
-and _zip_entries {k,n,i:nat | i <= n} .<k, n - i + 1>. (list: !value_v, i: int i, n: int n, fuel: int k): zip_listed =
+and _zip_entries {k,n,i:nat | i <= n} .<k, n - i + 1>. (list: !items_v(n), i: int i, n: int n, fuel: int k): zip_listed =
   if i >= n then ZipListed(ZipNil())
   else let
-    val e = list_item(list, i)
+    val e = item_at(list, i)
     var why: refusal = NotRefused()
     val name = field_text(why, e, "name", "")
     val () = (if name_fits(name) then () else refuse(why, "a name in the archive is over 65535 bytes")): void
@@ -206,8 +205,8 @@ and _zip {k:nat} .<k, 1>. (v: !value_v, fuel: int k): data_made =
   if fuel <= 0 then _reason("a description nests its bytes too deep")
   else let
     var why: refusal = NotRefused()
-    val n = list_length(why, v, "zip")
-    val made = (case+ _zip_entries(v, 0, n, fuel - 1) of
+    val @(list, n) = items_of(why, v, "zip")
+    val made = (case+ _zip_entries(list, 0, n, fuel - 1) of
       | ~ZipListFailed(reason) => DataNotMade(reason)
       | ~ZipListed(es) => let
           val r = $B.sized_rope_create()
@@ -218,6 +217,7 @@ and _zip {k:nat} .<k, 1>. (v: !value_v, fuel: int k): data_made =
           | ZipPut() => DataMade(b)
           | ZipTooManyEntries() => let val () = blob_free(b) in _reason("an archive holds at most 65535 entries") end
         end): data_made
+    val () = items_free(list)
   in _unless(why, made) end
 
 and _data {k:nat} .<k, 0>. (v: !value_v, fuel: int k): data_made =
@@ -246,9 +246,10 @@ and _data {k:nat} .<k, 0>. (v: !value_v, fuel: int k): data_made =
             | _ =>
               if ~value_is_null(concat) then let
                 var why: refusal = NotRefused()
-                val n = list_length(why, concat, "concat")
+                val @(pieces, n) = items_of(why, concat, "concat")
                 val r = $B.sized_rope_create()
-                val joined = _pieces(concat, 0, n, r, f1)
+                val joined = _pieces(pieces, 0, n, r, f1)
+                val () = items_free(pieces)
               in _unless(why, _unless(joined, DataMade(blob_of_rope(r)))) end
               else if ~value_is_null(zip) then _zip(zip, f1)
               else if ~value_is_null(encryption) then _encryption(encryption)

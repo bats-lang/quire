@@ -49,9 +49,8 @@ staload "blob.sats"
 
 implement bits_start () = @(0, 0)
 
-fn _power (c: int): int =
-  if c <= 0 then 1 else if c = 1 then 2 else if c = 2 then 4 else if c = 3 then 8 else if c = 4 then 16
-  else if c = 5 then 32 else if c = 6 then 64 else 128
+fun _power_of {k:nat | k <= 15} .<k>. (c: int k): int =
+  if c <= 0 then 1 else 2 * _power_of(c - 1)
 
 fun _drain {c:nat} .<c>. (r: !$B.sized_rope, w: int, c: int c): bit_state =
   if c >= 8 then let
@@ -61,7 +60,7 @@ fun _drain {c:nat} .<c>. (r: !$B.sized_rope, w: int, c: int c): bit_state =
 
 implement bits_put (r, s, v, count) = let
   val @(w, c) = s
-in _drain(r, w + v * _power(c), c + count) end
+in _drain(r, w + v * _power_of(c), c + count) end
 
 fun _reversed {k:nat} .<k>. (code: int, count: int k, acc: int): int =
   if count <= 0 then acc else _reversed(code / 2, count - 1, acc * 2 + code mod 2)
@@ -86,9 +85,6 @@ implement bits_end_of_block (r, s) = _symbol(r, s, 256)
 implement bits_begin_fixed (r) = let
   val s = bits_put(r, bits_start(), 1, 1)
 in bits_put(r, s, 1, 2) end
-
-fun _power_of {k:nat | k <= 15} .<k>. (c: int k): int =
-  if c <= 0 then 1 else 2 * _power_of(c - 1)
 
 (* How many low bits of m are under its two highest (test books) *)
 fn _bits_under_two {m:int | 4 <= m; m < 32768} (m: int m): [e:int | 1 <= e; e <= 13] int e =

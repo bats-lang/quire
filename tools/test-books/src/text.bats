@@ -193,10 +193,9 @@ implement text_of_string (s) = let
   val @(a, n) = $B.into_arr(b)
 in Text(a, n) end
 
-fun _ends_from {l:agz}{c:pos}{n:nat | n <= c}{sn:nat}{i:nat | i <= sn} .<sn - i>.
+fun _ends_from {l:agz}{c:pos}{n:nat | n <= c}{sn:nat | sn <= n}{i:nat | i <= sn} .<sn - i>.
   (a: !$A.arr(byte, l, c), n: int n, s: string sn, sn: int sn, i: int i): bool =
   if i >= sn then true
-  else if n - sn + i < 0 then false
   else if _folded(byte2int0($A.get<byte>(a, n - sn + i)), true) <> _folded($AR.byte_of_char(string_get_at_gint(s, i)), true) then false
   else _ends_from(a, n, s, sn, i + 1)
 

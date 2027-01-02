@@ -65,7 +65,7 @@ fn _take {l,m:agz}{c,d:pos}{s,i,o:nat | s <= i; i <= c; i < d; o <= s}
   else if i - s = 2 then
     (if byte2int0($A.get<byte>(a, s)) = 46 then
        (if byte2int0($A.get<byte>(a, s + 1)) = 46 then
-          (if o <= 0 then 0 else let val start = _last_start(out, o) in (if start <= 0 then 0 else start - 1) end)
+          let val start = _last_start(out, o) in (if start <= 0 then 0 else start - 1) end
         else _plain(a, out, s, i, o))
      else _plain(a, out, s, i, o))
   else _plain(a, out, s, i, o)

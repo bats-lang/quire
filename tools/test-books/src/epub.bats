@@ -43,14 +43,6 @@ in
   else put(r, "Rain drummed steadily against the windowpanes as the storm rolled across the valley. Lightning illuminated the landscape in brief, brilliant flashes, revealing the swollen river that rushed between the banks. Thunder echoed off the surrounding hills like the voice of the mountain itself.")
 end
 
-(* The entries so far, newest first; the archive wants them the other way (test books) *)
-fun _reversed {j,k:nat} .<j>. (es: zip_entries(j), onto: zip_entries(k)): zip_entries(j + k) =
-  case+ es of
-  | ~ZipNil() => onto
-  | ~ZipCons(name, kind, claimed, data, rest) => _reversed(rest, ZipCons(name, kind, claimed, data, onto))
-
-fn _blob_of (r: $B.sized_rope): blob = blob_of_rope(r)
-
 (* The bytes the value names, or none and the refusal that says why (test books) *)
 fn _bytes_of (why: &refusal >> _, v: !value_v): blob =
   case+ data_of(v) of
@@ -79,9 +71,6 @@ fn _numbered {i:nat}{sn:nat | sn <= 1000} (i: int i, suffix: string sn): text = 
   val @(a, n) = $B.into_arr(b)
 in Text(a, n) end
 
-fn _push {k:nat} (acc: zip_entries(k), name: text, kind: zip_kind, claimed: zip_method, data: blob): zip_entries(k + 1) =
-  ZipCons(name, kind, claimed, data, acc)
-
 fn _push_text {k:nat}{sn:nat | sn <= 1000} (acc: zip_entries(k), name: string sn, kind: zip_kind, data: blob): zip_entries(k + 1) =
   ZipCons(_lit(name), kind, 0, data, acc)
 
@@ -103,31 +92,30 @@ fn _image_kind (name: !text): image_kind =
   else NotAnImage()
 
 (* A list of entries of a table of contents as the nav document's items; fuel is how many levels of children it takes (test books) *)
-fun _nav_items {k,n,i:nat | i <= n} .<k, n - i + 1>. (why: &refusal >> _, r: !$B.sized_rope, es: !value_v, i: int i, n: int n, fuel: int k): void =
+fun _nav_items {k,n,i:nat | i <= n} .<k, n - i + 1>. (why: &refusal >> _, r: !$B.sized_rope, es: !items_v(n), i: int i, n: int n, fuel: int k): void =
   if i >= n then ()
   else let
-    val e = list_item(es, i)
+    val e = item_at(es, i)
     val () = put(r, "<li><a href=\"")
     val () = _put_f(why, r, e, "href", "")
     val () = put(r, "\">")
     val () = _put_f(why, r, e, "label", "")
     val () = put(r, "</a>")
-    val kids = field(e, "children")
-    val cn = list_length(why, kids, "children")
+    val @(kids, cn) = field_items(why, e, "children")
     val () = (if cn > 0 then (if fuel > 0 then let
         val () = put(r, "<ol>")
         val () = _nav_items(why, r, kids, 0, cn, fuel - 1)
       in put(r, "</ol>") end else refuse(why, "children: a table of contents nests them over 8 deep, or a page list has some")) else ()): void
     val () = put(r, "</li>\n")
-    val () = value_free(kids)
+    val () = items_free(kids)
     val () = value_free(e)
   in _nav_items(why, r, es, i + 1, n, fuel) end
 
 (* The same as the NCX's navPoints, numbered as they come (test books) *)
-fun _ncx_items {k,n,i,o:nat | i <= n} .<k, n - i + 1>. (why: &refusal >> _, r: !$B.sized_rope, es: !value_v, i: int i, n: int n, fuel: int k, order: int o): [m:nat] int m =
+fun _ncx_items {k,n,i,o:nat | i <= n} .<k, n - i + 1>. (why: &refusal >> _, r: !$B.sized_rope, es: !items_v(n), i: int i, n: int n, fuel: int k, order: int o): [m:nat] int m =
   if i >= n then order
   else let
-    val e = list_item(es, i)
+    val e = item_at(es, i)
     val order1 = order + 1
     val () = put(r, "<navPoint id=\"np")
     val () = put_nat(r, order1)
@@ -138,20 +126,19 @@ fun _ncx_items {k,n,i,o:nat | i <= n} .<k, n - i + 1>. (why: &refusal >> _, r: !
     val () = put(r, "</text></navLabel><content src=\"")
     val () = _put_f(why, r, e, "href", "")
     val () = put(r, "\"/>")
-    val kids = field(e, "children")
-    val cn = list_length(why, kids, "children")
+    val @(kids, cn) = field_items(why, e, "children")
     val order2 = (if cn > 0 then (if fuel > 0 then _ncx_items(why, r, kids, 0, cn, fuel - 1, order1) else let
         val () = refuse(why, "children: a table of contents nests them over 8 deep")
       in order1 end) else order1): [m:nat] int m
     val () = put(r, "</navPoint>\n")
-    val () = value_free(kids)
+    val () = items_free(kids)
     val () = value_free(e)
   in _ncx_items(why, r, es, i + 1, n, fuel, order2) end
 
-fun _page_targets {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, r: !$B.sized_rope, es: !value_v, i: int i, n: int n): void =
+fun _page_targets {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, r: !$B.sized_rope, es: !items_v(n), i: int i, n: int n): void =
   if i >= n then ()
   else let
-    val e = list_item(es, i)
+    val e = item_at(es, i)
     val () = (if i > 0 then put(r, "\n") else ()): void
     val () = put(r, "<pageTarget id=\"pt")
     val () = put_nat(r, i)
@@ -173,10 +160,10 @@ fn _put_href (why: &refusal >> _, r: !$B.sized_rope, e: !value_v): void = let
     in put(r, "\"") end else ()): void
 in text_free(target) end
 
-fun _landmarks {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, r: !$B.sized_rope, es: !value_v, i: int i, n: int n): void =
+fun _landmarks {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, r: !$B.sized_rope, es: !items_v(n), i: int i, n: int n): void =
   if i >= n then ()
   else let
-    val e = list_item(es, i)
+    val e = item_at(es, i)
     val () = put(r, "<li><a epub:type=\"")
     val () = _put_f(why, r, e, "type", "")
     val () = put(r, "\"")
@@ -187,10 +174,10 @@ fun _landmarks {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, r: !$B.sized_ro
     val () = value_free(e)
   in _landmarks(why, r, es, i + 1, n) end
 
-fun _guide {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, r: !$B.sized_rope, es: !value_v, i: int i, n: int n): void =
+fun _guide {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, r: !$B.sized_rope, es: !items_v(n), i: int i, n: int n): void =
   if i >= n then ()
   else let
-    val e = list_item(es, i)
+    val e = item_at(es, i)
     val () = put(r, "    <reference type=\"")
     val () = _put_f(why, r, e, "type", "")
     val () = put(r, "\" title=\"")
@@ -243,19 +230,19 @@ fn _default_ncx {n:nat} (r: !$B.sized_rope, n: int n): void = let
 in loop(r, 0, n) end
 
 (* Whether the list holds the number (test books) *)
-fun _has_int {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, l: !value_v, x: int, i: int i, n: int n): bool =
+fun _has_int {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, l: !items_v(n), x: int, i: int i, n: int n): bool =
   if i >= n then false
   else let
-    val e = list_item(l, i)
+    val e = item_at(l, i)
     val same = (value_int(why, e, "damagedChapters", ~1) = x)
     val () = value_free(e)
   in if same then true else _has_int(why, l, x, i + 1, n) end
 
 (* Whether the list holds the text (test books) *)
-fun _has_text {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, l: !value_v, x: !text, i: int i, n: int n): bool =
+fun _has_text {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, l: !items_v(n), x: !text, i: int i, n: int n): bool =
   if i >= n then false
   else let
-    val e = list_item(l, i)
+    val e = item_at(l, i)
     val t = value_text(why, e, "bomEntries", "")
     val same = (text_order(t, x) = 0)
     val () = text_free(t)
@@ -332,10 +319,10 @@ fn _chapter_blob {c:nat} (why: &refusal >> _, v: !value_v, given: !value_v, chap
 in blob_of_rope(r) end
 
 (* The manifest's and the spine's lines of the chapters, and of the media overlay that a chapter names (test books) *)
-fun _chapter_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized_rope, sp: !$B.sized_rope, raw: !value_v, i: int i, n: int n): void =
+fun _chapter_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized_rope, sp: !$B.sized_rope, raw: !items_v(n), i: int i, n: int n): void =
   if i >= n then ()
   else let
-    val given = list_item(raw, i)
+    val given = item_at(raw, i)
     val overlay = _given(given, "overlay")
     val () = (if overlay then let
         val () = put(mf, "    <item id=\"mo")
@@ -387,10 +374,10 @@ fn _image_item {i,tn:nat} (mf: !$B.sized_rope, i: int i, name: !text, media_type
 in put(mf, "\"/>\n") end
 
 (* The manifest lines of images the description lists, those with a media type by their name's ending (test books) *)
-fun _image_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized_rope, images: !value_v, i: int i, n: int n): void =
+fun _image_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized_rope, images: !items_v(n), i: int i, n: int n): void =
   if i >= n then ()
   else let
-    val e = list_item(images, i)
+    val e = item_at(images, i)
     val name = field_text(why, e, "name", "")
     val () = (case+ _image_kind(name) of
       | ImagePng() => _image_item(mf, i, name, "image/png")
@@ -402,10 +389,10 @@ fun _image_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized
   in _image_items(why, mf, images, i + 1, n) end
 
 (* The manifest and spine lines of the spine items of other kinds (test books) *)
-fun _spine_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized_rope, sp: !$B.sized_rope, items: !value_v, i: int i, n: int n): void =
+fun _spine_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized_rope, sp: !$B.sized_rope, items: !items_v(n), i: int i, n: int n): void =
   if i >= n then ()
   else let
-    val e = list_item(items, i)
+    val e = item_at(items, i)
     val () = put(mf, "    <item id=\"")
     val () = _put_f(why, mf, e, "id", "")
     val () = put(mf, "\" href=\"")
@@ -431,10 +418,10 @@ datatype file_list = ExtraFiles | MaskedFonts | ManifestOnly
 
 (* The manifest lines of files: ids from the list's prefix and the number first, the media type as given, or a font's font/otf when it
    is not (test books) *)
-fun _file_items {n,i,f:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized_rope, files: !value_v, list: file_list, first: int f, i: int i, n: int n): void =
+fun _file_items {n,i,f:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized_rope, files: !items_v(n), list: file_list, first: int f, i: int i, n: int n): void =
   if i >= n then ()
   else let
-    val e = list_item(files, i)
+    val e = item_at(files, i)
     val () = put(mf, "    <item id=\"")
     val () = (case+ list of
       | ExtraFiles() => put(mf, "x")
@@ -458,13 +445,10 @@ fun _file_items {n,i,f:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.size
 (* The nav document: the table of contents, and the page list and landmarks when the description has them (test books) *)
 fn _nav_blob {c:nat} (why: &refusal >> _, v: !value_v, count: int c): blob = let
   val r = $B.sized_rope_create()
-  val toc = field(v, "toc")
-  val pages = field(v, "pageList")
-  val marks = field(v, "landmarks")
-  val pn = list_length(why, pages, "pageList")
-  val mn = list_length(why, marks, "landmarks")
-  val tn = list_length(why, toc, "toc")
-  val own = not(value_is_null(toc))
+  val @(pages, pn) = field_items(why, v, "pageList")
+  val @(marks, mn) = field_items(why, v, "landmarks")
+  val @(toc, tn) = field_items(why, v, "toc")
+  val own = _given(v, "toc")
   val empty_pages = field_is_true(v, "emptyPageNav")
   val () = put(r, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\">\n<head><title>Table of Contents</title></head>\n<body>\n  <nav epub:type=\"toc\">\n    <ol>\n")
   val () = (if own then _nav_items(why, r, toc, 0, tn, 8) else _default_toc(r, count)): void
@@ -478,19 +462,17 @@ fn _nav_blob {c:nat} (why: &refusal >> _, v: !value_v, count: int c): blob = let
       val () = _landmarks(why, r, marks, 0, mn)
     in put(r, "    </ol>\n  </nav>\n") end else ()): void
   val () = put(r, "</body>\n</html>")
-  val () = value_free(toc)
-  val () = value_free(pages)
-  val () = value_free(marks)
+  val () = items_free(toc)
+  val () = items_free(pages)
+  val () = items_free(marks)
 in blob_of_rope(r) end
 
 (* The NCX: the navigation points (the description's own map, else its table of contents, else one for each chapter) and the page list (test books) *)
 fn _ncx_blob {c:nat} (why: &refusal >> _, v: !value_v, identifier: !text, title: !text, count: int c): blob = let
   val r = $B.sized_rope_create()
-  val toc = field(v, "toc")
-  val pages = field(v, "pageList")
-  val pn = list_length(why, pages, "pageList")
-  val tn = list_length(why, toc, "toc")
-  val own = not(value_is_null(toc))
+  val @(pages, pn) = field_items(why, v, "pageList")
+  val @(toc, tn) = field_items(why, v, "toc")
+  val own = _given(v, "toc")
   val map_given = field_present(v, "ncxNavMap")
   val map_text = field_text(why, v, "ncxNavMap", "")
   val () = put(r, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\">\n<head><meta name=\"dtb:uid\" content=\"")
@@ -506,8 +488,8 @@ fn _ncx_blob {c:nat} (why: &refusal >> _, v: !value_v, identifier: !text, title:
     in put(r, "</pageList>\n") end else ()): void
   val () = put(r, "</ncx>")
   val () = text_free(map_text)
-  val () = value_free(toc)
-  val () = value_free(pages)
+  val () = items_free(toc)
+  val () = items_free(pages)
 in blob_of_rope(r) end
 
 (* The package document (test books) *)
@@ -517,8 +499,7 @@ fn _opf_blob (why: &refusal >> _, v: !value_v, identifier: !text, title: !text, 
   val creator = field_text(why, v, "creatorXml", "")
   val language = _field_or(why, v, "language", "en")
   val metadata = field_text(why, v, "metadata", "")
-  val guide = field(v, "guide")
-  val gn = list_length(why, guide, "guide")
+  val @(guide, gn) = field_items(why, v, "guide")
   val rtl = field_is_true(v, "rtl")
   val () = put(r, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"")
   val () = (if epub2 then put(r, "2.0") else put(r, "3.0")): void
@@ -559,7 +540,7 @@ fn _opf_blob (why: &refusal >> _, v: !value_v, identifier: !text, title: !text, 
   val () = text_free(creator)
   val () = text_free(language)
   val () = text_free(metadata)
-  val () = value_free(guide)
+  val () = items_free(guide)
 in blob_of_rope(r) end
 
 fn _blob_of_text (t: !text): blob = let
@@ -577,10 +558,10 @@ in
 end
 
 (* The overlays' SMIL entries, named chapter<i>.smil in the package's directory (test books) *)
-fun _overlay_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, raw: !value_v, i: int i, n: int n, acc: zip_entries_v): zip_entries_v =
+fun _overlay_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, raw: !items_v(n), i: int i, n: int n, acc: zip_entries_v): zip_entries_v =
   if i >= n then acc
   else let
-    val given = list_item(raw, i)
+    val given = item_at(raw, i)
     val has = _given(given, "overlay")
     val acc2 = (if has then let
         val short = _numbered(i + 1, ".smil")
@@ -591,15 +572,13 @@ fun _overlay_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !tex
   in _overlay_entries(why, dir, raw, i + 1, n, acc2) end
 
 (* The entries of the chapters, in the archive's order; k counts those made so far (it seeds an encrypted chapter's bytes) (test books) *)
-fun _chapter_entries {n,i,k:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value_v, dir: !text, raw: !value_v, damaged: !value_v, i: int i, n: int n, k: int k, acc: zip_entries_v): @(zip_entries_v, [m:nat] int m) =
+fun _chapter_entries {n,i,k,dn:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value_v, dir: !text, raw: !items_v(n), damaged: !items_v(dn), dn: int dn, i: int i, n: int n, k: int k, acc: zip_entries_v): @(zip_entries_v, [m:nat] int m) =
   if i >= n then @(acc, k)
   else let
-    val given = list_item(raw, i)
+    val given = item_at(raw, i)
     val absent = field_is_true(given, "absent")
-    val own = not(value_is_null(given))
-    val dn = list_length(why, damaged, "damagedChapters")
   in
-    if (own andalso absent) then let val () = value_free(given) in _chapter_entries(why, v, dir, raw, damaged, i + 1, n, k, acc) end
+    if absent then let val () = value_free(given) in _chapter_entries(why, v, dir, raw, damaged, dn, i + 1, n, k, acc) end
     else let
       val entry = field_text(why, given, "entry", "")
       val file = _chapter_file(why, given, i + 1)
@@ -616,14 +595,14 @@ fun _chapter_entries {n,i,k:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !val
       val stored = (if enc then true else field_is_true(v, "storeChapters")): bool
       val kind = (if is_damaged then ZipDamaged() else (if stored then ZipStored() else ZipDeflated())): zip_kind
       val () = value_free(given)
-    in _chapter_entries(why, v, dir, raw, damaged, i + 1, n, k + 1, ZipCons(name2, kind, 0, data, acc)) end
+    in _chapter_entries(why, v, dir, raw, damaged, dn, i + 1, n, k + 1, ZipCons(name2, kind, 0, data, acc)) end
   end
 
 (* The entries of the spine items of other kinds, kept as the chapters are (test books) *)
-fun _spine_entries {n,i,k:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value_v, dir: !text, items: !value_v, i: int i, n: int n, k: int k, acc: zip_entries_v): zip_entries_v =
+fun _spine_entries {n,i,k:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value_v, dir: !text, items: !items_v(n), i: int i, n: int n, k: int k, acc: zip_entries_v): zip_entries_v =
   if i >= n then acc
   else let
-    val e = list_item(items, i)
+    val e = item_at(items, i)
     val href = field_text(why, e, "href", "")
     val name = _inbook(why, dir, href)
     val () = text_free(href)
@@ -654,10 +633,10 @@ end
 (* Where the entries of a list go: in the package's directory, in the archive as they are named, or in META-INF, always stored (test books) *)
 datatype entry_place = InPackage | AsNamed | InMetaInf
 
-fun _listed_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, place: entry_place, dir: !text, files: !value_v, i: int i, n: int n, acc: zip_entries_v): zip_entries_v =
+fun _listed_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, place: entry_place, dir: !text, files: !items_v(n), i: int i, n: int n, acc: zip_entries_v): zip_entries_v =
   if i >= n then acc
   else let
-    val e = list_item(files, i)
+    val e = item_at(files, i)
     val given = field_text(why, e, "name", "")
     val name = (case+ place of
       | AsNamed() => given
@@ -685,10 +664,10 @@ fn _masked_data (why: &refusal >> _, algorithm: !text, data: blob, identifier: !
   else data
 
 (* The fonts the package masks, stored in the package's directory (test books) *)
-fun _font_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, identifier: !text, fonts: !value_v, i: int i, n: int n, acc: zip_entries_v): zip_entries_v =
+fun _font_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, identifier: !text, fonts: !items_v(n), i: int i, n: int n, acc: zip_entries_v): zip_entries_v =
   if i >= n then acc
   else let
-    val e = list_item(fonts, i)
+    val e = item_at(fonts, i)
     val given = field_text(why, e, "name", "")
     val name = _inbook(why, dir, given)
     val () = text_free(given)
@@ -700,10 +679,10 @@ fun _font_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, 
   in _font_entries(why, dir, identifier, fonts, i + 1, n, ZipCons(name, ZipStored(), 0, data, acc)) end
 
 (* The resources encryption.xml lists for the fonts: the URI of each and the algorithm's (test books) *)
-fun _font_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, fonts: !value_v, i: int i, n: int n): encrypted(n - i) =
+fun _font_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, fonts: !items_v(n), i: int i, n: int n): encrypted(n - i) =
   if i >= n then EncryptedNil()
   else let
-    val e = list_item(fonts, i)
+    val e = item_at(fonts, i)
     val given = field_text(why, e, "name", "")
     val uri = _inbook(why, dir, given)
     val () = text_free(given)
@@ -714,7 +693,7 @@ fun _font_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, fo
   in EncryptedCons(uri, algorithm_uri, _font_items(why, dir, fonts, i + 1, n)) end
 
 (* The entries as the archive holds them, oldest first: an entry's bytes replaced or given a byte order mark when the description says so (test books) *)
-fun _finish {j,k:nat} .<j>. (why: &refusal >> _, replaced: !value_v, marked: !value_v, es: zip_entries(j), onto: zip_entries(k)): zip_entries(j + k) =
+fun _finish {j,k,mn:nat} .<j>. (why: &refusal >> _, replaced: !value_v, marked: !items_v(mn), mn: int mn, es: zip_entries(j), onto: zip_entries(k)): zip_entries(j + k) =
   case+ es of
   | ~ZipNil() => onto
   | ~ZipCons(name, kind, claimed, data, rest) => let
@@ -722,9 +701,8 @@ fun _finish {j,k:nat} .<j>. (why: &refusal >> _, replaced: !value_v, marked: !va
       val other = field_by(replaced, name)
       val data1 = (if value_is_null(other) then data else let val () = blob_free(data) in _bytes_of(why, other) end): blob
       val () = value_free(other)
-      val mn = list_length(why, marked, "bomEntries")
       val data2 = (if _has_text(why, marked, name, 0, mn) then _with_bom(data1) else data1): blob
-    in _finish(why, replaced, marked, rest, ZipCons(name, kind, claimed, data2, onto)) end
+    in _finish(why, replaced, marked, mn, rest, ZipCons(name, kind, claimed, data2, onto)) end
 
 fn _literal {sn:nat} (s: string sn): blob = let
   val r = $B.sized_rope_create()
@@ -732,7 +710,7 @@ fn _literal {sn:nat} (s: string sn): blob = let
 in blob_of_rope(r) end
 
 (* META-INF/encryption.xml for the masked fonts, when there are any (test books) *)
-fn _encryption_entry {n:nat} (why: &refusal >> _, dir: !text, fonts: !value_v, n: int n, acc: zip_entries_v): zip_entries_v =
+fn _encryption_entry {n:nat} (why: &refusal >> _, dir: !text, fonts: !items_v(n), n: int n, acc: zip_entries_v): zip_entries_v =
   if n > 0 then let
     val items = _font_items(why, dir, fonts, 0, n)
     val r = $B.sized_rope_create()
@@ -745,8 +723,9 @@ fn _encryption_entry {n:nat} (why: &refusal >> _, dir: !text, fonts: !value_v, n
   in _push_text(acc, "META-INF/encryption.xml", ZipStored(), blob_of_rope(r)) end
   else acc
 
-fn _count_of {m:nat} (why: &refusal >> _, raw: !value_v, numbered: int m): [n:nat] int n =
-  if value_is_null(raw) then numbered else list_length(why, raw, "rawChapters")
+(* The chapters the description gives, or a null for each of the numbered ones (test books) *)
+fn _chapters {m:nat} (why: &refusal >> _, v: !value_v, numbered: int m): [n:nat] @(items_v(n), int n) =
+  if _given(v, "rawChapters") then field_items(why, v, "rawChapters") else @(null_items(numbered), numbered)
 
 fn _inbook_literal {sn:nat | sn <= 1000} (why: &refusal >> _, dir: !text, s: string sn): text = let
   val h = text_of_string(s)
@@ -755,10 +734,10 @@ fn _inbook_literal {sn:nat | sn <= 1000} (why: &refusal >> _, dir: !text, s: str
 in t end
 
 (* The entries of the images the description lists, stored (test books) *)
-fun _image_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, images: !value_v, i: int i, n: int n, acc: zip_entries_v): zip_entries_v =
+fun _image_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, images: !items_v(n), i: int i, n: int n, acc: zip_entries_v): zip_entries_v =
   if i >= n then acc
   else let
-    val e = list_item(images, i)
+    val e = item_at(images, i)
     val given = field_text(why, e, "name", "")
     val name = _inbook(why, dir, given)
     val () = text_free(given)
@@ -776,29 +755,21 @@ implement make_epub (v) = let
   val opf_name = _field_filled(why, v, "opfName", "content.opf")
   val nav_href = _field_filled(why, v, "navHref", "nav.xhtml")
   val opf_path = _inbook(why, dir, opf_name)
-  val raw = field(v, "rawChapters")
   val wanted = field_int(why, v, "chapters", 0)
   val numbered = counted(why, (if wanted = 0 then 3 else wanted), 4096, "chapters")
-  val count = _count_of(why, raw, numbered)
+  val @(raw, count) = _chapters(why, v, numbered)
   val cover = field_is_true(v, "coverImage")
   val svg = field_is_true(v, "svgCover")
-  val extra_images = field(v, "extraImages")
-  val extra_spine = field(v, "extraSpine")
-  val extra_files = field(v, "extraFiles")
-  val fonts = field(v, "obfuscatedFonts")
-  val only = field(v, "manifestOnly")
-  val meta_inf = field(v, "metaInf")
-  val extra_entries = field(v, "extraEntries")
-  val damaged = field(v, "damagedChapters")
+  val @(extra_images, images_n) = field_items(why, v, "extraImages")
+  val @(extra_spine, spine_n) = field_items(why, v, "extraSpine")
+  val @(extra_files, files_n) = field_items(why, v, "extraFiles")
+  val @(fonts, fonts_n) = field_items(why, v, "obfuscatedFonts")
+  val @(only, only_n) = field_items(why, v, "manifestOnly")
+  val @(meta_inf, meta_n) = field_items(why, v, "metaInf")
+  val @(extra_entries, extra_n) = field_items(why, v, "extraEntries")
+  val @(damaged, damaged_n) = field_items(why, v, "damagedChapters")
   val replaced = field(v, "entryBytes")
-  val marked = field(v, "bomEntries")
-  val images_n = list_length(why, extra_images, "extraImages")
-  val spine_n = list_length(why, extra_spine, "extraSpine")
-  val files_n = list_length(why, extra_files, "extraFiles")
-  val fonts_n = list_length(why, fonts, "obfuscatedFonts")
-  val only_n = list_length(why, only, "manifestOnly")
-  val meta_n = list_length(why, meta_inf, "metaInf")
-  val extra_n = list_length(why, extra_entries, "extraEntries")
+  val @(marked, marked_n) = field_items(why, v, "bomEntries")
   (* the manifest and the spine *)
   val mf = $B.sized_rope_create()
   val sp = $B.sized_rope_create()
@@ -853,7 +824,7 @@ implement make_epub (v) = let
       val a1 = ZipCons(_inbook_literal(why, dir, "wrap0000.xhtml"), ZipDeflated(), 0, _literal("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head><title>Cover</title></head>\n<body>\n  <div>\n    <svg xmlns=\"http://www.w3.org/2000/svg\" height=\"100%\" preserveAspectRatio=\"xMidYMid meet\" version=\"1.1\" viewBox=\"0 0 1 1\" width=\"100%\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n      <image width=\"1\" height=\"1\" xlink:href=\"images/cover.png\"/>\n    </svg>\n  </div>\n</body>\n</html>"), acc)
     in ZipCons(_inbook_literal(why, dir, "images/cover.png"), ZipStored(), 0, png_solid(1, 1, 255, 0, 0), a1) end else acc): zip_entries_v
   val acc = _listed_entries(why, AsNamed(), dir, extra_entries, 0, extra_n, acc)
-  val @(acc, made) = _chapter_entries(why, v, dir, raw, damaged, 0, count, 0, acc)
+  val @(acc, made) = _chapter_entries(why, v, dir, raw, damaged, damaged_n, 0, count, 0, acc)
   val acc = _spine_entries(why, v, dir, extra_spine, 0, spine_n, made, acc)
   val acc = (if cover then let
       val given = field(v, "coverBytes")
@@ -862,7 +833,7 @@ implement make_epub (v) = let
     in ZipCons(_inbook_literal(why, dir, "images/cover.png"), ZipStored(), 0, bytes, acc) end else acc): zip_entries_v
   val acc = _image_entries(why, dir, extra_images, 0, images_n, acc)
   val out = $B.sized_rope_create()
-  val () = (case+ put_zip(out, _finish(why, replaced, marked, acc, ZipNil())) of
+  val () = (case+ put_zip(out, _finish(why, replaced, marked, marked_n, acc, ZipNil())) of
     | ZipPut() => ()
     | ZipTooManyEntries() => refuse(why, "an archive holds at most 65535 entries")): void
   val () = text_free(title)
@@ -871,17 +842,17 @@ implement make_epub (v) = let
   val () = text_free(opf_name)
   val () = text_free(nav_href)
   val () = text_free(opf_path)
-  val () = value_free(raw)
-  val () = value_free(extra_images)
-  val () = value_free(extra_spine)
-  val () = value_free(extra_files)
-  val () = value_free(fonts)
-  val () = value_free(only)
-  val () = value_free(meta_inf)
-  val () = value_free(extra_entries)
-  val () = value_free(damaged)
+  val () = items_free(raw)
+  val () = items_free(extra_images)
+  val () = items_free(extra_spine)
+  val () = items_free(extra_files)
+  val () = items_free(fonts)
+  val () = items_free(only)
+  val () = items_free(meta_inf)
+  val () = items_free(extra_entries)
+  val () = items_free(damaged)
   val () = value_free(replaced)
-  val () = value_free(marked)
+  val () = items_free(marked)
   val book = blob_of_rope(out)
 in
   case+ why of
