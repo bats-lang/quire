@@ -24,10 +24,6 @@ final, a dialog's other button) still runs, told so by the value, and is freed.
 A function that called a closure for each item takes data that says what to do
 instead (`lib_nums_set`, `regroup` in `src/library.bats`).
 
-A promise's payload type implements `$P.dispose`, before its first use in each
-module that makes a promise of it (`$P.create`, `$P.ret`, `$P.resolved`): `bats
-check` does not catch a missing one, only the C compile of `bats build` does.
-
 No promise's value is dropped unread (`$P.discard` is not used): a chain ends
 with `$P.finish`, and a value it ignores is written `llam(_) => ()` with a
 comment saying why losing it is harmless.

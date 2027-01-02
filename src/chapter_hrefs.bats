@@ -51,7 +51,7 @@ implement hrefs_free (found) =
   | ~Hrefs(bytes, _) => $A.free<byte>(bytes)
   | ~NoHrefs() => ()
 
-implement $P.dispose<hrefs>(found) = hrefs_free(found)
+#pub implement $P.dispose<hrefs>(found) = hrefs_free(found)
 
 (* source[j, count) copied to target[j, count) *)
 fun _copy_bytes {source_loc,target_loc:agz}{source_size,target_size:pos}{count:nat | count <= source_size; count <= target_size}{j:nat | j <= count} .<count - j>.

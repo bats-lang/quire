@@ -47,19 +47,6 @@ staload RANDOM = "wasm.bats-packages.dev/bridge/src/random.sats"
 #define URL_MAX 1024
 #define HEADERS_MAX 4600
 
-(* Answers nobody took, freed: before their first use here *)
-implement $P.dispose<drive_got>(got) =
-  case+ got of
-  | ~DriveGot(owner, file, _) => piece_free(owner, file)
-  | ~DriveNothing() => ()
-  | ~DriveFailed(_) => ()
-
-implement $P.dispose<drive_put>(put) =
-  case+ put of
-  | ~DrivePut() => ()
-  | ~DriveChanged() => ()
-  | ~DrivePutFailed(_) => ()
-
 (* ============================================================
    PKCE: the verifier, its challenge, and the state
    ============================================================ *)

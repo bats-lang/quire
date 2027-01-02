@@ -769,8 +769,6 @@ datatype opened = OpenedShown | OpenedInLibrary | OpenedNotShown | OpenedSuperse
 
 implement $P.dispose<opened>(_) = ()
 
-implement $P.dispose<import_outcome>(outcome) = import_outcome_free(outcome)
-
 fn _opened_of (outcome: load_outcome): opened =
   case+ outcome of
   | ChapterShown() => OpenedShown()

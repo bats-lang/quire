@@ -59,10 +59,6 @@ staload BF = "wasm.bats-packages.dev/bridge/src/file.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 
-(* How a removal ended, for the caller that waits on it *)
-implement $P.dispose<settled>(_) = ()
-implement $P.dispose<record_change>(_) = ()
-
 (* The most dictionaries kept *)
 #define MOST_DICTIONARIES 64
 (* A record of the .idx at most: a word under 256 bytes, its 0 byte, and

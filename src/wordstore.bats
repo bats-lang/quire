@@ -118,7 +118,7 @@ implement words_read_free (read) =
   | ~WordsUnreadable() => ()
   | ~WordsRead(words, _) => stored_words_free(words)
 
-implement $P.dispose<words_read>(read) = words_read_free(read)
+#pub implement $P.dispose<words_read>(read) = words_read_free(read)
 
 fn _hex_value {byte_value:nat | byte_value < 256} (byte_value: int byte_value): [value:int | ~1 <= value; value < 16] int value =
   if byte_value >= 48 then (if byte_value <= 57 then byte_value - 48
@@ -307,7 +307,7 @@ end
   | WordRefused      (* the stored record is not one this Quire can change: nothing was written (keyword: vocabulary) *)
   | WordNotSaved     (* it could not be read or written: nothing was kept (keyword: vocabulary) *)
 
-implement $P.dispose<word_saved>(_) = ()
+#pub implement $P.dispose<word_saved>(_) = ()
 
 (* How many records are kept, counted when the store is read at start and followed as words are made and dropped (keyword: vocabulary) *)
 val _kept = ref<int>(0)
@@ -622,7 +622,7 @@ in deleting end
 #pub fun word_got_free (got: word_got): void
 implement word_got_free (got) = case+ got of ~WordGot(image) => word_image_free(image) | ~WordNone() => ()
 
-implement $P.dispose<word_got>(got) = word_got_free(got)
+#pub implement $P.dispose<word_got>(got) = word_got_free(got)
 
 (* The word id_high, id_low as stored (a tombstone too), or none (keyword: vocabulary) *)
 #pub fun wordstore_get (id_high: Int, id_low: Int): $P.promise(word_got, $P.Chained)

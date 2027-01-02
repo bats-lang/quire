@@ -301,9 +301,6 @@ fn _container_missing {reopen:bool} (): [number:int] archive_failure(reopen, num
   | ZipSplit() => SplitArchive()
   | ZipOtherCompression() => OtherCompression()
 
-implement $P.dispose<hrefs>(found) = hrefs_free(found)
-implement $P.dispose<outside_put>(_) = ()
-
 (* Why an archive could not be imported, matched case by case *)
 fn _archive_named {number:int} (cause: archive_failure(false, number)): named_failure =
   case+ cause of
@@ -907,7 +904,7 @@ implement $P.dispose<duplicate_answer>(_) = ()
 implement import_outcome_free (outcome) =
   case+ outcome of ~Added(_) => () | ~Kept() => () | ~Held(_) => () | ~Failed() => ()
 
-implement $P.dispose<import_outcome>(outcome) = import_outcome_free(outcome)
+#pub implement $P.dispose<import_outcome>(outcome) = import_outcome_free(outcome)
 
 datavtype duplicate =
   | {file_size:pos} Asked of ($BF.infile(file_size), int file_size, Int, Int, Int, $P.resolver(duplicate_answer))

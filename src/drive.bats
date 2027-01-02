@@ -58,13 +58,13 @@ staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 #define MEMORY ~2
 #define NOT_UNDERSTOOD ~3
 
-implement $P.dispose<drive_got>(got) =
+#pub implement $P.dispose<drive_got>(got) =
   case+ got of
   | ~DriveGot(owner, file, _) => piece_free(owner, file)
   | ~DriveNothing() => ()
   | ~DriveFailed(_) => ()
 
-implement $P.dispose<drive_put>(put) =
+#pub implement $P.dispose<drive_put>(put) =
   case+ put of
   | ~DrivePut() => ()
   | ~DriveChanged() => ()

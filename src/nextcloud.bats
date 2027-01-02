@@ -98,7 +98,7 @@ implement user_found_free (found) =
 
 implement $P.dispose<login_started>(started) = login_started_free(started)
 implement $P.dispose<login_polled>(polled) = login_polled_free(polled)
-implement $P.dispose<user_found>(found) = user_found_free(found)
+#pub implement $P.dispose<user_found>(found) = user_found_free(found)
 
 (* ============================================================
    Requests

@@ -42,7 +42,7 @@ fn _ask_free (asked: ask): void =
    first, Escape or a click outside (Declined) *)
 #pub datatype reply = Accepted | Declined
 
-implement $P.dispose<reply>(_) = ()
+#pub implement $P.dispose<reply>(_) = ()
 
 (* The open question, with the resolver its answer resolves. Nothing
    outside this module can answer Accepted: only the second button's

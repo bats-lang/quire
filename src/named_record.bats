@@ -216,7 +216,7 @@ fn _kind_of (record: !stored_record): newer_kind =
   | RecordLeftToNewer  (* a later form is there: nothing was written or deleted, and the reader is told *)
   | RecordNotChanged   (* it could not be read or written: nothing was, and it is sent again at the next save of the library *)
 
-implement $P.dispose<record_change>(_) = ()
+#pub implement $P.dispose<record_change>(_) = ()
 
 (* How the form with names that this Quire writes of a record begins (record_choices.bats) *)
 fn _head_of (record: !stored_record): [head_len:pos | head_len <= 4] string head_len =

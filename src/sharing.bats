@@ -38,7 +38,7 @@ in ui_show("annotations-share", shareable) end
    share sheet's to show), or refused as a file, since the platform
    cannot share it *)
 #pub datatype share_end = ShareOver | RefusedAsFile
-implement $P.dispose<share_end>(_) = ()
+#pub implement $P.dispose<share_end>(_) = ()
 
 #pub fn share_as_now (): share_as
 implement share_as_now () = if $SH.share_file_available() then AsFile() else AsText()
