@@ -3,8 +3,7 @@
 // A reopen does not look for protection (a stored book was checked when it was imported), so no DRM
 // book is here: src/import.bats `_open_archive`, `_is_reopen`.
 
-import { makeEpub, makeZip } from './make-epub.js';
-import { readZip } from './zip-writer.js';
+import { makeEpub, makeZip, readZip } from './make-epub.js';
 import { containerBooks } from './container-books.js';
 import { w3cBooks } from './w3c-books.js';
 

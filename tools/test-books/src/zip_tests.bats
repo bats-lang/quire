@@ -16,12 +16,12 @@ staload "hex_cases.sats"
 $UNITTEST.run begin
 
 fun empty_entries {j,k:nat} .<k>. (k: int k, es: zip_entries(j)): zip_entries(j + k) =
-  if k <= 0 then es else empty_entries(k - 1, ZipCons(text_empty(), ZipStored(), 0, blob_from(""), es))
+  if k <= 0 then es else empty_entries(k - 1, plain_entry(text_empty(), ZipStored(), blob_from(""), es))
 
 (* Whether k entries are an archive *)
 fn is_archive {k:nat} (k: int k): bool = let
   val r = $B.sized_rope_create()
-  val outcome = put_zip(r, empty_entries(k, ZipNil()))
+  val outcome = put_zip(r, empty_entries(k, ZipNil()), plain_ending())
   val b = blob_of_rope(r)
   val size = blob_size(b)
   val () = blob_free(b)
