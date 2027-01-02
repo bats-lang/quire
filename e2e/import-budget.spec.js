@@ -24,9 +24,9 @@
 // each (ms; the novel, then the 1 MB paragraph, which took 2706 to 2814 in slices of a count of places):
 //    8 ms: 4106 to 4847, 3779 to 4205     20 ms: 3222 to 3403, 2689 to 2849
 //   30 ms: 2680 to 2841, 2085 to 2122     50 ms: 2494 to 2669, 1922 to 2136, with each slice a long task
-// A frame is that dear whatever changed in it, since the tap that shows the controls leaves a caret in the page's text and the panel makes that text
-// inert: that is quire#1659, whose fix tightens the bound here to 8 s. What is left then is one frame of 1.3 to 1.5 s that draws the highlights, as
-// long for one as for 400 (quire#1674).
+// A frame was that dear whatever changed in it, since the tap that shows the controls left a caret in the page's text and the panel makes that text
+// inert. quire#1659 ends that caret; the lengths above are from before it, and the bound here is the same 15 s. What is left is one frame of 1.3 to
+// 1.5 s that draws the highlights, as long for one as for 400 (quire#1674).
 
 import { test, expect } from './fixtures.js';
 import { start, importFiles, epubFile, bookPage, showChrome, control, dialog, rawFile } from './helpers.js';
@@ -43,8 +43,8 @@ const PLACES = 400;
 const TASK_BUDGET_MS = 250;
 
 /** The longest the import of the places may take on the 5 MB novel, from the file picked to the list that shows the last place (quire#1676): with a
-    slice for each place it took 20 s at the least, and in slices ended by time it takes 2.7 to 2.9 s, so a runner five times slower has room. The fix
-    of the caret (quire#1659) tightens this bound to 8 s */
+    slice for each place it took 20 s at the least, and in slices ended by time it took 2.7 to 2.9 s before the caret's fix (quire#1659), which did not
+    change this bound: a runner five times slower has room */
 const TOTAL_BUDGET_MS = 15000;
 
 /** The CFIs of the places in the 1 MB paragraph: a range of six letters of its text, the spine item's first, the body's second element (the heading is the first) */
