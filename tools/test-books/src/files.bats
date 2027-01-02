@@ -133,33 +133,43 @@ fun _write_chunks {k:nat} .<k>. (fd: !$F.fd, cs: $B.rope_sized_list(k)): $R.resu
       val () = $A.free<byte>(a)
     in _write_chunks(fd, rest) end
 
-(* Whether the chunk's first n bytes are the file's from at, and where the next chunk starts, ~1 when not (test books) *)
+(* Whether bytes are the file's: they are, up to where the next ones start, or they differ (test books) *)
+datavtype bytes_same =
+  | {e:nat} SameUpTo of int e
+  | OtherBytes of ()
+
+(* The chunk's first n bytes against the file's from at (test books) *)
 fun _same_bytes {l,m:agz}{c,d:pos}{n:nat | n <= c}{len:nat | len < d}{a:nat}{i:nat | i <= n} .<n - i>.
-  (chunk: !$A.arr(byte, l, c), n: int n, file: !$A.arr(byte, m, d), len: int len, at: int a, i: int i): [r:int] int r =
-  if i >= n then at + n
+  (chunk: !$A.arr(byte, l, c), n: int n, file: !$A.arr(byte, m, d), len: int len, at: int a, i: int i): bytes_same =
+  if i >= n then SameUpTo(at + n)
   else let
     val j = at + i
   in
-    if j >= len then ~1
-    else if byte2int0($A.get<byte>(chunk, i)) <> byte2int0($A.get<byte>(file, j)) then ~1
+    if j >= len then OtherBytes()
+    else if byte2int0($A.get<byte>(chunk, i)) <> byte2int0($A.get<byte>(file, j)) then OtherBytes()
     else _same_bytes(chunk, n, file, len, at, i + 1)
   end
 
-fun _same_chunks {k:nat}{m:agz}{d:pos}{len:nat | len < d}{a:int} .<k>.
-  (cs: !$B.rope_sized_list(k), file: !$A.arr(byte, m, d), len: int len, at: int a): [r:int] int r =
+fun _same_chunks {k:nat}{m:agz}{d:pos}{len:nat | len < d}{a:nat} .<k>.
+  (cs: !$B.rope_sized_list(k), file: !$A.arr(byte, m, d), len: int len, at: int a): bytes_same =
   case+ cs of
-  | $B.rope_sized_nil() => at
-  | $B.rope_sized_cons(a, n, rest) => let
-      val next = (if at >= 0 then _same_bytes(a, n, file, len, at, 0) else ~1): [r:int] int r
-    in _same_chunks(rest, file, len, next) end
+  | $B.rope_sized_nil() => SameUpTo(at)
+  | $B.rope_sized_cons(a, n, rest) =>
+    (case+ _same_bytes(a, n, file, len, at, 0) of
+     | ~SameUpTo(next) => _same_chunks(rest, file, len, next)
+     | ~OtherBytes() => OtherBytes())
 
 fn _holds {k:nat} (path: !path_made, cs: !$B.rope_sized_list(k)): bool =
   case+ read_whole(path) of
   | ~WholeNotRead(_) => false
   | ~WholeRead(buf, len) => let
-      val end_at = _same_chunks(cs, buf, len, 0)
+      val same = _same_chunks(cs, buf, len, 0)
       val () = $A.free<byte>(buf)
-    in end_at = len end
+    in
+      case+ same of
+      | ~SameUpTo(next) => next = len
+      | ~OtherBytes() => false
+    end
 
 fn _write {k:nat} (path: !path_made, cs: $B.rope_sized_list(k)): $R.result(int, $F.io_error) =
   case+ _open(path, $F.WriteOnly(), $F.CreateOrTruncate()) of
