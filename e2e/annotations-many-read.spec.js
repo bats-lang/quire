@@ -11,6 +11,8 @@ import {
 import { put, reloadSettled, storeRecords, le32 } from './legacy-library.js';
 import { book, stores, sync, hiddenSync, highlight, importFiles, unexpected, NOON } from './sync-devices.js';
 
+test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
+
 // the records are the same code in every window: once, in desktop, is enough
 test.beforeEach(({}, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'the reading of a record is the same code in every window: once, in desktop, is enough');
