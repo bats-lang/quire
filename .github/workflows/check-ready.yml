@@ -41,7 +41,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PULL: ${{ github.event.pull_request.number || github.event.merge_group.head_ref }}
-        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@5587fca33bfd1e8328acc98d9a8d5444b2844d4b" pitboss check-ready bats-lang/quire "$PULL"
+        run: pipx run --spec "git+https://github.com/dev-skill-up/pitboss@c29b67dfd5899636e35b2cf75c233ed54b29a688" pitboss check-ready bats-lang/quire "$PULL"
 
       - name: How long the job took
         if: always()
