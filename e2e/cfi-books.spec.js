@@ -1,5 +1,5 @@
 // The way a reader's CFIs take (quire#1608, the half of quire#1403's first row that goes through the interface): for each book of the
-// e2e/*-books.js registries that opens, a seeded sample of its places, at most 400 (what a book keeps, ANNOTATIONS_MAX of
+// e2e/*-books.js registries that opens, a seeded sample of its places, at most 400 (what an import fills a book to, ANNOTATIONS_MAX of
 // src/annot.bats), is written as CFIs, imported in the annotations panel and exported from it, and each CFI comes back as the same
 // content node and offset. The CFIs are written by e2e/cfi-places.js from the EPUB's own files, with the browser's XML parser.
 //

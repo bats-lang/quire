@@ -48,12 +48,18 @@ staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
 staload SP = "wasm.bats-packages.dev/bridge/src/speech.sats"
 
-(* A quote's and a note's most bytes; the most annotations a book has;
-   the bytes one takes when stored, at most *)
+(* A quote's and a note's most bytes; how many annotations a book has when no more are added to it here: one that has more
+   (a newer Quire's: quire#1686) is read, changed and written whole, for an older Quire still cuts what it reads to this many
+   (keyword: annotation-count); the bytes one takes when stored, at most, and those of a book's record, at most (a write's
+   batch, named_record.bats) *)
 #define TEXT_MAX 400
 #define NOTE_MAX 2000
 #define ANNOTATIONS_MAX 400
 #define STORED_MAX 2490
+#define RECORD_BYTES_MAX 1048000
+(* The bytes one takes in the Markdown file, at most, and the most of a file made in one piece *)
+#define MARKDOWN_MAX 4300
+#define FILE_BYTES_MAX 268435456
 (* A print page's label's most bytes (the reader's, from the book's
    page-list) *)
 #define LABEL_MAX 16
@@ -109,7 +115,7 @@ fun annotations_free {count:nat} .<count>. (annotations: annotations(count)): vo
     in annotations_free(rest) end
 
 datavtype annotations_cell =
-  | {count:nat | count <= ANNOTATIONS_MAX} AnnotationsCell of (annotations(count), int count)
+  | {count:nat} AnnotationsCell of (annotations(count), int count)
 
 val _cell = ref<annotations_cell>(AnnotationsCell(annotations_nil(), 0))
 (* The book the annotations are of *)
@@ -399,21 +405,40 @@ fn _before (chapter_a: int, node_a: int, offset_a: int, chapter_b: int, node_b: 
   else if node_a <> node_b then node_a < node_b
   else offset_a < offset_b
 
-(* annotations with the annotation added in its place *)
-fun _insert {count:nat}{text_loc,note_loc,label_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}{label_len:nat | label_len <= LABEL_MAX} .<count>.
+(* The annotation added to annotations in its place. The list is walked by reference, so a long one takes no more stack than a
+   short one (keyword: annotation-count) *)
+fun _insert_in {count:nat}{text_loc,note_loc,label_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}{label_len:nat | label_len <= LABEL_MAX} .<count>.
+  (annotations: &annotations(count) >> annotations(count + 1),
+   kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, page: Int, made_at: Int, modified: Int,
+   text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len,
+   label: $A.arr(byte, label_loc, label_len + 1), label_len: int label_len): void =
+  case+ annotations of
+  | ~annotations_nil() => annotations := annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, annotations_nil())
+  | @annotations_cons(_, other_chapter, other_start_node, other_start_offset, _, _, _, _, _, _, _, _, _, _, _, rest) =>
+    if _before(chapter, start_node, start_offset, other_chapter, other_start_node, other_start_offset) then let
+      prval () = fold@(annotations)
+      val after = annotations
+    in annotations := annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, after) end
+    else let
+      val () = _insert_in(rest, kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len)
+      prval () = fold@(annotations)
+    in end
+
+fn _insert {count:nat}{text_loc,note_loc,label_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}{label_len:nat | label_len <= LABEL_MAX}
   (kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, page: Int, made_at: Int, modified: Int,
    text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len,
    label: $A.arr(byte, label_loc, label_len + 1), label_len: int label_len,
-   annotations: annotations(count)): annotations(count + 1) =
-  case+ annotations of
-  | ~annotations_nil() => annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, annotations_nil())
-  | ~annotations_cons(other_kind, other_chapter, other_start_node, other_start_offset, other_end_node, other_end_offset, other_page, other_made_at, other_modified, other_text, other_text_len, other_note, other_note_len, other_label, other_label_len, rest) =>
-    if _before(chapter, start_node, start_offset, other_chapter, other_start_node, other_start_offset) then
-      annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len,
-        annotations_cons(other_kind, other_chapter, other_start_node, other_start_offset, other_end_node, other_end_offset, other_page, other_made_at, other_modified, other_text, other_text_len, other_note, other_note_len, other_label, other_label_len, rest))
-    else
-      annotations_cons(other_kind, other_chapter, other_start_node, other_start_offset, other_end_node, other_end_offset, other_page, other_made_at, other_modified, other_text, other_text_len, other_note, other_note_len, other_label, other_label_len,
-        _insert(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest))
+   annotations: annotations(count)): annotations(count + 1) = let
+  var list: annotations(count) = annotations
+  val () = _insert_in(list, kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len)
+in list end
+
+(* before's annotations, which are in reverse, in order and then those of after *)
+fun _in_order_before {before_count,count:nat} .<before_count>. (before: annotations(before_count), after: annotations(count)): annotations(before_count + count) =
+  case+ before of
+  | ~annotations_nil() => after
+  | ~annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) =>
+    _in_order_before(rest, annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, after))
 
 (* ============================================================
    Storage: the book's key, "annotations/" and its id
@@ -438,12 +463,15 @@ fun _put_bytes {source_loc,out_loc:agz}{arena:addr}{source_size:pos}{count:nat |
     val () = $A.write_byte(out, position + j, $AR.low_byte(byte2int0($A.get<byte>(source, j))))
   in _put_bytes(source, count, out, position, j + 1) end
 
-fun _serialize {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | position + STORED_MAX * count <= n} .<count>.
-  (out: !$A.arrx(byte, l, n, arena), position: int position, annotations: !annotations(count)): [next:nat | position <= next; next <= n] int next =
-  case+ annotations of
-  | annotations_nil() => position
-  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) => let
-      val numbers_at = choice_name_put(out, position, annotation_kind_name(kind))
+(* One annotation as the record has it, in a piece of its own size *)
+fn _record_chunk {text_loc,note_loc,label_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}{label_len:nat | label_len <= LABEL_MAX}
+  (kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, page: Int, made_at: Int, modified: Int,
+   text: !$A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: !$A.arr(byte, note_loc, note_len + 1), note_len: int note_len,
+   label: !$A.arr(byte, label_loc, label_len + 1), label_len: int label_len): jchunk =
+  case+ piece_new(STORED_MAX) of
+  | ~NoPiece() => JNone()
+  | ~Piece(owner, out) => let
+      val numbers_at = choice_name_put(out, 0, annotation_kind_name(kind))
       val () = $A.write_i32(out, numbers_at, chapter)
       val () = $A.write_i32(out, numbers_at + 4, start_node)
       val () = $A.write_i32(out, numbers_at + 8, start_offset)
@@ -459,9 +487,16 @@ fun _serialize {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | position + S
       val label_at = numbers_at + 36 + text_len + note_len
       val () = $A.write_byte(out, label_at, label_len)
       val () = _put_bytes(label, label_len, out, label_at + 1, 0)
-      val next = _serialize(out, label_at + 1 + label_len, rest)
-      prval () = fold@(annotations)
-    in next end
+    in jchunk_cut(owner, out, label_at + 1 + label_len) end
+
+(* The annotations of the record after what file has, a chunk each, so its memory is that of its bytes and not of the longest
+   notes there could be (keyword: annotation-count) *)
+fun _record_chunks {count:nat} .<count>. (annotations: !annotations(count), file: jfile(RECORD_BYTES_MAX)): jfile(RECORD_BYTES_MAX) =
+  case+ annotations of
+  | annotations_nil() => file
+  | annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) =>
+    _record_chunks(rest, jfile_push(file, RECORD_BYTES_MAX,
+      _record_chunk(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len)))
 
 (* The first left deletions of tombs, at out[position] *)
 fun _serialize_tombs {l:agz}{arena:addr}{n:int}{count:nat}{left:nat}{position:nat | position + 12 * left <= n} .<left>.
@@ -518,11 +553,6 @@ fn _cfi_put (cell: cfi_cell): void = let
   val () = ref_exch_elt<cfi_cell>(_cfis, current)
   val+ ~CfiCell(list) = current
 in _cfi_free(list) end
-
-fun _cfi_len {count:nat} .<count>. (list: !cfi_entries(count)): int count =
-  case+ list of
-  | cfi_nil() => 0
-  | cfi_cons(_, _, _, _, _, _, _, _, rest) => 1 + _cfi_len(rest)
 
 (* The entry of the annotation (id_high, id_low) of book (book_high, book_low) dropped *)
 fun _cfi_drop_one {count:nat} .<count>. (list: cfi_entries(count), book_high: int, book_low: int, id_high: Int, id_low: Int): [more:nat] cfi_entries(more) =
@@ -600,77 +630,81 @@ fun _cfi_entry_put {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | position
         prval () = fold@(list)
       in next end
 
-(* The entries of the book's live annotations at out[position], each after the one before: one entry at most for each
-   annotation, so the piece is sized by the annotations' count, which their type bounds by ANNOTATIONS_MAX *)
-fun _cfi_serialize {l:agz}{arena:addr}{n:int}{entry_count,count:nat}{position:nat | position + CFI_STORED_MAX * count <= n} .<count>.
-  (out: !$A.arrx(byte, l, n, arena), position: int position, annotations: !annotations(count), list: !cfi_entries(entry_count), book_high: int, book_low: int)
-  : [next:nat | position <= next; next <= n] int next =
+(* The entry of each of the book's live annotations that has one, a chunk each, after what file has *)
+fun _cfi_chunks {entry_count,count:nat} .<count>.
+  (annotations: !annotations(count), list: !cfi_entries(entry_count), book_high: int, book_low: int, file: jfile(RECORD_BYTES_MAX)): jfile(RECORD_BYTES_MAX) =
   case+ annotations of
-  | annotations_nil() => position
-  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, _, _, _, _, _, _, rest) => let
+  | annotations_nil() => file
+  | annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, _, _, _, _, _, _, rest) => let
       val @(id_high, id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
-      val after = _cfi_entry_put(out, position, list, book_high, book_low, id_high, id_low)
-      val next = _cfi_serialize(out, after, rest, list, book_high, book_low)
-      prval () = fold@(annotations)
-    in next end
+      val with_entry = (case+ piece_new(CFI_STORED_MAX) of
+        | ~NoPiece() => jfile_push(file, RECORD_BYTES_MAX, JNone())
+        | ~Piece(owner, out) => let
+            val entry_end = _cfi_entry_put(out, 0, list, book_high, book_low, id_high, id_low)
+          in
+            if entry_end <= 0 then let val () = piece_free(owner, out) in file end
+            else jfile_push(file, RECORD_BYTES_MAX, jchunk_cut(owner, out, entry_end))
+          end): jfile(RECORD_BYTES_MAX)
+    in _cfi_chunks(rest, list, book_high, book_low, with_entry) end
 
 fn _cfi_key (letter_book_high: int, letter_book_low: int): [l:agz] $A.arr(byte, l, 15) = lib_key(102, letter_book_high, letter_book_low)
 
 (* The CFIs of the book's annotations written under its "f" key (none are written while none are held); an entry of an
    annotation that is not among them is not written, so none is written while a newer Quire's record of the annotations is
    kept, of which some may not be known here (keyword: newer form) *)
-fn _cfi_store {count:nat | count <= ANNOTATIONS_MAX} (id_high: int, id_low: int, annotations: !annotations(count), count: int count): void = let
+fn _cfi_store {count:nat} (id_high: int, id_low: int, annotations: !annotations(count)): void = let
   val cell = _cfi_take()
-  val+ @CfiCell(list) = cell
-  val held = _cfi_len(list)
+  val+ CfiCell(list) = cell
 in
-  if held <= 0 then let
-      prval () = fold@(cell)
-    in _cfi_put(cell) end
-  else (case+ piece_new(4 + CFI_STORED_MAX * count) of
-    | ~NoPiece() => let
-        prval () = fold@(cell)
-      in _cfi_put(cell) end
-    | ~Piece(owner, out) => let
-        val () = $A.write_text(out, 0, $A.text_lit("QF1"), 3)
-        val () = $A.write_byte(out, 3, 10)
-        val used_len = _cfi_serialize(out, 4, annotations, list, id_high, id_low)
-        prval () = fold@(cell)
-        val () = _cfi_put(cell)
-        val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
-        val @(used, rest) = $A.borrow_split<byte>(out_frozen, out_bytes, used_len)
-        val () = stored_beside_put(AnnotationsStored(id_high, id_low), _cfi_key(id_high, id_low), used, used_len)
-        val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
-        val () = $A.drop<byte>(out_frozen, out_bytes)
-      in piece_free(owner, $A.thaw<byte>(out_frozen)) end)
+  case+ list of
+  | cfi_nil() => _cfi_put(cell)
+  | cfi_cons(_, _, _, _, _, _, _, _, _) => let
+      val head = jfile_push(jfile_new{RECORD_BYTES_MAX}(), RECORD_BYTES_MAX, jchunk_text("QF1\n"))
+      val whole = jfile_join(_cfi_chunks(annotations, list, id_high, id_low, head))
+      val () = _cfi_put(cell)
+    in
+      case+ whole of
+      | ~JNoWhole() => save_failed()
+      | ~JWhole(owner, out, size) => let
+          val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
+          val () = stored_beside_put(AnnotationsStored(id_high, id_low), _cfi_key(id_high, id_low), out_bytes, size)
+          val () = $A.drop<byte>(out_frozen, out_bytes)
+        in piece_free(owner, $A.thaw<byte>(out_frozen)) end
+    end
 end
 
-(* Stores annotations and deletions as the record of book id_high,
-   id_low *)
-fn _store {count:nat | count <= ANNOTATIONS_MAX}{tomb_count:nat} (id_high: int, id_low: int, annotations: !annotations(count), count: int count, tombs: !tombs(tomb_count)): void =
-  (* never over annotations that could not be read *)
-  if ~storage_annotations_savable(id_high, id_low) then ()
-  else let
-  val kept = _tombs_kept(tombs)
-  val kept_count = _tombs_count(kept)
-  val piece_size = 8 + 12 * kept_count + STORED_MAX * count
+(* How a record begins: "QA4\n", how many deletions it has, and each *)
+fn _record_head {count:nat | count <= TOMBSTONES_MAX} (tombs: !tombs(count)): jchunk = let
+  val count = _tombs_count(tombs)
 in
-  case+ piece_new(piece_size) of
-  | ~NoPiece() => _tombs_free(kept)
+  case+ piece_new(8 + 12 * count) of
+  | ~NoPiece() => JNone()
   | ~Piece(owner, out) => let
       val () = $A.write_text(out, 0, $A.text_lit("QA4"), 3)
       val () = $A.write_byte(out, 3, 10)
-      val () = $A.write_i32(out, 4, kept_count)
-      val () = _serialize_tombs(out, 8, kept, kept_count)
-      val () = _tombs_free(kept)
-      val used_len = _serialize(out, 8 + 12 * kept_count, annotations)
-      val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
-      val @(used, rest) = $A.borrow_split<byte>(out_frozen, out_bytes, used_len)
-      val () = stored_record_put(AnnotationsStored(id_high, id_low), used, used_len)
-      val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
-      val () = $A.drop<byte>(out_frozen, out_bytes)
-      val () = piece_free(owner, $A.thaw<byte>(out_frozen))
-    in _cfi_store(id_high, id_low, annotations, count) end
+      val () = $A.write_i32(out, 4, count)
+      val () = _serialize_tombs(out, 8, tombs, count)
+    in JChunk(owner, out, 8 + 12 * count) end
+end
+
+(* Stores annotations and deletions as the record of book id_high, id_low. A record with more bytes than a write takes is not
+   written, and the reader is told: what is stored stays as it was *)
+fn _store {count,tomb_count:nat} (id_high: int, id_low: int, annotations: !annotations(count), tombs: !tombs(tomb_count)): void =
+  (* never over annotations that could not be read *)
+  if ~storage_annotations_savable(id_high, id_low) then ()
+  else let
+    val kept = _tombs_kept(tombs)
+    val head = jfile_push(jfile_new{RECORD_BYTES_MAX}(), RECORD_BYTES_MAX, _record_head(kept))
+    val () = _tombs_free(kept)
+  in
+    case+ jfile_join(_record_chunks(annotations, head)) of
+    | ~JNoWhole() => save_failed()
+    | ~JWhole(owner, out, size) => let
+        val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
+        val () = stored_record_put(AnnotationsStored(id_high, id_low), out_bytes, size)
+        val () = $A.drop<byte>(out_frozen, out_bytes)
+        val () = piece_free(owner, $A.thaw<byte>(out_frozen))
+      in _cfi_store(id_high, id_low, annotations) end
   end
 
 (* Whether the open book's annotations may be changed: they were read
@@ -679,9 +713,9 @@ fn _changeable (): bool = storage_annotations_savable(!_book_id_high, !_book_id_
 
 fn _save (): void = let
   val cell = _take()
-  val+ @AnnotationsCell(annotations, count) = cell
+  val+ @AnnotationsCell(annotations, _) = cell
   val tombs = _tombs_take()
-  val () = _store(!_book_id_high, !_book_id_low, annotations, count, tombs)
+  val () = _store(!_book_id_high, !_book_id_low, annotations, tombs)
   val () = _tombs_put(tombs)
   prval () = fold@(cell)
 in _put(cell) end
@@ -779,11 +813,9 @@ end
    or 32 when they are dated), onto annotations: read as they were stored
    (the book's data, checked here once), and how many are of a kind not
    known, which are left out *)
-fun _parse {l:agz}{arena:addr}{n:nat}{position:nat | position <= n}{head:int | head == 28 || head == 32}{count:nat | count <= ANNOTATIONS_MAX} .<n - position>.
+fun _parse {l:agz}{arena:addr}{n:nat}{position:nat | position <= n}{head:int | head == 28 || head == 32}{count:nat} .<n - position>.
   (stored: !$A.arrx(byte, l, n, arena), n: int n, position: int position, head: int head, version: record_version, annotations: annotations(count), count: int count, not_known: int)
-  : [total:nat | total <= ANNOTATIONS_MAX] @(annotations(total), int total, int) =
-  if count >= ANNOTATIONS_MAX then @(annotations, count, not_known)
-  else let
+  : [total:nat] @(annotations(total), int total, int) = let
     val @(kind, numbers_at) = _stored_kind(stored, n, position, version)
     val text_at = numbers_at + head + 2
   in
@@ -839,7 +871,7 @@ fun _parse_tombs {l:agz}{arena:addr}{n:nat}{position:nat | position <= n}{count:
    deletions *)
 fn _parse_undated {l:agz}{arena:addr}{n:nat}
   (stored: !$A.arrx(byte, l, n, arena), n: int n, version: record_version)
-  : [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) =
+  : [count,tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) =
   if n < 4 then @(annotations_nil(), 0, TombsNil(), 0)
   else let
     val @(annotations, count, not_known) = _parse(stored, n, 4, 28, version, annotations_nil(), 0, 0)
@@ -848,7 +880,7 @@ fn _parse_undated {l:agz}{arena:addr}{n:nat}
 (* And of a dated one ("QA3", "QA4") *)
 fn _parse_dated {l:agz}{arena:addr}{n:nat}
   (stored: !$A.arrx(byte, l, n, arena), n: int n, version: record_version)
-  : [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) =
+  : [count,tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) =
   if n < 8 then @(annotations_nil(), 0, TombsNil(), 0)
   else let
     val @(annotations_at, tombs) = _parse_tombs(stored, n, 8, _read_i32(stored, 4), TombsNil())
@@ -861,7 +893,7 @@ fn _parse_dated {l:agz}{arena:addr}{n:nat}
    choice) *)
 fn _parse_record {l:agz}{arena:addr}{n:nat}
   (stored: !$A.arrx(byte, l, n, arena), n: int n)
-  : [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) = let
+  : [count,tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) = let
   val version = _version(stored, n)
 in
   case+ version of
@@ -1065,10 +1097,10 @@ fn _destination (rule: !relocation, chapter: Int, start_node: Int, end_node: Int
    annotation that moves has its old id deleted now (sync passes the
    move on as a deletion and a new annotation), and how many moved is
    counted from moved *)
-fun _relocate {count:nat}{built_count:nat}{tomb_count:nat | built_count + count <= ANNOTATIONS_MAX} .<count>.
+fun _relocate {count:nat}{built_count:nat}{tomb_count:nat} .<count>.
   (annotations: annotations(count), rule: !relocation, built: annotations(built_count), built_count: int built_count,
    tombs: tombs(tomb_count), moved: int)
-  : [total:nat | total <= ANNOTATIONS_MAX][tombs_total:nat] @(annotations(total), int total, tombs(tombs_total), int) =
+  : [total,tombs_total:nat] @(annotations(total), int total, tombs(tombs_total), int) =
   case+ annotations of
   | ~annotations_nil() => @(built, built_count, tombs, moved)
   | ~annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) => let
@@ -1102,11 +1134,11 @@ implement annot_reanchor (id_high, id_low, map) =
         val @(annotations, count, tombs, not_known) = _parse_record(stored, stored_size)
         val () = piece_free(owner, stored)
         val rule = RelocateByMap(map)
-        val @(relocated, relocated_count, relocated_tombs, moved) = _relocate(annotations, rule, annotations_nil(), 0, tombs, 0)
+        val @(relocated, _, relocated_tombs, moved) = _relocate(annotations, rule, annotations_nil(), 0, tombs, 0)
         val () = _relocation_free(rule)
         (* notes of a kind not known are kept as they are too *)
         val moved = (if not_known > 0 then 0 else moved): int
-        val () = (if moved > 0 then _store(id_high, id_low, relocated, relocated_count, relocated_tombs) else ())
+        val () = (if moved > 0 then _store(id_high, id_low, relocated, relocated_tombs) else ())
         val () = annotations_free(relocated)
         val () = _tombs_free(relocated_tombs)
       in $P.ret<int>(moved) end)
@@ -1201,27 +1233,19 @@ implement annot_star () =
       val () = ui_attr("bookmark-mark", AClass, "bmk")
     in ui_attr("bookmark-button", APressed, "false") end
 
-(* annotations without its i-th annotation *)
-fun _remove {count:nat} .<count>. (annotations: annotations(count), i: int): [kept_count:nat | kept_count <= count] @(annotations(kept_count), int kept_count) =
+(* annotations without its i-th annotation, after before, which is in reverse *)
+fun _remove {before_count,count:nat} .<count>.
+  (before: annotations(before_count), before_count: int before_count, annotations: annotations(count), i: int, count: int count)
+  : [kept_count:nat] @(annotations(kept_count), int kept_count) =
   case+ annotations of
-  | ~annotations_nil() => @(annotations_nil(), 0)
+  | ~annotations_nil() => @(_in_order_before(before, annotations_nil()), before_count)
   | ~annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) =>
     if i = 0 then let
       val () = $A.free<byte>(text)
       val () = $A.free<byte>(note)
       val () = $A.free<byte>(label)
-      val @(kept, kept_count) = _count(rest)
-    in @(kept, kept_count) end
-    else let
-      val @(kept, kept_count) = _remove(rest, i - 1)
-    in @(annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, kept), kept_count + 1) end
-
-and _count {count:nat} .<count>. (annotations: annotations(count)): @(annotations(count), int count) =
-  case+ annotations of
-  | ~annotations_nil() => @(annotations_nil(), 0)
-  | ~annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) => let
-      val @(counted, rest_count) = _count(rest)
-    in @(annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, counted), rest_count + 1) end
+    in @(_in_order_before(before, rest), before_count + count - 1) end
+    else _remove(annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, before), before_count + 1, rest, i - 1, count - 1)
 
 (* The id of annotation i of annotations, when there is one *)
 fun _id_at {count:nat} .<count>. (annotations: !annotations(count), i: int): @(bool, Int, Int) =
@@ -1249,8 +1273,8 @@ in if found then _tombs_put(_tomb_put(_tombs_take(), id_high, id_low, stamp_now(
 
 fn _delete (index: int): void = let
   val () = _deleting(index)
-  val+ ~AnnotationsCell(annotations, _) = _take()
-  val @(kept, kept_count) = _remove(annotations, index)
+  val+ ~AnnotationsCell(annotations, count) = _take()
+  val @(kept, kept_count) = _remove(annotations_nil(), 0, annotations, index, count)
   val () = _put(AnnotationsCell(kept, kept_count))
 in _save() end
 
@@ -1294,21 +1318,24 @@ fn _node_words (node: Int): [l:agz][words_len:nat | words_len <= 120] @($A.arr(b
     | ~$R.some(blob) => _blob_text(blob, 120)
   end
 
-fn _add {text_loc,note_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
+(* An annotation made now put among the open book's *)
+fn _put_new {text_loc,note_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
   (kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, page: Int,
    text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let
   val+ ~AnnotationsCell(annotations, count) = _take()
-in
-  if count >= ANNOTATIONS_MAX then let
+  (* made on the page shown, it keeps that page's print page *)
+  val @(label, label_len) = _print_page_copy()
+  val () = _put(AnnotationsCell(_insert(kind, chapter, start_node, start_offset, end_node, end_offset, page, $TM.epoch_minutes(), stamp_now(), text, text_len, note, note_len, label, label_len, annotations), count + 1))
+in _save() end
+
+(* One more annotation, unless the book has as many as are added to one here (keyword: annotation-count) *)
+fn _add {text_loc,note_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
+  (kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, page: Int,
+   text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void =
+  if annot_count() >= ANNOTATIONS_MAX then let
     val () = $A.free<byte>(text)
-    val () = $A.free<byte>(note)
-  in _put(AnnotationsCell(annotations, count)) end
-  else let
-    (* made on the page shown, it keeps that page's print page *)
-    val @(label, label_len) = _print_page_copy()
-    val () = _put(AnnotationsCell(_insert(kind, chapter, start_node, start_offset, end_node, end_offset, page, $TM.epoch_minutes(), stamp_now(), text, text_len, note, note_len, label, label_len, annotations), count + 1))
-  in _save() end
-end
+  in $A.free<byte>(note) end
+  else _put_new(kind, chapter, start_node, start_offset, end_node, end_offset, page, text, text_len, note, note_len)
 
 (* The page shown's bookmark: removed when it has one, else added, at
    content node anchor (the page's top) *)
@@ -1528,7 +1555,7 @@ fn _reshape {text_loc:agz}{text_len:nat | text_len <= TEXT_MAX}
   prval () = fold@(cell)
   val () = _put(cell)
   val () = _delete(index)
-  val () = _add(kind, chapter, start_node, start_offset, end_node, end_offset, page, text, text_len, note, note_len)
+  val () = _put_new(kind, chapter, start_node, start_offset, end_node, end_offset, page, text, text_len, note, note_len)
 in annot_marks() end
 
 (* The highlight the tap selected, as an index: when it is still there
@@ -1890,19 +1917,18 @@ fn _held_swap (held: removed): removed = let
 in previous end
 
 (* annotations without its i-th annotation, which is returned (numbered
-   offer) *)
-fun _pull {count:nat} .<count>. (annotations: annotations(count), i: int, offer: int): [kept_count:nat | kept_count <= count] @(annotations(kept_count), int kept_count, removed) =
+   offer), after before, which is in reverse *)
+fun _pull {before_count,count:nat} .<count>.
+  (before: annotations(before_count), before_count: int before_count, annotations: annotations(count), i: int, count: int count, offer: int)
+  : [kept_count:nat] @(annotations(kept_count), int kept_count, removed) =
   case+ annotations of
-  | ~annotations_nil() => @(annotations_nil(), 0, NoRemoved())
+  | ~annotations_nil() => @(_in_order_before(before, annotations_nil()), before_count, NoRemoved())
   | ~annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) =>
-    if i = 0 then let
-      val @(kept, kept_count) = _count(rest)
-    in @(kept, kept_count, Removed(offer, kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len)) end
-    else let
-      val @(kept, kept_count, pulled) = _pull(rest, i - 1, offer)
-    in @(annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, kept), kept_count + 1, pulled) end
+    if i = 0 then @(_in_order_before(before, rest), before_count + count - 1, Removed(offer, kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len))
+    else _pull(annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, before), before_count + 1, rest, i - 1, count - 1, offer)
 
-(* The annotation held under number offer, put back in its place *)
+(* The annotation held under number offer, put back in its place, however many the book has: it was among them (keyword:
+   annotation-count) *)
 fn _put_back (offer: int): void =
   case+ _held_swap(NoRemoved()) of
   | ~NoRemoved() => ()
@@ -1910,21 +1936,13 @@ fn _put_back (offer: int): void =
     if held_offer <> offer then _removed_free(_held_swap(Removed(held_offer, kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len)))
     else let
       val+ ~AnnotationsCell(annotations, count) = _take()
-    in
-      if count >= ANNOTATIONS_MAX then let
-        val () = $A.free<byte>(text)
-        val () = $A.free<byte>(note)
-        val () = $A.free<byte>(label)
-      in _put(AnnotationsCell(annotations, count)) end
-      else let
-        (* put back: a change after its deletion, which sync passes on *)
-        val @(id_high, id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
-        val () = _tombs_put(_tomb_drop(_tombs_take(), id_high, id_low))
-        val () = _put(AnnotationsCell(_insert(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, stamp_now(), text, text_len, note, note_len, label, label_len, annotations), count + 1))
-        val () = _save()
-        val () = annot_marks()
-      in annot_star() end
-    end
+      (* put back: a change after its deletion, which sync passes on *)
+      val @(id_high, id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
+      val () = _tombs_put(_tomb_drop(_tombs_take(), id_high, id_low))
+      val () = _put(AnnotationsCell(_insert(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, stamp_now(), text, text_len, note, note_len, label, label_len, annotations), count + 1))
+      val () = _save()
+      val () = annot_marks()
+    in annot_star() end
 
 (* The annotation held under number offer, let go of *)
 fn _let_go (offer: int): void =
@@ -1951,8 +1969,8 @@ fn _delete_undoable (index: int, what: offered(UntilDismissed), shown: annotatio
   val offer = !_held_serial + 1
   val () = !_held_serial := offer
   val () = _deleting(index)
-  val+ ~AnnotationsCell(annotations, _) = _take()
-  val @(kept, kept_count, pulled) = _pull(annotations, index, offer)
+  val+ ~AnnotationsCell(annotations, count) = _take()
+  val @(kept, kept_count, pulled) = _pull(annotations_nil(), 0, annotations, index, count, offer)
   val () = _put(AnnotationsCell(kept, kept_count))
   val () = _save()
   val () = annot_marks()
@@ -2503,55 +2521,63 @@ fn _markdown_cite {out_loc,title_loc,author_loc,label_loc:agz}{arena:addr}{out_s
   val after_page = _cite_page(out, after_chapter, label, label_len)
 in _literal(out, after_page, "\n\n") end
 
-fun _markdown {out_loc,title_loc,author_loc:agz}{arena:addr}{out_size:int}{count:nat}{position:nat | position + 4300 * count + 64 <= out_size}{title_size,author_size:pos}{title_len:nat | title_len < title_size; title_len < 256}{author_len:nat | author_len < author_size; author_len < 256} .<count>.
-  (out: !$A.arrx(byte, out_loc, out_size, arena), position: int position, annotations: !annotations(count), last_chapter: Int,
-   title: !$A.arr(byte, title_loc, title_size), title_len: int title_len, author: !$A.arr(byte, author_loc, author_size), author_len: int author_len): [next:nat | next + 64 <= out_size] int next =
+(* One annotation as Markdown, after the one that left last_chapter as the last with a heading: a highlight, or a bookmark with a
+   note *)
+fn _markdown_chunk {text_loc,note_loc,label_loc,title_loc,author_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}{label_len:nat | label_len <= LABEL_MAX}{title_size,author_size:pos}{title_len:nat | title_len < title_size; title_len < 256}{author_len:nat | author_len < author_size; author_len < 256}
+  (kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, made_at: Int,
+   text: !$A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: !$A.arr(byte, note_loc, note_len + 1), note_len: int note_len,
+   label: !$A.arr(byte, label_loc, label_len + 1), label_len: int label_len, last_chapter: Int,
+   title: !$A.arr(byte, title_loc, title_size), title_len: int title_len, author: !$A.arr(byte, author_loc, author_size), author_len: int author_len): jchunk =
+  case+ piece_new(MARKDOWN_MAX) of
+  | ~NoPiece() => JNone()
+  | ~Piece(owner, out) => let
+      val after_heading = _markdown_heading_if_new(out, 0, chapter, last_chapter)
+      val after_source = (if _is_bookmark(kind) then let
+          val text_at = _literal(out, after_heading, "**Bookmark:** ")
+          val () = _flat_at(text, text_len, out, text_at, 0)
+        in _literal(out, text_at + text_len, "\n\n") end
+        else let
+          val quote_at = _literal(out, after_heading, "> ")
+          val () = _flat_at(text, text_len, out, quote_at, 0)
+          val after_quote = _literal(out, quote_at + text_len, "\n\n")
+          (* the style, unless yellow, the usual one *)
+          val after_style = _markdown_style(out, after_quote, _style_of(kind))
+        in _markdown_cite(out, after_style, chapter, title, title_len, author, author_len, label, label_len) end)
+        : [after:pos | after <= 1400] int after
+      val after_note = _markdown_note(out, after_source, note, note_len)
+      val @(cfi_id_high, cfi_id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
+      val @(cfi_start, cfi_start_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, false)
+      val @(cfi_finish, cfi_finish_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, true)
+      val after_cfi = _markdown_cfi(out, after_note, cfi_start, cfi_start_len, cfi_finish, cfi_finish_len)
+      val () = $A.free<byte>(cfi_start)
+      val () = $A.free<byte>(cfi_finish)
+    in jchunk_cut(owner, out, after_cfi) end
+
+(* The annotations as Markdown after what file has, a chunk each (keyword: annotation-count) *)
+fun _markdown_chunks {count:nat}{title_loc,author_loc:agz}{title_size,author_size:pos}{title_len:nat | title_len < title_size; title_len < 256}{author_len:nat | author_len < author_size; author_len < 256} .<count>.
+  (annotations: !annotations(count), last_chapter: Int, title: !$A.arr(byte, title_loc, title_size), title_len: int title_len,
+   author: !$A.arr(byte, author_loc, author_size), author_len: int author_len, file: jfile(FILE_BYTES_MAX)): jfile(FILE_BYTES_MAX) =
   case+ annotations of
-  | annotations_nil() => position
-  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, text, text_len, note, note_len, label, label_len, rest) =>
+  | annotations_nil() => file
+  | annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, _, made_at, _, text, text_len, note, note_len, label, label_len, rest) =>
     (* a bookmark is exported when it has a note *)
-    if _is_bookmark(kind) then (if note_len > 0 then let
-      val after_heading = _markdown_heading_if_new(out, position, chapter, last_chapter)
-      val text_at = _literal(out, after_heading, "**Bookmark:** ")
-      val () = _flat_at(text, text_len, out, text_at, 0)
-      val after_text = _literal(out, text_at + text_len, "\n\n")
-      val after_note = _markdown_note(out, after_text, note, note_len)
-      val @(cfi_id_high, cfi_id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
-      val @(cfi_start, cfi_start_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, false)
-      val @(cfi_finish, cfi_finish_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, true)
-      val after_cfi = _markdown_cfi(out, after_note, cfi_start, cfi_start_len, cfi_finish, cfi_finish_len)
-      val () = $A.free<byte>(cfi_start)
-      val () = $A.free<byte>(cfi_finish)
-      val next = _markdown(out, after_cfi, rest, chapter, title, title_len, author, author_len)
-      prval () = fold@(annotations)
-    in next end
-    else let
-      val next = _markdown(out, position, rest, last_chapter, title, title_len, author, author_len)
-      prval () = fold@(annotations)
-    in next end)
-    else if ~_is_highlight(kind) then let
-      val next = _markdown(out, position, rest, last_chapter, title, title_len, author, author_len)
-      prval () = fold@(annotations)
-    in next end
-    else let
-      val after_heading = _markdown_heading_if_new(out, position, chapter, last_chapter)
-      val quote_at = _literal(out, after_heading, "> ")
-      val () = _flat_at(text, text_len, out, quote_at, 0)
-      val after_quote = _literal(out, quote_at + text_len, "\n\n")
-      (* the style, unless yellow, the usual one *)
-      val style = _style_of(kind)
-      val after_style = _markdown_style(out, after_quote, style)
-      val after_cite = _markdown_cite(out, after_style, chapter, title, title_len, author, author_len, label, label_len)
-      val after_note = _markdown_note(out, after_cite, note, note_len)
-      val @(cfi_id_high, cfi_id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
-      val @(cfi_start, cfi_start_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, false)
-      val @(cfi_finish, cfi_finish_len) = _cfi_of(!_cfi_book_high, !_cfi_book_low, cfi_id_high, cfi_id_low, true)
-      val after_cfi = _markdown_cfi(out, after_note, cfi_start, cfi_start_len, cfi_finish, cfi_finish_len)
-      val () = $A.free<byte>(cfi_start)
-      val () = $A.free<byte>(cfi_finish)
-      val next = _markdown(out, after_cfi, rest, chapter, title, title_len, author, author_len)
-      prval () = fold@(annotations)
-    in next end
+    if (if _is_bookmark(kind) then note_len <= 0 else false) then
+      _markdown_chunks(rest, last_chapter, title, title_len, author, author_len, file)
+    else _markdown_chunks(rest, chapter, title, title_len, author, author_len, jfile_push(file, FILE_BYTES_MAX,
+      _markdown_chunk(kind, chapter, start_node, start_offset, end_node, end_offset, made_at, text, text_len, note, note_len, label, label_len, last_chapter,
+        title, title_len, author, author_len)))
+
+(* The head of the file: the book's title and its author *)
+fn _markdown_head {title_loc,author_loc:agz}{title_size,author_size:pos}{title_len:nat | title_len < title_size; title_len < 256}{author_len:nat | author_len < author_size; author_len < 256}
+  (title: !$A.arr(byte, title_loc, title_size), title_len: int title_len, author: !$A.arr(byte, author_loc, author_size), author_len: int author_len): jchunk =
+  case+ piece_new(1024) of
+  | ~NoPiece() => JNone()
+  | ~Piece(owner, out) => let
+      val title_at = _literal(out, 0, "# ")
+      val () = _flat_at(title, title_len, out, title_at, 0)
+      val author_at = _literal(out, title_at + title_len, "\n## ")
+      val () = _flat_at(author, author_len, out, author_at, 0)
+    in JChunk(owner, out, _literal(out, author_at + author_len, "\n\n")) end
 
 (* The Markdown file used[0, used_len) downloaded *)
 fn _markdown_download {used_loc:agz}{used_len:pos} (used: !$A.borrow(byte, used_loc, used_len), used_len: int used_len): void = let
@@ -2582,37 +2608,24 @@ implement annot_export (title, title_len, author, author_len, destination) = let
   (* the CFIs are the open book's (keyword: annotation-cfi) *)
   val () = annot_cfi_book(!_book_id_high, !_book_id_low)
   val cell = _take()
-  val+ @AnnotationsCell(annotations, count) = cell
-  val piece_size = 1024 + 4300 * count
+  val+ AnnotationsCell(annotations, _) = cell
+  val head = jfile_push(jfile_new{FILE_BYTES_MAX}(), FILE_BYTES_MAX, _markdown_head(title, title_len, author, author_len))
+  val listed = _markdown_chunks(annotations, ~1, title, title_len, author, author_len, head)
+  val () = _put(cell)
+  val () = $A.free<byte>(title)
+  val () = $A.free<byte>(author)
 in
-  case+ piece_new(piece_size) of
-  | ~NoPiece() => let
-      prval () = fold@(cell)
-      val () = _put(cell)
-      val () = $A.free<byte>(title)
-      val () = $A.free<byte>(author)
+  case+ jfile_join(jfile_push(listed, FILE_BYTES_MAX, jchunk_text("---\n*Exported from Quire*\n"))) of
+  | ~JNoWhole() => let
       val () = (case+ destination of ~ToDownload() => () | ~ToShare(_) => ())
     in $P.ret<share_end>(ShareOver()) end
-  | ~Piece(owner, out) => let
-      val title_at = _literal(out, 0, "# ")
-      val () = _flat_at(title, title_len, out, title_at, 0)
-      val author_at = _literal(out, title_at + title_len, "\n## ")
-      val () = _flat_at(author, author_len, out, author_at, 0)
-      val list_at = _literal(out, author_at + author_len, "\n\n")
-      val list_end = _markdown(out, list_at, annotations, ~1, title, title_len, author, author_len)
-      val () = $A.free<byte>(title)
-      val () = $A.free<byte>(author)
-      prval () = fold@(cell)
-      val () = _put(cell)
-      val file_end = _literal(out, list_end, "---\n*Exported from Quire*\n")
+  | ~JWhole(owner, out, size) => let
       val @(out_frozen, out_bytes) = $A.freeze<byte>(out)
-      val @(used, rest) = $A.borrow_split<byte>(out_frozen, out_bytes, file_end)
       val ending = (case+ destination of
         | ~ToDownload() => let
-            val () = _markdown_download(used, file_end)
+            val () = _markdown_download(out_bytes, size)
           in $P.ret<share_end>(ShareOver()) end
-        | ~ToShare(way) => share_markdown(used, file_end, way)): $P.promise(share_end, $P.Chained)
-      val out_bytes = $A.borrow_join<byte>(out_frozen, used, rest)
+        | ~ToShare(way) => share_markdown(out_bytes, size, way)): $P.promise(share_end, $P.Chained)
       val () = $A.drop<byte>(out_frozen, out_bytes)
       val () = piece_free(owner, $A.thaw<byte>(out_frozen))
     in ending end
@@ -2689,7 +2702,7 @@ implement annot_cfi_fill (shown_chapter, data, bytes, nodes, index) =
     val cell = _take()
     val+ @AnnotationsCell(annotations, count) = cell
     val made = _cfi_fill_walk(annotations, shown_chapter, data, bytes, nodes, index, start_buffer, finish_buffer)
-    val () = (if made then _cfi_store(!_book_id_high, !_book_id_low, annotations, count) else ())
+    val () = (if made then _cfi_store(!_book_id_high, !_book_id_low, annotations) else ())
     prval () = fold@(cell)
     val () = _put(cell)
     val () = $A.free<byte>(start_buffer)
@@ -2773,12 +2786,15 @@ in
   in jw_str(out, finish_at, finish, finish_len) end
 end
 
-fun _json_annotations {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | position + JSON_MAX * count + 1 <= n} .<count>.
-  (out: !$A.arrx(byte, l, n, arena), position: int position, annotations: !annotations(count), first: bool): [next:nat | next <= position + JSON_MAX * count] int next =
-  case+ annotations of
-  | annotations_nil() => position
-  | @annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) => let
-      val after_comma = (if first then position else jw_lit(out, position, ",")): [after:int | position <= after; after <= position + 1] int after
+(* One annotation as JSON, after a comma unless it is the first *)
+fn _json_chunk {text_loc,note_loc,label_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}{label_len:nat | label_len <= LABEL_MAX}
+  (kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, page: Int, made_at: Int, modified: Int,
+   text: !$A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: !$A.arr(byte, note_loc, note_len + 1), note_len: int note_len,
+   label: !$A.arr(byte, label_loc, label_len + 1), label_len: int label_len, first: bool): jchunk =
+  case+ piece_new(JSON_MAX) of
+  | ~NoPiece() => JNone()
+  | ~Piece(owner, out) => let
+      val after_comma = (if first then 0 else jw_lit(out, 0, ",")): [after:nat | after <= 1] int after
       val after_kind = _kind_json(out, after_comma, kind)
       (* its id (made from what never changes in it) and when it last
          changed, which sync goes by *)
@@ -2814,9 +2830,25 @@ fun _json_annotations {l:agz}{arena:addr}{n:int}{count:nat}{position:nat | posit
       val () = $A.free<byte>(cfi_start)
       val () = $A.free<byte>(cfi_finish)
       val after_brace = jw_lit(out, after_cfi, "}")
-      val next = _json_annotations(out, after_brace, rest, false)
-      prval () = fold@(annotations)
-    in next end
+    in jchunk_cut(owner, out, after_brace) end
+
+(* The annotations as JSON after what file has, a chunk each (keyword: annotation-count) *)
+fun _json_chunks {count:nat} .<count>. (annotations: !annotations(count), first: bool, file: jfile(FILE_BYTES_MAX)): jfile(FILE_BYTES_MAX) =
+  case+ annotations of
+  | annotations_nil() => file
+  | annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) =>
+    _json_chunks(rest, false, jfile_push(file, FILE_BYTES_MAX,
+      _json_chunk(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, first)))
+
+(* The chunks of file in one, none when one of them is none *)
+fn _joined (file: jfile(FILE_BYTES_MAX)): jchunk =
+  case+ jfile_join(file) of
+  | ~JNoWhole() => JNone()
+  | ~JWhole(owner, out, size) => JChunk(owner, out, size)
+
+(* '[' and the annotations *)
+fn _json_opened {count:nat} (annotations: !annotations(count)): jfile(FILE_BYTES_MAX) =
+  _json_chunks(annotations, true, jfile_push(jfile_new{FILE_BYTES_MAX}(), FILE_BYTES_MAX, jchunk_text("[")))
 
 (* The first left deletions of tombs, each after a comma but the first *)
 fun _json_tombs {l:agz}{arena:addr}{n:int}{count:nat}{left:nat}{position:nat | position + TOMB_JSON_MAX * left <= n} .<left>.
@@ -2834,6 +2866,19 @@ fun _json_tombs {l:agz}{arena:addr}{n:int}{count:nat}{left:nat}{position:nat | p
       val closed = jw_lit(out, after_modified, "}")
     in _json_tombs(out, closed, rest, left - 1, false) end
 
+(* '],"deleted":[', the deletions and ']' *)
+fn _tombs_chunk {count:nat | count <= TOMBSTONES_MAX} (tombs: !tombs(count)): jchunk = let
+  val count = _tombs_count(tombs)
+in
+  case+ piece_new(16 + TOMB_JSON_MAX * count) of
+  | ~NoPiece() => JNone()
+  | ~Piece(owner, out) => let
+      val deleted_start = jw_lit(out, 0, "],\"deleted\":[")
+      val deleted_end = _json_tombs(out, deleted_start, tombs, count, true)
+      val () = $A.write_byte(out, deleted_end, 93)
+    in JChunk(owner, out, deleted_end + 1) end
+end
+
 (* The annotations stored in stored[0, n) (a book's "a" record) as a
    JSON array; none when the memory cannot be had or this is no record,
    and none said apart when one of them is of a kind not known (a backup
@@ -2847,18 +2892,14 @@ fun _json_tombs {l:agz}{arena:addr}{n:int}{count:nat}{left:nat}{position:nat | p
 implement annot_json (stored, n) =
   if ~_is_record(_version(stored, n)) then AnnotationsJson(JNone())
   else let
-    val @(annotations, count, tombs, not_known) = _parse_record(stored, n)
+    val @(annotations, _, tombs, not_known) = _parse_record(stored, n)
     val () = _tombs_free(tombs)
   in
     if not_known > 0 then let val () = annotations_free(annotations) in AnnotationsNotKnown() end
-    else case+ piece_new(2 + JSON_MAX * count) of
-    | ~NoPiece() => let val () = annotations_free(annotations) in AnnotationsJson(JNone()) end
-    | ~Piece(owner, out) => let
-        val () = $A.write_byte(out, 0, 91)
-        val array_end = _json_annotations(out, 1, annotations, true)
-        val () = $A.write_byte(out, array_end, 93)
-        val () = annotations_free(annotations)
-      in AnnotationsJson(JChunk(owner, out, array_end + 1)) end
+    else let
+      val opened = _json_opened(annotations)
+      val () = annotations_free(annotations)
+    in AnnotationsJson(_joined(jfile_push(opened, FILE_BYTES_MAX, jchunk_text("]")))) end
   end
 
 (* A copy of source[0, source_len), in source_len + 1 bytes *)
@@ -3003,12 +3044,12 @@ fun _zero_values {values_loc:agz}{i:nat | i <= VALUES} .<VALUES - i>. (values: !
   if i >= VALUES then () else let val () = $A.set<Int>(values, i, 0) in _zero_values(values, i + 1) end
 
 (* The annotations of a JSON array's items from position, to its closing
-   bracket, onto annotations (at most ANNOTATIONS_MAX); one whose kind or style
+   bracket, onto annotations; one whose kind or style
    this version does not know is none of them, and is counted (keyword: stored choice) *)
-fun _items {json_loc,key_loc,text_loc,note_loc,label_loc,cfi_loc,finish_loc,values_loc:agz}{arena:addr}{json_size:nat}{position:nat | position <= json_size}{count:nat | count <= ANNOTATIONS_MAX} .<json_size - position>.
+fun _items {json_loc,key_loc,text_loc,note_loc,label_loc,cfi_loc,finish_loc,values_loc:agz}{arena:addr}{json_size:nat}{position:nat | position <= json_size}{count:nat} .<json_size - position>.
   (json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, position: int position, key: !$A.arr(byte, key_loc, 16),
    text_buffer: !$A.arr(byte, text_loc, TEXT_MAX), note_buffer: !$A.arr(byte, note_loc, NOTE_MAX), label_buffer: !$A.arr(byte, label_loc, LABEL_MAX + 1), cfi_buffer: !$A.arr(byte, cfi_loc, 255), finish_buffer: !$A.arr(byte, finish_loc, 255), values: !$A.arr(Int, values_loc, VALUES), annotations: annotations(count), count: int count, not_known: int)
-  : [total:nat | total <= ANNOTATIONS_MAX] @(bool, annotations(total), int total, int) = let
+  : [total:nat] @(bool, annotations(total), int total, int) = let
   val item_at = jr_ws(json, json_size, position)
 in
   if item_at >= json_size then @(false, annotations, count, not_known)
@@ -3019,7 +3060,6 @@ in
     val @(ok, text_len, note_len, label_len, cfi_len, finish_len, after) = _members(json, json_size, item_at + 1, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, 0, 0, 0, 0, 0)
   in
     if ~ok then @(false, annotations, count, not_known)
-    else if count >= ANNOTATIONS_MAX then _items(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations, count, not_known)
     else if $A.get<Int>(values, 0) < 0 || $A.get<Int>(values, 8) < 0 then
       _items(json, json_size, after, key, text_buffer, note_buffer, label_buffer, cfi_buffer, finish_buffer, values, annotations, count, not_known + 1)
     else let
@@ -3050,7 +3090,7 @@ end
    whole, the annotations, and how many are of a kind or style not known *)
 fn _array {json_loc:agz}{arena:addr}{json_size:nat}{position:nat | position < json_size}
   (json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, position: int position)
-  : [count:nat | count <= ANNOTATIONS_MAX] @(bool, annotations(count), int count, int) =
+  : [count:nat] @(bool, annotations(count), int count, int) =
   if ~jr_is(json, json_size, position, 91) then @(false, annotations_nil(), 0, 0)
   else let
     val key = $A.alloc<byte>(16)
@@ -3086,7 +3126,7 @@ implement annot_json_store (json, json_size, position, id_high, id_low) =
   in
     if ok then let
       val none = TombsNil()
-      val () = _store(id_high, id_low, annotations, count, none)
+      val () = _store(id_high, id_low, annotations, none)
       val () = _tombs_free(none)
       val () = annotations_free(annotations)
       val () = _cfi_forget_book(id_high, id_low)
@@ -3175,77 +3215,94 @@ fn _note_after {first_loc,second_loc:agz}{first_len,second_len:nat}
   if first_len <> second_len then first_len > second_len
   else _after(first, second, first_len, 0)
 
+(* Whether two annotations are the same one, as their ids say: what never changes in them is the same *)
+fn _same_annotation (kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, made_at: Int,
+  other_kind: annotation_kind, other_chapter: Int, other_start_node: Int, other_start_offset: Int, other_end_node: Int, other_end_offset: Int, other_made_at: Int): bool =
+  _same_mark(kind, other_kind) && chapter = other_chapter && start_node = other_start_node && start_offset = other_start_offset
+  && end_node = other_end_node && end_offset = other_end_offset && made_at = other_made_at
+
 (* Whether annotations has one that is (kind, chapter, start, end,
    made_at): the same one, as its id says *)
 fun _has {count:nat} .<count>. (annotations: !annotations(count), kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, made_at: Int): bool =
   case+ annotations of
   | annotations_nil() => false
-  | @annotations_cons(other_kind, other_chapter, other_start_node, other_start_offset, other_end_node, other_end_offset, _, other_made_at, _, _, _, _, _, _, _, rest) => let
-      val same = (if _same_mark(other_kind, kind) then
-        (if other_chapter = chapter then (if other_start_node = start_node then (if other_start_offset = start_offset then
-          (if other_end_node = end_node then (if other_end_offset = end_offset then other_made_at = made_at else false) else false)
-          else false) else false) else false) else false): bool
-      val found = (if same then true else _has(rest, kind, chapter, start_node, start_offset, end_node, end_offset, made_at))
-      prval () = fold@(annotations)
-    in found end
+  | annotations_cons(other_kind, other_chapter, other_start_node, other_start_offset, other_end_node, other_end_offset, _, other_made_at, _, _, _, _, _, _, _, rest) =>
+    if _same_annotation(other_kind, other_chapter, other_start_node, other_start_offset, other_end_node, other_end_offset, other_made_at,
+         kind, chapter, start_node, start_offset, end_node, end_offset, made_at) then true
+    else _has(rest, kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
 
 (* annotations with the other device's version of one of them: the
    later change of the two kept *)
 fun _take_later {count:nat}{text_loc,note_loc,label_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}{label_len:nat | label_len <= LABEL_MAX} .<count>.
-  (annotations: annotations(count), kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, page: Int, made_at: Int, modified: Int,
+  (annotations: &annotations(count) >> _, kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int, page: Int, made_at: Int, modified: Int,
    text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len,
-   label: $A.arr(byte, label_loc, label_len + 1), label_len: int label_len): annotations(count) =
+   label: $A.arr(byte, label_loc, label_len + 1), label_len: int label_len): void =
   case+ annotations of
-  | ~annotations_nil() => let
+  | annotations_nil() => let
       val () = $A.free<byte>(text)
       val () = $A.free<byte>(note)
-      val () = $A.free<byte>(label)
-    in annotations_nil() end
-  | ~annotations_cons(other_kind, other_chapter, other_start_node, other_start_offset, other_end_node, other_end_offset, other_page, other_made_at, other_modified, other_text, other_text_len, other_note, other_note_len, other_label, other_label_len, rest) => let
-      val same = (if _same_mark(other_kind, kind) then
-        (if other_chapter = chapter then (if other_start_node = start_node then (if other_start_offset = start_offset then
-          (if other_end_node = end_node then (if other_end_offset = end_offset then other_made_at = made_at else false) else false)
-          else false) else false) else false) else false): bool
+    in $A.free<byte>(label) end
+  | @annotations_cons(other_kind, other_chapter, other_start_node, other_start_offset, other_end_node, other_end_offset, _, other_made_at, other_modified, _, _, other_note, other_note_len, _, _, rest) =>
+    if ~_same_annotation(other_kind, other_chapter, other_start_node, other_start_offset, other_end_node, other_end_offset, other_made_at,
+         kind, chapter, start_node, start_offset, end_node, end_offset, made_at) then let
+      val () = _take_later(rest, kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len)
+      prval () = fold@(annotations)
+    in end
+    else let
+      val later = (if modified > other_modified then true else if modified < other_modified then false
+        else _note_after(note, note_len, other_note, other_note_len)): bool
+      prval () = fold@(annotations)
     in
-      if ~same then annotations_cons(other_kind, other_chapter, other_start_node, other_start_offset, other_end_node, other_end_offset, other_page, other_made_at, other_modified, other_text, other_text_len, other_note, other_note_len, other_label, other_label_len,
-        _take_later(rest, kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len))
-      else if (if modified > other_modified then true else if modified < other_modified then false
-               else _note_after(note, note_len, other_note, other_note_len)) then let
+      if later then let
+        val+ ~annotations_cons(_, _, _, _, _, _, _, _, _, other_text, _, other_note, _, other_label, _, after) = annotations
         val () = $A.free<byte>(other_text)
         val () = $A.free<byte>(other_note)
         val () = $A.free<byte>(other_label)
-      in annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) end
+      in annotations := annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, after) end
       else let
         val () = $A.free<byte>(text)
         val () = $A.free<byte>(note)
-        val () = $A.free<byte>(label)
-      in annotations_cons(other_kind, other_chapter, other_start_node, other_start_offset, other_end_node, other_end_offset, other_page, other_made_at, other_modified, other_text, other_text_len, other_note, other_note_len, other_label, other_label_len, rest) end
+      in $A.free<byte>(label) end
     end
+
+(* How many annotations a merge keeps (keyword: annotation-count): every one when either side has more than an older Quire
+   holds, for a newer one wrote it and none of it is to be lost; else as many as are added to a book here *)
+datatype merge_room = MergeEvery | MergeToMost
+
+fn _merge_room (count: int, other_count: int): merge_room =
+  if count > ANNOTATIONS_MAX then MergeEvery() else if other_count > ANNOTATIONS_MAX then MergeEvery() else MergeToMost()
+
+fn _has_room (room: merge_room, count: int): bool =
+  case+ room of MergeEvery() => true | MergeToMost() => count < ANNOTATIONS_MAX
 
 (* own, merged with others: an annotation both have, the later change
    of the two; one only others has, added (while there is room) *)
-fun _merge_lists {count,other_count:nat | count <= ANNOTATIONS_MAX} .<other_count>.
-  (own: annotations(count), count: int count, others: annotations(other_count)): [total:nat | total <= ANNOTATIONS_MAX] @(annotations(total), int total) =
+fun _merge_lists {count,other_count:nat} .<other_count>.
+  (own: annotations(count), count: int count, others: annotations(other_count), room: merge_room): [total:nat] @(annotations(total), int total) =
   case+ others of
   | ~annotations_nil() => @(own, count)
   | ~annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) =>
-    if _has(own, kind, chapter, start_node, start_offset, end_node, end_offset, made_at) then
-      _merge_lists(_take_later(own, kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len), count, rest)
-    else if count >= ANNOTATIONS_MAX then let
+    if _has(own, kind, chapter, start_node, start_offset, end_node, end_offset, made_at) then let
+      var merged: annotations(count) = own
+      val () = _take_later(merged, kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len)
+    in _merge_lists(merged, count, rest, room) end
+    else if _has_room(room, count) then
+      _merge_lists(_insert(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, own), count + 1, rest, room)
+    else let
       val () = $A.free<byte>(text)
       val () = $A.free<byte>(note)
       val () = $A.free<byte>(label)
-    in _merge_lists(own, count, rest) end
-    else _merge_lists(_insert(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, own), count + 1, rest)
+    in _merge_lists(own, count, rest, room) end
 
-(* annotations without those deleted after (or when) they last changed;
-   the deletions without those of the annotations kept (changed since:
-   put back, or edited on another device) *)
-fun _undeleted {count:nat}{tomb_count:nat} .<count>.
-  (annotations: annotations(count), tombs: tombs(tomb_count))
-  : [kept:nat | kept <= count][left:nat] @(annotations(kept), int kept, tombs(left)) =
+(* annotations without those deleted after (or when) they last changed,
+   after kept, which is in reverse; the deletions without those of the
+   annotations kept (changed since: put back, or edited on another
+   device) *)
+fun _undeleted {count,tomb_count,kept_count:nat} .<count>.
+  (annotations: annotations(count), tombs: tombs(tomb_count), kept: annotations(kept_count), kept_count: int kept_count)
+  : [total,left:nat] @(annotations(total), int total, tombs(left)) =
   case+ annotations of
-  | ~annotations_nil() => @(annotations_nil(), 0, tombs)
+  | ~annotations_nil() => @(_in_order_before(kept, annotations_nil()), kept_count, tombs)
   | ~annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, rest) => let
       val @(id_high, id_low) = _id_of(kind, chapter, start_node, start_offset, end_node, end_offset, made_at)
       val deleted_at = _tomb_stamp(tombs, id_high, id_low)
@@ -3254,11 +3311,10 @@ fun _undeleted {count:nat}{tomb_count:nat} .<count>.
         val () = $A.free<byte>(text)
         val () = $A.free<byte>(note)
         val () = $A.free<byte>(label)
-      in _undeleted(rest, tombs) end
+      in _undeleted(rest, tombs, kept, kept_count) end
       else let
         val left_tombs = (if deleted_at >= 0 then _tomb_drop(tombs, id_high, id_low) else tombs): [left:nat] tombs(left)
-        val @(kept, kept_count, left) = _undeleted(rest, left_tombs)
-      in @(annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, kept), kept_count + 1, left) end
+      in _undeleted(rest, left_tombs, annotations_cons(kind, chapter, start_node, start_offset, end_node, end_offset, page, made_at, modified, text, text_len, note, note_len, label, label_len, kept), kept_count + 1) end
     end
 
 (* own's annotations and deletions merged with those of a file's book
@@ -3266,24 +3322,24 @@ fun _undeleted {count:nat}{tomb_count:nat} .<count>.
    annotation of either, at its latest change, unless it was deleted
    after; the deletions of the last TOMBSTONE_DAYS; and how many of the
    file's are of a kind not known, which are not among them *)
-fn _merged {count,tomb_count:nat | count <= ANNOTATIONS_MAX}{json_loc:agz}{arena:addr}{json_size:nat}
+fn _merged {count,tomb_count:nat}{json_loc:agz}{arena:addr}{json_size:nat}
   {annotations_at,deleted_at:int | ~1 <= annotations_at; annotations_at <= json_size; ~1 <= deleted_at; deleted_at <= json_size}
   (own: annotations(count), count: int count, own_tombs: tombs(tomb_count),
    json: !$A.arrx(byte, json_loc, json_size, arena), json_size: int json_size, annotations_at: int annotations_at, deleted_at: int deleted_at)
-  : [total:nat | total <= ANNOTATIONS_MAX][left:nat | left <= TOMBSTONES_MAX] @(annotations(total), int total, tombs(left), int) = let
-  val @(others, _, not_known) = (if annotations_at < 0 then @(annotations_nil(), 0, 0)
+  : [total:nat][left:nat | left <= TOMBSTONES_MAX] @(annotations(total), int total, tombs(left), int) = let
+  val @(others, other_count, not_known) = (if annotations_at < 0 then @(annotations_nil(), 0, 0)
     else if annotations_at >= json_size then @(annotations_nil(), 0, 0)
     else let val @(_, read, read_count, passed) = _array(json, json_size, annotations_at) in @(read, read_count, passed) end)
     : [other_count:nat] @(annotations(other_count), int other_count, int)
-  val @(merged, merged_count) = _merge_lists(own, count, others)
+  val @(merged, _) = _merge_lists(own, count, others, _merge_room(count, other_count))
   val tombs = _tombs_union(own_tombs, _tomb_array(json, json_size, deleted_at))
-  val @(kept, kept_count, left) = _undeleted(merged, tombs)
+  val @(kept, kept_count, left) = _undeleted(merged, tombs, annotations_nil(), 0)
   val kept_tombs = _tombs_kept(left)
   val () = _tombs_free(left)
 in @(kept, kept_count, kept_tombs, not_known) end
 
 (* A book's stored record (its "a" key's content), read, and how many of its annotations are of a kind not known *)
-fn _stored_record (own: content_bytes): [count:nat | count <= ANNOTATIONS_MAX][tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) =
+fn _stored_record (own: content_bytes): [count,tomb_count:nat] @(annotations(count), int count, tombs(tomb_count), int) =
   case+ own of
   | ~NoContentBytes() => @(annotations_nil(), 0, TombsNil(), 0)
   | ~ContentBytes(owner, stored, stored_size) => let
@@ -3312,24 +3368,15 @@ fn _sync_not_known_said (): void =
 
 implement annot_sync_json (own, json, json_size, annotations_at, deleted_at) = let
   val @(annotations, count, tombs, own_not_known) = _stored_record(own)
-  val @(merged, merged_count, kept, file_not_known) = _merged(annotations, count, tombs, json, json_size, annotations_at, deleted_at)
+  val @(merged, _, kept, file_not_known) = _merged(annotations, count, tombs, json, json_size, annotations_at, deleted_at)
   (* one of a kind not known is not written: it stays in the record of the device it was made on, which is said
      (keyword: stored choice) *)
   val () = (if own_not_known + file_not_known > 0 then _sync_not_known_said() else ())
-  val kept_count = _tombs_count(kept)
-in
-  case+ piece_new(16 + JSON_MAX * merged_count + TOMB_JSON_MAX * kept_count) of
-  | ~NoPiece() => let val () = annotations_free(merged) val () = _tombs_free(kept) in JNone() end
-  | ~Piece(owner, out) => let
-      val () = $A.write_byte(out, 0, 91)
-      val array_end = _json_annotations(out, 1, merged, true)
-      val () = annotations_free(merged)
-      val deleted_start = jw_lit(out, array_end, "],\"deleted\":[")
-      val deleted_end = _json_tombs(out, deleted_start, kept, kept_count, true)
-      val () = _tombs_free(kept)
-      val () = $A.write_byte(out, deleted_end, 93)
-    in JChunk(owner, out, deleted_end + 1) end
-end
+  val opened = _json_opened(merged)
+  val () = annotations_free(merged)
+  val deletions = _tombs_chunk(kept)
+  val () = _tombs_free(kept)
+in _joined(jfile_push(opened, FILE_BYTES_MAX, deletions)) end
 
 (* Every stamp of annotations and tombs, seen: what this device changes
    next is later than them *)
@@ -3378,10 +3425,10 @@ in
   else let
     val @(annotations, count, tombs, not_known) = _stored_record(own)
     val () = (if not_known > 0 then storage_annotations_unreadable(id_high, id_low) else ())
-    val @(merged, merged_count, kept, _) = _merged(annotations, count, tombs, json, json_size, annotations_at, deleted_at)
+    val @(merged, _, kept, _) = _merged(annotations, count, tombs, json, json_size, annotations_at, deleted_at)
     val () = _stamps_seen(merged)
     val () = _tomb_stamps_seen(kept)
-    val () = _store(id_high, id_low, merged, merged_count, kept)
+    val () = _store(id_high, id_low, merged, kept)
     val () = _tombs_free(kept)
     val () = _cfi_forget_book(id_high, id_low)
   in annotations_free(merged) end
@@ -4563,7 +4610,7 @@ fun _source_text {l:agz}{n:pos}{out_loc:agz}{most:pos | most <= TEXT_MAX}{at:nat
   end
 
 (* An annotation imported into the open book's: the CFI was resolved, or it is kept as not found (none when the book has as many
-   as it holds) *)
+   as are added to one here, keyword: annotation-count) *)
 fn _import_add {text_loc,note_loc:agz}{text_len:nat | text_len <= TEXT_MAX}{note_len:nat | note_len <= NOTE_MAX}
   (kind: annotation_kind, chapter: Int, start_node: Int, start_offset: Int, end_node: Int, end_offset: Int,
    text: $A.arr(byte, text_loc, text_len + 1), text_len: int text_len, note: $A.arr(byte, note_loc, note_len + 1), note_len: int note_len): void = let

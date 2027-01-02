@@ -87,14 +87,14 @@ fun _join {l:agz}{owner:addr}{out_size:nat}{count,total:nat | total <= out_size}
       val () = piece_free(owner, bytes)
     in _join(out, rest, total - length) end
 
-(* A whole file: its bytes, out[0, n) *)
-#pub datavtype jwhole =
-  | {owner:addr}{l:agz}{n:pos | n <= 268435456} JWhole of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
-  | JNoWhole of ()
+(* A whole file of at most limit bytes: its bytes, out[0, n) *)
+#pub datavtype jwhole(limit:int) =
+  | {owner:addr}{l:agz}{n:pos | n <= limit} JWhole(limit) of (piece_owner(n, owner), $A.arrx(byte, l, n, owner), int n)
+  | JNoWhole(limit) of ()
 
 (* The file's chunks joined, in one piece; none when it is incomplete,
    empty, or no piece can be had for it *)
-#pub fn jfile_join {limit:nat | limit <= 268435456} (file: jfile(limit)): jwhole
+#pub fn jfile_join {limit:nat | limit <= 268435456} (file: jfile(limit)): jwhole(limit)
 implement jfile_join (file) = let
   val+ ~JFile(pieces, total, complete) = file
 in
@@ -126,6 +126,14 @@ implement jchunk_copy (source, start, stop) =
       val () = _copy_from(out, source, start, stop - start, 0)
     in JChunk(piece_owner, out, stop - start) end
 
+(* The first length bytes of a piece in one of their own size, and the piece, made as long as they could be, freed *)
+#pub fn jchunk_cut {l:agz}{owner:addr}{n:pos}{length:pos | length <= n; length <= 268435456}
+  (piece_owner: piece_owner(n, owner), piece: $A.arrx(byte, l, n, owner), length: int length): jchunk
+implement jchunk_cut (piece_owner, piece, length) = let
+  val cut = jchunk_copy(piece, 0, length)
+  val () = piece_free(piece_owner, piece)
+in cut end
+
 fun _write_text {l:agz}{owner:addr}{n:nat}{text_len:nat}{position:nat | position + text_len <= n}{i:nat | i <= text_len}
   .<text_len - i>.
   (out: !$A.arrx(byte, l, n, owner), position: int position, text: string text_len, text_len: int text_len, i: int i)
@@ -140,6 +148,13 @@ fun _write_text {l:agz}{owner:addr}{n:nat}{text_len:nat}{position:nat | position
   (out: !$A.arrx(byte, l, n, owner), position: int position, text: string text_len): int(position + text_len)
 
 implement jw_lit (out, position, text) = _write_text(out, position, text, g1u2i(string1_length(text)), 0)
+
+(* text in a piece of its own *)
+#pub fn jchunk_text {text_len:pos | text_len <= 64} (text: string text_len): jchunk
+implement jchunk_text (text) =
+  case+ piece_new(64) of
+  | ~NoPiece() => JNone()
+  | ~Piece(owner, out) => JChunk(owner, out, jw_lit(out, 0, text))
 
 (* A choice's name as a string at out[position, stop): the names are the tables', with nothing to escape (keyword:
    stored choice) *)

@@ -166,6 +166,7 @@ test('a backup with 401 annotations in a book is restored with them all', async 
   await restored.getByRole('button', { name: 'Done' }).click();
   await expect.poll(async () => notes((await stored(page)).annotations)).toEqual(placeNotes(0, 401).sort());
   // and the next backup has them, as they were
+  await librarySettings(page);
   expect(saidOf(JSON.parse(await exportedBackup(page)).books[0].annotations)).toEqual(saidOf(many));
   await settingsButton(page, 'Back').click();
   await openBook(page, book.title);
@@ -203,6 +204,37 @@ test('a sync file with 700 annotations in a book is read, and written back whole
   expect(server.json().books[0].annotations).toHaveLength(701);
   await openPanel(page);
   await expect(listed(page)).toHaveCount(701);
+  expect(unexpected(device)).toEqual([]);
+  await device.context.close();
+});
+
+test('annotations of more bytes than a record takes are not stored: the reader is told, what is stored stays, and the sync file keeps them', async ({ browser }) => {
+  const store = stores.webdav;
+  const server = store.make();
+  const device = await store.device(browser, server, NOON);
+  const { page } = device;
+  await importFiles(page, [epubFile(book)], 1);
+  await openBook(page, book.title);
+  await highlight(page, 0, 8);
+  await toLibrary(page);
+  await store.join(device, server);
+  await expect.poll(() => server.json().books[0].annotations.length).toBe(1);
+  const before = await storeRecords(page, { pattern: RECORD });
+  const file = server.json();
+  const [own] = file.books[0].annotations;
+  // 600 notes of nearly 2000 bytes: over the 1048000 bytes of one record
+  const many = [own, ...madeOf(own, 600).map(a => ({ ...a, note: a.note.padEnd(1990, '.') }))];
+  file.books[0].annotations = many;
+  server.body = JSON.stringify(file);
+  server.version++;
+  await sync(store, server, device);
+  await expect(page.getByRole('alert')).toContainText('Quire could not save your changes');
+  await page.getByRole('alert').getByRole('button', { name: 'Dismiss' }).click();
+  expect(await storeRecords(page, { pattern: RECORD })).toEqual(before);
+  expect(saidOf(server.json().books[0].annotations)).toEqual(saidOf(many));
+  // and the sync after, made from the stored record, drops none of the file's
+  await sync(store, server, device);
+  expect(saidOf(server.json().books[0].annotations)).toEqual(saidOf(many));
   expect(unexpected(device)).toEqual([]);
   await device.context.close();
 });
