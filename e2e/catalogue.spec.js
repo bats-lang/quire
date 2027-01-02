@@ -13,7 +13,7 @@ import { test, expect } from './fixtures.js';
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import { start, libraryMenu, menuItem, dialog, reload, cards, card, librarySettings, settingsButton, exportedBackup } from './helpers.js';
-import { createEpub, TINY_PNG } from './create-epub.js';
+import { bytesOf, makeEpub, TINY_PNG } from './make-epub.js';
 
 const HOST = 'https://catalogue.test';
 const ROOT = `${HOST}/opds/root.xml`;
@@ -87,11 +87,11 @@ const novels = JSON.stringify({
 });
 
 const epubs = {
-  '/books/first.epub3': createEpub({ title: 'First Book', author: 'Ann Author' }),
-  '/books/first.epub': createEpub({ title: 'First Book (old EPUB)', author: 'Ann Author' }),
-  '/books/second.epub': createEpub({ title: 'Second Page Book' }),
-  '/books/dragon.epub': createEpub({ title: 'Dragon Book' }),
-  '/books/json.epub': createEpub({ title: 'Json Novel', author: 'Jay Son' }),
+  '/books/first.epub3': makeEpub({ title: 'First Book', author: 'Ann Author' }),
+  '/books/first.epub': makeEpub({ title: 'First Book (old EPUB)', author: 'Ann Author' }),
+  '/books/second.epub': makeEpub({ title: 'Second Page Book' }),
+  '/books/dragon.epub': makeEpub({ title: 'Dragon Book' }),
+  '/books/json.epub': makeEpub({ title: 'Json Novel', author: 'Jay Son' }),
 };
 
 const CORS = { 'Access-Control-Allow-Origin': '*' };
@@ -119,7 +119,7 @@ async function serve(page) {
       // no CORS header): the fetch fails, as a blocked one does
       case '/opds/closed.xml': return route.abort('accessdenied');
     }
-    if (url.pathname.startsWith('/covers/')) return route.fulfill({ status: 200, headers: CORS, contentType: 'image/png', body: TINY_PNG });
+    if (url.pathname.startsWith('/covers/')) return route.fulfill({ status: 200, headers: CORS, contentType: 'image/png', body: bytesOf(TINY_PNG) });
     if (epubs[url.pathname]) return route.fulfill({ status: 200, headers: CORS, contentType: 'application/epub+zip', body: epubs[url.pathname] });
     return route.fulfill({ status: 404, headers: CORS, body: '' });
   });

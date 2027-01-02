@@ -3,12 +3,12 @@
 // quire#419), named by the suite's test it reproduces. A book is a valid
 // EPUB, or invalid only in the way the test is about (`errors` names epubcheck's ids for it).
 //
-// create-epub.js makes the books whose package is Quire's own usual one;
+// make-epub.js makes the books whose package is Quire's own usual one;
 // these need a package of their own (a manifest fallback, a package
 // attribute, a title with a direction), so the package is written here.
 
 import { readFileSync } from 'node:fs';
-import { createZip, solidPng, TINY_PNG } from './create-epub.js';
+import { bytesOf, makeZip, solidPng, TINY_PNG } from './make-epub.js';
 
 export const BOOK_ID = 'urn:uuid:3f2b7a52-0000-4000-8000-000000000419';
 
@@ -68,7 +68,7 @@ ${spine.map(r => `    <itemref idref="${r.idref}"${r.properties ? ` properties="
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
   <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>`;
-  return patch(createZip(archive([
+  return patch(makeZip(archive([
     { name: 'mimetype', data: 'application/epub+zip', store: true },
     { name: 'META-INF/container.xml', data: container, store: true },
     { name: 'OEBPS/content.opf', data: opf, store: true },
@@ -334,7 +334,7 @@ export const w3cBooks = {
   }), { valid: false, errors: ['RSC-026'] }),
   'data-url-image': book(() => packageEpub({
     title: 'Image as a data URL',
-    items: [page('one', `<p>The image below is a data URL.</p><p><img src="data:image/png;base64,${TINY_PNG.toString('base64')}" alt="A pixel" width="40" height="40"/></p>`)],
+    items: [page('one', `<p>The image below is a data URL.</p><p><img src="data:image/png;base64,${bytesOf(TINY_PNG).toString('base64')}" alt="A pixel" width="40" height="40"/></p>`)],
     spine: [{ idref: 'one' }],
   })),
   'data-url-percent-encoded': book(() => packageEpub({

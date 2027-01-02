@@ -5,7 +5,7 @@
 // fallback of it shows, an equation as a picture, and how one falls on a
 // page and in a book read from the right.
 
-import { blackOnTransparentPng, solidPng } from './create-epub.js';
+import { blackOnTransparentPng, solidPng } from './make-epub.js';
 
 const MATHML = 'xmlns="http://www.w3.org/1998/Math/MathML"';
 

@@ -5,7 +5,7 @@
 // book's face from a fallback by measuring that one character.
 
 import { readFileSync } from 'node:fs';
-import { randomBytes } from './create-epub.js';
+import { randomBytes } from './make-epub.js';
 
 export const markerFont = readFileSync(new URL('./marker-font.ttf', import.meta.url));
 

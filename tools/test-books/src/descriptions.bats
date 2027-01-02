@@ -8,24 +8,30 @@
 
 staload "text.sats"
 
-(* Pairs of texts in StarDict's order of their first: a headword and its article, or another form and the headword it
-   leads to (test books) *)
+(* Pairs of texts in StarDict's order of their first: a headword and its article (test books) *)
 #pub datavtype pairs(int) =
   | Pnil(0) of ()
   | {k:nat} Pcons(k + 1) of (text, text, pairs(k))
 
+(* Other forms in StarDict's order, each with the place of the headword it leads to among the e entries (test books) *)
+#pub datavtype synonyms(int, int) =
+  | {e:nat} SynonymsNil(0, e) of ()
+  | {k,e,p:nat | p < e} SynonymsCons(k + 1, e) of (text, int p, synonyms(k, e))
+
 (* A dictionary: its directory, its name, the form of its articles (sametypesequence), whether they are dictzip, the
    .idx's size and idxoffsetbits its .ifo says (each empty for what is true), its entries and its synonyms (test books) *)
 #pub datavtype dictionary =
-  | {e,s:nat} Dictionary of (text, text, text, bool, text, text, pairs(e), pairs(s))
+  | {e,s:nat} Dictionary of (text, text, text, bool, text, text, pairs(e), synonyms(s, e))
 
 #pub datavtype dictionaries(int) =
   | DictionariesNil(0) of ()
   | {k:nat} DictionariesCons(k + 1) of (dictionary, dictionaries(k))
 
-(* The dictionaries read, or none when the text is not their shape (test books) *)
+(* The dictionaries read, or why not: a synonym of the dictionary of that directory leads to none of its headwords, or the text is not
+   the dictionaries' shape (test books) *)
 #pub datavtype dictionaries_read =
   | {k:nat} DictionariesRead of dictionaries(k)
+  | SynonymLeadsNowhere of text
   | DictionariesNotRead of ()
 
 #pub fun dictionaries_of_json {l:agz}{n:pos} (src: !$A.borrow(byte, l, n), len: int n): dictionaries_read
@@ -42,6 +48,13 @@ fun _pairs_free {k:nat} .<k>. (ps: pairs(k)): void =
       val () = text_free(second)
     in _pairs_free(rest) end
 
+fun _synonyms_free {k,e:nat} .<k>. (ss: synonyms(k, e)): void =
+  case+ ss of
+  | ~SynonymsNil() => ()
+  | ~SynonymsCons(form, _, rest) => let
+      val () = text_free(form)
+    in _synonyms_free(rest) end
+
 implement dictionary_free (d) =
   case+ d of
   | ~Dictionary(directory, name, form, _, index_size, offset_bits, entries, synonyms) => let
@@ -51,7 +64,7 @@ implement dictionary_free (d) =
       val () = text_free(index_size)
       val () = text_free(offset_bits)
       val () = _pairs_free(entries)
-    in _pairs_free(synonyms) end
+    in _synonyms_free(synonyms) end
 
 fun _dictionaries_free {k:nat} .<k>. (ds: dictionaries(k)): void =
   case+ ds of
@@ -198,8 +211,43 @@ fn _take_pairs {sn:nat} (ents: $J.json_entries_v, key: string sn, found: &bool >
         | ~SomePairs(ps) => @(ps, rest)
         | ~NoPairs() => let val () = found := false in @(Pnil(), rest) end))
 
+(* Where a headword is among e entries (test books) *)
+datavtype headword_place(int) =
+  | {e,p:nat | p < e} HeadwordAt(e) of int p
+  | {e:nat} NoHeadword(e) of ()
+
+(* The place of the headword among the entries, those from at on being ps (test books) *)
+fun _place {k,at:nat} .<k>. (ps: !pairs(k), word: !text, at: int at): headword_place(at + k) =
+  case+ ps of
+  | Pnil() => NoHeadword()
+  | Pcons(first, _, rest) => if text_order(first, word) = 0 then HeadwordAt(at) else _place(rest, word, at + 1)
+
+datavtype synonyms_led(int) =
+  | {k,e:nat} SynonymsLed(e) of synonyms(k, e)
+  | {e:nat} SynonymLost(e) of ()
+
+(* The other forms with the places of their headwords, unless one leads to none of the entries (test books) *)
+fun _led {k,e:nat} .<k>. (forms: pairs(k), entries: !pairs(e)): synonyms_led(e) =
+  case+ forms of
+  | ~Pnil() => SynonymsLed(SynonymsNil())
+  | ~Pcons(form, word, rest) => let
+      val place = _place(entries, word, 0)
+      val () = text_free(word)
+    in
+      case+ place of
+      | ~NoHeadword() => let
+          val () = text_free(form)
+          val () = _pairs_free(rest)
+        in SynonymLost() end
+      | ~HeadwordAt(at) =>
+        (case+ _led(rest, entries) of
+         | ~SynonymsLed(others) => SynonymsLed(SynonymsCons(form, at, others))
+         | ~SynonymLost() => let val () = text_free(form) in SynonymLost() end)
+    end
+
 datavtype maybe_dictionary =
   | SomeDictionary of dictionary
+  | DictionaryLosesSynonym of text
   | NoDictionary of ()
 
 (* A dictionary: the entries of its object are in the order the document says (test books) *)
@@ -215,15 +263,23 @@ fn _dictionary_of (v: $J.json_v): maybe_dictionary =
       val @(index_size, ents) = _take_text(ents, "index_size", found)
       val @(offset_bits, ents) = _take_text(ents, "offset_bits", found)
       val @(entries, ents) = _take_pairs(ents, "entries", found)
-      val @(synonyms, ents) = _take_pairs(ents, "synonyms", found)
+      val @(forms, ents) = _take_pairs(ents, "synonyms", found)
       val () = $J.json_entries_free(ents)
       val zipped = text_is(articles, "dictzip")
       val known = (if zipped then true else text_is(articles, "plain")): bool
       val () = text_free(articles)
-      val made = Dictionary(directory, name, form, zipped, index_size, offset_bits, entries, synonyms)
+      val shaped = (if found then known else false): bool
     in
-      if found then (if known then SomeDictionary(made) else let val () = dictionary_free(made) in NoDictionary() end)
-      else let val () = dictionary_free(made) in NoDictionary() end
+      if shaped then
+        (case+ _led(forms, entries) of
+         | ~SynonymsLed(synonyms) => SomeDictionary(Dictionary(directory, name, form, zipped, index_size, offset_bits, entries, synonyms))
+         | ~SynonymLost() => let
+             val () = dictionary_free(Dictionary(text_empty(), name, form, zipped, index_size, offset_bits, entries, SynonymsNil()))
+           in DictionaryLosesSynonym(directory) end)
+      else let
+        val () = _pairs_free(forms)
+        val () = dictionary_free(Dictionary(directory, name, form, zipped, index_size, offset_bits, entries, SynonymsNil()))
+      in NoDictionary() end
     end
 
 fun _dictionaries_of {sz:nat} .<sz>. (l: $J.json_list(sz)): dictionaries_read =
@@ -232,9 +288,11 @@ fun _dictionaries_of {sz:nat} .<sz>. (l: $J.json_list(sz)): dictionaries_read =
   | ~$J.json_list_cons(v, rest) =>
     (case+ _dictionary_of(v) of
      | ~NoDictionary() => let val () = $J.json_list_free(rest) in DictionariesNotRead() end
+     | ~DictionaryLosesSynonym(directory) => let val () = $J.json_list_free(rest) in SynonymLeadsNowhere(directory) end
      | ~SomeDictionary(d) =>
        (case+ _dictionaries_of(rest) of
         | ~DictionariesNotRead() => let val () = dictionary_free(d) in DictionariesNotRead() end
+        | ~SynonymLeadsNowhere(directory) => let val () = dictionary_free(d) in SynonymLeadsNowhere(directory) end
         | ~DictionariesRead(ds) => DictionariesRead(DictionariesCons(d, ds))))
 
 (* The document: about (read over), then dictionaries (test books) *)

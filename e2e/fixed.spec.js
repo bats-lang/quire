@@ -12,7 +12,7 @@ import {
   readingSettings, openReadingSettings,
   rawMouse,
 } from './helpers.js';
-import { solidPng } from './create-epub.js';
+import { solidPng } from './make-epub.js';
 
 test.describe.configure({ mode: 'parallel' }); // parallel-tests: each test takes a worker's turn, not each file (quire#1468)
 

@@ -11,7 +11,7 @@ import {
   readingSettings, openReadingSettings, showChrome, control, rawMouse, jumpBack, alertsKept,
 } from './helpers.js';
 import { mediaBooks } from './media-books.js';
-import { solidPng } from './create-epub.js';
+import { solidPng } from './make-epub.js';
 import { holdDamaged, holdTexts, markedSheet, timersDrained } from './quiet.js';
 import { goToResult, searchFor } from './pathological-steps.js';
 

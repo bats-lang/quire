@@ -6,7 +6,7 @@
 // label or visible text. No test depends on an element's id or class.
 
 import { expect } from '@playwright/test';
-import { createEpub, solidPng } from './create-epub.js';
+import { makeEpub, solidPng } from './make-epub.js';
 import { attempted, noted } from './attempt-log.js';
 import { timersDrained, writesDone } from './quiet.js';
 import { writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -17,10 +17,10 @@ import { fileURLToPath } from 'node:url';
 const dir = mkdtempSync(join(tmpdir(), 'quire-e2e-'));
 let count = 0;
 
-/** An EPUB made from opts (see create-epub.js), written to a file */
+/** An EPUB made from opts (see make-epub.js), written to a file */
 export function epubFile(opts = {}) {
   const path = join(dir, `book-${process.pid}-${count++}.epub`);
-  writeFileSync(path, createEpub({ storeChapters: true, ...opts }));
+  writeFileSync(path, makeEpub({ storeChapters: true, ...opts }));
   return path;
 }
 

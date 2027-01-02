@@ -1,7 +1,7 @@
 // Short paragraphs in one chapter, more than its first slice (heldParagraphsBook, keyword: held size), not @serial and not in the perf group: pathological.spec.js times the same chapter (quire#1332)
 
 import { test, expect } from './fixtures.js';
-import { solidPng } from './create-epub.js';
+import { solidPng } from './make-epub.js';
 import { mediaBooks } from './media-books.js';
 import { start, bookPage, cards, card, control, dialog, epubFile, importFiles, indicator, openBook, rawMouse, readBook, showChrome, pauseClock, openReadingSettings, readingSettings, toLibrary, framesPassed } from './helpers.js';
 import { held } from './budget-wait.js';

@@ -11,9 +11,6 @@ staload "dictzip.sats"
 (* A file of a dictionary: its key=value head, its headwords, its articles, its other forms (test books) *)
 #pub datatype part = IfoPart | IdxPart | DictPart | SynPart
 
-(* Whether every synonym leads to a headword of the dictionary (test books) *)
-#pub fun synonyms_lead (d: !dictionary): bool
-
 (* Whether the dictionary has synonyms, so a .syn (test books) *)
 #pub fun has_synonyms (d: !dictionary): bool
 
@@ -23,29 +20,19 @@ staload "dictzip.sats"
 (* Appends the bytes of the file (test books) *)
 #pub fun put_part (r: !$B.sized_rope, d: !dictionary, p: part): void
 
-(* The place of the headword among the entries, counted from at, or ~1 when it is none of them (test books) *)
-fun _place {k:nat} .<k>. (ps: !pairs(k), word: !text, at: int): int =
-  case+ ps of
-  | Pnil() => ~1
-  | Pcons(first, _, rest) => if text_order(first, word) = 0 then at else _place(rest, word, at + 1)
-
-fun _all_lead {k,e:nat} .<k>. (synonyms: !pairs(k), entries: !pairs(e)): bool =
-  case+ synonyms of
-  | Pnil() => true
-  | Pcons(_, word, rest) => if _place(entries, word, 0) < 0 then false else _all_lead(rest, entries)
-
-implement synonyms_lead (d) =
-  case+ d of
-  | Dictionary(_, _, _, _, _, _, entries, synonyms) => _all_lead(synonyms, entries)
-
 fun _count {k:nat} .<k>. (ps: !pairs(k)): int k =
   case+ ps of
   | Pnil() => 0
   | Pcons(_, _, rest) => 1 + _count(rest)
 
+fun _count_forms {k,e:nat} .<k>. (ss: !synonyms(k, e)): int k =
+  case+ ss of
+  | SynonymsNil() => 0
+  | SynonymsCons(_, _, rest) => 1 + _count_forms(rest)
+
 implement has_synonyms (d) =
   case+ d of
-  | Dictionary(_, _, _, _, _, _, _, synonyms) => _count(synonyms) > 0
+  | Dictionary(_, _, _, _, _, _, _, synonyms) => _count_forms(synonyms) > 0
 
 implement is_zipped (d) =
   case+ d of
@@ -76,7 +63,7 @@ fn _put_ifo (r: !$B.sized_rope, d: !dictionary): void =
       val () = put(r, "StarDict's dict ifo file\nversion=2.4.2\n")
       val () = _put_line(r, "bookname=", name)
       val () = _put_number(r, "wordcount=", _count(entries))
-      val forms = _count(synonyms)
+      val forms = _count_forms(synonyms)
       val () = (if forms > 0 then _put_number(r, "synwordcount=", forms) else ()): void
       val () = (if text_len(index_size) > 0 then _put_line(r, "idxfilesize=", index_size)
         else _put_number(r, "idxfilesize=", _index_size(entries))): void
@@ -97,14 +84,14 @@ fun _put_idx {k:nat} .<k>. (r: !$B.sized_rope, ps: !pairs(k), offset: int): void
     in _put_idx(r, rest, offset + size) end
 
 (* Each other form, with the place of its headword among the entries (test books) *)
-fun _put_syn {k,e:nat} .<k>. (r: !$B.sized_rope, synonyms: !pairs(k), entries: !pairs(e)): void =
-  case+ synonyms of
-  | Pnil() => ()
-  | Pcons(word, target, rest) => let
+fun _put_syn {k,e:nat} .<k>. (r: !$B.sized_rope, ss: !synonyms(k, e)): void =
+  case+ ss of
+  | SynonymsNil() => ()
+  | SynonymsCons(word, place, rest) => let
       val () = put_text(r, word)
       val () = put_low(r, 0)
-      val () = put_u32_big(r, _place(entries, target, 0))
-    in _put_syn(r, rest, entries) end
+      val () = put_u32_big(r, place)
+    in _put_syn(r, rest) end
 
 fun _put_articles {k:nat} .<k>. (r: !$B.sized_rope, ps: !pairs(k)): void =
   case+ ps of
@@ -133,4 +120,4 @@ implement put_part (r, d, p) =
        else _put_articles(r, entries))
   | SynPart() =>
     (case+ d of
-     | Dictionary(_, _, _, _, _, _, entries, synonyms) => _put_syn(r, synonyms, entries))
+     | Dictionary(_, _, _, _, _, _, _, synonyms) => _put_syn(r, synonyms))
