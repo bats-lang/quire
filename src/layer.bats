@@ -4,11 +4,14 @@
 #target wasm begin
 
 #include "share/atspre_staload.hats"
+#use result as R
 
 staload "ui.sats"
 staload "back.sats"
 staload "reading_ruler.sats"
 staload "look_structure.sats"
+staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
+staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 
 (* The overlays. Each is one element, whose id only this module knows,
    so an overlay is shown or hidden only here, and the stack below is
@@ -137,6 +140,32 @@ fun _top_panel {count:nat} .<count>. (overlays: !layers(count)): top_panel =
 fn _blocked {count:nat} (overlays: !layers(count)): bool =
   case+ _top_panel(overlays) of ~PanelOnTop(_) => true | ~NoPanel() => false
 
+(* What opening overlay does to the reader: it goes inert when overlay is the
+   first reader panel open. Opening is the only way it goes inert, as a close
+   only takes panels away *)
+datatype reader_change = ReaderGoesInert | ReaderAsBefore
+
+fn _opening_changes {count:nat} (overlays: !layers(count), overlay: layer): reader_change =
+  if _blocked(overlays) then ReaderAsBefore()
+  else if _over_reader(overlay) then ReaderGoesInert()
+  else ReaderAsBefore()
+
+(* A caret (a collapsed selection, left where a tap landed) ends when the
+   reader goes inert: no place in an inert element can hold one, so the
+   browser searches the rest of the chapter for a place for it at each press
+   (quire#1659, keyword: caret-inert). A selection of text is the reader's
+   and stays; it is read before the reader is inert, where it would read as
+   empty, as a caret does. SelectionUnavailable (no Selection API, or the
+   call threw) is not said: the reader did not ask for this, and a caret
+   left costs only time *)
+fn _caret_end (): void =
+  case+ $DR.get_selection_text() of
+  | ~$R.some(selection) => $BD.blob_free(selection)
+  | ~$R.none() =>
+    (case+ $DR.clear_selection() of
+      | $DR.SelectionCleared() => ()
+      | $DR.SelectionUnavailable() => ())
+
 (* The scrim and the reader's inertness, as the open overlays say: both
    exactly while a reader panel is open, and the focus guards (the
    stops before and after the panels, focus-wrap-start and
@@ -252,9 +281,14 @@ implement layer_open (overlay) = let
   val back = (case+ _gives_back(overlay) of
     | ~GivesBackOr(_) => ui_focused()
     | ~KeepsNoFocus() => NoFocusReturn()): focus_return
-  val @(rest, earlier) = _without(_open_take(), overlay, NoFocusReturn())
+  val overlays = _open_take()
+  val change = _opening_changes(overlays, overlay)
+  val @(rest, earlier) = _without(overlays, overlay, NoFocusReturn())
   val () = ui_focus_return_free(earlier)
   val () = ui_show(_element_id(overlay), true)
+  val () = (case+ change of
+    | ReaderGoesInert() => _caret_end()
+    | ReaderAsBefore() => ())
 in _open_set(LCons(overlay, back, rest)) end
 
 (* Opens the menu overlay from its button opener, which gets the focus
