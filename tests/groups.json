@@ -82,6 +82,7 @@
       "page-marks.spec.js"
     ],
     "settings": [
+      "annotations-many-read.spec.js",
       "stability.spec.js",
       "about.spec.js",
       "library.spec.js",

@@ -563,7 +563,8 @@ in batch end
 
 (* value, the record in the form with names, stored under its key of names, unless a later form is there; the record of before
    names is left as it was, for an older Quire, in a tab still open or put back, to go on with (keyword: named key). A
-   batch is one allocation, so a value is under 1 MiB (the most annotations a book has are 1008008 bytes) *)
+   batch is one allocation, so a value is under 1 MiB: a record of annotations over it is not stored, and the reader is told
+   (annot.bats, keyword: annotation-count) *)
 #pub fn stored_record_save {value_l:agz}{value_len:pos | value_len <= 1048000}
   (record: stored_record, value: !$A.borrow(byte, value_l, value_len), value_len: int value_len): $P.promise(record_change, $P.Chained)
 
