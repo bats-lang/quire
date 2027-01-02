@@ -24,25 +24,38 @@ export function crc32(buf) {
   return (crc ^ 0xFFFFFFFF) >>> 0;
 }
 
-/** The entries of a zip as make-epub.js writes it: [{name, data (inflated), store}] */
+/** The data of an entry inflated, or null when it cannot be (a damaged entry, a method that is not deflate) */
+function inflated(raw) {
+  try {
+    return inflateRawSync(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** The entries of a zip as make-epub.js writes it, or in writeZip's ZIP64 form: [{name, data (inflated), store}] */
 export function readZip(zip) {
   let end = zip.length - 22;
   while (end >= 0 && zip.readUInt32LE(end) !== 0x06054B50) end--;
   if (end < 0) throw new Error('no end record');
-  const count = zip.readUInt16LE(end + 10);
-  let pos = zip.readUInt32LE(end + 16);
+  // the ZIP64 end record is the 56 bytes before its locator's 20
+  const zip64End = zip.readUInt32LE(end + 16) === 0xFFFFFFFF ? end - 76 : null;
+  const count = zip64End === null ? zip.readUInt16LE(end + 10) : Number(zip.readBigUInt64LE(zip64End + 32));
+  let pos = zip64End === null ? zip.readUInt32LE(end + 16) : Number(zip.readBigUInt64LE(zip64End + 48));
   const entries = [];
   for (let i = 0; i < count; i++) {
     const method = zip.readUInt16LE(pos + 10);
-    const compressed = zip.readUInt32LE(pos + 20);
     const nameLength = zip.readUInt16LE(pos + 28);
+    // a ZIP64 entry's sizes are in its extra field, after the field's id and length: the size, then the compressed size
+    const sizeField = zip.readUInt32LE(pos + 20);
+    const compressed = sizeField === 0xFFFFFFFF ? Number(zip.readBigUInt64LE(pos + 46 + nameLength + 12)) : sizeField;
     const extraLength = zip.readUInt16LE(pos + 30);
     const commentLength = zip.readUInt16LE(pos + 32);
     const local = zip.readUInt32LE(pos + 42);
     const name = zip.subarray(pos + 46, pos + 46 + nameLength).toString('utf8');
     const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
     const raw = zip.subarray(start, start + compressed);
-    entries.push({ name, data: method === 0 ? Buffer.from(raw) : inflateRawSync(raw), store: method === 0 });
+    entries.push({ name, data: method === 0 ? Buffer.from(raw) : inflated(raw), store: method === 0 });
     pos += 46 + nameLength + extraLength + commentLength;
   }
   return entries;

@@ -102,7 +102,8 @@
       "search-responsive.spec.js",
       "titles-redraw.spec.js",
       "store-files.spec.js",
-      "load-superseded.spec.js"
+      "load-superseded.spec.js",
+      "cfi-books.spec.js"
     ],
     "relaunch": [
       "fonts.spec.js",
