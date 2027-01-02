@@ -2,13 +2,12 @@
 // ZIP quirks (data descriptors, UTF-8 names, extra fields, a comment, ZIP64,
 // a wrong CRC, duplicate names, directory entries), the mimetype entry
 // written wrongly, a container.xml with two rootfiles or an odd full-path,
-// extra META-INF files, and OPF variants. Each is made by make-epub.js, read
-// back as entries and written again by zip-writer.js with the quirk in it, so
+// extra META-INF files, and OPF variants. Each is made by makeEpub, read
+// back as entries and written again by makeZip with the quirk in it, so
 // the book is the same one. `errors` names the messages an invalid one
 // gives on purpose.
 
-import { makeEpub } from './make-epub.js';
-import { readZip, writeZip, extraField, timestampExtra, unixExtra, zip64Extra } from './zip-writer.js';
+import { makeEpub, makeZip, readZip } from './make-epub.js';
 
 const OPF = 'OEBPS/content.opf';
 const base = (title, more = {}) => makeEpub({ title, author: 'Containers', chapters: 3, paragraphsPerChapter: 8, ...more });
@@ -17,7 +16,7 @@ const base = (title, more = {}) => makeEpub({ title, author: 'Containers', chapt
 const archive = (title, change, more, zipOptions) => {
   const bytes = () => {
     const entries = readZip(base(title, more));
-    return writeZip(change(entries) || entries, zipOptions);
+    return makeZip(change(entries) || entries, zipOptions);
   };
   bytes.title = title;
   return bytes;
@@ -32,7 +31,7 @@ const isMimetype = entry => entry.name === 'mimetype';
 export const containerBooks = {
   /** Deflated entries with their sizes and CRC after the data (bit 3), as Java's and Sigil's streaming writers make them */
   descriptors: { valid: true, bytes: archive('Data descriptors', entries => entries.map(entry =>
-    isMimetype(entry) || entry.store ? entry : { ...entry, descriptor: true })) },
+    isMimetype(entry) || entry.store ? entry : { ...entry, descriptor: 'signed' })) },
 
   /** The same without the descriptor's signature, which the specification allows */
   descriptorsBare: { valid: true, bytes: archive('Bare descriptors', entries => entries.map(entry =>
@@ -52,13 +51,13 @@ export const containerBooks = {
   extras: { valid: true, bytes: archive('Comment and extra fields', entries => entries.map(entry => ({
     ...entry,
     ...(isMimetype(entry) ? {} : {
-      localExtra: Buffer.concat([timestampExtra(), unixExtra()]),
-      centralExtra: Buffer.concat([timestampExtra(), unixExtra(), zip64Extra(entry.data.length, entry.data.length)]) }),
+      localExtras: ['timestamp', 'unix'],
+      centralExtras: ['timestamp', 'unix', 'sizes'] }),
   })), {}, { comment: 'Made by a tool that writes comments.' }) },
 
   /** A local header whose extra field is longer than the central directory's: the data starts after the local header's own lengths */
   localExtraDiffers: { valid: true, bytes: archive('Local header longer', entries => entries.map(entry =>
-    isMimetype(entry) ? entry : { ...entry, localExtra: Buffer.concat([timestampExtra(), unixExtra(), extraField(0xCAFE, Buffer.alloc(40))]), centralExtra: Buffer.alloc(0) })) },
+    isMimetype(entry) ? entry : { ...entry, localExtras: ['timestamp', 'unix', { id: 0xCAFE, zeros: 40 }] })) },
 
   /** Local headers that name another file than the central directory's: the central directory's names are the entries' (APPNOTE 4.3.7) */
   localNameDiffers: { valid: true, bytes: archive('Local names differ', entries => entries.map(entry =>
@@ -77,7 +76,7 @@ export const containerBooks = {
 
   /** A mimetype entry with an extra field in its local header */
   mimetypeExtra: { valid: false, errors: ['PKG-005'], bytes: archive('Mimetype with extra', entries =>
-    entries.map(entry => isMimetype(entry) ? { ...entry, localExtra: timestampExtra() } : entry)) },
+    entries.map(entry => isMimetype(entry) ? { ...entry, localExtras: ['timestamp'] } : entry)) },
 
   /** No mimetype entry at all */
   mimetypeMissing: { valid: false, errors: ['PKG-006'], bytes: archive('No mimetype', entries => entries.filter(entry => !isMimetype(entry))) },
@@ -96,9 +95,9 @@ export const containerBooks = {
   /** Directory entries (OEBPS/ and META-INF/) among the files */
   directories: { valid: true, bytes: archive('Directory entries', entries => [
     entries[0],
-    { name: 'META-INF/', data: Buffer.alloc(0), directory: true },
+    { name: 'META-INF/', directory: true },
     ...entries.slice(1),
-    { name: 'OEBPS/', data: Buffer.alloc(0), directory: true },
+    { name: 'OEBPS/', directory: true },
   ]) },
 
   /** Every name after "./" (a tool that writes relative paths) */
@@ -119,7 +118,7 @@ export const containerBooks = {
     for (const entry of other) {
       if (entry.name.startsWith('OEBPS/')) entries.push({ ...entry, name: entry.name.replace('OEBPS/', 'OTHER/') });
     }
-    return writeZip(entries);
+    return makeZip(entries);
   }, { title: 'First Rendition' }) },
 
   /** A full-path with an encoded space (the package is in a folder with a space) */
@@ -127,7 +126,7 @@ export const containerBooks = {
     const entries = readZip(base('Encoded full-path')).map(entry =>
       entry.name.startsWith('OEBPS/') ? { ...entry, name: entry.name.replace('OEBPS/', 'OPS dir/') } : entry);
     setText(entries, 'META-INF/container.xml', xml => xml.replace('OEBPS/', 'OPS%20dir/'));
-    return writeZip(entries);
+    return makeZip(entries);
   }, { title: 'Encoded full-path' }) },
 
   /** A full-path with a leading slash */

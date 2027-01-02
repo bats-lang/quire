@@ -72,7 +72,7 @@ fn _numbered {i:nat}{sn:nat | sn <= 1000} (i: int i, suffix: string sn): text = 
 in Text(a, n) end
 
 fn _push_text {k:nat}{sn:nat | sn <= 1000} (acc: zip_entries(k), name: string sn, kind: zip_kind, data: blob): zip_entries(k + 1) =
-  ZipCons(_lit(name), kind, 0, data, acc)
+  plain_entry(_lit(name), kind, data, acc)
 
 (* Whether the key is there and not null (test books) *)
 fn _given {kn:nat} (v: !value_v, key: string kn): bool = let
@@ -569,7 +569,7 @@ fun _overlay_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !tex
         val short = _numbered(i + 1, ".smil")
         val name = _inbook(why, dir, short)
         val () = text_free(short)
-      in ZipCons(name, ZipDeflated(), 0, _data_field(why, given, "overlay"), acc) end else acc): zip_entries_v
+      in plain_entry(name, ZipDeflated(), _data_field(why, given, "overlay"), acc) end else acc): zip_entries_v
     val () = value_free(given)
   in _overlay_entries(why, dir, raw, i + 1, n, acc2) end
 
@@ -597,7 +597,7 @@ fun _chapter_entries {n,i,k,dn:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !
       val stored = (if enc then true else field_is_true(v, "storeChapters")): bool
       val kind = (if is_damaged then ZipDamaged() else (if stored then ZipStored() else ZipDeflated())): zip_kind
       val () = value_free(given)
-    in _chapter_entries(why, v, dir, raw, damaged, dn, i + 1, n, k + 1, ZipCons(name2, kind, 0, data, acc)) end
+    in _chapter_entries(why, v, dir, raw, damaged, dn, i + 1, n, k + 1, plain_entry(name2, kind, data, acc)) end
   end
 
 (* The entries of the spine items of other kinds, kept as the chapters are (test books) *)
@@ -616,7 +616,7 @@ fun _spine_entries {n,i,k:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value
       in random_bytes(counted(why, size, 16777216, "encryptedChapters"), GivenSeed(1000 + k)) end else data0): blob
     val stored = (if enc then true else field_is_true(v, "storeChapters")): bool
     val () = value_free(e)
-  in _spine_entries(why, v, dir, items, i + 1, n, k + 1, ZipCons(name, (if stored then ZipStored() else ZipDeflated()), 0, data, acc)) end
+  in _spine_entries(why, v, dir, items, i + 1, n, k + 1, plain_entry(name, (if stored then ZipStored() else ZipDeflated()), data, acc)) end
 
 (* META-INF/ and the name as it is (test books) *)
 fn _in_meta_inf (why: &refusal >> _, given: !text): text = let
@@ -650,8 +650,9 @@ fun _listed_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, place: ent
       | InPackage() => kind0
       | AsNamed() => kind0
       | InMetaInf() => ZipStored()): zip_kind
+    val quirks = entry_quirks(why, e)
     val () = value_free(e)
-  in _listed_entries(why, place, dir, files, i + 1, n, ZipCons(name, kind, claimed, data, acc)) end
+  in _listed_entries(why, place, dir, files, i + 1, n, ZipCons(name, kind, claimed, quirks, data, acc)) end
 
 fn _masked_data (why: &refusal >> _, algorithm: !text, data: blob, identifier: !text): blob =
   if text_is(algorithm, "idpf") then (case+ mask_idpf(data, identifier) of
@@ -678,7 +679,7 @@ fun _font_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, 
     val data = _masked_data(why, algorithm, plain, identifier)
     val () = text_free(algorithm)
     val () = value_free(e)
-  in _font_entries(why, dir, identifier, fonts, i + 1, n, ZipCons(name, ZipStored(), 0, data, acc)) end
+  in _font_entries(why, dir, identifier, fonts, i + 1, n, plain_entry(name, ZipStored(), data, acc)) end
 
 (* The resources encryption.xml lists for the fonts: the URI of each and the algorithm's (test books) *)
 fun _font_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, fonts: !items_v(n), i: int i, n: int n): encrypted(n - i) =
@@ -698,13 +699,13 @@ fun _font_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text, fo
 fun _finish {j,k,mn:nat} .<j>. (why: &refusal >> _, replaced: !value_v, marked: !items_v(mn), mn: int mn, es: zip_entries(j), onto: zip_entries(k)): zip_entries(j + k) =
   case+ es of
   | ~ZipNil() => onto
-  | ~ZipCons(name, kind, claimed, data, rest) => let
-      val () = (if name_fits(name) then () else refuse(why, "a name in the archive is over 65535 bytes")): void
+  | ~ZipCons(name, kind, claimed, quirks, data, rest) => let
+      val () = (if length_fits(name) then () else refuse(why, "a name in the archive is over 65535 bytes")): void
       val other = field_by(replaced, name)
       val data1 = (if value_is_null(other) then data else let val () = blob_free(data) in _bytes_of(why, other) end): blob
       val () = value_free(other)
       val data2 = (if _has_text(why, marked, name, 0, mn) then _with_bom(data1) else data1): blob
-    in _finish(why, replaced, marked, mn, rest, ZipCons(name, kind, claimed, data2, onto)) end
+    in _finish(why, replaced, marked, mn, rest, ZipCons(name, kind, claimed, quirks, data2, onto)) end
 
 fn _literal {sn:nat} (s: string sn): blob = let
   val r = $B.sized_rope_create()
@@ -745,7 +746,7 @@ fun _image_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !text,
     val () = text_free(given)
     val data = _data_field(why, e, "data")
     val () = value_free(e)
-  in _image_entries(why, dir, images, i + 1, n, ZipCons(name, ZipStored(), 0, data, acc)) end
+  in _image_entries(why, dir, images, i + 1, n, plain_entry(name, ZipStored(), data, acc)) end
 
 implement make_epub (v) = let
   var why: refusal = NotRefused()
@@ -808,23 +809,23 @@ implement make_epub (v) = let
   val () = put_text(container, opf_path)
   val () = put(container, "\" media-type=\"application/oebps-package+xml\"/>\n  </rootfiles>\n</container>")
   val acc = _push_text(acc, "META-INF/container.xml", ZipStored(), blob_of_rope(container))
-  val acc = ZipCons(_inbook(why, dir, opf_name), (if field_is_true(v, "damagedPackage") then ZipDamaged() else ZipStored()), 0, opf, acc)
+  val acc = plain_entry(_inbook(why, dir, opf_name), (if field_is_true(v, "damagedPackage") then ZipDamaged() else ZipStored()), opf, acc)
   val store_nav = field_is_true(v, "storeNav")
   val nav_kind = (if store_nav then ZipStored() else ZipDeflated()): zip_kind
   val acc = (if use_ncx then let
       val name = _inbook_literal(why, dir, "toc.ncx")
-    in ZipCons(name, nav_kind, 0, _ncx_blob(why, v, identifier, title, numbered), acc) end else let
+    in plain_entry(name, nav_kind, _ncx_blob(why, v, identifier, title, numbered), acc) end else let
       val name = _inbook(why, dir, nav_href)
-    in ZipCons(name, nav_kind, 0, _nav_blob(why, v, numbered), acc) end): zip_entries_v
+    in plain_entry(name, nav_kind, _nav_blob(why, v, numbered), acc) end): zip_entries_v
   val acc = _listed_entries(why, InMetaInf(), dir, meta_inf, 0, meta_n, acc)
   val acc = _encryption_entry(why, dir, fonts, fonts_n, acc)
-  val acc = (if (use_ncx andalso field_is_true(v, "alsoNav")) then ZipCons(_inbook(why, dir, nav_href), ZipDeflated(), 0, _nav_blob(why, v, numbered), acc) else acc): zip_entries_v
+  val acc = (if (use_ncx andalso field_is_true(v, "alsoNav")) then plain_entry(_inbook(why, dir, nav_href), ZipDeflated(), _nav_blob(why, v, numbered), acc) else acc): zip_entries_v
   val acc = _listed_entries(why, InPackage(), dir, extra_files, 0, files_n, acc)
   val acc = _font_entries(why, dir, identifier, fonts, 0, fonts_n, acc)
   val acc = _overlay_entries(why, dir, raw, 0, count, acc)
   val acc = (if svg then let
-      val a1 = ZipCons(_inbook_literal(why, dir, "wrap0000.xhtml"), ZipDeflated(), 0, _literal("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head><title>Cover</title></head>\n<body>\n  <div>\n    <svg xmlns=\"http://www.w3.org/2000/svg\" height=\"100%\" preserveAspectRatio=\"xMidYMid meet\" version=\"1.1\" viewBox=\"0 0 1 1\" width=\"100%\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n      <image width=\"1\" height=\"1\" xlink:href=\"images/cover.png\"/>\n    </svg>\n  </div>\n</body>\n</html>"), acc)
-    in ZipCons(_inbook_literal(why, dir, "images/cover.png"), ZipStored(), 0, png_solid(1, 1, 255, 0, 0), a1) end else acc): zip_entries_v
+      val a1 = plain_entry(_inbook_literal(why, dir, "wrap0000.xhtml"), ZipDeflated(), _literal("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head><title>Cover</title></head>\n<body>\n  <div>\n    <svg xmlns=\"http://www.w3.org/2000/svg\" height=\"100%\" preserveAspectRatio=\"xMidYMid meet\" version=\"1.1\" viewBox=\"0 0 1 1\" width=\"100%\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n      <image width=\"1\" height=\"1\" xlink:href=\"images/cover.png\"/>\n    </svg>\n  </div>\n</body>\n</html>"), acc)
+    in plain_entry(_inbook_literal(why, dir, "images/cover.png"), ZipStored(), png_solid(1, 1, 255, 0, 0), a1) end else acc): zip_entries_v
   val acc = _listed_entries(why, AsNamed(), dir, extra_entries, 0, extra_n, acc)
   val @(acc, made) = _chapter_entries(why, v, dir, raw, damaged, damaged_n, 0, count, 0, acc)
   val acc = _spine_entries(why, v, dir, extra_spine, 0, spine_n, made, acc)
@@ -832,10 +833,10 @@ implement make_epub (v) = let
       val given = field(v, "coverBytes")
       val bytes = (if value_is_null(given) then png_solid(1, 1, 255, 0, 0) else _bytes_of(why, given)): blob
       val () = value_free(given)
-    in ZipCons(_inbook_literal(why, dir, "images/cover.png"), ZipStored(), 0, bytes, acc) end else acc): zip_entries_v
+    in plain_entry(_inbook_literal(why, dir, "images/cover.png"), ZipStored(), bytes, acc) end else acc): zip_entries_v
   val acc = _image_entries(why, dir, extra_images, 0, images_n, acc)
   val out = $B.sized_rope_create()
-  val () = (case+ put_zip(out, _finish(why, replaced, marked, marked_n, acc, ZipNil())) of
+  val () = (case+ put_zip(out, _finish(why, replaced, marked, marked_n, acc, ZipNil()), plain_ending()) of
     | ZipPut() => ()
     | ZipTooManyEntries() => refuse(why, "an archive holds at most 65535 entries")): void
   val () = text_free(title)

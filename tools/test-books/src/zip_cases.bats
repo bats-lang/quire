@@ -28,9 +28,9 @@ in blob_of_rope(r) end
 
 implement four_entries () = let
   val r = $B.sized_rope_create()
-  val es = ZipCons(text_from("mimetype"), ZipStored(), 0, blob_from("application/epub+zip"),
-    ZipCons(text_from("OEBPS/a.xhtml"), ZipDeflated(), 0, blob_from("<p>one</p><p>two</p>"),
-    ZipCons(text_from("OEBPS/b.xhtml"), ZipDamaged(), 0, blob_from("<p>three</p>"),
-    ZipCons(text_from("OEBPS/c.bin"), ZipClaimed(), 12, blob_from("not bzip2"), ZipNil()))))
-  val _ = put_zip(r, es)
+  val es = plain_entry(text_from("mimetype"), ZipStored(), blob_from("application/epub+zip"),
+    plain_entry(text_from("OEBPS/a.xhtml"), ZipDeflated(), blob_from("<p>one</p><p>two</p>"),
+    plain_entry(text_from("OEBPS/b.xhtml"), ZipDamaged(), blob_from("<p>three</p>"),
+    ZipCons(text_from("OEBPS/c.bin"), ZipClaimed(), 12, no_quirks(), blob_from("not bzip2"), ZipNil()))))
+  val _ = put_zip(r, es, plain_ending())
 in blob_of_rope(r) end
