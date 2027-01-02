@@ -14,7 +14,10 @@ staload "titles.sats"
    final, once the toast went or another offer took its place (Final) *)
 #pub datatype settled = Undone | Final
 
-implement $P.dispose<settled>(_) = ()
+(* One implement of $P.dispose for a payload type, in the module that declares it, and #pub when another module makes a promise of it
+   ($P.create, $P.ret, $P.resolved) too: that module staloads this one (bats#565, bats#660). `bats check` does not catch a missing one,
+   only the C compile of `bats build` does (keyword: shared-dispose) *)
+#pub implement $P.dispose<settled>(_) = ()
 
 (* How long an offer lasts. An offer with an action stays until it is
    used, dismissed, or another offer takes its place (Material 3's

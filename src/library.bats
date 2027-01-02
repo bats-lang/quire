@@ -39,8 +39,6 @@ staload "dictionary.sats"
 staload BDOM = "wasm.bats-packages.dev/bridge/src/dom.sats"
 staload BAPP = "wasm.bats-packages.dev/bridge/src/app.sats"
 
-implement $P.dispose<reply>(_) = ()
-
 (* ============================================================
    Records
    ============================================================ *)

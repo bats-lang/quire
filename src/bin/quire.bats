@@ -769,8 +769,6 @@ datatype opened = OpenedShown | OpenedInLibrary | OpenedNotShown | OpenedSuperse
 
 implement $P.dispose<opened>(_) = ()
 
-implement $P.dispose<import_outcome>(outcome) = import_outcome_free(outcome)
-
 fn _opened_of (outcome: load_outcome): opened =
   case+ outcome of
   | ChapterShown() => OpenedShown()
@@ -904,8 +902,9 @@ fn _open_book {book:int} (book: int book, cause: opening_cause, place: opening_p
         $P.finish<opened>(_opened_at(id_high, id_low, chapter, page, pages, anchor, unread), llam(result) =>
           _opened_checked(number, place, result))
       else
-        $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(number, key, id_high, id_low), llam(opening) =>
-          _reopen_answered(opening, id_high, id_low, chapter, page, pages, anchor, unread)), llam(result) =>
+        $P.finish<opened>($P.and_then<book_opened><opened>(open_stored(number, key, id_high, id_low), llam(ended) => let
+          val+ ~OpeningEnded(opening) = ended
+        in _reopen_answered(opening, id_high, id_low, chapter, page, pages, anchor, unread) end), llam(result) =>
           _opened_checked(number, place, result))
     end
 

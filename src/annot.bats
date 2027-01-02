@@ -2567,8 +2567,6 @@ in release_bytes(mime_frozen, mime_bytes) end
 
 (* Where the annotations' Markdown file goes: downloaded, or shared (as
    a file, or as its text) *)
-implement $P.dispose<share_end>(_) = ()
-
 #pub datavtype export_to =
   | ToDownload of ()
   | ToShare of share_as

@@ -69,9 +69,6 @@ staload TM = "wasm.bats-packages.dev/bridge/src/timer.sats"
 
 (* What a page turn is for: a sentence past the page shown (after so
    many turns for it), or the chapter's end *)
-implement $P.dispose<turned>(_) = ()
-implement $P.dispose<script>(script) = script_free(script)
-
 datavtype turn_for = ForSentence of Nat | ForChapterEnd of ()
 
 fn _turn_for_free (purpose: turn_for): void =

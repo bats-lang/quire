@@ -78,7 +78,7 @@ implement outside_text_free (text) =
   | ~OutsideTextNone() => ()
 
 (* A promise of an outside text nobody took frees it (the orphan rule: outside_text is this package's own type) *)
-implement $P.dispose<outside_text>(text) = outside_text_free(text)
+#pub implement $P.dispose<outside_text>(text) = outside_text_free(text)
 
 (* A fetched body (a catalogue's book) held by JS as a file of outside bytes: the blob read as cells, which file_store_outside
    takes with their proof; none when it is empty or over 1 MiB *)
@@ -194,7 +194,7 @@ implement outside_book_pick (kind, file_index) =
   | OutsidePutStored of ()
   | OutsidePutNot of ()
 
-implement $P.dispose<outside_put>(_) = ()
+#pub implement $P.dispose<outside_put>(_) = ()
 
 (* What the plugin said with an answer of the outside store, freed: bridge's own disposer is not seen from here, so
    each constructor is named (keyword: outside-copy, quire#1474) *)

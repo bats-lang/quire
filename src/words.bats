@@ -39,12 +39,6 @@ staload KV = "wasm.bats-packages.dev/bridge/src/kv.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload BD = "wasm.bats-packages.dev/bridge/src/decompress.sats"
 
-implement $P.dispose<share_end>(_) = ()
-implement $P.dispose<words_read>(read) = words_read_free(read)
-implement $P.dispose<word_got>(got) = word_got_free(got)
-implement $P.dispose<word_saved>(_) = ()
-implement $P.dispose<settled>(_) = ()
-
 (* The word being looked up (keyword: vocabulary) *)
 
 (* The word the selection toolbar offers to look up (keyword: vocabulary) *)

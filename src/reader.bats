@@ -1972,8 +1972,6 @@ fn _text_watch_current (watch: text_watch, generation: int): bool =
 
 (* The promises of this module that hold a text or an outside text give them back (keyword: outside-chain) *)
 implement $P.dispose<text_either>(text) = text_either_free(text)
-implement $P.dispose<outside_text>(text) = outside_text_free(text)
-implement $P.dispose<hrefs>(found) = hrefs_free(found)
 
 (* How many inflate blocks one step of a chapter's text takes before the load yields to the timer (quire#1080, #1300) *)
 #define TEXT_STEP_BLOCKS 16
@@ -6359,8 +6357,6 @@ datatype spine_built = SpineBuilt | SpineNotBuilt
 
 implement $P.dispose<spine_built>(_) = ()
 
-implement $P.dispose<measured>(_) = ()
-
 (* Finds book s's chapters from its OPF and keeps them in the book;
    SpineNotBuilt when the OPF cannot be read *)
 fn _spine_build (serial: int): $P.promise(spine_built, $P.Chained) =
@@ -10443,7 +10439,7 @@ implement num_id(id_prefix, number, width) = _number_id(id_prefix, number, width
    chapter's first page shown, nothing (the book's last page, or a
    chapter that could not be shown), or a later jump took its place *)
 #pub datatype turned = TurnedPage | TurnedChapter | NotTurned | TurnSuperseded
-implement $P.dispose<turned>(_) = ()
+#pub implement $P.dispose<turned>(_) = ()
 
 (* The page turned on, as the next page button turns it (into the next
    chapter too); the promise resolves once the page is shown *)
@@ -10993,7 +10989,7 @@ implement script_free (script) =
   | ~Script(owner, text, sentences, _, _) => let
       val () = _sentences_of_free(sentences)
     in piece_free(owner, text) end
-implement $P.dispose<script>(script) = script_free(script)
+#pub implement $P.dispose<script>(script) = script_free(script)
 
 (* The script of the chapter data[0, n), whose nodes are nodes, of
    index chapter *)

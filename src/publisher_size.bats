@@ -63,7 +63,7 @@ stadef SAMPLE_MAX = 16
    map the sizes of its elements (for the page) *)
 datatype chapter_purpose = Measuring | Sizing
 
-implement $P.dispose<measured>(_) = ()
+#pub implement $P.dispose<measured>(_) = ()
 
 (* ============================================================
    What is kept

@@ -27,8 +27,6 @@ staload "look_structure.sats"
 staload DR = "wasm.bats-packages.dev/bridge/src/dom_read.sats"
 staload MEDIA = "wasm.bats-packages.dev/bridge/src/media.sats"
 
-implement $P.dispose<settled>(_) = ()
-
 (* The settings, each in its range:
    size               font size in px, 12 to 32
    line_height        line spacing in tenths, 12 to 24

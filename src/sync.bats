@@ -1449,13 +1449,6 @@ implement $P.dispose<read_answer>(answer) =
   | ~ReadBackupEmpty() => ()
   | ~ReadFailed(_, _) => ()
 
-(* a Dropbox read, made in this module when no token is held *)
-implement $P.dispose<drive_got>(got) =
-  case+ got of
-  | ~DriveGot(owner, file, _) => piece_free(owner, file)
-  | ~DriveNothing() => ()
-  | ~DriveFailed(_) => ()
-
 implement $P.dispose<write_answer>(answer) =
   case+ answer of
   | ~Written() => ()
@@ -4356,9 +4349,6 @@ in
   | NextcloudRefused() => _sign_in_says("Nextcloud refused the app password it gave. Sign in again.")
   | NextcloudMemory() => _sign_in_says("There isn't enough memory to sign in.")
 end
-
-(* A user's id nobody took (its promise let go), freed *)
-implement $P.dispose<user_found>(found) = user_found_free(found)
 
 (* The user's id asked for, signed in with the authorization made *)
 fn _user_id_asked {server_loc,authorization_loc:agz}{server_len:pos | server_len <= 1024}{authorization_len:nat | authorization_len <= 700}
