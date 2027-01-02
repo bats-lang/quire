@@ -2,11 +2,11 @@
 // (quire#1608): what e2e/cfi-books.spec.js imports, and the place each one names. A place is a content node and an offset in it
 // (src/content_numbers.bats says what a content node is and how they are numbered; .claude/rules/cfi.md how a CFI names one).
 
-import { createEpub } from './create-epub.js';
+import { makeEpub } from './make-epub.js';
 import { readZip } from './zip-writer.js';
 
 /** The bytes of a registry's book */
-export const epubOf = entry => (entry.bytes ? entry.bytes() : createEpub(entry.opts));
+export const epubOf = entry => (entry.bytes ? entry.bytes() : makeEpub(entry.opts));
 
 /** The text of an entry by its byte order mark, as UTF-8, or by the encoding it declares; null when it is in none of them, damaged, or
     in Shift_JIS, which Quire has no table for (e2e/encoding-books.js) */
