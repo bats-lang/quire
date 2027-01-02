@@ -18,6 +18,7 @@
     "reader": [
       "layout.spec.js",
       "annotations.spec.js",
+      "annotations-many-read.spec.js",
       "containers.spec.js",
       "storage.spec.js",
       "dictionary.spec.js",
