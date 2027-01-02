@@ -18,7 +18,6 @@
     "reader": [
       "layout.spec.js",
       "annotations.spec.js",
-      "annotations-many-read.spec.js",
       "containers.spec.js",
       "storage.spec.js",
       "dictionary.spec.js",
@@ -83,6 +82,7 @@
       "page-marks.spec.js"
     ],
     "settings": [
+      "annotations-many-read.spec.js",
       "stability.spec.js",
       "about.spec.js",
       "library.spec.js",
