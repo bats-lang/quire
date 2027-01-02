@@ -47,6 +47,7 @@ import { twoBooks } from './two-books-books.js';
 import { w3cBooks } from './w3c-books.js';
 import { wideBooks } from './wide-books.js';
 
+// every e2e/*-books.js but two: book-css-books.js has builders of books and no registry, and make-books.js is the run's setup function
 const registries = {
   container: containerBooks, drm: drmBooks, encoding: encodingBooks, epub2: epub2Books, folder: folderBooks, font: fontBooks,
   heading: headingBooks, landmark: landmarkBooks, language: languageBooks, math: mathBooks, media: mediaBooks, note: noteBooks,
