@@ -7,14 +7,14 @@ import {
   expectBannerSaysWhatToDo, chapterTitle, start, readBook, toLibrary, openBook, chapters, reload, importFiles, epubFile, cards, card,
   selectText, selectionButton, marks, dialog, openSettings, bookPage, librarySearch,
   librarySettings, libraryMenu, menuItem, settingsButton,
-  readingSettings, openReadingSettings, showChrome, settingsScreen, pageShown, libraryShown, quiet,
+  readingSettings, openReadingSettings, showChrome, settingsScreen, pageShown, libraryShown, quiet, bookMenu, openShelf,
 } from './helpers.js';
 import { ioDone } from './relaunch.js';
 import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
 import { coveredByBanner } from './controls-shown.js';
 import {
   failReads, healReads, failLibrary, stubReads, libraryFailures, lastingFailure, hopefulFailure, unexpectedFailure,
-  holdLibraryRead, libraryReadHeld, importGoneAsFar, libraryReadLetGo,
+  holdLibraryRead, libraryReadHeld, importGoneAsFar, libraryReadLetGo, savesNotKept,
 } from './storage-stub.js';
 
 const alert = page => page.getByRole('alert');
@@ -307,6 +307,64 @@ test('reading aloud\'s speed is not saved over settings that cannot be read', as
   await openBook(page, 'Spoken Once');
   await openReadingSettings(page, 'Read aloud');
   await expect(speed).toHaveValue('1.5');
+});
+
+// A change whose save failed is sent again at the next save of the library (quire#1670; savesNotKept)
+
+const fontSize = page => bookPage(page).locator('p').first().evaluate(e => getComputedStyle(e).fontSize);
+
+/** The reading settings' text size set to each of sizes, in turn */
+async function setSizes(page, sizes) {
+  const sheet = dialog(page, 'Reading settings');
+  await openSettings(page);
+  for (const size of sizes) {
+    await sheet.getByRole('slider', { name: 'Size' }).fill(size);
+    await expect.poll(() => fontSize(page)).toBe(`${size}px`);
+  }
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+}
+
+/** The open book closed and hidden, which is a save of the library, and opened again after a reload */
+async function hiddenAndReopened(page, title) {
+  await alert(page).getByRole('button', { name: 'Dismiss' }).click();
+  await toLibrary(page);
+  await bookMenu(page, title);
+  await menuItem(page, 'Hide').click();
+  await expect(cards(page)).toHaveCount(0);
+  await reload(page);
+  await openShelf(page, 'Hidden');
+  await openBook(page, title);
+}
+
+test('a setting not kept is sent again at the next save (#1670)', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
+  await start(page);
+  await readBook(page, { title: 'Set Once', author: 'Storage Tests', rawChapters: chapters(1) });
+  await savesNotKept(page, () => setSizes(page, ['28']));
+  await hiddenAndReopened(page, 'Set Once');
+  await expect.poll(() => fontSize(page)).toBe('28px');
+});
+
+test('the later of two settings not kept is the one sent again (#1670)', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
+  await start(page);
+  await readBook(page, { title: 'Set Twice', author: 'Storage Tests', rawChapters: chapters(1) });
+  await savesNotKept(page, () => setSizes(page, ['28', '24']));
+  await hiddenAndReopened(page, 'Set Twice');
+  await expect.poll(() => fontSize(page)).toBe('24px');
+});
+
+test('a highlight not kept is sent again at the next save (#1670)', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
+  await start(page);
+  await readBook(page, { title: 'Marked Once', author: 'Storage Tests', rawChapters: chapters(2) });
+  await savesNotKept(page, async () => {
+    await selectText(page, 0, 8);
+    await selectionButton(page, 'Highlight').click();
+    await expect.poll(() => marks(page)).toEqual({ size: 1, text: 'Para 1.0' });
+  });
+  await hiddenAndReopened(page, 'Marked Once');
+  await expect.poll(() => marks(page)).toEqual({ size: 1, text: 'Para 1.0' });
 });
 
 // #374's leftovers

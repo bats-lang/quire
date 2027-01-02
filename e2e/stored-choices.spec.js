@@ -5,7 +5,7 @@
 // each shelf, an annotation of each kind, and no setting at its default but those a browser does not keep) and the backup it
 // exported of it; never regenerated, so that a number that changed its meaning is seen.
 
-import { test, expect } from './fixtures.js';
+import { test, expect, onAndroid } from './fixtures.js';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import {
@@ -15,6 +15,7 @@ import {
 import { store, storeKeys, put, syncEnded, reloadSettled } from './legacy-library.js';
 import { NAMES, SHELVES, i32, letters, named, bookRecord, storedChoices } from './stored-names.js';
 import { webdav, folder, USER, PASSWORD } from './sync-stores.js';
+import { savesNotKept } from './storage-stub.js';
 
 // the app's words for a book's choice it does not know
 const BOOK_CHOICE = "A newer Quire kept a book's shelf, cover or text direction that this one does not know";
@@ -606,19 +607,30 @@ test('the last sync and the sync file\'s shelves are written by name, the file o
   expect(Object.fromEntries(server.json().books.map(book => [book.title, book.shelf]))).toEqual(Object.fromEntries(booksNow.map(book => [book.title, book.shelf])));
 });
 
-test('the store sync is set to is written by its name, under the key of names', async ({ page }) => {
-  const server = webdav();
-  await page.route('**/dav/books/quire-sync.json', server.handle);
-  await start(page);
-  await syncEnded(page);
+/** Sync's screen, opened from the library */
+async function openSync(page) {
   await librarySettings(page);
   await settingsButton(page, 'Sync').click();
+  return dialog(page, 'Sync');
+}
+
+/** The WebDAV folder chosen on sync's screen */
+async function chooseWebdav(page) {
   const sync = dialog(page, 'Sync');
   await sync.getByRole('button', { name: 'WebDAV', exact: true }).click();
   await sync.getByLabel('Folder URL').fill(folder(page));
   await sync.getByLabel('User name').fill(USER);
   await sync.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await sync.getByRole('button', { name: 'Sign in to WebDAV' }).click();
+}
+
+test('the store sync is set to is written by its name, under the key of names', async ({ page }) => {
+  const server = webdav();
+  await page.route('**/dav/books/quire-sync.json', server.handle);
+  await start(page);
+  await syncEnded(page);
+  await openSync(page);
+  await chooseWebdav(page);
   await expect.poll(async () => (await store(page))['sync-store']).toEqual([...letters('QS3\n'), ...named('webdav')]);
   expect((await store(page)).sync, 'nothing is written where a Quire of before names looks').toBeUndefined();
 });
@@ -1017,6 +1029,92 @@ test('the store sync was set to and how the last sync ended are read from their 
   await dialog(page, 'Sync').getByRole('button', { name: 'Turn off' }).click();
   await page.getByRole('status').filter({ hasText: 'Sync turned off' }).getByRole('button', { name: 'Dismiss' }).click();
   await expect.poll(async () => Object.keys(await store(page)).filter(key => /^sync(-store|-webdav)?$/.test(key))).toEqual([]);
+});
+
+// The store sync is set to and its credentials are one change: one that was not kept is sent again whole at the next save of the
+// library (quire#1670; savesNotKept)
+
+const webdavChosen = [...letters('QS3\n'), ...named('webdav')];
+const turnedOff = page => page.getByRole('status').filter({ hasText: 'Sync turned off' });
+
+/** The records of the store sync is set to and of every store's credentials */
+const syncRecords = async page => Object.fromEntries(Object.entries(await store(page))
+  .filter(([key]) => /^sync(-store|-webdav|-android|-dropbox|-fastmail|-google-token)?$/.test(key)));
+
+/** Sync's screen left, and a save of the library made that is kept */
+async function savedAgain(page) {
+  await alert(page).getByRole('button', { name: 'Dismiss' }).click();
+  await dialog(page, 'Sync').getByRole('button', { name: 'Back' }).click();
+  await settingsButton(page, 'Back').click();
+  await bookMenu(page, 'On Shelf');
+  await menuItem(page, 'Add to Want to read').click();
+}
+
+test('sync turned off when no save is kept is turned off at the next save, its credentials with it (#1670)', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
+  await page.route('**/dav/books/quire-sync.json', webdav().handle);
+  await start(page);
+  // and credentials of each other store, which Turn off forgets too
+  const left = Object.fromEntries(['sync-android', 'sync-dropbox', 'sync-fastmail', 'sync-google-token'].map(key => [key, [...letters('QS1\n'), ...long('left')]]));
+  await startWith(page, { ...syncing(page, null), ...left, 'sync-store': webdavChosen });
+  const before = await syncRecords(page);
+  const sync = await openSync(page);
+  await savesNotKept(page, async () => {
+    await sync.getByRole('button', { name: 'Turn off' }).click();
+    await turnedOff(page).getByRole('button', { name: 'Dismiss' }).click();
+  });
+  expect(await syncRecords(page), 'none of it is kept yet').toEqual(before);
+  await savedAgain(page);
+  await expect.poll(async () => Object.keys(await syncRecords(page))).toEqual([]);
+  await reload(page);
+  await expect((await openSync(page)).getByText('Sync is off.')).toBeVisible();
+});
+
+test('sync turned off when no save is kept and put back by Undo stays on, with its credentials (#1670)', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
+  await page.route('**/dav/books/quire-sync.json', webdav().handle);
+  await start(page);
+  await startWith(page, { ...syncing(page, null), 'sync-store': webdavChosen });
+  const before = await syncRecords(page);
+  const sync = await openSync(page);
+  await savesNotKept(page, async () => {
+    await sync.getByRole('button', { name: 'Turn off' }).click();
+    await turnedOff(page).getByRole('button', { name: 'Undo' }).click();
+    await expect(sync.getByRole('button', { name: 'Turn off' })).toBeVisible();
+  });
+  const shelved = (await store(page))[recordKey('On Shelf')];
+  await savedAgain(page);
+  await expect.poll(async () => (await store(page))[recordKey('On Shelf')]).not.toEqual(shelved);
+  expect(await syncRecords(page)).toEqual(before);
+});
+
+test('a store chosen when no save is kept is chosen at the next save, with its credentials (#1670)', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
+  await page.route('**/dav/books/quire-sync.json', webdav().handle);
+  await start(page);
+  await startWith(page, old.store);
+  await openSync(page);
+  await savesNotKept(page, () => chooseWebdav(page));
+  expect(Object.keys(await syncRecords(page)), 'neither is kept yet').toEqual([]);
+  await savedAgain(page);
+  await expect.poll(() => syncRecords(page)).toEqual({ 'sync-store': webdavChosen, 'sync-webdav': syncing(page, null)['sync-webdav'] });
+  await reload(page);
+  await expect((await openSync(page)).getByLabel('Password', { exact: true })).toHaveValue(PASSWORD);
+});
+
+test('a store chosen after one whose Turn off was not kept leaves none of the first one\'s credentials (#1670)', async ({ page }, testInfo) => {
+  test.skip(!onAndroid(testInfo), 'only the app keeps its store in files, whose writes savesNotKept refuses');
+  await page.route('**/dav/books/quire-sync.json', webdav().handle);
+  await start(page);
+  await startWith(page, { ...old.store, 'sync-store': [...letters('QS3\n'), ...named('dropbox')], 'sync-dropbox': [...letters('QS1\n'), ...long('refresh')] });
+  const sync = await openSync(page);
+  await savesNotKept(page, async () => {
+    await sync.getByRole('button', { name: 'Turn off' }).click();
+    await turnedOff(page).getByRole('button', { name: 'Undo' }).waitFor();
+  });
+  await alert(page).getByRole('button', { name: 'Dismiss' }).click();
+  await chooseWebdav(page);
+  await expect.poll(async () => Object.keys(await syncRecords(page)).sort()).toEqual(['sync-store', 'sync-webdav']);
 });
 
 test('a store sync was set to by a name not known is said, whatever the record of numbers has, and both are kept', async ({ page }) => {
