@@ -88,7 +88,7 @@ fn _foot (kind: pixels, y: int, h: int): bool =
 (* A pixel of the ink: black, opaque where a bar is, else transparent. A bar along the foot of the left half, and one of three
    columns from the middle of the right half; a half is of 2x against w, as JavaScript's x < w / 2 (test books) *)
 fn _ink_at (foot: bool, x: int, w: int): [v:nat | v < 256] int v =
-  if foot then (if 2 * x < w then 255 else (if 2 * x >= w then (if 2 * x < w + 6 then 255 else 0) else 0))
+  if foot then (if 2 * x < w + 6 then 255 else 0)
   else (if 2 * x >= w then (if 2 * x < w + 6 then 255 else 0) else 0)
 
 fun _fill {l:agz}{c:pos}{w:pos | 1 + 4 * w <= c}{x:nat | x <= w} .<w - x>.
