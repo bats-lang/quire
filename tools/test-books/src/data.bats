@@ -139,17 +139,29 @@ fn _wav (v: !value_v): data_made = let
     | ~NumberOutside() => _reason("a wav's samples are 0 to 16777216")): data_made
 in _unless(why, made) end
 
-(* The seed when a description names none: the 32 bits of 0x9e3779b9 (test books) *)
-#define OWN_SEED ~1640531527
+(* The seed a description names, or the program's own when it names none (test books) *)
+fn _seed (why: &refusal >> _, v: !value_v): random_seed = let
+  val named = field(v, "seed")
+  val read = value_number(why, named, "seed")
+  val () = value_free(named)
+in
+  case+ read of
+  | ~NoNumber() => OwnSeed()
+  | ~NumberRead(i) => let
+      val s = bounded(i, 1, 2147483647)
+    in
+      if s = i then GivenSeed(s)
+      else let val () = refuse(why, "seed: a number from 1 to 2147483647 is wanted") in OwnSeed() end
+    end
+end
 
 fn _random (v: !value_v): data_made = let
   var why: refusal = NotRefused()
   val count = field_within(why, v, "count", 0, 16777216)
-  val seed = field_int(why, v, "seed", 0)
-  val seed = counted(why, seed, 2147483647, "seed")
+  val seed = _seed(why, v)
   val made = (case+ count of
-    | ~NumberWithin(n) => DataMade(random_bytes(n, (if seed = 0 then OWN_SEED else seed): [s:int | s != 0] int s))
-    | ~NumberOutside() => _reason("a run of random bytes is 0 to 16777216 long")): data_made
+    | ~NumberWithin(n) => DataMade(random_bytes(n, seed))
+    | ~NumberOutside() => let val () = seed_free(seed) in _reason("a run of random bytes is 0 to 16777216 long") end): data_made
 in _unless(why, made) end
 
 fn _file (t: !text): data_made = let
@@ -240,13 +252,13 @@ and _data {k:nat} .<k, 0>. (v: !value_v, fuel: int k): data_made =
       val encryption = field(v, "encryption")
       val made = (case+ hex of
         | VText(t) => _hex(t)
-        | _ =>
+        | VNull() =>
           if ~value_is_null(png) then _png(png)
           else if ~value_is_null(wav) then _wav(wav)
           else if ~value_is_null(random) then _random(random)
           else (case+ file of
             | VText(t) => _file(t)
-            | _ =>
+            | VNull() =>
               if ~value_is_null(concat) then let
                 var why: refusal = NotRefused()
                 val @(pieces, n) = items_of(why, concat, "concat")
@@ -256,7 +268,9 @@ and _data {k:nat} .<k, 0>. (v: !value_v, fuel: int k): data_made =
               in _unless(why, _unless(joined, DataMade(blob_of_rope(r)))) end
               else if ~value_is_null(zip) then _zip(zip, f1)
               else if ~value_is_null(encryption) then _encryption(encryption)
-              else _reason("bytes are a text or an object of hex, png, wav, random, file, concat, zip or encryption"))): data_made
+              else _reason("bytes are a text or an object of hex, png, wav, random, file, concat, zip or encryption")
+            | _ => _reason("file: a text is wanted"))
+        | _ => _reason("hex: a text is wanted")): data_made
       val () = value_free(hex)
       val () = value_free(png)
       val () = value_free(wav)

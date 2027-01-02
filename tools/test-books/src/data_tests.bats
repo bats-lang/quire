@@ -106,11 +106,14 @@ fn test_piece_says_why (): bool =
   refused_bytes("{\"concat\":[\"a\",{\"wav\":{\"samples\":99999999}}]}", "a wav's samples are 0 to 16777216")
 
 fn test_refuses_a_hex_that_is_no_text (): bool =
-  refused_bytes("{\"hex\":5}", "bytes are a text or an object of hex, png, wav, random, file, concat, zip or encryption")
+  refused_bytes("{\"hex\":5}", "hex: a text is wanted") && refused_bytes("{\"hex\":[\"00\"],\"png\":{\"width\":1,\"height\":1}}", "hex: a text is wanted")
+  && refused_bytes("{\"file\":true}", "file: a text is wanted") && refused_bytes("{\"file\":7,\"concat\":[]}", "file: a text is wanted")
+  && refused_bytes("{\"hex\":null}", "bytes are a text or an object of hex, png, wav, random, file, concat, zip or encryption")
 
-fn test_refuses_a_seed_over_an_int (): bool =
+fn test_refuses_a_seed_that_is_none (): bool =
   refused_bytes("{\"random\":{\"count\":4,\"seed\":2654435769}}", "seed: a whole number below 2147483648 is wanted")
-  && refused_bytes("{\"random\":{\"count\":4,\"seed\":-1}}", "seed: a number from 0 to 2147483647 is wanted")
+  && refused_bytes("{\"random\":{\"count\":4,\"seed\":-1}}", "seed: a number from 1 to 2147483647 is wanted")
+  && refused_bytes("{\"random\":{\"count\":4,\"seed\":0}}", "seed: a number from 1 to 2147483647 is wanted")
 
 fn test_refuses_a_png_kind_that_is_no_text (): bool =
   refused_bytes("{\"png\":{\"kind\":7,\"width\":1,\"height\":1}}", "kind: a text inside the description is wanted, not another value or bytes beside it")

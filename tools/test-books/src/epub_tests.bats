@@ -80,8 +80,10 @@ fn test_refuses_too_many_paragraphs (): bool =
 fn test_refuses_a_count_below_0 (): bool = refused_with("{\"chapters\":-1}", "chapters: a number from 0 to 4096 is wanted")
   && refused_with("{\"extraEntries\":[{\"name\":\"a\",\"data\":\"x\",\"method\":-1}]}", "method: a number from 0 to 65535 is wanted")
 
-(* a count of 0 is the default's, as the maker in JavaScript took it *)
-fn test_no_count (): bool = same_book("{\"chapters\":0,\"paragraphsPerChapter\":0}", "{\"chapters\":3,\"paragraphsPerChapter\":12}")
+(* the defaults are of counts that are not there; a count of 0 is none *)
+fn test_no_count (): bool = same_book("{}", "{\"chapters\":3,\"paragraphsPerChapter\":12}")
+  && same_book("{\"chapters\":0}", "{\"chapters\":0,\"rawChapters\":[]}")
+  && same_book("{\"chapters\":1,\"paragraphsPerChapter\":0}", "{\"chapters\":1,\"rawChapters\":[{\"body\":\"      <h1>Chapter 1</h1>\\n\"}]}")
 
 fn test_refuses_a_chapter_that_is_a_text (): bool = refused_with("{\"rawChapters\":[\"<p>x</p>\"]}", "file: an object that holds it is wanted")
 

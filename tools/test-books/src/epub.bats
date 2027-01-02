@@ -274,7 +274,7 @@ fn _chapter_blob {c:nat} (why: &refusal >> _, v: !value_v, given: !value_v, chap
   val r = $B.sized_rope_create()
   val epub2 = field_is_true(v, "epub2")
   val cover = field_is_true(v, "coverImage")
-  val wanted = field_int(why, v, "paragraphsPerChapter", 0)
+  val wanted = field_int(why, v, "paragraphsPerChapter", 12)
   val own = not(value_is_null(given))
   val lang = field_text(why, given, "lang", "")
   val dir = field_text(why, given, "dir", "")
@@ -311,7 +311,7 @@ fn _chapter_blob {c:nat} (why: &refusal >> _, v: !value_v, given: !value_v, chap
       val () = put(r, "<h1>Chapter ")
       val () = put_nat(r, chapter)
       val () = put(r, "</h1>\n")
-    in _paragraphs(r, chapter, 0, counted(why, (if wanted = 0 then 12 else wanted), 4096, "paragraphsPerChapter")) end): void
+    in _paragraphs(r, chapter, 0, counted(why, wanted, 4096, "paragraphsPerChapter")) end): void
   val () = put(r, "\n</body>\n</html>")
   val () = text_free(lang)
   val () = text_free(dir)
@@ -593,7 +593,7 @@ fun _chapter_entries {n,i,k,dn:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !
       val data = (if enc then let
           val size = blob_size(data0)
           val () = blob_free(data0)
-        in random_bytes(counted(why, size, 16777216, "encryptedChapters"), 1000 + k) end else data0): blob
+        in random_bytes(counted(why, size, 16777216, "encryptedChapters"), GivenSeed(1000 + k)) end else data0): blob
       val stored = (if enc then true else field_is_true(v, "storeChapters")): bool
       val kind = (if is_damaged then ZipDamaged() else (if stored then ZipStored() else ZipDeflated())): zip_kind
       val () = value_free(given)
@@ -613,7 +613,7 @@ fun _spine_entries {n,i,k:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value
     val data = (if enc then let
         val size = blob_size(data0)
         val () = blob_free(data0)
-      in random_bytes(counted(why, size, 16777216, "encryptedChapters"), 1000 + k) end else data0): blob
+      in random_bytes(counted(why, size, 16777216, "encryptedChapters"), GivenSeed(1000 + k)) end else data0): blob
     val stored = (if enc then true else field_is_true(v, "storeChapters")): bool
     val () = value_free(e)
   in _spine_entries(why, v, dir, items, i + 1, n, k + 1, ZipCons(name, (if stored then ZipStored() else ZipDeflated()), 0, data, acc)) end
@@ -757,8 +757,8 @@ implement make_epub (v) = let
   val opf_name = _field_filled(why, v, "opfName", "content.opf")
   val nav_href = _field_filled(why, v, "navHref", "nav.xhtml")
   val opf_path = _inbook(why, dir, opf_name)
-  val wanted = field_int(why, v, "chapters", 0)
-  val numbered = counted(why, (if wanted = 0 then 3 else wanted), 4096, "chapters")
+  val wanted = field_int(why, v, "chapters", 3)
+  val numbered = counted(why, wanted, 4096, "chapters")
   val @(raw, count) = _chapters(why, v, numbered)
   val cover = field_is_true(v, "coverImage")
   val svg = field_is_true(v, "svgCover")

@@ -25,8 +25,15 @@ staload "deflate.sats"
 (* A WAV file of samples of silence: 8 kHz, 16 bits, mono (test books) *)
 #pub fun wav_silent {n:nat | n <= 16777216} (samples: int n): blob
 
-(* n bytes that look random and are the same each time: xorshift32 from the 32 bits of the seed, which is never 0 as all after it would be (test books) *)
-#pub fun random_bytes {n:nat | n <= 16777216}{s:int | s != 0} (n: int n, seed: int s): blob
+(* Where pseudo-random bytes start: the program's own seed or a given one, never 0 as every byte after it would be (test books) *)
+#pub datavtype random_seed =
+  | OwnSeed of ()
+  | {s:pos} GivenSeed of int s
+
+#pub fun seed_free (seed: random_seed): void
+
+(* n bytes that look random and are the same each time: xorshift32 from the seed (test books) *)
+#pub fun random_bytes {n:nat | n <= 16777216} (n: int n, seed: random_seed): blob
 
 (* What a PNG's pixels are: colours of 3 bytes, or the ink of 4, its last an alpha channel, whose last three rows differ (test books) *)
 datatype pixels = ColourPixels | InkPixels
@@ -262,7 +269,15 @@ fun _xorshift {k:nat} .<k>. (r: !$B.sized_rope, x: uint, k: int k): void =
     val () = put_low(r, g0uint2int_uint_int(c land 255u))
   in _xorshift(r, c, k - 1) end
 
+implement seed_free (seed) =
+  case+ seed of
+  | ~OwnSeed() => ()
+  | ~GivenSeed(_) => ()
+
 implement random_bytes (n, seed) = let
   val r = $B.sized_rope_create()
-  val () = _xorshift(r, g0int2uint_int_uint(seed), n)
+  val first = (case+ seed of
+    | ~OwnSeed() => 0x9E3779B9u
+    | ~GivenSeed(s) => g0int2uint_int_uint(s)): uint
+  val () = _xorshift(r, first, n)
 in blob_of_rope(r) end

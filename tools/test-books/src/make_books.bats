@@ -23,14 +23,13 @@ staload "files.sats"
    every one is there, what is not being printed (test books) *)
 #pub fun make_books {sn:nat} (root: string sn): bool
 
-fn _cannot {sn:nat} (why: string, directory: !text, suffix: string sn): bool = let
+fn _cannot {sn:nat} (why: string, directory: !text, suffix: string sn): void = let
   val () = print_string("error: ")
   val () = print_string(why)
   val () = print_string(": cannot make dist/made-books/")
   val () = text_print(directory)
   val () = print_string(suffix)
-  val () = print_newline()
-in false end
+in print_newline() end
 
 implement read_dictionaries (root) = let
   val empty = text_empty()
@@ -60,7 +59,7 @@ in
       case+ read of
       | ~DictionariesRead(ds) => DictionariesThere(ds)
       | ~SynonymLeadsNowhere(directory) => let
-          val _ = _cannot("a synonym leads to no headword", directory, "/test.syn")
+          val () = _cannot("a synonym leads to no headword", directory, "/test.syn")
           val () = text_free(directory)
         in DictionariesNotThere() end
       | ~DictionariesNotRead() => let
@@ -83,7 +82,7 @@ in
       case+ outcome of
       | ~WroteFile() => true
       | ~SameFile() => true
-      | ~FileNotWritten(e) => _cannot($F.io_error_text(e), directory, suffix)
+      | ~FileNotWritten(e) => let val () = _cannot($F.io_error_text(e), directory, suffix) in false end
     end
 end
 
@@ -96,7 +95,7 @@ fn _directory {rn:nat} (root: string rn, d: !dictionary): bool =
     in
       case+ outcome of
       | ~DirectoryThere() => true
-      | ~DirectoryNotMade(e) => _cannot($F.io_error_text(e), directory, "")
+      | ~DirectoryNotMade(e) => let val () = _cannot($F.io_error_text(e), directory, "") in false end
     end
 
 fn _dictionary {rn:nat} (root: string rn, d: !dictionary): bool =
