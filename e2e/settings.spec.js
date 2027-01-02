@@ -7,7 +7,7 @@ import { start, readBook, toLibrary, openBook, chapters, bookPage, dialog, openS
 } from './helpers.js';
 import { writesDone } from './quiet.js';
 import { store } from './legacy-library.js';
-import { TINY_PNG } from './create-epub.js';
+import { TINY_PNG } from './make-epub.js';
 
 const para = page => bookPage(page).locator('p').first();
 const style = (page, prop) => para(page).evaluate((e, p) => getComputedStyle(e)[p], prop);

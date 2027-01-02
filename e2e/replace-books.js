@@ -13,14 +13,14 @@
 //    others, and chapters 3 and 2 change places (their text is the same).
 
 import { chapters, chapterBody } from './helpers.js';
-import { solidPng } from './create-epub.js';
+import { bytesOf, solidPng } from './make-epub.js';
 
 export const replaceBook = {
   title: 'Replace Me', author: 'Replace Tests', coverImage: true, rawChapters: chapters(3, 60),
 };
 
 /** The cover of the corrected book: another picture than the first's */
-export const correctedCover = solidPng(8, 8, [200, 40, 40]);
+export const correctedCover = bytesOf(solidPng(8, 8, [200, 40, 40]));
 
 export const correctedBook = {
   title: 'Replace Me', author: 'Replace Tests', coverImage: true, coverBytes: correctedCover,

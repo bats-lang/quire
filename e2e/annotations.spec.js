@@ -4,7 +4,7 @@
 import { test, expect, onAndroid } from './fixtures.js';
 import { readFileSync } from 'node:fs';
 import { reloadSettled, store, storeKeys, put } from './legacy-library.js';
-import { TINY_PNG } from './create-epub.js';
+import { TINY_PNG } from './make-epub.js';
 import { book as madeBook } from './pathological-books.js';
 import {
   start, readBook, place, showChrome, toLibrary, openBook, selectText, marks, chapters, dialog, epubFile, importFiles, rawMouse,

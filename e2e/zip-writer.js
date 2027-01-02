@@ -1,8 +1,8 @@
-// A ZIP writer for the archives real tools make and create-epub.js does not
+// A ZIP writer for the archives real tools make and make-epub.js does not
 // (#433): data descriptors (general-purpose bit 3), names flagged UTF-8,
 // extra fields, an archive comment, a local header that differs from the
 // central directory's, ZIP64 records, duplicate names, directory entries,
-// and a CRC that does not match. create-epub.js writes one shape of
+// and a CRC that does not match. make-epub.js writes one shape of
 // archive; a book made by it is read back by readZip and written again
 // here with the quirk in it, so the book itself is the same one.
 
@@ -33,7 +33,7 @@ function inflated(raw) {
   }
 }
 
-/** The entries of a zip as create-epub.js writes it, or in writeZip's ZIP64 form: [{name, data (inflated), store}] */
+/** The entries of a zip as make-epub.js writes it, or in writeZip's ZIP64 form: [{name, data (inflated), store}] */
 export function readZip(zip) {
   let end = zip.length - 22;
   while (end >= 0 && zip.readUInt32LE(end) !== 0x06054B50) end--;

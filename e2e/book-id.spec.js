@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test, expect } from './fixtures.js';
 import { start, epubFile, importFiles, card } from './helpers.js';
-import { randomBytes } from './create-epub.js';
+import { randomBytes } from './make-epub.js';
 import { store } from './legacy-library.js';
 
 // The id of the book below that the fast API (sha256's hash, init, update and finish)

@@ -11,7 +11,6 @@ import { JSDOM } from 'jsdom';
 import { indexedDB, IDBKeyRange } from 'fake-indexeddb';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createEpub } from '../e2e/create-epub.js';
 import { loadWASM } from './load-wasm.js';
 
 const wasmPath = join(import.meta.dirname, '..', 'dist', 'pwa', 'app.wasm');
@@ -89,13 +88,8 @@ describe('WASM Smoke', () => {
     setupGlobals(dom);
     const root = dom.window.document.getElementById('bats-root');
 
-    const epub = createEpub({
-      title: 'Node Smoke',
-      author: 'Test Bot',
-      chapters: 1,
-      paragraphsPerChapter: 2,
-      storeChapters: true,
-    });
+    // Committed bytes (keyword: smoke-share), not make-epub.js: the job that runs this test does not build tools/test-books
+    const epub = readFileSync(join(import.meta.dirname, '..', 'e2e', 'smoke-share.epub'));
 
     const { exports } = await loadWASM(wasmBytes, root, {});
 
@@ -132,7 +126,7 @@ describe('WASM Smoke', () => {
     }
 
     expect(bookCard).not.toBeNull();
-    expect(bookCard.textContent).toContain('Node Smoke');
-    expect(bookCard.textContent).toContain('Test Bot');
+    expect(bookCard.textContent).toContain('Shared With Quire');
+    expect(bookCard.textContent).toContain('Smoke Test');
   });
 });

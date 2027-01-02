@@ -886,7 +886,8 @@ fn _delete_content (id_high: Int, id_low: Int): void = let
   val () = _stored_delete(98, id_high, id_low)
   val () = _stored_delete(99, id_high, id_low)
   (* the annotations, and their CFIs (keyword: annotation-cfi), which stay with them where a newer Quire's record of them is
-     kept (keyword: newer form). A delete that fails is ignored, as _stored_delete's: it leaves bytes nothing reads *)
+     kept (keyword: newer form). A delete of the CFIs that fails is ignored, as _stored_delete's: it leaves bytes nothing
+     reads; one of the annotations is sent again (keyword: unkept change) *)
   val () = $P.finish<record_change>(stored_record_delete(AnnotationsStored(id_high, id_low)), llam(change) =>
     case+ change of
     | RecordChanged() => _stored_delete(102, id_high, id_low)
@@ -1050,6 +1051,15 @@ fun _dictionary_files_delete {count:nat} .<count>. (keys: dict_file_keys(count))
       val () = release_bytes(key_frozen, key_bytes)
     in _dictionary_files_delete(rest) end
 
+(* The same files, when the list without the dictionaries was not kept: the list stored still names them, so they are deleted
+   once one without them is, which is sent again at the next save (keyword: unkept change) *)
+fun _dictionary_files_release {count:nat} .<count>. (keys: dict_file_keys(count)): void =
+  case+ keys of
+  | ~DictFileKeysNil() => ()
+  | ~DictFileKeysCons(key, rest) => let
+      val () = stored_key_release(DictionariesStored(), key)
+    in _dictionary_files_release(rest) end
+
 (* fixture: asks-about-harm-with-the-action *)
 (* Asks about harm, with the action that does it; if the answer is yes
    (Accepted), it is done. The promise resolves with the answer once
@@ -1085,7 +1095,7 @@ implement lib_ask_harm (harm) =
               | RecordChanged() => _dictionary_files_delete(keys)
               | RecordLeftToNewer() => dict_file_keys_free(keys)
               | RecordNotChanged() => let
-                  val () = dict_file_keys_free(keys)
+                  val () = _dictionary_files_release(keys)
                 in save_failed() end)
           in $P.ret<reply>(Accepted()) end) end
       | Declined() => $P.ret<reply>(Declined())) end
@@ -2630,10 +2640,13 @@ fn _send_index (): void =
    saved, in its own record, only the groups that changed, in an update that
    reads the stored record first (libstore); the records of the books gone;
    the collections' record if it changed. Nothing is written over a library
-   that could not be read (#174). *)
+   that could not be read (#174). The changes of the other records that were
+   not kept are sent again with it (keyword: unkept change) *)
 #pub fn lib_save (): void
 
-implement lib_save () =
+implement lib_save () = let
+  val () = unkept_changes_send()
+in
   if ~storage_savable(LibraryRecord()) then ()
   else let
     val library = lib_take()
@@ -2647,6 +2660,7 @@ implement lib_save () =
     val () = _send_all(planned)
     val () = _delete_all(gone)
   in _send_index() end
+end
 
 (* The little-endian int at buf[start, start + 4) *)
 fn _int32_at {l:agz}{owner:addr}{n:nat}{start:nat | start + 4 <= n}

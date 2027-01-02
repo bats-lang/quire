@@ -11,12 +11,25 @@ staload "descriptions.sats"
 staload "stardict.sats"
 staload "files.sats"
 
+(* The dictionaries of the description, or none when it cannot be read or is refused (test books) *)
+#pub datavtype dictionaries_there =
+  | {k:nat} DictionariesThere of dictionaries(k)
+  | DictionariesNotThere of ()
+
 (* The dictionaries of root/tools/test-books/dictionaries.json; why not is printed when they cannot be read (test books) *)
-#pub fun read_dictionaries {sn:nat} (root: string sn): dictionaries_read
+#pub fun read_dictionaries {sn:nat} (root: string sn): dictionaries_there
 
 (* Writes each dictionary's files to root/dist/made-books/<its directory>/test.<ifo, idx, dict or dict.dz, syn>; whether
    every one is there, what is not being printed (test books) *)
 #pub fun make_books {sn:nat} (root: string sn): bool
+
+fn _cannot {sn:nat} (why: string, directory: !text, suffix: string sn): void = let
+  val () = print_string("error: ")
+  val () = print_string(why)
+  val () = print_string(": cannot make dist/made-books/")
+  val () = text_print(directory)
+  val () = print_string(suffix)
+in print_newline() end
 
 implement read_dictionaries (root) = let
   val empty = text_empty()
@@ -30,12 +43,12 @@ in
       val () = print_string("error: ")
       val () = print_string($F.io_error_text(e))
       val () = print_string(": cannot read tools/test-books/dictionaries.json\n")
-    in DictionariesNotRead() end
+    in DictionariesNotThere() end
   | ~WholeRead(buf, len) =>
     if len <= 0 then let
       val () = $A.free<byte>(buf)
       val () = println! ("error: tools/test-books/dictionaries.json is empty")
-    in DictionariesNotRead() end
+    in DictionariesNotThere() end
     else let
       val @(frozen, borrowed) = $A.freeze<byte>(buf)
       val @(src, after) = $A.borrow_split<byte>(frozen, borrowed, len)
@@ -44,21 +57,16 @@ in
       val () = $A.free<byte>($A.thaw<byte>(frozen))
     in
       case+ read of
-      | ~DictionariesRead(ds) => DictionariesRead(ds)
+      | ~DictionariesRead(ds) => DictionariesThere(ds)
+      | ~SynonymLeadsNowhere(directory) => let
+          val () = _cannot("a synonym leads to no headword", directory, "/test.syn")
+          val () = text_free(directory)
+        in DictionariesNotThere() end
       | ~DictionariesNotRead() => let
           val () = println! ("error: tools/test-books/dictionaries.json is not the dictionaries' shape (about, dictionaries)")
-        in DictionariesNotRead() end
+        in DictionariesNotThere() end
     end
 end
-
-fn _cannot {sn:nat} (why: string, directory: !text, suffix: string sn): bool = let
-  val () = print_string("error: ")
-  val () = print_string(why)
-  val () = print_string(": cannot make dist/made-books/")
-  val () = text_print(directory)
-  val () = print_string(suffix)
-  val () = print_newline()
-in false end
 
 (* One file of the dictionary (test books) *)
 fn _one {rn,sn:nat} (root: string rn, d: !dictionary, p: part, suffix: string sn): bool = let
@@ -74,7 +82,7 @@ in
       case+ outcome of
       | ~WroteFile() => true
       | ~SameFile() => true
-      | ~FileNotWritten(e) => _cannot($F.io_error_text(e), directory, suffix)
+      | ~FileNotWritten(e) => let val () = _cannot($F.io_error_text(e), directory, suffix) in false end
     end
 end
 
@@ -87,16 +95,11 @@ fn _directory {rn:nat} (root: string rn, d: !dictionary): bool =
     in
       case+ outcome of
       | ~DirectoryThere() => true
-      | ~DirectoryNotMade(e) => _cannot($F.io_error_text(e), directory, "")
+      | ~DirectoryNotMade(e) => let val () = _cannot($F.io_error_text(e), directory, "") in false end
     end
 
-fn _not_led (d: !dictionary): bool =
-  case+ d of
-  | Dictionary(directory, _, _, _, _, _, _, _) => _cannot("a synonym leads to no headword", directory, "/test.syn")
-
 fn _dictionary {rn:nat} (root: string rn, d: !dictionary): bool =
-  if ~synonyms_lead(d) then _not_led(d)
-  else if ~_directory(root, d) then false
+  if ~_directory(root, d) then false
   else let
     val ifo_there = _one(root, d, IfoPart(), "/test.ifo")
     val idx_there = _one(root, d, IdxPart(), "/test.idx")
@@ -114,8 +117,8 @@ fun _each {k:nat}{rn:nat} .<k>. (root: string rn, ds: !dictionaries(k)): bool =
 
 implement make_books (root) =
   case+ read_dictionaries(root) of
-  | ~DictionariesNotRead() => false
-  | ~DictionariesRead(ds) => let
+  | ~DictionariesNotThere() => false
+  | ~DictionariesThere(ds) => let
       val there = _each(root, ds)
       val () = dictionaries_free(ds)
     in there end

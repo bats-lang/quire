@@ -12,7 +12,7 @@ import {
   openReadingSettings, readingSettings, selectText, selectionButton, bookPage, card, cards, control, topBar,
   fixedLayoutBook, readFixed, importInput, cjkFontInstalled,
 } from '../e2e/helpers.js';
-import { solidPng } from '../e2e/create-epub.js';
+import { solidPng } from '../e2e/make-epub.js';
 import { syncSteps } from '../e2e/walk.js';
 
 const THEME = process.env.THEME || 'light';

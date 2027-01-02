@@ -3,7 +3,7 @@
 // they are drawn (the pixels of a screenshot, not only the boxes).
 
 import { expect } from '@playwright/test';
-import { createEpub } from './create-epub.js';
+import { makeEpub } from './make-epub.js';
 import { mathBooks } from './math-books.js';
 import {
   importFiles, openBook, bookPage, rawFile, cards, openReadingSettings, readingSettings, place, placeChanged,
@@ -18,7 +18,7 @@ export async function readMathBook(page, name) {
   const before = await cards(page).count();
   // a page turn is instant: nothing is laid over the page while it is measured and drawn
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await importFiles(page, [rawFile(`${name}.epub`, createEpub({ storeChapters: true, ...book.opts }))], before + 1);
+  await importFiles(page, [rawFile(`${name}.epub`, makeEpub({ storeChapters: true, ...book.opts }))], before + 1);
   await openBook(page, book.opts.title);
   // the page keeps no id of the book's: a block is found by the label its text begins with
   await page.evaluate(() => {

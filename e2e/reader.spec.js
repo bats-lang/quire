@@ -4,7 +4,7 @@
 
 import { test, expect, onAndroid } from './fixtures.js';
 import zlib from 'node:zlib';
-import { TINY_PNG } from './create-epub.js';
+import { TINY_PNG } from './make-epub.js';
 import {
   start, openBook, readBook, place, placeChanged, startsOnPage, onPage, visibleText, toLibrary,
   showChrome, chapters, card, bookPage, chapterTitle, expectChapter, control, jumpBack, librarySearch, openSettings, reload, dialog,

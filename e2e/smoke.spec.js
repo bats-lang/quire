@@ -3,7 +3,7 @@
  */
 
 import { test, expect } from './fixtures.js';
-import { createEpub } from './create-epub.js';
+import { makeEpub } from './make-epub.js';
 import { importInput, cards, bookPage, librarySearch, reload, libraryShown, importOffered,
 } from './helpers.js';
 import { writeFileSync, mkdirSync } from 'node:fs';
@@ -24,7 +24,7 @@ test.describe('Smoke', () => {
   });
 
   test('Generated EPUB is valid ZIP', async () => {
-    const epubBuffer = createEpub({
+    const epubBuffer = makeEpub({
       title: 'Smoke Test',
       author: 'Bot',
       chapters: 1,
@@ -65,7 +65,7 @@ test.describe('Smoke', () => {
     await page.goto('/');
     await expect(importOffered(page)).toBeVisible();
     const epubPath = join(SCREENSHOT_DIR, `smoke-${Date.now()}.epub`);
-    writeFileSync(epubPath, createEpub({ title: 'Smoke Test', author: 'Bot', chapters: 2, storeChapters: true }));
+    writeFileSync(epubPath, makeEpub({ title: 'Smoke Test', author: 'Bot', chapters: 2, storeChapters: true }));
     await importInput(page).setInputFiles(epubPath);
     await cards(page).first().click();
     await expect(bookPage(page)).toBeVisible();

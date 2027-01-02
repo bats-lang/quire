@@ -48,7 +48,7 @@
     "languages.spec.js": {"tests": 36, "parallel": 90, "serial": 0},
     "layout.spec.js": {"tests": 266, "parallel": 2254, "serial": 0},
     "library-grouping.spec.js": {"tests": 63, "parallel": 213, "serial": 0},
-    "import-budget.spec.js": {"tests": 1, "parallel": 0, "serial": 12},
+    "import-budget.spec.js": {"tests": 2, "parallel": 0, "serial": 20},
     "library-records.spec.js": {"tests": 153, "parallel": 1066, "serial": 0},
     "library.spec.js": {"tests": 174, "parallel": 504, "serial": 0},
     "load-superseded.spec.js": {"tests": 279, "parallel": 1932, "serial": 0},

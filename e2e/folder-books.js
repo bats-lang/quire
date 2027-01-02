@@ -5,7 +5,7 @@
 // chapters share. An invalid one is invalid on purpose, and `errors` names the only
 // messages it may give.
 
-import { TINY_PNG } from './create-epub.js';
+import { TINY_PNG } from './make-epub.js';
 
 const filler = 'lorem ipsum dolor sit amet '.repeat(12);
 /** n paragraphs, each starting with a findable tag */

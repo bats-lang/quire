@@ -8,7 +8,7 @@
 import { test, expect } from './fixtures.js';
 import AxeBuilder from '@axe-core/playwright';
 import { start, libraryMenu, menuItem, dialog, cards } from './helpers.js';
-import { createEpub } from './create-epub.js';
+import { makeEpub } from './make-epub.js';
 
 const HOST = 'https://drm-catalogue.test';
 const ROOT = `${HOST}/opds/root.xml`;
@@ -76,8 +76,8 @@ async function serve(page) {
       case '/opds/root.xml': return xml(root);
       case '/opds/shelf.xml': return xml(shelf);
       case '/opds2/shelf.json': return route.fulfill({ status: 200, headers: CORS, contentType: 'application/opds+json', body: jsonShelf });
-      case '/books/free.epub': return route.fulfill({ status: 200, headers: CORS, contentType: 'application/epub+zip', body: createEpub({ title: 'Free Book' }) });
-      case '/books/both.epub': return route.fulfill({ status: 200, headers: CORS, contentType: 'application/epub+zip', body: createEpub({ title: 'Lcp Or Free' }) });
+      case '/books/free.epub': return route.fulfill({ status: 200, headers: CORS, contentType: 'application/epub+zip', body: makeEpub({ title: 'Free Book' }) });
+      case '/books/both.epub': return route.fulfill({ status: 200, headers: CORS, contentType: 'application/epub+zip', body: makeEpub({ title: 'Lcp Or Free' }) });
     }
     return route.fulfill({ status: 404, headers: CORS, body: '' });
   });

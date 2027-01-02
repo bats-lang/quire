@@ -3,18 +3,18 @@
 // A reopen does not look for protection (a stored book was checked when it was imported), so no DRM
 // book is here: src/import.bats `_open_archive`, `_is_reopen`.
 
-import { createEpub, createZip } from './create-epub.js';
+import { makeEpub, makeZip } from './make-epub.js';
 import { readZip } from './zip-writer.js';
 import { containerBooks } from './container-books.js';
 import { w3cBooks } from './w3c-books.js';
 
 const container = 'META-INF/container.xml';
-const base = () => createEpub({ title: 'Stored', author: 'Store Tests', chapters: 2, paragraphsPerChapter: 4 });
+const base = () => makeEpub({ title: 'Stored', author: 'Store Tests', chapters: 2, paragraphsPerChapter: 4 });
 
-/** The book's entries with change(entries) done, written again with createZip (which can damage an entry) */
+/** The book's entries with change(entries) done, written again with makeZip (which can damage an entry) */
 const rewritten = change => {
   const entries = readZip(base());
-  return createZip(change(entries) || entries);
+  return makeZip(change(entries) || entries);
 };
 const text = entry => entry.data.toString('utf8');
 
@@ -41,5 +41,5 @@ export const storedBytes = {
   noPackage: () => containerBooks.rootfileMissing.bytes(),
 
   /** The package document is deflated data that cannot be inflated */
-  packageDamaged: () => createEpub({ title: 'Stored', author: 'Store Tests', damagedPackage: true }),
+  packageDamaged: () => makeEpub({ title: 'Stored', author: 'Store Tests', damagedPackage: true }),
 };

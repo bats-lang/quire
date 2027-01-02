@@ -25,7 +25,7 @@ import {
   indicator, bookPage, selectText, selectionButton, marks, reload, chapterTitle, openReadingSettings,
   readingSettings, clickControl, expectBarFollows, cards, startsOnPage, cjkFontInstalled,
 } from './helpers.js';
-import { createEpub } from './create-epub.js';
+import { makeEpub } from './make-epub.js';
 import { twoBooks } from './two-books-books.js';
 import { capture, fixedClock } from './relaunch.js';
 import { reloadSettled } from './legacy-library.js';
@@ -499,7 +499,7 @@ async function catalogueOf(page, epub) {
 }
 
 test('B got from a catalogue and opened after A is B\'s, with nothing of A\'s', async ({ page }) => {
-  await catalogueOf(page, createEpub({ storeChapters: true, ...twoBooks.beta.opts }));
+  await catalogueOf(page, makeEpub({ storeChapters: true, ...twoBooks.beta.opts }));
   const errors = await start(page);
   await importFiles(page, [epubFile(twoBooks.alpha.opts)], 1);
   await useAlpha(page, { narrate: false });

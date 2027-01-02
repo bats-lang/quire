@@ -24,6 +24,27 @@
    below 0, 0 or above 0 (test books) *)
 #pub fun text_order (first: !text, second: !text): int
 
+(* The text of a literal of at most 1000 bytes (test books) *)
+#pub fun text_of_string {sn:nat | sn <= 1000} (s: string sn): text
+
+(* Whether the text ends with the literal, an ASCII capital as its small letter (test books) *)
+#pub fun text_ends {sn:nat} (t: !text, s: string sn): bool
+
+(* A byte as a hexadecimal digit: its value, or that it is none (test books) *)
+#pub datavtype hex_digit =
+  | {v:nat | v < 16} HexDigit of (int v)
+  | NoHexDigit of ()
+
+(* The digit the byte is, 0-9, a-f or A-F (test books) *)
+#pub fun hex_digit_of (c: int): hex_digit
+
+(* Two bytes as a byte's digits, the high one first: its value, or that one of them is no digit (test books) *)
+#pub datavtype hex_pair =
+  | {v:nat | v < 256} HexPair of (int v)
+  | NoHexPair of ()
+
+#pub fun hex_pair_of (high: int, low: int): hex_pair
+
 (* Prints the text (test books) *)
 #pub fun text_print (t: !text): void
 
@@ -53,6 +74,26 @@ implement text_free (t) =
   | ~Text(a, _) => $A.free<byte>(a)
 
 implement text_empty () = Text($A.alloc<byte>(1), 0)
+
+implement hex_digit_of (c) = let
+  val c = $AR.low_byte(c)
+in
+  if c < 48 then NoHexDigit()
+  else if c <= 57 then HexDigit(c - 48)
+  else if c < 65 then NoHexDigit()
+  else if c <= 70 then HexDigit(c - 55)
+  else if c < 97 then NoHexDigit()
+  else if c <= 102 then HexDigit(c - 87)
+  else NoHexDigit()
+end
+
+implement hex_pair_of (high, low) =
+  case+ hex_digit_of(high) of
+  | ~NoHexDigit() => NoHexPair()
+  | ~HexDigit(h) =>
+    (case+ hex_digit_of(low) of
+     | ~NoHexDigit() => NoHexPair()
+     | ~HexDigit(l) => HexPair(h * 16 + l))
 
 implement text_len (t) =
   case+ t of
@@ -145,3 +186,21 @@ fun _print_bytes {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n} .<n - i>.
 implement text_print (t) =
   case+ t of
   | Text(a, n) => _print_bytes(a, n, 0)
+
+implement text_of_string (s) = let
+  val b = $B.create()
+  val () = $B.bput(b, s)
+  val @(a, n) = $B.into_arr(b)
+in Text(a, n) end
+
+fun _ends_from {l:agz}{c:pos}{n:nat | n <= c}{sn:nat | sn <= n}{i:nat | i <= sn} .<sn - i>.
+  (a: !$A.arr(byte, l, c), n: int n, s: string sn, sn: int sn, i: int i): bool =
+  if i >= sn then true
+  else if _folded(byte2int0($A.get<byte>(a, n - sn + i)), true) <> _folded($AR.byte_of_char(string_get_at_gint(s, i)), true) then false
+  else _ends_from(a, n, s, sn, i + 1)
+
+implement text_ends (t, s) =
+  case+ t of
+  | Text(a, n) => let
+      val sn = g1u2i(string1_length(s))
+    in if sn > n then false else _ends_from(a, n, s, sn, 0) end

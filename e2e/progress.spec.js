@@ -13,7 +13,7 @@ import {
   librarySettings, settingsButton, restoreInput, exportedBackup, importOffered, emptyTrash,
   rawMouse, bookPage, fixedBoxes, fixedLayoutBook, chapters, holdFrame, resizeFrameHeld,
 } from './helpers.js';
-import { solidPng } from './create-epub.js';
+import { solidPng } from './make-epub.js';
 import { progressBooks } from './progress-books.js';
 import { holdTexts, timersDrained } from './quiet.js';
 
@@ -290,7 +290,7 @@ function compressedPictures() {
   opts.damagedChapters = [6];
   opts.extraImages = opts.extraImages.filter(image => !/page[23]\.png$/.test(image.name));
   opts.extraFiles = [2, 3].map(number => ({
-    name: `images/page${number}.png`, mediaType: 'image/png', store: false, data: Buffer.concat([solidPng(300, 400), Buffer.from(pictureOf(number))]),
+    name: `images/page${number}.png`, mediaType: 'image/png', store: false, data: { concat: [solidPng(300, 400), Buffer.from(pictureOf(number))] },
   }));
   return opts;
 }
