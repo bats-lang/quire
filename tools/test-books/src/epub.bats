@@ -79,7 +79,7 @@ fn _numbered {i:nat}{sn:nat | sn <= 1000} (i: int i, suffix: string sn): text = 
   val @(a, n) = $B.into_arr(b)
 in Text(a, n) end
 
-fn _push {k:nat} (acc: zip_entries(k), name: text, kind: zip_kind, claimed: int, data: blob): zip_entries(k + 1) =
+fn _push {k:nat} (acc: zip_entries(k), name: text, kind: zip_kind, claimed: zip_method, data: blob): zip_entries(k + 1) =
   ZipCons(name, kind, claimed, data, acc)
 
 fn _push_text {k:nat}{sn:nat | sn <= 1000} (acc: zip_entries(k), name: string sn, kind: zip_kind, data: blob): zip_entries(k + 1) =
@@ -92,17 +92,15 @@ fn _given {kn:nat} (v: !value_v, key: string kn): bool = let
   val () = value_free(found)
 in yes end
 
-(* The media type of an image by its name's ending, or none (test books) *)
-fn _image_type (name: !text): int = let
-  val n = text_len(name)
-in
-  if n < 4 then 0
-  else if text_ends(name, ".png") then 1
-  else if text_ends(name, ".jpg") then 2
-  else if text_ends(name, ".jpeg") then 2
-  else if text_ends(name, ".svg") then 3
-  else 0
-end
+(* What kind of image a file is by its name's ending (test books) *)
+datatype image_kind = ImagePng | ImageJpeg | ImageSvg | NotAnImage
+
+fn _image_kind (name: !text): image_kind =
+  if text_ends(name, ".png") then ImagePng()
+  else if text_ends(name, ".jpg") then ImageJpeg()
+  else if text_ends(name, ".jpeg") then ImageJpeg()
+  else if text_ends(name, ".svg") then ImageSvg()
+  else NotAnImage()
 
 (* A list of entries of a table of contents as the nav document's items; fuel is how many levels of children it takes (test books) *)
 fun _nav_items {k,n,i:nat | i <= n} .<k, n - i + 1>. (why: &refusal >> _, r: !$B.sized_rope, es: !value_v, i: int i, n: int n, fuel: int k): void =
@@ -379,21 +377,26 @@ fun _chapter_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.siz
     val () = value_free(given)
   in _chapter_items(why, mf, sp, raw, i + 1, n) end
 
+fn _image_item {i,tn:nat} (mf: !$B.sized_rope, i: int i, name: !text, media_type: string tn): void = let
+  val () = put(mf, "    <item id=\"extra-img")
+  val () = put_nat(mf, i)
+  val () = put(mf, "\" href=\"")
+  val () = put_text(mf, name)
+  val () = put(mf, "\" media-type=\"")
+  val () = put(mf, media_type)
+in put(mf, "\"/>\n") end
+
 (* The manifest lines of images the description lists, those with a media type by their name's ending (test books) *)
 fun _image_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized_rope, images: !value_v, i: int i, n: int n): void =
   if i >= n then ()
   else let
     val e = list_item(images, i)
     val name = field_text(why, e, "name", "")
-    val kind = _image_type(name)
-    val () = (if kind > 0 then let
-        val () = put(mf, "    <item id=\"extra-img")
-        val () = put_nat(mf, i)
-        val () = put(mf, "\" href=\"")
-        val () = put_text(mf, name)
-        val () = put(mf, "\" media-type=\"")
-        val () = (if kind = 1 then put(mf, "image/png") else (if kind = 2 then put(mf, "image/jpeg") else put(mf, "image/svg+xml"))): void
-      in put(mf, "\"/>\n") end else ()): void
+    val () = (case+ _image_kind(name) of
+      | ImagePng() => _image_item(mf, i, name, "image/png")
+      | ImageJpeg() => _image_item(mf, i, name, "image/jpeg")
+      | ImageSvg() => _image_item(mf, i, name, "image/svg+xml")
+      | NotAnImage() => ()): void
     val () = text_free(name)
     val () = value_free(e)
   in _image_items(why, mf, images, i + 1, n) end
@@ -423,24 +426,34 @@ fun _spine_items {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized
     val () = value_free(e)
   in _spine_items(why, mf, sp, items, i + 1, n) end
 
-(* The manifest lines of files: ids from the prefix and the number first, media type as given, or font/otf when it is not (test books) *)
-fun _file_items {n,i,f:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized_rope, files: !value_v, manifest_only: bool, first: int f, fallback_type: int, i: int i, n: int n): void =
+(* Which list of the description files are of: those that go in the archive too, its fonts, or those the manifest alone names (test books) *)
+datatype file_list = ExtraFiles | MaskedFonts | ManifestOnly
+
+(* The manifest lines of files: ids from the list's prefix and the number first, the media type as given, or a font's font/otf when it
+   is not (test books) *)
+fun _file_items {n,i,f:nat | i <= n} .<n - i>. (why: &refusal >> _, mf: !$B.sized_rope, files: !value_v, list: file_list, first: int f, i: int i, n: int n): void =
   if i >= n then ()
   else let
     val e = list_item(files, i)
     val () = put(mf, "    <item id=\"")
-    val () = (if manifest_only then put(mf, "y") else put(mf, "x")): void
+    val () = (case+ list of
+      | ExtraFiles() => put(mf, "x")
+      | MaskedFonts() => put(mf, "x")
+      | ManifestOnly() => put(mf, "y")): void
     val () = put_nat(mf, first + i)
     val () = put(mf, "\" href=\"")
     val () = _put_f(why, mf, e, "name", "")
     val () = put(mf, "\" media-type=\"")
-    val () = (if fallback_type > 0 then let
-        val t = _field_filled(why, e, "mediaType", "font/otf")
-        val () = put_text(mf, t)
-      in text_free(t) end else _put_f(why, mf, e, "mediaType", "")): void
+    val () = (case+ list of
+      | ExtraFiles() => _put_f(why, mf, e, "mediaType", "")
+      | MaskedFonts() => let
+          val t = _field_filled(why, e, "mediaType", "font/otf")
+          val () = put_text(mf, t)
+        in text_free(t) end
+      | ManifestOnly() => _put_f(why, mf, e, "mediaType", "")): void
     val () = put(mf, "\"/>\n")
     val () = value_free(e)
-  in _file_items(why, mf, files, manifest_only, first, fallback_type, i + 1, n) end
+  in _file_items(why, mf, files, list, first, i + 1, n) end
 
 (* The nav document: the table of contents, and the page list and landmarks when the description has them (test books) *)
 fn _nav_blob {c:nat} (why: &refusal >> _, v: !value_v, count: int c): blob = let
@@ -578,7 +591,7 @@ fun _overlay_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, dir: !tex
   in _overlay_entries(why, dir, raw, i + 1, n, acc2) end
 
 (* The entries of the chapters, in the archive's order; k counts those made so far (it seeds an encrypted chapter's bytes) (test books) *)
-fun _chapter_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value_v, dir: !text, raw: !value_v, damaged: !value_v, i: int i, n: int n, k: int, acc: zip_entries_v): @(zip_entries_v, int) =
+fun _chapter_entries {n,i,k:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value_v, dir: !text, raw: !value_v, damaged: !value_v, i: int i, n: int n, k: int k, acc: zip_entries_v): @(zip_entries_v, [m:nat] int m) =
   if i >= n then @(acc, k)
   else let
     val given = list_item(raw, i)
@@ -599,7 +612,7 @@ fun _chapter_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value
       val data = (if enc then let
           val size = blob_size(data0)
           val () = blob_free(data0)
-        in random_bytes(counted(why, size, 16777216, "encryptedChapters"), g0int2uint_int_uint(1000 + k)) end else data0): blob
+        in random_bytes(counted(why, size, 16777216, "encryptedChapters"), 1000 + k) end else data0): blob
       val stored = (if enc then true else field_is_true(v, "storeChapters")): bool
       val kind = (if is_damaged then ZipDamaged() else (if stored then ZipStored() else ZipDeflated())): zip_kind
       val () = value_free(given)
@@ -607,7 +620,7 @@ fun _chapter_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value
   end
 
 (* The entries of the spine items of other kinds, kept as the chapters are (test books) *)
-fun _spine_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value_v, dir: !text, items: !value_v, i: int i, n: int n, k: int, acc: zip_entries_v): zip_entries_v =
+fun _spine_entries {n,i,k:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value_v, dir: !text, items: !value_v, i: int i, n: int n, k: int k, acc: zip_entries_v): zip_entries_v =
   if i >= n then acc
   else let
     val e = list_item(items, i)
@@ -619,7 +632,7 @@ fun _spine_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, v: !value_v
     val data = (if enc then let
         val size = blob_size(data0)
         val () = blob_free(data0)
-      in random_bytes(counted(why, size, 16777216, "encryptedChapters"), g0int2uint_int_uint(1000 + k)) end else data0): blob
+      in random_bytes(counted(why, size, 16777216, "encryptedChapters"), 1000 + k) end else data0): blob
     val stored = (if enc then true else field_is_true(v, "storeChapters")): bool
     val () = value_free(e)
   in _spine_entries(why, v, dir, items, i + 1, n, k + 1, ZipCons(name, (if stored then ZipStored() else ZipDeflated()), 0, data, acc)) end
@@ -638,21 +651,26 @@ in
   | ~TextTooLong() => let val () = refuse(why, "a name in the archive is longer than a text") in text_empty() end
 end
 
-(* How an entry of a list is named: in the package's directory (0), as it is (1), or in META-INF (2) *)
-fun _listed_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, mode: int, dir: !text, files: !value_v, i: int i, n: int n, acc: zip_entries_v): zip_entries_v =
+(* Where the entries of a list go: in the package's directory, in the archive as they are named, or in META-INF, always stored (test books) *)
+datatype entry_place = InPackage | AsNamed | InMetaInf
+
+fun _listed_entries {n,i:nat | i <= n} .<n - i>. (why: &refusal >> _, place: entry_place, dir: !text, files: !value_v, i: int i, n: int n, acc: zip_entries_v): zip_entries_v =
   if i >= n then acc
   else let
     val e = list_item(files, i)
     val given = field_text(why, e, "name", "")
-    val name = (if mode = 1 then given else let
-        val t = (if mode = 0 then _inbook(why, dir, given) else _in_meta_inf(why, given)): text
-        val () = text_free(given)
-      in t end): text
+    val name = (case+ place of
+      | AsNamed() => given
+      | InPackage() => let val t = _inbook(why, dir, given) val () = text_free(given) in t end
+      | InMetaInf() => let val t = _in_meta_inf(why, given) val () = text_free(given) in t end): text
     val data = _data_field(why, e, "data")
     val @(kind0, claimed) = entry_kind(why, e)
-    val kind = (if mode = 2 then ZipStored() else kind0): zip_kind
+    val kind = (case+ place of
+      | InPackage() => kind0
+      | AsNamed() => kind0
+      | InMetaInf() => ZipStored()): zip_kind
     val () = value_free(e)
-  in _listed_entries(why, mode, dir, files, i + 1, n, ZipCons(name, kind, claimed, data, acc)) end
+  in _listed_entries(why, place, dir, files, i + 1, n, ZipCons(name, kind, claimed, data, acc)) end
 
 fn _masked_data (why: &refusal >> _, algorithm: !text, data: blob, identifier: !text): blob =
   if text_is(algorithm, "idpf") then (case+ mask_idpf(data, identifier) of
@@ -662,6 +680,7 @@ fn _masked_data (why: &refusal >> _, algorithm: !text, data: blob, identifier: !
       in data end)
   else if text_is(algorithm, "adobe") then (case+ mask_adobe(data, identifier) of
     | ~Masked(m) => let val () = blob_free(data) in m end
+    (* kept as it is: the adobeNoUuid book of e2e/font-books.js is one whose identifier is no UUID, so it has no key to mask with (test books) *)
     | ~NoKey() => data)
   else data
 
@@ -791,9 +810,9 @@ implement make_epub (v) = let
   val () = _image_items(why, mf, extra_images, 0, images_n)
   val () = _spine_items(why, mf, sp, extra_spine, 0, spine_n)
   val () = (if cover then (if epub2 then put(mf, "    <item id=\"cover-img\" href=\"images/cover.png\" media-type=\"image/png\"/>\n") else put(mf, "    <item id=\"cover-img\" href=\"images/cover.png\" media-type=\"image/png\" properties=\"cover-image\"/>\n")) else ()): void
-  val () = _file_items(why, mf, extra_files, false, 0, 0, 0, files_n)
-  val () = _file_items(why, mf, fonts, false, files_n, 1, 0, fonts_n)
-  val () = _file_items(why, mf, only, true, 0, 0, 0, only_n)
+  val () = _file_items(why, mf, extra_files, ExtraFiles(), 0, 0, files_n)
+  val () = _file_items(why, mf, fonts, MaskedFonts(), files_n, 0, fonts_n)
+  val () = _file_items(why, mf, only, ManifestOnly(), 0, 0, only_n)
   val () = (if use_ncx then let
       val () = put(mf, "    <item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n")
     in (if field_is_true(v, "alsoNav") then let
@@ -824,16 +843,16 @@ implement make_epub (v) = let
     in ZipCons(name, nav_kind, 0, _ncx_blob(why, v, identifier, title, numbered), acc) end else let
       val name = _inbook(why, dir, nav_href)
     in ZipCons(name, nav_kind, 0, _nav_blob(why, v, numbered), acc) end): zip_entries_v
-  val acc = _listed_entries(why, 2, dir, meta_inf, 0, meta_n, acc)
+  val acc = _listed_entries(why, InMetaInf(), dir, meta_inf, 0, meta_n, acc)
   val acc = _encryption_entry(why, dir, fonts, fonts_n, acc)
   val acc = (if (use_ncx andalso field_is_true(v, "alsoNav")) then ZipCons(_inbook(why, dir, nav_href), ZipDeflated(), 0, _nav_blob(why, v, numbered), acc) else acc): zip_entries_v
-  val acc = _listed_entries(why, 0, dir, extra_files, 0, files_n, acc)
+  val acc = _listed_entries(why, InPackage(), dir, extra_files, 0, files_n, acc)
   val acc = _font_entries(why, dir, identifier, fonts, 0, fonts_n, acc)
   val acc = _overlay_entries(why, dir, raw, 0, count, acc)
   val acc = (if svg then let
       val a1 = ZipCons(_inbook_literal(why, dir, "wrap0000.xhtml"), ZipDeflated(), 0, _literal("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head><title>Cover</title></head>\n<body>\n  <div>\n    <svg xmlns=\"http://www.w3.org/2000/svg\" height=\"100%\" preserveAspectRatio=\"xMidYMid meet\" version=\"1.1\" viewBox=\"0 0 1 1\" width=\"100%\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n      <image width=\"1\" height=\"1\" xlink:href=\"images/cover.png\"/>\n    </svg>\n  </div>\n</body>\n</html>"), acc)
     in ZipCons(_inbook_literal(why, dir, "images/cover.png"), ZipStored(), 0, png_solid(1, 1, 255, 0, 0), a1) end else acc): zip_entries_v
-  val acc = _listed_entries(why, 1, dir, extra_entries, 0, extra_n, acc)
+  val acc = _listed_entries(why, AsNamed(), dir, extra_entries, 0, extra_n, acc)
   val @(acc, made) = _chapter_entries(why, v, dir, raw, damaged, 0, count, 0, acc)
   val acc = _spine_entries(why, v, dir, extra_spine, 0, spine_n, made, acc)
   val acc = (if cover then let
@@ -843,7 +862,9 @@ implement make_epub (v) = let
     in ZipCons(_inbook_literal(why, dir, "images/cover.png"), ZipStored(), 0, bytes, acc) end else acc): zip_entries_v
   val acc = _image_entries(why, dir, extra_images, 0, images_n, acc)
   val out = $B.sized_rope_create()
-  val () = put_zip(out, _finish(why, replaced, marked, acc, ZipNil()))
+  val () = (case+ put_zip(out, _finish(why, replaced, marked, acc, ZipNil())) of
+    | ZipPut() => ()
+    | ZipTooManyEntries() => refuse(why, "an archive holds at most 65535 entries")): void
   val () = text_free(title)
   val () = text_free(identifier)
   val () = text_free(dir)

@@ -133,28 +133,26 @@ implement mask_idpf (data, identifier) =
       in Masked(out) end
     end
 
-fn _hex_value (c: int): int =
-  if c < 48 then ~1 else if c <= 57 then c - 48 else if c < 97 then (if c >= 65 then (if c <= 70 then c - 55 else ~1) else ~1)
-  else if c <= 102 then c - 87 else ~1
+(* Whether the digits were those of a UUID: 32 of them, and nothing else but dashes (test books) *)
+datatype uuid_read = UuidRead | NotAUuid
 
-(* key[kept, 16) from the digits of a[i, n), dashes passed over; how many bytes it got, and ~1 when a digit is none (test books) *)
+(* key[done, 16) from the digits of a[i, n), dashes passed over (test books) *)
 fun _uuid {l,lk:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n}{done:nat | done <= 16} .<n - i>.
-  (a: !$A.arr(byte, l, c), n: int n, key: !$A.arr(byte, lk, 16), i: int i, done: int done, pending: int, half: bool): int =
-  if i >= n then (if half then ~1 else done)
+  (a: !$A.arr(byte, l, c), n: int n, key: !$A.arr(byte, lk, 16), i: int i, done: int done, pending: int, half: bool): uuid_read =
+  if i >= n then (if half then NotAUuid() else if done = 16 then UuidRead() else NotAUuid())
   else let
     val c = byte2int0($A.get<byte>(a, i))
   in
     if c = 45 then _uuid(a, n, key, i + 1, done, pending, half)
-    else let
-      val d = _hex_value(c)
-    in
-      if d < 0 then ~1
-      else if ~half then _uuid(a, n, key, i + 1, done, d * 16, true)
-      else if done >= 16 then ~1
-      else let
-        val () = $A.set<byte>(key, done, $A.int2byte($AR.low_byte(pending + d)))
-      in _uuid(a, n, key, i + 1, done + 1, 0, false) end
-    end
+    else
+      (case+ hex_digit_of(c) of
+       | ~NoHexDigit() => NotAUuid()
+       | ~HexDigit(d) =>
+         if ~half then _uuid(a, n, key, i + 1, done, d * 16, true)
+         else if done >= 16 then NotAUuid()
+         else let
+           val () = $A.set<byte>(key, done, $A.int2byte($AR.low_byte(pending + d)))
+         in _uuid(a, n, key, i + 1, done + 1, 0, false) end)
   end
 
 (* Where the UUID begins: after the last colon, else at the start (test books) *)
@@ -169,11 +167,11 @@ implement mask_adobe (data, identifier) =
   | Text(a, n) => let
       val key = $A.alloc<byte>(16)
       val from = _after_colon(a, n, 0, 0)
-      val got = _uuid(a, n, key, from, 0, 0, false)
     in
-      if got = 16 then let
+      case+ _uuid(a, n, key, from, 0, 0, false) of
+      | UuidRead() => let
         val out = _masked(data, key, 16, 1024)
         val () = $A.free<byte>(key)
       in Masked(out) end
-      else let val () = $A.free<byte>(key) in NoKey() end
+      | NotAUuid() => let val () = $A.free<byte>(key) in NoKey() end
     end

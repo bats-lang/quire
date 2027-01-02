@@ -95,6 +95,7 @@ fn test_refuses_a_hex_that_is_no_text (): bool =
 
 fn test_refuses_a_seed_over_an_int (): bool =
   refused_bytes("{\"random\":{\"count\":4,\"seed\":2654435769}}", "seed: a whole number below 2147483648 is wanted")
+  && refused_bytes("{\"random\":{\"count\":4,\"seed\":-1}}", "seed: a number from 0 to 2147483647 is wanted")
 
 fn test_refuses_a_png_kind_that_is_no_text (): bool =
   refused_bytes("{\"png\":{\"kind\":7,\"width\":1,\"height\":1}}", "kind: a text inside the description is wanted, not another value or bytes beside it")

@@ -23,12 +23,16 @@ staload "ocf.sats"
 
 (* How an archive entry of a description is kept: a claimed method and what it claims, else damaged, else stored when asked, else
    deflated (test books) *)
-#pub fun entry_kind (why: &refusal >> _, v: !value_v): @(zip_kind, int)
+#pub fun entry_kind (why: &refusal >> _, v: !value_v): @(zip_kind, zip_method)
 
 implement entry_kind (why, v) = let
-  val method = field_int(why, v, "method", 0)
+  val claimed = field(v, "method")
+  val claims = not(value_is_null(claimed))
+  val method = value_int(why, claimed, "method", 0)
+  val method = counted(why, method, 65535, "method")
+  val () = value_free(claimed)
 in
-  if method > 0 then @(ZipClaimed(), method)
+  if claims then @(ZipClaimed(), method)
   else if field_is_true(v, "damaged") then @(ZipDamaged(), 0)
   else if field_is_true(v, "store") then @(ZipStored(), 0)
   else @(ZipDeflated(), 0)
@@ -81,20 +85,13 @@ fn _blob_of_text (t: !text): blob = let
   val () = put_text(r, t)
 in blob_of_rope(r) end
 
-fn _hex_digit (c: int): int =
-  if c >= 48 then (if c <= 57 then c - 48 else (if c >= 97 then (if c <= 102 then c - 87 else ~1) else ~1)) else ~1
-
 fun _hex_bytes {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n} .<n - i>.
   (r: !$B.sized_rope, a: !$A.arr(byte, l, c), n: int n, i: int i): bool =
   if i + 1 >= n then i >= n
-  else let
-    val high = _hex_digit(byte2int0($A.get<byte>(a, i)))
-    val low = _hex_digit(byte2int0($A.get<byte>(a, i + 1)))
-  in
-    if high < 0 then false
-    else if low < 0 then false
-    else let val () = put_low(r, high * 16 + low) in _hex_bytes(r, a, n, i + 2) end
-  end
+  else
+    (case+ hex_pair_of(byte2int0($A.get<byte>(a, i)), byte2int0($A.get<byte>(a, i + 1))) of
+     | ~HexPair(value) => let val () = put_low(r, value) in _hex_bytes(r, a, n, i + 2) end
+     | ~NoHexPair() => false)
 
 fn _hex (t: !text): data_made =
   case+ t of
@@ -140,13 +137,17 @@ fn _wav (v: !value_v): data_made = let
   val made = (if n <> n0 then _reason("a wav's samples are 0 to 16777216") else DataMade(wav_silent(n))): data_made
 in _unless(why, made) end
 
+(* The seed when a description names none: the 32 bits of 0x9e3779b9 (test books) *)
+#define OWN_SEED ~1640531527
+
 fn _random (v: !value_v): data_made = let
   var why: refusal = NotRefused()
   val n0 = field_int(why, v, "count", ~1)
   val n = bounded(n0, 0, 16777216)
   val seed = field_int(why, v, "seed", 0)
+  val seed = counted(why, seed, 2147483647, "seed")
   val made = (if n <> n0 then _reason("a run of random bytes is 0 to 16777216 long")
-    else DataMade(random_bytes(n, (if seed = 0 then 0x9e3779b9u else g0int2uint_int_uint(seed))))): data_made
+    else DataMade(random_bytes(n, (if seed = 0 then OWN_SEED else seed): [s:int | s != 0] int s))): data_made
 in _unless(why, made) end
 
 fn _file (t: !text): data_made = let
@@ -210,8 +211,13 @@ and _zip {k:nat} .<k, 1>. (v: !value_v, fuel: int k): data_made =
       | ~ZipListFailed(reason) => DataNotMade(reason)
       | ~ZipListed(es) => let
           val r = $B.sized_rope_create()
-          val () = put_zip(r, es)
-        in DataMade(blob_of_rope(r)) end): data_made
+          val outcome = put_zip(r, es)
+          val b = blob_of_rope(r)
+        in
+          case+ outcome of
+          | ZipPut() => DataMade(b)
+          | ZipTooManyEntries() => let val () = blob_free(b) in _reason("an archive holds at most 65535 entries") end
+        end): data_made
   in _unless(why, made) end
 
 and _data {k:nat} .<k, 0>. (v: !value_v, fuel: int k): data_made =

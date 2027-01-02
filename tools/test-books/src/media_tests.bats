@@ -88,7 +88,7 @@ fn deflated_crc (src: blob): uint = let
 in crc end
 
 (* 40000 bytes that do not repeat: blocks of 16383 symbols, so three; zlib inflates the stream to them *)
-fn test_deflate_many_blocks (): bool = deflated_crc(random_bytes(40000, 0x9e3779b9u)) = 2630856801u
+fn test_deflate_many_blocks (): bool = deflated_crc(random_bytes(40000, ~1640531527)) = 2630856801u
 
 fun put_times {k:nat} .<k>. (r: !$B.sized_rope, k: int k): void =
   if k <= 0 then ()
@@ -116,7 +116,7 @@ fn test_png_noise (): bool = blob_is(png_noise(2, 2), "89504e470d0a1a0a0000000d4
 
 fn test_wav_silent (): bool = blob_is(wav_silent(3), "524946462a00000057415645666d74201000000001000100401f0000803e0000020010006461746106000000000000000000")
 
-(* xorshift32 from 0x9e3779b9, the low byte of each step, as the old maker's randomBytes wrote *)
-fn test_random_bytes (): bool = blob_is(random_bytes(8, 0x9e3779b9u), "193e3ab51f37d0bf")
+(* xorshift32 from 0x9e3779b9 (~1640531527 as an int), the low byte of each step, as the old maker's randomBytes wrote *)
+fn test_random_bytes (): bool = blob_is(random_bytes(8, ~1640531527), "193e3ab51f37d0bf")
 
 end

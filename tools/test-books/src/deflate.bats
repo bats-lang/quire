@@ -10,8 +10,8 @@
 staload "text.sats"
 staload "blob.sats"
 
-(* The bits not yet written, as a number, and how many there are (fewer than 8): deflate fills a byte from its low bit (test books) *)
-#pub typedef bit_state = @(int, int)
+(* The bits not yet written, as a number, and how many there are (fewer than 8, by the type): deflate fills a byte from its low bit (test books) *)
+#pub typedef bit_state = [c:nat | c < 8] @(int, int c)
 
 #pub fun bits_start (): bit_state
 
@@ -53,16 +53,15 @@ fn _power (c: int): int =
   if c <= 0 then 1 else if c = 1 then 2 else if c = 2 then 4 else if c = 3 then 8 else if c = 4 then 16
   else if c = 5 then 32 else if c = 6 then 64 else 128
 
-fun _drain {k:nat} .<k>. (r: !$B.sized_rope, w: int, c: int, k: int k): bit_state =
-  if k <= 0 then @(w, c)
-  else if c >= 8 then let
+fun _drain {c:nat} .<c>. (r: !$B.sized_rope, w: int, c: int c): bit_state =
+  if c >= 8 then let
     val () = put_low(r, w)
-  in _drain(r, w / 256, c - 8, k - 1) end
+  in _drain(r, w / 256, c - 8) end
   else @(w, c)
 
 implement bits_put (r, s, v, count) = let
   val @(w, c) = s
-in _drain(r, w + v * _power(c), c + count, 3) end
+in _drain(r, w + v * _power(c), c + count) end
 
 fun _reversed {k:nat} .<k>. (code: int, count: int k, acc: int): int =
   if count <= 0 then acc else _reversed(code / 2, count - 1, acc * 2 + code mod 2)
@@ -91,11 +90,11 @@ in bits_put(r, s, 1, 2) end
 fun _power_of {k:nat | k <= 15} .<k>. (c: int k): int =
   if c <= 0 then 1 else 2 * _power_of(c - 1)
 
-(* floor(log2 m) for m of at least 1, looking at most fuel halvings deep (test books) *)
-fun _log2 {k:nat} .<k>. (m: int, fuel: int k): [e:nat | e <= k] int e =
-  if fuel <= 0 then 0
-  else if m < 2 then 0
-  else 1 + _log2(m / 2, fuel - 1)
+(* How many low bits of m are under its two highest (test books) *)
+fn _bits_under_two {m:int | 4 <= m; m < 32768} (m: int m): [e:int | 1 <= e; e <= 13] int e =
+  if m < 8 then 1 else if m < 16 then 2 else if m < 32 then 3 else if m < 64 then 4 else if m < 128 then 5
+  else if m < 256 then 6 else if m < 512 then 7 else if m < 1024 then 8 else if m < 2048 then 9
+  else if m < 4096 then 10 else if m < 8192 then 11 else if m < 16384 then 12 else 13
 
 (* A length symbol is 257 + the length - 3 below 11 and, above it, four to each number of extra bits, from 1 (RFC 1951 3.2.5) (test books) *)
 fn _length_code {len:int | 3 <= len; len <= 258} (r: !$B.sized_rope, s: bit_state, len: int len): bit_state =
@@ -103,30 +102,20 @@ fn _length_code {len:int | 3 <= len; len <= 258} (r: !$B.sized_rope, s: bit_stat
   else if len >= 258 then _symbol(r, s, 285)
   else let
     val m = len - 3
-    val l = _log2(m, 8)
-  in
-    if l >= 2 then let
-      val e = l - 2
-      val sym = 261 + 4 * e + (m / _power_of(e)) mod 4
-      val s1 = _symbol(r, s, sym)
-    in bits_put(r, s1, m mod _power_of(e), e) end
-    else _symbol(r, s, 254 + len)
-  end
+    val e = _bits_under_two(m) - 1
+    val sym = 261 + 4 * e + (m / _power_of(e)) mod 4
+    val s1 = _symbol(r, s, sym)
+  in bits_put(r, s1, m mod _power_of(e), e) end
 
 (* A distance symbol is the distance - 1 below 4 and, above it, two to each number of extra bits, from 1; its code is 5 bits (test books) *)
 fn _distance_code {dist:int | 1 <= dist; dist <= 32768} (r: !$B.sized_rope, s: bit_state, dist: int dist): bit_state =
   if dist <= 4 then bits_code(r, s, dist - 1, 5)
   else let
     val m = dist - 1
-    val l = _log2(m, 15)
-  in
-    if l >= 1 then let
-      val e = l - 1
-      val sym = 2 * e + 2 + (m / _power_of(e)) mod 2
-      val s1 = bits_code(r, s, sym, 5)
-    in bits_put(r, s1, m mod _power_of(e), e) end
-    else bits_code(r, s, dist - 1, 5)
-  end
+    val e = _bits_under_two(m)
+    val sym = 2 * e + 2 + (m / _power_of(e)) mod 2
+    val s1 = bits_code(r, s, sym, 5)
+  in bits_put(r, s1, m mod _power_of(e), e) end
 
 implement bits_copy (r, s, len, dist) = let
   val s1 = _length_code(r, s, len)

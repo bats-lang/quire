@@ -17,9 +17,6 @@ staload "blob.sats"
 (* The name of the archive entry of the href in the directory dir, which is empty or without a slash at its end (test books) *)
 #pub fun inbook (dir: !text, href: !text): inbook_made
 
-fn _hex_value (c: int): int =
-  if c >= 48 then (if c <= 57 then c - 48 else (if c >= 97 then (if c <= 102 then c - 87 else (if c >= 65 then (if c <= 70 then c - 55 else ~1) else ~1)) else (if c >= 65 then (if c <= 70 then c - 55 else ~1) else ~1))) else ~1
-
 (* The href's bytes with each %XX as its byte; a % with no two digits after it is a % (test books) *)
 fun _decode {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n} .<n - i>.
   (r: !$B.sized_rope, a: !$A.arr(byte, l, c), n: int n, i: int i): void =
@@ -28,14 +25,10 @@ fun _decode {l:agz}{c:pos}{n:nat | n <= c}{i:nat | i <= n} .<n - i>.
     val v = byte2int0($A.get<byte>(a, i))
   in
     if v = 37 then
-      (if i + 2 < n then let
-         val high = _hex_value(byte2int0($A.get<byte>(a, i + 1)))
-         val low = _hex_value(byte2int0($A.get<byte>(a, i + 2)))
-       in
-         if high >= 0 then (if low >= 0 then let val () = put_low(r, high * 16 + low) in _decode(r, a, n, i + 3) end
-           else let val () = put_low(r, v) in _decode(r, a, n, i + 1) end)
-         else let val () = put_low(r, v) in _decode(r, a, n, i + 1) end
-       end
+      (if i + 2 < n then
+         (case+ hex_pair_of(byte2int0($A.get<byte>(a, i + 1)), byte2int0($A.get<byte>(a, i + 2))) of
+          | ~HexPair(value) => let val () = put_low(r, value) in _decode(r, a, n, i + 3) end
+          | ~NoHexPair() => let val () = put_low(r, v) in _decode(r, a, n, i + 1) end)
        else let val () = put_low(r, v) in _decode(r, a, n, i + 1) end)
     else let val () = put_low(r, v) in _decode(r, a, n, i + 1) end
   end

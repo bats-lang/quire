@@ -25,8 +25,17 @@ staload "deflate.sats"
 (* A WAV file of samples of silence: 8 kHz, 16 bits, mono (test books) *)
 #pub fun wav_silent {n:nat | n <= 16777216} (samples: int n): blob
 
-(* n bytes that look random and are the same each time: xorshift32 from the seed, which is never 0 (test books) *)
-#pub fun random_bytes {n:nat | n <= 16777216} (n: int n, seed: uint): blob
+(* n bytes that look random and are the same each time: xorshift32 from the 32 bits of the seed, which is never 0 as all after it would be (test books) *)
+#pub fun random_bytes {n:nat | n <= 16777216}{s:int | s != 0} (n: int n, seed: int s): blob
+
+(* What a PNG's pixels are: colours of 3 bytes, or the ink of 4, its last an alpha channel, whose last three rows differ (test books) *)
+datatype pixels = ColourPixels | InkPixels
+
+(* RFC 2083's number of the colour type: 2 is red, green and blue, 6 the same with alpha (test books) *)
+fn _color_type (kind: pixels): int =
+  case+ kind of
+  | ColourPixels() => 2
+  | InkPixels() => 6
 
 (* The PNG file: its signature, its header, its data and its end (RFC 2083 section 3) (test books) *)
 fn _chunk {tn:nat} (r: !$B.sized_rope, kind: string tn, body: !blob): void = let
@@ -39,7 +48,7 @@ fn _chunk {tn:nat} (r: !$B.sized_rope, kind: string tn, body: !blob): void = let
   val () = put_uint_big(r, blob_crc32(both))
 in blob_free(both) end
 
-fn _png_file {w,h:pos} (w: int w, h: int h, color_type: int, data: !blob): blob = let
+fn _png_file {w,h:pos} (w: int w, h: int h, kind: pixels, data: !blob): blob = let
   val r = $B.sized_rope_create()
   val () = put_low(r, 137)
   val () = put(r, "PNG")
@@ -52,7 +61,7 @@ fn _png_file {w,h:pos} (w: int w, h: int h, color_type: int, data: !blob): blob 
   val () = put_u32_big(head, h)
   (* 8 bits a channel, the colour type, deflate, filtering by rows, no interlace *)
   val () = put_low(head, 8)
-  val () = put_low(head, color_type)
+  val () = put_low(head, _color_type(kind))
   val () = put_low(head, 0)
   val () = put_low(head, 0)
   val () = put_low(head, 0)
@@ -65,12 +74,16 @@ fn _png_file {w,h:pos} (w: int w, h: int h, color_type: int, data: !blob): blob 
   val () = blob_free(nothing)
 in blob_of_rope(r) end
 
-(* What a row is made of: kind 0 is one colour, 3 bytes a pixel; kind 1 is the ink's, 4 bytes a pixel, in which the foot (the
-   last three rows) differs (test books) *)
-fn _bytes_a_pixel (kind: int): [b:pos | b <= 4] int b = if kind = 1 then 4 else 3
+fn _bytes_a_pixel (kind: pixels): [b:int | 3 <= b; b <= 4] int b =
+  case+ kind of
+  | ColourPixels() => 3
+  | InkPixels() => 4
 
 (* Whether row y is of the foot's kind: only the ink has one, its last three rows (test books) *)
-fn _foot (kind: int, y: int, h: int): bool = if kind = 1 then y + 3 >= h else false
+fn _foot (kind: pixels, y: int, h: int): bool =
+  case+ kind of
+  | ColourPixels() => false
+  | InkPixels() => y + 3 >= h
 
 (* A pixel of the ink: black, opaque where a bar is, else transparent. A bar along the foot of the left half, and one of three
    columns from the middle of the right half; a half is of 2x against w, as JavaScript's x < w / 2 (test books) *)
@@ -80,15 +93,16 @@ fn _ink_at (foot: bool, x: int, w: int): [v:nat | v < 256] int v =
 
 fun _fill {l:agz}{c:pos}{w:pos | 1 + 4 * w <= c}{x:nat | x <= w} .<w - x>.
   {red,green,blue:nat | red < 256; green < 256; blue < 256}
-  (row: !$A.arr(byte, l, c), kind: int, red: int red, green: int green, blue: int blue, foot: bool, w: int w, x: int x): void =
+  (row: !$A.arr(byte, l, c), kind: pixels, red: int red, green: int green, blue: int blue, foot: bool, w: int w, x: int x): void =
   if x >= w then ()
   else let
-    val () = (if kind = 1 then let
+    val () = (case+ kind of
+      | InkPixels() => let
         val () = $A.set<byte>(row, 1 + 4 * x, $A.int2byte(0))
         val () = $A.set<byte>(row, 2 + 4 * x, $A.int2byte(0))
         val () = $A.set<byte>(row, 3 + 4 * x, $A.int2byte(0))
       in $A.set<byte>(row, 4 + 4 * x, $A.int2byte(_ink_at(foot, x, w))) end
-      else let
+      | ColourPixels() => let
         val () = $A.set<byte>(row, 1 + 3 * x, $A.int2byte(red))
         val () = $A.set<byte>(row, 2 + 3 * x, $A.int2byte(green))
       in $A.set<byte>(row, 3 + 3 * x, $A.int2byte(blue)) end): void
@@ -135,12 +149,12 @@ fun _emit_again {n:pos | n <= 32768}{left:nat | left >= 3} .<left>. (r: !$B.size
 (* The rows of the image, h of them from y: the first row of a kind in literals and copies, a row that is as the one before a copy of
    all of it, and the Adler-32 of the rows (ax, ay) as they go by, each row's sums being sx and sy (test books) *)
 fun _rows {l:agz}{c:pos}{w:pos | w <= 8191; 1 + 4 * w <= c}{k:nat}{red,green,blue:nat | red < 256; green < 256; blue < 256} .<k>.
-  (r: !$B.sized_rope, s: bit_state, row: !$A.arr(byte, l, c), kind: int, red: int red, green: int green, blue: int blue,
+  (r: !$B.sized_rope, s: bit_state, row: !$A.arr(byte, l, c), kind: pixels, red: int red, green: int green, blue: int blue,
    w: int w, h: int, y: int, k: int k, last_foot: bool, sx: int, sy: int, ax: int, ay: int): @(bit_state, int, int) =
   if k <= 0 then @(s, ax, ay)
   else let
     val bpp = _bytes_a_pixel(kind)
-    val n = (if kind = 1 then 1 + 4 * w else 1 + 3 * w): [n:int | 3 <= n; n <= c; n <= 32768] int n
+    val n = (case+ kind of InkPixels() => 1 + 4 * w | ColourPixels() => 1 + 3 * w): [n:int | 3 <= n; n <= c; n <= 32768] int n
     val foot = _foot(kind, y, h)
     val again = (y > 0) && (foot = last_foot)
   in
@@ -163,7 +177,7 @@ fn _uint (v: int): uint = g0int2uint_int_uint(v)
 
 (* The image's rows as a zlib stream: a fixed-code block of copies (test books) *)
 fn _compressed {w,h:pos | w <= 8191; h <= 65535}{red,green,blue:nat | red < 256; green < 256; blue < 256}
-  (kind: int, red: int red, green: int green, blue: int blue, w: int w, h: int h): blob = let
+  (kind: pixels, red: int red, green: int green, blue: int blue, w: int w, h: int h): blob = let
   val row = $A.alloc<byte>(1 + 4 * w)
   val r = $B.sized_rope_create()
   val s = bits_begin_fixed(r)
@@ -177,14 +191,14 @@ fn _compressed {w,h:pos | w <= 8191; h <= 65535}{red,green,blue:nat | red < 256;
 in zipped end
 
 implement png_solid (w, h, red, green, blue) = let
-  val data = _compressed(0, red, green, blue, w, h)
-  val png = _png_file(w, h, 2, data)
+  val data = _compressed(ColourPixels(), red, green, blue, w, h)
+  val png = _png_file(w, h, ColourPixels(), data)
   val () = blob_free(data)
 in png end
 
 implement png_ink (w, h) = let
-  val data = _compressed(1, 0, 0, 0, w, h)
-  val png = _png_file(w, h, 6, data)
+  val data = _compressed(InkPixels(), 0, 0, 0, w, h)
+  val png = _png_file(w, h, InkPixels(), data)
   val () = blob_free(data)
 in png end
 
@@ -211,7 +225,7 @@ implement png_noise (w, h) = let
   val data = zlib_wrap(stored, blob_adler32(raw))
   val () = blob_free(stored)
   val () = blob_free(raw)
-  val png = _png_file(w, h, 2, data)
+  val png = _png_file(w, h, ColourPixels(), data)
   val () = blob_free(data)
 in png end
 
@@ -250,5 +264,5 @@ fun _xorshift {k:nat} .<k>. (r: !$B.sized_rope, x: uint, k: int k): void =
 
 implement random_bytes (n, seed) = let
   val r = $B.sized_rope_create()
-  val () = _xorshift(r, (if seed = 0u then 1u else seed), n)
+  val () = _xorshift(r, g0int2uint_int_uint(seed), n)
 in blob_of_rope(r) end

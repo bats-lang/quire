@@ -32,5 +32,5 @@ implement four_entries () = let
     ZipCons(text_from("OEBPS/a.xhtml"), ZipDeflated(), 0, blob_from("<p>one</p><p>two</p>"),
     ZipCons(text_from("OEBPS/b.xhtml"), ZipDamaged(), 0, blob_from("<p>three</p>"),
     ZipCons(text_from("OEBPS/c.bin"), ZipClaimed(), 12, blob_from("not bzip2"), ZipNil()))))
-  val () = put_zip(r, es)
+  val _ = put_zip(r, es)
 in blob_of_rope(r) end

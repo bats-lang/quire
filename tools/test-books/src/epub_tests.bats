@@ -69,6 +69,7 @@ fn test_refuses_replaced_bytes_that_are_none (): bool =
 fn test_absent_body (): bool = same_book("{\"rawChapters\":[{\"lang\":\"fr\"}]}", "{\"rawChapters\":[{\"lang\":\"fr\",\"body\":\"\"}]}")
 
 fn test_refuses_too_many_chapters (): bool = refused_with("{\"chapters\":5000}", "chapters: a number from 0 to 4096 is wanted")
+  && refused_with("{\"extraEntries\":[{\"name\":\"a\",\"data\":\"x\",\"method\":65536}]}", "method: a number from 0 to 65535 is wanted")
 
 fn test_refuses_a_count_over_an_int (): bool =
   refused_with("{\"chapters\":5000000000}", "chapters: a whole number below 2147483648 is wanted")
@@ -77,6 +78,7 @@ fn test_refuses_too_many_paragraphs (): bool =
   refused_with("{\"chapters\":1,\"paragraphsPerChapter\":4097}", "paragraphsPerChapter: a number from 0 to 4096 is wanted")
 
 fn test_refuses_a_count_below_0 (): bool = refused_with("{\"chapters\":-1}", "chapters: a number from 0 to 4096 is wanted")
+  && refused_with("{\"extraEntries\":[{\"name\":\"a\",\"data\":\"x\",\"method\":-1}]}", "method: a number from 0 to 65535 is wanted")
 
 (* a count of 0 is the default's, as the maker in JavaScript took it *)
 fn test_no_count (): bool = same_book("{\"chapters\":0,\"paragraphsPerChapter\":0}", "{\"chapters\":3,\"paragraphsPerChapter\":12}")

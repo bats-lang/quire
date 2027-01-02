@@ -30,6 +30,21 @@
 (* Whether the text ends with the literal, an ASCII capital as its small letter (test books) *)
 #pub fun text_ends {sn:nat} (t: !text, s: string sn): bool
 
+(* A byte as a hexadecimal digit: its value, or that it is none (test books) *)
+#pub datavtype hex_digit =
+  | {v:nat | v < 16} HexDigit of (int v)
+  | NoHexDigit of ()
+
+(* The digit the byte is, 0-9, a-f or A-F (test books) *)
+#pub fun hex_digit_of (c: int): hex_digit
+
+(* Two bytes as a byte's digits, the high one first: its value, or that one of them is no digit (test books) *)
+#pub datavtype hex_pair =
+  | {v:nat | v < 256} HexPair of (int v)
+  | NoHexPair of ()
+
+#pub fun hex_pair_of (high: int, low: int): hex_pair
+
 (* Prints the text (test books) *)
 #pub fun text_print (t: !text): void
 
@@ -59,6 +74,26 @@ implement text_free (t) =
   | ~Text(a, _) => $A.free<byte>(a)
 
 implement text_empty () = Text($A.alloc<byte>(1), 0)
+
+implement hex_digit_of (c) = let
+  val c = $AR.low_byte(c)
+in
+  if c < 48 then NoHexDigit()
+  else if c <= 57 then HexDigit(c - 48)
+  else if c < 65 then NoHexDigit()
+  else if c <= 70 then HexDigit(c - 55)
+  else if c < 97 then NoHexDigit()
+  else if c <= 102 then HexDigit(c - 87)
+  else NoHexDigit()
+end
+
+implement hex_pair_of (high, low) =
+  case+ hex_digit_of(high) of
+  | ~NoHexDigit() => NoHexPair()
+  | ~HexDigit(h) =>
+    (case+ hex_digit_of(low) of
+     | ~NoHexDigit() => NoHexPair()
+     | ~HexDigit(l) => HexPair(h * 16 + l))
 
 implement text_len (t) =
   case+ t of
