@@ -23,7 +23,6 @@ quire/
   e2e/
     smoke.spec.js            # quick WASM load + import test
     epub-reader.spec.js      # full e2e test suite (from moshez/quire)
-    create-epub.js           # programmatic EPUB generation for tests
   test/
     fixtures/
       conan-stories.epub     # real-world EPUB test fixture
