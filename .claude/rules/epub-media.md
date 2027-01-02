@@ -133,10 +133,6 @@ copied by `_font_locate`). Which algorithm a font has comes from
   whose `CipherReference` is a font file (`.otf`, `.ttf`, `.ttc`, `.woff`, `.woff2`)
   whatever its algorithm. Anything else under an unknown algorithm is refused
   (`e2e/drm.spec.js`), and a namespace of ADEPT, LCP or Kobo anywhere in the file still is.
-* `e2e/fonts.spec.js` plays `e2e/font-books.js` (the font
-  `e2e/marker-font.ttf` has one glyph no system has, U+E000, so the page's face is told by
-  measuring it; `create-epub.js` has `obfuscatedFonts`, `identifier`, `manifestOnly` and
-  `obfuscateFont`, written apart from the app's).
 
 ## Settled by research, kept failing (#419)
 

@@ -157,10 +157,6 @@ never a reason to skip a spec is pitboss's `rules.md`, "Briefs and workers"):
   invalid is written out and checked with the jar. Needs `java`. Fetch and
   verify the pinned archive (its SHA-256 is the one in `check.yml`'s history):
   `curl -fsSL -o /tmp/epubcheck.zip https://github.com/w3c/epubcheck/releases/download/v5.2.1/epubcheck-5.2.1.zip && echo "0532f6291faa2bb729dd253f958868a2a57dbd2c32f881a97c7c980c5940309e  /tmp/epubcheck.zip" | sha256sum -c - && unzip -q /tmp/epubcheck.zip -d ~`.
-  Write the book out from the repository root, e.g. `tocLevelBooks.fourLevels`
-  (any entry of an `e2e/*-books.js` registry): `node --input-type=module -e "import { writeFileSync } from 'node:fs'; import { createEpub } from './e2e/create-epub.js'; import { tocLevelBooks } from './e2e/toc-levels-books.js'; const e = tocLevelBooks.fourLevels; writeFileSync('/tmp/book.epub', e.bytes ? e.bytes() : createEpub(e.opts));"`,
-  then `java -jar ~/epubcheck-5.2.1/epubcheck.jar /tmp/book.epub`. Checked: that
-  book gives "No errors or warnings detected."
 * **A CJK font** (CI: the `japanese-font` input of pwa's `e2e-setup` in `check.yml`, from its
   cache, quire#932; locally `fonts-noto-cjk`): `two-books.spec.js` and
   `vertical.spec.js` skip or fail without one. `fc-list | grep -i cjk` must
