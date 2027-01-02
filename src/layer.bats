@@ -155,8 +155,9 @@ fn _opening_changes {count:nat} (overlays: !layers(count), overlay: layer): read
    browser searches the rest of the chapter for a place for it at each press
    (quire#1659, keyword: caret-inert). A selection of text is the reader's
    and stays; it is read before the reader is inert, where it would read as
-   empty, as a caret does. clear_selection answers unavailable only where
-   there is no Selection API, so there is no caret to end *)
+   empty, as a caret does. SelectionUnavailable (no Selection API, or the
+   call threw) is not said: the reader did not ask for this, and a caret
+   left costs only time *)
 fn _caret_end (): void =
   case+ $DR.get_selection_text() of
   | ~$R.some(selection) => $BD.blob_free(selection)
